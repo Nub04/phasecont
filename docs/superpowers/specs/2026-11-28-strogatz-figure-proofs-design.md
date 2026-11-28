@@ -1,6 +1,19 @@
 # Strogatz figure proofs: design
 
-Date: 2026-11-28. State: the owner approved design sections 2 to 5 on 2026-11-28. The theorem list (section 1) follows the owner's "Theorem + verifier pkg" answer and awaits owner confirmation, as do the items under "Owner items".
+Date: 2026-11-28. State: the owner approved design sections 2 to 5 on 2026-11-28. The theorem list (section 1) follows the owner's "Theorem + verifier pkg" answer and awaits owner confirmation, as do the items under "Owner items". The owner handed later approvals to the advisor on 2026-11-28; the advisor's review before plan A asked for the amendments below, which the owner has not yet seen.
+
+## Amendments after the advisor review (2026-11-28)
+
+Each change below is for the owner to confirm.
+
+1. **Claims are grouped by the object they read.** A claim names the `out` field it reads (`Group`), and every expected value is a closed form in `Values` instead of a book number. Without this the sampled test could not reuse the claims, since a draw has its own parameter values and no full script output. See "Claims".
+2. **`p(alpha)` is replaced by `pbase` and `rowParams`.** The fixed parameters of a row come from `Values`, and a verifier checks that the branch kept them. See "Parameters of a row".
+3. **New instance fields** `pnames`, `pbox`, `isMap` and `move`. `tieRhs` now samples the parameters too.
+4. **Step 2 names its exact test functions**, and its tolerances (`f`, `test`, `cusp`) are added to "New tolerances", in one struct.
+5. **`check` is built on `IsEqualTo` with `satisfiedBy`**, so it has the semantics of `verifyEqual` by construction.
+6. **The moved-claim test moves from `FigproofTest` to `StrogatzFigureTest`**, since it needs each figure's real output, and "Done means" now asks for its 12 log lines.
+7. **`splitDistance` calls `figproof.internal.yZero`.** The other moved helper bodies stay unchanged.
+8. **Three instances gain claims only the sampled test reads** (5.2.8, 6.4.7 and 8.4.3).
 
 ## Goal
 
@@ -78,13 +91,34 @@ All MATLAB code for this part lives in `tests/+figproof/`. Nothing ships in the 
 |---|---|
 | `figure` | the figure number, for example `"3.6.2"` |
 | `theorems` | the theorem ids, for example `["T5"]` |
-| `f` | handle `f(x, p)`: the right-hand side (flow) or the image (map), written by hand from the `.ode` file |
+| `f` | handle `f(x, p)`: the right-hand side (flow) or the image (map), written by hand from the `.ode` file; column in, column out, `p` a numeric column in `model.Parameters` order |
 | `J` | handle `J(x, p)`: the Jacobian, written by hand |
-| `p` | handle `p(alpha)`: the full parameter vector for a value of the free parameter(s) |
+| `pbase` | the full parameter column at the instance's `Values`, in `model.Parameters` order (empty for a model without parameters) |
+| `pnames` | the parameter names in that order; `tieRhs` requires them to equal `model.Parameters` |
 | `box` | the state box `[lo hi]` per state variable that `tieRhs` samples |
-| `claims` | struct of the figure's closed forms, each a handle or a number, with the tolerance the old check used |
+| `pbox` | the parameter box `[lo hi]` per parameter that `tieRhs` samples (empty when there are no parameters) |
+| `isMap` | true for a map model |
+| `claims` | struct array of the figure's closed forms (see below) |
+| `move` | the `Label` of one claim, which the moved-claim test shifts (see "Tests of the checks themselves") |
 
 A missing or malformed field raises `figproof:badInstance`.
+
+**Parameters of a row.** `figproof.internal.rowParams(inst, free, alpha)` returns `inst.pbase` with the entries at the indices `free` (a branch's `FreeIndex`) replaced by `alpha` (one row of the branch's `Alpha`). The fixed parameters therefore come from `Values`, never from a guess. A verifier on a branch also checks that the branch's `P` at the other indices equals `pbase` exactly.
+
+**Claims.** Each claim is made by `figproof.internal.claim(label, group, actual, expected, AbsTol = a, RelTol = r, Kind = k)`:
+
+| Field | Content |
+|---|---|
+| `Label` | the claim's name, unique within the instance |
+| `Group` | the `out` field the claim reads, for example `"Branch"`, `"Curves"` or `"Point"` |
+| `Actual` | handle `@(obj)` on that object |
+| `Expected` | a number, or a handle `@(obj)` |
+| `AbsTol`, `RelTol` | as in `check`; `NaN` means not given |
+| `Kind` | `"check"` (through `check`) or `"bound"` (through `bound`, `Actual < Expected`) |
+
+Every `Expected` is a closed form in `Values`, never a literal copied from the book's parameter values: for example `3a/5 - 25/a` (not 3.5) and `-c` (not -1). The sampled test can then build an instance from any draw and run the same claims. Groups use the `out` field names (`Point`, `Points`, `Trajectory`, `Trajectories`, `App`, `Branch`, `Branches`, `Curve`, `Curves`, `Cycles`, `Homoclinic`, `Transcritical`, `Doubling`, `Result`), and the sampled test builds structs with the same field names. A group that a verifier names but that holds no claim raises `figproof:badInstance`.
+
+`figproof.claims(tc, inst, obj, group, Only = label)` runs the claims of one group on one object, or the one claim named by `Only`. This is step 3 of every verifier.
 
 ### Verifiers
 
@@ -100,13 +134,24 @@ A missing or malformed field raises `figproof:badInstance`.
 | `homoclinic(tc, inst, hom)` | T6 | the parameter against the manifold-splitting oracle |
 | `map(tc, inst, obj, kind)` | T7 | iterates, fixed points, multipliers, branch and period-doubling points, the 2-cycle, the image |
 
-`cdJacobian`, `splitDistance` and `yZero` move from `StrogatzFigureTest.m` into `tests/+figproof/+internal/`, unchanged.
+Every verifier takes `Group = g` and ends by calling `figproof.claims(tc, inst, obj, g)`.
+
+`cdJacobian`, `splitDistance` and `yZero` move from `StrogatzFigureTest.m` into `tests/+figproof/+internal/` with their bodies unchanged. The one edit is the package prefix: `splitDistance` calls `figproof.internal.yZero`, since a package function cannot see a local function of another file.
 
 ### The three steps of every verifier
 
-1. **Step 1, the tie.** `tieRhs` draws 50 points in `inst.box` from a local `RandStream("twister", Seed = 0)`. At each point it requires `|inst.f - model.rhs| <= 1e-13 (1 + |model.rhs|)` element by element. It also requires `|inst.J - cdJacobian(model.rhs)| <= 1e-7 (1 + |inst.J|)`. This ties the hand-written `f` and `J`, which the other steps use, to the `.ode` file PhaseCont compiled.
-2. **Step 2, the theorem's condition.** At every output row the verifier evaluates the theorem's defining equations with `inst.f` and `inst.J`, for example `f = 0` and `det J = 0` on a fold curve.
-3. **Step 3, the closed forms.** The verifier compares the output with `inst.claims`.
+1. **Step 1, the tie.** `tieRhs` draws 50 points in `inst.box`, each with a parameter column in `inst.pbox`, from a local `RandStream("twister", Seed = 0)`. At each point it requires `|inst.f - model.rhs| <= 1e-13 (1 + |model.rhs|)` element by element. It also requires `|inst.J - cdJacobian(model.rhs)| <= 1e-7 (1 + |inst.J|)`. This ties the hand-written `f` and `J`, which the other steps use, to the `.ode` file PhaseCont compiled.
+2. **Step 2, the theorem's condition.** At every output row the verifier evaluates the theorem's defining equations with `inst.f` and `inst.J`, for example `f = 0` and `det J = 0` on a fold curve. The exact test functions:
+   - every row: `|f| <= tol.f`;
+   - fold (LP): `det J`;
+   - branch point (BP): the smallest singular value of `[J, f_alpha]`, with `f_alpha` by a central difference of `inst.f` with step 1e-6;
+   - cusp (CP, 1D only): `f_x` and `f_xx`, with `f_xx = (J(x + h) - J(x - h))/(2h)`, `h = 1e-6`;
+   - Hopf in 2D: `tau = trace J = 0`, `Delta > 0`, and the reported `omega` against `sqrt(Delta)`;
+   - Hopf in 3D: with `p = -trace J`, `q` the sum of the principal 2-by-2 minors and `s = -det J`, the residual `(p q - s)/(1 + |p q| + |s|)`, `q > 0`, and `omega` against `sqrt(q)`;
+   - maps: the fixed-point residual `g^m(x) - x` with `m` the branch's `Iterate`, `det(J_m - I)` for a fold, the smallest singular value of `[J_m - I, g_alpha]` for a branch point, and `det(J_m + I)` for period doubling.
+
+   The rows are every row when the branch's `Type` equals the kind, and otherwise the special points of that kind. Finding no points is a recorded failure.
+3. **Step 3, the closed forms.** The verifier runs `figproof.claims` on the object for its group.
 
 ### New tolerances
 
@@ -114,13 +159,16 @@ The tolerances in the 12 checks today are fixed and move unchanged. The ones bel
 
 - the `tieRhs` bound on `f`, proposed at `1e-13 (1 + |model.rhs|)` (rounding in `pow`, `cos` and the order of operations scales with the largest term, not with `f`);
 - the `tieRhs` bound on `J`, proposed at `1e-7 (1 + |inst.J|)`;
+- the step-2 tolerances, which live in one struct, `tests/+figproof/+internal/tol.m`: `f` (the residual of `f = 0`, proposed 1e-8), `test` (fold, branch point and Hopf test functions, proposed 1e-6) and `cusp` (the cusp `f_x` and `f_xx`, proposed 1e-6). The cusp value is expected to measure above 1e-6, because the engine locates `x` only to about the square root of its error in `(h, r)`, and `f_xx` is a second difference; that reason is recorded at the freeze. The struct also holds the old values the step-3 checks reuse (`eig` 1e-6 from 6.4.7, `iterate` RelTol 1e-15 from 10.1.3, `image` 1e-14 from 12.2.2), which are not new and do not change;
 - every sampled check, which applies a book-value tolerance at new parameter values, in particular T4 at random Lorenz parameters and T6 on `homoclinic` (8.4.3 has no period check, so its period and closure tolerances come from 9.5.1, a different model, after 5 LC steps).
+
+Every label of a check that uses a `tol` field carries the tag `[tol <name>]`, so the log can be searched for the worst residual of each field. Each frozen value gets a comment with its worst residual, its margin and the date.
 
 The plan measures each one once over all of its inputs and records the worst residual and the margin (tolerance over worst residual). If the worst residual is under the proposed value, that value stays. If not, the plan sets the tolerance to the smallest power of ten at least 10 times the worst residual and records why. Either way the value is then frozen, the no-change rule applies to it from then on, and the owner confirms it.
 
 ### One check helper
 
-Every comparison in the package goes through `figproof.internal.check(tc, actual, expected, AbsTol = a, RelTol = r, Label = s)`. It has the semantics of `verifyEqual`: element by element, and a value passes when it meets either tolerance that is given. `Label` names the figure, the theorem, the claim and the row. A one-sided bound (`verifyLessThan` in today's checks) goes through `figproof.internal.bound(tc, value, limit, Label = s)`, with the same strictness as the old call.
+Every comparison in the package goes through `figproof.internal.check(tc, actual, expected, AbsTol = a, RelTol = r, Label = s)`. It has the semantics of `verifyEqual`: element by element, and a value passes when it meets either tolerance that is given. It is built on `matlab.unittest.constraints.IsEqualTo(expected, Within = t)` and its `satisfiedBy` method, with `t` an `AbsoluteTolerance`, a `RelativeTolerance` or `AbsoluteTolerance | RelativeTolerance`, and no `Within` when neither is given (exact). The residual for the log is computed separately. `Label` names the figure, the theorem, the claim and the row. A one-sided bound (`verifyLessThan` in today's checks) goes through `figproof.internal.bound(tc, value, limit, Label = s)`, with the same strictness as the old call.
 
 ### Migration of the 12 checks
 
@@ -148,6 +196,7 @@ The class's signed 90 s budget stays. The plan measures the cold run before and 
 | T7 | cosine_map | 10 | starts in a box around the fixed point |
 | T7 | henon_map | 10 | `a` in [0.5, 1.5], `b` in [0.1, 0.5], 100 starts, one step |
 
+- **Claims the book-value checks do not use.** A draw makes one small call, so some instances gain a group that only the sampled test reads: 5.2.8 gets `Point` claims (`T = -c`, `D = k` and the type from the region of `(c, k)`), 6.4.7 gets `Point` claims (the distance to the nearest closed-form equilibrium is 0, and `Stable` matches that equilibrium), and 8.4.3 gets `Cycles` claims (the first period against `2 pi`, RelTol 1e-3). They are written the same way as the other claims.
 - **Not sampled.** pitchfork (its family is the book's single parameter, already swept by the branch) and the 8.4.3 homoclinic curve (one oracle solve per point is too slow for the budget). The test logs both as not sampled.
 - **Seeds.** Row k of the table (1 to 11, top to bottom) draws from its own `RandStream("twister", Seed = k)`, so adding or changing a row leaves the other rows' draws unchanged. A margin condition is met by rejection sampling, with the number of rejections logged.
 - **Tolerances.** A sampled check starts from the tolerance of the same claim in the book-value check, measured and frozen as in "New tolerances". After the freeze, a sampled case that cannot meet its tolerance is a finding. It is not retried and the tolerance is not changed.
@@ -250,11 +299,12 @@ A change to an `.ode` file therefore fails a test until the Lean header changes 
 ## Tests of the checks themselves
 
 - `figproof.internal.RecordingCase` is a small handle class with the methods `check` and `bound` call. It records failures instead of failing.
+- **The moved-claim test runs in `StrogatzFigureTest`**, not in `FigproofTest`, since it needs each figure's real output. After the figure's own check passes, `figureMatchesItsOracle` takes the claim named by `inst.move`, shifts its `Expected` by 10 times its tolerance (`figproof.internal.moveClaim`), runs only that claim (`Only = inst.move`) on a `RecordingCase`, and requires exactly one recorded failure. It prints `figproof-moved <label> caught`. `moveClaim` raises an error for a claim of kind `"bound"` and for a claim with no tolerance. The row whose `state` is `"none"` is skipped, as today.
 - `tests/FigproofTest.m` passes it to the verifiers:
-  - for each of the 12 figures, one claim moved by 10 times its tolerance must give a recorded failure;
-  - `inst.f` plus `1e-6 x` must make `tieRhs` fail;
-  - `locus` with the wrong `kind` must fail;
-  - `check` with only AbsTol, only RelTol, both, and neither, must match `verifyEqual` on a small table of cases.
+  - `inst.f` plus `1e-6 x` must make `tieRhs` fail, and so must `inst.J` plus 1e-4; the unchanged instance must pass; a `pnames` that differs from `model.Parameters` raises an error;
+  - `locus` with the wrong `kind` must fail, on the 3.6.2 output: a fold check on every row of the `h` branch, and a branch-point check on that branch, which has no branch points;
+  - `check` with only AbsTol, only RelTol, both, and neither, must match `verifyEqual` on a small table of cases;
+  - `bound`, `figproof.claims` on small structs, `moveClaim` and `figproof:badInstance` each have their own cases.
 - A check that cannot fail is a defect and blocks that figure's migration.
 
 ## Order of work
@@ -281,7 +331,7 @@ The rework of the uncommitted chapters 1, 2, 4 and 5 plan (`docs/superpowers/pla
 ## Done means
 
 - All 12 book-value checks pass through the verifiers with unchanged tolerances, and the mapping table has a label for every old assertion.
-- Every test in `FigproofTest` passes, which means every mutation is caught.
+- Every test in `FigproofTest` passes, which means every mutation is caught, and the log of `StrogatzFigureTest` has one `figproof-moved <label> caught` line for each of the 12 figures.
 - `StrogatzProofSampleTest` passes every seed within its budget.
 - Every new tolerance has a recorded worst residual and margin, and is frozen.
 - Plan B: `lean.yml` is green on a pushed commit: `lake build` passes, the audit is clean, and the `sorry` fixture fails as required.
