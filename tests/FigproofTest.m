@@ -311,6 +311,29 @@ classdef FigproofTest < matlab.unittest.TestCase
                 @(x, p) 1 + sin(x), none{:}), m);
             testCase.verifyTrue(any(contains(rec.Failures, "[tol tieF]")));
         end
+
+        function everyInstanceTiesToItsModel(testCase)
+            % Each done row of the manifest has an instance, built from the
+            % row's values, whose f and J match the row's compiled model.
+            testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
+            root = fileparts(fileparts(mfilename("fullpath")));
+            rows = jsondecode(fileread(fullfile(root, "books", "strogatz", "manifest.json")));
+            if isstruct(rows)
+                rows = num2cell(rows);
+            end
+            done = 0;
+            for k = 1:numel(rows)
+                row = rows{k};
+                if string(row.state) ~= "done"
+                    continue
+                end
+                inst = feval(char("figproof.inst." + string(row.script)), row.values);
+                testCase.verifyEqual(inst.figure, string(row.figure));
+                figproof.tieRhs(testCase, inst, strogatzModel(string(row.model)));
+                done = done + 1;
+            end
+            testCase.verifyEqual(done, 12, "The manifest has twelve done rows");
+        end
     end
 end
 
