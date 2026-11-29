@@ -334,6 +334,148 @@ classdef FigproofTest < matlab.unittest.TestCase
             end
             testCase.verifyEqual(done, 12, "The manifest has twelve done rows");
         end
+
+        function eigGapPairsUpToOrder(testCase)
+            g = @figproof.internal.eigGap;
+            testCase.verifyEqual(g([1; 2], [2; 1]), 0);
+            testCase.verifyEqual(g([1; 2], [1; 3]), 1);
+            testCase.verifyEqual(g([1; 2], [1; 2; 3]), Inf);
+            testCase.verifyEqual(g([], []), Inf);
+            testCase.verifyTrue(isnan(g([1; NaN], [1; 2])));
+            testCase.verifyEqual(g([1i; -1i], [-1i; 1i]), 0);
+        end
+
+        function fixedParamsCatchesADriftedParameter(testCase)
+            inst = dampedInstance();
+            rec = figproof.internal.RecordingCase;
+            figproof.internal.fixedParams(rec, inst, dampedBranch(), Label = "branch");
+            figproof.internal.fixedParams(rec, inst, dampedPoint(), Label = "point");
+            testCase.verifyEmpty(rec.Failures);
+            bad = {setField(dampedBranch(), "Specials", struct("P", {[1.2; -1]})), ...
+                setField(dampedBranch(), "P", 1), ...
+                setField(dampedBranch(), "P", zeros(0, 1)), ...
+                setField(dampedPoint(), "P", [1; -2.9])};
+            for k = 1:numel(bad)
+                rec = figproof.internal.RecordingCase;
+                figproof.internal.fixedParams(rec, inst, bad{k}, Label = "bad " + k);
+                testCase.verifyNumElements(rec.Failures, 1, "bad case " + k);
+            end
+        end
+
+        function equilibrium1dPassesAndCatchesAWrongPoint(testCase)
+            inst = FigproofTest.toy();
+            good = struct("U", 1, "P", 1, "Eigenvalues", -2, "Stable", true);
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibrium1d(rec, inst, good, Group = "Point");
+            testCase.verifyEmpty(rec.Failures);
+            cases = {setField(good, "U", 1.1), "0.0.1 T1 f = 0"; ...
+                setField(good, "Stable", false), "T1 stability"; ...
+                setField(good, "Eigenvalues", 2), "T1 eigenvalue [tol eig]"; ...
+                setField(good, "P", 1.5), "T1 parameters"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.equilibrium1d(rec, inst, cases{k, 1});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function linearTypePassesAndCatchesAWrongType(testCase)
+            inst = dampedInstance();
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, inst, dampedBranch(), Group = "Branch");
+            figproof.linearType(rec, inst, dampedPoint());
+            testCase.verifyEmpty(rec.Failures);
+            br = dampedBranch();
+            tbl = br.classify();
+            tbl.Type(2) = "stable spiral";
+            wrongType = setField(br, "classify", @() tbl);
+            tbl = br.classify();
+            tbl.T(1) = 0;
+            wrongT = setField(br, "classify", @() tbl);
+            wrongEig = br;
+            wrongEig.Eigenvalues(3, :) = [0 0];
+            cases = {wrongType, "T2 type"; wrongT, "T2 T and D"; ...
+                wrongEig, "T2 eigenvalues"; setField(br, "P", [1.1; -3]), "T2 parameters"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.linearType(rec, inst, cases{k, 1});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+            % A row at c = 2 has tau^2 - 4 Delta = 0, so it lies in the skip band:
+            % a FAIL by default, allowed with AllowSkip = true (ruling 30).
+            edge = dampedBranch();
+            tbl = edge.classify();
+            tbl = [tbl; table(2, -2, 1, "stable spiral", VariableNames = tbl.Properties.VariableNames)];
+            edge.Alpha = tbl.Alpha; edge.U = zeros(5, 2);
+            edge.Eigenvalues = [edge.Eigenvalues; eig([0 1; -1 -2]).'];
+            edge.classify = @() tbl;
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, inst, edge);
+            testCase.verifyTrue(any(contains(rec.Failures, "T2 type")), "skip without AllowSkip");
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, inst, edge, AllowSkip = true);
+            testCase.verifyEmpty(rec.Failures);
+        end
+
+        function equilibriaPassesAndCatchesAWrongPoint(testCase)
+            inst = logisticInstance();
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibria(rec, inst, twoPoints(), Group = "Points");
+            testCase.verifyEmpty(rec.Failures);
+            flipped = twoPoints(); flipped{1}.Stable = true;
+            moved = twoPoints(); moved{2}.U = [1.1; 0];
+            wrongEig = twoPoints(); wrongEig{2}.Eigenvalues = [-1; -2];
+            drifted = twoPoints(); drifted{1}.P = 0;
+            cases = {flipped, "T3 stability"; moved, "T3 f = 0"; ...
+                wrongEig, "T3 eigenvalues"; drifted, "T3 parameters 1"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.equilibria(rec, inst, cases{k, 1});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function trajectoryPassesAndCatchesABadForm(testCase)
+            inst = decayInstance();
+            rec = figproof.internal.RecordingCase;
+            figproof.trajectory(rec, inst, decayTrajectory(), Group = "Trajectory");
+            testCase.verifyEmpty(rec.Failures);
+            tied = decayTrajectory(); tied.T(3) = tied.T(2);
+            gap = decayTrajectory(); gap.X(5) = NaN;
+            wide = decayTrajectory(); wide.X = [wide.X wide.X];
+            drifted = decayTrajectory(); drifted.P = 1.5;
+            cases = {tied, "T4 time increases"; gap, "T4 finite"; ...
+                wide, "T4 state size"; drifted, "T4 parameters 1"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.trajectory(rec, inst, cases{k, 1}, Group = "Trajectory");
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function trajectoryNeedsAnOde45Claim(testCase)
+            rec = figproof.internal.RecordingCase;
+            renamed = setClaim(decayInstance(), 1, "Label", "decay end");
+            renamed.move = "decay end";
+            testCase.verifyError(@() figproof.trajectory(rec, renamed, decayTrajectory(), ...
+                Group = "Trajectory"), "figproof:badInstance");
+            testCase.verifyError(@() figproof.trajectory(rec, decayInstance(), ...
+                decayTrajectory()), "figproof:badInstance");
+            testCase.verifyEmpty(rec.Failures);
+        end
+
+        function flowVerifiersRefuseAMap(testCase)
+            inst = FigproofTest.toy();
+            inst.isMap = true;
+            rec = figproof.internal.RecordingCase;
+            verifiers = {@figproof.equilibrium1d, @figproof.linearType, ...
+                @figproof.equilibria, @figproof.trajectory};
+            for k = 1:numel(verifiers)
+                v = verifiers{k};
+                testCase.verifyError(@() v(rec, inst, struct()), "figproof:badInstance", ...
+                    func2str(v));
+            end
+        end
     end
 end
 
@@ -343,6 +485,69 @@ end
 
 function s = setClaim(s, k, name, value)
 s.claims(k).(name) = value;
+end
+
+function inst = dampedInstance()
+% x' = y, y' = -k x - c y at k = 1, with c free (index 2) from c = -3.
+import figproof.internal.claim
+inst = struct("figure", "0.0.5", "theorems", "T2", ...
+    "f", @(x, p) [x(2); -p(1)*x(1) - p(2)*x(2)], "J", @(x, p) [0 1; -p(1) -p(2)], ...
+    "pbase", [1; -3], "pnames", {["k" "c"]}, "box", [-2 2; -2 2], ...
+    "pbox", [0.5 2; -6 6], "isMap", false, "claims", [], "move", "rows");
+inst.claims = claim("rows", "Branch", @(o) size(o.U, 1), 4, AbsTol = 0.5);
+end
+
+function br = dampedBranch()
+% A mimic of an EP branch of dampedInstance at c = -3, -1, 1 and 3, one row
+% per type region.
+c = [-3; -1; 1; 3];
+Type = ["unstable node"; "unstable spiral"; "stable spiral"; "stable node"];
+tbl = table(c, -c, ones(4, 1), Type, VariableNames = ["Alpha" "T" "D" "Type"]);
+ev = zeros(4, 2);
+for i = 1:4
+    ev(i, :) = eig([0 1; -1 -c(i)]).';
+end
+br = struct("Alpha", c, "FreeIndex", 2, "P", [1; -3], ...
+    "Specials", struct("P", {[1; 0]}), "U", zeros(4, 2), "Eigenvalues", ev, ...
+    "classify", @() tbl);
+end
+
+function pt = dampedPoint()
+% A mimic of the equilibrium of dampedInstance at its pbase: an unstable node.
+pt = struct("U", [0; 0], "P", [1; -3], "Eigenvalues", eig([0 1; -1 3]), ...
+    "classify", @() struct("T", 3, "D", 1, "Type", "unstable node"));
+end
+
+function inst = decayInstance()
+% x' = -p x at p = 1 from x(0) = 1, so x(1) = exp(-1).
+import figproof.internal.claim
+inst = struct("figure", "0.0.7", "theorems", "T4", "f", @(x, p) -p(1)*x, ...
+    "J", @(x, p) -p(1), "pbase", 1, "pnames", "p", "box", [-2 2], ...
+    "pbox", [0.5 2], "isMap", false, "claims", [], "move", "ode45 end");
+inst.claims = claim("ode45 end", "Trajectory", @(o) o.X(end), exp(-1), AbsTol = 1e-12);
+end
+
+function tr = decayTrajectory()
+% A mimic of the exact solution of decayInstance on [0 1].
+T = linspace(0, 1, 11).';
+tr = struct("T", T, "X", exp(-T), "P", 1);
+end
+
+function inst = logisticInstance()
+% x' = x (1 - x), y' = -y, with no parameters: a saddle at (0, 0) and a
+% stable node at (1, 0).
+import figproof.internal.claim
+inst = struct("figure", "0.0.6", "theorems", "T3", ...
+    "f", @(x, p) [x(1).*(1 - x(1)); -x(2)], "J", @(x, p) [1 - 2*x(1) 0; 0 -1], ...
+    "pbase", zeros(0, 1), "pnames", {strings(1, 0)}, "box", [-1 2; -1 1], ...
+    "pbox", zeros(0, 2), "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Points", @(o) numel(o), 2, AbsTol = 0.5);
+end
+
+function pts = twoPoints()
+% Mimics of the two equilibria of logisticInstance, as a cell like 6.4.7's.
+pts = {struct("U", [0; 0], "P", zeros(0, 1), "Eigenvalues", [1; -1], "Stable", false), ...
+    struct("U", [1; 0], "P", zeros(0, 1), "Eigenvalues", [-1; -1], "Stable", true)};
 end
 
 function ok = verifyEqualPasses(a, e, absTol, relTol)

@@ -128,3 +128,20 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 
 | Figure | Old assertion | New claim or verifier | Theorem | Claim label |
 |---|---|---|---|---|
+| 2.2.6 | `pt.U` against fzero, AbsTol 1e-9 | claim | T1 | `root` |
+| 2.2.6 | `pt.Eigenvalues` against 1 + sin x*, AbsTol 1e-8 | claim, and the eigenvalue step of `equilibrium1d` | T1 | `eigenvalue` |
+| 2.2.6 | `pt.Stable` is false | claim, and the stability step of `equilibrium1d` | T1 | `unstable` |
+| 9.3.2 | `tr.T(end)` against tspan(2), AbsTol 1e-12 | claim | T4 | `end time` |
+| 9.3.2 | relative error at the first t >= 1 against ode45, below 1e-6 | bound claim, run by `trajectory` after its form checks | T4 | `ode45 at t = 1` |
+| 6.4.7 | `pt.U` against the four equilibria, AbsTol 1e-9 | claim | T3 | `equilibria` |
+| 6.4.7 | imaginary parts of the eigenvalues are 0, AbsTol 1e-9 | claim | T3 | `imaginary parts` |
+| 6.4.7 | sorted real parts against eig of a central-difference J, AbsTol 1e-6 | claim on the analytic J, and the eigenvalue step of `equilibria` | T3 | `eigenvalues [tol eig]` |
+| 6.4.7 | `pt.Stable` per point | claim, and the stability step of `equilibria` | T3 | `stability` |
+| 6.4.7 | marker, nullcline and trajectory counts on the app axes | claim | T3 | `markers` |
+| 6.4.7 | `tr.X(1, :)` against Values.points, AbsTol 1e-12 | claim | T4 | `starts` |
+| 6.4.7 | `tr.T(end)` against T, AbsTol 1e-12 | claim | T4 | `end time` |
+| 6.4.7 | `tr.X(end, :)` against ode45, AbsTol 1e-3 | claim, run by `trajectory` after its form checks | T4 | `ends against ode45` |
+| 5.2.8 | `tbl.T` against -c, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `T` |
+| 5.2.8 | `tbl.D` against 1, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `D` |
+| 5.2.8 | types in the four regions of c | claim, and the type step of `linearType` on every row outside its skip band (ruling 30) | T2 | `types by region` |
+| 5.2.8 | tdplot path, parabola and axis lines | claim | T2 | `tdplot` |

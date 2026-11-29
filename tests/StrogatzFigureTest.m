@@ -103,7 +103,22 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyEqual(orderfields(jsondecode(jsonencode(out.Values))), ...
                 orderfields(Row.values), ...
                 "out.Values must equal the values in the manifest", RelTol = 1e-14);
-            testCase.("check_" + string(Row.script))(out);
+            inst = testCase.("check_" + string(Row.script))(out);
+            if isempty(inst)
+                fprintf("figproof-moved %s skipped (not migrated)\n", Row.figure);
+            else
+                % Move the instance's chosen claim and run it alone: it must
+                % fail exactly once, which shows the claim can see a wrong
+                % answer (spec, moved-claim harness).
+                g = inst.claims([inst.claims.Label] == inst.move).Group;
+                rec = figproof.internal.RecordingCase;
+                figproof.claims(rec, figproof.internal.moveClaim(inst, inst.move), out.(g), g, ...
+                    Only = inst.move);
+                testCase.verifyEqual(numel(rec.Failures), 1, ...
+                    "The moved claim " + inst.move + " must fail exactly once");
+                word = "missed"; if numel(rec.Failures) == 1, word = "caught"; end
+                fprintf("figproof-moved %s %s %s\n", inst.figure, inst.move, word);
+            end
         end
 
         function plotTrueDraws(testCase, Row)
@@ -213,36 +228,28 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
     end
 
     methods (Access = protected)
-        function check_fig_2_2_6(testCase, out)
+        function inst = check_fig_2_2_6(testCase, out)
             % f(x) = x - cos x has f'(x) = 1 + sin x >= 0, zero only at
             % isolated points, so f is strictly increasing and has one root.
             % Oracle: fzero. The eigenvalue is f'(x*) = 1 + sin x* > 0, so
             % the point is unstable.
-            pt = out.Point;
-            xs = fzero(@(x) x - cos(x), out.Values.x0);
-            testCase.verifyEqual(pt.U, xs, AbsTol = 1e-9);
-            testCase.verifyEqual(pt.Eigenvalues, 1 + sin(xs), AbsTol = 1e-8);
-            testCase.verifyFalse(pt.Stable);
+            inst = figproof.inst.fig_2_2_6(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.equilibrium1d(testCase, inst, out.Point, Group = "Point");
         end
 
-        function check_fig_9_3_2(testCase, out)
+        function inst = check_fig_9_3_2(testCase, out)
             % Oracle: ode45 on the same equations with RelTol = AbsTol =
             % 1e-12, up to the first output time at or after t = 1. The
             % horizon is short because the flow is chaotic: nearby orbits
             % separate, so a long comparison would measure the separation,
             % not the solver.
-            v = out.Values;
-            tr = out.Trajectory;
-            testCase.verifyEqual(tr.T(end), v.tspan(2), AbsTol = 1e-12);
-            k = find(tr.T >= 1, 1);
-            f = @(t, u) [v.sigma*(u(2) - u(1)); v.r*u(1) - u(2) - u(1)*u(3); u(1)*u(2) - v.b*u(3)];
-            [~, U] = ode45(f, [0 tr.T(k)], v.x0(:), odeset(RelTol = 1e-12, AbsTol = 1e-12));
-            err = norm(tr.X(k, :) - U(end, :)) / norm(U(end, :));
-            fprintf("strogatz-err 9.3.2 %.3g\n", err);
-            testCase.verifyLessThan(err, 1e-6);
+            inst = figproof.inst.fig_9_3_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.trajectory(testCase, inst, out.Trajectory, Group = "Trajectory");
         end
 
-        function check_fig_6_4_7(testCase, out)
+        function inst = check_fig_6_4_7(testCase, out)
             % x' = x(3 - x - 2y), y' = y(2 - x - y). Equilibria: x = 0 or x = 3 - 2y,
             % and y = 0 or y = 2 - x, which gives (0,0), (0,2), (3,0) and (1,1).
             % J = [3 - 2x - 2y, -2x; -y, 2 - x - 2y]:
@@ -251,40 +258,16 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             %   (3,0): [-3 -6; 0 -1], eigenvalues -3 and -1, stable node;
             %   (1,1): [-1 -2; -1 -1], eigenvalues -1 +- sqrt(2), a saddle.
             % The guesses in Values.points are listed in that order. The eigenvalues
-            % are also checked against eig of a central-difference Jacobian.
-            expected = [0 0; 0 2; 3 0; 1 1];
-            stable = [false true true false];
-            m = out.Model;
-            for k = 1:4
-                pt = out.Points{k};
-                testCase.verifyEqual(pt.U', expected(k, :), AbsTol = 1e-9);
-                % All four eigenvalue pairs are real. pt.Eigenvalues is complex-typed,
-                % and sort orders complex values by magnitude, so sort the real parts.
-                ev = eig(cdJacobian(m, pt.U));
-                testCase.verifyEqual(imag(pt.Eigenvalues), zeros(size(pt.Eigenvalues)), AbsTol = 1e-9);
-                testCase.verifyEqual(sort(real(pt.Eigenvalues)), sort(real(ev)), AbsTol = 1e-6);
-                testCase.verifyEqual(pt.Stable, stable(k));
-            end
-            ax = out.App.Axes;
-            testCase.verifyNumElements(findall(ax, "Tag", "pc-equilibrium-stable"), 2);
-            testCase.verifyNumElements(findall(ax, "Tag", "pc-equilibrium-unstable"), 2);
-            testCase.verifyNumElements(findall(ax, "Tag", "pc-nullcline"), 2);
-            testCase.verifyNumElements(findall(ax, "Tag", "pc-trajectory"), 4);
-            % Each orbit starts at its point in Values.points and runs forward over
-            % [0 T]. The oracle is ode45 from the same start and T.
-            v = out.Values;
-            f = @(t, u) [u(1)*(3 - u(1) - 2*u(2)); u(2)*(2 - u(1) - u(2))];
-            for k = 1:4
-                tr = out.Trajectories{k};
-                testCase.verifyEqual(tr.X(1, :), v.points(k, :), AbsTol = 1e-12);
-                testCase.verifyEqual(tr.T(end), v.T, AbsTol = 1e-12);
-                [~, U] = ode45(f, [0 v.T], v.points(k, :).', ...
-                    odeset(RelTol = 1e-12, AbsTol = 1e-14));
-                testCase.verifyEqual(tr.X(end, :), U(end, :), AbsTol = 1e-3);
-            end
+            % are also checked against eig of the analytic J.
+            inst = figproof.inst.fig_6_4_7(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.equilibria(testCase, inst, out.Points, Group = "Points");
+            figproof.claims(testCase, inst, out.App, "App");
+            figproof.trajectory(testCase, inst, out.Trajectories, Group = "Trajectories");
         end
 
-        function check_fig_3_4_2(testCase, out)
+        function inst = check_fig_3_4_2(testCase, out)
+            inst = [];
             % f(x, r) = r x - x^3, f_x = r - 3x^2, f_r = x. On x = 0, f_x = r and
             % f_r = 0, so both vanish at (0, 0): a branch point at r = 0. The other
             % branch through it is r = x^2, where f_x = r - 3r = -2r.
@@ -303,7 +286,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyTrue(any(x < -0.9) && any(x > 0.9), "Both halves of r = x^2");
         end
 
-        function check_fig_3_6_2(testCase, out)
+        function inst = check_fig_3_6_2(testCase, out)
+            inst = [];
             % f(x) = h + r x - x^3. A fold has f = 0 and f_x = r - 3x^2 = 0, so
             % r = 3x^2 and h = -r x + x^3 = -2x^3. Then 27 h^2 = 108 x^6 = 4 r^3.
             % At r = 1 the folds of the h branch sit at x = -+1/sqrt(3), so
@@ -328,7 +312,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyTrue(any(x < 0) && any(x > 0), "The curve passes the cusp");
         end
 
-        function check_fig_8_3_4(testCase, out)
+        function inst = check_fig_8_3_4(testCase, out)
+            inst = [];
             % f = a - x - 4xy/u, g = b x (1 - y/u), u = 1 + x^2. g = 0 with x > 0
             % gives y = u; then f = a - 5x = 0, so x* = a/5 and y* = 1 + a^2/25.
             % At the equilibrium:
@@ -355,7 +340,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyEqual([min(a(:, 1)) max(a(:, 1))], ends, AbsTol = 1e-3);
         end
 
-        function check_fig_9_5_1(testCase, out)
+        function inst = check_fig_9_5_1(testCase, out)
+            inst = [];
             % At C+- = (+-sqrt(b(r-1)), +-sqrt(b(r-1)), r-1) the Jacobian of the
             % Lorenz equations has the characteristic polynomial
             %   lambda^3 + (sigma + b + 1) lambda^2 + b(sigma + r) lambda + 2 b sigma (r - 1).
@@ -391,7 +377,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             fprintf("strogatz-info 9.5.1 lowest r %.6g, largest period %.6g\n", min(lc.Alpha), max(lc.Period));
         end
 
-        function check_fig_8_4_3(testCase, out)
+        function inst = check_fig_8_4_3(testCase, out)
+            inst = [];
             % Equilibria: y = 0 and x - x^2 = 0, so (0, 0) and (1, 0). At (1, 0) the
             % Jacobian is [0 1; -1 mu + c]; with c = 1, tau = mu + 1 and Delta = 1, so
             % the Hopf point is at mu = -1 with omega = 1. The cycles grow from there
@@ -423,7 +410,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             end
         end
 
-        function check_fig_10_1_3(testCase, out)
+        function inst = check_fig_10_1_3(testCase, out)
+            inst = [];
             % The map is x(n+1) = cos x(n). Each returned iterate must be the cosine of
             % the one before. A fixed point solves x = cos x (oracle: fzero), and its
             % multiplier is the derivative -sin x*. cobweb must return the same
@@ -445,7 +433,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             end
         end
 
-        function check_fig_10_3_4(testCase, out)
+        function inst = check_fig_10_3_4(testCase, out)
+            inst = [];
             % F(x) = r x (1 - x), F'(x) = r (1 - 2x). Fixed points: x = 0 with
             % multiplier r, and x* = 1 - 1/r with multiplier r (1 - 2 + 2/r) = 2 - r.
             % So the branch point (multiplier 1 on both) is at r = 1, and x* has a
@@ -480,7 +469,8 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyEqual(pd2.P(d(2).FreeIndex), 1 + sqrt(6), AbsTol = 1e-6);
         end
 
-        function check_fig_12_2_2(testCase, out)
+        function inst = check_fig_12_2_2(testCase, out)
+            inst = [];
             % One step of the Henon map x' = 1 - a x^2 + y, y' = b x, applied to every
             % start point as array arithmetic, is the oracle for the ensemble image.
             v = out.Values;
@@ -490,56 +480,20 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             testCase.verifyEqual(out.Result.Final, F, AbsTol = 1e-14);
         end
 
-        function check_fig_5_2_8(testCase, out)
+        function inst = check_fig_5_2_8(testCase, out)
             % x' = y, y' = -k x - c y has J = [0 1; -k -c], so tau = -c and
             % Delta = k = 1. The type follows from tau^2 - 4 Delta = c^2 - 4 and the
             % sign of tau: c < -2 unstable node, -2 < c < 0 unstable spiral,
-            % 0 < c < 2 stable spiral, c > 2 stable node. Points within 1e-6 of
-            % c = -2, 0, 2 sit on a boundary and are not checked for type.
+            % 0 < c < 2 stable spiral, c > 2 stable node. Rows in linearType's
+            % skip band (under 7.5e-7 of c = -2, 0, 2) are not checked for type,
+            % which AllowSkip = true allows (ruling 30).
             % tdplot must draw the path at (tau, Delta), the parabola Delta = tau^2/4
             % and the two axis lines.
-            br = out.Branch;
-            tbl = br.classify();
-            c = tbl.Alpha;
-            testCase.verifyEqual(tbl.T, -c, AbsTol = 1e-8);
-            testCase.verifyEqual(tbl.D, ones(size(c)), AbsTol = 1e-8);
-            type = string(tbl.Type);
-            region = {c < -2 - 1e-6, abs(c + 1) < 1 - 1e-6, abs(c - 1) < 1 - 1e-6, c > 2 + 1e-6};
-            names = ["unstable node" "unstable spiral" "stable spiral" "stable node"];
-            for k = 1:4
-                testCase.verifyNotEmpty(type(region{k}), names(k));
-                testCase.verifyTrue(all(type(region{k}) == names(k)), names(k));
-            end
-            f = figure(Visible = "off");
-            testCase.addTeardown(@() delete(f));
-            ax = axes(f);
-            br.tdplot(Parent = ax);
-            path = findall(ax, "Tag", "pc-td-path");
-            testCase.verifyNumElements(path, 1);
-            testCase.verifyEqual(path.XData(:), tbl.T, AbsTol = 1e-12);
-            testCase.verifyEqual(path.YData(:), tbl.D, AbsTol = 1e-12);
-            parabola = findall(ax, "Tag", "pc-td-parabola");
-            testCase.verifyNumElements(parabola, 1);
-            testCase.verifyEqual(parabola.YData, parabola.XData.^2/4, AbsTol = 1e-12);
-            testCase.verifyNumElements(findall(ax, "Tag", "pc-td-axis"), 2);
+            inst = figproof.inst.fig_5_2_8(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.linearType(testCase, inst, out.Branch, Group = "Branch", AllowSkip = true);
         end
     end
-end
-
-function J = cdJacobian(m, u, varargin)
-% The Jacobian of m.rhs at U by central differences with step 1e-6. VARARGIN
-% is the parameter argument of m.rhs, left out for a model without
-% parameters. It does not use the engine's symbolic Jacobian, so it is an
-% independent oracle for eigenvalues.
-u = u(:);
-n = numel(u);
-J = zeros(n);
-h = 1e-6;
-for k = 1:n
-    e = zeros(n, 1);
-    e(k) = h;
-    J(:, k) = (m.rhs(u + e, varargin{:}) - m.rhs(u - e, varargin{:})) / (2*h);
-end
 end
 
 function d = splitDistance(mu, c)
