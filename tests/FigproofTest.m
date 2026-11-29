@@ -950,6 +950,21 @@ classdef FigproofTest < matlab.unittest.TestCase
                 testCase.verifyNumElements(rec.Failures, bad{k, 3}, bad{k, 4});
                 testCase.verifyTrue(contains(rec.Failures(1), bad{k, 4}), bad{k, 4});
             end
+            % On the fold x + r - x^2 at x = 0, r = 0, F(x) = x and det(DF - I) = 0
+            % hold but dF/dr = 1, so the point is an LP and not a BP: the
+            % smallest singular value of [DF - I, dF/dr] is 1.
+            fold = foldMapInstance();
+            q = linspace(0, 1, 5).';
+            lp = mapMimic(1, 0, q, sqrt(q), 1 - 2*sqrt(q), 1, special("LP", 0, 0, struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.map(rec, fold, lp, "LP");
+            testCase.verifyEmpty(rec.Failures, "fold LP");
+            bp = mapMimic(1, 0, q, sqrt(q), 1 - 2*sqrt(q), 1, special("BP", 0, 0, struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.map(rec, fold, bp, "BP");
+            testCase.verifyNumElements(rec.Failures, 1, "fold BP");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.16 T7 BP points sigma_min")), ...
+                "fold BP sigma_min");
         end
 
         function mapAndCycleVerifiersRefuseBadInstances(testCase)
@@ -1121,6 +1136,16 @@ inst = struct("figure", "0.0.12", "theorems", "T7", ...
     "f", @(x, p) p(1)*x*(1 - x), "J", @(x, p) p(1)*(1 - 2*x), ...
     "pbase", 0.5, "pnames", "r", "box", [0 1], ...
     "pbox", [0.3 3.6], "isMap", true, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
+end
+
+function inst = foldMapInstance()
+% The fold map x -> x + r - x^2 at r = 0.
+import figproof.internal.claim
+inst = struct("figure", "0.0.16", "theorems", "T7", ...
+    "f", @(x, p) x + p(1) - x^2, "J", @(x, p) 1 - 2*x, ...
+    "pbase", 0, "pnames", "r", "box", [-1 1], ...
+    "pbox", [-0.5 1], "isMap", true, "claims", [], "move", "count");
 inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
 end
 
