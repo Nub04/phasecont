@@ -174,3 +174,28 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 9.5.1 | the cycles reach r < r_H - 1 | claim | T6 | `below rH - 1` |
 | 9.5.1 | ode45 orbit closes, below 1e-5 | bound claim | T6 | `closure and midpoint` |
 | 9.5.1 | ode45 orbit passes the mesh midpoint, below 1e-5 | bound claim | T6 | `closure and midpoint` |
+| 8.4.3 | one H point | claim, and the H points step of `locus` | T5 | `H count` |
+| 8.4.3 | H parameter against mu = -c, AbsTol 1e-6 | claim, and the trace step of `locus` | T5 | `H mu` |
+| 8.4.3 | omega against 1, AbsTol 1e-6 | claim, and the omega step of `locus` | T5 | `H omega` |
+| 8.4.3 | c on the first HOM row against c, AbsTol 1e-8 | claim | T6 | `c at start` |
+| 8.4.3 | mu on the first HOM row and the last HOM row with mu at least bracket(1) + 1e-4, against the ode45 manifold-splitting oracle, AbsTol 1e-4 (ruling 50) | claim, and the saddle steps of `homoclinic` | T6 | `mu against the oracle` |
+| 10.1.3 | N + 1 iterates | claim | T7 | `iterate count` |
+| 10.1.3 | each iterate against cos of the one before, RelTol 1e-15 | claim, and the orbit step of `map` | T7 | `iterates [tol iterate]` |
+| 10.1.3 | cobweb orbit equals the trajectory, and its four tags drawn | claim | T7 | `cobweb` |
+| 10.1.3 | fixed point against fzero of x - cos x, AbsTol 1e-12 | claim, and the fixed step of `map` | T7 | `fixed point` |
+| 10.1.3 | multiplier against -sin x*, AbsTol 1e-12 | claim, and the fixed multipliers step of `map` | T7 | `multiplier` |
+| 10.3.4 | one BP point on the branch x = 0 | claim, and the BP points step of `map` | T7 | `BP count` |
+| 10.3.4 | BP parameter against r = 1, AbsTol 1e-6 | claim | T7 | `BP r` |
+| 10.3.4 | U against 1 - 1/r on the x* branch, AbsTol 1e-9 | claim, and the fixed step of `map` | T7 | `x* branch` |
+| 10.3.4 | multipliers there against 2 - r, AbsTol 1e-8 | claim, and the fixed multipliers step of `map` | T7 | `x* multiplier` |
+| 10.3.4 | the x* branch reaches the end of its bounds | claim | T7 | `reaches r` |
+| 10.3.4 | one PD point on the x* branch | claim, and the PD points step of `map` | T7 | `PD count` |
+| 10.3.4 | PD parameter against r = 3, AbsTol 1e-6 | claim | T7 | `PD r` |
+| 10.3.4 | PD point against x = 2/3, AbsTol 1e-6 | claim | T7 | `PD x` |
+| 10.3.4 | U against 1 - 1/r on the doubling start branch, AbsTol 1e-9 | claim, and the fixed step of `map` | T7 | `fixed branch` |
+| 10.3.4 | the switched branch has Iterate 2 | claim | T7 | `iterate` |
+| 10.3.4 | the 2-cycle closes under F^2, AbsTol 1e-9 | claim, and the fixed step of `map` with k = 2 | T7 | `2-cycle closure` |
+| 10.3.4 | one PD point on the 2-cycle branch | claim, and the PD points step of `map` with k = 2 | T7 | `PD2 count` |
+| 10.3.4 | PD2 parameter against r = 1 + sqrt(6), AbsTol 1e-6 | claim | T7 | `PD2 r` |
+| 12.2.2 | Final has size [2 n^2] | claim | T7 | `final size` |
+| 12.2.2 | Final against one step of the map formula, AbsTol 1e-14 | claim, and the image step of `map` | T7 | `image [tol image]` |

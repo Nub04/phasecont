@@ -806,6 +806,177 @@ classdef FigproofTest < matlab.unittest.TestCase
                 "figproof:badInstance", "EP on an LP curve");
             testCase.verifyEmpty(rec.Failures);
         end
+
+        function cycleChecksPeriods(testCase)
+            inst = flow843Instance();
+            lc = cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1]);
+            rec = figproof.internal.RecordingCase;
+            figproof.cycle(rec, inst, lc, Group = "Cycles");
+            testCase.verifyEmpty(rec.Failures);
+            bad = { ...
+                cycleMimic("LC", [-0.95; -0.9], [6.3; -7], [-0.9; 1]), 1, "periods positive"; ...
+                cycleMimic("EP", [-0.95; -0.9], [6.3; 7], [-0.9; 1]), 1, "type LC"; ...
+                cycleMimic("LC", zeros(0, 1), zeros(0, 1), [-0.9; 1]), 1, "cycles found"; ...
+                cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1.1]), 1, "parameters differ"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.cycle(rec, inst, bad{k, 1}, Group = "Cycles");
+                testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
+            end
+        end
+
+        function homoclinicChecksRows(testCase)
+            inst = flow843Instance();
+            rec = figproof.internal.RecordingCase;
+            figproof.homoclinic(rec, inst, homMimic(zeros(2, 2)), Group = "Homoclinic");
+            testCase.verifyEmpty(rec.Failures);
+            % (1, 0) is an equilibrium but a focus at mu = -0.9, c = 1. At (-0.5, 0)
+            % f = (0, -0.75), and J there is still a saddle.
+            bad = { ...
+                [0 0; 1 0], 1, "saddle eigenvalues"; ...
+                [0 0; -0.5 0], 1, "saddle f = 0"; ...
+                zeros(1, 2), 1, "saddles per row"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.homoclinic(rec, inst, homMimic(bad{k, 1}), Group = "Homoclinic");
+                testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
+            end
+        end
+
+        function mapChecksAnOrbit(testCase)
+            inst = logisticMapInstance();
+            x = zeros(6, 1); x(1) = 0.2;
+            for k = 1:5
+                x(k + 1) = 0.5*x(k)*(1 - x(k));
+            end
+            tr = struct("T", (0:5).', "X", x, "P", 0.5);
+            rec = figproof.internal.RecordingCase;
+            figproof.map(rec, inst, tr, "orbit");
+            testCase.verifyEmpty(rec.Failures);
+            off = tr; off.X(4) = off.X(4) + 1e-9;
+            short = tr; short.X = x(1); short.T = 0;
+            moved = tr; moved.P = 0.6;
+            bad = {off, 1, "orbit iterates"; short, 1, "orbit steps"; moved, 2, "parameters differ"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, bad{k, 1}, "orbit");
+                testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
+            end
+        end
+
+        function mapChecksAnImage(testCase)
+            inst = henonInstance();
+            ens = henonImage();
+            rec = figproof.internal.RecordingCase;
+            figproof.map(rec, inst, ens, "image", Group = "Result");
+            testCase.verifyEmpty(rec.Failures);
+            off = ens; off.Final = off.Final + 1e-10;
+            half = ens; half.Job.TSpan = [0 1.5];
+            split = ens; split.P(1, 2) = 1.3;
+            moved = ens; moved.P(1, :) = 1.3;
+            bad = {off, 1, "image [tol image]"; half, 1, "image steps"; ...
+                split, 2, "parameters shared"; moved, 2, "parameters differ"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, bad{k, 1}, "image", Group = "Result");
+                testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
+            end
+        end
+
+        function mapChecksFixedPoints(testCase)
+            inst = logisticMapInstance();
+            none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+            r = linspace(1.5, 2.5, 5).';
+            u = 1 - 1./r;
+            rc = 3.2;
+            xc = cyclePoint(rc);
+            good = { ...
+                mapMimic(1, 0.5, r, u, 2 - r, 1, none), ...
+                struct("Label", "EP", "U", 0, "P", 0.5, "Eigenvalues", 0.5), ...
+                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 2, none)};
+            for k = 1:numel(good)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, good{k}, "fixed");
+                testCase.verifyEmpty(rec.Failures);
+            end
+            % The shifted U carries its own multipliers r (1 - 2u), so only the
+            % fixed-point step fails.
+            us = u + 1e-6;
+            bad = { ...
+                mapMimic(1, 0.5, r, us, r.*(1 - 2*us), 1, none), 1, "fixed F^k(x) = x"; ...
+                mapMimic(1, 0.5, r, u, 2 - r + 0.1, 1, none), 1, "fixed multipliers"; ...
+                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 1, none), 2, "fixed F^k(x) = x"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, bad{k, 1}, "fixed");
+                testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
+            end
+        end
+
+        function mapChecksBifurcationPoints(testCase)
+            inst = logisticMapInstance();
+            none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+            r = linspace(0.5, 3.5, 7).';
+            z = zeros(7, 1);
+            rd = 1 + sqrt(6);
+            s = special("PD", cyclePoint(rd), rd, struct());
+            s.Iterate = 2;
+            bare = special("PD", cyclePoint(rd), rd, struct());
+            good = { ...
+                mapMimic(1, 0.5, r, z, r, 1, special("BP", 0, 1, struct())), "BP"; ...
+                mapMimic(1, 0.5, r, 1 - 1./r, 2 - r, 1, special("PD", 2/3, 3, struct())), "PD"; ...
+                mapMimic(1, 0.5, 3.2, cyclePoint(3.2), 4 + 2*3.2 - 3.2^2, 2, s), "PD"; ...
+                mapMimic(1, 0.5, r, z, r, 1, special("LP", 0, 1, struct())), "LP"};
+            for k = 1:size(good, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, good{k, 1}, good{k, 2});
+                testCase.verifyEmpty(rec.Failures);
+            end
+            % A point without Iterate is read with k = 1, so the 2-cycle point fails
+            % F(x) = x as well as the PD test.
+            bad = { ...
+                mapMimic(1, 0.5, r, z, r, 1, special("LP", 0, 0.5, struct())), "LP", 1, "LP points det(DF^k - I)"; ...
+                mapMimic(1, 0.5, r, z, r, 1, special("BP", 0, 0.5, struct())), "BP", 1, "BP points sigma_min"; ...
+                mapMimic(1, 0.5, 3.2, cyclePoint(3.2), 4 + 2*3.2 - 3.2^2, 2, bare), "PD", 2, "PD points F^k(x) = x"; ...
+                mapMimic(1, 0.5, r, z, r, 1, none), "BP", 1, "BP points found"};
+            for k = 1:size(bad, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.map(rec, inst, bad{k, 1}, bad{k, 2});
+                testCase.verifyNumElements(rec.Failures, bad{k, 3}, bad{k, 4});
+                testCase.verifyTrue(contains(rec.Failures(1), bad{k, 4}), bad{k, 4});
+            end
+        end
+
+        function mapAndCycleVerifiersRefuseBadInstances(testCase)
+            flow = flow843Instance();
+            logi = logisticMapInstance();
+            lc = cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1]);
+            rec = figproof.internal.RecordingCase;
+            testCase.verifyError(@() figproof.map(rec, flow, struct(), "orbit"), ...
+                "figproof:badInstance", "map on a flow");
+            testCase.verifyError(@() figproof.cycle(rec, logi, lc, Group = "Cycles"), ...
+                "figproof:badInstance", "cycle on a map");
+            testCase.verifyError(@() figproof.homoclinic(rec, logi, homMimic(zeros(2, 2)), ...
+                Group = "Homoclinic"), "figproof:badInstance", "homoclinic on a map");
+            testCase.verifyError(@() figproof.cycle(rec, flow, lc), ...
+                "figproof:badInstance", "cycle without a group");
+            testCase.verifyError(@() figproof.cycle(rec, flow, lc, Group = "Homoclinic"), ...
+                "figproof:badInstance", "cycle without a closure claim");
+            testCase.verifyError(@() figproof.homoclinic(rec, flow, homMimic(zeros(2, 2)), ...
+                Group = "Cycles"), "figproof:badInstance", "homoclinic without an oracle claim");
+            testCase.verifyError(@() figproof.map(rec, logi, struct("Label", "H", "U", 0, "P", 0.5), ...
+                "fixed"), "figproof:badInstance", "fixed on an H point");
+            lp = mapMimic(1, 0.5, 1, 0, 1, 1, special("BP", 0, 1, struct()));
+            lp.Type = "LP";
+            testCase.verifyError(@() figproof.map(rec, logi, lp, "BP"), ...
+                "figproof:badInstance", "BP on an LP branch");
+            testCase.verifyEmpty(rec.Failures);
+        end
     end
 end
 
@@ -941,6 +1112,75 @@ end
 function s = special(label, u, p, data)
 % A struct with the Point properties locus reads.
 s = struct("Label", string(label), "U", u, "P", p, "Data", {data});
+end
+
+function inst = logisticMapInstance()
+% The logistic map x -> r x (1 - x) at r = 0.5.
+import figproof.internal.claim
+inst = struct("figure", "0.0.12", "theorems", "T7", ...
+    "f", @(x, p) p(1)*x*(1 - x), "J", @(x, p) p(1)*(1 - 2*x), ...
+    "pbase", 0.5, "pnames", "r", "box", [0 1], ...
+    "pbox", [0.3 3.6], "isMap", true, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
+end
+
+function inst = henonInstance()
+% The Henon map (x, y) -> (1 - a x^2 + y, b x) at a = 1.4, b = 0.3.
+import figproof.internal.claim
+f = @(x, p) [1 - p(1)*x(1)^2 + x(2); p(2)*x(1)];
+J = @(x, p) [-2*p(1)*x(1) 1; p(2) 0];
+inst = struct("figure", "0.0.13", "theorems", "T7", "f", f, "J", J, ...
+    "pbase", [1.4; 0.3], "pnames", {["a" "b"]}, "box", [-1.5 1.5; -0.4 0.4], ...
+    "pbox", [0.5 1.5; 0.1 0.5], "isMap", true, "claims", [], "move", "count");
+inst.claims = claim("count", "Result", @(o) size(o.Final, 2), 4, AbsTol = 0.5);
+end
+
+function inst = flow843Instance()
+% x' = y, y' = mu y + x - x^2 + c x y at (mu, c) = (-0.9, 1).
+import figproof.internal.claim
+f = @(x, p) [x(2); p(1)*x(2) + x(1) - x(1)^2 + p(2)*x(1)*x(2)];
+J = @(x, p) [0 1; 1 - 2*x(1) + p(2)*x(2), p(1) + p(2)*x(1)];
+inst = struct("figure", "0.0.14", "theorems", "T6", "f", f, "J", J, ...
+    "pbase", [-0.9; 1], "pnames", {["mu" "c"]}, "box", [-1 2; -1.5 1.5], ...
+    "pbox", [-1.5 -0.5; 0.5 1.5], "isMap", false, "claims", [], "move", "closure count");
+inst.claims = [ ...
+    claim("closure count", "Cycles", @(o) numel(o.Period), 2, AbsTol = 0.5), ...
+    claim("oracle rows", "Homoclinic", @(o) size(o.Alpha, 1), 2, AbsTol = 0.5)];
+end
+
+function lc = cycleMimic(type, alpha, period, p)
+% A struct with the Branch properties cycle reads.
+none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+lc = struct("Type", type, "FreeIndex", 1, "P", p, "Alpha", alpha, ...
+    "Period", period, "Specials", none);
+end
+
+function hom = homMimic(x0)
+% A struct with the Branch properties homoclinic reads, at (mu, c) = (-0.9, 1).
+none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+hom = struct("Type", "HOM", "FreeIndex", [1 2], "P", [-0.9; 1], ...
+    "Alpha", [-0.9 1; -0.9 1], "X0", x0, "Specials", none);
+end
+
+function ens = henonImage()
+% A struct with the EnsembleResult properties map "image" reads: one step
+% of the Henon map at a = 1.4, b = 0.3 from four start points.
+x0 = [0 0.5 -0.5 1; 0 0.1 -0.1 0.2];
+ens = struct("X0", x0, "P", repmat([1.4; 0.3], 1, 4), "Job", struct("TSpan", [0 1]), ...
+    "Final", [1 - 1.4*x0(1, :).^2 + x0(2, :); 0.3*x0(1, :)]);
+end
+
+function br = mapMimic(free, p, alpha, u, ev, k, sp)
+% A struct with the Branch properties map reads; points(label) filters SP.
+br = struct("Type", "EP", "FreeIndex", free, "P", p, "Alpha", alpha, "U", u, ...
+    "Eigenvalues", ev, "Iterate", k, "Specials", sp, ...
+    "points", @(label) sp(string({sp.Label}) == label));
+end
+
+function x = cyclePoint(r)
+% One point of the 2-cycle of the logistic map, from
+% r^2 x^2 - r (r + 1) x + (r + 1) = 0.
+x = ((r + 1) + sqrt((r - 3)*(r + 1)))/(2*r);
 end
 
 function ok = verifyEqualPasses(a, e, absTol, relTol)

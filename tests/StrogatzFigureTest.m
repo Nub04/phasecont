@@ -330,67 +330,43 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             inst = figproof.inst.fig_9_5_1(out.Values);
             figproof.tieRhs(testCase, inst, out.Model);
             figproof.locus(testCase, inst, out.Branch, "H", Group = "Branch");
-            figproof.claims(testCase, inst, out.Cycles, "Cycles");
+            figproof.cycle(testCase, inst, out.Cycles, Group = "Cycles");
         end
 
         function inst = check_fig_8_4_3(testCase, out)
-            inst = [];
             % Equilibria: y = 0 and x - x^2 = 0, so (0, 0) and (1, 0). At (1, 0) the
             % Jacobian is [0 1; -1 mu + c]; with c = 1, tau = mu + 1 and Delta = 1, so
             % the Hopf point is at mu = -1 with omega = 1. The cycles grow from there
             % until they meet the saddle at the origin at mu_c. Oracle for mu_c: fzero
-            % of splitDistance (see that function) over the bracket in Values.
-            v = out.Values;
-            b = out.Branch;
-            hp = b.points("H");
-            testCase.verifyNumElements(hp, 1);
-            % The check reads the refined point (Point.P), since Point.Index is the
-            % neighbouring grid row.
-            testCase.verifyEqual(hp.P(b.FreeIndex), -1, AbsTol = 1e-6);
-            testCase.verifyEqual(hp.Data.omega, 1, AbsTol = 1e-6);
-            hom = out.Homoclinic;
-            testCase.verifyEqual(hom.Alpha(1, 2), v.c, AbsTol = 1e-8);
-            fprintf("strogatz-info 8.4.3 HOM points %d, last c %.6g mu %.6g, LC index %d\n", ...
-                size(hom.Alpha, 1), hom.Alpha(end, 2), hom.Alpha(end, 1), out.Index);
+            % of figproof.internal.splitDistance over the bracket in Values.
+            % The checks on the H point read the refined point (Point.P), since
+            % Point.Index is the neighbouring grid row.
             % The bracket in Values holds a sign change only for rows whose mu is
             % inside it. The last HOM point (c = 1.1, mu about -0.95268) is outside,
-            % so the check takes the first row and the last row whose mu is at least
-            % bracket(1) + 1e-4, the asserted AbsTol, so the oracle root cannot sit
-            % at the bracket edge.
-            kLast = find(hom.Alpha(:, 1) >= v.bracket(1) + 1e-4, 1, "last");
-            for k = unique([1 kLast])
-                c = hom.Alpha(k, 2);
-                muc = fzero(@(mu) splitDistance(mu, c), v.bracket);
-                fprintf("strogatz-err 8.4.3 c %.6g mu %.10g oracle %.10g\n", c, hom.Alpha(k, 1), muc);
-                testCase.verifyEqual(hom.Alpha(k, 1), muc, AbsTol = 1e-4);
-            end
+            % so the oracle claim takes the first row and the last row whose mu is at
+            % least bracket(1) + 1e-4, the asserted AbsTol, so the oracle root cannot
+            % sit at the bracket edge (figproof.internal.homRows).
+            inst = figproof.inst.fig_8_4_3(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.locus(testCase, inst, out.Branch, "H", Group = "Branch");
+            figproof.homoclinic(testCase, inst, out.Homoclinic, Group = "Homoclinic");
+            hom = out.Homoclinic;
+            fprintf("strogatz-info 8.4.3 HOM points %d, last c %.6g mu %.6g, LC index %d\n", ...
+                size(hom.Alpha, 1), hom.Alpha(end, 2), hom.Alpha(end, 1), out.Index);
         end
 
         function inst = check_fig_10_1_3(testCase, out)
-            inst = [];
             % The map is x(n+1) = cos x(n). Each returned iterate must be the cosine of
             % the one before. A fixed point solves x = cos x (oracle: fzero), and its
             % multiplier is the derivative -sin x*. cobweb must return the same
             % iterates as simulate over [0 N] and draw its four tagged parts.
-            v = out.Values;
-            x = out.Trajectory.X(:, 1);
-            testCase.verifyNumElements(x, v.N + 1);
-            testCase.verifyEqual(x(2:end), cos(x(1:end-1)), RelTol = 1e-15);
-            xs = fzero(@(x) x - cos(x), v.guess);
-            testCase.verifyEqual(out.Point.U, xs, AbsTol = 1e-12);
-            testCase.verifyEqual(out.Point.Eigenvalues, -sin(xs), AbsTol = 1e-12);
-            f = figure(Visible = "off");
-            testCase.addTeardown(@() delete(f));
-            ax = axes(f);
-            [~, tr] = phasecont.cobweb(out.Model, v.x0, v.N, Parent = ax);
-            testCase.verifyEqual(tr.X, out.Trajectory.X);
-            for tag = ["pc-cobweb-graph" "pc-cobweb-diagonal" "pc-cobweb" "pc-start"]
-                testCase.verifyNotEmpty(findall(ax, "Tag", tag), tag);
-            end
+            inst = figproof.inst.fig_10_1_3(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.map(testCase, inst, out.Trajectory, "orbit", Group = "Trajectory");
+            figproof.map(testCase, inst, out.Point, "fixed", Group = "Point");
         end
 
         function inst = check_fig_10_3_4(testCase, out)
-            inst = [];
             % F(x) = r x (1 - x), F'(x) = r (1 - 2x). Fixed points: x = 0 with
             % multiplier r, and x* = 1 - 1/r with multiplier r (1 - 2 + 2/r) = 2 - r.
             % So the branch point (multiplier 1 on both) is at r = 1, and x* has a
@@ -400,40 +376,31 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             % p + q = (r + 1)/r and p q = (r + 1)/r^2. Its multiplier is
             % F'(p) F'(q) = r^2 (1 - 2(p + q) + 4 p q) = -r^2 + 2r + 4, which is -1 at
             % r^2 - 2r - 5 = 0, r = 1 + sqrt(6).
+            % The claims read the refined parameters (Point.P), since Point.Index is
+            % the grid row next to the point.
+            inst = figproof.inst.fig_10_3_4(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
             t = out.Transcritical;
-            bp = t(1).points("BP");
-            testCase.verifyNumElements(bp, 1);
-            % Point.Index is the grid row next to the point, so read the refined parameters.
-            testCase.verifyEqual(bp.P(t(1).FreeIndex), 1, AbsTol = 1e-6);
-            r = t(2).Alpha;
-            testCase.verifyEqual(t(2).U, 1 - 1./r, AbsTol = 1e-9);
-            testCase.verifyEqual(t(2).Eigenvalues, 2 - r, AbsTol = 1e-8);
-            testCase.verifyGreaterThan(max(r), 1.9);
             d = out.Doubling;
-            pd = d(1).points("PD");
-            testCase.verifyNumElements(pd, 1);
-            testCase.verifyEqual(pd.P(d(1).FreeIndex), 3, AbsTol = 1e-6);
-            testCase.verifyEqual(pd.U, 2/3, AbsTol = 1e-6);
-            testCase.verifyEqual(d(1).U, 1 - 1./d(1).Alpha, AbsTol = 1e-9);
-            testCase.verifyEqual(d(2).Iterate, 2);
-            r2 = d(2).Alpha;
-            x0 = d(2).U;
-            x1 = r2.*x0.*(1 - x0);
-            testCase.verifyEqual(r2.*x1.*(1 - x1), x0, AbsTol = 1e-9);
-            pd2 = d(2).points("PD");
-            testCase.verifyNumElements(pd2, 1);
-            testCase.verifyEqual(pd2.P(d(2).FreeIndex), 1 + sqrt(6), AbsTol = 1e-6);
+            figproof.map(testCase, inst, t(1), "BP");
+            for k = 1:numel(t)
+                figproof.map(testCase, inst, t(k), "fixed");
+            end
+            figproof.map(testCase, inst, d(1), "PD");
+            figproof.map(testCase, inst, d(2), "PD");
+            for k = 1:numel(d)
+                figproof.map(testCase, inst, d(k), "fixed");
+            end
+            figproof.claims(testCase, inst, t, "Transcritical");
+            figproof.claims(testCase, inst, d, "Doubling");
         end
 
         function inst = check_fig_12_2_2(testCase, out)
-            inst = [];
             % One step of the Henon map x' = 1 - a x^2 + y, y' = b x, applied to every
             % start point as array arithmetic, is the oracle for the ensemble image.
-            v = out.Values;
-            X0 = out.Start;
-            F = [1 - v.a*X0(1, :).^2 + X0(2, :); v.b*X0(1, :)];
-            testCase.verifySize(out.Result.Final, size(X0));
-            testCase.verifyEqual(out.Result.Final, F, AbsTol = 1e-14);
+            inst = figproof.inst.fig_12_2_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.map(testCase, inst, out.Result, "image", Group = "Result");
         end
 
         function inst = check_fig_5_2_8(testCase, out)
@@ -450,30 +417,4 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             figproof.linearType(testCase, inst, out.Branch, Group = "Branch", AllowSkip = true);
         end
     end
-end
-
-function d = splitDistance(mu, c)
-% Signed distance on y = 0, x > 1, between the unstable and the stable
-% manifold of the saddle at the origin of x' = y, y' = mu y + x - x^2 + c x y.
-% The Jacobian there is [0 1; 1 mu], with eigenvalues (mu +- sqrt(mu^2 + 4))/2
-% and eigenvectors (1, lambda). The unstable branch leaves into x > 0, y > 0,
-% passes above the focus at (1, 0) (the flow turns clockwise there, since
-% x' = y) and first meets y = 0 going down. The stable branch, followed
-% backward in time from (1, lambda_s) eps, meets y = 0 going up. The two
-% crossings coincide at a homoclinic orbit, so d changes sign at mu_c.
-f = @(t, u) [u(2); mu*u(2) + u(1) - u(1)^2 + c*u(1)*u(2)];
-lu = (mu + sqrt(mu^2 + 4))/2;
-ls = (mu - sqrt(mu^2 + 4))/2;
-e = 1e-6;
-down = odeset(RelTol = 1e-12, AbsTol = 1e-14, Events = @(t, u) yZero(u, -1));
-up = odeset(RelTol = 1e-12, AbsTol = 1e-14, Events = @(t, u) yZero(u, 1));
-[~, ~, ~, uu] = ode45(f, [0 200], e*[1; lu], down);
-[~, ~, ~, us] = ode45(@(t, u) -f(t, u), [0 200], e*[1; ls], up);
-d = uu(1, 1) - us(1, 1);
-end
-
-function [value, isterminal, direction] = yZero(u, dir)
-value = u(2);
-isterminal = 1;
-direction = dir;
 end
