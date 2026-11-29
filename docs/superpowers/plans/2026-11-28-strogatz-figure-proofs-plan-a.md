@@ -6,7 +6,7 @@
 
 **Architecture:** Each figure gets an instance file (`tests/+figproof/+inst/fig_*.m`) that holds the model equations `f` and `J` written by hand, the parameter box and a list of claims. `figproof.tieRhs` ties the hand-written `f` and `J` to the engine's compiled model on random points, so the verifiers can use them as an independent oracle. Eight theorem verifiers, covering T1 to T7 (`equilibrium1d`, `linearType`, `equilibria`, `trajectory`, `locus`, `cycle`, `homoclinic`, `map`) check the engine's output against the theorem and then run the figure's claims. A moved-claim test proves each figure's checks can fail.
 
-**Tech Stack:** MATLAB R2026b through `scripts/matlab-win`, `matlab.unittest` (`TestCase`, `IsEqualTo`, `AbsoluteTolerance`, `RelativeTolerance`, `IsLessThan`), base MATLAB `fzero`, `eig`, `svd` and `ode45` as oracles, `RandStream("twister")` for sampling and `RandStream("mt19937ar")` for the tie draws, the existing PhaseCont API.
+**Tech Stack:** MATLAB R2026b through `scripts/matlab-win`, `matlab.unittest` (`TestCase`, `IsEqualTo`, `AbsoluteTolerance`, `RelativeTolerance`, `IsLessThan`), base MATLAB `fzero`, `eig`, `svd` and `ode45` as oracles, `RandStream("twister")` for sampling and `RandStream("twister")` for the tie draws as well, the existing PhaseCont API.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-strogatz-figure-proofs-design.md` as of commit d56291f. Read it before Task 1. The spec wins over this plan except for the rulings listed below.
 
@@ -33,21 +33,21 @@ Each line: what was decided, why, and what it costs if wrong.
 
 1. The tie freeze is the first step of the migration (Task 3), not part of the skeleton as the spec's Order says. The tie needs the twelve instance files, which the skeleton does not have. Cost if wrong: one extra MATLAB run.
 2. The spec's six Order steps become nine tasks: PROOFS.md, skeleton, instances and tie freeze, three migration tasks by verifier family, sampled test, manifest, docs. Each migration task writes its own mapping rows into `PROOFS.md` instead of one mapping step at the end. Cost if wrong: mapping rows spread over three commits.
-3. `locus` takes kind `EP` for "every row is an equilibrium" on top of LP, BP, CP and H, and `Rows = "all"` to check every row against a kind. The wrong-kind tests need it.
+3. `locus` takes kind `EP` for "every row is an equilibrium" on top of LP, BP, CP and H. When `curve.Type` equals the kind, `locus` checks every row against it. The wrong-kind tests need the `EP` kind.
 4. A verifier called with `Group = ""` runs no claims. Used when the claims sit on a different object than the theorem check (10.3.4 doubling, 12.2.2).
 5. `claims` treats an empty or NaN `actual` as a failure, and `bound` fails on an empty or NaN value. `verifyLessThan` would pass an empty array.
-6. A claim can be moved only if it is a `check` with finite `AbsTol > 0` and `RelTol < 0.8`. The shift `10 (a + r |e|)` then always lands outside the tolerance.
+6. A claim can be moved only if it is a `check` with finite `AbsTol > 0` and `RelTol < 0.8`. The shift `10 (a + r |e|)` then always lands outside the tolerance. No moved claim gains an AbsTol to meet this: all twelve keep today's AbsTol (root 1e-9, end time 1e-12, equilibria 1e-9, BP r 1e-6, LP h 1e-6, H b 1e-6, H r 1e-6, H mu 1e-6, fixed point 1e-12, PD r 1e-6, image 1e-14, T 1e-8). A RelTol-only claim is refused; if one is ever needed, the condition becomes a + r|e| > 0 entry by entry, which the proof in `moveClaim`'s header covers.
 7. `tieRhs` runs once per sampled row, not once per draw, because `f` and `J` do not change with the drawn values beyond the parameters, which the tie already draws from `pbox`.
-8. Oracles live in the claims (`fzero`, `ode45`, `homOracle`), not in the verifiers. Verifiers check the theorem only.
+8. Oracles live in the claims (`fzero`, `ode45`, `homOracle`), not in the verifiers. Verifiers check the theorem only. One exception: 2.2.6 (`xs = fzero(@(x) x - cos(x), v.x0)`) and 10.1.3 (`fzero(..., v.guess)`) compute their root when the instance is built, because `moveClaim` needs a numeric expected value. The root depends only on `v`, never on engine output, so the claim still compares the engine with an independent value.
 9. 8.4.3 checks no `Cycles` claim in the book row (the old check had none); the sampled row checks the first period.
 10. On a map, `Model.rhs` returns `F(x)`, so the tie compares `inst.f` with `F` directly.
 11. Hopf curves carry no per-row omega; `locus` checks omega only at specials that carry `Data.omega`.
-12. Logical claims replace `verifyNotEmpty` and `verifyGreaterThan` (for example `"one H point"` compares `numel(...) == 1` with `true`).
+12. Logical claims replace `verifyNotEmpty` and `verifyGreaterThan` (for example `"both sides"` compares `any(o.U < 0) && any(o.U > 0)` with `true`).
 13. The tdplot claims and the cobweb claims are merged into a few claims each, drawn on a hidden figure through `figproof.internal.hidden`.
-14. The logistic 2-cycle uses `Iterate = 2`. The sampled 2-cycle guess is `x+ + 0.01`, not `x+ + 0.05`, because a guess 0.05 away can converge to the fixed point at r = 3.1.
+14. The logistic 2-cycle uses `Iterate = 2`. The sampled 2-cycle guess is `x+ + 0.01`, not `x+ + 0.05`, because a guess 0.05 away can converge to the fixed point at r = 3.1. These are two different quantities: the spec gives no 2-cycle guess offset, and its 0.05 is the T2 row margin of the damped oscillator (|c| ≥ 0.05 and |c² − 4k| ≥ 0.05·4k), which this plan keeps as written.
 15. Sampled rows call the engine directly with the drawn values; they do not run the figure scripts.
 16. Closed forms are computed from `v` (the values struct), never typed as literals, so a manifest edit moves them.
-17. Each sampled row needs at least one converged draw.
+17. Each sampled row needs at least one converged draw. Task 7 reports converged/total for every row, and a row below total goes to the advisor with the parameters of its unconverged draws. A skipped draw (ruling 30) is a FAIL and never counts as converged.
 18. 12.2.2 takes `X0` from `out.Result` and adds a direct check that `out.Result.X0` equals `out.Start`. Superseded by ruling 24.
 19. The 6.4.7 eigenvalue oracle is `eig(inst.J)` inside `equilibria`, plus the closed-form claim.
 20. `RecordingCase` has only `verifyTrue`, because every verification in `+figproof` goes through `tc.verifyTrue`.
@@ -58,34 +58,37 @@ Each line: what was decided, why, and what it costs if wrong.
 25. `trajectory` checks only the form of each orbit (T strictly increasing with at least two samples, X of size numel(T) by n, finite entries, fixed parameters) and refuses a group with no claim whose label contains `ode45`. T4 says the orbit is unique, and that claim is the one that compares it with an independent solver. Cost if wrong: a trajectory figure must carry an `ode45` claim even where a closed form would do.
 26. The package copy `figproof.internal.cdJacobian` stays when Task 4 deletes the local one. The local `splitDistance` and `yZero` stay until Task 6 deletes them, when the last figures that call them migrate. Cost if wrong: two copies of each live for one or two tasks.
 27. `fixedParams` compares the fixed parameters with `pbase` by position, because a branch carries the parameter names in order. Cost if wrong: a model that reorders its parameters fails the check.
-28. In the migration tasks, `PROOFS.md` changes only in its `## Mapping` rows; Task 6 also freezes `f`, `test` and `cusp` in `tol.m`. The theorem sections stay as Task 1 wrote them. Cost if wrong: an error in a theorem section found during a migration waits for Task 9.
+28. In the migration tasks, `PROOFS.md` changes only in its `## Mapping` rows; Task 6 also freezes `f`, `test` and `cusp` in `tol.m`; if one of them FAILs in Task 5, Task 5 stops BLOCKED under ruling 34. The theorem sections stay as Task 1 wrote them. Cost if wrong: an error in a theorem section found during a migration waits for Task 9.
 29. Verifiers run the group claims on the original object: `equilibria` passes the original `pts` and `trajectory` the original `traj`, not the cell it wraps them in, because the claims were written against the figure's output. Cost if wrong: none found.
-30. `linearType` skips the type check on rows within `t.test` of a type boundary and counts them on a `figproof-skip` line. The band contains classify's own band (1e-9), so a mismatch at a boundary can only cause a false fail. A check with every row skipped fails. Cost if wrong: a row near a boundary goes unchecked for type, though it is still checked for f = 0 and its eigenvalues.
+30. `linearType` skips a row's type check when |Δ| ≤ b·s2, or when Δ > 0 and either |τ² − 4Δ| ≤ b·s2 or |τ| ≤ b·√s2, with s2 = ‖J‖_F² and a fixed band b = 5e-7. Δ and τ² − 4Δ scale as λ² and τ as λ, which is why the bands use s2 and √s2. b is fixed and is not one of the tolerances the freeze rule moves. On 5.2.8 it skips |c ∓ 2| ≤ 7.5e-7 and |c| ≤ 7.1e-7, no wider than the 1e-6 exclusions of today's check (StrogatzFigureTest L493-525). It contains classify's own band (1e-9, the same scaling with s = ‖J‖_F), so a mismatch at a boundary can only cause a false fail. Skipped rows are counted on a `figproof-skip` line. A skipped row FAILs by default; `AllowSkip = true` is passed only on the book 5.2.8 call, because today's check skips the rows within 1e-6 of c = −2, 0 and 2 on purpose. Sampled calls keep the default, so a skipped draw FAILs and goes to the advisor with its draw parameters. A check with every row skipped fails. `equilibria` has no skip allowance, because today's 6.4.7 check excludes no point: a point with min |Re λ| ≤ `t.test`·(1 + max |λ|) fails its stability check. The coverage of the four regions and the tdplot stays in the 5.2.8 "types by region" and "tdplot" claims. Cost if wrong: a book row inside the band goes unchecked for type, though it is still checked for f = 0, its eigenvalues, T and D.
 31. The eight `check_fig_*` functions that later tasks migrate return `inst = []` until then, set by a sed run that puts `inst = [];` on the line after each signature, so the harness prints `skipped (not migrated)` for them. Cost if wrong: the count lines in Tasks 4 and 5 differ.
 32. Each migration run expects exactly one FAIL line per moved claim and no other: four in Task 4, eight in Task 5 and twelve in Task 6. Any other FAIL line, or a `missed` line, is a bug. Cost if wrong: none, since the expected lists are exact.
 33. The `FigproofTest` cases build mimic objects as structs, with function handles for the methods a verifier calls, such as `classify()`, so they need no engine. The helpers go after `setClaim`, and `toy()` stays a Static method. Cost if wrong: a verifier that reads a property the mimic lacks fails in the unit test instead of in a figure.
-34. `[tol f]`, `[tol test]` and `[tol cusp]` are project tolerances. Task 6 freezes them once, when every figure runs a verifier, over the real figures (the toy figures are left out). Task 5 raises one only if it fails at its first measurement there. Task 7 does not move them: a sampled failure of one is recorded and stopped. Cost if wrong: a value frozen on the book rows that is too tight for a sampled row stops Task 7 for an owner decision.
+34. `[tol f]`, `[tol test]` and `[tol cusp]` are project tolerances. Task 6 freezes them once, when every figure runs a verifier, over the real figures (the toy figures are left out), and writes the worst residual and the frozen value into its report and the ledger. The freeze rule covers that first freeze only. If one FAILs at its first measurement in Task 5, Task 5 does not raise it: it stops BLOCKED with the worst residual and the value the rule would give, for the advisor. A worst residual of 0 is safe, because the freeze keeps the start value whenever the worst residual is under it. Task 7 does not move them: a sampled failure of one is recorded and stopped. Cost if wrong: a value frozen on the book rows that is too tight for a sampled row stops Task 7 for an owner decision.
 35. `locus` with a kind the curve does not carry fails once, with `<figure> T5 <kind> points found`, instead of once per row. Cost if wrong: none.
 36. `cycle` and `homoclinic` raise `figproof:badInstance` unless the group holds a claim whose label contains `closure` or `oracle`, which `figproof.internal.requireClaim` checks. The verifiers check only structure, such as finite positive periods; the closure, midpoint and oracle claims are what tie the orbit to the flow. Cost if wrong: a new cycle figure must name its claim that way.
 37. In R2026b a test that errors outside `verifyError` counts as both Failed and Incomplete, and a verify failure counts as Failed only (probed in this session). The expected counts of the red runs use this. Cost if wrong: an expected count line is off by the number of errors.
 38. `linearType` accepts an EP branch (rows from `br.classify()`, used by 5.2.8) or a Point (`pt.classify()`), where the spec names only branches. Cost if wrong: one more input form to test.
 39. The row harness ties each instance to its model with `figproof.tieRhs(testCase, inst, strogatzModel(string(row.model)))`, because most figure output structs carry no Model. Cost if wrong: a script that loads another model than its manifest row names ties against the manifest model, which is the authority.
 40. Instances are called with `feval` on `"figproof.inst." + script`, because a package function cannot be reached through a dynamic field. Cost if wrong: none.
-41. A `lean` name passes when its file holds `theorem <theorem>` or `theorem <full name>`. Plan A uses only the figure files `F<a>_<b>_<c>`; theorems about a whole class of figures are plan B. Cost if wrong: plan B may need a second name form.
+41. A `lean` name passes when its file holds `theorem <theorem>` or `theorem <full name>` as a whole token: no word character, dot or prime may touch either end, so `root` does not match `root_two` (D-R41). Plan A uses only the figure files `F<a>_<b>_<c>`; theorems about a whole class of figures are plan B. Cost if wrong: plan B may need a second name form.
 42. `leanSources` is its own internal function, and `proofProblems` takes its result as a struct, so the schema tests run on sources built in memory with no files. Cost if wrong: none.
 43. A single test runs as `runtests('Class/method')` with `tests` on the path. Cost if wrong: none.
 44. Task 9 measures the after time and reruns the sampled class cold, each in a fresh MATLAB with nothing else running. If the Task 3 before time is lost, the report says "not recorded" and cites slice 0 (42.9 s, 2026-11-26) instead of rerunning the old code. Cost if wrong: the before and after times come from different sessions.
 45. The theorem map in `PROOFS.md` goes just before `## Mapping`, so the Mapping table stays the last section and later rows can still be appended to it. Its heading does not start with `## T`. Cost if wrong: none.
 46. Task 9 compares the Mapping rows of each figure with the old verify calls at d56291f, and every difference has a named reason: the merged tdplot claims of 5.2.8 (ruling 13), the 10.1.3 trajectory and tag checks merged into the cobweb claims, the 6.4.7 marker counts merged into one claim, and the two 8.4.3 rows that Task 7 adds. Cost if wrong: a dropped old check hides behind a count that matches by chance.
 47. The figure class expects 28 tests with 1 incomplete, the 6.4.7 app row with Plot = true, which `assumeFalse` skips by design, as in slice 0. Cost if wrong: none.
-48. The sampled rows draw from `RandStream("twister", Seed = k)`, one seed per row, and the tie draws from `RandStream("mt19937ar", Seed = 0)`. Both seeds are fixed, so a run repeats exactly. Cost if wrong: none.
+48. The sampled rows draw from `RandStream("twister", Seed = k)`, one seed per row, and the tie draws from `RandStream("twister", Seed = 0)`, as the spec says. In R2026b `RandStream("twister")` has Type `mt19937ar` and gives the same draws (checked in R2026b on 2026-11-28). Both seeds are fixed, so a run repeats exactly. Cost if wrong: none.
+49. The 6.4.7 `ode45` oracle uses RelTol 1e-12 and AbsTol 1e-14, as today's `check_fig_6_4_7` does (L281-282), where the spec's table says 1e-12. The smaller AbsTol makes the oracle stricter, never looser. Cost if wrong: none.
+50. 8.4.3 checks μ at AbsTol 1e-4 on the first row and on the last row with μ ≥ bracket(1) + 1e-4, exactly as today's check does (L412-423). The last HOM row (c = 1.1, μ ≈ −0.95268) lies outside the bracket, so nothing is looser than today. Cost if wrong: none.
+51. Lorenz draws give r_H up to 36 (σ = 6, b = 3), so a drawn r reaches about 40 against `pbox` r [5 35]. The tie draws only from `pbox`, so a drawn r above 35 runs at parameters the tie never drew. Cost if wrong: a sampled Lorenz row runs at an r the tie never drew.
 
 ## Review Focus
 
 1. **A claim that cannot fail.** A check whose expected value is computed from the same output it checks passes on any engine output. Every migrated figure runs its moved claim and must print `figproof-moved <figure> <claim> caught` (the harness in Task 4, used in Tasks 4 to 6).
 2. **A model with no parameters.** `cosine_flow`, `cosine_map` and `rabbits_sheep` have `pbase = zeros(0,1)`. `tieRhs` must call `rhs(x)` without a parameter argument and `rowParams` must return an empty column (FigproofTest cases in Task 2).
 3. **Fixed parameters that drift from `pbase`.** An engine bug that changes a fixed parameter along a branch would pass every theorem check. `fixedParams` compares the fixed parameters of every row and special point with `pbase` (drift test in Task 4).
-4. **A sampled equilibrium that does not converge.** The engine raises `phasecont:engine:numeric`; the draw is counted as not converged and logged, not failed, and the row needs at least one converged draw (Task 7).
+4. **A sampled equilibrium that does not converge.** The engine raises `phasecont:engine:numeric`; the draw is counted as not converged and logged, not failed, and the row needs at least one converged draw (Task 7). Task 7 reports converged/total per row; a row below total goes to the advisor with its draw parameters, and a skipped draw (ruling 30) is a FAIL, not converged.
 5. **A manifest theorem missing from `PROOFS.md`.** A `proof.theorems` entry with no matching `## T<n>` heading must fail the schema test (`proofProblems`, Task 8).
 
 ---
@@ -115,7 +118,7 @@ The commands use these placeholders. Each stands for a folder on the developer's
 | `tests/+figproof/+internal/rowParams.m`, `fixedParams.m` | parameter vector of a row; fixed-parameter check |
 | `tests/+figproof/+internal/RecordingCase.m`, `ContextCase.m` | test-case stand-ins that record or prefix failures |
 | `tests/+figproof/+internal/moveClaim.m`, `validateInstance.m` | moved-claim mutation; instance shape check |
-| `tests/+figproof/+internal/hidden.m`, `countedSolve.m`, `iterateMap.m`, `cycleClosure.m`, `homRows.m`, `homOracle.m`, `eigGap.m`, `requireClaim.m` | small helpers |
+| `tests/+figproof/+internal/hidden.m`, `countedSolve.m`, `iterateMap.m`, `cycleClosure.m`, `homRows.m`, `homOracle.m`, `eigGap.m`, `requireClaim.m`, `specials.m` | small helpers |
 | `tests/+figproof/+internal/cdJacobian.m`, `splitDistance.m`, `yZero.m` | moved verbatim from `StrogatzFigureTest.m` |
 | `tests/+figproof/+internal/proofProblems.m` | manifest proof field check (pure) |
 | `tests/+figproof/+internal/leanSources.m` | the `.lean` files and their texts, for `proofProblems` |
@@ -183,7 +186,7 @@ Print formats the logs rely on (all start at column 1):
 | `figproof-bound <label> pass\|FAIL max <m> limit <l>` | `bound` |
 | `figproof-tie <figure> f <gap> at <x p> J <gap> at <x p>` | `tieRhs` |
 | `figproof-params <label> pass\|FAIL` | `fixedParams` |
-| `figproof-skip <label> <k> of <n> rows near a type boundary` | `linearType` |
+| `figproof-skip <label> <k> of <n> rows near a type boundary` | `linearType`, `equilibria` |
 | `figproof-moved <figure> <claim> caught` | the row harness |
 | `figproof-sample-time <row> <s> s, <c> converged, <n> not converged, <r> rejected` | the sampled test |
 | `figproof-sample-skip <figure> <what>: <reason>` | the sampled test |
@@ -233,7 +236,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Proof (H).** For A = [a b; c d], det(A − λI) = (a − λ)(d − λ) − bc = λ² − τλ + Δ. The roots are λ± = (τ ± √(τ² − 4Δ))/2, with λ+ λ− = Δ and λ+ + λ− = τ. If Δ < 0 the roots are real with opposite signs. If Δ > 0 and τ² > 4Δ they are real with the sign of τ. If τ² < 4Δ they are a complex pair with real part τ/2. Every solution is a combination of e^(λt) times eigenvectors, or of e^(τt/2) times a rotation, so the signs of the real parts decide stability. **Citation (C):** S 5.2.
 
-**Verifier.** `figproof.linearType`: the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. Rows within tolerance `test` of a boundary are skipped and logged.
+**Verifier.** `figproof.linearType`: the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. Rows within a fixed band of 5e-7 of a boundary (relative to ‖J‖_F² for Δ and τ² − 4Δ, to ‖J‖_F for τ) are logged and fail the type check, except on the book 5.2.8 branch, which passes `AllowSkip = true` (ruling 30).
 
 **Figure 5.2.8.** x'' + cx' + kx = 0 as x' = y, y' = −kx − cy, so A = [0 1; −k −c], τ = −c and Δ = k. With k = 1, τ² − 4Δ = c² − 4. Hence c < −2 is an unstable node, −2 < c < 0 an unstable spiral, 0 < c < 2 a stable spiral and c > 2 a stable node. The trace-determinant plot draws the path (τ, Δ) = (−c, k), the parabola Δ = τ²/4 and the two axes. Labels: H.
 
@@ -243,7 +246,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Proof.** The equilibria and Jacobians of each figure are derived by hand (H). The topological equivalence is cited (C): S 6.3.
 
-**Verifier.** `figproof.equilibria`: f = 0 at each point (tolerance `f`), the engine's eigenvalues equal `eig(J)` up to order (tolerance `eig`), and the stability flag equals "all real parts negative".
+**Verifier.** `figproof.equilibria`: f = 0 at each point (tolerance `f`), the engine's eigenvalues equal `eig(J)` up to order (tolerance `eig`), and the stability flag equals "all real parts negative". A point with an eigenvalue whose real part is within tolerance `test` of 0 (relative to 1 + max |λ|) fails the stability check and is logged (ruling 30).
 
 **Figure 6.4.7.** f = [x(3 − x − 2y); y(2 − x − y)]. The nullclines are x = 0 or x = 3 − 2y, and y = 0 or y = 2 − x. Their four crossings are (0,0), (0,2), (3,0), and (1,1) from x + 2y = 3 with x + y = 2. The Jacobian is J = [3 − 2x − 2y, −2x; −y, 2 − x − 2y].
 
@@ -331,7 +334,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 Each row maps one assertion of the old check method to the claim or verifier step that replaced it.
 
-| Figure | Old assertion | New claim or verifier | Theorem | Label |
+| Figure | Old assertion | New claim or verifier | Theorem | Claim label |
 |---|---|---|---|---|
 ````
 
@@ -348,16 +351,9 @@ Expected: `7`, `1`, `no em dash`.
 
 - [ ] **Step 3 (controller only, never a subagent): re-check the citations**
 
-Extract only the table of contents pages of each local book to a scratch file, search them for each cited section title and theorem number, and delete the scratch file. Copy no text into the repo, a commit, a prompt or a tool call to an outside service.
+The controller did this on 2026-11-29, and the result is in the ledger. Fetch only the publishers' public contents pages, by URL: the Routledge page of Strogatz, 3rd edition (ISBN 9780367026509), and the Springer front matter of Kuznetsov, 4th edition (DOI 10.1007/978-3-031-22007-4). Name nothing beyond author, title and edition in a fetch, compare locally, keep no copy, and do not open the local books.
 
-```bash
-pdftotext -l 20 "<strogatz pdf>" <scratch>/s-toc.txt
-pdftotext -l 25 "<kuznetsov 4th pdf>" <scratch>/k-toc.txt
-/usr/bin/grep -nE '^ *(2\.4|2\.5|3\.4|3\.6|5\.2|6\.2|6\.3|8\.1|8\.2|8\.4|9\.5|10\.1|10\.3|12\.2) ' <scratch>/s-toc.txt | cut -c1-70
-/usr/bin/grep -nE '^ *(3\.3|3\.5|4\.3|4\.5|5\.1|5\.2|6\.2|8\.2|10\.2\.2|10\.2\.4) ' <scratch>/k-toc.txt | cut -c1-70
-rm -f <scratch>/s-toc.txt <scratch>/k-toc.txt
-```
-Expected: each number appears with the topic PROOFS.md gives it. A citation that does not match becomes an owner item in `docs/STATUS.md` ("citation unconfirmed: <book> <number>"), and its claim keeps label H or N only. Do not guess a replacement number.
+Expected: each cited section number appears with the topic PROOFS.md gives it. A contents page lists sections, not theorem numbers, so a theorem number it does not settle becomes an owner item in `docs/STATUS.md` ("citation unconfirmed: <book> <number>"), with no replacement number guessed. A section that does not match becomes the same owner item, and its claim keeps label H or N only. The controller writes these entries under `## Open questions` in `docs/STATUS.md`, in its own commit before it dispatches Task 1, and Task 9 Step 5 reads them back.
 
 - [ ] **Step 4: Run the four checks**
 
@@ -397,7 +393,7 @@ git -c user.name=Nubayat commit -m "Add the theorems and derivations behind the 
   - `figproof.internal.validateInstance(inst)` raises `figproof:badInstance` on a bad instance.
   - `inst2 = figproof.internal.moveClaim(inst, label)` shifts the expected value of one check claim by 10 times its tolerance.
   - `figproof.tieRhs(tc, inst, model)` checks `inst.f` and `inst.J` against the model.
-  - `J = figproof.internal.cdJacobian(m, u, varargin)`, `d = figproof.internal.splitDistance(mu, c)`, `[value, isterminal, direction] = figproof.internal.yZero(u, dir)`: copies of the local functions of `StrogatzFigureTest.m`. The local copies stay until Tasks 4 and 5 remove them.
+  - `J = figproof.internal.cdJacobian(m, u, varargin)`, `d = figproof.internal.splitDistance(mu, c)`, `[value, isterminal, direction] = figproof.internal.yZero(u, dir)`: copies of the local functions of `StrogatzFigureTest.m`. Task 4 removes the local `cdJacobian`; the local `splitDistance` and `yZero` stay until Task 6 removes them (ruling 26).
   - `[ok, value, id] = figproof.internal.countedSolve(fn)`, `out = figproof.internal.hidden(fn)`, `[x, Jm] = figproof.internal.iterateMap(inst, x, p, m)`.
 - An instance is a scalar struct with exactly the fields `figure` (string, `"2.2.6"`), `theorems` (string row, `"T5"`), `f` and `J` (handles `@(x, p)`, `x` a column, `p` a column of `pbase` size), `pbase` (np-by-1 double), `pnames` (1-by-np string, 1-by-0 when the model has no parameters), `box` (n-by-2, lo < hi), `pbox` (np-by-2), `isMap` (logical), `claims` (struct row from `claim`), `move` (label of one check claim with a finite `AbsTol > 0`).
 
@@ -1273,7 +1269,7 @@ end
 function tieRhs(tc, inst, model)
 % TIERHS Check that an instance's f and J match the engine model.
 %   figproof.tieRhs(TC, INST, MODEL) draws 50 points (x, p) uniformly from
-%   INST.box and INST.pbox with RandStream("mt19937ar", Seed = 0) and
+%   INST.box and INST.pbox with RandStream("twister", Seed = 0) and
 %   computes two relative gaps at each:
 %     f gap  max |f(x, p) - rhs| ./ (1 + |rhs|), where rhs = MODEL.rhs(x, p)
 %     J gap  max |J(x, p) - Jcd| ./ (1 + |J|), where Jcd is the central
@@ -1295,7 +1291,7 @@ if ~isequal(inst.pnames, names)
         inst.figure, list(inst.pnames), list(names));
 end
 t = figproof.internal.tol();
-rs = RandStream("mt19937ar", Seed = 0);
+rs = RandStream("twister", Seed = 0);
 n = size(inst.box, 1);
 np = numel(inst.pbase);
 draws = 50;
@@ -2064,8 +2060,8 @@ function inst = fig_12_2_2(v)
 %   struct V of the figure script or of its manifest row.
 %   One step of the Henon map (x, y) -> (1 - a x^2 + y, b x) applied to the
 %   V.n-by-V.n start grid over V.box must equal OUT.Result.Final. The grid
-%   is rebuilt from V the way the figure script builds it (Ruling 18 as
-%   superseded in Ruling 24), so the claim does not read OUT.Start.
+%   is rebuilt from V the way the figure script builds it, so the claim does
+%   not read OUT.Start.
 import figproof.internal.claim
 t = figproof.internal.tol();
 box = reshape(v.box, 1, []);
@@ -2094,9 +2090,10 @@ function inst = fig_5_2_8(v)
 %   x' = y, y' = -k x - c y has J = [0 1; -k -c], so T = -c and D = k (T2).
 %   With s = 2 sqrt(k), T^2 - 4D = c^2 - s^2: c < -s unstable node,
 %   -s < c < 0 unstable spiral, 0 < c < s stable spiral, c > s stable node.
-%   Points within 1e-6 of c = -s, 0, s sit on a boundary and are not
-%   checked for type. tdplot must draw one path at (T, D), one parabola
-%   D = T^2/4 and two axis lines.
+%   Rows in linearType's skip band around c = -s, 0, s (under 7.5e-7 at
+%   k = 1, inside the old 1e-6) are not checked for type; the book call
+%   passes AllowSkip = true (ruling 30). tdplot must draw one path at
+%   (T, D), one parabola D = T^2/4 and two axis lines.
 import figproof.internal.claim
 hidden = @figproof.internal.hidden;
 inst = struct("figure", "5.2.8", "theorems", "T2", ...
@@ -2307,6 +2304,20 @@ In `tests/FigproofTest.m`, insert these eight methods inside `methods (Test)`, a
                 figproof.linearType(rec, inst, cases{k, 1});
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % A row at c = 2 has tau^2 - 4 Delta = 0, so it lies in the skip band:
+            % a FAIL by default, allowed with AllowSkip = true (ruling 30).
+            edge = dampedBranch();
+            tbl = edge.classify();
+            tbl = [tbl; table(2, -2, 1, "stable spiral", VariableNames = tbl.Properties.VariableNames)];
+            edge.Alpha = tbl.Alpha; edge.U = zeros(5, 2);
+            edge.Eigenvalues = [edge.Eigenvalues; eig([0 1; -1 -2]).'];
+            edge.classify = @() tbl;
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, inst, edge);
+            testCase.verifyTrue(any(contains(rec.Failures, "T2 type")), "skip without AllowSkip");
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, inst, edge, AllowSkip = true);
+            testCase.verifyEmpty(rec.Failures);
         end
 
         function equilibriaPassesAndCatchesAWrongPoint(testCase)
@@ -2544,22 +2555,26 @@ function linearType(tc, inst, obj, options)
 %   checks f = 0, the eigenvalues against eig(J), classify's T and D against
 %   trace(J) and det(J), and classify's type against the T2 rule: Delta < 0
 %   saddle; else stable when tau < 0, unstable when tau > 0, and a node when
-%   tau^2 - 4 Delta > 0, a spiral when it is < 0. Rows within t.test of a
-%   type boundary, relative to the squared Frobenius norm s2 of J, are not
+%   tau^2 - 4 Delta > 0, a spiral when it is < 0. Rows within a fixed band
+%   of 5e-7 of a type boundary (Delta and tau^2 - 4 Delta relative to the
+%   squared Frobenius norm s2 of J, tau relative to sqrt(s2)) are not
 %   checked for type and are counted on a figproof-skip line. The band holds
-%   classify's own band (1e-9), so a mismatch can only cause a false fail
-%   (ruling 30). A check with every row skipped fails.
+%   classify's own band (1e-9), so a mismatch can only cause a false fail.
+%   A skipped row fails the type check unless AllowSkip = true, and a check
+%   with every row skipped fails (ruling 30).
 arguments
     tc
     inst (1,1) struct
     obj
     options.Group (1,1) string = ""
+    options.AllowSkip (1,1) logical = false
 end
 figproof.internal.validateInstance(inst);
 if inst.isMap || size(inst.box, 1) ~= 2
     error("figproof:badInstance", "Figure %s: linearType needs a 2D flow.", inst.figure);
 end
 t = figproof.internal.tol();
+band = 5e-7;    % fixed, not frozen; no wider than the old 1e-6 on 5.2.8 (ruling 30)
 name = inst.figure + " T2 ";
 figproof.internal.fixedParams(tc, inst, obj, Label = name + "parameters");
 c = obj.classify();
@@ -2581,8 +2596,8 @@ for i = 1:n
     fGap(i) = max(abs(inst.f(x, p)));
     eGap(i) = figproof.internal.eigGap(Ev(i, :), eig(J));
     tdGap(i) = max(abs(T(i) - tau)/(1 + abs(tau)), abs(D(i) - del)/(1 + abs(del)));
-    skip(i) = abs(del) <= t.test*s2 || ...
-        (del > 0 && (abs(disc) <= t.test*s2 || abs(tau) <= t.test*sqrt(s2)));
+    skip(i) = abs(del) <= band*s2 || ...
+        (del > 0 && (abs(disc) <= band*s2 || abs(tau) <= band*sqrt(s2)));
     if del < 0
         want(i) = "saddle";
     else
@@ -2595,8 +2610,8 @@ fprintf("figproof-skip %s %d of %d rows near a type boundary\n", name + "type", 
 figproof.internal.bound(tc, fGap, t.f, Label = name + "f = 0 [tol f]");
 figproof.internal.bound(tc, eGap, t.eig, Label = name + "eigenvalues [tol eig]");
 figproof.internal.bound(tc, tdGap, t.test, Label = name + "T and D [tol test]");
-figproof.internal.check(tc, any(~skip) && all(skip | type(:) == want), true, ...
-    Label = name + "type");
+ok = (options.AllowSkip || ~any(skip)) && any(~skip) && all(skip | type(:) == want);
+figproof.internal.check(tc, ok, true, Label = name + "type");
 if options.Group ~= ""
     figproof.claims(tc, inst, obj, options.Group);
 end
@@ -2612,10 +2627,10 @@ function equilibria(tc, inst, pts, options)
 %   of points. For each it checks the parameters, f = 0 at INST.pbase, the
 %   eigenvalues against eig(J) up to order, and PT.Stable against "every
 %   eigenvalue has negative real part". A point with an eigenvalue whose
-%   real part is within t.test of 0 (relative to 1 + max |lambda|) is not
-%   checked for stability and is counted on a figproof-skip line; a check
-%   with every point skipped fails. G's claims get the original PTS
-%   (ruling 29).
+%   real part is within t.test of 0 (relative to 1 + max |lambda|) fails
+%   the stability check, because today's 6.4.7 check excludes no point
+%   (ruling 30); the count still goes on a figproof-skip line. G's claims
+%   get the original PTS (ruling 29).
 arguments
     tc
     inst (1,1) struct
@@ -2648,7 +2663,7 @@ end
 figproof.internal.bound(tc, fGap, t.f, Label = name + "f = 0 [tol f]");
 figproof.internal.bound(tc, eGap, t.eig, Label = name + "eigenvalues [tol eig]");
 fprintf("figproof-skip %s %d of %d rows near a type boundary\n", name + "stability", nnz(skip), n);
-figproof.internal.check(tc, any(~skip) && all(stOk(~skip)), true, Label = name + "stability");
+figproof.internal.check(tc, ~any(skip) && all(stOk), true, Label = name + "stability");
 if options.Group ~= ""
     figproof.claims(tc, inst, obj, options.Group);
 end
@@ -2809,13 +2824,14 @@ Replace the whole method `check_fig_5_2_8` with:
             % x' = y, y' = -k x - c y has J = [0 1; -k -c], so tau = -c and
             % Delta = k = 1. The type follows from tau^2 - 4 Delta = c^2 - 4 and the
             % sign of tau: c < -2 unstable node, -2 < c < 0 unstable spiral,
-            % 0 < c < 2 stable spiral, c > 2 stable node. Points within 1e-6 of
-            % c = -2, 0, 2 sit on a boundary and are not checked for type.
+            % 0 < c < 2 stable spiral, c > 2 stable node. Rows in linearType's
+            % skip band (under 7.5e-7 of c = -2, 0, 2) are not checked for type,
+            % which AllowSkip = true allows (ruling 30).
             % tdplot must draw the path at (tau, Delta), the parabola Delta = tau^2/4
             % and the two axis lines.
             inst = figproof.inst.fig_5_2_8(out.Values);
             figproof.tieRhs(testCase, inst, out.Model);
-            figproof.linearType(testCase, inst, out.Branch, Group = "Branch");
+            figproof.linearType(testCase, inst, out.Branch, Group = "Branch", AllowSkip = true);
         end
 ```
 
@@ -2836,6 +2852,9 @@ Expected: 28 tests, 27 passed, 0 failed, 1 incomplete (the 6.4.7 app row with Pl
 
 Run: `cd <worktree> && grep -cE '^figproof-moved .* caught$' <scratch>/figure.log; grep -c 'skipped (not migrated)' <scratch>/figure.log; grep -E '^figproof-(check|bound|params) .* FAIL' <scratch>/figure.log`
 Expected: `4`, then `8`, then exactly four lines, one per moved claim: `2.2.6 root`, `9.3.2 end time`, `6.4.7 equilibria` and `5.2.8 T` (ruling 32). Any other FAIL line, or a `missed` line, is a bug to fix before going on. A verifier FAIL at book tolerance is stopped and recorded, never loosened (ruling 21 and rule 9 of CLAUDE.md).
+
+Run: `cd <worktree> && grep -E '^figproof-skip 5.2.8 T2 type ' <scratch>/figure.log`
+Expected: one line. Write its count (`<k> of <n>`) into the task report (ruling 30).
 
 - [ ] **Step 9: Add the mapping rows**
 
@@ -2858,7 +2877,7 @@ cd <worktree> && cat >> books/strogatz/PROOFS.md <<'ROWS'
 | 6.4.7 | `tr.X(end, :)` against ode45, AbsTol 1e-3 | claim, run by `trajectory` after its form checks | T4 | `ends against ode45` |
 | 5.2.8 | `tbl.T` against -c, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `T` |
 | 5.2.8 | `tbl.D` against 1, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `D` |
-| 5.2.8 | types in the four regions of c | claim, and the type step of `linearType` on every row | T2 | `types by region` |
+| 5.2.8 | types in the four regions of c | claim, and the type step of `linearType` on every row outside its skip band (ruling 30) | T2 | `types by region` |
 | 5.2.8 | tdplot path, parabola and axis lines | claim | T2 | `tdplot` |
 ROWS
 tail -3 books/strogatz/PROOFS.md
@@ -3351,7 +3370,10 @@ Expected: 28 tests, 27 passed, 0 failed, 1 incomplete (the 6.4.7 app row with Pl
 Run: `cd <worktree> && grep -cE '^figproof-moved .* caught$' <scratch>/figure.log; grep -c 'skipped (not migrated)' <scratch>/figure.log; grep -E '^figproof-(check|bound|params) .* FAIL' <scratch>/figure.log; grep -E '^figproof-bound .* T5 .*\[tol (f|test|cusp|eig)\]' <scratch>/figure.log`
 Expected: `8`, then `4`, then exactly eight FAIL lines, one per moved claim: `2.2.6 root`, `9.3.2 end time`, `6.4.7 equilibria`, `5.2.8 T`, `3.4.2 BP r`, `3.6.2 LP h`, `8.3.4 H b` and `9.5.1 H r`, then one pass line per T5 bound with its worst residual. Any other FAIL line, or a `missed` line, is a bug to fix before going on. A FAIL at a book tolerance (a claim) is stopped and recorded, never loosened (ruling 21 and rule 9 of CLAUDE.md).
 
-`[tol f]`, `[tol test]` and `[tol cusp]` are this project's values, not book tolerances (ruling 34). If one of them FAILs at its first measurement here, most likely the 3.4.2 BP `sigma_min` or the 3.6.2 CP `f_xx`, apply the freeze rule in `tol.m` (Task 3): set the field to the smallest power of ten at or above ten times the worst residual from the FAIL line, add the line `% Frozen 2026-11-29: worst <gap> (<figure>), margin <m>.` above it, rerun Step 6, and ask before the commit (the advisor answers for the owner). Do not change any claim tolerance. Task 6 Step 7 then measures all three over every figure and writes the frozen value.
+`[tol f]`, `[tol test]` and `[tol cusp]` are this project's values, not book tolerances (ruling 34). If one of them FAILs at its first measurement here, most likely the 3.4.2 BP `sigma_min` or the 3.6.2 CP `f_xx`, stop and report BLOCKED with the FAIL line, its worst residual and the value the freeze rule would give (the smallest power of ten at or above ten times that residual). Do not edit `tol.m` or any claim tolerance here (ruling 34). The freeze rule covers only Task 6 Step 7, which measures all three over every figure and writes the first frozen value.
+
+Run: `cd <worktree> && grep -E '^figproof-skip 5.2.8 T2 type ' <scratch>/figure.log`
+Expected: one line. Write its count (`<k> of <n>`) into the task report (ruling 30).
 
 - [ ] **Step 8: Add the mapping rows**
 
@@ -4125,7 +4147,7 @@ Expected: three lines, `f worst ...`, `test worst ...` and `cusp worst ...`, eac
 
 Apply the freeze rule to each of the three fields in `tests/+figproof/+internal/tol.m`. If the worst residual is under the start value, the value stays. If not, set the value to the smallest power of ten at least 10 times the worst residual and add one sentence on why the start was too tight. Either way, replace the comment `% Start: ... Freeze: Task 6.` on that line with `% Frozen <date of the run>: worst <gap> (<figure>), margin <m>.`, where the margin is the value over the worst residual (`Inf` when the worst residual is 0). From then on the no-change rule applies to all three. Do not change `tieF` and `tieJ` (frozen in Task 3) or `eig`, `iterate` and `image` (old values, kept), and do not change any claim tolerance.
 
-If a value rises above `1e-6`, the shifted-U case of `mapChecksFixedPoints` (a gap near 1.5e-6) no longer fails; stop and ask instead of changing the test (the advisor answers for the owner). Otherwise rerun Step 4 and then Step 6 with the frozen values; both must pass as before. Ask before the commit, with the three worst residuals and margins (the advisor answers for the owner); the owner confirms the frozen values.
+If a value rises above `1e-6`, the shifted-U case of `mapChecksFixedPoints` (its worst gap, |1 − r| times 1e-6 at r = 2.5, is 1.5e-6) no longer fails; stop and ask instead of changing the test (the advisor answers for the owner). Otherwise rerun Step 4 and then Step 6 with the frozen values; both must pass as before. Ask before the commit, with the three worst residuals and margins (the advisor answers for the owner); the owner confirms the frozen values.
 
 - [ ] **Step 8: Add the mapping rows**
 
@@ -4137,7 +4159,7 @@ cd <worktree> && cat >> books/strogatz/PROOFS.md <<'ROWS'
 | 8.4.3 | H parameter against mu = -c, AbsTol 1e-6 | claim, and the trace step of `locus` | T5 | `H mu` |
 | 8.4.3 | omega against 1, AbsTol 1e-6 | claim, and the omega step of `locus` | T5 | `H omega` |
 | 8.4.3 | c on the first HOM row against c, AbsTol 1e-8 | claim | T6 | `c at start` |
-| 8.4.3 | mu on the HOM rows against the ode45 manifold-splitting oracle, AbsTol 1e-4 | claim, and the saddle steps of `homoclinic` | T6 | `mu against the oracle` |
+| 8.4.3 | mu on the first HOM row and the last HOM row with mu at least bracket(1) + 1e-4, against the ode45 manifold-splitting oracle, AbsTol 1e-4 (ruling 50) | claim, and the saddle steps of `homoclinic` | T6 | `mu against the oracle` |
 | 10.1.3 | N + 1 iterates | claim | T7 | `iterate count` |
 | 10.1.3 | each iterate against cos of the one before, RelTol 1e-15 | claim, and the orbit step of `map` | T7 | `iterates [tol iterate]` |
 | 10.1.3 | cobweb orbit equals the trajectory, and its four tags drawn | claim | T7 | `cobweb` |
@@ -4843,9 +4865,10 @@ function inst = fig_5_2_8(v)
 %   x' = y, y' = -k x - c y has J = [0 1; -k -c], so T = -c and D = k (T2).
 %   With s = 2 sqrt(k), T^2 - 4D = c^2 - s^2: c < -s unstable node,
 %   -s < c < 0 unstable spiral, 0 < c < s stable spiral, c > s stable node.
-%   Points within 1e-6 of c = -s, 0, s sit on a boundary and are not
-%   checked for type. tdplot must draw one path at (T, D), one parabola
-%   D = T^2/4 and two axis lines.
+%   Rows in linearType's skip band around c = -s, 0, s (under 7.5e-7 at
+%   k = 1, inside the old 1e-6) are not checked for type; the book call
+%   passes AllowSkip = true (ruling 30). tdplot must draw one path at
+%   (T, D), one parabola D = T^2/4 and two axis lines.
 %   Only the sampled test reads the Point group: the origin at k = V.k and
 %   c = V.c0, which the test draws away from the three boundaries.
 import figproof.internal.claim
@@ -5599,12 +5622,18 @@ Expected: `report in place`, then the first line of the owner entry (`- Strogatz
 
 - [ ] **Step 7: Run the full MATLAB suite**
 
+Restage from this worktree first, so the suite runs this branch's DLL and MEX:
+
+Run: `cd <worktree> && scripts/build-pckern win64 <stage>/bin/win64 && scripts/matlab-win "buildtool mex"`
+Expected: the build ends without an error.
+
 Run (Commands, "Full MATLAB suite"):
 ```bash
 cd <worktree> && scripts/matlab-win "setenv('PATH',[getenv('PATH') ';<texbin>']); buildtool test" 2>&1 | tee <scratch>/matlab-full.log
 /usr/bin/grep -A4 '^Test Summary:' <scratch>/matlab-full.log
+/usr/bin/grep -oE '<testsuite [^>]*name="(FigproofTest|StrogatzProofSampleTest)"[^>]*>' build/test-results/junit.xml
 ```
-Expected: `Total Tests: 1141`, `Passed: 1129`, `Failed: 0`, `Incomplete: 12`. That is the baseline (1080, 1068, 0, 12) plus 49 tests in `FigproofTest` and 12 in `StrogatzProofSampleTest`. `Failed` must be 0; an errored test counts as both failed and incomplete (ruling 37). If the total or the incomplete count differs, name each test behind the difference in the report.
+Expected: `Total Tests: 1141`, `Passed: 1129`, `Failed: 0`, `Incomplete: 12`, then two `testsuite` lines: `FigproofTest` with `errors="0" failures="0" skipped="0" tests="49"` and `StrogatzProofSampleTest` with `errors="0" failures="0" skipped="0" tests="12"`. The gate is all of these: 0 failed, exactly 12 incomplete, 49 passed in `FigproofTest` and 12 passed in `StrogatzProofSampleTest`. That is the baseline (1080, 1068, 0, 12) plus 49 tests in `FigproofTest` and 12 in `StrogatzProofSampleTest`. `Failed` must be 0; an errored test counts as both failed and incomplete (ruling 37). If the total or the incomplete count differs, name each test behind the difference in the report.
 
 - [ ] **Step 8: Run the four checks**
 
