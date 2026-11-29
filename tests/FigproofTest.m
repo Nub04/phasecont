@@ -571,6 +571,139 @@ classdef FigproofTest < matlab.unittest.TestCase
                     func2str(v));
             end
         end
+
+        function locusChecksFoldPoints(testCase)
+            inst = imperfectInstance();
+            s = 1/sqrt(3); h = 2/(3*sqrt(3));
+            good = [special("LP", s, [-h; 1], struct()); special("LP", -s, [h; 1], struct())];
+            br = curveMimic("EP", 1, [0; 1], [-1; 0; 1], [-1; -0.5; 0], good);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, br, "LP", Group = "Branch");
+            testCase.verifyEmpty(rec.Failures);
+            % x = 0.5, h = -0.375, r = 1 has f = 0 but f_x = 1 - 0.75 = 0.25.
+            bad = curveMimic("EP", 1, [0; 1], [-1; 0; 1], [-1; -0.5; 0], ...
+                [good(1); special("LP", 0.5, [-0.375; 1], struct())]);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, bad, "LP");
+            testCase.verifyTrue(any(contains(rec.Failures, "LP points det J")), "LP points det J");
+        end
+
+        function locusChecksABranchPoint(testCase)
+            inst = pitchforkInstance();
+            bp = special("BP", 0, 0, struct());
+            alpha = linspace(-1, 1, 5).';
+            br = curveMimic("EP", 1, -1, alpha, zeros(5, 1), bp);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, br, "BP", Group = "Branch");
+            figproof.locus(rec, inst, br, "EP");
+            testCase.verifyEmpty(rec.Failures);
+            % A BP at r = 0.5 has [f_x, f_r] = [0.5, 0]; a row at x = 0.2,
+            % r = 0 has f = -0.008.
+            u = zeros(5, 1); u(3) = 0.2;
+            cases = {curveMimic("EP", 1, -1, alpha, zeros(5, 1), special("BP", 0, 0.5, struct())), ...
+                    "BP", "BP points sigma_min"; ...
+                curveMimic("EP", 1, -1, alpha, u, bp), "EP", "EP rows f = 0"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.locus(rec, inst, cases{k, 1}, cases{k, 2});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 3})), cases{k, 3});
+            end
+        end
+
+        function locusChecksACusp(testCase)
+            inst = imperfectInstance();
+            x = linspace(-1, 1, 9).';
+            alpha = [-2*x.^3, 3*x.^2];
+            cp = special("CP", 0, [0; 0], struct());
+            curve = curveMimic("LP", [1 2], [0; 1], alpha, x, cp);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, curve, "LP");
+            figproof.locus(rec, inst, curve, "CP");
+            testCase.verifyEmpty(rec.Failures);
+            % x = 0.1, h = -0.002, r = 0.03 has f = 0 and f_x = 0 but
+            % f_xx = -0.6. Moving r on row 4 (x = -0.25) by 0.1 gives
+            % f_x = 0.1.
+            wrongR = alpha; wrongR(4, 2) = wrongR(4, 2) + 0.1;
+            cases = {curveMimic("LP", [1 2], [0; 1], alpha, x, ...
+                    special("CP", 0.1, [-0.002; 0.03], struct())), "CP", "CP points f_xx"; ...
+                curveMimic("LP", [1 2], [0; 1], wrongR, x, cp), "LP", "LP rows det J"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.locus(rec, inst, cases{k, 1}, cases{k, 2});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 3})), cases{k, 3});
+            end
+        end
+
+        function locusChecksA2DHopf(testCase)
+            inst = hopf2Instance();
+            alpha = linspace(-1, 1, 5).';
+            br = curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
+                special("H", [0; 0], 0, struct("omega", 1)));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, br, "H", Group = "Branch");
+            testCase.verifyEmpty(rec.Failures);
+            % At mu = 0.2 the trace is 0.4.
+            cases = {curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
+                    special("H", [0; 0], 0, struct("omega", 1.1))), "H points omega"; ...
+                curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
+                    special("H", [0; 0], 0.2, struct("omega", 1))), "H points trace"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.locus(rec, inst, cases{k, 1}, "H");
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function locusChecksA3DHopf(testCase)
+            inst = lorenzInstance();
+            rH = 470/19;
+            omega = sqrt(8/3*(10 + rH));
+            alpha = linspace(20, 30, 5).';
+            u = repmat(lorenzPoint(rH).', 5, 1);
+            br = curveMimic("EP", 2, [10; 20; 8/3], alpha, u, ...
+                special("H", lorenzPoint(rH), [10; rH; 8/3], struct("omega", omega)));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, br, "H", Group = "Branch");
+            testCase.verifyEmpty(rec.Failures);
+            % At r = 24 the normalized p q - s is about 5e-3.
+            cases = {curveMimic("EP", 2, [10; 20; 8/3], alpha, u, ...
+                    special("H", lorenzPoint(24), [10; 24; 8/3], struct("omega", omega))), ...
+                    "H points pq = s"; ...
+                curveMimic("EP", 2, [10; 20; 8/3], alpha, u, ...
+                    special("H", lorenzPoint(rH), [10; rH; 8/3], struct("omega", omega + 0.01))), ...
+                    "H points omega"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.locus(rec, inst, cases{k, 1}, "H");
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function locusFailsWithoutPoints(testCase)
+            none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+            br = curveMimic("EP", 1, -1, linspace(-1, 1, 5).', zeros(5, 1), none);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, pitchforkInstance(), br, "BP");
+            testCase.verifyNumElements(rec.Failures, 1);
+            testCase.verifyTrue(contains(rec.Failures(1), "BP points found"));
+        end
+
+        function locusRefusesBadInstances(testCase)
+            rec = figproof.internal.RecordingCase;
+            map = pitchforkInstance(); map.isMap = true;
+            testCase.verifyError(@() figproof.locus(rec, map, struct(), "BP"), ...
+                "figproof:badInstance", "map");
+            testCase.verifyError(@() figproof.locus(rec, hopf2Instance(), struct(), "CP"), ...
+                "figproof:badInstance", "CP in 2D");
+            testCase.verifyError(@() figproof.locus(rec, pitchforkInstance(), struct(), "H"), ...
+                "figproof:badInstance", "H in 1D");
+            x = linspace(-1, 1, 9).';
+            lp = curveMimic("LP", [1 2], [0; 1], [-2*x.^3, 3*x.^2], x, ...
+                special("CP", 0, [0; 0], struct()));
+            testCase.verifyError(@() figproof.locus(rec, imperfectInstance(), lp, "EP"), ...
+                "figproof:badInstance", "EP on an LP curve");
+            testCase.verifyEmpty(rec.Failures);
+        end
     end
 end
 
@@ -643,6 +776,69 @@ function pts = twoPoints()
 % Mimics of the two equilibria of logisticInstance, as a cell like 6.4.7's.
 pts = {struct("U", [0; 0], "P", zeros(0, 1), "Eigenvalues", [1; -1], "Stable", false), ...
     struct("U", [1; 0], "P", zeros(0, 1), "Eigenvalues", [-1; -1], "Stable", true)};
+end
+
+function inst = imperfectInstance()
+% x' = h + r x - x^3 at (h, r) = (0, 1).
+import figproof.internal.claim
+inst = struct("figure", "0.0.8", "theorems", "T5", ...
+    "f", @(x, p) p(1) + p(2)*x - x^3, "J", @(x, p) p(2) - 3*x^2, ...
+    "pbase", [0; 1], "pnames", {["h" "r"]}, "box", [-2 2], ...
+    "pbox", [-1 1; -0.5 2], "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 2, AbsTol = 0.5);
+end
+
+function inst = pitchforkInstance()
+% x' = r x - x^3 at r = -1.
+import figproof.internal.claim
+inst = struct("figure", "0.0.9", "theorems", "T5", ...
+    "f", @(x, p) p(1)*x - x^3, "J", @(x, p) p(1) - 3*x^2, ...
+    "pbase", -1, "pnames", "r", "box", [-2 2], ...
+    "pbox", [-1 1], "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
+end
+
+function inst = hopf2Instance()
+% The Hopf normal form x' = mu x - y - x r^2, y' = x + mu y - y r^2, with
+% r^2 = x^2 + y^2, at mu = -1.
+import figproof.internal.claim
+f = @(x, p) [p(1)*x(1) - x(2) - x(1)*(x(1)^2 + x(2)^2); ...
+    x(1) + p(1)*x(2) - x(2)*(x(1)^2 + x(2)^2)];
+J = @(x, p) [p(1) - 3*x(1)^2 - x(2)^2, -1 - 2*x(1)*x(2); ...
+    1 - 2*x(1)*x(2), p(1) - x(1)^2 - 3*x(2)^2];
+inst = struct("figure", "0.0.10", "theorems", "T5", "f", f, "J", J, ...
+    "pbase", -1, "pnames", "mu", "box", [-2 2; -2 2], ...
+    "pbox", [-1 1], "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
+end
+
+function inst = lorenzInstance()
+% The Lorenz equations at sigma = 10, r = 20, b = 8/3.
+import figproof.internal.claim
+f = @(x, p) [p(1)*(x(2) - x(1)); p(2)*x(1) - x(2) - x(1)*x(3); x(1)*x(2) - p(3)*x(3)];
+J = @(x, p) [-p(1) p(1) 0; p(2) - x(3) -1 -x(1); x(2) x(1) -p(3)];
+inst = struct("figure", "0.0.11", "theorems", "T5", "f", f, "J", J, ...
+    "pbase", [10; 20; 8/3], "pnames", {["sigma" "r" "b"]}, ...
+    "box", [-20 20; -25 25; 0 50], "pbox", [5 15; 5 35; 1 4], ...
+    "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
+end
+
+function u = lorenzPoint(r)
+% The equilibrium C+ of the Lorenz equations at sigma = 10, b = 8/3.
+s = sqrt(8/3*(r - 1));
+u = [s; s; r - 1];
+end
+
+function br = curveMimic(type, free, p, alpha, u, sp)
+% A struct with the Branch properties locus reads; points(label) filters SP.
+br = struct("Type", type, "FreeIndex", free, "P", p, "Alpha", alpha, "U", u, ...
+    "Specials", sp, "points", @(label) sp(string({sp.Label}) == label));
+end
+
+function s = special(label, u, p, data)
+% A struct with the Point properties locus reads.
+s = struct("Label", string(label), "U", u, "P", p, "Data", {data});
 end
 
 function ok = verifyEqualPasses(a, e, absTol, relTol)

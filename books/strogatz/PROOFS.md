@@ -145,3 +145,32 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 5.2.8 | `tbl.D` against 1, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `D` |
 | 5.2.8 | types in the four regions of c | claim, and the type step of `linearType` on every row outside its skip band (ruling 30) | T2 | `types by region` |
 | 5.2.8 | tdplot path, parabola and axis lines | claim | T2 | `tdplot` |
+| 3.4.2 | one BP point on the branch x = 0 | claim, and the BP points step of `locus` | T5 | `BP count` |
+| 3.4.2 | BP parameter against r = 0, AbsTol 1e-6 | claim | T5 | `BP r` |
+| 3.4.2 | max abs U on x = 0 below 1e-10 | bound claim, and the EP rows step of `locus` | T5 | `trivial branch x` |
+| 3.4.2 | eigenvalues on x = 0 against r, AbsTol 1e-8 | claim | T5 | `trivial eigenvalues` |
+| 3.4.2 | x^2 against r on the other branches, AbsTol 1e-8 | claim, and the EP rows step of `locus` | T5 | `x squared` |
+| 3.4.2 | eigenvalues there against -2r, AbsTol 1e-8 | claim | T5 | `pitchfork eigenvalues` |
+| 3.4.2 | both halves of r = x^2 reached | claim | T5 | `both halves` |
+| 3.6.2 | two LP points on the h branch | claim, and the LP points step of `locus` | T5 | `LP count` |
+| 3.6.2 | sorted LP h against +-2/(3 sqrt(3)), AbsTol 1e-6 | claim | T5 | `LP h` |
+| 3.6.2 | r against 3x^2 on the fold curve, AbsTol 1e-8 | claim, and the LP rows step of `locus` | T5 | `fold r` |
+| 3.6.2 | h against -2x^3, AbsTol 1e-8 | claim, and the LP rows step of `locus` | T5 | `fold h` |
+| 3.6.2 | 27h^2 against 4r^3, AbsTol 1e-8 | claim | T5 | `fold relation` |
+| 3.6.2 | one CP point | claim, and the CP points step of `locus` | T5 | `CP count` |
+| 3.6.2 | CP parameters against (0, 0), AbsTol 1e-6 | claim | T5 | `CP origin` |
+| 3.6.2 | the curve passes the cusp | claim | T5 | `both sides` |
+| 8.3.4 | one H point | claim, and the H points step of `locus` | T5 | `H count` |
+| 8.3.4 | H parameter against b = 3.5, AbsTol 1e-6 | claim | T5 | `H b` |
+| 8.3.4 | omega against sqrt(7), AbsTol 1e-6 | claim, and the omega step of `locus` | T5 | `H omega` |
+| 8.3.4 | b against 3a/5 - 25/a on the Hopf curves, AbsTol 1e-8 | claim, and the H rows step of `locus` | T5 | `Hopf curve b` |
+| 8.3.4 | U(:, 1) against a/5, AbsTol 1e-8 | claim | T5 | `Hopf curve x` |
+| 8.3.4 | U(:, 2) against 1 + a^2/25, AbsTol 1e-8 | claim | T5 | `Hopf curve y` |
+| 8.3.4 | range of a against the ends at b = 0.5 and 10, AbsTol 1e-3 | claim | T5 | `curve ends` |
+| 9.5.1 | one H point | claim, and the H points step of `locus` | T5 | `H count` |
+| 9.5.1 | H parameter against r_H = 470/19, AbsTol 1e-6 | claim, and the pq = s step of `locus` | T5 | `H r` |
+| 9.5.1 | omega against sqrt(1760/19), AbsTol 1e-6 | claim, and the omega step of `locus` | T5 | `H omega` |
+| 9.5.1 | Period(1) against 2 pi/omega, RelTol 1e-3 | claim | T6 | `first period` |
+| 9.5.1 | the cycles reach r < r_H - 1 | claim | T6 | `below rH - 1` |
+| 9.5.1 | ode45 orbit closes, below 1e-5 | bound claim | T6 | `closure and midpoint` |
+| 9.5.1 | ode45 orbit passes the mesh midpoint, below 1e-5 | bound claim | T6 | `closure and midpoint` |

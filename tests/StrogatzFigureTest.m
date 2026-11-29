@@ -267,27 +267,19 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
         end
 
         function inst = check_fig_3_4_2(testCase, out)
-            inst = [];
             % f(x, r) = r x - x^3, f_x = r - 3x^2, f_r = x. On x = 0, f_x = r and
             % f_r = 0, so both vanish at (0, 0): a branch point at r = 0. The other
             % branch through it is r = x^2, where f_x = r - 3r = -2r.
-            brs = out.Branches;
-            bp = brs(1).points("BP");
-            testCase.verifyNumElements(bp, 1);
-            % Point.Index is the grid row next to the point, so read the refined parameters.
-            testCase.verifyEqual(bp.P(brs(1).FreeIndex), 0, AbsTol = 1e-6);
-            testCase.verifyLessThan(max(abs(brs(1).U)), 1e-10);
-            testCase.verifyEqual(brs(1).Eigenvalues, brs(1).Alpha, AbsTol = 1e-8);
-            x = vertcat(brs(2:end).U);
-            r = vertcat(brs(2:end).Alpha);
-            lambda = vertcat(brs(2:end).Eigenvalues);
-            testCase.verifyEqual(x.^2, r, AbsTol = 1e-8);
-            testCase.verifyEqual(lambda, -2*r, AbsTol = 1e-8);
-            testCase.verifyTrue(any(x < -0.9) && any(x > 0.9), "Both halves of r = x^2");
+            inst = figproof.inst.fig_3_4_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.locus(testCase, inst, out.Branches(1), "BP");
+            for k = 1:numel(out.Branches)
+                figproof.locus(testCase, inst, out.Branches(k), "EP");
+            end
+            figproof.claims(testCase, inst, out.Branches, "Branches");
         end
 
         function inst = check_fig_3_6_2(testCase, out)
-            inst = [];
             % f(x) = h + r x - x^3. A fold has f = 0 and f_x = r - 3x^2 = 0, so
             % r = 3x^2 and h = -r x + x^3 = -2x^3. Then 27 h^2 = 108 x^6 = 4 r^3.
             % At r = 1 the folds of the h branch sit at x = -+1/sqrt(3), so
@@ -295,25 +287,14 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             % (h, r) = (0, 0).
             % The checks on the special points read the refined points (Point.P), since
             % Point.Index is the neighbouring grid row.
-            b = out.Branch;
-            lp = b.points("LP");
-            testCase.verifyNumElements(lp, 2);
-            testCase.verifyEqual(sort(arrayfun(@(p) p.P(b.FreeIndex), lp(:))), [-1; 1] * 2/(3*sqrt(3)), AbsTol = 1e-6);
-            c = out.Curve;
-            x = c.U;
-            h = c.Alpha(:, 1);
-            r = c.Alpha(:, 2);
-            testCase.verifyEqual(r, 3*x.^2, AbsTol = 1e-8);
-            testCase.verifyEqual(h, -2*x.^3, AbsTol = 1e-8);
-            testCase.verifyEqual(27*h.^2, 4*r.^3, AbsTol = 1e-8);
-            cp = c.points("CP");
-            testCase.verifyNumElements(cp, 1);
-            testCase.verifyEqual(cp.P(c.FreeIndex).', [0 0], AbsTol = 1e-6);
-            testCase.verifyTrue(any(x < 0) && any(x > 0), "The curve passes the cusp");
+            inst = figproof.inst.fig_3_6_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.locus(testCase, inst, out.Branch, "LP", Group = "Branch");
+            figproof.locus(testCase, inst, out.Curve, "LP");
+            figproof.locus(testCase, inst, out.Curve, "CP", Group = "Curve");
         end
 
         function inst = check_fig_8_3_4(testCase, out)
-            inst = [];
             % f = a - x - 4xy/u, g = b x (1 - y/u), u = 1 + x^2. g = 0 with x > 0
             % gives y = u; then f = a - 5x = 0, so x* = a/5 and y* = 1 + a^2/25.
             % At the equilibrium:
@@ -324,24 +305,18 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             % omega^2 = Delta = 7.
             % The checks on the special points read the refined points (Point.P), since
             % Point.Index is the neighbouring grid row.
-            b = out.Branch;
-            hp = b.points("H");
-            testCase.verifyNumElements(hp, 1);
-            testCase.verifyEqual(hp.P(b.FreeIndex), 3.5, AbsTol = 1e-6);
-            testCase.verifyEqual(hp.Data.omega, sqrt(7), AbsTol = 1e-6);
-            a = vertcat(out.Curves.Alpha);
-            U = vertcat(out.Curves.U);
-            testCase.verifyEqual(a(:, 2), 3*a(:, 1)/5 - 25./a(:, 1), AbsTol = 1e-8);
-            testCase.verifyEqual(U(:, 1), a(:, 1)/5, AbsTol = 1e-8);
-            testCase.verifyEqual(U(:, 2), 1 + a(:, 1).^2/25, AbsTol = 1e-8);
             % b = 0.5 and b = 10 bound the curve: 3a^2/5 - b a - 25 = 0 gives
             % a = (5b + sqrt(25b^2 + 1500))/6, so a runs from 6.885 to 18.87.
-            ends = (5*[0.5 10] + sqrt(25*[0.5 10].^2 + 1500))/6;
-            testCase.verifyEqual([min(a(:, 1)) max(a(:, 1))], ends, AbsTol = 1e-3);
+            inst = figproof.inst.fig_8_3_4(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.locus(testCase, inst, out.Branch, "H", Group = "Branch");
+            for k = 1:numel(out.Curves)
+                figproof.locus(testCase, inst, out.Curves(k), "H");
+            end
+            figproof.claims(testCase, inst, out.Curves, "Curves");
         end
 
         function inst = check_fig_9_5_1(testCase, out)
-            inst = [];
             % At C+- = (+-sqrt(b(r-1)), +-sqrt(b(r-1)), r-1) the Jacobian of the
             % Lorenz equations has the characteristic polynomial
             %   lambda^3 + (sigma + b + 1) lambda^2 + b(sigma + r) lambda + 2 b sigma (r - 1).
@@ -352,29 +327,10 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             % root is -p = -41/3. The first cycles have period near 2 pi/omega.
             % Cycle oracle: ode45 from the first mesh point over one period must close
             % the orbit and pass the mesh midpoint.
-            v = out.Values;
-            rH = v.sigma*(v.sigma + v.b + 3)/(v.sigma - v.b - 1);
-            omega = sqrt(v.b*(v.sigma + rH));
-            b = out.Branch;
-            hp = b.points("H");
-            testCase.verifyNumElements(hp, 1);
-            % The check reads the refined point (Point.P), since Point.Index is the
-            % neighbouring grid row.
-            testCase.verifyEqual(hp.P(b.FreeIndex), rH, AbsTol = 1e-6);
-            testCase.verifyEqual(hp.Data.omega, omega, AbsTol = 1e-6);
-            lc = out.Cycles;
-            testCase.verifyEqual(lc.Period(1), 2*pi/omega, RelTol = 1e-3);
-            i = find(lc.Alpha < rH - 1, 1);
-            testCase.verifyNotEmpty(i, "The cycles reach r < r_H - 1");
-            [t, x] = lc.cycle(i);
-            r = lc.Alpha(i);
-            f = @(s, u) [v.sigma*(u(2) - u(1)); r*u(1) - u(2) - u(1)*u(3); u(1)*u(2) - v.b*u(3)];
-            mid = ceil(numel(t)/2);
-            [~, U] = ode45(f, [0 t(mid) t(end)], x(1, :)', odeset(RelTol = 1e-12, AbsTol = 1e-12));
-            scale = norm(x(1, :));
-            testCase.verifyLessThan(norm(U(end, :) - x(1, :))/scale, 1e-5, "Orbit closes");
-            testCase.verifyLessThan(norm(U(2, :) - x(mid, :))/scale, 1e-5, "Orbit passes the midpoint");
-            fprintf("strogatz-info 9.5.1 lowest r %.6g, largest period %.6g\n", min(lc.Alpha), max(lc.Period));
+            inst = figproof.inst.fig_9_5_1(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.locus(testCase, inst, out.Branch, "H", Group = "Branch");
+            figproof.claims(testCase, inst, out.Cycles, "Cycles");
         end
 
         function inst = check_fig_8_4_3(testCase, out)
