@@ -199,3 +199,10 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 10.3.4 | PD2 parameter against r = 1 + sqrt(6), AbsTol 1e-6 | claim | T7 | `PD2 r` |
 | 12.2.2 | Final has size [2 n^2] | claim | T7 | `final size` |
 | 12.2.2 | Final against one step of the map formula, AbsTol 1e-14 | claim, and the image step of `map` | T7 | `image [tol image]` |
+| 5.2.8 | T at a sampled origin against -c, AbsTol 1e-8 | claim, sampled test only | T2 | `point T` |
+| 5.2.8 | D at a sampled origin against k, AbsTol 1e-8 | claim, sampled test only | T2 | `point D` |
+| 5.2.8 | type at a sampled origin against the region of c | claim, sampled test only | T2 | `point type` |
+| 6.4.7 | a sampled Newton point within 1e-9 of one of the four equilibria | claim, sampled test only | T3 | `nearest equilibrium` |
+| 6.4.7 | its stability equals that of the nearest equilibrium | claim, sampled test only | T3 | `nearest stability` |
+| 8.4.3 | first cycle period against 2 pi, RelTol 1e-3 | claim, sampled test only | T6 | `first period` |
+| 8.4.3 | closure and midpoint gaps of the last cycle under ode45 below 1e-5 | claim, and the closure rule of `cycle` | T6 | `closure and midpoint` |

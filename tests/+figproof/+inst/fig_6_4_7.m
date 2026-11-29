@@ -9,6 +9,8 @@ function inst = fig_6_4_7(v)
 %   saddle (1,1) are not (T3). The field is polynomial, so each orbit is
 %   unique (T4). Oracle: ode45 at RelTol 1e-12 and AbsTol 1e-14.
 %   V.points is 4-by-2 from both sources, one start per row.
+%   Only the sampled test reads the Point group: one point from Newton,
+%   checked against the nearest of the four equilibria.
 import figproof.internal.claim
 t = figproof.internal.tol();
 f = @(x, p) [x(1)*(3 - x(1) - 2*x(2)); x(2)*(2 - x(1) - x(2))];
@@ -19,6 +21,7 @@ inst = struct("figure", "6.4.7", "theorems", {["T3" "T4"]}, "f", f, "J", J, ...
 base = inst;
 starts = v.points;
 T = v.T;
+E = [0 0; 0 2; 3 0; 1 1]; S = [false; true; true; false];
 inst.claims = [ ...
     claim("equilibria", "Points", @(o) pointRows(o, "U"), [0 0; 0 2; 3 0; 1 1], ...
         AbsTol = 1e-9), ...
@@ -33,7 +36,10 @@ inst.claims = [ ...
     claim("end time", "Trajectories", @(o) cellfun(@(tr) tr.T(end), o(:)), ...
         T*ones(size(starts, 1), 1), AbsTol = 1e-12), ...
     claim("ends against ode45", "Trajectories", @(o) trajRows(o, "end"), ...
-        @(o) odeEnds(base, starts, T), AbsTol = 1e-3)];
+        @(o) odeEnds(base, starts, T), AbsTol = 1e-3), ...
+    claim("nearest equilibrium", "Point", @(o) min(vecnorm(E - o.U(:).', 2, 2)), 0, ...
+        AbsTol = 1e-9), ...
+    claim("nearest stability", "Point", @(o) logical(o.Stable), @(o) S(nearest(E, o.U)))];
 end
 
 function r = pointRows(pts, field)
@@ -80,4 +86,9 @@ for k = 1:size(starts, 1)
         odeset(RelTol = 1e-12, AbsTol = 1e-14));
     e(k, :) = U(end, :);
 end
+end
+
+function i = nearest(E, u)
+% The row of E nearest to the point U.
+[~, i] = min(vecnorm(E - u(:).', 2, 2));
 end
