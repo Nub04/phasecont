@@ -7,7 +7,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
     %   rows that error fails the test, and any other engine error fails
     %   the test on every row. Draws refused by the row's reject test are
     %   counted as rejected. Each row needs at least one converged draw
-    %   (ruling 17) and prints one figproof-sample-time line. A failure
+    %   (ruling 17) and prints one figproof-sample-time line. A Newton draw that does not converge prints one figproof-sample-unconverged line with its context, and every draw must be counted exactly once. A failure
     %   names the theorem, the model, the seed, the draw and the drawn
     %   values. A failure at book tolerance is recorded and never loosened
     %   (ruling 21).
@@ -45,7 +45,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("2.2.6");
             rs = RandStream("twister", Seed = 1);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:20
+            draws = 20;
+            for j = 1:draws
                 x0 = -1 + 3.5*rand(rs);
                 v = v0; v.x0 = x0;
                 inst = figproof.inst.fig_2_2_6(v);
@@ -62,7 +63,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.equilibrium1d(ctx, inst, pt, Group = "Point");
             end
-            finish(testCase, "2.2.6", toc(s), n);
+            finish(testCase, "2.2.6", toc(s), n, draws);
         end
 
         function fig_5_2_8(testCase)
@@ -73,7 +74,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("5.2.8");
             rs = RandStream("twister", Seed = 2);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:20
+            draws = 20;
+            for j = 1:draws
                 k = 10^(-1 + 2*rand(rs));
                 c = -6 + 12*rand(rs);
                 if abs(c) < 0.05 || abs(c^2 - 4*k) < 0.2*k
@@ -97,7 +99,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.linearType(ctx, inst, pt, Group = "Point");
             end
-            finish(testCase, "5.2.8", toc(s), n);
+            finish(testCase, "5.2.8", toc(s), n, draws);
         end
 
         function fig_6_4_7(testCase)
@@ -109,7 +111,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             rs = RandStream("twister", Seed = 3);
             n = [0 0 0]; tied = false; s = tic;
             E = [0 0; 0 2; 3 0; 1 1];
-            for j = 1:20
+            draws = 20;
+            for j = 1:draws
                 i = mod(j - 1, 4) + 1;
                 guess = E(i, :).' + 0.4*(rand(rs, 2, 1) - 0.5);
                 v = v0;
@@ -128,7 +131,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.equilibria(ctx, inst, pt, Group = "Point");
             end
-            finish(testCase, "6.4.7", toc(s), n);
+            finish(testCase, "6.4.7", toc(s), n, draws);
         end
 
         function fig_9_3_2(testCase)
@@ -139,7 +142,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("9.3.2");
             rs = RandStream("twister", Seed = 4);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:20
+            draws = 20;
+            for j = 1:draws
                 sigma = 5 + 10*rand(rs);
                 r = 5 + 30*rand(rs);
                 b = 1 + 3*rand(rs);
@@ -163,7 +167,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.trajectory(ctx, inst, tr, Group = "Trajectory");
             end
-            finish(testCase, "9.3.2", toc(s), n);
+            finish(testCase, "9.3.2", toc(s), n, draws);
         end
 
         function fig_3_6_2(testCase)
@@ -173,7 +177,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("3.6.2");
             rs = RandStream("twister", Seed = 5);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:7
+            draws = 7;
+            for j = 1:draws
                 r = 0.3 + 1.7*rand(rs);
                 v = v0; v.r0 = r; v.h0 = 0; v.x0 = -sqrt(r);
                 v.hBounds = [-1; 1]*(2*(r/3)^1.5 + 0.5);
@@ -192,7 +197,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.locus(ctx, inst, br, "LP", Group = "Branch");
             end
-            finish(testCase, "3.6.2", toc(s), n);
+            finish(testCase, "3.6.2", toc(s), n, draws);
         end
 
         function fig_8_3_4(testCase)
@@ -203,7 +208,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("8.3.4");
             rs = RandStream("twister", Seed = 6);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:7
+            draws = 7;
+            for j = 1:draws
                 a = 7 + 11*rand(rs);
                 bH = 3*a/5 - 25/a;
                 v = v0; v.a0 = a; v.x0 = [a/5; 1 + (a/5)^2];
@@ -223,7 +229,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.locus(ctx, inst, br, "H", Group = "Branch");
             end
-            finish(testCase, "8.3.4", toc(s), n);
+            finish(testCase, "8.3.4", toc(s), n, draws);
         end
 
         function fig_9_5_1(testCase)
@@ -236,7 +242,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("9.5.1");
             rs = RandStream("twister", Seed = 7);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:6
+            draws = 6;
+            for j = 1:draws
                 sigma = 6 + 9*rand(rs);
                 b = 1 + 2*rand(rs);
                 rH = sigma*(sigma + b + 3)/(sigma - b - 1);
@@ -259,20 +266,21 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.locus(ctx, inst, br, "H", Group = "Branch");
             end
-            finish(testCase, "9.5.1", toc(s), n);
+            finish(testCase, "9.5.1", toc(s), n, draws);
         end
 
         function fig_8_4_3(testCase)
             % Row 8, T5 and T6: the Hopf point at mu = -c for c in
             % [0.5, 1.5], then five cycle steps from it. A draw converges
-            % when every engine call returns. With no H point the H count
+            % when every engine call returns and the branch has an H point. With no H point the H count
             % claim of locus has already failed, so no cycle run follows.
             testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
             m = strogatzModel("homoclinic.ode");
             v0 = manifestValues("8.4.3");
             rs = RandStream("twister", Seed = 8);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:10
+            draws = 10;
+            for j = 1:draws
                 c = 0.5 + rand(rs);
                 v = v0; v.c = c; v.mu0 = -c - 0.5; v.epBounds = [-c - 0.5; -c + 0.5];
                 v.maxSteps = 5;
@@ -287,7 +295,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 if ok
                     figproof.locus(ctx, inst, br, "H", Group = "Branch");
                     hp = br.points("H");
-                    if ~isempty(hp)
+                    ok = ~isempty(hp);
+                    if ok
                         [ok, lc] = engineCall(ctx, @() phasecont.continuation(m, hp(1), ...
                             Type = "LC", Free = "mu", NTST = v.ntst, NCOL = v.ncol, ...
                             Hmax = v.hmax, MaxNewton = v.maxNewton, MaxSteps = v.maxSteps), false);
@@ -298,7 +307,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 end
                 n = n + [ok, ~ok, 0];
             end
-            finish(testCase, "8.4.3", toc(s), n);
+            finish(testCase, "8.4.3", toc(s), n, draws);
         end
 
         function fig_10_3_4(testCase)
@@ -312,7 +321,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("10.3.4");
             rs = RandStream("twister", Seed = 9);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:20
+            draws = 20;
+            for j = 1:draws
                 if j <= 14
                     r = 0.3 + 2.4*rand(rs);
                     if r > 0.9
@@ -344,9 +354,10 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                     continue
                 end
                 n(1) = n(1) + 1;
+                ctx.verifyTrue(pt.Iterate == k, "Iterate " + pt.Iterate + ", expected " + k);
                 figproof.map(ctx, inst, pt, "fixed");
             end
-            finish(testCase, "10.3.4", toc(s), n);
+            finish(testCase, "10.3.4", toc(s), n, draws);
         end
 
         function fig_10_1_3(testCase)
@@ -356,7 +367,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("10.1.3");
             rs = RandStream("twister", Seed = 10);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:10
+            draws = 10;
+            for j = 1:draws
                 guess = 0.2 + 1.2*rand(rs);
                 v = v0; v.guess = guess;
                 inst = figproof.inst.fig_10_1_3(v);
@@ -373,7 +385,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.map(ctx, inst, pt, "fixed", Group = "Point");
             end
-            finish(testCase, "10.1.3", toc(s), n);
+            finish(testCase, "10.1.3", toc(s), n, draws);
         end
 
         function fig_12_2_2(testCase)
@@ -384,7 +396,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             v0 = manifestValues("12.2.2");
             rs = RandStream("twister", Seed = 11);
             n = [0 0 0]; tied = false; s = tic;
-            for j = 1:10
+            draws = 10;
+            for j = 1:draws
                 a = 0.5 + rand(rs);
                 b = 0.1 + 0.4*rand(rs);
                 v = v0; v.a = a; v.b = b; v.n = 10; v.steps = 1;
@@ -407,7 +420,7 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 n(1) = n(1) + 1;
                 figproof.map(ctx, inst, res, "image", Group = "Result");
             end
-            finish(testCase, "12.2.2", toc(s), n);
+            finish(testCase, "12.2.2", toc(s), n, draws);
         end
 
         function notSampled(testCase)
@@ -432,11 +445,15 @@ v = rows{k}.values;
 end
 
 function [ok, value] = engineCall(ctx, fn, newton)
-% Run FN. A phasecont:engine:numeric error returns OK false; it fails the
-% row unless NEWTON is true. Any other error propagates and fails the test.
+% Run FN. A phasecont:engine:numeric error returns OK false. It fails the
+% row unless NEWTON is true; on a Newton row it prints one
+% figproof-sample-unconverged line with the draw's context. Any other
+% error propagates and fails the test.
 [ok, value, id] = figproof.internal.countedSolve(fn);
 if ~ok && ~newton
     ctx.verifyTrue(false, "engine error " + id);
+elseif ~ok
+    fprintf("figproof-sample-unconverged %s %s\n", ctx.Context, id);
 end
 end
 
@@ -447,10 +464,12 @@ c = figproof.internal.ContextCase(testCase, "StrogatzProofSampleTest " + T + " "
     model + " seed " + k + " draw " + j + ", " + values);
 end
 
-function finish(testCase, row, s, n)
-% Print the row's time and counts, and require one converged draw.
+function finish(testCase, row, s, n, draws)
+% Print the row's time and counts, require every one of the DRAWS draws to
+% be counted once, and require one converged draw.
 fprintf("figproof-sample-time %s %.1f s, %d converged, %d not converged, %d rejected\n", ...
     row, s, n(1), n(2), n(3));
+testCase.verifyEqual(sum(n), draws, row + ": " + sum(n) + " of " + draws + " draws counted");
 testCase.verifyTrue(n(1) > 0, row + ": no draw converged (ruling 17)");
 end
 
