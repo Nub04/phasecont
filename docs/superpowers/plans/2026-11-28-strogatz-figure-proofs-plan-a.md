@@ -601,6 +601,8 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyEqual(figproof.internal.rowParams(two, [], []), [1; 2]);
             testCase.verifyError(@() figproof.internal.rowParams(two, [1 2], 0.3), ...
                 "figproof:badInstance");
+            testCase.verifyError(@() figproof.internal.rowParams(two, [1 1], [3 4]), ...
+                "figproof:badInstance");
         end
 
         function recordingCaseKeepsOnlyFailures(testCase)
@@ -669,6 +671,22 @@ classdef FigproofTest < matlab.unittest.TestCase
         end
 
         function tieRhsPassesAndCatchesAWrongF(testCase)
+            % A NaN in one entry of a two-dimensional f or J must fail the
+            % tie. The model is a struct stand-in, so this part needs no
+            % engine.
+            sm = struct("rhs", @(u, p) [p(1)*u(1); -u(2)], "Parameters", "a");
+            g = @(x, p) [p(1)*x(1); -x(2)];
+            G = @(x, p) [p(1) 0; 0 -1];
+            plane = {1, "a", [-1 1; -1 1], [0.5 1.5]};
+            figproof.tieRhs(testCase, FigproofTest.flat("0.0.15", g, G, plane{:}), sm);
+            rec = figproof.internal.RecordingCase;
+            figproof.tieRhs(rec, FigproofTest.flat("0.0.15", @(x, p) [NaN; -x(2)], G, plane{:}), sm);
+            testCase.verifyTrue(any(contains(rec.Failures, "[tol tieF]")));
+            testCase.verifyFalse(any(contains(rec.Failures, "[tol tieJ]")));
+            rec = figproof.internal.RecordingCase;
+            figproof.tieRhs(rec, FigproofTest.flat("0.0.15", g, @(x, p) [NaN 0; 0 -1], plane{:}), sm);
+            testCase.verifyTrue(any(contains(rec.Failures, "[tol tieJ]")));
+            testCase.verifyFalse(any(contains(rec.Failures, "[tol tieF]")));
             testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
             m = strogatzModel("imperfect.ode");
             f = @(x, p) p(1) + p(2)*x - x.^3;
@@ -981,9 +999,9 @@ end
 function p = rowParams(inst, free, alpha)
 % ROWPARAMS The parameter vector of one row: pbase with the free entries set.
 %   P = figproof.internal.rowParams(INST, FREE, ALPHA) returns INST.pbase
-%   with P(FREE) = ALPHA. FREE holds indices into pbase and ALPHA one value
-%   per index. Both empty give pbase, a 0-by-1 column for a model without
-%   parameters.
+%   with P(FREE) = ALPHA. FREE holds distinct indices into pbase and ALPHA
+%   one value per index. Both empty give pbase, a 0-by-1 column for a model
+%   without parameters.
 arguments
     inst (1,1) struct
     free double
@@ -997,6 +1015,10 @@ np = numel(inst.pbase);
 if ~all(free == round(free) & free >= 1 & free <= np)
     error("figproof:badInstance", "Figure %s: a free index is not in 1 to %d.", ...
         inst.figure, np);
+end
+if numel(unique(free)) ~= numel(free)
+    error("figproof:badInstance", "Figure %s: a free index appears twice.", ...
+        inst.figure);
 end
 p = inst.pbase;
 p(free) = alpha(:);
@@ -1295,9 +1317,10 @@ function tieRhs(tc, inst, model)
 %     f gap  max |f(x, p) - rhs| ./ (1 + |rhs|), where rhs = MODEL.rhs(x, p)
 %     J gap  max |J(x, p) - Jcd| ./ (1 + |J|), where Jcd is the central
 %            difference Jacobian of MODEL.rhs (figproof.internal.cdJacobian)
-%   A wrong size or a NaN gap counts as the worst gap. The worst f gap must
-%   be below tol().tieF and the worst J gap below tol().tieJ. For a map,
-%   MODEL.rhs returns the image F(x), so the same check ties the map.
+%   A wrong size, or a NaN in any entry of f, J or the model, counts as the
+%   worst gap. The worst f gap must be below tol().tieF and the worst J gap
+%   below tol().tieJ. For a map, MODEL.rhs returns the image F(x), so the
+%   same check ties the map.
 %   INST.pnames must equal MODEL.Parameters, in order.
 arguments
     tc
@@ -1330,14 +1353,14 @@ for k = 1:draws
     rhs = model.rhs(x, args{:});
     fx = inst.f(x, p);
     if isequal(size(fx), size(rhs))
-        gF(k) = max(abs(fx - rhs)./(1 + abs(rhs)), [], "all");
+        gF(k) = max(abs(fx - rhs)./(1 + abs(rhs)), [], "all", "includenan");
     else
         gF(k) = NaN;
     end
     Ji = inst.J(x, p);
     if isequal(size(Ji), [n n])
         Jcd = figproof.internal.cdJacobian(model, x, args{:});
-        gJ(k) = max(abs(Ji - Jcd)./(1 + abs(Ji)), [], "all");
+        gJ(k) = max(abs(Ji - Jcd)./(1 + abs(Ji)), [], "all", "includenan");
     else
         gJ(k) = NaN;
     end
