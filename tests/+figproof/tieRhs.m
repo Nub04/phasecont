@@ -6,9 +6,10 @@ function tieRhs(tc, inst, model)
 %     f gap  max |f(x, p) - rhs| ./ (1 + |rhs|), where rhs = MODEL.rhs(x, p)
 %     J gap  max |J(x, p) - Jcd| ./ (1 + |J|), where Jcd is the central
 %            difference Jacobian of MODEL.rhs (figproof.internal.cdJacobian)
-%   A wrong size or a NaN gap counts as the worst gap. The worst f gap must
-%   be below tol().tieF and the worst J gap below tol().tieJ. For a map,
-%   MODEL.rhs returns the image F(x), so the same check ties the map.
+%   A wrong size, or a NaN in any entry of f, J or the model, counts as the
+%   worst gap. The worst f gap must be below tol().tieF and the worst J gap
+%   below tol().tieJ. For a map, MODEL.rhs returns the image F(x), so the
+%   same check ties the map.
 %   INST.pnames must equal MODEL.Parameters, in order.
 arguments
     tc
@@ -41,14 +42,14 @@ for k = 1:draws
     rhs = model.rhs(x, args{:});
     fx = inst.f(x, p);
     if isequal(size(fx), size(rhs))
-        gF(k) = max(abs(fx - rhs)./(1 + abs(rhs)), [], "all");
+        gF(k) = max(abs(fx - rhs)./(1 + abs(rhs)), [], "all", "includenan");
     else
         gF(k) = NaN;
     end
     Ji = inst.J(x, p);
     if isequal(size(Ji), [n n])
         Jcd = figproof.internal.cdJacobian(model, x, args{:});
-        gJ(k) = max(abs(Ji - Jcd)./(1 + abs(Ji)), [], "all");
+        gJ(k) = max(abs(Ji - Jcd)./(1 + abs(Ji)), [], "all", "includenan");
     else
         gJ(k) = NaN;
     end

@@ -195,6 +195,8 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyEqual(figproof.internal.rowParams(two, [], []), [1; 2]);
             testCase.verifyError(@() figproof.internal.rowParams(two, [1 2], 0.3), ...
                 "figproof:badInstance");
+            testCase.verifyError(@() figproof.internal.rowParams(two, [1 1], [3 4]), ...
+                "figproof:badInstance");
         end
 
         function recordingCaseKeepsOnlyFailures(testCase)
@@ -263,6 +265,22 @@ classdef FigproofTest < matlab.unittest.TestCase
         end
 
         function tieRhsPassesAndCatchesAWrongF(testCase)
+            % A NaN in one entry of a two-dimensional f or J must fail the
+            % tie. The model is a struct stand-in, so this part needs no
+            % engine.
+            sm = struct("rhs", @(u, p) [p(1)*u(1); -u(2)], "Parameters", "a");
+            g = @(x, p) [p(1)*x(1); -x(2)];
+            G = @(x, p) [p(1) 0; 0 -1];
+            plane = {1, "a", [-1 1; -1 1], [0.5 1.5]};
+            figproof.tieRhs(testCase, FigproofTest.flat("0.0.15", g, G, plane{:}), sm);
+            rec = figproof.internal.RecordingCase;
+            figproof.tieRhs(rec, FigproofTest.flat("0.0.15", @(x, p) [NaN; -x(2)], G, plane{:}), sm);
+            testCase.verifyTrue(any(contains(rec.Failures, "[tol tieF]")));
+            testCase.verifyFalse(any(contains(rec.Failures, "[tol tieJ]")));
+            rec = figproof.internal.RecordingCase;
+            figproof.tieRhs(rec, FigproofTest.flat("0.0.15", g, @(x, p) [NaN 0; 0 -1], plane{:}), sm);
+            testCase.verifyTrue(any(contains(rec.Failures, "[tol tieJ]")));
+            testCase.verifyFalse(any(contains(rec.Failures, "[tol tieF]")));
             testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
             m = strogatzModel("imperfect.ode");
             f = @(x, p) p(1) + p(2)*x - x.^3;
