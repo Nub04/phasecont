@@ -27,17 +27,17 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Proof (H).** For A = [a b; c d], det(A − λI) = (a − λ)(d − λ) − bc = λ² − τλ + Δ. The roots are λ± = (τ ± √(τ² − 4Δ))/2, with λ+ λ− = Δ and λ+ + λ− = τ. If Δ < 0 the roots are real with opposite signs. If Δ > 0 and τ² > 4Δ they are real with the sign of τ. If τ² < 4Δ they are a complex pair with real part τ/2. Every solution is a combination of e^(λt) times eigenvectors, or of e^(τt/2) times a rotation, so the signs of the real parts decide stability. **Citation (C):** S 5.2.
 
-**Verifier.** `figproof.linearType`: the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. Rows within a fixed band of 5e-7 of a boundary (relative to ‖J‖_F² for Δ and τ² − 4Δ, to ‖J‖_F for τ) are logged and fail the type check, except on the book 5.2.8 branch, which passes `AllowSkip = true` (ruling 30).
+**Verifier.** `figproof.linearType`: the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. Rows within a fixed band of 5e-7 of a boundary (relative to ‖J‖_F² for Δ and τ² − 4Δ, to ‖J‖_F for τ) are logged and fail the type check, except on the book 5.2.8 branch, which passes `AllowSkip = true` (ruling 30 in the rulings list of docs/superpowers/plans/2026-11-28-strogatz-figure-proofs-plan-a.md).
 
 **Figure 5.2.8.** x'' + cx' + kx = 0 as x' = y, y' = −kx − cy, so A = [0 1; −k −c], τ = −c and Δ = k. With k = 1, τ² − 4Δ = c² − 4. Hence c < −2 is an unstable node, −2 < c < 0 an unstable spiral, 0 < c < 2 a stable spiral and c > 2 a stable node. The trace-determinant plot draws the path (τ, Δ) = (−c, k), the parabola Δ = τ²/4 and the two axes. Labels: H.
 
 ## T3: Equilibria of planar flows and linearization
 
-**Statement.** For x' = f(x) with f continuously differentiable on the plane, an equilibrium x* solves f(x*) = 0, and its linearization is A = Df(x*). If no eigenvalue of A has zero real part, the flow near x* is topologically equivalent to the flow of x' = Ax (Hartman-Grobman), so the type from T2 holds for the nonlinear flow, and x* is asymptotically stable when both real parts are negative.
+**Statement.** For x' = f(x) with f continuously differentiable on the plane, an equilibrium x* solves f(x*) = 0, and its linearization is A = Df(x*). If no eigenvalue of A has zero real part, the flow near x* is topologically equivalent to the flow of x' = Ax (Hartman-Grobman). So x* is a saddle, a sink or a source of the nonlinear flow exactly as it is for x' = Ax, and it is asymptotically stable when both real parts are negative. Node and spiral name the type of A from T2. Topological equivalence does not separate them, so no claim about the nonlinear flow rests on them.
 
 **Proof.** The equilibria and Jacobians of each figure are derived by hand (H). The topological equivalence is cited (C): S 6.3.
 
-**Verifier.** `figproof.equilibria`: f = 0 at each point (tolerance `f`), the engine's eigenvalues equal `eig(J)` up to order (tolerance `eig`), and the stability flag equals "all real parts negative". A point with an eigenvalue whose real part is within tolerance `test` of 0 (relative to 1 + max |λ|) fails the stability check and is logged (ruling 30).
+**Verifier.** `figproof.equilibria`: f = 0 at each point (tolerance `f`), the engine's eigenvalues equal `eig(J)` up to order (tolerance `eig`), and the stability flag equals "all real parts negative". A point with an eigenvalue whose real part is within tolerance `test` of 0 (relative to 1 + max |λ|) fails the stability check and is logged (ruling 30 in the rulings list of docs/superpowers/plans/2026-11-28-strogatz-figure-proofs-plan-a.md).
 
 **Figure 6.4.7.** f = [x(3 − x − 2y); y(2 − x − y)]. The nullclines are x = 0 or x = 3 − 2y, and y = 0 or y = 2 − x. Their four crossings are (0,0), (0,2), (3,0), and (1,1) from x + 2y = 3 with x + y = 2. The Jacobian is J = [3 − 2x − 2y, −2x; −y, 2 − x − 2y].
 
@@ -46,21 +46,23 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 - (3,0): J = [−3 −6; 0 −1], eigenvalues −3 and −1, stable node.
 - (1,1): J = [−1 −2; −1 −1], τ = −2, Δ = −1, eigenvalues −1 ± √2, saddle.
 
-All four are hyperbolic, so T3 applies. Labels: H (points, eigenvalues), C (Hartman-Grobman), N (trajectories, see T4).
+All four are hyperbolic, so T3 applies: (0,0) is a source, (0,2) and (3,0) are sinks and (1,1) is a saddle of the nonlinear flow. Labels: H (points, eigenvalues), C (Hartman-Grobman), N (trajectories, see T4).
 
 ## T4: Existence and uniqueness of solutions
 
-**Statement.** If f is continuously differentiable on an open set U in Rⁿ, then for every x0 in U the problem x' = f(x), x(0) = x0 has a solution on an open interval around 0, and two solutions agree wherever both are defined.
+**Statement.** If f is continuously differentiable on an open set U in Rⁿ, then for every x0 in U the problem x' = f(x), x(0) = x0 has a solution on an open interval around 0, and two solutions with the same x0, defined on a common interval containing 0, agree on that interval.
 
-**Proof.** Uniqueness (H): on a compact convex set that contains both solutions over [0, t1], f has a Lipschitz constant K. With e(t) = |x(t) − y(t)|, e(t) ≤ ∫ from 0 to t of K e(s) ds, so e = 0 by Gronwall's inequality. Existence is cited (C): S 6.2.
+**Proof.** Uniqueness (H): let x and y be two solutions on a common interval containing 0 and take t1 > 0 in it (t1 < 0 is the same with time reversed). The two arcs over [0, t1] form a compact subset of U, and a C^1 field is Lipschitz on a compact subset of U with some constant K. If it were not, there would be pairs x_n, y_n in that set with |f(x_n) − f(y_n)| > n|x_n − y_n|. Since f is bounded there, |x_n − y_n| → 0, so a subsequence of both closes in on one point z, and that contradicts ‖Df‖ ≤ M on a closed ball around z inside U. With e(t) = |x(t) − y(t)|, e(t) ≤ ∫ from 0 to t of K e(s) ds, so e = 0 by Gronwall's inequality. Existence is cited (C): S 6.2.
+
+Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) with t* finite. Then |x'| is bounded there, so x(t) has a limit in that set as t → t*, and existence from that limit with uniqueness continues the solution past t*. So a solution that stays in a compact subset of U for t ≥ 0 exists for all t ≥ 0.
 
 **Use in the tests (N).** The engine and `ode45` at RelTol = AbsTol = 1e-12 both approximate the same unique solution, so their difference measures only the two integration errors.
 
 **Verifier.** `figproof.trajectory`: checks the form of each trajectory (T strictly increasing with at least two samples, X of size numel(T) by n, every entry of X finite, the parameters equal to `pbase`) and requires a claim in the same group whose label names `ode45`. That claim integrates `inst.f` with `ode45` from the same start and compares.
 
-**Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 applies on all of R³. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: H (uniqueness), C (existence), N (`ode45`).
+**Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 gives local existence and uniqueness on all of R³. With σ, b > 0 and V = x² + y² + (z − σ − r)², V'/2 = −σx² − y² − bz² + b(σ + r)z, so V' ≤ −2mV + b(σ + r)² with m = min(σ, 1, b/2) > 0. Comparison with u' = −2mu + b(σ + r)² gives V(t) ≤ max(V(0), b(σ + r)²/(2m)) for t ≥ 0, so V stays bounded and by the continuation step the solution exists for all t ≥ 0. Every check runs forward from t = 0. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: H (uniqueness, existence for t ≥ 0), C (local existence), N (`ode45`).
 
-**Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so the same argument applies over [0, T]. Labels: N.
+**Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so T4 gives local existence and uniqueness on all of R². Every start point lies in the open first quadrant and every run goes forward. Since x(t) = x0 exp(∫ from 0 to t of (3 − x − 2y) ds) and y(t) = y0 exp(∫ from 0 to t of (2 − x − y) ds), x and y keep the signs of x0 and y0. With x, y ≥ 0, x' ≤ x(3 − x) and y' ≤ y(2 − y), so x ≤ max(x0, 3) and y ≤ max(y0, 2) for t ≥ 0, and by the continuation step the solution exists on [0, T]. Labels: H (existence on [0, T]), N (`ode45`).
 
 ## T5: Loci of codimension-one bifurcations of equilibria
 
@@ -70,15 +72,15 @@ All four are hyperbolic, so T3 applies. Labels: H (points, eigenvalues), C (Hart
 - **Fold (LP).** A fold of a branch, where α turns back, needs det A = 0. In one dimension that is f = f_x = 0.
 - **Cusp (CP).** In one dimension with two parameters, the fold curve has a cusp where f = f_x = f_xx = 0.
 - **Hopf (H), n = 2.** A has a pair ±iω with ω > 0 exactly when τ = tr A = 0 and Δ = det A > 0, and then ω² = Δ.
-- **Hopf (H), n = 3.** Write the characteristic polynomial as λ³ + pλ² + qλ + s, with p = −tr A, q = ((tr A)² − tr(A²))/2 and s = −det A. A has a pair ±iω with ω > 0 exactly when q > 0 and pq = s, and then ω² = q and the third root is −p.
+- **Hopf (H), n = 3.** Write the characteristic polynomial as λ³ + pλ² + qλ + s, with p = −tr A, q = ((tr A)² − tr(A²))/2 and s = −det A. A has a pair ±iω with ω > 0 exactly when q > 0 and pq = s, and then ω² = q and the third root is −p. The third root is off the imaginary axis when p ≠ 0, which a Hopf point also needs, since p = 0 gives s = 0 and a zero root.
 
-These conditions are necessary. That the bifurcation is generic (a nonzero quadratic coefficient at a fold, a nonzero first Lyapunov coefficient and a nonzero crossing speed at a Hopf point) is cited, not proved here.
+These conditions are necessary. That the bifurcation is generic (a nonzero quadratic coefficient at a fold, a nonzero cubic coefficient at a cusp, a nonzero first Lyapunov coefficient and a nonzero crossing speed at a Hopf point) is cited, not proved here.
 
 **Proof (H).**
 
 - BP: if [f_x f_α] has rank n at a zero of f, the implicit function theorem gives n of the n + 1 variables (x, α) as smooth functions of the remaining one near that point, so the zero set is one smooth curve there and no second branch can cross it.
 - LP: if det A ≠ 0, the implicit function theorem gives x as a smooth function of α, so α cannot turn back. Hence a fold needs det A = 0.
-- CP: write the two parameters as (h, r). Along the fold curve f = f_x = 0, differentiating gives f_h dh + f_r dr = 0 (since f_x = 0) and f_xx dx + f_xh dh + f_xr dr = 0. Where f_xx = 0 and the matrix [f_h f_r; f_xh f_xr] is invertible, this forces dh = dr = 0, so the fold curve in the parameter plane has zero tangent there, which is the cusp. For 3.6.2 that matrix is [1 x; 0 1], which is always invertible.
+- CP: write the two parameters as (h, r). Along the fold curve f = f_x = 0, differentiating gives f_h dh + f_r dr = 0 (since f_x = 0) and f_xx dx + f_xh dh + f_xr dr = 0. Where f_xx = 0 and the matrix [f_h f_r; f_xh f_xr] is invertible, the 2 × 3 Jacobian of (f, f_x) in (x, h, r) is [0 f_h f_r; 0 f_xh f_xr], of rank 2, so the fold set in (x, h, r) is a smooth curve with a nonzero tangent there. The two equations force dh = dr = 0, so that tangent points along x only, and the projection of the fold set to the (h, r) plane has zero tangent there. That is the necessary condition for a cusp. For 3.6.2 that matrix is [1 x; 0 1], which is always invertible.
 - H, n = 2: by T2 the roots of λ² − τλ + Δ are ±iω with ω > 0 exactly when τ = 0 and Δ = ω² > 0.
 - H, n = 3: if q > 0 and pq = s, then λ³ + pλ² + qλ + s = (λ² + q)(λ + p), so the roots are ±i√q and −p. Conversely, if λ = iω with ω > 0 is a root, the real part of the polynomial gives s − pω² = 0 and the imaginary part gives ω(q − ω²) = 0, so ω² = q > 0 and s = pq.
 
@@ -88,7 +90,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Figure 3.4.2.** f = rx − x³, f_x = r − 3x², f_r = x. On the branch x = 0, f_x = r and f_r = 0, so [f_x f_r] = [0 0] at r = 0, which is the BP. The other branch is x² = r (r > 0), where f_x = r − 3r = −2r. Labels: H (loci, eigenvalues), C (pitchfork normal form).
 
-**Figure 3.6.2.** f = h + rx − x³. A fold needs f = 0 and f_x = r − 3x² = 0, so r = 3x² and h = −rx + x³ = −2x³. Then 27h² = 108x⁶ = 4r³. At r = 1 the folds are at x = ∓1/√3 with h = ±2/(3√3), that is, h = ±2(r/3)^(3/2). The cusp needs f_xx = −6x = 0 as well, so x = 0 and (h, r) = (0, 0). Labels: H (loci), C (cusp normal form).
+**Figure 3.6.2.** f = h + rx − x³. A fold needs f = 0 and f_x = r − 3x² = 0, so r = 3x² and h = −rx + x³ = −2x³. Then 27h² = 108x⁶ = 4r³. At r = 1 the folds are at x = ∓1/√3 with h = ±2/(3√3), that is, h = ±2(r/3)^(3/2). The cusp needs f_xx = −6x = 0 as well, so x = 0 and (h, r) = (0, 0), and there f_xxx = −6 ≠ 0. Labels: H (loci), C (cusp normal form).
 
 **Figure 8.3.4.** x' = a − x − 4xy/u, y' = bx(1 − y/u), with u = 1 + x². With x > 0, y' = 0 gives y = u, and then x' = a − 5x = 0 gives x* = a/5 and y* = 1 + a²/25. With y = u at the equilibrium, the Jacobian entries are f_x = (3x² − 5)/u, f_y = −4x/u, g_x = 2bx²/u and g_y = −bx/u. Hence τ = (3x² − 5 − bx)/u and Δ = 5bx/u > 0. A Hopf point needs τ = 0, so b = 3x − 5/x = 3a/5 − 25/a. At a = 10, x* = 2, u = 5, b = 3.5 and ω² = Δ = 7. Solving 3a²/5 − ba − 25 = 0 for a > 0 gives a = (5b + √(25b² + 1500))/6, so over b in [0.5, 10] the Hopf curve runs from a ≈ 6.885 to a ≈ 18.87. Labels: H (equilibrium, Hopf locus, ω), C (that the Hopf point is generic).
 
@@ -104,13 +106,13 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Figure 9.5.1, cycles.** The first period on the cycle branch from the Hopf point is compared with 2π/ω. The `ode45` flow from the first mesh point of a cycle returns to it after one period and passes the mesh midpoint at half the mesh time. Labels: C (period at onset), N (closure).
 
-**Figure 8.4.3.** x' = y, y' = μy + x − x² + cxy. The equilibria are (0, 0) and (1, 0). At (1, 0), J = [0 1; −1 μ + c], so with c = 1, τ = μ + 1 and Δ = 1, and the Hopf point is at μ = −c with ω = 1. The cycles born there grow until they reach the saddle at the origin at μ_c. Oracle (N): `fzero` of the signed split distance between the saddle's unstable and stable manifolds on y = 0, x > 1, over the manifest bracket. The last homoclinic point of the c sweep (c = 1.1, μ ≈ −0.95268) is outside the bracket, so the check uses the first row and the last row with μ ≥ bracket(1) + 1e-4. Labels: H (Hopf locus, ω), C (homoclinic end of the branch), N (μ_c).
+**Figure 8.4.3.** x' = y, y' = μy + x − x² + cxy. The equilibria are (0, 0) and (1, 0). At (1, 0), J = [0 1; −1 μ + c], so τ = μ + c and Δ = 1, and the Hopf point is at μ = −c with ω = 1 (μ = −1 when c = 1). At the origin J = [0 1; 1 μ], so Δ = −1 and the origin is a saddle whose saddle quantity (the sum of its eigenvalues) is tr J = μ. The planar homoclinic result needs it nonzero at μ_c. The manifest bracket for μ_c has both ends negative, and the oracle root lies in it, so μ_c < 0. The cycles born at the Hopf point grow until they reach the saddle at the origin at μ_c. Oracle (N): `fzero` of the signed split distance between the saddle's unstable and stable manifolds on y = 0, x > 1, over the manifest bracket. The last homoclinic point of the c sweep (c = 1.1, μ ≈ −0.95268) is outside the bracket, so the check uses the first row and the last row with μ ≥ bracket(1) + 1e-4. Labels: H (Hopf locus, ω), C (homoclinic end of the branch), N (μ_c).
 
 ## T7: Fixed points and cycles of maps
 
-**Statement.** For a smooth map x ↦ F(x), a fixed point solves F(x*) = x* and its multipliers are the eigenvalues of DF(x*). A fixed point of the m-th iterate F^m is a point of an m-cycle, with multipliers the eigenvalues of the product of DF along the cycle. A fixed-point branch of a one-parameter family can meet another branch only where a multiplier equals 1 (a branch point), and it can lose stability to a 2-cycle where a multiplier equals −1 (period doubling).
+**Statement.** For a smooth map x ↦ F(x), a fixed point solves F(x*) = x* and its multipliers are the eigenvalues of DF(x*). A fixed point of the m-th iterate F^m is a point whose minimal period divides m. Its multipliers as a fixed point of F^m are the eigenvalues of the product of DF at x, F(x), ..., F^(m−1)(x), and a point of minimal period m lies on an m-cycle. A branch of fixed points of F^m in a one-parameter family can meet another such branch only where a multiplier equals 1 (a branch point), and it can lose stability to a cycle of twice its period where a multiplier equals −1 (period doubling).
 
-**Proof (H).** g(x, α) = F^m(x, α) − x is zero exactly at points of an m-cycle, and g_x = DF^m − I. Applying T5's BP argument to g shows that crossing branches need the smallest singular value of [DF^m − I, g_α] to be 0, so a multiplier is 1. By the chain rule, DF^m at x is the product of DF at the m points of the cycle. The flip condition det(DF^m + I) = 0 is the definition of a multiplier at −1. **Citations (C):** S 10.1 (fixed points and cobwebs), S 10.3 (logistic map), S 12.2 (Hénon map), K Theorem 4.1 (fold of maps), K Theorem 4.3 (flip of maps).
+**Proof (H).** g(x, α) = F^m(x, α) − x is zero exactly at the points whose minimal period divides m (fixed points included), and g_x = DF^m − I. Applying T5's BP argument to g shows that crossing branches need the smallest singular value of [DF^m − I, g_α] to be 0, so a multiplier is 1. By the chain rule, DF^m at x is the product of DF at x, F(x), ..., F^(m−1)(x). The flip condition det(DF^m + I) = 0 is the definition of a multiplier at −1. **Citations (C):** S 10.1 (fixed points and cobwebs), S 10.3 (logistic map), S 12.2 (Hénon map), K Theorem 4.1 (fold of maps), K Theorem 4.3 (flip of maps).
 
 **Verifier.** `figproof.map`: each iterate equals F of the one before (orbit), each final point equals F applied to its start (image), F^m(x) − x = 0 and the multipliers equal `eig` of the product Jacobian (fixed), and the BP, LP and PD conditions on the special points.
 
