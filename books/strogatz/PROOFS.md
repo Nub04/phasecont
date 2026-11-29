@@ -135,7 +135,7 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 9.3.2 | relative error at the first t >= 1 against ode45, below 1e-6 | bound claim, run by `trajectory` after its form checks | T4 | `ode45 at t = 1` |
 | 6.4.7 | `pt.U` against the four equilibria, AbsTol 1e-9 | claim | T3 | `equilibria` |
 | 6.4.7 | imaginary parts of the eigenvalues are 0, AbsTol 1e-9 | claim | T3 | `imaginary parts` |
-| 6.4.7 | sorted real parts against eig of a central-difference J, AbsTol 1e-6 | claim on the analytic J, and the eigenvalue step of `equilibria` | T3 | `eigenvalues [tol eig]` |
+| 6.4.7 | sorted real parts against eig of a central-difference J, AbsTol 1e-6 | claim against the closed-form eigenvalues, and the eigenvalue step of `equilibria` against eig of the analytic J | T3 | `eigenvalues [tol eig]` |
 | 6.4.7 | `pt.Stable` per point | claim, and the stability step of `equilibria` | T3 | `stability` |
 | 6.4.7 | marker, nullcline and trajectory counts on the app axes | claim | T3 | `markers` |
 | 6.4.7 | `tr.X(1, :)` against Values.points, AbsTol 1e-12 | claim | T4 | `starts` |

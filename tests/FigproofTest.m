@@ -377,6 +377,22 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.equilibrium1d(rec, inst, cases{k, 1});
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % A well-formed point at the other stable root x = -1 passes every
+            % step and fails only the root claim, so the claims call is live.
+            other = struct("U", -1, "P", 1, "Eigenvalues", -2, "Stable", true);
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibrium1d(rec, inst, other, Group = "Point");
+            testCase.verifyNumElements(rec.Failures, 1, "x = -1");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.1 root")), "x = -1");
+            % x' = x^3 has f'(0) = 0: only the f' nonzero step fails.
+            cubic = inst;
+            cubic.f = @(x, p) x.^3;
+            cubic.J = @(x, p) 3*x.^2;
+            flat0 = struct("U", 0, "P", 1, "Eigenvalues", 0, "Stable", false);
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibrium1d(rec, cubic, flat0);
+            testCase.verifyNumElements(rec.Failures, 1, "f'(0) = 0");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.1 T1 f' nonzero")), "f'(0) = 0");
         end
 
         function linearTypePassesAndCatchesAWrongType(testCase)
@@ -415,6 +431,54 @@ classdef FigproofTest < matlab.unittest.TestCase
             rec = figproof.internal.RecordingCase;
             figproof.linearType(rec, inst, edge, AllowSkip = true);
             testCase.verifyEmpty(rec.Failures);
+            % Each case below breaks one thing and expects exactly one failure.
+            % Three rows of the branch: the rows claim (4) fails, so the claims
+            % call is live.
+            three = dampedBranch();
+            tbl = three.classify();
+            tbl3 = tbl(1:3, :);
+            three.Alpha = three.Alpha(1:3); three.U = zeros(3, 2);
+            three.Eigenvalues = three.Eigenvalues(1:3, :);
+            three.classify = @() tbl3;
+            % Row 2 off the equilibrium: f = [0; -0.3] there.
+            offEq = dampedBranch();
+            offEq.U(2, :) = [0.3 0];
+            % The point with D = 2 against det J = 1.
+            wrongD = setField(dampedPoint(), "classify", ...
+                @() struct("T", 3, "D", 2, "Type", "unstable node"));
+            % One row at c = 2, in the skip band: AllowSkip cannot pass a branch
+            % with no row left to check.
+            one = dampedBranch();
+            tbl1 = table(2, -2, 1, "stable spiral", VariableNames = ["Alpha" "T" "D" "Type"]);
+            one.Alpha = 2; one.U = zeros(1, 2);
+            one.Eigenvalues = eig([0 1; -1 -2]).';
+            one.classify = @() tbl1;
+            cases = {three, "Branch", false, "0.0.5 rows"; ...
+                offEq, "", false, "0.0.5 T2 f = 0"; ...
+                wrongD, "", false, "0.0.5 T2 T and D"; ...
+                one, "", true, "0.0.5 T2 type"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.linearType(rec, inst, cases{k, 1}, Group = cases{k, 2}, ...
+                    AllowSkip = cases{k, 3});
+                testCase.verifyNumElements(rec.Failures, 1, cases{k, 4});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 4})), cases{k, 4});
+            end
+            % k = -1 makes the origin a saddle (det J = -1): the right type
+            % passes and a wrong one fails.
+            sad = dampedInstance();
+            sad.pbase = [-1; -3]; sad.pbox(1, :) = [-2 2];
+            saddle = struct("U", [0; 0], "P", [-1; -3], "Eigenvalues", eig([0 1; 1 3]), ...
+                "classify", @() struct("T", 3, "D", -1, "Type", "saddle"));
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, sad, saddle);
+            testCase.verifyEmpty(rec.Failures);
+            notSaddle = setField(saddle, "classify", ...
+                @() struct("T", 3, "D", -1, "Type", "unstable node"));
+            rec = figproof.internal.RecordingCase;
+            figproof.linearType(rec, sad, notSaddle);
+            testCase.verifyNumElements(rec.Failures, 1, "saddle typed as a node");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.5 T2 type")), "saddle typed as a node");
         end
 
         function equilibriaPassesAndCatchesAWrongPoint(testCase)
@@ -433,6 +497,30 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.equilibria(rec, inst, cases{k, 1});
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % A third point (a copy of the node) is well formed: only the count
+            % claim fails, so the claims call is live.
+            pts = twoPoints();
+            three = [pts pts(2)];
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibria(rec, inst, three, Group = "Points");
+            testCase.verifyNumElements(rec.Failures, 1, "three points");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 count")), "three points");
+            % x' = x^2 has a zero eigenvalue at the origin. Stable = false agrees
+            % with all(real(lambda) < 0), so only the skip term can fail it.
+            degenerate = inst;
+            degenerate.f = @(x, p) [x(1).^2; -x(2)];
+            degenerate.J = @(x, p) [2*x(1) 0; 0 -1];
+            zeroEig = {struct("U", [0; 0], "P", zeros(0, 1), "Eigenvalues", [0; -1], ...
+                "Stable", false)};
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibria(rec, degenerate, zeroEig);
+            testCase.verifyNumElements(rec.Failures, 1, "zero eigenvalue");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 stability")), "zero eigenvalue");
+            % An empty list has nothing to bound, so both bounds fail.
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibria(rec, inst, {});
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 f = 0")), "empty list f");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 eigenvalues")), "empty list eig");
         end
 
         function trajectoryPassesAndCatchesABadForm(testCase)
@@ -451,6 +539,13 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.trajectory(rec, inst, cases{k, 1}, Group = "Trajectory");
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % A well-formed trajectory 10% off the exact solution passes every
+            % form check and fails only the ode45 claim.
+            scaled = decayTrajectory(); scaled.X = 1.1*scaled.X;
+            rec = figproof.internal.RecordingCase;
+            figproof.trajectory(rec, inst, scaled, Group = "Trajectory");
+            testCase.verifyNumElements(rec.Failures, 1, "scaled");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.7 ode45 end")), "scaled");
         end
 
         function trajectoryNeedsAnOde45Claim(testCase)
