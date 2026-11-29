@@ -147,9 +147,9 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 5.2.8 | tdplot path, parabola and axis lines | claim | T2 | `tdplot` |
 | 3.4.2 | one BP point on the branch x = 0 | claim, and the BP points step of `locus` | T5 | `BP count` |
 | 3.4.2 | BP parameter against r = 0, AbsTol 1e-6 | claim | T5 | `BP r` |
-| 3.4.2 | max abs U on x = 0 below 1e-10 | bound claim, and the EP rows step of `locus` | T5 | `trivial branch x` |
+| 3.4.2 | max abs U on x = 0 below 1e-10 | bound claim, and the f = 0 step of the EP rows of `locus` | T5 | `trivial branch x` |
 | 3.4.2 | eigenvalues on x = 0 against r, AbsTol 1e-8 | claim | T5 | `trivial eigenvalues` |
-| 3.4.2 | x^2 against r on the other branches, AbsTol 1e-8 | claim, and the EP rows step of `locus` | T5 | `x squared` |
+| 3.4.2 | x^2 against r on the other branches, AbsTol 1e-8 | claim, and the f = 0 step of the EP rows of `locus` | T5 | `x squared` |
 | 3.4.2 | eigenvalues there against -2r, AbsTol 1e-8 | claim | T5 | `pitchfork eigenvalues` |
 | 3.4.2 | both halves of r = x^2 reached | claim | T5 | `both halves` |
 | 3.6.2 | two LP points on the h branch | claim, and the LP points step of `locus` | T5 | `LP count` |

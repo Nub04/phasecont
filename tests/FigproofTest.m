@@ -479,6 +479,24 @@ classdef FigproofTest < matlab.unittest.TestCase
             figproof.linearType(rec, sad, notSaddle);
             testCase.verifyNumElements(rec.Failures, 1, "saddle typed as a node");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.5 T2 type")), "saddle typed as a node");
+            % A NaN in f, in T or in D must fail its bound: max drops NaN
+            % unless told not to.
+            nanRow = dampedBranch();
+            nanRow.U(2, :) = [NaN 0];
+            nanT = setField(dampedPoint(), "classify", ...
+                @() struct("T", NaN, "D", 1, "Type", "unstable node"));
+            nanD = dampedBranch();
+            tblD = nanD.classify();
+            tblD.D(3) = NaN;
+            nanD.classify = @() tblD;
+            cases = {nanRow, "0.0.5 T2 f = 0"; nanT, "0.0.5 T2 T and D"; ...
+                nanD, "0.0.5 T2 T and D"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.linearType(rec, inst, cases{k, 1});
+                testCase.verifyNumElements(rec.Failures, 1, cases{k, 2});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
         end
 
         function equilibriaPassesAndCatchesAWrongPoint(testCase)
@@ -521,6 +539,13 @@ classdef FigproofTest < matlab.unittest.TestCase
             figproof.equilibria(rec, inst, {});
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 f = 0")), "empty list f");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 eigenvalues")), "empty list eig");
+            % A NaN in the state must fail the f bound. J does not depend on
+            % x(2), so the eigenvalues still match.
+            nanPt = twoPoints(); nanPt{1}.U = [0; NaN];
+            rec = figproof.internal.RecordingCase;
+            figproof.equilibria(rec, inst, nanPt);
+            testCase.verifyNumElements(rec.Failures, 1, "NaN state");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 f = 0")), "NaN state");
         end
 
         function trajectoryPassesAndCatchesABadForm(testCase)
@@ -586,6 +611,18 @@ classdef FigproofTest < matlab.unittest.TestCase
             rec = figproof.internal.RecordingCase;
             figproof.locus(rec, inst, bad, "LP");
             testCase.verifyTrue(any(contains(rec.Failures, "LP points det J")), "LP points det J");
+            % At x = 1/sqrt(3), h = 0, r = 1: det J = 0 but f = 2/(3 sqrt(3)).
+            offF = curveMimic("EP", 1, [0; 1], [-1; 0; 1], [-1; -0.5; 0], ...
+                special("LP", s, [0; 1], struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, offF, "LP");
+            testCase.verifyNumElements(rec.Failures, 1, "LP off f = 0");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.8 T5 LP points f = 0")), "LP off f = 0");
+            % r = 1.5 on the branch against pbase r = 1.
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, setField(br, "P", [0; 1.5]), "LP");
+            testCase.verifyNumElements(rec.Failures, 1, "drifted r");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.8 T5 parameters")), "drifted r");
         end
 
         function locusChecksABranchPoint(testCase)
@@ -608,6 +645,16 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.locus(rec, inst, cases{k, 1}, cases{k, 2});
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 3})), cases{k, 3});
             end
+            % At a fold of x' = h + r x - x^3, f_x = 0 but f_h = 1, so
+            % [f_x, f_h] has full rank: a fold, not a branch point.
+            imp = imperfectInstance();
+            s = 1/sqrt(3); h = 2/(3*sqrt(3));
+            fold = curveMimic("EP", 1, [0; 1], [-1; 0; 1], [-1; -0.5; 0], ...
+                special("BP", s, [-h; 1], struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, imp, fold, "BP");
+            testCase.verifyNumElements(rec.Failures, 1, "fold as BP");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.8 T5 BP points sigma_min")), "fold as BP");
         end
 
         function locusChecksACusp(testCase)
@@ -632,6 +679,12 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.locus(rec, inst, cases{k, 1}, cases{k, 2});
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 3})), cases{k, 3});
             end
+            % At x = 0, h = 0, r = 0.5: f = 0 and f_xx = 0 but f_x = 0.5.
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, curveMimic("LP", [1 2], [0; 1], alpha, x, ...
+                special("CP", 0, [0; 0.5], struct())), "CP");
+            testCase.verifyNumElements(rec.Failures, 1, "CP with f_x = 0.5");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.8 T5 CP points f_x")), "CP with f_x = 0.5");
         end
 
         function locusChecksA2DHopf(testCase)
@@ -652,6 +705,21 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.locus(rec, inst, cases{k, 1}, "H");
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % A point with no omega in Data skips the omega bound and passes.
+            noOmega = curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
+                special("H", [0; 0], 0, struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, noOmega, "H");
+            testCase.verifyEmpty(rec.Failures);
+            % x' = mu x + y, y' = x - mu y has trace 0 and det -1 at mu = 0:
+            % a neutral saddle, not a Hopf point.
+            sad = hopf2Instance();
+            sad.f = @(x, p) [p(1)*x(1) + x(2); x(1) - p(1)*x(2)];
+            sad.J = @(x, p) [p(1) 1; 1 -p(1)];
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, sad, noOmega, "H");
+            testCase.verifyNumElements(rec.Failures, 1, "2D neutral saddle");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.10 T5 H points Delta positive")), "2D neutral saddle");
         end
 
         function locusChecksA3DHopf(testCase)
@@ -677,6 +745,40 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.locus(rec, inst, cases{k, 1}, "H");
                 testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
             end
+            % The trivial branch x = 0 as an EP curve passes; a NaN in one
+            % row of U must fail the f bound.
+            sp = special("H", lorenzPoint(rH), [10; rH; 8/3], struct("omega", omega));
+            triv = curveMimic("EP", 2, [10; 20; 8/3], alpha, zeros(5, 3), sp);
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, triv, "EP");
+            testCase.verifyEmpty(rec.Failures);
+            u0 = zeros(5, 3); u0(3, 3) = NaN;
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, curveMimic("EP", 2, [10; 20; 8/3], alpha, u0, sp), "EP");
+            testCase.verifyNumElements(rec.Failures, 1, "NaN row");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.11 T5 EP rows f = 0")), "NaN row");
+            % At the origin with r = 1 + b (sigma + 1 + b)/sigma, p q = s holds
+            % but q = -b^2 < 0: a neutral saddle, not a Hopf point.
+            rN = 1 + (8/3)*(10 + 1 + 8/3)/10;
+            ns = curveMimic("EP", 2, [10; 20; 8/3], alpha, u, ...
+                special("H", [0; 0; 0], [10; rN; 8/3], struct()));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, ns, "H");
+            testCase.verifyNumElements(rec.Failures, 1, "neutral saddle");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.11 T5 H points q positive")), "neutral saddle");
+            % An H curve in (sigma, r) checks every row: the Hopf r at sigma = 10
+            % and 12 passes, and r = 24 at sigma = 12 fails p q = s.
+            sig = [10; 12];
+            hAlpha = [sig, sig.*(sig + 8/3 + 3)./(sig - 8/3 - 1)];
+            hU = [lorenzPoint(hAlpha(1, 2)).'; lorenzPoint(hAlpha(2, 2)).'];
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, curveMimic("H", [1 2], [10; 20; 8/3], hAlpha, hU, sp), "H");
+            testCase.verifyEmpty(rec.Failures);
+            hAlpha(2, 2) = 24; hU(2, :) = lorenzPoint(24).';
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, inst, curveMimic("H", [1 2], [10; 20; 8/3], hAlpha, hU, sp), "H");
+            testCase.verifyNumElements(rec.Failures, 1, "H row off the Hopf set");
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.11 T5 H rows pq = s")), "H row off the Hopf set");
         end
 
         function locusFailsWithoutPoints(testCase)

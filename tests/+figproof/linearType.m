@@ -43,9 +43,9 @@ fGap = zeros(n, 1); eGap = fGap; tdGap = fGap; skip = false(n, 1); want = string
 for i = 1:n
     x = X(i, :).'; p = P(:, i); J = inst.J(x, p);
     tau = trace(J); del = det(J); disc = tau^2 - 4*del; s2 = norm(J, "fro")^2;
-    fGap(i) = max(abs(inst.f(x, p)));
+    fGap(i) = max(abs(inst.f(x, p)), [], "includenan");
     eGap(i) = figproof.internal.eigGap(Ev(i, :), eig(J));
-    tdGap(i) = max(abs(T(i) - tau)/(1 + abs(tau)), abs(D(i) - del)/(1 + abs(del)));
+    tdGap(i) = max([abs(T(i) - tau)/(1 + abs(tau)), abs(D(i) - del)/(1 + abs(del))], [], "includenan");
     skip(i) = abs(del) <= band*s2 || ...
         (del > 0 && (abs(disc) <= band*s2 || abs(tau) <= band*sqrt(s2)));
     if del < 0

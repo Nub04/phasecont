@@ -32,7 +32,7 @@ for k = 1:n
     x = pt.U(:);
     J = inst.J(x, inst.pbase);
     lam = eig(J);
-    fGap(k) = max(abs(inst.f(x, inst.pbase)));
+    fGap(k) = max(abs(inst.f(x, inst.pbase)), [], "includenan");
     eGap(k) = figproof.internal.eigGap(pt.Eigenvalues, lam);
     skip(k) = min(abs(real(lam))) <= t.test*(1 + max(abs(lam)));
     stOk(k) = isequal(logical(pt.Stable), all(real(lam) < 0));

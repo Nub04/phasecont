@@ -71,7 +71,7 @@ for i = 1:m
     x = X{i};
     p = P{i};
     J = inst.J(x, p);
-    fGap(i) = max(abs(inst.f(x, p)));
+    fGap(i) = max(abs(inst.f(x, p)), [], "includenan");
     switch kind
         case "LP"
             g1(i) = abs(det(J));
