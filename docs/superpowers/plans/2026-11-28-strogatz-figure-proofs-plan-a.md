@@ -82,6 +82,7 @@ Each line: what was decided, why, and what it costs if wrong.
 49. The 6.4.7 `ode45` oracle uses RelTol 1e-12 and AbsTol 1e-14, as today's `check_fig_6_4_7` does (L281-282), where the spec's table says 1e-12. The smaller AbsTol makes the oracle stricter, never looser. Cost if wrong: none.
 50. 8.4.3 checks μ at AbsTol 1e-4 on the first row and on the last row with μ ≥ bracket(1) + 1e-4, exactly as today's check does (L412-423). The last HOM row (c = 1.1, μ ≈ −0.95268) lies outside the bracket, so nothing is looser than today. Cost if wrong: none.
 51. Lorenz draws give r_H up to 36 (σ = 6, b = 3), so a drawn r reaches about 40 against `pbox` r [5 35]. The tie draws only from `pbox`, so a drawn r above 35 runs at parameters the tie never drew. Cost if wrong: a sampled Lorenz row runs at an r the tie never drew.
+52. A MATLAB log from `scripts/matlab-win` ends every line with CR LF, and `runtests` prints its progress dots, sometimes with a space, at the start of the first line a test prints. Every grep over a MATLAB log in this plan reads the log through the filter in Commands, so a `$` anchor, a `^figproof-` anchor and awk's `$2` all see the line as the test printed it. Found in Task 3: the anchored grep skipped the 2.2.6 tie line, and the worst gaps were unchanged once it was read. Cost if wrong: none, the filter only removes the CR and the leading dots and spaces.
 
 ## Review Focus
 
@@ -170,10 +171,16 @@ Cargo count from a log of the four checks:
 /usr/bin/grep -E "^test result" LOG | awk '{p+=$4; f+=$6; i+=$8} END {print p,f,i}'
 ```
 
+A MATLAB log ends every line with CR LF, and `runtests` prints its progress dots (sometimes with a space) at the start of the first line a test prints. Read a log through this filter before any grep or awk on `figproof-` lines (ruling 52):
+
+```bash
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' LOG
+```
+
 Worst residual for one tolerance name, from a MATLAB log (replace `f` by `test`, `cusp`, and so on):
 
 ```bash
-/usr/bin/grep -E '^figproof-(check|bound) .*\[tol f\]' LOG | awk '{for(i=1;i<=NF;i++) if($i=="residual"||$i=="max") print $(i+1)}' | sort -g | tail -1
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' LOG | /usr/bin/grep -E '^figproof-(check|bound) .*\[tol f\]' | awk '{for(i=1;i<=NF;i++) if($i=="residual"||$i=="max") print $(i+1)}' | sort -g | tail -1
 ```
 
 Claim labels contain neither the word `residual` nor the word `max`, so this awk stays unambiguous. A `bound` line reports its value after `max`, a `check` line after `residual`.
@@ -2209,7 +2216,7 @@ cd <worktree> && scripts/matlab-win "addpath('tests'); r = runtests('FigproofTes
 Take the worst gaps of the twelve figures from the `figproof-tie` lines. The unit tests of Task 2 print tie lines under figures `0.0.x`, and one of them is wrong on purpose, so they are left out. The `at <x p>` part is a `mat2str` row with spaces, so the J gap is found as the field after `J`:
 
 ```bash
-/usr/bin/grep -E '^figproof-tie ' <scratch>/figproof.log | awk '$2 !~ /^0\.0\./ {f = $4 + 0; for (i = 5; i <= NF; i++) if ($i == "J") j = $(i+1) + 0; if (f > wf) {wf = f; ff = $2} if (j > wj) {wj = j; fj = $2}} END {printf "tieF worst %.3g at %s\ntieJ worst %.3g at %s\n", wf, ff, wj, fj}'
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figproof.log | /usr/bin/grep -E '^figproof-tie ' | awk '$2 !~ /^0\.0\./ {f = $4 + 0; for (i = 5; i <= NF; i++) if ($i == "J") j = $(i+1) + 0; if (f > wf) {wf = f; ff = $2} if (j > wj) {wj = j; fj = $2}} END {printf "tieF worst %.3g at %s\ntieJ worst %.3g at %s\n", wf, ff, wj, fj}'
 ```
 
 Apply the freeze rule of the spec to each value:
@@ -2894,10 +2901,10 @@ Expected: the build ends without an error.
 Run: `cd <worktree> && scripts/matlab-win "addpath('tests'); results = runtests('tests/StrogatzFigureTest.m'); disp(table(results)); fprintf('total %.1f s\n', sum([results.Duration]))" 2>&1 | tee <scratch>/figure.log`
 Expected: 28 tests, 27 passed, 0 failed, 1 incomplete (the 6.4.7 app row with Plot = true, skipped by design, as in slice 0).
 
-Run: `cd <worktree> && grep -cE '^figproof-moved .* caught$' <scratch>/figure.log; grep -c 'skipped (not migrated)' <scratch>/figure.log; grep -E '^figproof-(check|bound|params) .* FAIL' <scratch>/figure.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -cE '^figproof-moved .* caught$'; grep -c 'skipped (not migrated)' <scratch>/figure.log; sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-(check|bound|params) .* FAIL'`
 Expected: `4`, then `8`, then exactly four lines, one per moved claim: `2.2.6 root`, `9.3.2 end time`, `6.4.7 equilibria` and `5.2.8 T` (ruling 32). Any other FAIL line, or a `missed` line, is a bug to fix before going on. A verifier FAIL at book tolerance is stopped and recorded, never loosened (ruling 21 and rule 9 of CLAUDE.md).
 
-Run: `cd <worktree> && grep -E '^figproof-skip 5.2.8 T2 type ' <scratch>/figure.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-skip 5.2.8 T2 type '`
 Expected: one line. Write its count (`<k> of <n>`) into the task report (ruling 30).
 
 - [ ] **Step 9: Add the mapping rows**
@@ -3411,12 +3418,12 @@ Expected: 28 tests, 27 passed, 0 failed, 1 incomplete (the 6.4.7 app row with Pl
 
 - [ ] **Step 7: Read the probe and the new tolerances**
 
-Run: `cd <worktree> && grep -cE '^figproof-moved .* caught$' <scratch>/figure.log; grep -c 'skipped (not migrated)' <scratch>/figure.log; grep -E '^figproof-(check|bound|params) .* FAIL' <scratch>/figure.log; grep -E '^figproof-bound .* T5 .*\[tol (f|test|cusp|eig)\]' <scratch>/figure.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -cE '^figproof-moved .* caught$'; grep -c 'skipped (not migrated)' <scratch>/figure.log; sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-(check|bound|params) .* FAIL'; sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-bound .* T5 .*\[tol (f|test|cusp|eig)\]'`
 Expected: `8`, then `4`, then exactly eight FAIL lines, one per moved claim: `2.2.6 root`, `9.3.2 end time`, `6.4.7 equilibria`, `5.2.8 T`, `3.4.2 BP r`, `3.6.2 LP h`, `8.3.4 H b` and `9.5.1 H r`, then one pass line per T5 bound with its worst residual. Any other FAIL line, or a `missed` line, is a bug to fix before going on. A FAIL at a book tolerance (a claim) is stopped and recorded, never loosened (ruling 21 and rule 9 of CLAUDE.md).
 
 `[tol f]`, `[tol test]` and `[tol cusp]` are this project's values, not book tolerances (ruling 34). If one of them FAILs at its first measurement here, most likely the 3.4.2 BP `sigma_min` or the 3.6.2 CP `f_xx`, stop and report BLOCKED with the FAIL line, its worst residual and the value the freeze rule would give (the smallest power of ten at or above ten times that residual). Do not edit `tol.m` or any claim tolerance here (ruling 34). The freeze rule covers only Task 6 Step 7, which measures all three over every figure and writes the first frozen value.
 
-Run: `cd <worktree> && grep -E '^figproof-skip 5.2.8 T2 type ' <scratch>/figure.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-skip 5.2.8 T2 type '`
 Expected: one line. Write its count (`<k> of <n>`) into the task report (ruling 30).
 
 - [ ] **Step 8: Add the mapping rows**
@@ -4181,12 +4188,12 @@ Expected: 28 tests, 27 passed, 0 failed, 1 incomplete (the 6.4.7 app row with Pl
 
 - [ ] **Step 7: Read the probe and freeze the project tolerances**
 
-Run: `cd <worktree> && grep -cE '^figproof-moved .* caught$' <scratch>/figure.log; grep -c 'skipped (not migrated)' <scratch>/figure.log; grep -E '^figproof-(check|bound|params) .* FAIL' <scratch>/figure.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -cE '^figproof-moved .* caught$'; grep -c 'skipped (not migrated)' <scratch>/figure.log; sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | grep -E '^figproof-(check|bound|params) .* FAIL'`
 Expected: `12`, then `0`, then exactly twelve FAIL lines, one per moved claim: `2.2.6 root`, `9.3.2 end time`, `6.4.7 equilibria`, `5.2.8 T`, `3.4.2 BP r`, `3.6.2 LP h`, `8.3.4 H b`, `9.5.1 H r`, `8.4.3 H mu`, `10.1.3 fixed point`, `10.3.4 PD r` and `12.2.2 image [tol image]`. Any other FAIL line, or a `missed` line, is a bug to fix before going on. A FAIL at a book tolerance (a claim) is stopped and recorded, never loosened (ruling 21 and rule 9 of CLAUDE.md). The same holds for a FAIL of `10.3.4 T7 PD points F^k(x) = x` on `d(2)`: record it and stop.
 
 Every figure now runs a verifier, so this is the one measurement of `[tol f]`, `[tol test]` and `[tol cusp]` over all of their inputs (spec L167, ruling 34). Read the worst residual of each over the real figures (the toy figures `0.0.*` are left out):
 
-Run: `cd <worktree> && /usr/bin/grep -E '^figproof-bound .*\[tol (f|test|cusp)\]' <scratch>/figure.log | awk '$2 !~ /^0\.0\./ { tag = $0; sub(/.*\[tol /, "", tag); sub(/\].*/, "", tag); for (i = 1; i < NF; i++) if ($i == "max") v = $(i + 1) + 0; if (!(tag in w) || v > w[tag]) { w[tag] = v; fig[tag] = $2 } } END { for (g in w) printf "%s worst %.3g (%s)\n", g, w[g], fig[g] }'`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/figure.log | /usr/bin/grep -E '^figproof-bound .*\[tol (f|test|cusp)\]' | awk '$2 !~ /^0\.0\./ { tag = $0; sub(/.*\[tol /, "", tag); sub(/\].*/, "", tag); for (i = 1; i < NF; i++) if ($i == "max") v = $(i + 1) + 0; if (!(tag in w) || v > w[tag]) { w[tag] = v; fig[tag] = $2 } } END { for (g in w) printf "%s worst %.3g (%s)\n", g, w[g], fig[g] }'`
 Expected: three lines, `f worst ...`, `test worst ...` and `cusp worst ...`, each naming the figure that set it. The check `f' nonzero [tol test]` prints a check line, not a bound line, so it is not in this list.
 
 Apply the freeze rule to each of the three fields in `tests/+figproof/+internal/tol.m`. If the worst residual is under the start value, the value stays. If not, set the value to the smallest power of ten at least 10 times the worst residual and add one sentence on why the start was too tight. Either way, replace the comment `% Start: ... Freeze: Task 6.` on that line with `% Frozen <date of the run>: worst <gap> (<figure>), margin <m>.`, where the margin is the value over the worst residual (`Inf` when the worst residual is 0). From then on the no-change rule applies to all three. Do not change `tieF` and `tieJ` (frozen in Task 3) or `eig`, `iterate` and `image` (old values, kept), and do not change any claim tolerance.
@@ -4993,7 +5000,7 @@ end
 Run: `cd <worktree> && scripts/matlab-win "addpath('tests'); results = runtests('tests/StrogatzProofSampleTest.m'); disp(table(results)); fprintf('total %.1f s\n', sum([results.Duration]))" 2>&1 | tee <scratch>/sample.log`
 Expected: 12 tests, 12 passed. The log holds eleven `figproof-sample-time` lines, each with at least 1 converged draw, and the two `figproof-sample-skip` lines:
 
-Run: `cd <worktree> && /usr/bin/grep -E '^figproof-sample-(time|skip) ' <scratch>/sample.log; /usr/bin/grep -cE '^figproof-(check|bound|params) .* FAIL' <scratch>/sample.log`
+Run: `cd <worktree> && sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/sample.log | /usr/bin/grep -E '^figproof-sample-(time|skip) '; sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/sample.log | /usr/bin/grep -cE '^figproof-(check|bound|params) .* FAIL'`
 Expected: thirteen lines, then `0`.
 
 A sampled failure at a book tolerance (a claim) is stopped and recorded, never loosened (ruling 21). Record the failure line with its seed, draw and values in the task report and in `docs/STATUS.md` under open questions, and stop the task there; the advisor decides what follows. Do not change a claim, a range or a draw count to make a row pass. These four are the known risks:
@@ -5504,7 +5511,7 @@ Run:
 ```bash
 cd <worktree> && scripts/matlab-win "addpath('tests'); results = runtests('tests/StrogatzProofSampleTest.m'); disp(table(results)); fprintf('passed %d failed %d incomplete %d\n', nnz([results.Passed]), nnz([results.Failed]), nnz([results.Incomplete])); fprintf('total %.1f s\n', sum([results.Duration]))" 2>&1 | tee <scratch>/sample-after.log
 tail -2 <scratch>/sample-after.log
-/usr/bin/grep -E '^figproof-sample-time ' <scratch>/sample-after.log
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/sample-after.log | /usr/bin/grep -E '^figproof-sample-time '
 ```
 Expected: `passed 12 failed 0 incomplete 0`, then `total <t2> s` with `<t2>` at most the provisional budget from Task 7, then eleven `figproof-sample-time` lines, each with at least one converged draw.
 
@@ -5515,10 +5522,10 @@ Either time over its budget is an owner finding. Do not change a test, a draw co
 Run:
 ```bash
 cd <worktree>
-/usr/bin/grep -cE '^figproof-moved .* caught$' <scratch>/cold-after.log
-/usr/bin/grep -cE '^figproof-moved .* missed$' <scratch>/cold-after.log
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/cold-after.log | /usr/bin/grep -cE '^figproof-moved .* caught$'
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/cold-after.log | /usr/bin/grep -cE '^figproof-moved .* missed$'
 /usr/bin/grep -c 'skipped (not migrated)' <scratch>/cold-after.log
-/usr/bin/grep -E '^figproof-moved ' <scratch>/cold-after.log | awk '{print $2}' | sort -u | wc -l
+sed -E 's/\r$//; s/^[. ]+figproof-/figproof-/' <scratch>/cold-after.log | /usr/bin/grep -E '^figproof-moved ' | awk '{print $2}' | sort -u | wc -l
 ```
 Expected: `12`, `0`, `0`, `12`. (`grep -c` exits with status 1 when it prints `0`; that is expected here.) Any `missed` line is a claim that cannot fail; fix it in the task that owns the figure before going on.
 
