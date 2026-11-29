@@ -462,16 +462,8 @@ classdef FigproofTest < matlab.unittest.TestCase
                 rec = figproof.internal.RecordingCase;
                 figproof.internal.check(rec, a, e, AbsTol = absTol, RelTol = relTol, ...
                     Label = "case " + k);
-                ref = matlab.unittest.TestCase.forInteractiveUse;
-                seen = figproof.internal.RecordingCase;
-                listener = addlistener(ref, "VerificationFailed", ...
-                    @(~, ~) seen.verifyTrue(false, "failed"));
-                opts = {};
-                if ~isnan(absTol), opts = [opts {"AbsTol", absTol}]; end %#ok<AGROW>
-                if ~isnan(relTol), opts = [opts {"RelTol", relTol}]; end %#ok<AGROW>
-                ref.verifyEqual(a, e, opts{:});
-                delete(listener);
-                testCase.verifyEqual(isempty(rec.Failures), isempty(seen.Failures), ...
+                testCase.verifyEqual(isempty(rec.Failures), ...
+                    verifyEqualPasses(a, e, absTol, relTol), ...
                     "check and verifyEqual disagree on case " + k);
             end
         end
@@ -647,10 +639,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             [ok, value, id] = figproof.internal.countedSolve(@() 42);
             testCase.verifyEqual({ok, value, id}, {true, 42, ""});
             [ok, value, id] = figproof.internal.countedSolve( ...
-                @() error('phasecont:engine:numeric', 'no convergence'));
+                @() boom('phasecont:engine:numeric'));
             testCase.verifyEqual({ok, value, id}, {false, [], "phasecont:engine:numeric"});
             testCase.verifyError(@() figproof.internal.countedSolve( ...
-                @() error('phasecont:model:badOption', 'bad')), "phasecont:model:badOption");
+                @() boom('phasecont:model:badOption')), "phasecont:model:badOption");
         end
 
         function hiddenLeavesNoFigure(testCase)
@@ -658,7 +650,7 @@ classdef FigproofTest < matlab.unittest.TestCase
             out = figproof.internal.hidden(@(ax) class(ax));
             testCase.verifyEqual(out, 'matlab.graphics.axis.Axes');
             testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
-            testCase.verifyError(@() figproof.internal.hidden(@(ax) error('x:y', 'boom')), 'x:y');
+            testCase.verifyError(@() figproof.internal.hidden(@(ax) boom('x:y')), 'x:y');
             testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
         end
 
@@ -716,6 +708,33 @@ end
 
 function s = setClaim(s, k, name, value)
 s.claims(k).(name) = value;
+end
+
+function ok = verifyEqualPasses(a, e, absTol, relTol)
+% The pass or fail decision of verifyEqual(a, e) with the AbsTol and RelTol
+% that are not NaN. verifyEqual applies IsEqualTo with these tolerances and
+% passes when either one is met. A running test cannot make a second
+% TestCase with forInteractiveUse, so the test asks the constraint directly.
+import matlab.unittest.constraints.IsEqualTo
+import matlab.unittest.constraints.AbsoluteTolerance
+import matlab.unittest.constraints.RelativeTolerance
+tols = {};
+if ~isnan(absTol), tols{end + 1} = AbsoluteTolerance(absTol); end
+if ~isnan(relTol), tols{end + 1} = RelativeTolerance(relTol); end
+if isempty(tols)
+    ok = IsEqualTo(e).satisfiedBy(a);
+elseif isscalar(tols)
+    ok = IsEqualTo(e, "Within", tols{1}).satisfiedBy(a);
+else
+    ok = IsEqualTo(e, "Within", tols{1} | tols{2}).satisfiedBy(a);
+end
+end
+
+function v = boom(id) %#ok<STOUT>
+% Raise ID from a function with one output. An anonymous function that
+% calls error directly raises MATLAB:maxlhs instead when a caller asks for
+% a value, as countedSolve and hidden do.
+error(id, "boom");
 end
 ```
 
@@ -1074,7 +1093,7 @@ if ~(isstring(fig) && isscalar(fig) && matches(fig, regexpPattern("\d+\.\d+\.\d+
     fail(name, "figure must be a string such as ""2.2.6""");
 end
 th = inst.theorems;
-if ~(isstring(th) && isrow(th) && all(matches(th, regexpPattern("T[1-7]"))))
+if ~(isstring(th) && isrow(th) && ~isempty(th) && all(matches(th, regexpPattern("T[1-7]"))))
     fail(name, "theorems must be a non-empty string row of T1 to T7");
 end
 if ~(isa(inst.f, "function_handle") && isa(inst.J, "function_handle"))
@@ -1147,7 +1166,7 @@ error("figproof:badInstance", "Instance %s: %s.", name, msg);
 end
 ```
 
-`isrow` is false for an empty array, so `theorems = strings(1, 0)` and `claims = struct([])` both fail.
+`isrow` is true for a 1-by-0 array and `all` of an empty array is true, so the theorems check also tests `isempty` and `theorems = strings(1, 0)` fails. `struct([])` is 0-by-0, so `isrow` alone rejects `claims = struct([])`.
 
 `tests/+figproof/+internal/moveClaim.m`:
 
