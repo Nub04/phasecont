@@ -1091,21 +1091,21 @@ Branch `strogatz-figures`; plan `docs/superpowers/plans/2026-11-28-strogatz-figu
 - Book rows: 12 of 12 pass with the tolerances of slice 0. Each figure's moved claim fails as it should (12 `caught` lines, 0 `missed`).
 - Mapping: 78 rows in `PROOFS.md`, each with a theorem and a label. Every old assertion has a row; 5.2.8 (tdplot), 10.1.3 (cobweb) and 6.4.7 (counts on the app axes) merge several old calls into one claim.
 - Manifest: 12 of 12 rows have a `proof` field, and the schema test checks it against `PROOFS.md`. No claim has label L yet (plan B).
-- Cold time of the figure class (fresh MATLAB, nothing else running): 20.7 s before the migration (Task 3, 2026-11-29) and 20.1 s after it (2026-11-29), against the signed 90 s budget. Another session was working on the machine during the 20.7 s run, so that time may read high.
-- Sampled test, cold: 5.7 s in Task 7 and 6.2 s on 2026-11-29; 149 converged, 1 not converged and 0 rejected draws of 150. Provisional budget 20 s (twice 5.7 s, rounded up to 10 s), waiting for the owner's signature. The draw that did not converge is 2.2.6 draw 6 (seed 1, x0 -0.6768149183092077, `phasecont:engine:numeric`), which the test counts and logs as not converged, not as a failure.
+- Cold time of the figure class (fresh MATLAB, nothing else running): 20.7 s before the migration (Task 3, 2026-11-29) and 20.1 s after it (2026-11-29), against the signed 90 s budget. After the owner-item fixes it took 19.1 s (2026-11-30, nothing else running), with 27 passed, 0 failed and 1 incomplete, and 12 moved claims caught. Another session was working on the machine during the 20.7 s run, so that time may read high.
+- Sampled test, cold: 5.7 s in Task 7 and 6.2 s on 2026-11-29; 149 converged, 1 not converged and 0 rejected draws of 150. Provisional budget 20 s (twice 5.7 s, rounded up to 10 s), waiting for the owner's signature. After the owner-item fixes it took 6.0 s (2026-11-30, nothing else running), with 12 passed, 0 failed, 0 incomplete and the same 149, 1 and 0 draws. The draw that did not converge is 2.2.6 draw 6 (seed 1, x0 -0.6768149183092077, `phasecont:engine:numeric`), which the test counts and logs as not converged, not as a failure.
 
-Tolerances in `tests/+figproof/+internal/tol.m`. The margin is the tolerance over the worst residual.
+Tolerances in `tests/+figproof/+internal/tol.m`. The margin is the tolerance over the worst residual. The residuals are from the cold run of the figure class on 2026-11-30, after the owner-item fixes. The sampled run of the same day has no larger residual for any tolerance (worst `test` 8.88e-16, `eig` 8.88e-16, both 8.3.4) and no failed check.
 
 | Name | Value | Worst residual | Figure | Margin | State |
 |---|---|---|---|---|---|
-| tieF | 1e-13 | 4.59e-16 | 3.6.2 | 218 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 after the box widening |
-| tieJ | 1e-7 | 1.63e-08 | 9.3.2 | 6.13 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 after the box widening |
-| f | 1e-8 | 2.84e-14 | 9.5.1 | 3.52e+05 | frozen 2026-11-29 (Task 6) |
-| test | 1e-6 | 5.11e-15 | 10.3.4 | 1.96e+08 | frozen 2026-11-29 (Task 6) |
+| tieF | 1e-13 | 4.59e-16 | 3.6.2 | 218 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 |
+| tieJ | 1e-7 | 1.63e-08 | 9.3.2 | 6.13 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 |
+| f | 1e-8 | 2.84e-14 | 9.5.1 | 3.52e+05 | frozen 2026-11-29 (Task 6); residual remeasured 2026-11-30 |
+| test | 1e-6 | 5.11e-15 | 10.3.4 | 1.96e+08 | frozen 2026-11-29 (Task 6); residual remeasured 2026-11-30 |
 | cusp | 1e-6 | 4.45e-67 | 3.6.2 | 2.2e+60 | frozen 2026-11-29 (Task 6); f_x moved here from `test` 2026-11-30 |
-| eig | 1e-6 | not measured | | | old value from 6.4.7, kept |
-| iterate | 1e-15 | not measured | | | old value from 10.1.3, kept |
-| image | 1e-14 | not measured | | | old value from 12.2.2, kept |
+| eig | 1e-6 | 1.33e-15 | 10.3.4 | 7.5e+08 | old value from 6.4.7, kept; measured 2026-11-30 |
+| iterate | 1e-15 | 1.11e-16 (relative) | 10.1.3 | 9.0 | old value from 10.1.3, kept; measured 2026-11-30 |
+| image | 1e-14 | 0 | 12.2.2 | Inf | old value from 12.2.2, kept; measured 2026-11-30 |
 
 Full MATLAB suite (`buildtool test`, 2026-11-29): 1141 total, 1129 passed, 0 failed, 12 incomplete. Cargo (`cargo test --no-fail-fast`): 2995 passed, 0 failed, 26 ignored, the counts before plan A. Logs: `~/phasecont-wip/strogatz-plan-a-2026-11-29/cold-after.log`, `~/phasecont-wip/strogatz-plan-a-2026-11-29/sample-after.log`, `~/phasecont-wip/strogatz-plan-a-2026-11-29/matlab-full.log`.
 
@@ -1398,8 +1398,8 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
      - The tests p ≠ 0 (T5, Hopf in three dimensions) and tr J ≠ 0 (the 8.4.3 saddle) are exact, so p = 1e-12 passes. PROOFS.md says so.
      - T6 has no minimal-period check beyond the first-period claim, and the special points of `figproof.map` have none.
      - The points 1e-6 away that the central differences in `locus` (BP and CP) and `map` (BP) use are not checked against the tie box.
-  3. Sign the sampled budget of 20 s for `tests/StrogatzProofSampleTest.m`.
-  4. Confirm the five frozen tolerances in the plan A report (tieF, tieJ, f, test and cusp). The cusp value was frozen on one line, the single CP point of 3.6.2, whose residual is 0. The `pq = s` gap of the H rows is divided by 1 + |pq| + |s|, so on the 9.5.1 Lorenz rows it allows an absolute gap of about 2.5e3 times the `test` tolerance; the H r claim at 1e-6 is the binding check there.
+  3. Sign the sampled budget of 20 s for `tests/StrogatzProofSampleTest.m`. Remeasured on 2026-11-30 after the fixes of items 6 to 11, with nothing else running: 6.0 s, 149 converged, 1 not converged and 0 rejected draws (the plan A report above). Still open for the owner.
+  4. Confirm the five frozen tolerances in the plan A report (tieF, tieJ, f, test and cusp). The cusp value was frozen on one line, the single CP point of 3.6.2, whose residual is 0. The `pq = s` gap of the H rows is divided by 1 + |pq| + |s|, so on the 9.5.1 Lorenz rows it allows an absolute gap of about 2.5e3 times the `test` tolerance; the H r claim at 1e-6 is the binding check there. Remeasured on 2026-11-30 after the fixes of items 6 to 11, with nothing else running: each of the five worst residuals equals the earlier value. The cusp tolerance now covers two lines on that CP point, f_xx (0) and f_x (4.45e-67, moved from `test`). The eig, iterate and image tolerances are measured for the first time (1.33e-15, 1.11e-16 relative and 0, table above); their values are kept. Still open for the owner.
   5. Five citations are unconfirmed: Kuznetsov 4th ed. Theorems 3.1 (section 3.3), 3.3 (section 3.5), 4.1 (section 4.3), 4.3 (section 4.5) and 6.1 (section 6.2), each on its own `citation unconfirmed` line in the next entry below (commit 366d377). Since 656bea7 the K Theorem 4.3 citation also covers the birth of the doubled cycle at a generic flip. For 10.3.4 that birth is now also shown by hand from the discriminant r²(r + 1)(r − 3) (31e64d1), so that figure does not rest on the citation alone.
   6. Done 2026-11-30: the 9.5.1 closure claim now integrates every cycle below r_H - 1, not only the first, and fails when there is none. On the book row that is rows 58 to 71 (14 cycles, r 23.237 to 23.731), worst gap 4.79e-13 against the bound of 1e-5. The sampled test runs no 9.5.1 cycles.
   7. Done 2026-11-30: `figproof.cycle` now fails when the first mesh point of any cycle has max|f| at or below the `f` tolerance (1e-8), so a constant orbit at an equilibrium no longer passes the closure claim (label `first point not an equilibrium [tol f]`, kill case in `FigproofTest`). No new tolerance was added. The smallest max|f| at the first mesh point is 0.0764 on 9.5.1 and about 0.0099 on 8.4.3 (the cold run and every sampled draw).
