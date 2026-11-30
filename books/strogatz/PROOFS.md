@@ -114,11 +114,11 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Proof (H).** g(x, α) = F^m(x, α) − x is zero exactly at the points whose minimal period divides m (fixed points included), and g_x = DF^m − I. Applying T5's BP argument to g shows that crossing branches need the smallest singular value of [DF^m − I, g_α] to be 0, so a multiplier is 1. By the chain rule, DF^m at x is the product of DF at x, F(x), ..., F^(m−1)(x). The flip condition det(DF^m + I) = 0 is the definition of a multiplier at −1. **Citations (C):** S 10.1 (fixed points and cobwebs), S 10.3 (logistic map), S 12.2 (Hénon map), K Theorem 4.1 (fold of maps), K Theorem 4.3 (flip of maps).
 
-**Verifier.** `figproof.map`: each iterate equals F of the one before (orbit), each final point equals F applied to its start (image), F^m(x) − x = 0 and the multipliers equal `eig` of the product Jacobian (fixed), and the BP, LP and PD conditions on the special points.
+**Verifier.** `figproof.map`: each iterate equals F of the one before (orbit), each final point equals F applied to its start (image), F^m(x) − x = 0 and the multipliers equal `eig` of the product Jacobian (fixed), with m > 1 that F^j(x) − x is above the `f` tolerance for every proper divisor j of m, so the point has minimal period m (fixed; with m even a row where F^(m/2)(x) = x and det(DF^(m/2) + I) = 0 at the `test` tolerance is exempt, since there the m-cycle is born from the period m/2 orbit and meets it, and at least one row must not be exempt), and the BP, LP and PD conditions on the special points.
 
 **Figure 10.1.3.** F(x) = cos x, so each iterate is the cosine of the one before. The fixed point solves x = cos x (oracle: `fzero`) and its multiplier is −sin x*. The cobweb draws the same iterates as the simulation. Labels: H, N (the fixed point's value).
 
-**Figure 10.3.4.** F(x) = rx(1 − x), F′(x) = r(1 − 2x). The fixed point x = 0 has multiplier r, and x* = 1 − 1/r has multiplier 2 − r. So the two branches cross at r = 1 (BP), and x* has multiplier −1 at r = 3, where x* = 2/3. The 2-cycle points p and q solve r²x² − r(r + 1)x + (r + 1) = 0, so p + q = (r + 1)/r and pq = (r + 1)/r². Its multiplier is r²(1 − 2p)(1 − 2q) = r²(1 − 2(p + q) + 4pq) = −r² + 2r + 4, which equals −1 at r = 1 + √6. Labels: H.
+**Figure 10.3.4.** F(x) = rx(1 − x), F′(x) = r(1 − 2x). The fixed point x = 0 has multiplier r, and x* = 1 − 1/r has multiplier 2 − r. So the two branches cross at r = 1 (BP), and x* has multiplier −1 at r = 3, where x* = 2/3. The 2-cycle points p and q solve r²x² − r(r + 1)x + (r + 1) = 0, so p + q = (r + 1)/r and pq = (r + 1)/r². Its multiplier is r²(1 − 2p)(1 − 2q) = r²(1 − 2(p + q) + 4pq) = −r² + 2r + 4, which equals −1 at r = 1 + √6. F(F(x)) − x = −rx(x − x*)(r²x² − r(r + 1)x + (r + 1)), so the quadratic is zero on the 2-cycle and equals 3 − r at x*, and the `2-cycle quadratic` claim tells the 2-cycle branch from the x* branch away from r = 3. Labels: H.
 
 **Figure 12.2.2.** F(x, y) = (1 − ax² + y, bx), with DF = [−2ax 1; b 0]. The image of each start is one step of F, computed as array arithmetic. Labels: H.
 
@@ -217,6 +217,7 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 10.3.4 | U against 1 - 1/r on the doubling start branch, AbsTol 1e-9 | claim, and the fixed step of `map` | T7 | `fixed branch` |
 | 10.3.4 | the switched branch has Iterate 2 | claim | T7 | `iterate` |
 | 10.3.4 | the 2-cycle closes under F^2, AbsTol 1e-9 | claim, and the fixed step of `map` with k = 2 | T7 | `2-cycle closure` |
+| 10.3.4 | r^2 x^2 - r (r + 1) x + (r + 1) on the 2-cycle branch against 0, AbsTol 1e-9 | claim | T7 | `2-cycle quadratic` |
 | 10.3.4 | one PD point on the 2-cycle branch | claim, and the PD points step of `map` with k = 2 | T7 | `PD2 count` |
 | 10.3.4 | PD2 parameter against r = 1 + sqrt(6), AbsTol 1e-6 | claim | T7 | `PD2 r` |
 | 12.2.2 | Final has size [2 n^2] | claim | T7 | `final size` |

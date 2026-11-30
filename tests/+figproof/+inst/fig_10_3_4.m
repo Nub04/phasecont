@@ -5,7 +5,8 @@ function inst = fig_10_3_4(v)
 %   f(x) = r x (1 - x) has the fixed points 0 and x* = 1 - 1/r, with
 %   multipliers r and 2 - r. They cross at r = 1 (transcritical, BP), and
 %   2 - r = -1 at r = 3 (period doubling at x* = 2/3). The 2-cycle born at
-%   r = 3 has multiplier 4 + 2r - r^2, which is -1 at r = 1 + sqrt(6) (T7).
+%   r = 3 solves r^2 x^2 - r (r + 1) x + (r + 1) = 0 and has multiplier
+%   4 + 2r - r^2, which is -1 at r = 1 + sqrt(6) (T7).
 %   OUT.Transcritical(2) is the x* branch after the switch at BP1, and
 %   OUT.Doubling(2) the 2-cycle branch after the switch at PD1.
 import figproof.internal.claim
@@ -32,9 +33,20 @@ inst.claims = [ ...
     claim("iterate", "Doubling", @(o) o(2).Iterate, 2), ...
     claim("2-cycle closure", "Doubling", @(o) twoCycle(o(2)), @(o) o(2).U, ...
         AbsTol = 1e-9), ...
+    claim("2-cycle quadratic", "Doubling", @(o) cycleQuadratic(o(2)), ...
+        @(o) zeros(size(o(2).U)), AbsTol = 1e-9), ...
     claim("PD2 count", "Doubling", @(o) numel(o(2).points("PD")), 1), ...
     claim("PD2 r", "Doubling", @(o) specials(o(2), "PD", "P"), 1 + sqrt(6), ...
         AbsTol = 1e-6)];
+end
+
+function q = cycleQuadratic(br)
+% q = r^2 x^2 - r (r + 1) x + (r + 1) on each row of the 2-cycle branch BR.
+% F(F(x)) - x = -r x (x - (1 - 1/r)) q, so q is zero on a 2-cycle, and at
+% the fixed point 1 - 1/r it equals 3 - r.
+r = br.Alpha;
+x = br.U;
+q = r.^2.*x.^2 - r.*(r + 1).*x + (r + 1);
 end
 
 function x2 = twoCycle(br)

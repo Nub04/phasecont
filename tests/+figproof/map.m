@@ -5,7 +5,9 @@ function map(tc, inst, obj, kind, options)
 %     "orbit"  OBJ is a Trajectory: each row of X is f of the row before.
 %     "image"  OBJ is an EnsembleResult: Final is F^s of X0, s the steps.
 %     "fixed"  OBJ is an EP branch or an EP Point: F^k(x) = x on every row,
-%              and the multipliers equal eig of DF^k, k = OBJ.Iterate.
+%              the multipliers equal eig of DF^k, k = OBJ.Iterate, and with
+%              k > 1 F^j(x) is not x for any proper divisor j of k, except
+%              on rows at a period doubling of the period k/2 orbit.
 %     "LP", "BP", "PD"  each special point of that label on an EP branch:
 %              F^k(x) = x, and det(DF^k - I), the smallest singular value
 %              of [DF^k - I, dF^k/dp] or det(DF^k + I) is zero.
@@ -127,6 +129,39 @@ figproof.internal.bound(tc, max(fGap, [], "includenan"), t.f, ...
 if evOk
     figproof.internal.bound(tc, max(eGap, [], "includenan"), t.eig, ...
         Label = name + "fixed multipliers [tol eig]");
+end
+% With k > 1 every row must have minimal period k: for each proper divisor
+% j of k, F^j(x) differs from x by more than tolerance f, the level at which
+% the step above counts F^k(x) - x as zero. F^j evaluates f only at points
+% of the orbit that the tie-box check above already covers.
+% One kind of row is exempt: with k even, a row where F^(k/2)(x) = x at
+% tolerance f and det(DF^(k/2) + I) is zero at tolerance test, the test of
+% the "PD" step. That row is a period doubling of the period k/2 orbit,
+% where the period k orbit is born and meets it, as at the start of a
+% branch that switched at a PD point. At least one row must not be exempt.
+if k > 1
+    n = numel(X{1});
+    sep = inf(1, m);
+    born = false(1, m);
+    for i = 1:m
+        for j = find(mod(k, 1:k - 1) == 0)
+            [y, Jj] = figproof.internal.iterateMap(inst, X{i}, P{i}, j);
+            g = max(abs(y - X{i}), [], "includenan");
+            sep(i) = min(sep(i), g, "includenan");
+            if 2*j == k && g <= t.f && abs(det(Jj + eye(n))) <= t.test
+                born(i) = true;
+            end
+        end
+    end
+    rest = sep(~born);
+    low = min(rest, [], "includenan");
+    if isempty(low)
+        low = NaN;
+    end
+    fprintf("figproof-info %s smallest max|F^j(x) - x| over proper divisors j of k = %d: %.3g on %d of %d rows (%d exempt at period doubling of the k/2 orbit), floor %.3g\n", ...
+        name, k, low, numel(rest), m, m - numel(rest), t.f);
+    figproof.internal.check(tc, ~isempty(rest) && low > t.f, true, ...
+        Label = name + "fixed minimal period k [tol f]");
 end
 ok = true;
 end
