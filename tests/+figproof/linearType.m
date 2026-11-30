@@ -38,6 +38,7 @@ if istable(c)                       % an EP branch
 else                                % a Point
     X = obj.U(:).'; n = 1; P = inst.pbase; Ev = obj.Eigenvalues(:).';
 end
+figproof.internal.inTieBox(tc, inst, X.', P, Label = name + "in the tie box");
 T = c.T; D = c.D; type = string(c.Type);
 fGap = zeros(n, 1); eGap = fGap; tdGap = fGap; skip = false(n, 1); want = strings(n, 1);
 for i = 1:n

@@ -66,6 +66,7 @@ if m == 0 && ~rowMode
     % The "found" check above has failed; nothing else to check.
     return
 end
+figproof.internal.inTieBox(tc, inst, X, P, Label = name + what + "in the tie box");
 fGap = zeros(m, 1); g1 = zeros(m, 1); g2 = zeros(m, 1); pos = true(m, 1); w = nan(m, 1);
 nz = true(m, 1);
 for i = 1:m

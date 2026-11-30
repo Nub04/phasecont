@@ -31,9 +31,12 @@ end
 n = size(inst.box, 1);
 m = numel(traj);
 inc = false(m, 1); sz = inc; fin = inc; t0 = inc;
+X = cell(1, m); P = cell(1, m);
 for k = 1:m
     tr = traj{k};
     figproof.internal.fixedParams(tc, inst, tr, Label = name + "parameters " + k);
+    X{k} = tr.X.';
+    P{k} = tr.P(:);
     T = tr.T(:);
     inc(k) = numel(T) >= 2 && all(diff(T) > 0);
     sz(k) = isequal(size(tr.X), [numel(T) n]);
@@ -44,5 +47,6 @@ figproof.internal.check(tc, m >= 1 && all(inc), true, Label = name + "time incre
 figproof.internal.check(tc, m >= 1 && all(sz), true, Label = name + "state size");
 figproof.internal.check(tc, m >= 1 && all(fin), true, Label = name + "finite");
 figproof.internal.check(tc, m >= 1 && all(t0), true, Label = name + "starts at time 0");
+figproof.internal.inTieBox(tc, inst, X, P, Label = name + "in the tie box");
 figproof.claims(tc, inst, obj, g);
 end

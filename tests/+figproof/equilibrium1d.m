@@ -18,6 +18,7 @@ t = figproof.internal.tol();
 name = inst.figure + " T1 ";
 figproof.internal.fixedParams(tc, inst, pt, Label = name + "parameters");
 x = pt.U;
+figproof.internal.inTieBox(tc, inst, x, inst.pbase, Label = name + "in the tie box");
 J = inst.J(x, inst.pbase);
 figproof.internal.bound(tc, abs(inst.f(x, inst.pbase)), t.f, Label = name + "f = 0 [tol f]");
 figproof.internal.check(tc, abs(J) > t.test, true, Label = name + "f' nonzero [tol test]");

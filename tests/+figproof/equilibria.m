@@ -26,10 +26,12 @@ if ~iscell(pts)
 end
 n = numel(pts);
 fGap = zeros(n, 1); eGap = fGap; skip = false(n, 1); stOk = false(n, 1);
+X = cell(1, n);
 for k = 1:n
     pt = pts{k};
     figproof.internal.fixedParams(tc, inst, pt, Label = name + "parameters " + k);
     x = pt.U(:);
+    X{k} = x;
     J = inst.J(x, inst.pbase);
     lam = eig(J);
     fGap(k) = max(abs(inst.f(x, inst.pbase)), [], "includenan");
@@ -37,6 +39,7 @@ for k = 1:n
     skip(k) = min(abs(real(lam))) <= t.test*(1 + max(abs(lam)));
     stOk(k) = isequal(logical(pt.Stable), all(real(lam) < 0));
 end
+figproof.internal.inTieBox(tc, inst, X, inst.pbase, Label = name + "in the tie box");
 figproof.internal.bound(tc, fGap, t.f, Label = name + "f = 0 [tol f]");
 figproof.internal.bound(tc, eGap, t.eig, Label = name + "eigenvalues [tol eig]");
 fprintf("figproof-skip %s %d of %d rows near a type boundary\n", name + "stability", nnz(skip), n);

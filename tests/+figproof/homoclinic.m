@@ -32,14 +32,17 @@ ok = size(hom.X0, 1) == m;
 figproof.internal.check(tc, ok, true, Label = name + "saddles per row");
 if ok
     fGap = zeros(1, m); saddle = false(1, m); tz = false(1, m);
+    P = zeros(numel(inst.pbase), m);
     for i = 1:m
         x = hom.X0(i, :).';
         p = figproof.internal.rowParams(inst, hom.FreeIndex, hom.Alpha(i, :));
+        P(:, i) = p;
         fGap(i) = max(abs(inst.f(x, p)), [], "includenan");
         re = real(eig(inst.J(x, p)));
         saddle(i) = any(re > 0) && any(re < 0);
         tz(i) = trace(inst.J(x, p)) ~= 0;
     end
+    figproof.internal.inTieBox(tc, inst, hom.X0.', P, Label = name + "in the tie box");
     figproof.internal.bound(tc, max(fGap, [], "includenan"), t.f, ...
         Label = name + "saddle f = 0 [tol f]");
     figproof.internal.check(tc, all(saddle), true, Label = name + "saddle eigenvalues");

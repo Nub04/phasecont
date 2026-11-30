@@ -1098,8 +1098,8 @@ Tolerances in `tests/+figproof/+internal/tol.m`. The margin is the tolerance ove
 
 | Name | Value | Worst residual | Figure | Margin | State |
 |---|---|---|---|---|---|
-| tieF | 1e-13 | 4.47e-16 | 3.6.2 | 224 | frozen 2026-11-29 (Task 3) |
-| tieJ | 1e-7 | 1.29e-08 | 9.3.2 | 7.75 | frozen 2026-11-29 (Task 3) |
+| tieF | 1e-13 | 4.59e-16 | 3.6.2 | 218 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 after the box widening |
+| tieJ | 1e-7 | 1.63e-08 | 9.3.2 | 6.13 | frozen 2026-11-29 (Task 3); residual remeasured 2026-11-30 after the box widening |
 | f | 1e-8 | 2.84e-14 | 9.5.1 | 3.52e+05 | frozen 2026-11-29 (Task 6) |
 | test | 1e-6 | 5.11e-15 | 10.3.4 | 1.96e+08 | frozen 2026-11-29 (Task 6) |
 | cusp | 1e-6 | 0 | 3.6.2 | Inf | frozen 2026-11-29 (Task 6) |
@@ -1392,7 +1392,7 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
 ## Open questions
 
 - Strogatz figure proofs, plan A (2026-11-29, branch `strogatz-figures`). Owner items from the spec:
-  1. Add Lean to rule 4 of CLAUDE.md. Plan B writes `.lean` files, and rule 4 does not list Lean yet.
+  1. Done 2026-11-30: rule 4 of CLAUDE.md now lists Lean 4 with Mathlib, for `books/strogatz/lean/` only.
   2. Confirm the theorem list T1 to T7 in `books/strogatz/PROOFS.md`.
   3. Sign the sampled budget of 20 s for `tests/StrogatzProofSampleTest.m`.
   4. Confirm the five frozen tolerances in the plan A report (tieF, tieJ, f, test and cusp). The cusp value was frozen on one line, the single CP point of 3.6.2, whose residual is 0. The `pq = s` gap of the H rows is divided by 1 + |pq| + |s|, so on the 9.5.1 Lorenz rows it allows an absolute gap of about 2.5e3 times the `test` tolerance; the H r claim at 1e-6 is the binding check there.
@@ -1400,7 +1400,7 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
   6. The 9.5.1 closure claim integrates one cycle, the first row below r_H - 1 (`tests/+figproof/+inst/fig_9_5_1.m:40`), not every row of the branch. No change was made.
   7. The closure check cannot tell a cycle from a constant orbit, since a constant orbit also closes (`tests/+figproof/+internal/cycleClosure.m`). On 9.5.1 the first-period claim ties row 1 to 2 pi/omega, and on the book row the cycle has amplitude 5.26 with |x1| 29.6, but no claim checks the amplitude. Adding one changes the spec.
   8. 10.3.4 has no threshold that tells the 2-cycle from the fixed point, and the `fixed` check with k > 1 (`tests/+figproof/map.m`) does not require minimal period k. A probe shows that sampled draws 15 to 20 land on the 2-cycle. A threshold is a claim value, so it is the owner's call.
-  9. On 8.3.4, `tieRhs` samples b only in the instance's pbox [2 5] (`tests/+figproof/+inst/fig_8_3_4.m:15`), while the sampled test draws only a, and the Hopf b of each draw and the b range of its branch (bH/2 to 3 bH/2) leave [2 5]. From seed 6, 7 draws: a from 7.4587 to 16.821, inside pbox a [0.5 18]; Hopf b from 1.1234 to 8.6067 and branch b from 0.56170 to 12.910; equilibria x* from 1.4917 to 3.3643 and y* from 3.2253 to 12.318, inside the box [0.05 4; 0 15] (the equilibrium does not depend on b). Only b is outside. Widening pbox b re-freezes the tie, so it is the owner's call.
+  9. On 8.3.4, `tieRhs` samples b only in the instance's pbox [2 5] (`tests/+figproof/+inst/fig_8_3_4.m:15`), while the sampled test draws only a, and the Hopf b of each draw and the b range of its branch (bH/2 to 3 bH/2) leave [2 5]. From seed 6, 7 draws: a from 7.4587 to 16.821, inside pbox a [0.5 18]; Hopf b from 1.1234 to 8.6067 and branch b from 0.56170 to 12.910; equilibria x* from 1.4917 to 3.3643 and y* from 3.2253 to 12.318, inside the box [0.05 4; 0 15] (the equilibrium does not depend on b). Only b is outside. Widening pbox b re-freezes the tie, so it is the owner's call. Resolved 2026-11-30 (advisor ruling for the owner): every verifier now checks that each state and parameter it evaluates lies in the instance's box and pbox (`tests/+figproof/+internal/inTieBox.m`), and six instances were widened to hold the points they check, never narrowed. 8.3.4 is now box [0.05 4; 0 16] and pbox [0.5 20; 0.25 10.5]; the others are 3.6.2 pbox [-1.2 1.2; -0.1 2], 6.4.7 box [-0.1 3.5; -0.1 2.5], 9.3.2 box [-30 30; -40 40; -15 70], 9.5.1 pbox [5 15; 5 40; 1 4] and 10.3.4 box [-2.5 1]. The 9.3.2 box is set from the orbit of sampled seed 4 (z up to 66.2), not from an analytic bound. The tie was measured again on the wider boxes, and both tie tolerances hold (table above).
   10. 10.1.3 has no Stable claim. The multiplier claim at 1e-12 already fixes |lambda| below 1, and 2.2.6 claims Stable. No change was made.
   11. The CP f_x bound in `tests/+figproof/locus.m` uses the `test` tolerance, while spec line 162 names `cusp` for it. Both are 1e-6, so no verdict changes. Moving it would change the worst-residual and margin notes of two frozen tolerances, so it stays on `test`, with a comment at the bound.
   Nothing is merged, and main does not move.

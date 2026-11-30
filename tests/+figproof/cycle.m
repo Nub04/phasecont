@@ -30,5 +30,12 @@ T = lc.Period(:);
 figproof.internal.check(tc, numel(T) == m && all(isfinite(T)) && all(T > 0), true, ...
     Label = name + "periods positive");
 figproof.internal.check(tc, all(isfinite(lc.Alpha), "all"), true, Label = name + "Alpha finite");
+X = cell(1, m); P = cell(1, m);
+for i = 1:m
+    [~, x] = lc.cycle(i);
+    X{i} = x.';
+    P{i} = figproof.internal.rowParams(inst, lc.FreeIndex, lc.Alpha(i, :));
+end
+figproof.internal.inTieBox(tc, inst, X, P, Label = name + "in the tie box");
 figproof.claims(tc, inst, lc, options.Group);
 end

@@ -11,8 +11,8 @@ function inst = fig_8_3_4(v)
 import figproof.internal.claim
 specials = @figproof.internal.specials;
 inst = struct("figure", "8.3.4", "theorems", "T5", "f", @rhs, "J", @jac, ...
-    "pbase", [v.a0; v.b0], "pnames", {["a" "b"]}, "box", [0.05 4; 0 15], ...
-    "pbox", [0.5 18; 2 5], "isMap", false, "claims", [], "move", "H b");
+    "pbase", [v.a0; v.b0], "pnames", {["a" "b"]}, "box", [0.05 4; 0 16], ...
+    "pbox", [0.5 20; 0.25 10.5], "isMap", false, "claims", [], "move", "H b");
 xs = v.a0/5;
 bH = 3*v.a0/5 - 25/v.a0;
 cb = reshape(v.curveBounds, 1, []);

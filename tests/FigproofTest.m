@@ -371,7 +371,8 @@ classdef FigproofTest < matlab.unittest.TestCase
             cases = {setField(good, "U", 1.1), "0.0.1 T1 f = 0"; ...
                 setField(good, "Stable", false), "T1 stability"; ...
                 setField(good, "Eigenvalues", 2), "T1 eigenvalue [tol eig]"; ...
-                setField(good, "P", 1.5), "T1 parameters"};
+                setField(good, "P", 1.5), "T1 parameters"; ...
+                setField(good, "U", 2.5), "T1 in the tie box"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.equilibrium1d(rec, inst, cases{k, 1});
@@ -410,8 +411,11 @@ classdef FigproofTest < matlab.unittest.TestCase
             wrongT = setField(br, "classify", @() tbl);
             wrongEig = br;
             wrongEig.Eigenvalues(3, :) = [0 0];
+            far = br;
+            far.U(2, :) = [3 0];
             cases = {wrongType, "T2 type"; wrongT, "T2 T and D"; ...
-                wrongEig, "T2 eigenvalues"; setField(br, "P", [1.1; -3]), "T2 parameters"};
+                wrongEig, "T2 eigenvalues"; setField(br, "P", [1.1; -3]), "T2 parameters"; ...
+                far, "T2 in the tie box"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.linearType(rec, inst, cases{k, 1});
@@ -489,13 +493,14 @@ classdef FigproofTest < matlab.unittest.TestCase
             tblD = nanD.classify();
             tblD.D(3) = NaN;
             nanD.classify = @() tblD;
-            cases = {nanRow, "0.0.5 T2 f = 0"; nanT, "0.0.5 T2 T and D"; ...
-                nanD, "0.0.5 T2 T and D"};
+            % The NaN row also fails the tie box.
+            cases = {nanRow, 2, "0.0.5 T2 f = 0"; nanT, 1, "0.0.5 T2 T and D"; ...
+                nanD, 1, "0.0.5 T2 T and D"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.linearType(rec, inst, cases{k, 1});
-                testCase.verifyNumElements(rec.Failures, 1, cases{k, 2});
-                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+                testCase.verifyNumElements(rec.Failures, cases{k, 2}, cases{k, 3});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 3})), cases{k, 3});
             end
         end
 
@@ -508,8 +513,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             moved = twoPoints(); moved{2}.U = [1.1; 0];
             wrongEig = twoPoints(); wrongEig{2}.Eigenvalues = [-1; -2];
             drifted = twoPoints(); drifted{1}.P = 0;
+            far = twoPoints(); far{2}.U = [3; 0];
             cases = {flipped, "T3 stability"; moved, "T3 f = 0"; ...
-                wrongEig, "T3 eigenvalues"; drifted, "T3 parameters 1"};
+                wrongEig, "T3 eigenvalues"; drifted, "T3 parameters 1"; ...
+                far, "T3 in the tie box"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.equilibria(rec, inst, cases{k, 1});
@@ -545,7 +552,7 @@ classdef FigproofTest < matlab.unittest.TestCase
             nanPt = twoPoints(); nanPt{1}.U = [0; NaN];
             rec = figproof.internal.RecordingCase;
             figproof.equilibria(rec, inst, nanPt);
-            testCase.verifyNumElements(rec.Failures, 1, "NaN state");
+            testCase.verifyNumElements(rec.Failures, 2, "NaN state");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 f = 0")), "NaN state");
         end
 
@@ -559,9 +566,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             wide = decayTrajectory(); wide.X = [wide.X wide.X];
             drifted = decayTrajectory(); drifted.P = 1.5;
             shifted = decayTrajectory(); shifted.T = shifted.T + 0.5;
+            far = decayTrajectory(); far.X(1) = 3;
             cases = {tied, "T4 time increases"; gap, "T4 finite"; ...
                 wide, "T4 state size"; drifted, "T4 parameters 1"; ...
-                shifted, "T4 starts at time 0"};
+                shifted, "T4 starts at time 0"; far, "T4 in the tie box"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.trajectory(rec, inst, cases{k, 1}, Group = "Trajectory");
@@ -702,7 +710,9 @@ classdef FigproofTest < matlab.unittest.TestCase
             cases = {curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
                     special("H", [0; 0], 0, struct("omega", 1.1))), "H points omega"; ...
                 curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
-                    special("H", [0; 0], 0.2, struct("omega", 1))), "H points trace"};
+                    special("H", [0; 0], 0.2, struct("omega", 1))), "H points trace"; ...
+                curveMimic("EP", 1, -1, alpha, zeros(5, 2), ...
+                    special("H", [3; 0], 0, struct())), "H points in the tie box"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.locus(rec, inst, cases{k, 1}, "H");
@@ -758,7 +768,7 @@ classdef FigproofTest < matlab.unittest.TestCase
             u0 = zeros(5, 3); u0(3, 3) = NaN;
             rec = figproof.internal.RecordingCase;
             figproof.locus(rec, inst, curveMimic("EP", 2, [10; 20; 8/3], alpha, u0, sp), "EP");
-            testCase.verifyNumElements(rec.Failures, 1, "NaN row");
+            testCase.verifyNumElements(rec.Failures, 2, "NaN row");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.11 T5 EP rows f = 0")), "NaN row");
             % At the origin with r = 1 + b (sigma + 1 + b)/sigma, p q = s holds
             % but q = -b^2 < 0: a neutral saddle, not a Hopf point.
@@ -829,9 +839,10 @@ classdef FigproofTest < matlab.unittest.TestCase
                 cycleMimic("EP", [-0.95; -0.9], [6.3; 7], [-0.9; 1]), 1, "type LC"; ...
                 cycleMimic("LC", zeros(0, 1), zeros(0, 1), [-0.9; 1]), 1, "cycles found"; ...
                 cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1.1]), 1, "parameters differ"; ...
-                cycleMimic("LC", [-0.95; NaN], [6.3; 7], [-0.9; 1]), 1, "Alpha finite"; ...
+                cycleMimic("LC", [-0.95; NaN], [6.3; 7], [-0.9; 1]), 2, "Alpha finite"; ...
                 cycleMimic("LC", [-0.95; -0.9], [6.3; NaN], [-0.9; 1]), 1, "periods positive"; ...
-                cycleMimic("LC", [-0.95; -0.9], 6.3, [-0.9; 1]), 2, "periods positive"};
+                cycleMimic("LC", [-0.95; -0.9], 6.3, [-0.9; 1]), 2, "periods positive"; ...
+                cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1], 3), 1, "in the tie box"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.cycle(rec, inst, bad{k, 1}, Group = "Cycles");
@@ -852,13 +863,17 @@ classdef FigproofTest < matlab.unittest.TestCase
             % At (mu, c) = (0, 1) J at the origin is [0 1; 1 0]: a saddle with
             % eigenvalues +1 and -1 and trace 0.
             neutral = homMimic(zeros(2, 2)); neutral.Alpha = [0 1; 0 1];
+            % At (mu, c) = (1, 1) the origin is a saddle with trace 1, but mu
+            % lies outside pbox.
+            far = homMimic(zeros(2, 2)); far.Alpha = [1 1; 1 1];
             bad = { ...
                 homMimic([0 0; 1 0]), 1, "saddle eigenvalues"; ...
                 homMimic([0 0; -0.5 0]), 1, "saddle f = 0"; ...
                 homMimic(zeros(1, 2)), 1, "saddles per row"; ...
                 lcType, 1, "type HOM"; ...
                 nanAlpha, 2, "Alpha finite"; ...
-                neutral, 1, "saddle trace nonzero"};
+                neutral, 1, "saddle trace nonzero"; ...
+                far, 1, "in the tie box"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.homoclinic(rec, inst, bad{k, 1}, Group = "Homoclinic");
@@ -881,8 +896,15 @@ classdef FigproofTest < matlab.unittest.TestCase
             short = tr; short.X = x(1); short.T = 0;
             moved = tr; moved.P = 0.6;
             nans = tr; nans.X = NaN(6, 1);
+            % An exact orbit from x = 1.5, outside box [0 1].
+            y = zeros(6, 1); y(1) = 1.5;
+            for k = 1:5
+                y(k + 1) = 0.5*y(k)*(1 - y(k));
+            end
+            far = tr; far.X = y;
             bad = {off, 1, "orbit iterates"; short, 1, "orbit steps"; ...
-                moved, 2, "parameters differ"; nans, 1, "orbit finite"};
+                moved, 2, "parameters differ"; nans, 2, "orbit finite"; ...
+                far, 1, "orbit in the tie box"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "orbit");
@@ -902,9 +924,12 @@ classdef FigproofTest < matlab.unittest.TestCase
             split = ens; split.P(1, 2) = 1.3;
             moved = ens; moved.P(1, :) = 1.3;
             sized = ens; sized.Final = sized.Final(:, 1:3);
+            % An exact image of a start at x = 2, outside box [-1.5 1.5].
+            far = ens; far.X0(1, 1) = 2;
+            far.Final(:, 1) = [1 - 1.4*2^2 + 0; 0.3*2];
             bad = {off, 1, "image [tol image]"; half, 1, "image steps"; ...
                 split, 2, "parameters shared"; moved, 2, "parameters differ"; ...
-                sized, 1, "image size"};
+                sized, 1, "image size"; far, 1, "image in the tie box"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "image", Group = "Result");
@@ -939,7 +964,9 @@ classdef FigproofTest < matlab.unittest.TestCase
                 mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 1, none), 2, "fixed F^k(x) = x"; ...
                 struct("Label", "EP", "U", 0, "P", 0.5, "Eigenvalues", 0.5, "Iterate", 2), 1, ...
                     "fixed multipliers"; ...
-                mapMimic(1, 0.5, r, u, 2 - r(1:4), 1, none), 1, "fixed multiplier rows"};
+                mapMimic(1, 0.5, r, u, 2 - r(1:4), 1, none), 1, "fixed multiplier rows"; ...
+                struct("Label", "EP", "U", -1, "P", 0.5, "Eigenvalues", 1.5), 1, ...
+                    "fixed in the tie box"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "fixed");
@@ -1211,7 +1238,7 @@ import figproof.internal.claim
 inst = struct("figure", "0.0.8", "theorems", "T5", ...
     "f", @(x, p) p(1) + p(2)*x - x^3, "J", @(x, p) p(2) - 3*x^2, ...
     "pbase", [0; 1], "pnames", {["h" "r"]}, "box", [-2 2], ...
-    "pbox", [-1 1; -0.5 2], "isMap", false, "claims", [], "move", "count");
+    "pbox", [-2 2; -0.5 3], "isMap", false, "claims", [], "move", "count");
 inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 2, AbsTol = 0.5);
 end
 
@@ -1246,7 +1273,7 @@ f = @(x, p) [p(1)*(x(2) - x(1)); p(2)*x(1) - x(2) - x(1)*x(3); x(1)*x(2) - p(3)*
 J = @(x, p) [-p(1) p(1) 0; p(2) - x(3) -1 -x(1); x(2) x(1) -p(3)];
 inst = struct("figure", "0.0.11", "theorems", "T5", "f", f, "J", J, ...
     "pbase", [10; 20; 8/3], "pnames", {["sigma" "r" "b"]}, ...
-    "box", [-20 20; -25 25; 0 50], "pbox", [5 15; 5 35; 1 4], ...
+    "box", [-20 20; -25 25; 0 50], "pbox", [5 15; 1 35; 1 4], ...
     "isMap", false, "claims", [], "move", "count");
 inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
 end
@@ -1317,17 +1344,23 @@ f = @(x, p) [x(2); p(1)*x(2) + x(1) - x(1)^2 + p(2)*x(1)*x(2)];
 J = @(x, p) [0 1; 1 - 2*x(1) + p(2)*x(2), p(1) + p(2)*x(1)];
 inst = struct("figure", "0.0.14", "theorems", "T6", "f", f, "J", J, ...
     "pbase", [-0.9; 1], "pnames", {["mu" "c"]}, "box", [-1 2; -1.5 1.5], ...
-    "pbox", [-1.5 -0.5; 0.5 1.5], "isMap", false, "claims", [], "move", "closure count");
+    "pbox", [-1.5 0.5; 0.5 1.5], "isMap", false, "claims", [], "move", "closure count");
 inst.claims = [ ...
     claim("closure count", "Cycles", @(o) numel(o.Period), 2, AbsTol = 0.5), ...
     claim("oracle rows", "Homoclinic", @(o) size(o.Alpha, 1), 2, AbsTol = 0.5)];
 end
 
-function lc = cycleMimic(type, alpha, period, p)
-% A struct with the Branch properties cycle reads.
+function lc = cycleMimic(type, alpha, period, p, shift)
+% A struct with the Branch properties cycle reads; cycle(i) is a small
+% closed orbit around (0.5, 0), moved by SHIFT in x.
+if nargin < 5
+    shift = 0;
+end
 none = struct("Label", {}, "U", {}, "P", {}, "Data", {});
+t = linspace(0, 1, 9).'; th = 2*pi*t;
+x = [0.5 + shift + 0.1*cos(th), 0.1*sin(th)]; x(end, :) = x(1, :);
 lc = struct("Type", type, "FreeIndex", 1, "P", p, "Alpha", alpha, ...
-    "Period", period, "Specials", none);
+    "Period", period, "Specials", none, "cycle", @(i) deal(t, x));
 end
 
 function hom = homMimic(x0)

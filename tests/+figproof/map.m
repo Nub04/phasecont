@@ -49,6 +49,7 @@ if m < 2
     return
 end
 figproof.internal.check(tc, all(isfinite(X), "all"), true, Label = name + "orbit finite");
+figproof.internal.inTieBox(tc, inst, X(1:m - 1, :).', tr.P(:), Label = name + "orbit in the tie box");
 F = zeros(m - 1, size(X, 2));
 for i = 1:m - 1
     F(i, :) = reshape(inst.f(X(i, :).', tr.P(:)), 1, []);
@@ -74,11 +75,12 @@ figproof.internal.check(tc, same, true, Label = name + "image size");
 if ~same
     return
 end
-gap = zeros(1, size(ens.X0, 2));
+gap = zeros(1, size(ens.X0, 2)); S = cell(1, size(ens.X0, 2));
 for j = 1:size(ens.X0, 2)
-    y = figproof.internal.iterateMap(inst, ens.X0(:, j), ens.P(:, j), s);
+    [y, ~, S{j}] = figproof.internal.iterateMap(inst, ens.X0(:, j), ens.P(:, j), s);
     gap(j) = max(abs(y - ens.Final(:, j)), [], "includenan");
 end
+figproof.internal.inTieBox(tc, inst, S, ens.P, Label = name + "image in the tie box");
 figproof.internal.bound(tc, max(gap, [], "includenan"), t.image, ...
     Label = name + "image [tol image]");
 ok = true;
@@ -111,14 +113,15 @@ if m == 0
 end
 evOk = size(Ev, 1) == m;
 figproof.internal.check(tc, evOk, true, Label = name + "fixed multiplier rows");
-fGap = zeros(1, m); eGap = zeros(1, m);
+fGap = zeros(1, m); eGap = zeros(1, m); S = cell(1, m);
 for i = 1:m
-    [y, Jm] = figproof.internal.iterateMap(inst, X{i}, P{i}, k);
+    [y, Jm, S{i}] = figproof.internal.iterateMap(inst, X{i}, P{i}, k);
     fGap(i) = max(abs(y - X{i}), [], "includenan");
     if evOk
         eGap(i) = figproof.internal.eigGap(eig(Jm), Ev(i, :));
     end
 end
+figproof.internal.inTieBox(tc, inst, S, P, Label = name + "fixed in the tie box");
 figproof.internal.bound(tc, max(fGap, [], "includenan"), t.f, ...
     Label = name + "fixed F^k(x) = x [tol f]");
 if evOk
@@ -141,9 +144,11 @@ if isempty(pts)
     return
 end
 fGap = zeros(1, numel(pts)); g = zeros(1, numel(pts));
+S = cell(1, numel(pts)); Q = cell(1, numel(pts));
 for i = 1:numel(pts)
     x = pts(i).U(:); p = pts(i).P(:); k = iterateOf(pts(i)); n = numel(x);
-    [y, Jm] = figproof.internal.iterateMap(inst, x, p, k);
+    [y, Jm, S{i}] = figproof.internal.iterateMap(inst, x, p, k);
+    Q{i} = p;
     fGap(i) = max(abs(y - x), [], "includenan");
     switch kind
         case "LP"
@@ -157,6 +162,7 @@ for i = 1:numel(pts)
             g(i) = min(svd([Jm - eye(n), gp]));
     end
 end
+figproof.internal.inTieBox(tc, inst, S, Q, Label = name + what + "in the tie box");
 figproof.internal.bound(tc, max(fGap, [], "includenan"), t.f, ...
     Label = name + what + "F^k(x) = x [tol f]");
 test = struct("LP", "det(DF^k - I)", "BP", "sigma_min", "PD", "det(DF^k + I)");
