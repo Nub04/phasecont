@@ -537,6 +537,7 @@ classdef FigproofTest < matlab.unittest.TestCase
             % An empty list has nothing to bound, so both bounds fail.
             rec = figproof.internal.RecordingCase;
             figproof.equilibria(rec, inst, {});
+            testCase.verifyNumElements(rec.Failures, 2, "empty list");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 f = 0")), "empty list f");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.6 T3 eigenvalues")), "empty list eig");
             % A NaN in the state must fail the f bound. J does not depend on
@@ -557,8 +558,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             gap = decayTrajectory(); gap.X(5) = NaN;
             wide = decayTrajectory(); wide.X = [wide.X wide.X];
             drifted = decayTrajectory(); drifted.P = 1.5;
+            shifted = decayTrajectory(); shifted.T = shifted.T + 0.5;
             cases = {tied, "T4 time increases"; gap, "T4 finite"; ...
-                wide, "T4 state size"; drifted, "T4 parameters 1"};
+                wide, "T4 state size"; drifted, "T4 parameters 1"; ...
+                shifted, "T4 starts at time 0"};
             for k = 1:size(cases, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.trajectory(rec, inst, cases{k, 1}, Group = "Trajectory");
@@ -779,6 +782,14 @@ classdef FigproofTest < matlab.unittest.TestCase
             figproof.locus(rec, inst, curveMimic("H", [1 2], [10; 20; 8/3], hAlpha, hU, sp), "H");
             testCase.verifyNumElements(rec.Failures, 1, "H row off the Hopf set");
             testCase.verifyTrue(any(contains(rec.Failures, "0.0.11 T5 H rows pq = s")), "H row off the Hopf set");
+            % x' = mu x - y, y' = x + mu y, z' = 0 at mu = 0: p = 0, q = 1, s = 0,
+            % so p q = s and q > 0 hold, but this is not a Hopf point.
+            zh = curveMimic("EP", 1, 0, linspace(-0.5, 0.5, 5).', zeros(5, 3), ...
+                special("H", zeros(3, 1), 0, struct("omega", 1)));
+            rec = figproof.internal.RecordingCase;
+            figproof.locus(rec, zeroHopfInstance(), zh, "H");
+            testCase.verifyNumElements(rec.Failures, 1, "zero p");
+            testCase.verifyTrue(contains(rec.Failures(1), "H points p nonzero"), "zero p");
         end
 
         function locusFailsWithoutPoints(testCase)
@@ -817,7 +828,10 @@ classdef FigproofTest < matlab.unittest.TestCase
                 cycleMimic("LC", [-0.95; -0.9], [6.3; -7], [-0.9; 1]), 1, "periods positive"; ...
                 cycleMimic("EP", [-0.95; -0.9], [6.3; 7], [-0.9; 1]), 1, "type LC"; ...
                 cycleMimic("LC", zeros(0, 1), zeros(0, 1), [-0.9; 1]), 1, "cycles found"; ...
-                cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1.1]), 1, "parameters differ"};
+                cycleMimic("LC", [-0.95; -0.9], [6.3; 7], [-0.9; 1.1]), 1, "parameters differ"; ...
+                cycleMimic("LC", [-0.95; NaN], [6.3; 7], [-0.9; 1]), 1, "Alpha finite"; ...
+                cycleMimic("LC", [-0.95; -0.9], [6.3; NaN], [-0.9; 1]), 1, "periods positive"; ...
+                cycleMimic("LC", [-0.95; -0.9], 6.3, [-0.9; 1]), 2, "periods positive"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.cycle(rec, inst, bad{k, 1}, Group = "Cycles");
@@ -833,13 +847,21 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyEmpty(rec.Failures);
             % (1, 0) is an equilibrium but a focus at mu = -0.9, c = 1. At (-0.5, 0)
             % f = (0, -0.75), and J there is still a saddle.
+            lcType = homMimic(zeros(2, 2)); lcType.Type = "LC";
+            nanAlpha = homMimic(zeros(1, 2)); nanAlpha.Alpha(1, 1) = NaN;
+            % At (mu, c) = (0, 1) J at the origin is [0 1; 1 0]: a saddle with
+            % eigenvalues +1 and -1 and trace 0.
+            neutral = homMimic(zeros(2, 2)); neutral.Alpha = [0 1; 0 1];
             bad = { ...
-                [0 0; 1 0], 1, "saddle eigenvalues"; ...
-                [0 0; -0.5 0], 1, "saddle f = 0"; ...
-                zeros(1, 2), 1, "saddles per row"};
+                homMimic([0 0; 1 0]), 1, "saddle eigenvalues"; ...
+                homMimic([0 0; -0.5 0]), 1, "saddle f = 0"; ...
+                homMimic(zeros(1, 2)), 1, "saddles per row"; ...
+                lcType, 1, "type HOM"; ...
+                nanAlpha, 2, "Alpha finite"; ...
+                neutral, 1, "saddle trace nonzero"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
-                figproof.homoclinic(rec, inst, homMimic(bad{k, 1}), Group = "Homoclinic");
+                figproof.homoclinic(rec, inst, bad{k, 1}, Group = "Homoclinic");
                 testCase.verifyNumElements(rec.Failures, bad{k, 2}, bad{k, 3});
                 testCase.verifyTrue(contains(rec.Failures(1), bad{k, 3}), bad{k, 3});
             end
@@ -858,7 +880,9 @@ classdef FigproofTest < matlab.unittest.TestCase
             off = tr; off.X(4) = off.X(4) + 1e-9;
             short = tr; short.X = x(1); short.T = 0;
             moved = tr; moved.P = 0.6;
-            bad = {off, 1, "orbit iterates"; short, 1, "orbit steps"; moved, 2, "parameters differ"};
+            nans = tr; nans.X = NaN(6, 1);
+            bad = {off, 1, "orbit iterates"; short, 1, "orbit steps"; ...
+                moved, 2, "parameters differ"; nans, 1, "orbit finite"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "orbit");
@@ -877,8 +901,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             half = ens; half.Job.TSpan = [0 1.5];
             split = ens; split.P(1, 2) = 1.3;
             moved = ens; moved.P(1, :) = 1.3;
+            sized = ens; sized.Final = sized.Final(:, 1:3);
             bad = {off, 1, "image [tol image]"; half, 1, "image steps"; ...
-                split, 2, "parameters shared"; moved, 2, "parameters differ"};
+                split, 2, "parameters shared"; moved, 2, "parameters differ"; ...
+                sized, 1, "image size"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "image", Group = "Result");
@@ -897,7 +923,8 @@ classdef FigproofTest < matlab.unittest.TestCase
             good = { ...
                 mapMimic(1, 0.5, r, u, 2 - r, 1, none), ...
                 struct("Label", "EP", "U", 0, "P", 0.5, "Eigenvalues", 0.5), ...
-                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 2, none)};
+                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 2, none), ...
+                struct("Label", "EP", "U", 0, "P", 0.5, "Eigenvalues", 0.25, "Iterate", 2)};
             for k = 1:numel(good)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, good{k}, "fixed");
@@ -909,7 +936,10 @@ classdef FigproofTest < matlab.unittest.TestCase
             bad = { ...
                 mapMimic(1, 0.5, r, us, r.*(1 - 2*us), 1, none), 1, "fixed F^k(x) = x"; ...
                 mapMimic(1, 0.5, r, u, 2 - r + 0.1, 1, none), 1, "fixed multipliers"; ...
-                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 1, none), 2, "fixed F^k(x) = x"};
+                mapMimic(1, 0.5, rc, xc, 4 + 2*rc - rc^2, 1, none), 2, "fixed F^k(x) = x"; ...
+                struct("Label", "EP", "U", 0, "P", 0.5, "Eigenvalues", 0.5, "Iterate", 2), 1, ...
+                    "fixed multipliers"; ...
+                mapMimic(1, 0.5, r, u, 2 - r(1:4), 1, none), 1, "fixed multiplier rows"};
             for k = 1:size(bad, 1)
                 rec = figproof.internal.RecordingCase;
                 figproof.map(rec, inst, bad{k, 1}, "fixed");
@@ -950,6 +980,7 @@ classdef FigproofTest < matlab.unittest.TestCase
                 testCase.verifyNumElements(rec.Failures, bad{k, 3}, bad{k, 4});
                 testCase.verifyTrue(contains(rec.Failures(1), bad{k, 4}), bad{k, 4});
             end
+            % Map LP and BP read only the special points, not the rows mapMimic fills.
             % On the fold x + r - x^2 at x = 0, r = 0, F(x) = x and det(DF - I) = 0
             % hold but dF/dr = 1, so the point is an LP and not a BP: the
             % smallest singular value of [DF - I, dF/dr] is 1.
@@ -1024,7 +1055,9 @@ classdef FigproofTest < matlab.unittest.TestCase
                 '{"theorems": ["T1"], "lean": [], "labels": ["H"], "note": "x"}', ...
                     "proof must have exactly the fields theorems, lean and labels"; ...
                 '{"theorems": "T1", "lean": [], "labels": ["H"]}', ...
-                    "theorems, lean and labels must be lists of strings"};
+                    "theorems, lean and labels must be lists of strings"; ...
+                '{"theorems": ["T1", "T1"], "lean": [], "labels": ["H"]}', "duplicate theorem T1"; ...
+                '{"theorems": ["T1"], "lean": [], "labels": ["H", "H"]}', "duplicate label H"};
             for k = 1:size(cases, 1)
                 p = figproof.internal.proofProblems(manifestRow(cases{k, 1}), proofsText(), noLean());
                 testCase.verifyEqual(p, id + cases{k, 2}, cases{k, 2});
@@ -1222,6 +1255,17 @@ function u = lorenzPoint(r)
 % The equilibrium C+ of the Lorenz equations at sigma = 10, b = 8/3.
 s = sqrt(8/3*(r - 1));
 u = [s; s; r - 1];
+end
+
+function inst = zeroHopfInstance()
+% x' = mu x - y, y' = x + mu y, z' = 0 at mu = 0: trace J = 0 at the origin.
+import figproof.internal.claim
+inst = struct("figure", "0.0.17", "theorems", "T5", ...
+    "f", @(x, p) [p(1)*x(1) - x(2); x(1) + p(1)*x(2); 0], ...
+    "J", @(x, p) [p(1) -1 0; 1 p(1) 0; 0 0 0], ...
+    "pbase", 0, "pnames", "mu", "box", [-1 1; -1 1; -1 1], ...
+    "pbox", [-1 1], "isMap", false, "claims", [], "move", "count");
+inst.claims = claim("count", "Branch", @(o) numel(o.Specials), 1, AbsTol = 0.5);
 end
 
 function br = curveMimic(type, free, p, alpha, u, sp)
