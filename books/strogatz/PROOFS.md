@@ -116,7 +116,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Verifier.** `figproof.map`: each iterate equals F of the one before (orbit), each final point equals F applied to its start (image), F^m(x) − x = 0 and the multipliers equal `eig` of the product Jacobian (fixed), with m > 1 that F^j(x) − x is above the `f` tolerance for every proper divisor j of m, so the point has minimal period m (fixed; with m even a row where F^(m/2)(x) = x and det(DF^(m/2) + I) = 0 at the `test` tolerance is exempt, since there the m-cycle is born from the period m/2 orbit and meets it, and at least one row must not be exempt), and the BP, LP and PD conditions on the special points.
 
-**Figure 10.1.3.** F(x) = cos x, so each iterate is the cosine of the one before. The fixed point solves x = cos x (oracle: `fzero`) and its multiplier is −sin x*. The cobweb draws the same iterates as the simulation. Labels: H, N (the fixed point's value).
+**Figure 10.1.3.** F(x) = cos x, so each iterate is the cosine of the one before. The fixed point solves x = cos x (oracle: `fzero`) and its multiplier is −sin x*, of modulus below 1, so `pt.Stable` is true. The cobweb draws the same iterates as the simulation. Labels: H, N (the fixed point's value).
 
 **Figure 10.3.4.** F(x) = rx(1 − x), F′(x) = r(1 − 2x). The fixed point x = 0 has multiplier r, and x* = 1 − 1/r has multiplier 2 − r. So the two branches cross at r = 1 (BP), and x* has multiplier −1 at r = 3, where x* = 2/3. The 2-cycle points p and q solve r²x² − r(r + 1)x + (r + 1) = 0, so p + q = (r + 1)/r and pq = (r + 1)/r². Its multiplier is r²(1 − 2p)(1 − 2q) = r²(1 − 2(p + q) + 4pq) = −r² + 2r + 4, which equals −1 at r = 1 + √6. F(F(x)) − x = −rx(x − x*)(r²x² − r(r + 1)x + (r + 1)), so the quadratic is zero on the 2-cycle and equals 3 − r at x*, and the `2-cycle quadratic` claim tells the 2-cycle branch from the x* branch away from r = 3. Labels: H.
 
@@ -206,6 +206,7 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 10.1.3 | cobweb orbit equals the trajectory, and its four tags drawn | claim | T7 | `cobweb` |
 | 10.1.3 | fixed point against fzero of x - cos x, AbsTol 1e-12 | claim, and the fixed step of `map` | T7 | `fixed point` |
 | 10.1.3 | multiplier against -sin x*, AbsTol 1e-12 | claim, and the fixed multipliers step of `map` | T7 | `multiplier` |
+| 10.1.3 | `pt.Stable` is true | claim | T7 | `stable` |
 | 10.3.4 | one BP point on the branch x = 0 | claim, and the BP points step of `map` | T7 | `BP count` |
 | 10.3.4 | BP parameter against r = 1, AbsTol 1e-6 | claim | T7 | `BP r` |
 | 10.3.4 | U against 1 - 1/r on the x* branch, AbsTol 1e-9 | claim, and the fixed step of `map` | T7 | `x* branch` |

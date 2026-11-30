@@ -5,7 +5,7 @@ function inst = fig_10_1_3(v)
 %   x(n+1) = cos x(n). Each iterate of OUT.Trajectory must be cos of the one
 %   before. The fixed point solves x = cos x (oracle: fzero from V.guess)
 %   and its multiplier is f'(x*) = -sin x*, of modulus below 1, so the
-%   point is stable (T7). The cobweb claim draws the same orbit with
+%   point is stable (T7), and pt.Stable must say so. The cobweb claim draws the same orbit with
 %   phasecont.cobweb on a hidden axes and checks the orbit and its four
 %   tagged parts.
 import figproof.internal.claim
@@ -22,7 +22,8 @@ inst.claims = [ ...
         @(o) cos(o.X(1:end-1, 1)), RelTol = t.iterate), ...
     claim("cobweb", "Trajectory", @(o) hidden(@(ax) cobwebOn(ax, o, v)), true(1, 5)), ...
     claim("fixed point", "Point", @(o) o.U, xs, AbsTol = 1e-12), ...
-    claim("multiplier", "Point", @(o) o.Eigenvalues, -sin(xs), AbsTol = 1e-12)];
+    claim("multiplier", "Point", @(o) o.Eigenvalues, -sin(xs), AbsTol = 1e-12), ...
+    claim("stable", "Point", @(o) o.Stable, true)];
 end
 
 function r = cobwebOn(ax, tr, v)
