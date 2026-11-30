@@ -1084,6 +1084,31 @@ Chosen values (D2), from manifest.json:
 
 Proposed time budget for the class: 90 s, which is twice the measured 42.9 s (85.8 s) rounded up to the next 10 s. The measured spread between a cold single row (up to 14.3 s, the 6.4.7 app row in pass 1) and a warm one (0.087 to 3.169 s with Plot = false in pass 2) is why a factor of 2 is the proposal. The owner signed the 90 s budget on 2026-11-26.
 
+### Strogatz figure proofs, plan A report (2026-11-29)
+
+Branch `strogatz-figures`; plan `docs/superpowers/plans/2026-11-28-strogatz-figure-proofs-plan-a.md`; spec `docs/superpowers/specs/2026-11-28-strogatz-figure-proofs-design.md`. The twelve `check_*` methods of `tests/StrogatzFigureTest.m` now call the verifiers in `tests/+figproof`, one per theorem T1 to T7 of `books/strogatz/PROOFS.md`, and `tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters in eleven rows. No Rust, C ABI, public API or dependency change.
+
+- Book rows: 12 of 12 pass with the tolerances of slice 0. Each figure's moved claim fails as it should (12 `caught` lines, 0 `missed`).
+- Mapping: 78 rows in `PROOFS.md`, each with a theorem and a label. Every old assertion has a row; 5.2.8 (tdplot), 10.1.3 (cobweb) and 6.4.7 (counts on the app axes) merge several old calls into one claim.
+- Manifest: 12 of 12 rows have a `proof` field, and the schema test checks it against `PROOFS.md`. No claim has label L yet (plan B).
+- Cold time of the figure class (fresh MATLAB, nothing else running): 20.7 s before the migration (Task 3, 2026-11-29) and 20.1 s after it (2026-11-29), against the signed 90 s budget. Another session was working on the machine during the 20.7 s run, so that time may read high.
+- Sampled test, cold: 5.7 s in Task 7 and 6.2 s on 2026-11-29; 149 converged, 1 not converged and 0 rejected draws of 150. Provisional budget 20 s (twice 5.7 s, rounded up to 10 s), waiting for the owner's signature. The draw that did not converge is 2.2.6 draw 6 (seed 1, x0 -0.6768149183092077, `phasecont:engine:numeric`), which the test counts and logs as not converged, not as a failure.
+
+Tolerances in `tests/+figproof/+internal/tol.m`. The margin is the tolerance over the worst residual.
+
+| Name | Value | Worst residual | Figure | Margin | State |
+|---|---|---|---|---|---|
+| tieF | 1e-13 | 4.47e-16 | 3.6.2 | 224 | frozen 2026-11-29 (Task 3) |
+| tieJ | 1e-7 | 1.29e-08 | 9.3.2 | 7.75 | frozen 2026-11-29 (Task 3) |
+| f | 1e-8 | 2.84e-14 | 9.5.1 | 3.52e+05 | frozen 2026-11-29 (Task 6) |
+| test | 1e-6 | 5.11e-15 | 10.3.4 | 1.96e+08 | frozen 2026-11-29 (Task 6) |
+| cusp | 1e-6 | 0 | 3.6.2 | Inf | frozen 2026-11-29 (Task 6) |
+| eig | 1e-6 | not measured | | | old value from 6.4.7, kept |
+| iterate | 1e-15 | not measured | | | old value from 10.1.3, kept |
+| image | 1e-14 | not measured | | | old value from 12.2.2, kept |
+
+Full MATLAB suite (`buildtool test`, 2026-11-29): 1141 total, 1129 passed, 0 failed, 12 incomplete. Cargo (`cargo test --no-fail-fast`): 2995 passed, 0 failed, 26 ignored, the counts before plan A. Logs: `~/phasecont-wip/strogatz-plan-a-2026-11-29/cold-after.log`, `~/phasecont-wip/strogatz-plan-a-2026-11-29/sample-after.log`, `~/phasecont-wip/strogatz-plan-a-2026-11-29/matlab-full.log`.
+
 ## Roadmap (2026-11-13)
 
 This section comes from a read-only audit of 2026-11-13 (launch gaps, hardware coverage, optimization headroom and parity with XPPAUT) and from the owner's answers that day. Launch here means a release of the work after v1.0.0-preview to GitHub Releases, and later File Exchange and the Add-On Explorer.
@@ -1363,6 +1388,14 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
 - Nothing.
 
 ## Open questions
+
+- Strogatz figure proofs, plan A (2026-11-29, branch `strogatz-figures`). Owner items from the spec:
+  1. Add Lean to rule 4 of CLAUDE.md. Plan B writes `.lean` files, and rule 4 does not list Lean yet.
+  2. Confirm the theorem list T1 to T7 in `books/strogatz/PROOFS.md`.
+  3. Sign the sampled budget of 20 s for `tests/StrogatzProofSampleTest.m`.
+  4. Confirm the five frozen tolerances in the plan A report (tieF, tieJ, f, test and cusp). The cusp value was frozen on one line, the single CP point of 3.6.2, whose residual is 0. The `pq = s` gap of the H rows is divided by 1 + |pq| + |s|, so on the 9.5.1 Lorenz rows it allows an absolute gap of about 2.5e3 times the `test` tolerance; the H r claim at 1e-6 is the binding check there.
+  5. Five citations are unconfirmed: Kuznetsov 4th ed. Theorems 3.1 (section 3.3), 3.3 (section 3.5), 4.1 (section 4.3), 4.3 (section 4.5) and 6.1 (section 6.2), each on its own `citation unconfirmed` line in the next entry below (commit 366d377).
+  Nothing is merged, and main does not move.
 
 - Citations that the public contents pages leave unconfirmed (2026-11-29, Strogatz figure proofs plan A, Task 1 Step 3). The first check, on 2026-11-28, used the local copies. This re-check used only the publishers' public contents pages, not the local copies: the Routledge page of Strogatz, 3rd edition, and the Springer front matter of Kuznetsov, 4th edition. Every cited Strogatz section, and Kuznetsov sections 5.1, 5.2, 8.2, 10.2.2 and 10.2.4, match the topics PROOFS.md gives them. The 2026-11-28 pass read these theorem headings in the local copies, so each number was confirmed once, but a contents page lists no theorem numbers and cannot confirm them again. The five numbers below stay open until the owner checks them in the book, and no replacement number is guessed. Each C label stays: the contents confirm the section that holds each result, only the theorem number inside it is open, and every C step also cites a matching Strogatz section.
   1. citation unconfirmed: Kuznetsov 4th ed. Theorem 3.1 (generic fold in one dimension). The contents list the generic fold section, 3.3.

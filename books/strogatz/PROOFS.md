@@ -122,6 +122,28 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Figure 12.2.2.** F(x, y) = (1 − ax² + y, bx), with DF = [−2ax 1; b 0]. The image of each start is one step of F, computed as array arithmetic. Labels: H.
 
+## How the checks map to the theorems
+
+Each figure has one instance file in `tests/+figproof/+inst/` and one row in `books/strogatz/manifest.json`. The row's `proof` field names the theorems and labels the figure uses, and the schema test in `tests/StrogatzFigureTest.m` fails if a theorem it names has no heading in this file. Each theorem has one verifier in `tests/+figproof`:
+
+| Theorem | Verifier | Figures |
+|---|---|---|
+| T1 | `equilibrium1d` | 2.2.6 |
+| T2 | `linearType` | 5.2.8 |
+| T3 | `equilibria` | 6.4.7 |
+| T4 | `trajectory` | 9.3.2, 6.4.7 |
+| T5 | `locus` | 3.4.2, 3.6.2, 8.3.4, 9.5.1, 8.4.3 |
+| T6 | `cycle`, `homoclinic` | 9.5.1, 8.4.3 |
+| T7 | `map` | 10.1.3, 10.3.4, 12.2.2 |
+
+A verifier checks the conditions of its theorem on the engine output. The claims of an instance compare engine values with the closed forms derived above or with a base MATLAB oracle (`fzero`, `ode45`, `eig`). The test log prints each claim under its label, the last column of the Mapping table, so a failed `figproof-check` or `figproof-bound` line can be looked up there.
+
+Before the verifiers run, `figproof.tieRhs` compares the hand-written `f` and `J` of the instance with the compiled model on random points, under `[tol tieF]` and `[tol tieJ]`. The project tolerances are in `tests/+figproof/+internal/tol.m`, each with its worst measured residual and the date it was frozen.
+
+Each book row also moves one claim by ten times its tolerance and checks that it then fails, and the log prints `figproof-moved <figure> <claim> caught`. So every figure has at least one claim that can fail.
+
+`tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters inside each row's box, with the row number as the seed. 3.4.2 and the 8.4.3 homoclinic curve are not sampled, and its `notSampled` test prints why. No claim has label L yet; plan B adds the Lean proofs.
+
 ## Mapping
 
 Each row maps one assertion of the old check method to the claim or verifier step that replaced it.
