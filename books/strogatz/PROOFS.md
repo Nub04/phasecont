@@ -86,7 +86,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Citations (C).** S 3.4 (pitchfork), S 3.6 (imperfect bifurcations and the cusp), S 8.1 (saddle-node, transcritical and pitchfork in two dimensions), S 8.2 (Hopf). K Theorem 3.1 (generic fold in one dimension), K Theorem 3.3 (generic Hopf in two dimensions), K 5.1 and 5.2 (center manifold reduction, which carries the two-dimensional Hopf result to n dimensions), K 8.2 (cusp), K 10.2.2 (test functions for codimension-one points) and K 10.2.4 (branch points). Owner item: the n-dimensional fold theorem (Sotomayor) is not cited, since no plan A figure needs it.
 
-**Verifier.** `figproof.locus`: f = 0 on every checked row (tolerance `f`), plus the condition of the requested kind: det J (LP), the smallest singular value of [J f_α] (BP), f_x and f_xx (CP), or τ, Δ and ω (H, n = 2), or the pq = s residual, q and ω (H, n = 3), all at tolerance `test` except f_xx (`cusp`) and ω (`eig`).
+**Verifier.** `figproof.locus`: f = 0 on every checked row (tolerance `f`), plus the condition of the requested kind: det J (LP), the smallest singular value of [J f_α] (BP), f_x and f_xx (CP), or τ, Δ and ω (H, n = 2), or the pq = s residual, q and ω (H, n = 3), all at tolerance `test` except f_x and f_xx (`cusp`) and ω (`eig`).
 
 **Figure 3.4.2.** f = rx − x³, f_x = r − 3x², f_r = x. On the branch x = 0, f_x = r and f_r = 0, so [f_x f_r] = [0 0] at r = 0, which is the BP. The other branch is x² = r (r > 0), where f_x = r − 3r = −2r. Labels: H (loci, eigenvalues), C (pitchfork normal form).
 
@@ -104,7 +104,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Verifier.** `figproof.cycle` checks that each period is finite and positive. The closure and midpoint claims integrate `inst.f` with `ode45` (RelTol = AbsTol = 1e-12) from the first mesh point over one period. `figproof.homoclinic` checks that the parameter values are finite, and the homoclinic claims compare them with the oracle below.
 
-**Figure 9.5.1, cycles.** The first period on the cycle branch from the Hopf point is compared with 2π/ω. The `ode45` flow from the first mesh point of a cycle returns to it after one period and passes the mesh midpoint at half the mesh time. Labels: C (period at onset), N (closure).
+**Figure 9.5.1, cycles.** The first period on the cycle branch from the Hopf point is compared with 2π/ω. For every cycle below r_H - 1, the `ode45` flow from its first mesh point returns to it after one period and passes the mesh midpoint at half the mesh time. Labels: C (period at onset), N (closure).
 
 **Figure 8.4.3.** x' = y, y' = μy + x − x² + cxy. The equilibria are (0, 0) and (1, 0). At (1, 0), J = [0 1; −1 μ + c], so τ = μ + c and Δ = 1, and the Hopf point is at μ = −c with ω = 1 (μ = −1 when c = 1). At the origin J = [0 1; 1 μ], so Δ = −1 and the origin is a saddle whose saddle quantity (the sum of its eigenvalues) is tr J = μ. The planar homoclinic result needs it nonzero at μ_c. The manifest bracket for μ_c has both ends negative, and the oracle root lies in it, so μ_c < 0. The cycles born at the Hopf point grow until they reach the saddle at the origin at μ_c. Oracle (N): `fzero` of the signed split distance between the saddle's unstable and stable manifolds on y = 0, x > 1, over the manifest bracket. The last homoclinic point of the c sweep (c = 1.1, μ ≈ −0.95268) is outside the bracket, so the check uses the first row and the last row with μ ≥ bracket(1) + 1e-4. Labels: H (Hopf locus, ω), C (homoclinic end of the branch), N (μ_c).
 

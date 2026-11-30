@@ -111,10 +111,10 @@ switch kind
     case "BP"
         figproof.internal.bound(tc, g1, t.test, Label = name + what + "sigma_min [tol test]");
     case "CP"
-        % f_x is bounded under t.test (the same value as t.cusp); spec line 162
-        % names t.cusp for this bound, an open question in STATUS. For 3.6.2,
-        % J = r - 3 x^2 is quadratic in x, so the central difference is exact.
-        figproof.internal.bound(tc, g1, t.test, Label = name + what + "f_x [tol test]");
+        % Both cusp conditions use t.cusp, as the spec's tolerance list says.
+        % For 3.6.2, J = r - 3 x^2 is quadratic in x, so the central
+        % difference that gives f_xx is exact.
+        figproof.internal.bound(tc, g1, t.cusp, Label = name + what + "f_x [tol cusp]");
         figproof.internal.bound(tc, g2, t.cusp, Label = name + what + "f_xx [tol cusp]");
     case "H"
         if n == 2

@@ -6,7 +6,7 @@ function inst = fig_9_5_1(v)
 %   pair of eigenvalues +-i omega at r_H = sigma(sigma + b + 3)/(sigma - b - 1)
 %   with omega^2 = b(sigma + r_H) (T5): at the book values r_H = 470/19 and
 %   omega^2 = 1760/19. The LC branch from that point starts with period near
-%   2 pi/omega, and a cycle of the branch below r_H - 1 must close under
+%   2 pi/omega, and every cycle of the branch below r_H - 1 must close under
 %   ode45 (T6).
 import figproof.internal.claim
 specials = @figproof.internal.specials;
@@ -33,10 +33,18 @@ f = [p(1)*(x(2) - x(1)); p(2)*x(1) - x(2) - x(1)*x(3); x(1)*x(2) - p(3)*x(3)];
 end
 
 function g = closureGap(inst, lc, rH)
-% The larger of the closure and midpoint gaps of the first cycle below
-% rH - 1. It prints the info line of the old check.
+% The largest closure or midpoint gap over every cycle below rH - 1, NaN
+% when there is none. It prints the info line of the old check.
 fprintf("strogatz-info 9.5.1 lowest r %.6g, largest period %.6g\n", ...
     min(lc.Alpha), max(lc.Period));
-i = find(lc.Alpha < rH - 1, 1);
-g = max(figproof.internal.cycleClosure(inst, lc, i), [], "includenan");
+rows = find(lc.Alpha < rH - 1);
+g = NaN;
+if isempty(rows)
+    return
+end
+d = zeros(numel(rows), 2);
+for k = 1:numel(rows)
+    d(k, :) = figproof.internal.cycleClosure(inst, lc, rows(k));
+end
+g = max(d, [], "all", "includenan");
 end

@@ -95,8 +95,8 @@ All MATLAB code for this part lives in `tests/+figproof/`. Nothing ships in the 
 | `J` | handle `J(x, p)`: the Jacobian, written by hand |
 | `pbase` | the full parameter column at the instance's `Values`, in `model.Parameters` order (empty for a model without parameters) |
 | `pnames` | the parameter names in that order; `tieRhs` requires them to equal `model.Parameters` |
-| `box` | the state box `[lo hi]` per state variable that `tieRhs` samples |
-| `pbox` | the parameter box `[lo hi]` per parameter that `tieRhs` samples (empty when there are no parameters) |
+| `box` | the state box `[lo hi]` per state variable that `tieRhs` samples; every verifier fails when a state it evaluates `f` or `J` at lies outside it (`figproof.internal.inTieBox`) |
+| `pbox` | the parameter box `[lo hi]` per parameter that `tieRhs` samples (empty when there are no parameters); the same check applies to the parameters |
 | `isMap` | true for a map model |
 | `claims` | struct array of the figure's closed forms (see below) |
 | `move` | the `Label` of one claim, which the moved-claim test shifts (see "Tests of the checks themselves") |
