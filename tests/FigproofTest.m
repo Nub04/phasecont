@@ -992,6 +992,112 @@ classdef FigproofTest < matlab.unittest.TestCase
                 "figproof:badInstance", "BP on an LP branch");
             testCase.verifyEmpty(rec.Failures);
         end
+
+        function proofProblemsNeedsAProofOnADoneRow(testCase)
+            p = figproof.internal.proofProblems(manifestRow(""), proofsText(), noLean());
+            testCase.verifyEqual(p, "manifest row 1 (figure 0.0.1): done row has no proof field");
+        end
+
+        function proofProblemsPassesGoodRows(testCase)
+            blocked = {jsondecode('{"figure": "0.0.1", "state": "blocked: no engine"}')};
+            testCase.verifyEmpty(figproof.internal.proofProblems(blocked, proofsText(), noLean()));
+            good = manifestRow('{"theorems": ["T1", "T2"], "lean": [], "labels": ["H", "N"]}');
+            testCase.verifyEmpty(figproof.internal.proofProblems(good, proofsText(), noLean()));
+        end
+
+        function proofProblemsCatchesAnUnknownTheorem(testCase)
+            % T3 is named in the body of T1 but has no heading of its own.
+            id = "manifest row 1 (figure 0.0.1): ";
+            p = figproof.internal.proofProblems(manifestRow( ...
+                '{"theorems": ["T1", "T3"], "lean": [], "labels": ["H"]}'), proofsText(), noLean());
+            testCase.verifyEqual(p, id + "unknown theorem T3");
+            p = figproof.internal.proofProblems(manifestRow( ...
+                '{"theorems": [], "lean": [], "labels": ["H"]}'), proofsText(), noLean());
+            testCase.verifyEqual(p, id + "theorems is empty");
+        end
+
+        function proofProblemsCatchesBadLabelsAndShapes(testCase)
+            id = "manifest row 1 (figure 0.0.1): ";
+            cases = { ...
+                '{"theorems": ["T1"], "lean": [], "labels": ["H", "X"]}', "bad label X"; ...
+                '{"theorems": ["T1"], "lean": [], "labels": []}', "labels is empty"; ...
+                '{"theorems": ["T1"], "lean": [], "labels": ["H"], "note": "x"}', ...
+                    "proof must have exactly the fields theorems, lean and labels"; ...
+                '{"theorems": "T1", "lean": [], "labels": ["H"]}', ...
+                    "theorems, lean and labels must be lists of strings"};
+            for k = 1:size(cases, 1)
+                p = figproof.internal.proofProblems(manifestRow(cases{k, 1}), proofsText(), noLean());
+                testCase.verifyEqual(p, id + cases{k, 2}, cases{k, 2});
+            end
+        end
+
+        function proofProblemsNeedsLeanForLabelL(testCase)
+            id = "manifest row 1 (figure 0.0.1): ";
+            p = figproof.internal.proofProblems(manifestRow( ...
+                '{"theorems": ["T1"], "lean": [], "labels": ["L", "H"]}'), proofsText(), noLean());
+            testCase.verifyEqual(p, id + "label L needs a Lean theorem");
+            lean = leanFiles(["StrogatzProofs/Audit.lean"; "StrogatzProofs/Figures/F0_0_1.lean"], ...
+                ["#print axioms StrogatzProofs.F0_0_1.root"; "theorem root : True := trivial"]);
+            p = figproof.internal.proofProblems(manifestRow( ...
+                '{"theorems": ["T1"], "lean": ["StrogatzProofs.F0_0_1.root"], "labels": ["H"]}'), ...
+                proofsText(), lean);
+            testCase.verifyEqual(p, id + "a Lean theorem needs the label L");
+        end
+
+        function proofProblemsChecksEachLeanName(testCase)
+            id = "manifest row 1 (figure 0.0.1): ";
+            row = manifestRow( ...
+                '{"theorems": ["T1"], "lean": ["StrogatzProofs.F0_0_1.root"], "labels": ["L"]}');
+            file = "StrogatzProofs/Figures/F0_0_1.lean";
+            audit = "StrogatzProofs/Audit.lean";
+            p = figproof.internal.proofProblems(row, proofsText(), noLean());
+            testCase.verifyEqual(p, [id + "Lean file " + file + " is missing"; ...
+                id + "StrogatzProofs.F0_0_1.root is not in " + audit]);
+            % root_two is a different theorem, in the file and in the audit.
+            p = figproof.internal.proofProblems(row, proofsText(), leanFiles([audit; file], ...
+                ["#print axioms StrogatzProofs.F0_0_1.root"; "theorem root_two : True := trivial"]));
+            testCase.verifyEqual(p, id + "no theorem root in " + file);
+            p = figproof.internal.proofProblems(row, proofsText(), leanFiles([audit; file], ...
+                ["#print axioms StrogatzProofs.F0_0_1.root_two"; "theorem root : True := trivial"]));
+            testCase.verifyEqual(p, id + "StrogatzProofs.F0_0_1.root is not in " + audit);
+            % Class theorems are left to plan B; only figure names are accepted.
+            p = figproof.internal.proofProblems(manifestRow( ...
+                '{"theorems": ["T1"], "lean": ["StrogatzProofs.Classes.T1.root"], "labels": ["L"]}'), ...
+                proofsText(), noLean());
+            testCase.verifyEqual(p, id + "Lean name StrogatzProofs.Classes.T1.root is not " + ...
+                "StrogatzProofs.F<a>_<b>_<c>.<theorem>");
+        end
+
+        function proofProblemsPassesAGoodLeanRow(testCase)
+            row = manifestRow( ...
+                '{"theorems": ["T1"], "lean": ["StrogatzProofs.F0_0_1.root"], "labels": ["L", "H"]}');
+            paths = ["StrogatzProofs/Audit.lean"; "StrogatzProofs/Figures/F0_0_1.lean"];
+            short = leanFiles(paths, ["#print axioms StrogatzProofs.F0_0_1.root"; ...
+                sprintf("namespace StrogatzProofs.F0_0_1\n\ntheorem root : True := trivial\n\nend StrogatzProofs.F0_0_1\n")]);
+            testCase.verifyEmpty(figproof.internal.proofProblems(row, proofsText(), short));
+            full = leanFiles(paths, ["#print axioms StrogatzProofs.F0_0_1.root"; ...
+                "theorem StrogatzProofs.F0_0_1.root : True := trivial"]);
+            testCase.verifyEmpty(figproof.internal.proofProblems(row, proofsText(), full));
+        end
+
+        function leanSourcesListsTheLeanFiles(testCase)
+            base = string(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder);
+            lean = figproof.internal.leanSources(base);
+            testCase.verifyEqual(lean.paths, strings(0, 1));
+            testCase.verifyEqual(lean.texts, strings(0, 1));
+            mkdir(fullfile(base, "StrogatzProofs", "Figures"));
+            writelines("theorem root : True := trivial", ...
+                fullfile(base, "StrogatzProofs", "Figures", "F0_0_1.lean"));
+            writelines("#print axioms StrogatzProofs.F0_0_1.root", ...
+                fullfile(base, "StrogatzProofs", "Audit.lean"));
+            writelines("not Lean", fullfile(base, "StrogatzProofs", "notes.txt"));
+            lean = figproof.internal.leanSources(base);
+            testCase.verifyEqual(lean.paths, ...
+                ["StrogatzProofs/Audit.lean"; "StrogatzProofs/Figures/F0_0_1.lean"]);
+            testCase.verifyEqual(strip(lean.texts), ...
+                ["#print axioms StrogatzProofs.F0_0_1.root"; "theorem root : True := trivial"]);
+        end
     end
 end
 
@@ -1206,6 +1312,31 @@ function x = cyclePoint(r)
 % One point of the 2-cycle of the logistic map, from
 % r^2 x^2 - r (r + 1) x + (r + 1) = 0.
 x = ((r + 1) + sqrt((r - 3)*(r + 1)))/(2*r);
+end
+
+function rows = manifestRow(proof)
+% One done manifest row, figure 0.0.1, as readRows returns it. PROOF is the
+% JSON text of its proof field, or "" for a row without one.
+text = '{"figure": "0.0.1", "state": "done"';
+if strlength(string(proof)) > 0
+    text = [text ', "proof": ' char(proof)];
+end
+rows = {jsondecode([text '}'])};
+end
+
+function text = proofsText()
+% A PROOFS.md with the headings T1 and T2; T3 appears only in body text.
+text = sprintf("## T1: One\n\nUses T3.\n\n## T2: Two\n\nText.\n");
+end
+
+function lean = noLean()
+% The Lean sources of plan A: none.
+lean = struct("paths", strings(0, 1), "texts", strings(0, 1));
+end
+
+function lean = leanFiles(paths, texts)
+% Lean sources as leanSources returns them, from string columns.
+lean = struct("paths", paths(:), "texts", texts(:));
 end
 
 function ok = verifyEqualPasses(a, e, absTol, relTol)

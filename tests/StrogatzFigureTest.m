@@ -150,7 +150,7 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             for k = 1:numel(rows)
                 r = rows{k};
                 id = "manifest row " + k;
-                testCase.verifyEqual(sort(string(fieldnames(r)))', sort(fields), id);
+                testCase.verifyEqual(sort(setdiff(string(fieldnames(r)), "proof"))', sort(fields), id);
                 figures(k) = string(r.figure);
                 testCase.verifyMatches(figures(k), "^\d+\.\d+\.\d+$", id);
                 testCase.verifyEqual(r.edition, 3, id);
@@ -174,6 +174,10 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
                     testCase.verifyTrue(ismember("check_" + string(r.script), names), id);
                 end
             end
+            problems = figproof.internal.proofProblems(rows, ...
+                string(fileread(fullfile(root, "books", "strogatz", "PROOFS.md"))), ...
+                figproof.internal.leanSources(fullfile(root, "books", "strogatz", "lean")));
+            testCase.verifyEmpty(problems, join([problems; ""], newline));
             testCase.verifyEqual(numel(unique(figures)), numel(figures), "Figures must be unique");
         end
 

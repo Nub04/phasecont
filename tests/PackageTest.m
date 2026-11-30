@@ -71,7 +71,7 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.build();
             names = testCase.unpack();
             testCase.verifyNotEmpty(names);
-            for prefix = ["tests", ".git", "build", "target", "crates"]
+            for prefix = ["tests", ".git", "build", "target", "crates", "books"]
                 testCase.verifyFalse(any(startsWith(names, prefix)), ...
                     "package contains a path starting with " + prefix);
             end
