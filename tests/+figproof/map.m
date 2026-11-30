@@ -48,6 +48,7 @@ figproof.internal.check(tc, m >= 2, true, Label = name + "orbit steps");
 if m < 2
     return
 end
+figproof.internal.check(tc, all(isfinite(X), "all"), true, Label = name + "orbit finite");
 F = zeros(m - 1, size(X, 2));
 for i = 1:m - 1
     F(i, :) = reshape(inst.f(X(i, :).', tr.P(:)), 1, []);

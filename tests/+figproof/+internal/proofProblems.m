@@ -43,11 +43,17 @@ for k = 1:numel(rows)
     for t = reshape(setdiff(theorems, known, "stable"), 1, [])
         problems(end + 1, 1) = id + "unknown theorem " + t; %#ok<AGROW>
     end
+    for t = reshape(duplicates(theorems), 1, [])
+        problems(end + 1, 1) = id + "duplicate theorem " + t; %#ok<AGROW>
+    end
     if isempty(labels)
         problems(end + 1, 1) = id + "labels is empty"; %#ok<AGROW>
     end
     for b = reshape(setdiff(labels, ["L" "H" "C" "N"], "stable"), 1, [])
         problems(end + 1, 1) = id + "bad label " + b; %#ok<AGROW>
+    end
+    for b = reshape(duplicates(labels), 1, [])
+        problems(end + 1, 1) = id + "duplicate label " + b; %#ok<AGROW>
     end
     hasL = any(labels == "L");
     if hasL && isempty(names)
@@ -100,5 +106,15 @@ elseif iscellstr(x) || isstring(x)
 else
     s = strings(0, 1);
     ok = false;
+end
+end
+
+function d = duplicates(s)
+% The entries of S that appear more than once, each once, in first-seen order.
+d = strings(0, 1);
+for k = 1:numel(s)
+    if sum(s == s(k)) > 1 && ~any(d == s(k))
+        d(end + 1, 1) = s(k); %#ok<AGROW>
+    end
 end
 end

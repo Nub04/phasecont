@@ -30,7 +30,7 @@ if ~iscell(traj)
 end
 n = size(inst.box, 1);
 m = numel(traj);
-inc = false(m, 1); sz = inc; fin = inc;
+inc = false(m, 1); sz = inc; fin = inc; t0 = inc;
 for k = 1:m
     tr = traj{k};
     figproof.internal.fixedParams(tc, inst, tr, Label = name + "parameters " + k);
@@ -38,9 +38,11 @@ for k = 1:m
     inc(k) = numel(T) >= 2 && all(diff(T) > 0);
     sz(k) = isequal(size(tr.X), [numel(T) n]);
     fin(k) = all(isfinite(T)) && all(isfinite(tr.X), "all");
+    t0(k) = ~isempty(T) && T(1) == 0;
 end
 figproof.internal.check(tc, m >= 1 && all(inc), true, Label = name + "time increases");
 figproof.internal.check(tc, m >= 1 && all(sz), true, Label = name + "state size");
 figproof.internal.check(tc, m >= 1 && all(fin), true, Label = name + "finite");
+figproof.internal.check(tc, m >= 1 && all(t0), true, Label = name + "starts at time 0");
 figproof.claims(tc, inst, obj, g);
 end

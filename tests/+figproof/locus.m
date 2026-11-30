@@ -67,6 +67,7 @@ if m == 0 && ~rowMode
     return
 end
 fGap = zeros(m, 1); g1 = zeros(m, 1); g2 = zeros(m, 1); pos = true(m, 1); w = nan(m, 1);
+nz = true(m, 1);
 for i = 1:m
     x = X{i};
     p = P{i};
@@ -95,6 +96,7 @@ for i = 1:m
                 c2 = J(1,1)*J(2,2) - J(1,2)*J(2,1) + J(1,1)*J(3,3) - J(1,3)*J(3,1) ...
                     + J(2,2)*J(3,3) - J(2,3)*J(3,2);
                 c3 = -det(J);
+                nz(i) = c1 ~= 0;
                 g1(i) = abs(c1*c2 - c3)/(1 + abs(c1*c2) + abs(c3));
                 pos(i) = c2 > 0;
                 w(i) = sqrt(max(c2, 0));
@@ -108,6 +110,9 @@ switch kind
     case "BP"
         figproof.internal.bound(tc, g1, t.test, Label = name + what + "sigma_min [tol test]");
     case "CP"
+        % f_x is bounded under t.test (the same value as t.cusp); spec line 162
+        % names t.cusp for this bound, an open question in STATUS. For 3.6.2,
+        % J = r - 3 x^2 is quadratic in x, so the central difference is exact.
         figproof.internal.bound(tc, g1, t.test, Label = name + what + "f_x [tol test]");
         figproof.internal.bound(tc, g2, t.cusp, Label = name + what + "f_xx [tol cusp]");
     case "H"
@@ -117,6 +122,7 @@ switch kind
         else
             figproof.internal.bound(tc, g1, t.test, Label = name + what + "pq = s [tol test]");
             figproof.internal.check(tc, all(pos), true, Label = name + what + "q positive");
+            figproof.internal.check(tc, all(nz), true, Label = name + what + "p nonzero");
         end
         if any(has)
             figproof.internal.bound(tc, abs(W(has) - w(has)), t.eig, ...
