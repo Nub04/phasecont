@@ -62,7 +62,7 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 gives local existence and uniqueness on all of R³. With σ, b > 0 and V = x² + y² + (z − σ − r)², V'/2 = −σx² − y² − bz² + b(σ + r)z, so V' ≤ −2mV + b(σ + r)² with m = min(σ, 1, b/2) > 0. Comparison with u' = −2mu + b(σ + r)² gives V(t) ≤ max(V(0), b(σ + r)²/(2m)) for t ≥ 0, so V stays bounded and by the continuation step the solution exists for all t ≥ 0. Every check runs forward from t = 0. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: H (uniqueness, existence for t ≥ 0), C (local existence), N (`ode45`).
 
-**Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so T4 gives local existence and uniqueness on all of R². Every start point lies in the open first quadrant and every run goes forward. Since x(t) = x0 exp(∫ from 0 to t of (3 − x − 2y) ds) and y(t) = y0 exp(∫ from 0 to t of (2 − x − y) ds), x and y keep the signs of x0 and y0. With x, y ≥ 0, x' ≤ x(3 − x) and y' ≤ y(2 − y), so x ≤ max(x0, 3) and y ≤ max(y0, 2) for t ≥ 0, and by the continuation step the solution exists on [0, T]. Labels: H (existence on [0, T]), N (`ode45`).
+**Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so T4 gives local existence and uniqueness on all of R². Every start point lies in the open first quadrant (the `starts positive` claim) and every run goes forward. Since x(t) = x0 exp(∫ from 0 to t of (3 − x − 2y) ds) and y(t) = y0 exp(∫ from 0 to t of (2 − x − y) ds), x and y keep the signs of x0 and y0. With x, y ≥ 0, x' ≤ x(3 − x) and y' ≤ y(2 − y), so x ≤ max(x0, 3) and y ≤ max(y0, 2) for t ≥ 0, and by the continuation step the solution exists on [0, T]. Labels: H (existence on [0, T]), N (`ode45`).
 
 ## T5: Loci of codimension-one bifurcations of equilibria
 
@@ -163,6 +163,7 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 6.4.7 | `pt.Stable` per point | claim, and the stability step of `equilibria` | T3 | `stability` |
 | 6.4.7 | marker, nullcline and trajectory counts on the app axes | claim | T3 | `markers` |
 | 6.4.7 | `tr.X(1, :)` against Values.points, AbsTol 1e-12 | claim | T4 | `starts` |
+| 6.4.7 | none (new, for the existence argument) | claim, every entry of `tr.X(1, :)` is above 0 | T4 | `starts positive` |
 | 6.4.7 | `tr.T(end)` against T, AbsTol 1e-12 | claim | T4 | `end time` |
 | 6.4.7 | `tr.X(end, :)` against ode45, AbsTol 1e-3 | claim, run by `trajectory` after its form checks | T4 | `ends against ode45` |
 | 5.2.8 | `tbl.T` against -c, AbsTol 1e-8 | claim, and the T and D step of `linearType` | T2 | `T` |
