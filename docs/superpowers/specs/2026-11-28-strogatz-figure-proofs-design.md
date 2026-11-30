@@ -130,7 +130,7 @@ Every `Expected` is a closed form in `Values`, never a literal copied from the b
 | `equilibria(tc, inst, pts)` | T3 | each point solves `f = 0`, matches a claimed equilibrium, and has eigenvalues equal to `eig(inst.J)` |
 | `trajectory(tc, inst, traj)` | T4 | the trajectory against `ode45` on `inst.f` at RelTol and AbsTol 1e-12 |
 | `locus(tc, inst, curve, kind)` | T5 | `kind` is `"LP"`, `"BP"`, `"CP"` or `"H"`; the theorem's defining equations hold at every row, and the special points match the claims |
-| `cycle(tc, inst, lc)` | T6 | the first period against `2 pi/omega`; closure and midpoint pass under `ode45` |
+| `cycle(tc, inst, lc)` | T6 | the first period against `2 pi/omega`; closure and midpoint pass under `ode45`; the largest entry of `abs(f)` at the first mesh point above tolerance `f`, so the orbit is not constant |
 | `homoclinic(tc, inst, hom)` | T6 | the parameter against the manifold-splitting oracle |
 | `map(tc, inst, obj, kind)` | T7 | iterates, fixed points, multipliers, branch and period-doubling points, the 2-cycle, the image |
 

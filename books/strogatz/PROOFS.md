@@ -102,7 +102,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Proof.** The period limit and the end of the cycle branch at a homoclinic orbit are cited (C): S 8.2 (period at onset), S 8.4 (homoclinic bifurcation), S 9.5 (the Lorenz cycles), K Theorem 6.1 (planar homoclinic bifurcation). The closure and the homoclinic parameter are checked numerically (N).
 
-**Verifier.** `figproof.cycle` checks that each period is finite and positive. The closure and midpoint claims integrate `inst.f` with `ode45` (RelTol = AbsTol = 1e-12) from the first mesh point over one period. `figproof.homoclinic` checks that the parameter values are finite, and the homoclinic claims compare them with the oracle below.
+**Verifier.** `figproof.cycle` checks that each period is finite and positive, and that the largest entry of |f| at the first mesh point of every cycle is above the `f` tolerance. The EP verifiers count |f| at or below that tolerance as zero, so that point is not an equilibrium, and an orbit that closes through it is not constant. The closure and midpoint claims integrate `inst.f` with `ode45` (RelTol = AbsTol = 1e-12) from the first mesh point over one period. `figproof.homoclinic` checks that the parameter values are finite, and the homoclinic claims compare them with the oracle below.
 
 **Figure 9.5.1, cycles.** The first period on the cycle branch from the Hopf point is compared with 2π/ω. For every cycle below r_H - 1, the `ode45` flow from its first mesh point returns to it after one period and passes the mesh midpoint at half the mesh time. Labels: C (period at onset), N (closure).
 
