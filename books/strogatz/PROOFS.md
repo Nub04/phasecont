@@ -227,4 +227,4 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 6.4.7 | a sampled Newton point within 1e-9 of one of the four equilibria | claim, sampled test only | T3 | `nearest equilibrium` |
 | 6.4.7 | its stability equals that of the nearest equilibrium | claim, sampled test only | T3 | `nearest stability` |
 | 8.4.3 | first cycle period against 2 pi, RelTol 1e-3 | claim, sampled test only | T6 | `first period` |
-| 8.4.3 | closure and midpoint gaps of the last cycle under ode45 below 1e-5 | claim, and the closure rule of `cycle` | T6 | `closure and midpoint` |
+| 8.4.3 | closure and midpoint gaps of the last cycle under ode45 below 1e-5 | claim, sampled test only, and the closure rule of `cycle` | T6 | `closure and midpoint` |

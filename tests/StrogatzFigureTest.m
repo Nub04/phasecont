@@ -104,21 +104,32 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
                 orderfields(Row.values), ...
                 "out.Values must equal the values in the manifest", RelTol = 1e-14);
             inst = testCase.("check_" + string(Row.script))(out);
+            testCase.verifyNotEmpty(inst, "Figure " + Row.figure + " has no proof instance");
             if isempty(inst)
-                fprintf("figproof-moved %s skipped (not migrated)\n", Row.figure);
-            else
-                % Move the instance's chosen claim and run it alone: it must
-                % fail exactly once, which shows the claim can see a wrong
-                % answer (spec, moved-claim harness).
-                g = inst.claims([inst.claims.Label] == inst.move).Group;
-                rec = figproof.internal.RecordingCase;
-                figproof.claims(rec, figproof.internal.moveClaim(inst, inst.move), out.(g), g, ...
-                    Only = inst.move);
-                testCase.verifyEqual(numel(rec.Failures), 1, ...
-                    "The moved claim " + inst.move + " must fail exactly once");
-                word = "missed"; if numel(rec.Failures) == 1, word = "caught"; end
-                fprintf("figproof-moved %s %s %s\n", inst.figure, inst.move, word);
+                return
             end
+            if isfield(Row, "proof")
+                testCase.verifyEqual(unique(reshape(string(Row.proof.theorems), 1, [])), ...
+                    unique(reshape(string(inst.theorems), 1, [])), ...
+                    "The manifest proof.theorems must equal the instance theorems");
+            end
+            % Move the instance's chosen claim and run it alone: it must
+            % fail exactly once, on its value, which shows the claim can see a
+            % wrong answer (spec, moved-claim harness).
+            g = inst.claims([inst.claims.Label] == inst.move).Group;
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, figproof.internal.moveClaim(inst, inst.move), out.(g), g, ...
+                Only = inst.move);
+            testCase.verifyEqual(numel(rec.Failures), 1, ...
+                "The moved claim " + inst.move + " must fail exactly once");
+            threw = any(contains(rec.Failures, " threw "));
+            testCase.verifyFalse(threw, ...
+                "The moved claim " + inst.move + " must fail on its value, not throw");
+            word = "missed";
+            if numel(rec.Failures) == 1 && ~threw
+                word = "caught";
+            end
+            fprintf("figproof-moved %s %s %s\n", inst.figure, inst.move, word);
         end
 
         function plotTrueDraws(testCase, Row)

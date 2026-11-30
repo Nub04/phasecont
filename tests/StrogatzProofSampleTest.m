@@ -7,7 +7,9 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
     %   rows that error fails the test, and any other engine error fails
     %   the test on every row. Draws refused by the row's reject test are
     %   counted as rejected. Each row needs at least one converged draw
-    %   (ruling 17) and prints one figproof-sample-time line. A Newton draw that does not converge prints one figproof-sample-unconverged line with its context, and every draw must be counted exactly once. A failure
+    %   (ruling 17) and prints one figproof-sample-time line. A Newton draw that
+    %   does not converge prints one figproof-sample-unconverged line with its
+    %   context, and every draw must be counted exactly once. A failure
     %   names the theorem, the model, the seed, the draw and the drawn
     %   values. A failure at book tolerance is recorded and never loosened
     %   (ruling 21).
@@ -272,8 +274,8 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
         function fig_8_4_3(testCase)
             % Row 8, T5 and T6: the Hopf point at mu = -c for c in
             % [0.5, 1.5], then five cycle steps from it. A draw converges
-            % when every engine call returns and the branch has an H point. With no H point the H count
-            % claim of locus has already failed, so no cycle run follows.
+            % when every engine call returns and the branch has an H point. With no H
+            % point the H count claim of locus has already failed, so no cycle run follows.
             testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
             m = strogatzModel("homoclinic.ode");
             v0 = manifestValues("8.4.3");
@@ -296,6 +298,9 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                     figproof.locus(ctx, inst, br, "H", Group = "Branch");
                     hp = br.points("H");
                     ok = ~isempty(hp);
+                    if ~ok
+                        fprintf("figproof-sample-unconverged %s no H point\n", ctx.Context);
+                    end
                     if ok
                         [ok, lc] = engineCall(ctx, @() phasecont.continuation(m, hp(1), ...
                             Type = "LC", Free = "mu", NTST = v.ntst, NCOL = v.ncol, ...
