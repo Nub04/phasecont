@@ -3,9 +3,9 @@ function d = cycleClosure(inst, lc, i)
 %   D = figproof.internal.cycleClosure(INST, LC, I) integrates INST.f with
 %   ode45 (RelTol = AbsTol = 1e-12) from the first mesh point of cycle I of
 %   the LC branch over one period, at the parameters of that row. D(1) is
-%   the gap between the end state and the start, D(2) the gap at the mesh
-%   midpoint, both divided by the norm of the start. A cycle of the flow
-%   gives D near 0.
+%   the gap between the end state and the start, D(2) the gap at the middle
+%   base point of the mesh, at its mesh time, both divided by the norm of
+%   the start. A cycle of the flow gives D near 0.
 arguments
     inst (1,1) struct
     lc
