@@ -4,8 +4,8 @@ function inst = fig_9_5_1(v)
 %   struct V of the figure script or of its manifest row.
 %   The equilibria C+- = (+-s, +-s, r - 1), s = sqrt(b(r - 1)), have a
 %   pair of eigenvalues +-i omega at r_H = sigma(sigma + b + 3)/(sigma - b - 1)
-%   with omega^2 = b(sigma + r_H) (T5): at the book values 470/19 and
-%   1760/19. The LC branch from that point starts with period near
+%   with omega^2 = b(sigma + r_H) (T5): at the book values r_H = 470/19 and
+%   omega^2 = 1760/19. The LC branch from that point starts with period near
 %   2 pi/omega, and a cycle of the branch below r_H - 1 must close under
 %   ode45 (T6).
 import figproof.internal.claim
@@ -38,5 +38,5 @@ function g = closureGap(inst, lc, rH)
 fprintf("strogatz-info 9.5.1 lowest r %.6g, largest period %.6g\n", ...
     min(lc.Alpha), max(lc.Period));
 i = find(lc.Alpha < rH - 1, 1);
-g = max(figproof.internal.cycleClosure(inst, lc, i));
+g = max(figproof.internal.cycleClosure(inst, lc, i), [], "includenan");
 end
