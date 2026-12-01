@@ -11,7 +11,7 @@ rust-version.workspace = true
 cranelift-codegen = "0.137.0"
 cranelift-frontend = "0.137.0"
 cranelift-jit = "0.137.0"
-cranelift-module = "0.137.0"
+cranelift-module = "0.138.0"
 cranelift-native = "0.137.0"
 pc-ir = { path = "../pc-ir" }
 
