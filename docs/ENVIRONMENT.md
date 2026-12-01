@@ -47,7 +47,7 @@ Commands: `rustc -vV`, `cargo -V`, `rustfmt -V`, `cargo clippy -V`, `rust-analyz
 | clang | `clang version 23.1.3 (Fedora 23.1.3-1.fc45)` |
 | cmake | 4.3.0 |
 | g++-15 | `g++-15 (GCC) 15.3.1 20260722 (Red Hat 15.3.1-1)`, the CUDA host compiler; `NVCC_CCBIN=g++-15` is set |
-| x86_64-w64-mingw32-gcc | `x86_64-w64-mingw32-gcc (GCC) 16.2.1 20261029 (Fedora MinGW 16.2.1-2.fc45)`, from `mingw64-gcc`, `mingw64-cpp` and `mingw64-libgcc` 16.2.1-2.fc45 |
+| x86_64-w64-mingw32-gcc | `x86_64-w64-mingw32-gcc (GCC) 16.2.1 20261029 (Fedora MinGW 16.2.1-3.fc45)`, from `mingw64-gcc`, `mingw64-cpp` and `mingw64-libgcc` 16.2.1-3.fc45 |
 | MinGW binutils | `mingw64-binutils` and `mingw-binutils-generic` 2.46.0-2.fc45; `mingw64-binutils` has `x86_64-w64-mingw32-dlltool` and `x86_64-w64-mingw32-objdump` |
 | MinGW runtime | `mingw64-crt`, `mingw64-winpthreads` and `mingw64-winpthreads-static` 14.0.0-3.fc45, `mingw64-headers` 14.0.0-2.fc45, `mingw64-filesystem` and `mingw-filesystem-base` 152-1.fc45 |
 

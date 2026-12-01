@@ -16,9 +16,9 @@
 set -euo pipefail
 
 PINNED=(
-  mingw64-gcc-16.2.1-2.fc45
-  mingw64-cpp-16.2.1-2.fc45
-  mingw64-libgcc-16.2.1-2.fc45
+  mingw64-gcc-16.2.1-3.fc45
+  mingw64-cpp-16.2.1-3.fc45
+  mingw64-libgcc-16.2.1-3.fc45
   mingw64-binutils-2.46.0-2.fc45
   mingw-binutils-generic-2.46.0-2.fc45
   mingw64-crt-14.0.0-3.fc45
