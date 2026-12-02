@@ -9,7 +9,7 @@
     "source": {"x0": "chosen", "window": "chosen"},
     "check": "fzero root of x - cos x; eigenvalue 1 + sin x*, unstable",
     "state": "done",
-    "proof": {"theorems": ["T1"], "lean": ["StrogatzProofs.F2_2_6.existsUnique_equilibrium", "StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium"], "labels": ["L", "H", "N"]}
+    "proof": {"theorems": ["T1"], "lean": ["StrogatzProofs.F2_2_6.existsUnique_equilibrium", "StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium", "StrogatzProofs.F2_2_6.zero_mem_Ioo"], "labels": ["L", "H", "N"]}
   },
   {
     "figure": "9.3.2",

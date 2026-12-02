@@ -19,6 +19,7 @@ import StrogatzProofs.Figures.F10_3_4
 audit_axioms
   StrogatzProofs.F2_2_6.existsUnique_equilibrium
   StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium
+  StrogatzProofs.F2_2_6.zero_mem_Ioo
   StrogatzProofs.F3_4_2.hasDerivAt_f_x
   StrogatzProofs.F3_4_2.hasDerivAt_f_r
   StrogatzProofs.F3_4_2.zeros

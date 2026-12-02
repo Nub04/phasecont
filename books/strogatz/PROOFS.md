@@ -19,7 +19,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Verifier.** `figproof.equilibrium1d`: f = 0 at the point (tolerance `f`), f′ is nonzero (tolerance `test`), the engine's eigenvalue equals f′ (tolerance `eig`), and the stability flag equals f′ < 0.
 
-**Figure 2.2.6.** f(x) = x − cos x, f′(x) = 1 + sin x. f(0) = −1 < 0 and f(1) = 1 − cos 1 > 0, so f has a zero in (0, 1). f′ ≥ 0 with zeros only at the isolated points x = −π/2 + 2kπ, so f is strictly increasing and the zero x* is the only one. In (0, 1), sin x* > 0, so f′(x*) = 1 + sin x* > 1 and x* is unstable. Oracle (N): `fzero` from the manifest's start value. Labels: L (a unique root exists, lies in (0, 1), and f has derivative 1 + sin x* > 0 there: `StrogatzProofs.F2_2_6.existsUnique_equilibrium` and `deriv_pos_at_equilibrium`), H (all of the above, and the stability that follows from f′(x*) > 0 by T1), N (the root's value).
+**Figure 2.2.6.** f(x) = x − cos x, f′(x) = 1 + sin x. f(0) = −1 < 0 and f(1) = 1 − cos 1 > 0, so f has a zero in (0, 1). f′ ≥ 0 with zeros only at the isolated points x = −π/2 + 2kπ, so f is strictly increasing and the zero x* is the only one. In (0, 1), sin x* > 0, so f′(x*) = 1 + sin x* > 1 and x* is unstable. Oracle (N): `fzero` from the manifest's start value. Labels: L (a unique root exists, lies in (0, 1), and f has derivative 1 + sin x* > 0 there: `StrogatzProofs.F2_2_6.existsUnique_equilibrium`, `zero_mem_Ioo` and `deriv_pos_at_equilibrium`), H (all of the above, and the stability that follows from f′(x*) > 0 by T1), N (the root's value).
 
 ## T2: Classification of linear planar systems
 
@@ -148,6 +148,7 @@ Claims with label L:
 |---|---|---|
 | 2.2.6 | `StrogatzProofs.F2_2_6.existsUnique_equilibrium` | x − cos x = 0 has exactly one real solution. |
 | 2.2.6 | `StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium` | At that solution, f has derivative 1 + sin x, and 1 + sin x > 0. |
+| 2.2.6 | `StrogatzProofs.F2_2_6.zero_mem_Ioo` | That solution lies in (0, 1). |
 | 3.4.2 | `StrogatzProofs.F3_4_2.hasDerivAt_f_x` | f = rx − x³ has derivative f_x = r − 3x² in x. |
 | 3.4.2 | `StrogatzProofs.F3_4_2.hasDerivAt_f_r` | f has derivative f_r = x in r. |
 | 3.4.2 | `StrogatzProofs.F3_4_2.zeros` | f = 0 exactly on x = 0 or x² = r. |
