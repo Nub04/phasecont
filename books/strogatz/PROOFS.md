@@ -2,7 +2,7 @@
 
 The figure tests check each figure against a general result, T1 to T7 below, and against closed forms derived here from the model equations. Each claim carries one label:
 
-- **L**: proved in Lean (plan B; no claim has it yet).
+- **L**: proved in Lean, in `books/strogatz/lean` (see "Lean proofs" below).
 - **H**: proved by hand in this file.
 - **C**: cited to a book, by book and section or theorem number.
 - **N**: checked against an independent numerical oracle (a base MATLAB solver at tight tolerance).
@@ -19,7 +19,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Verifier.** `figproof.equilibrium1d`: f = 0 at the point (tolerance `f`), f′ is nonzero (tolerance `test`), the engine's eigenvalue equals f′ (tolerance `eig`), and the stability flag equals f′ < 0.
 
-**Figure 2.2.6.** f(x) = x − cos x, f′(x) = 1 + sin x. f(0) = −1 < 0 and f(1) = 1 − cos 1 > 0, so f has a zero in (0, 1). f′ ≥ 0 with zeros only at the isolated points x = −π/2 + 2kπ, so f is strictly increasing and the zero x* is the only one. In (0, 1), sin x* > 0, so f′(x*) = 1 + sin x* > 1 and x* is unstable. Oracle (N): `fzero` from the manifest's start value. Labels: H (root, uniqueness, eigenvalue, stability), N (the root's value).
+**Figure 2.2.6.** f(x) = x − cos x, f′(x) = 1 + sin x. f(0) = −1 < 0 and f(1) = 1 − cos 1 > 0, so f has a zero in (0, 1). f′ ≥ 0 with zeros only at the isolated points x = −π/2 + 2kπ, so f is strictly increasing and the zero x* is the only one. In (0, 1), sin x* > 0, so f′(x*) = 1 + sin x* > 1 and x* is unstable. Oracle (N): `fzero` from the manifest's start value. Labels: L (a unique root exists, lies in (0, 1), and f has derivative 1 + sin x* > 0 there: `StrogatzProofs.F2_2_6.existsUnique_equilibrium` and `deriv_pos_at_equilibrium`), H (all of the above, and the stability that follows from f′(x*) > 0 by T1), N (the root's value).
 
 ## T2: Classification of linear planar systems
 
@@ -124,6 +124,33 @@ Let F^m(x) = x and let d be the minimal period of x. Write m = qd + r with 0 ≤
 
 **Figure 12.2.2.** F(x, y) = (1 − ax² + y, bx), with DF = [−2ax 1; b 0]. The image of each start is one step of F, computed as array arithmetic. Labels: H.
 
+## Lean proofs
+
+The Lean project in `books/strogatz/lean` proves some claims of the figures in Lean 4 with Mathlib. The toolchain is pinned in `lean-toolchain` (`leanprover/lean4:v4.36.0`) and Mathlib in `lakefile.toml` and `lake-manifest.json` (`v4.36.0`). The project is used only by CI and is not part of the toolbox.
+
+To build it, install elan, then run these commands in `books/strogatz/lean`:
+
+```
+lake exe cache get
+lake build
+../../../scripts/lean-gates all
+```
+
+`lake build` also builds `StrogatzProofs/Audit.lean`, which runs `audit_axioms` on every theorem the manifest names. The build fails when one of them depends on an axiom other than `propext`, `Classical.choice` and `Quot.sound`, for example `sorryAx`. `scripts/lean-gates` checks that every package in `.lake/packages` is Apache-2.0 or MIT, that no file under `StrogatzProofs` contains `sorry`, `admit` or `axiom` outside comments, and that `test/SorryFixture.lean` fails the audit. `.github/workflows/lean.yml` runs the same steps.
+
+Layout: `StrogatzProofs/Classes/T<n>.lean` holds general lemmas for a theorem class, and `StrogatzProofs/Figures/F<a>_<b>_<c>.lean` holds the statements for one figure. Each figure file starts with one `-- ode: ` line per equation line of the figure's model file, in order, and `tests/StrogatzFigureTest.m` (`leanHeadersMatchTheOdeFiles`) checks that they match. The functions in the figure file are written by hand from those lines.
+
+Our files are plain Lean files, not files of the Lean module system. Mathlib's files are modules, so `lake build` prints one warning per import of ours that they are designed for the module system. The warnings are expected. A module would hide proof bodies from files that import it, and the axiom audit has to see them.
+
+Claims with label L:
+
+| Figure | Lean theorem | Statement |
+|---|---|---|
+| 2.2.6 | `StrogatzProofs.F2_2_6.existsUnique_equilibrium` | x − cos x = 0 has exactly one real solution. |
+| 2.2.6 | `StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium` | At that solution, f has derivative 1 + sin x, and 1 + sin x > 0. |
+
+The stability of the 2.2.6 equilibrium follows from f′(x*) > 0 by T1, which is proved by hand (H), not in Lean.
+
 ## How the checks map to the theorems
 
 Each figure has one instance file in `tests/+figproof/+inst/` and one row in `books/strogatz/manifest.json`. The row's `proof` field names the theorems and labels the figure uses, and the schema test in `tests/StrogatzFigureTest.m` fails if a theorem it names has no heading in this file. Each theorem has one verifier in `tests/+figproof`:
@@ -144,7 +171,7 @@ Before the verifiers run, `figproof.tieRhs` compares the hand-written `f` and `J
 
 Each book row also moves one claim by ten times its tolerance and checks that it then fails, and the log prints `figproof-moved <figure> <claim> caught`. So every figure has at least one claim that can fail.
 
-`tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters inside each row's box, with the row number as the seed. 3.4.2 and the 8.4.3 homoclinic curve are not sampled, and its `notSampled` test prints why. No claim has label L yet; plan B adds the Lean proofs.
+`tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters inside each row's box, with the row number as the seed. 3.4.2 and the 8.4.3 homoclinic curve are not sampled, and its `notSampled` test prints why. The claims with label L are listed under "Lean proofs".
 
 ## Mapping
 

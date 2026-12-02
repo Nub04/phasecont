@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Checks on the Lean project in books/strogatz/lean that `lake build` does not
+# make by itself. lean.yml runs all three after `lake build`; run them locally
+# the same way.
+#
+# Usage:
+#   scripts/lean-gates licenses   every .lake/packages/*/LICENSE is Apache-2.0 or MIT
+#   scripts/lean-gates gaps       no sorry, admit or axiom in StrogatzProofs/, outside comments
+#   scripts/lean-gates fixture    test/SorryFixture.lean must fail the axiom audit
+#   scripts/lean-gates all        the three in order
+#
+# A Mathlib bump that brings a package under another license fails `licenses`
+# until the owner rules on it (CLAUDE.md, rule 2).
+set -euo pipefail
+
+LEAN_DIR="$(cd "$(dirname "$0")/../books/strogatz/lean" && pwd)"
+
+licenses() {
+  local bad=0 n=0 f head
+  shopt -s nullglob
+  for dir in "$LEAN_DIR"/.lake/packages/*/; do
+    n=$((n + 1))
+    f=""
+    for c in "$dir"LICENSE "$dir"LICENSE.txt "$dir"LICENSE.md; do
+      [[ -f "$c" ]] && { f="$c"; break; }
+    done
+    if [[ -z "$f" ]]; then
+      echo "no LICENSE file in $dir" >&2
+      bad=1
+      continue
+    fi
+    head="$(head -c 2000 "$f")"
+    if grep -q "Apache License" <<<"$head" && grep -q "Version 2.0" <<<"$head"; then
+      echo "Apache-2.0  $(basename "$dir")"
+    elif grep -q "MIT License" <<<"$head" && grep -q "Permission is hereby granted, free of charge" <<<"$head"; then
+      echo "MIT         $(basename "$dir")"
+    else
+      echo "license of $(basename "$dir") is neither Apache-2.0 nor MIT ($f)" >&2
+      bad=1
+    fi
+  done
+  if [[ $n -eq 0 ]]; then
+    echo "no packages under $LEAN_DIR/.lake/packages; run lake build first" >&2
+    return 1
+  fi
+  return $bad
+}
+
+gaps() {
+  # Strip block comments (including doc comments) and line comments, then
+  # look for the three words. The lean sources hold no string that contains
+  # "-/" or "--", so this simple strip is enough.
+  local hits
+  hits="$(find "$LEAN_DIR/StrogatzProofs" "$LEAN_DIR/StrogatzProofs.lean" -name '*.lean' -print0 |
+    xargs -0 perl -0777 -ne 's{/-.*?-/}{}gs; s{--[^\n]*}{}g; print "$ARGV\n" if /\b(sorry|admit|axiom)\b/')"
+  if [[ -n "$hits" ]]; then
+    echo "sorry, admit or axiom found in:" >&2
+    echo "$hits" >&2
+    return 1
+  fi
+  echo "no sorry, admit or axiom in StrogatzProofs/"
+}
+
+fixture() {
+  local out
+  if out="$(cd "$LEAN_DIR" && lake env lean test/SorryFixture.lean 2>&1)"; then
+    echo "$out"
+    echo "test/SorryFixture.lean built, but it must fail the audit" >&2
+    return 1
+  fi
+  if ! grep -q "sorryAx" <<<"$out"; then
+    echo "$out"
+    echo "test/SorryFixture.lean failed for a reason other than the audit" >&2
+    return 1
+  fi
+  echo "test/SorryFixture.lean fails the audit, as required"
+}
+
+case "${1:-}" in
+  licenses) licenses ;;
+  gaps) gaps ;;
+  fixture) fixture ;;
+  all) licenses && gaps && fixture ;;
+  *)
+    echo "usage: $0 licenses|gaps|fixture|all" >&2
+    exit 2
+    ;;
+esac

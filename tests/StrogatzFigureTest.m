@@ -59,6 +59,40 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             seconds = toc(clock);
         end
 
+        function problems = leanHeaderProblems(rows, lean, models)
+            % The problems with the "-- ode: " lines of each Lean figure
+            % file in LEAN (see figproof.internal.leanSources). A file
+            % StrogatzProofs/Figures/F<a>_<b>_<c>.lean needs a manifest row
+            % for figure a.b.c, and its "-- ode: " lines, in order, must equal
+            % the equation lines of that row's model in the folder MODELS:
+            % the lines outside comments that contain '= or (t+1)=.
+            problems = strings(0, 1);
+            figures = string(cellfun(@(r) r.figure, rows, UniformOutput = false));
+            for k = 1:numel(lean.paths)
+                tok = regexp(char(lean.paths(k)), '^StrogatzProofs/Figures/F(\d+)_(\d+)_(\d+)\.lean$', ...
+                    'tokens', 'once');
+                if isempty(tok)
+                    continue
+                end
+                fig = strjoin(string(tok), ".");
+                row = find(figures == fig, 1);
+                if isempty(row)
+                    problems(end + 1, 1) = lean.paths(k) + ": no manifest row for figure " + fig; %#ok<AGROW>
+                    continue
+                end
+                lines = strtrim(splitlines(string(fileread(fullfile(models, rows{row}.model)))));
+                want = lines(~startsWith(lines, "#") & ...
+                    (contains(lines, "'=") | contains(lines, "(t+1)=")));
+                text = strtrim(splitlines(lean.texts(k)));
+                got = extractAfter(text(startsWith(text, "-- ode: ")), "-- ode: ");
+                if ~isequal(reshape(got, [], 1), reshape(want, [], 1))
+                    problems(end + 1, 1) = lean.paths(k) + ": -- ode: lines [" + ...
+                        strjoin(cellstr(got), " | ") + "] do not match " + rows{row}.model + ...
+                        " [" + strjoin(cellstr(want), " | ") + "]"; %#ok<AGROW>
+                end
+            end
+        end
+
         function f = newFigures(before)
             % The figures that are open now and were not open in BEFORE,
             % found by comparing the handles one at a time with ==.
@@ -190,6 +224,33 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
                 figproof.internal.leanSources(fullfile(root, "books", "strogatz", "lean")));
             testCase.verifyEmpty(problems, join([problems; ""], newline));
             testCase.verifyEqual(numel(unique(figures)), numel(figures), "Figures must be unique");
+        end
+
+        function leanHeadersMatchTheOdeFiles(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            book = fullfile(root, "books", "strogatz");
+            problems = StrogatzFigureTest.leanHeaderProblems( ...
+                StrogatzFigureTest.readRows("manifest.json"), ...
+                figproof.internal.leanSources(fullfile(book, "lean")), fullfile(book, "models"));
+            testCase.verifyEmpty(problems, join([problems; ""], newline));
+        end
+
+        function leanHeaderProblemsFindsAMismatch(testCase)
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder;
+            fid = fopen(fullfile(folder, "m.ode"), "w");
+            fprintf(fid, "# x' = a\nx'=a-x\ny'=x\ndone\n");
+            fclose(fid);
+            rows = {struct("figure", "1.2.3", "model", "m.ode")};
+            lean = struct("paths", "StrogatzProofs/Figures/F1_2_3.lean", ...
+                "texts", "-- ode: x'=a-x" + newline + "-- ode: y'=x" + newline);
+            testCase.verifyEmpty(StrogatzFigureTest.leanHeaderProblems(rows, lean, folder));
+            lean.texts = "-- ode: x'=a-x" + newline;
+            testCase.verifyNotEmpty(StrogatzFigureTest.leanHeaderProblems(rows, lean, folder));
+            lean.texts = "-- ode: y'=x" + newline + "-- ode: x'=a-x" + newline;
+            testCase.verifyNotEmpty(StrogatzFigureTest.leanHeaderProblems(rows, lean, folder));
+            lean.paths = "StrogatzProofs/Figures/F9_9_9.lean";
+            testCase.verifyNotEmpty(StrogatzFigureTest.leanHeaderProblems(rows, lean, folder));
         end
 
         function gapRowsFollowTheSchema(testCase)
