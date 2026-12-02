@@ -1128,6 +1128,17 @@ Plan B adds machine-checked Lean 4 proofs for the claims of `books/strogatz/PROO
 
 Checks for this step, run one after the other: `lake build` and `scripts/lean-gates all` pass. Cargo (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --no-fail-fast`, `cargo deny check`): 2995 passed, 0 failed, 26 ignored, and deny ok. Full MATLAB suite (`buildtool test`): 1143 total, 1131 passed, 0 failed, 12 incomplete. Logs: `~/phasecont-wip/strogatz-planb-cargo-2026-12-01.txt` and `~/phasecont-wip/strogatz-planb-matlab-2026-12-01.txt`.
 
+Step 2 (night of 2026-12-01, local, not pushed):
+
+- Class files `Classes/T2.lean` (the eigenvalues of a real 2 by 2 matrix from its trace and determinant), `Classes/T5.lean` and `Classes/T7.lean` (minimal period from returns, the chain rule for F^m, and stability of a fixed point with |F′(x*)| < 1).
+- Figure files for 3.4.2, 3.6.2, 5.2.8, 6.4.7, 8.3.4, 8.4.3, 9.3.2, 9.5.1, 10.1.3 and 10.3.4. Eleven of the twelve manifest rows now carry label L, with 72 Lean names in the manifest; `Audit.lean` lists those and 11 helper lemmas, 83 in all. Every one depends only on `propext`, `Classical.choice` and `Quot.sound`.
+- L is added to the labels and no row lost an H item, since the hand proofs stay as written. The parts with no Lean proof are the stability conclusions drawn from signs (T1, T3), existence and uniqueness of solutions for 9.3.2, and every claim labeled C or N.
+- 12.2.2 stays H only. Its one checked claim, that each final point is one step of F, holds by the definition of F, so a Lean statement would restate the definition. The verifier does not check DF.
+- Two faithfulness reviews of the Lean statements against `PROOFS.md` came back with no findings. The second one, for 8.4.3 and 9.3.2, was light (two reviewers, a few file reads each).
+- Item D of the night list (check the model hash in `sessionCodec.buildModel` before the build) was not built. The advisor's rule allowed it only if an existing internal function computes the source hash before the build. None does: the hash comes from `pckern("model_info", id)` inside `Model.build`, after the parse, and using it would mean a new call path in `sessionCodec` or a split of `Model.build`. The check after the build stays and still raises `phasecont:session:hashMismatch`.
+
+Checks for step 2, run one after the other: `StrogatzFigureTest` 29 passed, 0 failed, 1 incomplete. Full MATLAB suite: 1143 total, 1131 passed, 0 failed, 12 incomplete. Cargo: 2995 passed, 0 failed, 26 ignored, deny ok. `lake build` (4696 jobs) and `scripts/lean-gates all` pass. Logs: `~/phasecont-wip/strogatz-planb2-matlab-2026-12-01.txt` and `~/phasecont-wip/strogatz-planb2-cargo-2026-12-01.txt`.
+
 ## Roadmap (2026-11-13)
 
 This section comes from a read-only audit of 2026-11-13 (launch gaps, hardware coverage, optimization headroom and parity with XPPAUT) and from the owner's answers that day. Launch here means a release of the work after v1.0.0-preview to GitHub Releases, and later File Exchange and the Add-On Explorer.

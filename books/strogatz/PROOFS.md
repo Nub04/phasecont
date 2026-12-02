@@ -29,7 +29,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Verifier.** `figproof.linearType`: f = 0 on every row (tolerance `f`), the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. A row is skipped by the type step when Δ is within a fixed band of 5e-7 of 0 (relative to ‖J‖_F²), or, only when Δ > 0, when τ² − 4Δ is within that band (relative to ‖J‖_F²) or τ is (relative to ‖J‖_F). Skipped rows are logged and fail the type check, except on the book 5.2.8 branch, which passes `AllowSkip = true` (ruling 30 in the rulings list of docs/superpowers/plans/2026-11-28-strogatz-figure-proofs-plan-a.md). A check in which every row is skipped fails.
 
-**Figure 5.2.8.** x'' + cx' + kx = 0 as x' = y, y' = −kx − cy, so A = [0 1; −k −c], τ = −c and Δ = k. With k = 1, τ² − 4Δ = c² − 4. Hence c < −2 is an unstable node, −2 < c < 0 an unstable spiral, 0 < c < 2 a stable spiral and c > 2 a stable node. The trace-determinant plot draws the path (τ, Δ) = (−c, k), the parabola Δ = τ²/4 and the two axes. Labels: H.
+**Figure 5.2.8.** x'' + cx' + kx = 0 as x' = y, y' = −kx − cy, so A = [0 1; −k −c], τ = −c and Δ = k. With k = 1, τ² − 4Δ = c² − 4. Hence c < −2 is an unstable node, −2 < c < 0 an unstable spiral, 0 < c < 2 a stable spiral and c > 2 a stable node. The trace-determinant plot draws the path (τ, Δ) = (−c, k), the parabola Δ = τ²/4 and the two axes. Labels: L (the matrix, τ and Δ, the characteristic polynomial, and the type of the eigenvalues in each region of c, see Lean proofs), H (that the signs of the real parts decide the stability of x' = Ax).
 
 ## T3: Equilibria of planar flows and linearization
 
@@ -46,7 +46,7 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 - (3,0): J = [−3 −6; 0 −1], eigenvalues −3 and −1, stable node.
 - (1,1): J = [−1 −2; −1 −1], τ = −2, Δ = −1, eigenvalues −1 ± √2, saddle.
 
-All four are hyperbolic, so T3 applies: (0,0) is a source, (0,2) and (3,0) are sinks and (1,1) is a saddle of the nonlinear flow. Labels: H (points, eigenvalues), C (Hartman-Grobman), N (trajectories, see T4).
+All four are hyperbolic, so T3 applies: (0,0) is a source, (0,2) and (3,0) are sinks and (1,1) is a saddle of the nonlinear flow. Labels: L (the four points, the Jacobian and the eigenvalues at each point, see Lean proofs), H (stability of x' = Ax from the signs), C (Hartman-Grobman), N (trajectories, see T4).
 
 ## T4: Existence and uniqueness of solutions
 
@@ -60,7 +60,7 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Verifier.** `figproof.trajectory`: checks the form of each trajectory (T strictly increasing with at least two samples and T(1) = 0, X of size numel(T) by n, every entry of T and X finite, the parameters equal to `pbase`) and requires a claim in the same group whose label names `ode45`. That claim integrates `inst.f` with `ode45` from the same start and compares.
 
-**Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 gives local existence and uniqueness on all of R³. With σ, b > 0 and V = x² + y² + (z − σ − r)², V'/2 = −σx² − y² − bz² + b(σ + r)z, so V' ≤ −2mV + b(σ + r)² with m = min(σ, 1, b/2) > 0. Comparison with u' = −2mu + b(σ + r)² gives V(t) ≤ max(V(0), b(σ + r)²/(2m)) for t ≥ 0, so V stays bounded and by the continuation step the solution exists for all t ≥ 0. Every check runs forward from t = 0. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: H (uniqueness, existence for t ≥ 0), C (local existence), N (`ode45`).
+**Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 gives local existence and uniqueness on all of R³. With σ, b > 0 and V = x² + y² + (z − σ − r)², V'/2 = −σx² − y² − bz² + b(σ + r)z, so V' ≤ −2mV + b(σ + r)² with m = min(σ, 1, b/2) > 0. Comparison with u' = −2mu + b(σ + r)² gives V(t) ≤ max(V(0), b(σ + r)²/(2m)) for t ≥ 0, so V stays bounded and by the continuation step the solution exists for all t ≥ 0. Every check runs forward from t = 0. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: L (the identity for V′ and the bound V′ ≤ −2mV + b(σ + r)² with m > 0: the `StrogatzProofs.F9_3_2` theorems), H (uniqueness, existence for t ≥ 0, with the comparison and continuation steps by hand), C (local existence), N (`ode45`).
 
 **Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so T4 gives local existence and uniqueness on all of R². Every start point lies in the open first quadrant (the `starts positive` claim) and every run goes forward. Since x(t) = x0 exp(∫ from 0 to t of (3 − x − 2y) ds) and y(t) = y0 exp(∫ from 0 to t of (2 − x − y) ds), x and y keep the signs of x0 and y0. With x, y ≥ 0, x' ≤ x(3 − x) and y' ≤ y(2 − y), so x ≤ max(x0, 3) and y ≤ max(y0, 2) for t ≥ 0, and by the continuation step the solution exists on [0, T]. Labels: H (existence on [0, T]), N (`ode45`).
 
@@ -88,13 +88,13 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Verifier.** `figproof.locus`: f = 0 on every checked row (tolerance `f`), plus the condition of the requested kind: det J (LP), the smallest singular value of [J f_α] (BP), f_x and f_xx (CP), τ (H, n = 2), or the pq = s residual divided by 1 + |pq| + |s| (H, n = 3), all at tolerance `test` except f_x and f_xx (`cusp`). For H it also checks Δ > 0 (n = 2), or q > 0 and p ≠ 0 (n = 3). These are exact sign tests with no tolerance, so a p of 1e-12 passes. On special points that carry `Data.omega`, ω must equal √Δ or √q (tolerance `eig`). The rows of a Hopf curve carry no ω, so on those rows the τ or pq = s step is the check, and the `H omega` claims check ω at the H points.
 
-**Figure 3.4.2.** f = rx − x³, f_x = r − 3x², f_r = x. On the branch x = 0, f_x = r and f_r = 0, so [f_x f_r] = [0 0] at r = 0, which is the BP. The other branch is x² = r (r > 0), where f_x = r − 3r = −2r. Labels: H (loci, eigenvalues), C (pitchfork normal form).
+**Figure 3.4.2.** f = rx − x³, f_x = r − 3x², f_r = x. On the branch x = 0, f_x = r and f_r = 0, so [f_x f_r] = [0 0] at r = 0, which is the BP. The other branch is x² = r (r > 0), where f_x = r − 3r = −2r. Labels: L (the two branches, f_x on each, and the BP at the origin: the `StrogatzProofs.F3_4_2` theorems under "Lean proofs"), H (loci, eigenvalues), C (pitchfork normal form).
 
-**Figure 3.6.2.** f = h + rx − x³. A fold needs f = 0 and f_x = r − 3x² = 0, so r = 3x² and h = −rx + x³ = −2x³. Then 27h² = 108x⁶ = 4r³. At r = 1 the folds are at x = ∓1/√3 with h = ±2/(3√3), that is, h = ±2(r/3)^(3/2). The cusp needs f_xx = −6x = 0 as well, so x = 0 and (h, r) = (0, 0), and there f_xxx = −6 ≠ 0. Labels: H (loci), C (cusp normal form).
+**Figure 3.6.2.** f = h + rx − x³. A fold needs f = 0 and f_x = r − 3x² = 0, so r = 3x² and h = −rx + x³ = −2x³. Then 27h² = 108x⁶ = 4r³. At r = 1 the folds are at x = ∓1/√3 with h = ±2/(3√3), that is, h = ±2(r/3)^(3/2). The cusp needs f_xx = −6x = 0 as well, so x = 0 and (h, r) = (0, 0), and there f_xxx = −6 ≠ 0. Labels: L (the fold locus, 27h² = 4r³ and the cusp point: the `StrogatzProofs.F3_6_2` theorems), H (loci, the fold points at r = 1), C (cusp normal form).
 
-**Figure 8.3.4.** x' = a − x − 4xy/u, y' = bx(1 − y/u), with u = 1 + x². With x > 0, y' = 0 gives y = u, and then x' = a − 5x = 0 gives x* = a/5 and y* = 1 + a²/25. With y = u at the equilibrium, the Jacobian entries are f_x = (3x² − 5)/u, f_y = −4x/u, g_x = 2bx²/u and g_y = −bx/u. Hence τ = (3x² − 5 − bx)/u and Δ = 5bx/u > 0. A Hopf point needs τ = 0, so b = 3x − 5/x = 3a/5 − 25/a. At a = 10, x* = 2, u = 5, b = 3.5 and ω² = Δ = 7. Solving 3a²/5 − ba − 25 = 0 for a > 0 gives a = (5b + √(25b² + 1500))/6, so over b in [0.5, 10] the Hopf curve runs from a ≈ 6.885 to a ≈ 18.87. Labels: H (equilibrium, Hopf locus, ω), C (that the Hopf point is generic).
+**Figure 8.3.4.** x' = a − x − 4xy/u, y' = bx(1 − y/u), with u = 1 + x². With x > 0, y' = 0 gives y = u, and then x' = a − 5x = 0 gives x* = a/5 and y* = 1 + a²/25. With y = u at the equilibrium, the Jacobian entries are f_x = (3x² − 5)/u, f_y = −4x/u, g_x = 2bx²/u and g_y = −bx/u. Hence τ = (3x² − 5 − bx)/u and Δ = 5bx/u > 0. A Hopf point needs τ = 0, so b = 3x − 5/x = 3a/5 − 25/a. At a = 10, x* = 2, u = 5, b = 3.5 and ω² = Δ = 7. Solving 3a²/5 − ba − 25 = 0 for a > 0 gives a = (5b + √(25b² + 1500))/6, so over b in [0.5, 10] the Hopf curve runs from a ≈ 6.885 to a ≈ 18.87. Labels: L (equilibrium, Jacobian entries, τ and Δ, Hopf locus, and the point at a = 10: the `StrogatzProofs.F8_3_4` theorems), H (equilibrium, Hopf locus, ω, the range of a over b in [0.5, 10]), C (that the Hopf point is generic).
 
-**Figure 9.5.1.** For the Lorenz field with r > 1, the nonzero equilibria are C± = (±√(b(r − 1)), ±√(b(r − 1)), r − 1). The characteristic polynomial at C± is λ³ + (σ + b + 1)λ² + b(σ + r)λ + 2bσ(r − 1). So p = σ + b + 1, q = b(σ + r) and s = 2bσ(r − 1), and pq = s gives r_H = σ(σ + b + 3)/(σ − b − 1). With σ = 10 and b = 8/3, r_H = 470/19, ω² = q = 1760/19 and the third root is −p = −41/3. Labels: H (equilibria, Hopf locus, ω), C (that the Hopf point is generic).
+**Figure 9.5.1.** For the Lorenz field with r > 1, the nonzero equilibria are C± = (±√(b(r − 1)), ±√(b(r − 1)), r − 1). The characteristic polynomial at C± is λ³ + (σ + b + 1)λ² + b(σ + r)λ + 2bσ(r − 1). So p = σ + b + 1, q = b(σ + r) and s = 2bσ(r − 1), and pq = s gives r_H = σ(σ + b + 3)/(σ − b − 1). With σ = 10 and b = 8/3, r_H = 470/19, ω² = q = 1760/19 and the third root is −p = −41/3. Labels: L (J, the equilibria, the characteristic polynomial at C±, the Hopf locus and its value at σ = 10, b = 8/3: the `StrogatzProofs.F9_5_1` theorems), H (equilibria, Hopf locus, ω), C (that the Hopf point is generic).
 
 ## T6: Cycles born at a Hopf point, and homoclinic orbits
 
@@ -106,7 +106,7 @@ These conditions are necessary. That the bifurcation is generic (a nonzero quadr
 
 **Figure 9.5.1, cycles.** The first period on the cycle branch from the Hopf point is compared with 2π/ω. For every cycle below r_H - 1, the `ode45` flow from its first mesh point returns to it after one period and passes the middle base point of the mesh at the mesh time of that point. Labels: C (period at onset), N (closure).
 
-**Figure 8.4.3.** x' = y, y' = μy + x − x² + cxy. The equilibria are (0, 0) and (1, 0). At (1, 0), J = [0 1; −1 μ + c], so τ = μ + c and Δ = 1, and the Hopf point is at μ = −c with ω = 1 (μ = −1 when c = 1). At the origin J = [0 1; 1 μ], so Δ = −1 and the origin is a saddle whose saddle quantity (the sum of its eigenvalues) is tr J = μ. The planar homoclinic result needs it nonzero at μ_c, and `figproof.homoclinic` checks tr J ≠ 0 at the saddle of every row. The manifest bracket for μ_c has both ends negative, and the oracle root lies in it, so μ_c < 0. That sign rests on the oracle (N). The cycles born at the Hopf point grow until they reach the saddle at the origin at μ_c. Oracle (N): `fzero` of the signed split distance between the saddle's unstable and stable manifolds on y = 0, x > 1, over the manifest bracket. The last homoclinic point of the c sweep (c = 1.1, μ ≈ −0.95268) is outside the bracket, so the check uses the first row and the last row with μ ≥ bracket(1) + 1e-4. Labels: H (Hopf locus, ω), C (homoclinic end of the branch), N (μ_c and its sign).
+**Figure 8.4.3.** x' = y, y' = μy + x − x² + cxy. The equilibria are (0, 0) and (1, 0). At (1, 0), J = [0 1; −1 μ + c], so τ = μ + c and Δ = 1, and the Hopf point is at μ = −c with ω = 1 (μ = −1 when c = 1). At the origin J = [0 1; 1 μ], so Δ = −1 and the origin is a saddle whose saddle quantity (the sum of its eigenvalues) is tr J = μ. The planar homoclinic result needs it nonzero at μ_c, and `figproof.homoclinic` checks tr J ≠ 0 at the saddle of every row. The manifest bracket for μ_c has both ends negative, and the oracle root lies in it, so μ_c < 0. That sign rests on the oracle (N). The cycles born at the Hopf point grow until they reach the saddle at the origin at μ_c. Oracle (N): `fzero` of the signed split distance between the saddle's unstable and stable manifolds on y = 0, x > 1, over the manifest bracket. The last homoclinic point of the c sweep (c = 1.1, μ ≈ −0.95268) is outside the bracket, so the check uses the first row and the last row with μ ≥ bracket(1) + 1e-4. Labels: L (the equilibria, J, τ and Δ at (1, 0), the Hopf point μ = −c with ω = 1, the origin a saddle with eigenvalue sum μ: the `StrogatzProofs.F8_4_3` theorems), H (Hopf locus, ω), C (homoclinic end of the branch), N (μ_c and its sign).
 
 ## T7: Fixed points and cycles of maps
 
@@ -118,9 +118,9 @@ Let F^m(x) = x and let d be the minimal period of x. Write m = qd + r with 0 ≤
 
 **Verifier.** `figproof.map`: each iterate equals F of the one before (orbit), each final point equals F applied to its start (image), F^m(x) − x = 0 and the multipliers equal `eig` of the product Jacobian (fixed), with m > 1 that F^j(x) − x is above the `f` tolerance for every proper divisor j of m, so the point has minimal period m (fixed; with m even a row where F^(m/2)(x) = x and det(DF^(m/2) + I) = 0 at the `test` tolerance is exempt, since there the m-cycle is born from the period m/2 orbit and meets it, and at least one row must not be exempt), and on the BP, LP and PD special points F^m(x) = x and the BP, LP or PD condition. The special points get no minimal-period check. For 10.3.4, det(DF² + I) at x* is (2 − r)² + 1 ≥ 1, so the PD condition itself rules out a PD point of the 2-cycle branch on x*.
 
-**Figure 10.1.3.** F(x) = cos x, so each iterate is the cosine of the one before. The fixed point solves x = cos x (oracle: `fzero`) and its multiplier is −sin x*. The root lies in (0, 1), since x − cos x is −1 at 0 and 1 − cos 1 > 0 at 1, so 0 < sin x* < 1, and x* is asymptotically stable by T7. The engine derives `pt.Stable` from the multipliers it reports, which the `multiplier` claim compares with −sin x*, and the `stable` claim checks that flag. The cobweb draws the same iterates as the simulation. Labels: H, N (the fixed point's value).
+**Figure 10.1.3.** F(x) = cos x, so each iterate is the cosine of the one before. The fixed point solves x = cos x (oracle: `fzero`) and its multiplier is −sin x*. The root lies in (0, 1), since x − cos x is −1 at 0 and 1 − cos 1 > 0 at 1, so 0 < sin x* < 1, and x* is asymptotically stable by T7. The engine derives `pt.Stable` from the multipliers it reports, which the `multiplier` claim compares with −sin x*, and the `stable` claim checks that flag. The cobweb draws the same iterates as the simulation. Labels: L (exactly one fixed point, in (0, 1), multiplier −sin x* with 0 < sin x* < 1, and asymptotic stability: the `StrogatzProofs.F10_1_3` theorems), H (all of the above), N (the fixed point's value).
 
-**Figure 10.3.4.** F(x) = rx(1 − x), F′(x) = r(1 − 2x). The fixed point x = 0 has multiplier r, and x* = 1 − 1/r has multiplier 2 − r. So the two branches cross at r = 1 (BP), and x* has multiplier −1 at r = 3, where x* = 2/3. The 2-cycle points p and q solve r²x² − r(r + 1)x + (r + 1) = 0, so p + q = (r + 1)/r and pq = (r + 1)/r². Its multiplier is r²(1 − 2p)(1 − 2q) = r²(1 − 2(p + q) + 4pq) = −r² + 2r + 4, which equals −1 at r = 1 + √6. F(F(x)) − x = −rx(x − x*)(r²x² − r(r + 1)x + (r + 1)), so the quadratic is zero on the 2-cycle and equals 3 − r at x*, and the `2-cycle quadratic` claim tells the 2-cycle branch from the x* branch away from r = 3. The discriminant of the quadratic is r²(r + 1)(r − 3), so for r > 3 the 2-cycle has two distinct real points, and at r = 3 both equal x* = 2/3. So for this map the birth of the 2-cycle at the flip, which T7 cites, is also shown by hand. Labels: H.
+**Figure 10.3.4.** F(x) = rx(1 − x), F′(x) = r(1 − 2x). The fixed point x = 0 has multiplier r, and x* = 1 − 1/r has multiplier 2 − r. So the two branches cross at r = 1 (BP), and x* has multiplier −1 at r = 3, where x* = 2/3. The 2-cycle points p and q solve r²x² − r(r + 1)x + (r + 1) = 0, so p + q = (r + 1)/r and pq = (r + 1)/r². Its multiplier is r²(1 − 2p)(1 − 2q) = r²(1 − 2(p + q) + 4pq) = −r² + 2r + 4, which equals −1 at r = 1 + √6. F(F(x)) − x = −rx(x − x*)(r²x² − r(r + 1)x + (r + 1)), so the quadratic is zero on the 2-cycle and equals 3 − r at x*, and the `2-cycle quadratic` claim tells the 2-cycle branch from the x* branch away from r = 3. The discriminant of the quadratic is r²(r + 1)(r − 3), so for r > 3 the 2-cycle has two distinct real points, and at r = 3 both equal x* = 2/3. So for this map the birth of the 2-cycle at the flip, which T7 cites, is also shown by hand. Labels: L (the fixed points and their multipliers, the BP at r = 1, the PD at r = 3, F(F(x)) − x, the sum, product and multiplier of the 2-cycle, its value −1 at r = 1 + √6, the quadratic at x*, its discriminant, its two distinct real roots for r > 3 and its double root at r = 3, det(DF² + I) at x*, and that each root of the quadratic has minimal period 2 for r ∉ {−1, 0, 3}: the `StrogatzProofs.F10_3_4` theorems), H (all of the above).
 
 **Figure 12.2.2.** F(x, y) = (1 − ax² + y, bx), with DF = [−2ax 1; b 0]. The image of each start is one step of F, computed as array arithmetic. Labels: H.
 
@@ -148,8 +148,82 @@ Claims with label L:
 |---|---|---|
 | 2.2.6 | `StrogatzProofs.F2_2_6.existsUnique_equilibrium` | x − cos x = 0 has exactly one real solution. |
 | 2.2.6 | `StrogatzProofs.F2_2_6.deriv_pos_at_equilibrium` | At that solution, f has derivative 1 + sin x, and 1 + sin x > 0. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.hasDerivAt_f_x` | f = rx − x³ has derivative f_x = r − 3x² in x. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.hasDerivAt_f_r` | f has derivative f_r = x in r. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.zeros` | f = 0 exactly on x = 0 or x² = r. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.fx_trivial` | f_x = r on x = 0. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.fx_nontrivial` | f_x = −2r on x² = r. |
+| 3.4.2 | `StrogatzProofs.F3_4_2.bp_locus` | f = f_x = f_r = 0 only at (x, r) = (0, 0), so [f_x f_r] has rank 0 on the zero set only there. The genericity conditions of a BP stay under H. |
+| 3.6.2 | `StrogatzProofs.F3_6_2.hasDerivAt_f` | f = h + rx − x³ has derivative f_x = r − 3x² in x. |
+| 3.6.2 | `StrogatzProofs.F3_6_2.hasDerivAt_fx` | f_x has derivative f_xx = −6x in x. |
+| 3.6.2 | `StrogatzProofs.F3_6_2.fold_locus` | f = f_x = 0 exactly when r = 3x² and h = −2x³. |
+| 3.6.2 | `StrogatzProofs.F3_6_2.fold_curve` | On the fold curve, 27h² = 4r³. |
+| 3.6.2 | `StrogatzProofs.F3_6_2.cusp` | f = f_x = f_xx = 0 only at (x, h, r) = (0, 0, 0). |
+| 5.2.8 | `StrogatzProofs.F5_2_8.field` | The right-hand side of the model is A(x, y) with A = [0 1; −k −c]. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.trace_det` | τ = −c and Δ = k. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.charpoly` | Over ℂ, det(A − zI) = z² + cz + k. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.root_form` | With k = 1, z² + cz + 1 = 0 is z² − τz + Δ = 0 for τ = −c and Δ = 1. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.unstable_node` | With k = 1 and c < −2, every eigenvalue is real and positive. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.unstable_spiral` | With k = 1 and −2 < c < 0, every eigenvalue is not real and has real part −c/2 > 0. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.stable_spiral` | With k = 1 and 0 < c < 2, every eigenvalue is not real and has real part −c/2 < 0. |
+| 5.2.8 | `StrogatzProofs.F5_2_8.stable_node` | With k = 1 and c > 2, every eigenvalue is real and negative. |
+| 6.4.7 | `StrogatzProofs.F6_4_7.equilibria` | f = g = 0 exactly at (0,0), (0,2), (3,0) and (1,1). |
+| 6.4.7 | `StrogatzProofs.F6_4_7.jacobian` | The partial derivatives of f and g are the entries of J = [3 − 2x − 2y, −2x; −y, 2 − x − 2y]. |
+| 6.4.7 | `StrogatzProofs.F6_4_7.eig_00` | At (0,0), z is an eigenvalue of J exactly when z = 2 or z = 3. |
+| 6.4.7 | `StrogatzProofs.F6_4_7.eig_02` | At (0,2), z is an eigenvalue of J exactly when z = −2 or z = −1. |
+| 6.4.7 | `StrogatzProofs.F6_4_7.eig_30` | At (3,0), z is an eigenvalue of J exactly when z = −3 or z = −1. |
+| 6.4.7 | `StrogatzProofs.F6_4_7.eig_11` | At (1,1), τ = −2, Δ = −1, z is an eigenvalue of J exactly when z = −1 ± √2, and −1 + √2 > 0 > −1 − √2. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.equilibrium` | With x > 0 and b ≠ 0, the only equilibrium is x = a/5, y = 1 + x². |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hasDerivAt_f_x` | With u = y = 1 + x², f has derivative (3x² − 5)/u in x. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hasDerivAt_f_y` | f has derivative −4x/u in y. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hasDerivAt_g_x` | With y = 1 + x², g has derivative 2bx²/u in x. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hasDerivAt_g_y` | g has derivative −bx/u in y. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.tr_det` | The trace and determinant built from those four derivatives are (3x² − 5 − bx)/u and 5bx/u. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hopf_curve` | With a > 0, τ = 0 at x = a/5 exactly when b = 3a/5 − 25/a. |
+| 8.3.4 | `StrogatzProofs.F8_3_4.hopf_point` | At a = 10, (2, 5) is an equilibrium for b = 7/2, τ = 0, Δ = 7, and iω is an eigenvalue for ω² = 7. |
+| 8.4.3 | `StrogatzProofs.F8_4_3.equilibria` | f = g = 0 exactly at (0, 0) and (1, 0), for every μ and c. |
+| 8.4.3 | `StrogatzProofs.F8_4_3.jacobian` | The partial derivatives of f and g are the entries of J = [0 1; 1 − 2x + cy, μ + cx]. |
+| 8.4.3 | `StrogatzProofs.F8_4_3.trace_det_10` | At (1, 0), τ = μ + c and Δ = 1. |
+| 8.4.3 | `StrogatzProofs.F8_4_3.hopf_10` | With ω > 0, iω is an eigenvalue of J at (1, 0) exactly when μ = −c and ω = 1. |
+| 8.4.3 | `StrogatzProofs.F8_4_3.saddle_00` | At (0, 0) the eigenvalues of J are p > 0 and q < 0 with p + q = μ. |
+| 9.3.2 | `StrogatzProofs.F9_3_2.lyapunov_deriv` | Along a solution of the Lorenz field, V = x² + y² + (z − σ − r)² has V′ = 2(−σx² − y² − bz² + b(σ + r)z). |
+| 9.3.2 | `StrogatzProofs.F9_3_2.lyapunov_bound` | With σ, b > 0 and m = min(σ, 1, b/2), m > 0 and 2(−σx² − y² − bz² + b(σ + r)z) ≤ −2mV + b(σ + r)² at every point. |
+| 9.5.1 | `StrogatzProofs.F9_5_1.hasDerivAt_x` | The first column of J is the derivative of the Lorenz field in x. |
+| 9.5.1 | `StrogatzProofs.F9_5_1.hasDerivAt_y` | The second column of J is the derivative in y. |
+| 9.5.1 | `StrogatzProofs.F9_5_1.hasDerivAt_z` | The third column of J is the derivative in z. |
+| 9.5.1 | `StrogatzProofs.F9_5_1.equilibria` | With σ ≠ 0 and b ≠ 0, the equilibria are the origin and (x, x, r − 1) with x² = b(r − 1). |
+| 9.5.1 | `StrogatzProofs.F9_5_1.charpoly_at_C` | At those points det(λI − J) = λ³ + (σ + b + 1)λ² + b(σ + r)λ + 2bσ(r − 1). |
+| 9.5.1 | `StrogatzProofs.F9_5_1.hopf_locus` | With b ≠ 0 and σ − b − 1 ≠ 0, pq = s exactly when r = σ(σ + b + 3)/(σ − b − 1). |
+| 9.5.1 | `StrogatzProofs.F9_5_1.hopf_point` | With σ = 10, b = 8/3 and r = 470/19, pq = s and det(λI − J) = (λ² + 1760/19)(λ + 41/3). |
+| 10.1.3 | `StrogatzProofs.F10_1_3.existsUnique_fixed` | cos x = x has exactly one real solution x*. |
+| 10.1.3 | `StrogatzProofs.F10_1_3.fixed_mem_Ioo` | x* lies in (0, 1). |
+| 10.1.3 | `StrogatzProofs.F10_1_3.multiplier` | At x*, F = cos has derivative −sin x*, and 0 < sin x* < 1. |
+| 10.1.3 | `StrogatzProofs.F10_1_3.stable` | x* is asymptotically stable: there is δ > 0 such that for every x with \|x − x*\| < δ, each iterate is within \|x − x*\| of x*, and the iterates tend to x*. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.hasDerivAt_F` | F = rx(1 − x) has derivative F′ = r(1 − 2x). |
+| 10.3.4 | `StrogatzProofs.F10_3_4.fixed_points` | With r ≠ 0, F(x) = x exactly when x = 0 or x = x* = 1 − 1/r. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.mult_zero` | F′(0) = r. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.mult_xs` | With r ≠ 0, F′(x*) = 2 − r. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.bp` | With r ≠ 0, x* = 0 exactly when r = 1, and at r = 1 both multipliers F′(0) and F′(x*) are 1. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.pd` | At r = 3, x* = 2/3 and F′(x*) = −1. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.second_iterate` | With r ≠ 0, F(F(x)) − x = −rx(x − x*)Q(x), Q(x) = r²x² − r(r + 1)x + (r + 1). |
+| 10.3.4 | `StrogatzProofs.F10_3_4.Q_root_period_two` | With r ≠ 0, every root of Q is a fixed point of F². |
+| 10.3.4 | `StrogatzProofs.F10_3_4.vieta` | With r ≠ 0, two distinct roots p, q of Q have p + q = (r + 1)/r and pq = (r + 1)/r². |
+| 10.3.4 | `StrogatzProofs.F10_3_4.cycle_multiplier` | With r ≠ 0, F′(p)F′(q) = −r² + 2r + 4 for those roots. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.cycle_pd` | −r² + 2r + 4 = −1 at r = 1 + √6. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.Q_at_xs` | With r ≠ 0, Q(x*) = 3 − r. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.Q_discrim` | Q(x) = ax² + bx + c with a = r², b = −r(r + 1), c = r + 1, and b² − 4ac = r²(r + 1)(r − 3). |
+| 10.3.4 | `StrogatzProofs.F10_3_4.two_roots` | For r > 3, Q has two distinct real roots. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.Q_at_three` | At r = 3, Q(x) = 0 exactly when x = 2/3. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.flip_test_xs` | With r ≠ 0, det(DF² + I) at x* is (2 − r)² + 1, so it is at least 1. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.hasDerivAt_F2` | F² has derivative F′(F(x))F′(x). |
+| 10.3.4 | `StrogatzProofs.F10_3_4.Q_F` | Q(F(x)) = Q(x)(r²x² − r(r − 1)x + 1), so F maps the roots of Q to roots of Q. |
+| 10.3.4 | `StrogatzProofs.F10_3_4.two_cycle` | For r ∉ {−1, 0, 3}, a root p of Q has minimal period 2 under F, and F² has derivative −r² + 2r + 4 at p. Q has real roots only for r > 3 or r < −1. |
 
 The stability of the 2.2.6 equilibrium follows from f′(x*) > 0 by T1, which is proved by hand (H), not in Lean.
+
+The 5.2.8 and 6.4.7 theorems use lemmas of `StrogatzProofs/Classes/T2.lean`: det(A − λI) = λ² − τλ + Δ for any 2×2 matrix over a commutative ring, the eigenvalues are exactly p and q when τ = p + q and Δ = pq, and the roots of λ² − τλ + Δ are real with the sign of τ when Δ > 0 and τ² > 4Δ, not real with real part τ/2 when τ² < 4Δ, and real with opposite signs when Δ < 0. That the signs of the real parts decide the stability of x' = Ax stays under H, and the step from x' = Ax to the nonlinear flow in 6.4.7 stays under C.
+
+The 10.1.3 and 10.3.4 theorems use three lemmas of `StrogatzProofs/Classes/T7.lean`: a point whose orbit returns at m but at no proper divisor of m has minimal period m, the derivative of F^m is the product of F′ along the orbit, and a fixed point with |F′(x*)| < 1 and F′ continuous there is asymptotically stable: each iterate of a nearby point is at least as close to x* as the point, and the iterates tend to x*. 12.2.2 has no claim with label L. Its one checked claim, that each final point is one step of F, holds by the definition of F, and its verifier does not check DF.
 
 ## How the checks map to the theorems
 
