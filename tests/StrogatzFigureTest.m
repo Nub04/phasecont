@@ -565,5 +565,41 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
         end
 
+        function inst = check_fig_5_1_2(testCase, out)
+            % x' = y, y' = -4x: a center (T2). figproof.tieField recomputes
+            % every arrow from the field with the app's own rule.
+            inst = figproof.inst.fig_5_1_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.tieField(testCase, inst, out.App, Group = "App");
+        end
+
+        function inst = check_fig_5_1_3(testCase, out)
+            % The center at the origin, its closed orbits against
+            % expm(A t) x0, and the markers the app draws (T2, T4).
+            inst = figproof.inst.fig_5_1_3(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.claims(testCase, inst, out.Point, "Point");
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+            figproof.claims(testCase, inst, out.App, "App");
+        end
+
+        function inst = check_fig_5_1_4(testCase, out)
+            % One orbit of the center and the points it reaches at each
+            % fraction of a period, against expm(A t) x0 (T2, T4).
+            inst = figproof.inst.fig_5_1_4(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+        end
+
+        function inst = check_fig_5_3_1(testCase, out)
+            % As for 5.1.3 with c = -2: a center with eigenvalues
+            % +-sqrt(2) i (T2, T4).
+            inst = figproof.inst.fig_5_3_1(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.claims(testCase, inst, out.Point, "Point");
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+            figproof.claims(testCase, inst, out.App, "App");
+        end
+
     end
 end

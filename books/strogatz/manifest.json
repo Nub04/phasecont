@@ -261,5 +261,53 @@
     "check": "field arrows against the drawField formula, four orbits against the logistic closed form, time axis s = s0 + t",
     "state": "done",
     "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.1.2",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_1_2",
+    "api": ["PhasePlane.setParameter", "PhasePlane.showField", "PhasePlane.setWindow"],
+    "values": {"abcd": [0, 1, -4, 0], "window": [-2, 2, -4, 4]},
+    "source": {"abcd": "chosen", "window": "chosen"},
+    "check": "field arrows against the drawField formula, every arrow turns clockwise about the origin",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.1.3",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_1_3",
+    "api": ["PhasePlane.setParameter", "PhasePlane.setWindow", "PhasePlane.setT", "PhasePlane.findEquilibrium", "PhasePlane.addTrajectory"],
+    "values": {"abcd": [0, 1, -4, 0], "points": [[0.5, 0], [1, 0], [1.5, 0]], "guess": [0.1, 0.1], "T": 3.141592653589793, "window": [-2, 2, -4, 4]},
+    "source": {"abcd": "chosen", "points": "chosen", "guess": "chosen", "T": "chosen", "window": "chosen"},
+    "check": "center at the origin with eigenvalues +-2i, orbits against the matrix exponential, conserved 4x^2 + y^2, one period returns to the start",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.1.4",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_1_4",
+    "api": ["simulate", "Trajectory.plot"],
+    "values": {"abcd": [0, 1, -4, 0], "x0": [1, 0], "fractions": [0.25, 0.5, 0.75, 1], "hmax": 0.01, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"abcd": "chosen", "x0": "chosen", "fractions": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "orbit and marked points at quarter periods against the matrix exponential, conserved energy; the spring drawings are not produced",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.3.1",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_3_1",
+    "api": ["PhasePlane.setParameter", "PhasePlane.setWindow", "PhasePlane.setT", "PhasePlane.findEquilibrium", "PhasePlane.addTrajectory"],
+    "values": {"abcd": [0, 1, -2, 0], "window": [-2, 2, -2, 2], "points": [[0.5, 0], [1, 0], [0, 1]], "T": 4.442882938158366, "guess": [0.1, 0.1]},
+    "source": {"abcd": "chosen", "window": "chosen", "points": "chosen", "T": "chosen", "guess": "chosen"},
+    "check": "center at the origin with eigenvalues +-sqrt(2) i, orbits against the matrix exponential, conserved 2x^2 + y^2, one period returns to the start",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
   }
 ]

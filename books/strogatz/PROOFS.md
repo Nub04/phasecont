@@ -23,13 +23,21 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 ## T2: Classification of linear planar systems
 
-**Statement.** For x' = Ax with A a real 2×2 matrix, let τ = tr A and Δ = det A. The eigenvalues are the roots of λ² − τλ + Δ. If Δ < 0 the origin is a saddle. If Δ > 0 and τ² − 4Δ > 0 it is a node, stable when τ < 0 and unstable when τ > 0. If Δ > 0, τ² − 4Δ < 0 and τ ≠ 0 it is a spiral, stable when τ < 0 and unstable when τ > 0. The boundary cases Δ = 0, τ = 0 with Δ > 0, and τ² = 4Δ are not classified by the verifier.
+**Statement.** For x' = Ax with A a real 2×2 matrix, let τ = tr A and Δ = det A. The eigenvalues are the roots of λ² − τλ + Δ. If Δ < 0 the origin is a saddle. If Δ > 0 and τ² − 4Δ > 0 it is a node, stable when τ < 0 and unstable when τ > 0. If Δ > 0, τ² − 4Δ < 0 and τ ≠ 0 it is a spiral, stable when τ < 0 and unstable when τ > 0. The boundary cases Δ = 0, τ = 0 with Δ > 0, and τ² = 4Δ are not classified by the verifier. The center and star cases are proved in the paragraphs of the figures that draw them.
 
 **Proof (H).** For A = [a b; c d], det(A − λI) = (a − λ)(d − λ) − bc = λ² − τλ + Δ. The roots are λ± = (τ ± √(τ² − 4Δ))/2, with λ+ λ− = Δ and λ+ + λ− = τ. If Δ < 0 the roots are real with opposite signs. If Δ > 0 and τ² > 4Δ they are real with the sign of τ. If τ² < 4Δ they are a complex pair with real part τ/2. Every solution is a combination of e^(λt) times eigenvectors, or of e^(τt/2) times a rotation, so the signs of the real parts decide stability. **Citation (C):** S 5.2.
 
 **Verifier.** `figproof.linearType`: f = 0 on every row (tolerance `f`), the engine's T and D equal the trace and determinant of J (tolerance `test`), its eigenvalues equal `eig(J)` up to order (tolerance `eig`), and its type equals the type from the signs of Δ, τ and τ² − 4Δ. A row is skipped by the type step when Δ is within a fixed band of 5e-7 of 0 (relative to ‖J‖_F²), or, only when Δ > 0, when τ² − 4Δ is within that band (relative to ‖J‖_F²) or τ is (relative to ‖J‖_F). Skipped rows are logged and fail the type check, except on the book 5.2.8 branch, which passes `AllowSkip = true` (ruling 30 in the rulings list of docs/superpowers/plans/2026-11-28-strogatz-figure-proofs-plan-a.md). A check in which every row is skipped fails.
 
 **Figure 5.2.8.** x'' + cx' + kx = 0 as x' = y, y' = −kx − cy, so A = [0 1; −k −c], τ = −c and Δ = k. With k = 1, τ² − 4Δ = c² − 4. Hence c < −2 is an unstable node, −2 < c < 0 an unstable spiral, 0 < c < 2 a stable spiral and c > 2 a stable node. The trace-determinant plot draws the path (τ, Δ) = (−c, k), the parabola Δ = τ²/4 and the two axes. Labels: L (the matrix, τ and Δ, the characteristic polynomial, and the type of the eigenvalues in each region of c, see Lean proofs), H (that the signs of the real parts decide the stability of x' = Ax).
+
+**Figure 5.1.2.** A = [0 1; −4 0], so τ = 0 and Δ = 4. Each arrow is a positive multiple of (y/wx, −4x/wy) (see `tieField`), so x·V − y·U is a positive multiple of −4x²/wy − y²/wx, which is negative off the origin. So every arrow turns clockwise about the origin. Labels: H (the sign of the rotation).
+
+**Figure 5.1.3.** A = [0 1; −4 0], τ = 0, Δ = 4, the center case that T2 leaves out. E = 4x² + y² has E' = 8xy + 2y(−4x) = 0, so every orbit stays on an ellipse E = E(0). The solution is x = x0 cos 2t + (y0/2) sin 2t, y = −2x0 sin 2t + y0 cos 2t, which returns to its start after the period π. The eigenvalues are ±2i. So the origin is a center: every other orbit is a closed curve around it. Labels: H (the energy, the closed form, the period and the eigenvalues).
+
+**Figure 5.1.4.** The same A, from one start. The solution of 5.1.3 runs once around its ellipse in time π, and the k-th marked point is the state at time fractions(k)·π. No spring is drawn. Labels: H (the closed form, the energy and the marked points).
+
+**Figure 5.3.1.** A = [0 1; −2 0], τ = 0, Δ = 2. E = 2x² + y² has E' = 4xy + 2y(−2x) = 0. The solution is x = x0 cos √2t + (y0/√2) sin √2t, y = −√2 x0 sin √2t + y0 cos √2t, with period 2π/√2 and eigenvalues ±i√2, so the origin is a center. Labels: H (the energy, the closed form, the period and the eigenvalues).
 
 ## T3: Equilibria of planar flows and linearization
 
@@ -83,6 +91,14 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 **Figure 2.8.2.** The field is s' = 1, x' = x(1 − x), so s is the time and x is logistic. Each arrow is a positive multiple of (1/ws, x(1 − x)/wx) (see `tieField`), so every nonzero arrow points right and its slope has the sign of x(1 − x): up for 0 < x < 1, down for x > 1 and flat on x = 0 and x = 1. Labels: H (the arrow directions from the signs of the field).
 
 **Figure 2.8.3.** The same field. The field is polynomial, so T4 gives a unique solution: s = s0 + t and x = x0 e^t/(1 + x0(e^t − 1)), which exists for all t ≥ 0 when x0 > 0. Labels: H (the closed form and the time axis s = s0 + t).
+
+**Figure 5.1.2, field.** The field is linear, so it is defined and smooth everywhere, and `tieField` ties every arrow to f at its grid point. Labels: H (the arrows are the field).
+
+**Figure 5.1.3, trajectories.** The field is linear, so T4 gives one solution for all t: x(t) = e^(At) x0, the closed form above. Labels: H (existence and uniqueness for all t).
+
+**Figure 5.1.4, trajectories.** As for 5.1.3. Labels: H (existence and uniqueness for all t).
+
+**Figure 5.3.1, trajectories.** As for 5.1.3, with the A of 5.3.1. Labels: H (existence and uniqueness for all t).
 
 ## T5: Loci of codimension-one bifurcations of equilibria
 
@@ -386,6 +402,40 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 2.8.3 | none (new figure) | claim | T4 | `starts` |
 | 2.8.3 | none (new figure) | claim | T4 | `end time` |
 | 2.8.3 | none (new figure) | claim | T4 | `time axis` |
+| 5.1.2 | none (new figure) | `tieField` | T4 | `field arrows [tol field]` |
+| 5.1.2 | none (new figure) | claim | T2 | `window` |
+| 5.1.2 | none (new figure) | claim | T2 | `markers` |
+| 5.1.2 | none (new figure) | claim | T2 | `clockwise` |
+| 5.1.3 | none (new figure) | claim | T2 | `parameters` |
+| 5.1.3 | none (new figure) | claim | T2 | `f = 0 [tol f]` |
+| 5.1.3 | none (new figure) | claim | T2 | `eigenvalues [tol eig]` |
+| 5.1.3 | none (new figure) | claim | T2 | `T and D [tol test]` |
+| 5.1.3 | none (new figure) | claim | T2 | `type` |
+| 5.1.3 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 5.1.3 | none (new figure) | claim | T4 | `starts` |
+| 5.1.3 | none (new figure) | claim | T4 | `end time` |
+| 5.1.3 | none (new figure) | claim | T2 | `energy` |
+| 5.1.3 | none (new figure) | claim | T2 | `returns to the start` |
+| 5.1.3 | none (new figure) | claim | T2 | `window` |
+| 5.1.3 | none (new figure) | claim | T2 | `markers` |
+| 5.3.1 | none (new figure) | claim | T2 | `parameters` |
+| 5.3.1 | none (new figure) | claim | T2 | `f = 0 [tol f]` |
+| 5.3.1 | none (new figure) | claim | T2 | `eigenvalues [tol eig]` |
+| 5.3.1 | none (new figure) | claim | T2 | `T and D [tol test]` |
+| 5.3.1 | none (new figure) | claim | T2 | `type` |
+| 5.3.1 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 5.3.1 | none (new figure) | claim | T4 | `starts` |
+| 5.3.1 | none (new figure) | claim | T4 | `end time` |
+| 5.3.1 | none (new figure) | claim | T2 | `energy` |
+| 5.3.1 | none (new figure) | claim | T2 | `returns to the start` |
+| 5.3.1 | none (new figure) | claim | T2 | `window` |
+| 5.3.1 | none (new figure) | claim | T2 | `markers` |
+| 5.1.4 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 5.1.4 | none (new figure) | claim | T4 | `starts` |
+| 5.1.4 | none (new figure) | claim | T4 | `end time` |
+| 5.1.4 | none (new figure) | claim | T2 | `marked points` |
+| 5.1.4 | none (new figure) | claim | T2 | `energy` |
+| 5.1.4 | none (new figure) | claim | T2 | `returns to the start` |
 | 5.2.8 | T at a sampled origin against -c, AbsTol 1e-8 | claim, sampled test only | T2 | `point T` |
 | 5.2.8 | D at a sampled origin against k, AbsTol 1e-8 | claim, sampled test only | T2 | `point D` |
 | 5.2.8 | type at a sampled origin against the region of c | claim, sampled test only | T2 | `point type` |
