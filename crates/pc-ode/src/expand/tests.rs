@@ -220,7 +220,7 @@ fn copies_keep_the_template_spans() {
         };
         assert_eq!(name.span, nth(text, "x[1..2]", 0));
         assert!(name.index.is_none());
-        let Expr::Binary { rhs: y, .. } = rhs else {
+        let Expr::Binary { rhs: y, .. } = &**rhs else {
             panic!("{rhs:#?}");
         };
         let Expr::Name(y) = &**y else {
@@ -239,7 +239,7 @@ fn copies_keep_the_template_spans() {
         panic!();
     };
     assert_eq!(rhs.span(), nth(text, "[j+1]", 0));
-    assert!(matches!(rhs, Expr::Num { value, text, .. } if *value == 3.0 && text == "3"));
+    assert!(matches!(&**rhs, Expr::Num { value, text, .. } if *value == 3.0 && text == "3"));
 }
 
 #[test]

@@ -333,6 +333,30 @@ pub(crate) fn resolve_counted(
     map: &mut SourceMap,
     loader: &mut dyn SourceLoader,
 ) -> (Model, Vec<Diagnostic>, usize) {
+    let mut statements = Vec::with_capacity(model.statements.len());
+    let (diags, dropped) = resolve_into(model, file, map, loader, &mut |stmt| {
+        statements.push(stmt.clone())
+    });
+    (
+        Model {
+            statements,
+            suppressed: Vec::new(),
+        },
+        diags,
+        dropped,
+    )
+}
+
+/// [`resolve_counted`] that hands each statement of the result to `out`, in
+/// order, instead of collecting copies. [`crate::load`] passes them straight
+/// to the expand pass, so the resolved list is never held whole.
+pub(crate) fn resolve_into(
+    model: &Model,
+    file: FileId,
+    map: &mut SourceMap,
+    loader: &mut dyn SourceLoader,
+    out: &mut dyn FnMut(&Stmt),
+) -> (Vec<Diagnostic>, usize) {
     let name = map.name(file).to_string();
     let key = loader.identity(&name);
     let mut resolver = Resolver {
@@ -352,17 +376,8 @@ pub(crate) fn resolve_counted(
         emitted: (0, 0),
         too_much: false,
     };
-    let mut statements = Vec::new();
-    resolver.statements(&model.statements, &mut statements);
-    let (diags, dropped) = resolver.diags.finish();
-    (
-        Model {
-            statements,
-            suppressed: Vec::new(),
-        },
-        diags,
-        dropped,
-    )
+    resolver.statements(&model.statements, out);
+    resolver.diags.finish()
 }
 
 /// A file being included.
@@ -407,7 +422,7 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    fn statements(&mut self, input: &[Stmt], out: &mut Vec<Stmt>) {
+    fn statements(&mut self, input: &[Stmt], out: &mut dyn FnMut(&Stmt)) {
         for stmt in input {
             match &stmt.kind {
                 StmtKind::Include { path, path_span } => self.include(stmt, path, *path_span, out),
@@ -421,9 +436,9 @@ impl Resolver<'_> {
                             self.report(INCLUDE_IN_BLOCK, inner.span, message, None);
                         }
                     }
-                    out.push(stmt.clone());
+                    out(stmt);
                 }
-                _ => out.push(stmt.clone()),
+                _ => out(stmt),
             }
         }
     }
@@ -450,7 +465,7 @@ impl Resolver<'_> {
         false
     }
 
-    fn include(&mut self, stmt: &Stmt, path: &str, path_span: Span, out: &mut Vec<Stmt>) {
+    fn include(&mut self, stmt: &Stmt, path: &str, path_span: Span, out: &mut dyn FnMut(&Stmt)) {
         if !self.counted(stmt) {
             return;
         }

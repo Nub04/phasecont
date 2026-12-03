@@ -86,13 +86,32 @@ pub fn expand(model: &Model) -> (Model, Vec<Diagnostic>) {
 /// [`expand()`] without the summary error; also returns the number of
 /// diagnostics that were not stored.
 pub(crate) fn expand_counted(model: &Model) -> (Model, Vec<Diagnostic>, usize) {
+    expand_fed(
+        model.suppressed.clone(),
+        model.statements.len(),
+        |emit: &mut dyn FnMut(&Stmt)| {
+            for stmt in &model.statements {
+                emit(stmt);
+            }
+        },
+    )
+}
+
+/// [`expand_counted`] for statements that `feed` hands over one at a time, in
+/// order, starting from the names `suppressed`. `capacity` is the number of
+/// statements expected out. The result is the same as expanding the list of
+/// those statements.
+pub(crate) fn expand_fed(
+    suppressed: Vec<SuppressedName>,
+    capacity: usize,
+    feed: impl FnOnce(&mut dyn FnMut(&Stmt)),
+) -> (Model, Vec<Diagnostic>, usize) {
     let mut x = Expander {
-        suppressed: model.suppressed.clone(),
+        out: Vec::with_capacity(capacity),
+        suppressed,
         ..Expander::default()
     };
-    for stmt in &model.statements {
-        x.statement(stmt);
-    }
+    feed(&mut |stmt| x.statement(stmt));
     let (diags, dropped) = x.diags.finish();
     (
         Model {

@@ -537,12 +537,12 @@ pub enum StmtKind {
     Ode {
         name: Ident,
         form: OdeForm,
-        rhs: Expr,
+        rhs: Box<Expr>,
     },
     /// `x(t+1)=rhs`.
-    Map { name: Ident, rhs: Expr },
+    Map { name: Ident, rhs: Box<Expr> },
     /// `x(0)=value`.
-    InitValue { name: Ident, value: Value },
+    InitValue { name: Ident, value: Box<Value> },
     /// `init x=1,y=2`.
     Init { entries: Vec<Entry> },
     /// `par a=1,b=2`.
@@ -550,24 +550,24 @@ pub enum StmtKind {
     /// `number c=3`.
     Number { entries: Vec<Entry> },
     /// `!name=rhs`.
-    Derived { name: Ident, rhs: Expr },
+    Derived { name: Ident, rhs: Box<Expr> },
     /// `name=rhs`.
-    Fixed { name: Ident, rhs: Expr },
+    Fixed { name: Ident, rhs: Box<Expr> },
     /// `aux name=rhs`.
-    Aux { name: Ident, rhs: Expr },
+    Aux { name: Ident, rhs: Box<Expr> },
     /// `f(u,v)=rhs`. The name and the parameters have no index.
     Function {
         name: Ident,
         params: Vec<Ident>,
-        rhs: Expr,
+        rhs: Box<Expr>,
     },
     /// `table name % npts lo hi rhs`.
     Table {
         name: Ident,
-        npts: Value,
-        lo: Value,
-        hi: Value,
-        rhs: Expr,
+        npts: Box<Value>,
+        lo: Box<Value>,
+        hi: Box<Value>,
+        rhs: Box<Expr>,
     },
     /// `@ name=value ...`.
     Options { entries: Vec<RawAssign> },
@@ -581,7 +581,7 @@ pub enum StmtKind {
     /// `global sign cond {name=expr; ...}`, with `sign` -1, 0 or 1.
     Global {
         sign: i8,
-        cond: Expr,
+        cond: Box<Expr>,
         assigns: Vec<Assign>,
     },
     /// `markov name n`, then `n` rows of `n` entries each. `lines` holds the
@@ -627,15 +627,15 @@ impl StmtKind {
             Self::Ode { name, form, rhs } => Self::Ode {
                 name: name.strip_spans(),
                 form: *form,
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Map { name, rhs } => Self::Map {
                 name: name.strip_spans(),
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::InitValue { name, value } => Self::InitValue {
                 name: name.strip_spans(),
-                value: value.strip_spans(),
+                value: Box::new(value.strip_spans()),
             },
             Self::Init { entries: e } => Self::Init {
                 entries: entries(e),
@@ -648,20 +648,20 @@ impl StmtKind {
             },
             Self::Derived { name, rhs } => Self::Derived {
                 name: name.strip_spans(),
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Fixed { name, rhs } => Self::Fixed {
                 name: name.strip_spans(),
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Aux { name, rhs } => Self::Aux {
                 name: name.strip_spans(),
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Function { name, params, rhs } => Self::Function {
                 name: name.strip_spans(),
                 params: params.iter().map(Ident::strip_spans).collect(),
-                rhs: rhs.strip_spans(),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Table {
                 name,
@@ -671,10 +671,10 @@ impl StmtKind {
                 rhs,
             } => Self::Table {
                 name: name.strip_spans(),
-                npts: npts.strip_spans(),
-                lo: lo.strip_spans(),
-                hi: hi.strip_spans(),
-                rhs: rhs.strip_spans(),
+                npts: Box::new(npts.strip_spans()),
+                lo: Box::new(lo.strip_spans()),
+                hi: Box::new(hi.strip_spans()),
+                rhs: Box::new(rhs.strip_spans()),
             },
             Self::Options { entries } => Self::Options {
                 entries: raw(entries),
@@ -693,7 +693,7 @@ impl StmtKind {
                 assigns,
             } => Self::Global {
                 sign: *sign,
-                cond: cond.strip_spans(),
+                cond: Box::new(cond.strip_spans()),
                 assigns: assigns.iter().map(Assign::strip_spans).collect(),
             },
             Self::Markov {

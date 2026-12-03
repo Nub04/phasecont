@@ -125,7 +125,7 @@ fn model(statements: Vec<Stmt>) -> Model {
 fn expr_text(e: Expr) -> String {
     let m = model(vec![stmt(StmtKind::Fixed {
         name: ident("x"),
-        rhs: e,
+        rhs: Box::new(e),
     })]);
     let text = write(&m);
     text.strip_prefix("x=")
@@ -319,7 +319,7 @@ fn power_chains_keep_their_parentheses() {
         panic!()
     };
     assert!(matches!(
-        rhs,
+        &**rhs,
         Expr::Binary {
             op: BinaryOp::StarStar,
             ..
@@ -404,7 +404,7 @@ fn implicit_multiplication_is_written_as_juxtaposition() {
     assert_eq!(expr_text(e.clone()), "2e + 1");
     assert_round_trip(&model(vec![stmt(StmtKind::Fixed {
         name: ident("x"),
-        rhs: e,
+        rhs: Box::new(e),
     })]));
     assert_eq!(canon("2e+x"), "2e + x");
     assert_eq!(canon("2*e1"), "2*e1");
@@ -773,7 +773,7 @@ fn error_nodes_write_text_that_reparses_with_an_error() {
     let e = bin(BinaryOp::Add, name("a"), Expr::Error { span: DUMMY_SPAN });
     let m = model(vec![stmt(StmtKind::Fixed {
         name: ident("x"),
-        rhs: e,
+        rhs: Box::new(e),
     })]);
     let text = write(&m);
     let (_, diags) = parse(&text, FILE);
@@ -784,7 +784,7 @@ fn error_nodes_write_text_that_reparses_with_an_error() {
 
     let m = model(vec![stmt(StmtKind::InitValue {
         name: ident("x"),
-        value: Value::Error { span: DUMMY_SPAN },
+        value: Box::new(Value::Error { span: DUMMY_SPAN }),
     })]);
     let text = write(&m);
     let (_, diags) = parse(&text, FILE);
@@ -933,15 +933,15 @@ fn hand_built_statements_round_trip() {
         stmt(StmtKind::Ode {
             name: indexed("x", range(0, 2)),
             form: OdeForm::Prime,
-            rhs: bin(
+            rhs: Box::new(bin(
                 BinaryOp::Sub,
                 Expr::Name(indexed("x", var(IndexOp::Add, 1))),
                 Expr::Index(var(IndexOp::Mul, 2)),
-            ),
+            )),
         }),
         stmt(StmtKind::Global {
             sign: 0,
-            cond: unary(UnaryOp::Neg, name("y")),
+            cond: Box::new(unary(UnaryOp::Neg, name("y"))),
             assigns: vec![Assign {
                 name: ident("y"),
                 rhs: num(0.0),
@@ -974,7 +974,7 @@ fn hand_built_statements_round_trip() {
             range_span: DUMMY_SPAN,
             body: vec![stmt(StmtKind::Aux {
                 name: indexed("r", var(IndexOp::None, 0)),
-                rhs: Expr::Index(var(IndexOp::Sub, 0)),
+                rhs: Box::new(Expr::Index(var(IndexOp::Sub, 0))),
             })],
         }),
     ]);
@@ -1483,14 +1483,14 @@ fn declaring_stmt(ctx: Ctx, name: BoxedStrategy<Ident>) -> BoxedStrategy<Stmt> {
             } else {
                 OdeForm::Prime
             };
-            stmt(StmtKind::Ode { name, form, rhs })
+            stmt(StmtKind::Ode { name, form, rhs: Box::new(rhs) })
         }),
-        1 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Map { name, rhs })),
+        1 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Map { name, rhs: Box::new(rhs) })),
         1 => (name.clone(), value(ctx))
-            .prop_map(|(name, value)| stmt(StmtKind::InitValue { name, value })),
-        1 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Derived { name, rhs })),
-        2 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Fixed { name, rhs })),
-        1 => (name.clone(), e).prop_map(|(name, rhs)| stmt(StmtKind::Aux { name, rhs })),
+            .prop_map(|(name, value)| stmt(StmtKind::InitValue { name, value: Box::new(value) })),
+        1 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Derived { name, rhs: Box::new(rhs) })),
+        2 => (name.clone(), e.clone()).prop_map(|(name, rhs)| stmt(StmtKind::Fixed { name, rhs: Box::new(rhs) })),
+        1 => (name.clone(), e).prop_map(|(name, rhs)| stmt(StmtKind::Aux { name, rhs: Box::new(rhs) })),
         1 => with_comment(
             (name.clone(), prop::option::of(value(ctx)))
                 .prop_map(|(name, value)| StmtKind::Par {
@@ -1612,20 +1612,20 @@ fn top_stmt(pool: &'static [&'static str]) -> BoxedStrategy<Stmt> {
         ),
         1 => entries(ctx, false).prop_map(|entries| stmt(StmtKind::Init { entries })),
         1 => (pool_name(ctx), prop::collection::vec(pool_name(ctx), 1..4), e.clone())
-            .prop_map(|(name, params, rhs)| stmt(StmtKind::Function { name, params, rhs })),
+            .prop_map(|(name, params, rhs)| stmt(StmtKind::Function { name, params, rhs: Box::new(rhs) })),
         1 => (pool_name(ctx), 1u32..200, value_num(), value_num(), e.clone()).prop_map(
             |(name, n, lo, hi, rhs)| {
                 let n = f64::from(n);
                 stmt(StmtKind::Table {
                     name,
-                    npts: Value::Num {
+                    npts: Box::new(Value::Num {
                         value: n,
                         text: format_number(n),
                         span: DUMMY_SPAN,
-                    },
-                    lo,
-                    hi,
-                    rhs,
+                    }),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    rhs: Box::new(rhs),
                 })
             }
         ),
@@ -1654,7 +1654,7 @@ fn top_stmt(pool: &'static [&'static str]) -> BoxedStrategy<Stmt> {
                 1..3
             )
         )
-            .prop_map(|(sign, cond, assigns)| stmt(StmtKind::Global { sign, cond, assigns })),
+            .prop_map(|(sign, cond, assigns)| stmt(StmtKind::Global { sign, cond: Box::new(cond), assigns })),
         1 => markov_stmt(ctx),
         1 => prop::collection::vec(pool_name(ctx), 1..4)
             .prop_map(|names| stmt(StmtKind::Wiener { names })),

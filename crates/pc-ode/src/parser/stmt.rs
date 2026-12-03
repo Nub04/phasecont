@@ -936,7 +936,14 @@ impl StmtParser<'_> {
                     return None;
                 }
                 let rhs = self.expr();
-                Some(self.end_statement(start, StmtKind::Aux { name, rhs }, false))
+                Some(self.end_statement(
+                    start,
+                    StmtKind::Aux {
+                        name,
+                        rhs: Box::new(rhs),
+                    },
+                    false,
+                ))
             }
             Keyword::Wiener => {
                 self.advance();
@@ -1280,10 +1287,10 @@ impl StmtParser<'_> {
         let (npts, lo, hi) = (next(), next(), next());
         let kind = StmtKind::Table {
             name,
-            npts,
-            lo,
-            hi,
-            rhs: rhs.unwrap_or(Expr::Error { span: point }),
+            npts: Box::new(npts),
+            lo: Box::new(lo),
+            hi: Box::new(hi),
+            rhs: Box::new(rhs.unwrap_or(Expr::Error { span: point })),
         };
         Some(self.end_statement(start, kind, false))
     }
@@ -1366,7 +1373,7 @@ impl StmtParser<'_> {
         }
         let kind = StmtKind::Global {
             sign,
-            cond,
+            cond: Box::new(cond),
             assigns,
         };
         Some(self.end_statement(start, kind, false))
@@ -1758,7 +1765,14 @@ impl StmtParser<'_> {
                     return None;
                 }
                 let rhs = self.expr();
-                return Some(self.end_statement(start, StmtKind::Derived { name, rhs }, false));
+                return Some(self.end_statement(
+                    start,
+                    StmtKind::Derived {
+                        name,
+                        rhs: Box::new(rhs),
+                    },
+                    false,
+                ));
             }
             TokenKind::Name(_) => {}
             _ => return self.unrecognized(),
@@ -1769,7 +1783,7 @@ impl StmtParser<'_> {
             let kind = StmtKind::Ode {
                 name,
                 form: OdeForm::Ddt,
-                rhs,
+                rhs: Box::new(rhs),
             };
             return Some(self.end_statement(start, kind, false));
         }
@@ -1785,7 +1799,7 @@ impl StmtParser<'_> {
                 let kind = StmtKind::Ode {
                     name,
                     form: OdeForm::Prime,
-                    rhs,
+                    rhs: Box::new(rhs),
                 };
                 Some(self.end_statement(start, kind, false))
             }
@@ -1793,7 +1807,14 @@ impl StmtParser<'_> {
             TokenKind::Eq => {
                 self.advance();
                 let rhs = self.expr();
-                Some(self.end_statement(start, StmtKind::Fixed { name, rhs }, false))
+                Some(self.end_statement(
+                    start,
+                    StmtKind::Fixed {
+                        name,
+                        rhs: Box::new(rhs),
+                    },
+                    false,
+                ))
             }
             // `dy[2]/dt=`: the name is `y[2]`.
             TokenKind::Slash if self.ddt_fixed_index(&name) => {
@@ -1803,7 +1824,7 @@ impl StmtParser<'_> {
                 let kind = StmtKind::Ode {
                     name,
                     form: OdeForm::Ddt,
-                    rhs,
+                    rhs: Box::new(rhs),
                 };
                 Some(self.end_statement(start, kind, false))
             }
@@ -1914,7 +1935,14 @@ impl StmtParser<'_> {
                 return None;
             }
             let rhs = self.expr();
-            return Some(self.end_statement(start, StmtKind::Map { name, rhs }, false));
+            return Some(self.end_statement(
+                start,
+                StmtKind::Map {
+                    name,
+                    rhs: Box::new(rhs),
+                },
+                false,
+            ));
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num(_)) && src_at(self, 1) == "0" && close(self, 2) {
@@ -1925,7 +1953,10 @@ impl StmtParser<'_> {
                 return None;
             }
             let value = self.list_value(true, None);
-            let kind = StmtKind::InitValue { name, value };
+            let kind = StmtKind::InitValue {
+                name,
+                value: Box::new(value),
+            };
             return Some(self.end_statement(start, kind, false));
         }
         // `x(t)`: a Volterra equation.
@@ -1985,7 +2016,11 @@ impl StmtParser<'_> {
             return None;
         }
         let rhs = self.expr();
-        let kind = StmtKind::Function { name, params, rhs };
+        let kind = StmtKind::Function {
+            name,
+            params,
+            rhs: Box::new(rhs),
+        };
         Some(self.end_statement(start, kind, false))
     }
 

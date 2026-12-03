@@ -72,12 +72,20 @@ pub struct Loaded {
 pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) -> Loaded {
     let (template, mut diagnostics, mut dropped) =
         parser::stmt::parse_bounded(map.text(file), file, true, MAX_DIAGNOSTICS);
-    let (resolved, include_diags, n) = include::resolve_counted(&template, file, map, loader);
+    // The include pass hands each statement straight to the expand pass, so
+    // only the template and the expanded list are held whole.
+    let mut included = (Vec::new(), 0);
+    let (expanded, expand_diags, n) = expand::expand_fed(
+        Vec::new(),
+        template.statements.len(),
+        |emit: &mut dyn FnMut(&Stmt)| {
+            included = include::resolve_into(&template, file, map, loader, emit);
+        },
+    );
+    let (include_diags, n_included) = included;
     diagnostics.extend(include_diags);
-    dropped += n;
-    let (expanded, expand_diags, n) = expand::expand_counted(&resolved);
     diagnostics.extend(expand_diags);
-    dropped += n;
+    dropped += n_included + n;
     let (info, check_diags, n) = check::check_counted(&expanded);
     diagnostics.extend(check_diags);
     dropped += n;

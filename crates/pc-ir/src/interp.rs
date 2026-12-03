@@ -664,7 +664,7 @@ impl Interp {
             match &s.kind {
                 StmtKind::Ode { name, rhs, .. } | StmtKind::Map { name, rhs } => {
                     it.states.insert(name.key.clone(), it.f.len());
-                    it.f.push(rhs.clone());
+                    it.f.push((**rhs).clone());
                 }
                 StmtKind::Par { entries } => {
                     for e in entries {
@@ -678,14 +678,14 @@ impl Interp {
                     }
                 }
                 StmtKind::Derived { name, rhs } | StmtKind::Fixed { name, rhs } => {
-                    it.named.insert(name.key.clone(), rhs.clone());
+                    it.named.insert(name.key.clone(), (**rhs).clone());
                 }
-                StmtKind::Aux { rhs, .. } => it.aux.push(rhs.clone()),
+                StmtKind::Aux { rhs, .. } => it.aux.push((**rhs).clone()),
                 StmtKind::Function { name, params, rhs } => {
                     let def = FuncDef {
                         name: name.text.clone(),
                         params: params.iter().map(|p| p.key.clone()).collect(),
-                        body: rhs.clone(),
+                        body: (**rhs).clone(),
                         recursive: info.recursive.contains(&name.key),
                     };
                     it.funcs.insert(name.key.clone(), def);

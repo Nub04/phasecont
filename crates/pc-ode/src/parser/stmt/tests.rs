@@ -182,7 +182,7 @@ fn formulas() {
         StmtKind::Ode {
             name: ident("x"),
             form: OdeForm::Prime,
-            rhs: neg(v("x")),
+            rhs: Box::new(neg(v("x"))),
         }
     );
     assert_eq!(
@@ -190,35 +190,35 @@ fn formulas() {
         StmtKind::Ode {
             name: ident("x"),
             form: OdeForm::Ddt,
-            rhs: neg(v("x")),
+            rhs: Box::new(neg(v("x"))),
         }
     );
     assert_eq!(
         clean_one("x(t+1)=a*x"),
         StmtKind::Map {
             name: ident("x"),
-            rhs: bin(B::Mul, v("a"), v("x")),
+            rhs: Box::new(bin(B::Mul, v("a"), v("x"))),
         }
     );
     assert_eq!(
         clean_one("x(0)=0.5"),
         StmtKind::InitValue {
             name: ident("x"),
-            value: num("0.5"),
+            value: Box::new(num("0.5")),
         }
     );
     assert_eq!(
         clean_one("!c=a*2"),
         StmtKind::Derived {
             name: ident("c"),
-            rhs: bin(B::Mul, v("a"), n("2")),
+            rhs: Box::new(bin(B::Mul, v("a"), n("2"))),
         }
     );
     assert_eq!(
         clean_one("w=a+1"),
         StmtKind::Fixed {
             name: ident("w"),
-            rhs: bin(B::Add, v("a"), n("1")),
+            rhs: Box::new(bin(B::Add, v("a"), n("1"))),
         }
     );
     assert_eq!(
@@ -226,7 +226,7 @@ fn formulas() {
         StmtKind::Function {
             name: ident("f"),
             params: vec![ident("u"), ident("v")],
-            rhs: bin(B::Add, v("u"), v("v")),
+            rhs: Box::new(bin(B::Add, v("u"), v("v"))),
         }
     );
 }
@@ -243,14 +243,14 @@ fn ddt_needs_a_letter_after_d_and_no_j_index() {
 fn keyword_letter_names_are_formulas() {
     let fixed = |name: &str, value: &str| StmtKind::Fixed {
         name: ident(name),
-        rhs: n(value),
+        rhs: Box::new(n(value)),
     };
     assert_eq!(
         clean_one("p'=1"),
         StmtKind::Ode {
             name: ident("p"),
             form: OdeForm::Prime,
-            rhs: n("1"),
+            rhs: Box::new(n("1")),
         }
     );
     assert_eq!(clean_one("a=1"), fixed("a", "1"));
@@ -263,7 +263,7 @@ fn keyword_letter_names_are_formulas() {
         clean_one("t(0)=1"),
         StmtKind::InitValue {
             name: ident("t"),
-            value: num("1"),
+            value: Box::new(num("1")),
         }
     );
 }
@@ -284,7 +284,7 @@ fn every_keyword_abbreviation() {
     }
     let aux = StmtKind::Aux {
         name: ident("e"),
-        rhs: v("x"),
+        rhs: Box::new(v("x")),
     };
     for word in ["a", "aux", "ax"] {
         assert_eq!(clean_one(&format!("{word} e=x")), aux, "{word}");
@@ -458,7 +458,7 @@ fn global_markov_wiener_include_comment() {
         clean_one("global -1 x-1 {x=0; y=y+1}"),
         StmtKind::Global {
             sign: -1,
-            cond: bin(B::Sub, v("x"), n("1")),
+            cond: Box::new(bin(B::Sub, v("x"), n("1"))),
             assigns: vec![
                 Assign {
                     name: ident("x"),
@@ -527,10 +527,10 @@ fn table_forms() {
         clean_one("table f % 51 -1 1 t^2"),
         StmtKind::Table {
             name: ident("f"),
-            npts: num("51"),
-            lo: num("-1"),
-            hi: num("1"),
-            rhs: bin(B::Pow, v("t"), n("2")),
+            npts: Box::new(num("51")),
+            lo: Box::new(num("-1")),
+            hi: Box::new(num("1")),
+            rhs: Box::new(bin(B::Pow, v("t"), n("2"))),
         }
     );
     assert_eq!(
@@ -553,7 +553,7 @@ fn blocks() {
                 kind: StmtKind::Ode {
                     name: ident_j("x"),
                     form: OdeForm::Prime,
-                    rhs: neg(Expr::Name(ident_j("x"))),
+                    rhs: Box::new(neg(Expr::Name(ident_j("x")))),
                 },
                 comment: None,
                 span: DUMMY_SPAN,
@@ -589,7 +589,7 @@ fn done_ends_the_file() {
             StmtKind::Ode {
                 name: ident("x"),
                 form: OdeForm::Prime,
-                rhs: n("1"),
+                rhs: Box::new(n("1")),
             },
             StmtKind::Done,
         ]
@@ -829,7 +829,7 @@ fn constant_index_on_a_left_side() {
         StmtKind::Ode {
             name: id("y"),
             form: OdeForm::Ddt,
-            rhs: n("1"),
+            rhs: Box::new(n("1")),
         }
     );
     assert_eq!(
@@ -837,7 +837,7 @@ fn constant_index_on_a_left_side() {
         StmtKind::Ode {
             name: id("y"),
             form: OdeForm::Prime,
-            rhs: n("1"),
+            rhs: Box::new(n("1")),
         }
     );
     assert_eq!(
@@ -850,7 +850,7 @@ fn constant_index_on_a_left_side() {
                 }),
                 ..ident("f")
             },
-            rhs: n("1"),
+            rhs: Box::new(n("1")),
         }
     );
     // A function name takes the index, too.
@@ -1501,7 +1501,7 @@ fn coverage_gaps() {
         StmtKind::Ode {
             name: ident("x"),
             form: OdeForm::Prime,
-            rhs: bin(B::Add, v("a"), v("b")),
+            rhs: Box::new(bin(B::Add, v("a"), v("b"))),
         }
     );
 }
