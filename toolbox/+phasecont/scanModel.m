@@ -41,7 +41,9 @@ function R = scanModel(source, options)
 %     SCAN007 warning  @ option dll_lib or dll_fun (recorded, not acted on),
 %                      from lines that start with @ and from the options
 %                      the engine recorded (no line for those, for example
-%                      an option on a line joined by a backslash)
+%                      an option on a line joined by a backslash); also a
+%                      row with no line when the engine's options cannot
+%                      be read
 %     SCAN008 info     @ option logfile, output or backimage (recorded, not
 %                      acted on), found like SCAN007
 %     SCAN009 warning  statement the engine does not support (ODE0028 to
@@ -165,8 +167,10 @@ end
 
 % SCAN002 and SCAN003
 bidi = c == 1564 | (c >= 8234 & c <= 8238) | (c >= 8294 & c <= 8297);
-idx = 1:numel(c);
-zero = (c >= 8203 & c <= 8207) | (c == 65279 & idx > 1);
+zero = (c >= 8203 & c <= 8207) | c == 65279;
+if bomAtStart
+    zero(1) = false;
+end
 hits = find(bidi);
 for p = hits(1:min(numel(hits), maxShown))
     add("SCAN002", lineAt(p), sprintf( ...
@@ -247,15 +251,13 @@ if longest > 1000
         "the longest line, line %d, has %d characters.", longestAt, longest));
 end
 
-% SCAN006
-[tok, st] = regexp(cn, '^[ \t]*#include[ \t]+([^\r\n]*?)[ \t]*\r?$', ...
-    "tokens", "start", "lineanchors");
-for k = 1:numel(tok)
-    if ~room("SCAN006")
-        bump("SCAN006", numel(tok) - k + 1);
-        break
-    end
-    path = string(tok{k}{1});
+% SCAN006: the starts and ends of every #include line, and the path of the
+% first 20 only.
+incPattern = '^[ \t]*#include[ \t]+([^\r\n]*?)[ \t]*\r?$';
+[st, en] = regexp(cn, incPattern, "start", "end", "lineanchors");
+for k = 1:min(numel(st), maxShown)
+    tok = regexp(cn(st(k):en(k)), incPattern, "tokens", "once");
+    path = string(tok{1});
     marks = strings(1, 0);
     if startsWith(path, ["/" "\"])
         marks(end + 1) = "absolute"; %#ok<AGROW>
@@ -275,6 +277,7 @@ for k = 1:numel(tok)
     end
     add("SCAN006", lineAt(st(k)), msg);
 end
+bump("SCAN006", numel(st) - min(numel(st), maxShown));
 
 % SCAN007 and SCAN008, from the text: the options on lines that start with
 % '@'. The work is two regexps over the text and does not grow with the
@@ -343,7 +346,11 @@ if id ~= 0
     try
         info = jsondecode(pckern("model_info", id));
         if isfield(info, "options") && ~isempty(info.options)
-            engineOptions = info.options;
+            opts = info.options;
+            if iscell(opts)
+                opts = [opts{:}];
+            end
+            engineOptions = struct("name", {opts.name}, "value", {opts.value});
         end
     catch err
         infoError = string(err.message);
@@ -391,20 +398,18 @@ for k = 1:numel(entries)
     end
 end
 engineKeys = ["dll_lib" "dll_fun" "logfile" "output" "backimage"];
+if ~isempty(engineOptions)
+    engineNames = lower(string({engineOptions.name}));
+    engineOptions = engineOptions(ismember(engineNames, engineKeys));
+end
 for k = 1:numel(engineOptions)
-    if iscell(engineOptions)
-        o = engineOptions{k};
-    else
-        o = engineOptions(k);
-    end
-    key = lower(string(o.name));
-    if ~any(key == engineKeys)
-        continue
-    end
-    value = string(o.value);
-    % Listed already when the text pass found the same pair.
+    key = lower(string(engineOptions(k).name));
+    value = string(engineOptions(k).value);
+    % Listed already when the text pass found the same pair: the key in any
+    % case, the value in its own case, followed by what ends a value in the
+    % text pass or by the backslash where the engine ends it.
     pairPattern = ['(?i)(?<![A-Za-z0-9_])' regexptranslate("escape", char(key)) ...
-        '[ \t]*=[ \t]*' regexptranslate("escape", char(value)) '(?=[,\s]|$)'];
+        '[ \t]*=[ \t]*(?-i)' regexptranslate("escape", char(value)) '(?=[,\s\\]|$)'];
     if ~isempty(regexp(optText, pairPattern, "once"))
         continue
     end

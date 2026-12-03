@@ -700,5 +700,38 @@ classdef ScanModelTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        function aValueBeforeABackslashIsListedOnce(testCase)
+            % The text pass keeps the backslash in the value; the engine
+            % stops the value there. One option, one row.
+            text = "par s=10" + newline + "x'=-s*x" + newline + ...
+                "@ dll_lib=a\" + newline + "total=10" + newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN007")), 1);
+        end
+
+        function aJoinedValueInOtherCaseIsListed(testCase)
+            % The engine keeps the last value, A; the text shows only a.
+            text = "par s=10" + newline + "x'=-s*x" + newline + ...
+                "@ dll_lib=a" + newline + "@ total=10 \" + newline + ...
+                "dll_lib=A" + newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            rows = testCase.rule(R, "SCAN007");
+            testCase.verifyEqual(height(rows), 2);
+            testCase.verifyTrue(any(contains(rows.Message, "dll_lib=A")));
+            testCase.verifyTrue(any(contains(rows.Message, "dll_lib=a")));
+        end
+
+        function manyIncludeLinesAreCounted(testCase)
+            lines = compose("#include m%d.ode", (1:25)');
+            R = phasecont.scanModel(Text = strjoin(lines, newline) + newline + ...
+                testCase.Lorenz);
+            rows = testCase.rule(R, "SCAN006");
+            testCase.verifyEqual(height(rows), 21);
+            testCase.verifyEqual(rows.Line(1:20), (1:20)');
+            testCase.verifySubstring(rows.Message(1), "m1.ode");
+            testCase.verifySubstring(rows.Message(20), "m20.ode");
+            testCase.verifySubstring(rows.Message(end), "5 more");
+        end
     end
 end
