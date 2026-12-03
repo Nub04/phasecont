@@ -129,30 +129,49 @@ counts = containers.Map("KeyType", "char", "ValueType", "double");
 maxShown = 20;
 
 c = char(text);
+% One uint8 of flags per character, set with bitor and read with bitand, in
+% place of one logical array per class: 1 byte a character for all of them.
+NL = uint8(1);      % a line break
+BIDI = uint8(2);    % a bidirectional control (SCAN002)
+ZERO = uint8(4);    % a zero-width or direction mark (SCAN003, SCAN012)
 % The engine's lexer ends a line at LF, at CRLF and at a CR that no LF
-% follows, so a lone CR is a line break here too. cn is c with each lone CR
-% turned into LF (same length and positions), for the line-anchored regexps.
-nextLf = [c(2:end) == 10, false];
-isnl = c == 10 | (c == 13 & ~nextLf);
-cn = c;
-cn(isnl) = newline;
+% follows, so a lone CR is a line break here too.
+lf = c == 10;
+flags = uint8(lf | (c == 13 & ~[lf(2:end), false]));
+lf = [];
+flags = bitor(flags, bitshift(uint8(c == 1564 | (c >= 8234 & c <= 8238) | ...
+    (c >= 8294 & c <= 8297)), 1));
+flags = bitor(flags, bitshift(uint8((c >= 8203 & c <= 8207) | c == 65279), 2));
 % The lexer skips a U+FEFF at the very start of the text, so the patterns
-% that look at the start of a line see a blank there.
+% that look at the start of a line see a blank there, and it is no mark.
 bomAtStart = ~isempty(c) && c(1) == 65279;
+if bomAtStart
+    flags(1) = bitand(flags(1), bitcmp(ZERO));
+end
+% cn is c with each lone CR turned into LF (same length and positions), for
+% the line-anchored regexps.
+cn = c;
+cn(bitand(flags, NL) ~= 0) = newline;
 if bomAtStart
     cn(1) = ' ';
 end
-nl = find(isnl);
-lineAt = @(pos) 1 + sum(nl < pos);
-ends = [nl, numel(c) + 1];
-starts = [1, nl + 1];
-lens = ends - starts;
-% A line of a CRLF file does not count its carriage return.
+% Line breaks as uint32 positions; a line number is found by binary search
+% over them (linesOf), not from a running count over the whole text.
+nl = uint32(find(bitand(flags, NL)));
+lineAt = @(pos) linesOf(nl, pos);
+% Line lengths: the gaps between line breaks. A line of a CRLF file does
+% not count its carriage return.
+lens = diff([uint32(0), nl, uint32(numel(c) + 1)]) - 1;
+ends = [nl, uint32(numel(c) + 1)];
 filled = lens > 0;
 cr = false(size(lens));
 cr(filled) = c(ends(filled) - 1) == 13;
-lens = lens - cr;
+ends = []; filled = [];
+lens = lens - uint32(cr);
+cr = [];
 [longest, longestAt] = max(lens);
+longest = double(longest);
+lens = [];
 if isempty(longest)
     longest = 0;
 end
@@ -166,12 +185,7 @@ if ~isempty(pos)
 end
 
 % SCAN002 and SCAN003
-bidi = c == 1564 | (c >= 8234 & c <= 8238) | (c >= 8294 & c <= 8297);
-zero = (c >= 8203 & c <= 8207) | c == 65279;
-if bomAtStart
-    zero(1) = false;
-end
-hits = find(bidi);
+hits = find(bitand(flags, BIDI));
 for p = hits(1:min(numel(hits), maxShown))
     add("SCAN002", lineAt(p), sprintf( ...
         "bidirectional control character U+%04X on line %d; the text may show differently from what it says.", ...
@@ -182,35 +196,16 @@ bump("SCAN002", numel(hits) - min(numel(hits), maxShown));
 % points and the first line. A mark on a '#' comment line is info (SCAN012).
 % Everything else stays a warning: when unsure, warn. All of it is vectorised
 % over the text; no loop runs over characters or lines.
-hits = find(zero);
+hits = find(bitand(flags, ZERO));
 if ~isempty(hits)
-    lineOf = cumsum(isnl) + 1;
-    hl = lineOf(hits);
-    inComment = false(size(hits));
-    % First non-blank (not space, tab, CR or LF) character of each hit line.
-    solid = ~(isnl | c == 32 | c == 9 | c == 13);
-    solid(1) = solid(1) && ~bomAtStart;
-    solidPos = find(solid);
-    solidBefore = cumsum(solid);
-    lineStart = starts(hl);
-    before = zeros(size(lineStart));
-    before(lineStart > 1) = solidBefore(lineStart(lineStart > 1) - 1);
-    k = before + 1;
-    okFirst = k <= numel(solidPos);
-    first = zeros(size(hits));
-    first(okFirst) = solidPos(k(okFirst));
-    okFirst = okFirst & first <= ends(hl) - 1;
-    isHash = false(size(hits));
-    isHash(okFirst) = c(first(okFirst)) == 35;
-    % Not an #include line: any comment that starts with "#include" warns.
-    include = false(size(hits));
-    at = first(isHash);
-    if ~isempty(at)
-        inc = double('#include');
-        win = at(:) + (0:numel(inc) - 1);
-        win(win > numel(c)) = numel(c);
-        include(isHash) = all(double(c(win)) == inc, 2);
-    end
+    hl = linesOf(nl, hits);
+    % A '#' line: the first character that is not a blank (space, tab, CR;
+    % cn has a blank for a BOM at the start) is '#'. Not an #include line:
+    % any comment that starts with "#include" warns.
+    isHash = ismember(hl, linesOf(nl, ...
+        regexp(cn, '^[ \t\r]*#', "end", "lineanchors")));
+    include = ismember(hl, linesOf(nl, ...
+        regexp(cn, '^[ \t\r]*#include', "end", "lineanchors")));
     % The line comes before the done line: the engine's first word of a line
     % that starts with d or D, followed by a blank, a CR, '#' or the line
     % end, and not by '=' (the lexer reads a name of letters, digits, '_' and
@@ -227,20 +222,20 @@ if ~isempty(hits)
     % A backslash on the previous line may join it to this one in the engine
     % (the lexer docs say a backslash anywhere in a comment does), so a line
     % after any line with a backslash warns.
-    bsLines = unique(lineOf(c == 92));
+    bsLines = unique(linesOf(nl, find(c == 92)));
     afterBackslash = ismember(hl - 1, bsLines);
     inComment = isHash & ~include & beforeDone & ~afterBackslash;
-    describe(hits(inComment), lineOf, "SCAN012", ...
+    describe(hits(inComment), "SCAN012", ...
         "on comment lines", "; comments do not change the model");
-    describe(hits(~inComment), lineOf, "SCAN003", ...
+    describe(hits(~inComment), "SCAN003", ...
         "outside plain comment lines", ...
         "; the text may show differently from what it says");
 end
 
 % SCAN004: code points, so a surrogate pair counts once.
-other = c > 127 & ~bidi & ~zero & ~(c == 65279);
-lowSurrogate = c >= 56320 & c <= 57343;
-nOther = sum(other & ~lowSurrogate);
+nOther = nnz(c > 127 & bitand(flags, bitor(BIDI, ZERO)) == 0 & c ~= 65279 & ...
+    ~(c >= 56320 & c <= 57343));
+flags = [];
 if nOther > 0
     add("SCAN004", NaN, sprintf("%d other non-ASCII character(s).", nOther));
 end
@@ -289,11 +284,15 @@ optPattern = ['(?i)(?<![A-Za-z0-9_])(dll_lib|dll_fun|logfile|output|backimage)' 
 [os, oe] = regexp(cn, '^[ \t]*@[^\r\n]*', "start", "end", "lineanchors");
 optText = repmat(newline, size(cn));
 if ~isempty(os)
-    edge = zeros(1, numel(cn) + 1);
+    % +1 where an '@' line starts and -1 after it ends; the running sum is
+    % 1 on the line. The lines do not overlap, so int8 holds the sum.
+    edge = zeros(1, numel(cn) + 1, "int8");
     edge(os) = 1;
     edge(oe + 1) = edge(oe + 1) - 1;
     keep = cumsum(edge(1:end - 1)) > 0;
+    edge = [];
     optText(keep) = cn(keep);
+    keep = [];
 end
 [ms, me] = regexp(optText, optPattern, "start", "end");
 isDll = optText(ms) == 'd' | optText(ms) == 'D';
@@ -478,7 +477,7 @@ if nargout == 0
     clear R
 end
 
-    function describe(pos, lineOf, rid, where, tail)
+    function describe(pos, rid, where, tail)
         % One finding for a rule: count, distinct code points, first line.
         if isempty(pos)
             return
@@ -495,7 +494,7 @@ end
         else
             dNoun = "zero-width or direction marks";
         end
-        dFirst = lineOf(pos(1));
+        dFirst = lineAt(pos(1));
         add(rid, dFirst, sprintf("%d %s %s (%s), the first on line %d%s.", ...
             dN, dNoun, where, dShown, dFirst, tail));
     end
@@ -528,6 +527,17 @@ end
             F(end + 1) = struct("Rule", rid, "Line", rline, "Message", rmsg); %#ok<AGROW>
         end
     end
+end
+
+function L = linesOf(nl, pos)
+% LINESOF The line of each position in pos: one more than the number of line
+% breaks nl (sorted positions) before it. A binary search, so no array the
+% length of the text is made.
+if isempty(nl)
+    L = ones(size(pos));
+else
+    L = discretize(double(pos), [-Inf, double(nl) + 0.5, Inf]);
+end
 end
 
 function printReport(R)
