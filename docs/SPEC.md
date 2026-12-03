@@ -3010,9 +3010,10 @@ Status: built on branch `ode-safety-scan` (2026-12-03). The three limit values a
 
 | Limit | Value | Counts |
 |---|---|---|
-| Tables | 64 | the `table` statements of the model after array expansion |
+| Tables | 10000 | the `table` statements of the model after array expansion |
 | Table points | 4000000 | the points of all tables together, after array expansion |
 | Inlining work | 5000000 | `expr` visits made inside an inlined user function, one budget for the whole lowering |
+| Table evaluations | 750000000 | the nodes a table formula reaches times its points, over all tables; `besselj` and `bessely` weigh `1 + 4 * order` |
 
 The limits sit on top of the older ones: 1000000 points in one table, 16 MiB of model text, and the node, depth, array and include caps. The values are at least 10 times the largest figure in the corpus of `.ode` files of this repository. The engine stops lowering early once the expression graph has passed its node cap. The limits change no result of a model that lowers (the snapshot of `pc-cli parse --json` and `pc-cli ir` over the corpus is identical before and after).
 

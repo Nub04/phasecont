@@ -860,3 +860,42 @@ fn table_evaluation_budget_is_shared_by_all_tables() {
     assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
     assert!(e[0].message.contains("evaluations"), "{e:?}");
 }
+
+#[test]
+fn bessel_order_counts_in_the_table_evaluation_budget() {
+    // `libm::jn` and `yn` take time proportional to the order, so a table of 1000 points
+    // of an order 9999 call must cost far more than 4000 evaluations.
+    for f in ["besselj", "bessely"] {
+        let src = table_src(&format!("table a % 1000 1 20 {f}(9999,t)\n"));
+        let l = loaded(&src);
+        let e = lower_with_evals_limit(&l.expanded, &l.info, 10_000_000)
+            .err()
+            .unwrap_or_else(|| panic!("{f} of order 9999 accepted"));
+        assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
+        assert!(e[0].message.contains("table 0"), "{e:?}");
+    }
+    // The order held in a parameter is weighted at the largest order.
+    let src = table_src("par n=2\ntable a % 1000 1 20 besselj(n,t)\n");
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
+    assert!(m.stats.table_evals > 1000 * 100, "{}", m.stats.table_evals);
+    // A low order stays cheap.
+    let src = table_src("table a % 1000 1 20 besselj(2,t)\n");
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, 100_000).expect("low order lowers");
+    assert!(m.stats.table_evals < 100_000, "{}", m.stats.table_evals);
+}
+
+#[test]
+fn table_evaluation_limit_is_inclusive() {
+    let src = table_src(&format!("{}table a % 1000 0 1 root\n", fixed_tree(8)));
+    let l = loaded(&src);
+    let n = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX)
+        .expect("lowers")
+        .stats
+        .table_evals;
+    lower_with_evals_limit(&l.expanded, &l.info, n).expect("exactly at the limit lowers");
+    lower_with_evals_limit(&l.expanded, &l.info, n - 1)
+        .err()
+        .expect("one over is refused");
+}

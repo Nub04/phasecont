@@ -54,7 +54,8 @@ pub const MAX_INLINE_WORK: usize = 5_000_000;
 /// largest benign generated model needs 72000000 (four tables of 1000000 points, 18 nodes
 /// each, 0.3 s) and the repository corpus 202, so 750000000 is about 10 times the benign
 /// maximum. A table filled to the cap takes 1.7 to 2.5 s for 128-leaf trees of `sin`,
-/// `lgamma`, `erf` or `tanh` (about 512 nodes by 1000000 points), and a model over the cap
+/// `lgamma`, `erf` or `tanh` (about 512 nodes by 1000000 points) and 0.3 s for `besselj`
+/// of order 9999 (weighted by order, see `node_cost`), and a model over the cap
 /// is refused after at most about 3.5 s, with under 40 MB. A text that needs 3000000000
 /// evaluations took 33 s before this limit.
 pub const MAX_TABLE_EVALS: usize = 750_000_000;
@@ -1118,22 +1119,59 @@ fn tabulate<'a>(
         // back below on every path.
         lw.dag.tables = std::mem::take(built);
     }
-    let r = tabulate_in(&mut lw, env, rhs, npts, lo, hi, span);
+    let r = tabulate_in(&mut lw, env, id, rhs, npts, lo, hi, span);
     if !clone {
         *built = std::mem::take(&mut lw.dag.tables);
     }
     r
 }
 
+/// Cost of one evaluation of a node, in units of one addition. `besselj` and `bessely` run
+/// a recurrence of as many steps as the order, so a call weighs `1 + 4 * |order|` and a call
+/// whose order is not a constant weighs as the largest order (10000). Not owner-confirmed.
+/// Measured in release with `pc-cli ir`: `besselj(9999, t)` over 1000000 points took 34.9 s
+/// before this weight; at the cap (5200 points, order 9999) it takes 0.33 s, and 0.15 to
+/// 0.25 s for t in 9000 to 11000 or 20000 to 30000.
+fn node_cost(dag: &Dag, id: NodeId) -> usize {
+    const MAX_ORDER: usize = 10_000;
+    match dag.op(id) {
+        Op::Call2(Fn2::BesselJ | Fn2::BesselY, n, _) => {
+            let order = match dag.op(*n) {
+                Op::Const(bits) => {
+                    let t = f64::from_bits(*bits).trunc();
+                    if t.is_finite() && t.abs() <= MAX_ORDER as f64 {
+                        t.abs() as usize
+                    } else {
+                        MAX_ORDER
+                    }
+                }
+                _ => MAX_ORDER,
+            };
+            1 + 4 * order
+        }
+        _ => 1,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn tabulate_in<'a>(
     lw: &mut Lw<'_, 'a>,
     env: &Env<'a>,
+    id: u32,
     rhs: &'a Expr,
     npts: usize,
     lo: f64,
     hi: f64,
     span: Span,
 ) -> Result<Vec<f64>, Vec<IrError>> {
+    if env.evals.get() > env.evals_limit {
+        // An earlier table already went over the budget: skip this formula.
+        let msg = format!(
+            "the tables need more than {} node evaluations to fill; lowering stopped at table {id}",
+            env.evals_limit
+        );
+        return Err(vec![IrError::new(IrErrorKind::TooLarge, span, msg)]);
+    }
     let root = lw.expr(rhs);
     let mut errors = std::mem::take(&mut lw.errors);
     if lw.dag.exceeded() {
@@ -1145,12 +1183,15 @@ fn tabulate_in<'a>(
     }
     let live = live_set(&lw.dag, &[root]);
     let live_ids: Vec<usize> = (0..live.len()).filter(|&i| live[i]).collect();
-    let evals = live_ids.len().saturating_mul(npts);
+    let cost = live_ids.iter().fold(0usize, |acc, &k| {
+        acc.saturating_add(node_cost(&lw.dag, NodeId(k as u32)))
+    });
+    let evals = cost.saturating_mul(npts);
     let total = env.evals.get().saturating_add(evals);
     env.evals.set(total);
     if total > env.evals_limit {
         let msg = format!(
-            "the tables need more than {} node evaluations to fill; lowering stopped there",
+            "the tables need more than {} node evaluations to fill; lowering stopped at table {id}",
             env.evals_limit
         );
         return Err(vec![IrError::new(IrErrorKind::TooLarge, span, msg)]);
