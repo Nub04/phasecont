@@ -39,7 +39,7 @@ pub use include::{
     FsLoader, MAX_INCLUDE_DEPTH, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_INCLUDES,
     MapLoader, SourceLoader, resolve_includes,
 };
-pub use lexer::{Token, TokenKind, lex};
+pub use lexer::{MAX_LINES, Token, TokenKind, lex};
 pub use parser::parse;
 #[doc(hidden)]
 pub use parser::parse_expr_text;

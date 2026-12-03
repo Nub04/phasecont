@@ -3012,6 +3012,7 @@ Status: built on branch `ode-safety-scan` (2026-12-03). The limit values, the Be
 |---|---|---|
 | Tables | 10000 | the `table` statements of the model after array expansion |
 | Table points | 4000000 | the points of all tables together, after array expansion |
+| Lines | 100000 | lines of one file that hold a token (a statement, part of one, or a `#` comment), ODE0079; the lexer stops at the first token past it |
 | Inlining work | 5000000 | `expr` visits made inside an inlined user function or while lowering a table formula, one budget for the whole lowering |
 | Table evaluations | 750000000 | the nodes a table formula reaches times its points, over all tables; `besselj` and `bessely` weigh `1 + 4 * order`, where an order that does not read `t` takes its value at the declared parameters and initial states (not owner-confirmed) and an order that reads `t` weighs as 10000 |
 

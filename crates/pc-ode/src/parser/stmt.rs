@@ -199,7 +199,7 @@ pub(crate) fn parse_bounded(
     main: bool,
     cap: usize,
 ) -> (Model, Vec<Diagnostic>, usize) {
-    let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, None);
+    let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, None, true);
     let mut p = StmtParser {
         file,
         text: src,
@@ -223,7 +223,7 @@ pub(crate) fn parse_bounded(
     // stays, so lex again with the ranges applied before the cap. The tokens
     // are the same both times.
     let (lex_diags, mut dropped) = if lex_dropped > 0 {
-        let (_, diags, dropped) = lex_bounded(file, src, main, cap, Some(&unwanted));
+        let (_, diags, dropped) = lex_bounded(file, src, main, cap, Some(&unwanted), true);
         (diags, dropped)
     } else {
         (lex_diags, 0)

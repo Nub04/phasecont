@@ -26,6 +26,19 @@ pub const BACKSLASH_TEXT: Code = Code(75);
 /// line and joins the next line to it, so that line is part of the comment;
 /// so does PhaseCont, with this warning.
 pub const BACKSLASH_COMMENT: Code = Code(76);
+/// A file with more than [`MAX_LINES`] lines that hold a token.
+pub const TOO_MANY_LINES: Code = Code(79);
+
+/// The most lines of one file that hold a token (a statement, part of one, or
+/// a `#` comment). A line joined to the one before by a backslash counts with
+/// it; blank lines do not count. A statement starts on a line of its own, so
+/// this caps the statements of a file too (PhaseCont choice; the largest model
+/// of the test corpora has about 1100 such lines). It does not bound the
+/// memory of a load alone, since one line can hold a long formula. The lexer
+/// reads the whole file before the parser finds `done`, so lines after `done`
+/// count. It stops at the first token past the limit and reports
+/// [`TOO_MANY_LINES`], so a longer file is refused.
+pub const MAX_LINES: usize = 100_000;
 
 /// What a token is. Text is not stored, except for names: the spelling comes
 /// from the token's span.
@@ -113,7 +126,7 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 /// and does not join the next line; an included file has no such line
 /// (probes `backslash-comment-line1` and `backslash-comment-inc`).
 pub(crate) fn lex_file(file: FileId, text: &str, main: bool) -> (Vec<Token>, Vec<Diagnostic>) {
-    let (tokens, diags, _) = lex_bounded(file, text, main, usize::MAX, None);
+    let (tokens, diags, _) = lex_bounded(file, text, main, usize::MAX, None, false);
     (tokens, diags)
 }
 
@@ -145,12 +158,16 @@ pub(crate) fn in_ranges(ranges: &[(usize, usize)], offset: usize) -> bool {
 /// returns the `cap` that come first by start offset and the number of
 /// others; with a `cap` of `usize::MAX` it returns all of them in emission
 /// order. A diagnostic that `unwanted` contains is neither held nor counted.
+/// With `one_newline`, a run of line breaks gives one `Newline` token, the
+/// first: the parser skips such runs, so it reads the same statements, and a
+/// file of blank lines holds one token instead of one per line.
 pub(crate) fn lex_bounded(
     file: FileId,
     text: &str,
     main: bool,
     cap: usize,
     unwanted: Option<&Unwanted>,
+    one_newline: bool,
 ) -> (Vec<Token>, Vec<Diagnostic>, usize) {
     let mut lexer = Lexer {
         file,
@@ -163,6 +180,9 @@ pub(crate) fn lex_bounded(
         tokens: Vec::new(),
         diags: Keeper::new(cap),
         unwanted,
+        lines: 0,
+        stopped: None,
+        one_newline,
     };
     if main {
         lexer.first_line_end = lexer.line_end(0);
@@ -187,11 +207,17 @@ struct Lexer<'a, 'u> {
     tokens: Vec<Token>,
     diags: Keeper,
     unwanted: Option<&'u Unwanted<'u>>,
+    /// Lines that hold a token so far.
+    lines: usize,
+    /// Where the lexer stopped at [`MAX_LINES`]; nothing after it is read.
+    stopped: Option<usize>,
+    /// Keep only the first `Newline` token of a run (see [`lex_bounded`]).
+    one_newline: bool,
 }
 
 impl Lexer<'_, '_> {
     fn emit(&mut self, d: Diagnostic) {
-        if self.unwanted.is_some_and(|u| u.contains(&d)) {
+        if self.stopped.is_some() || self.unwanted.is_some_and(|u| u.contains(&d)) {
             return;
         }
         self.diags.push(d);
@@ -204,6 +230,9 @@ impl Lexer<'_, '_> {
             self.pos = '\u{feff}'.len_utf8();
         }
         while let Some(&b) = self.bytes.get(self.pos) {
+            if self.stopped.is_some() {
+                break;
+            }
             match b {
                 b' ' | b'\t' => self.skip_blank(1),
                 b'\r' if self.peek(1) == Some(b'\n') => self.single(TokenKind::Newline, 2),
@@ -245,8 +274,13 @@ impl Lexer<'_, '_> {
                 _ => self.stray(),
             }
         }
-        let end = self.text.len();
-        self.push(TokenKind::Eof, end, end);
+        let end = self.stopped.unwrap_or(self.text.len());
+        let span = self.span(end, end);
+        self.tokens.push(Token {
+            kind: TokenKind::Eof,
+            span,
+            preceded_by_blank: self.blank,
+        });
     }
 
     fn peek(&self, offset: usize) -> Option<u8> {
@@ -259,8 +293,37 @@ impl Lexer<'_, '_> {
 
     /// Adds a token and clears the blank flag.
     fn push(&mut self, kind: TokenKind, start: usize, end: usize) {
+        if self.stopped.is_some() {
+            return;
+        }
+        if kind != TokenKind::Newline
+            && self
+                .tokens
+                .last()
+                .is_none_or(|t| t.kind == TokenKind::Newline)
+        {
+            self.lines += 1;
+            if self.lines > MAX_LINES {
+                let message = format!(
+                    "the file has more than {MAX_LINES} lines that hold a statement or a \
+                     comment; nothing from this line on is read, and the model is refused"
+                );
+                self.error(TOO_MANY_LINES, start, end, message);
+                self.stopped = Some(start);
+                return;
+            }
+        }
         if kind == TokenKind::Newline {
             self.active_comment = false;
+            if self.one_newline
+                && self
+                    .tokens
+                    .last()
+                    .is_some_and(|t| t.kind == TokenKind::Newline)
+            {
+                self.blank = false;
+                return;
+            }
         }
         let span = self.span(start, end);
         self.tokens.push(Token {

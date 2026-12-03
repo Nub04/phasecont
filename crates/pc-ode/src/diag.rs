@@ -438,6 +438,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "an `argK` that the function does not declare is read as argument K; XPPAUT 8.2.2 stops on it",
     ),
+    // Lexer, size (`lexer.rs`).
+    (
+        Code(79),
+        Severity::Error,
+        "more lines that hold a statement or a comment than the limit",
+    ),
 ];
 
 #[cfg(test)]

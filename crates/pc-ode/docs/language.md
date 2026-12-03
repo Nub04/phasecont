@@ -23,6 +23,7 @@ Where XPPAUT 8.0 and the manual disagree, the measured behavior wins unless a ru
 - A stray character is an error. That includes any non-ASCII character outside a comment. A backslash is not a stray character: see the first two bullets above.
 - A byte order mark (U+FEFF) at the very start of a file is ignored. Anywhere else it is a stray character (PhaseCont choice).
 - A lone `\r` that is not followed by `\n` ends a line, like `\n` and `\r\n` (PhaseCont choice). A comment stops at the first `\r` or `\n`.
+- A file may have at most 100000 lines that hold a token: a statement, part of one, or a `#` comment (`MAX_LINES`, PhaseCont choice). Blank lines do not count, and a line joined to the one before by a backslash counts with it. A statement starts on a line of its own, so this also caps the statements of a file. It does not bound the memory of a load by itself: a line can hold a long formula, and 16 MiB of formulas in fewer lines still needs several GB. The lexer stops at the first token past the limit, reads nothing after it, and reports error ODE0079 there, so the model is refused. Lines after `done` count too, since the lexer reads the whole file before the parser finds `done`: a short model followed by more than 100000 lines of notes is refused. The largest model of the test corpora has about 1100 such lines. Each file of an include chain has its own limit.
 
 ## Statement classification
 
@@ -440,3 +441,4 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0076 | warning | A backslash in a `#` comment. XPPAUT joins the next line to the comment, so that line is ignored. The message quotes the line. Quick fixes: remove the backslash, or comment out the next line or the chain of lines ([Lines](#lines)). |
 | ODE0077 | warning | A word in an `only` list that is not a state, an `aux` quantity or `t`, or that is already in the list. It is dropped ([The `only` list](#the-only-list)). |
 | ODE0078 | warning | An `argK` in a function body that the function does not declare, with `K` up to its parameter count. PhaseCont reads argument `K`; XPPAUT 8.2.2 stops on it with "illegal expression" ([Names and order](#names-and-order)). |
+| ODE0079 | error | More than 100000 lines of one file hold a token; nothing after the limit is read ([Lines](#lines)). |

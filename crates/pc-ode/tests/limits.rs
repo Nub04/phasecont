@@ -1,9 +1,10 @@
 //! Limits on the work and the output of one pipeline run: the statement and
 //! size caps of the include pass and the diagnostic caps of every pass.
 
+use pc_ode::lexer::TOO_MANY_LINES;
 use pc_ode::{
-    Diagnostic, MAX_DIAGNOSTICS, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MapLoader, SourceMap,
-    TOO_MANY_DIAGNOSTICS, check, expand, load, parse, resolve_includes,
+    Diagnostic, MAX_DIAGNOSTICS, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_LINES, MapLoader,
+    Severity, SourceMap, TOO_MANY_DIAGNOSTICS, check, expand, load, parse, resolve_includes,
 };
 
 fn load_text(top: &str, files: &[(String, String)]) -> pc_ode::Loaded {
@@ -184,4 +185,75 @@ fn a_lone_cr_ends_a_line_in_diagnostic_positions() {
     assert_eq!(map.line_text(id, 4), Some("done"));
     // The comment is a comment of its own: nothing is reported there.
     assert!(loaded.diagnostics.iter().all(|d| d.span.start < 11));
+}
+
+#[test]
+fn a_file_at_the_line_cap_loads() {
+    let text = "# c\n".repeat(MAX_LINES - 1) + "x'=-x\n";
+    let loaded = load_text(&text, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:#?}", loaded.diagnostics);
+    assert_eq!(loaded.template.statements.len(), MAX_LINES);
+}
+
+#[test]
+fn a_file_past_the_line_cap_is_refused_and_read_no_further() {
+    let text = "# c\n".repeat(MAX_LINES) + "x'=-x\n" + &"# d\n".repeat(1000);
+    let loaded = load_text(&text, &[]);
+    let errors: Vec<_> = loaded
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{:#?}", loaded.diagnostics);
+    assert_eq!(errors[0].code, TOO_MANY_LINES);
+    // It sits on the first token past the cap, the ODE line.
+    assert_eq!(errors[0].span.start, "# c\n".len() * MAX_LINES);
+    assert_eq!(loaded.template.statements.len(), MAX_LINES);
+}
+
+#[test]
+fn blank_and_joined_lines_do_not_count_toward_the_line_cap() {
+    // Blank lines hold no token; a backslash joins a line to the one before.
+    // Counted line by line, the joined `par` lines alone pass the cap.
+    let text = "\n \t\r\n".repeat(MAX_LINES)
+        + "x'=-x+\\\n0\n"
+        + &"par a=1,\\\nb=2\n".repeat(MAX_LINES / 2);
+    let loaded = load_text(&text, &[]);
+    assert_eq!(
+        count(&loaded.diagnostics, TOO_MANY_LINES),
+        0,
+        "{:#?}",
+        &loaded.diagnostics[..loaded.diagnostics.len().min(3)]
+    );
+}
+
+#[test]
+fn the_largest_text_of_comment_lines_stops_at_the_line_cap() {
+    // 16 MiB of bare `#` lines: 8 million statements without the cap.
+    let text = "#\n".repeat(8 * 1024 * 1024);
+    let loaded = load_text(&text, &[]);
+    assert_eq!(count(&loaded.diagnostics, TOO_MANY_LINES), 1);
+    assert_eq!(loaded.template.statements.len(), MAX_LINES);
+    assert!(loaded.expanded.statements.len() <= MAX_LINES);
+}
+
+#[test]
+fn lines_after_done_do_not_refuse_the_model() {
+    // The lexer reads the whole file before the parser finds `done` and stops
+    // at the cap there too, but the parser drops what lies after `done`, the
+    // cap's error included, so a model followed by many notes still loads.
+    let text = "x'=-x\ndone\n".to_string() + &"# note\n".repeat(MAX_LINES);
+    let loaded = load_text(&text, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:#?}", loaded.diagnostics);
+    assert_eq!(loaded.expanded.statements.len(), 2);
+}
+
+#[test]
+fn runs_of_blank_lines_parse_like_one_line_break() {
+    let text = "\n".repeat(1000) + "\r\n\r".repeat(1000).as_str() + "x'=-x\n";
+    let mut map = SourceMap::new();
+    let id = map.add("main.ode", text.as_str());
+    let (model, diags) = parse(map.text(id), id);
+    assert!(diags.is_empty(), "{diags:#?}");
+    assert_eq!(model.statements.len(), 1);
 }

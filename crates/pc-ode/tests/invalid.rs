@@ -28,6 +28,17 @@ const BUILT_IN: &[(u16, &str, &str)] = &[(
     "a file is old style only when its first line starts with a digit, so it cannot start with the naming comment",
 )];
 
+/// Codes tested from text built at run time, each with the reason that a
+/// file in the folder is not used.
+/// A code, a function that builds the input text, and the reason.
+type Generated = (u16, fn() -> String, &'static str);
+
+const GENERATED: &[Generated] = &[(
+    79,
+    || "# ODE0079 too many lines\n".to_string() + &"#\n".repeat(pc_ode::MAX_LINES),
+    "the input passes the cap of lines that hold a token, about 200 KB of `#` lines",
+)];
+
 /// Codes that the parser no longer gives. The number stays in `CODES` so that
 /// it is never reused, and the code has no invalid file.
 const RETIRED: &[(u16, &str)] = &[(33, "an `only` statement is read since round E")];
@@ -132,12 +143,16 @@ fn every_code_has_an_invalid_file_that_produces_it() {
         }
     }
 
-    for (code, text, _reason) in BUILT_IN {
+    let generated = GENERATED.iter().map(|(code, make, _)| (*code, make()));
+    let built_in = BUILT_IN
+        .iter()
+        .map(|(code, text, _)| (*code, text.to_string()));
+    for (code, text) in built_in.chain(generated) {
         let mut map = SourceMap::new();
-        let top = map.add("built-in.ode", *text);
+        let top = map.add("built-in.ode", text);
         let loaded = load(top, &mut map, &mut FsLoader::new());
-        if loaded.diagnostics.iter().any(|d| d.code.0 == *code) {
-            covered.insert(*code);
+        if loaded.diagnostics.iter().any(|d| d.code.0 == code) {
+            covered.insert(code);
         } else {
             problems.push(format!("built-in input did not produce ODE{code:04}"));
         }
