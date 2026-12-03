@@ -1126,26 +1126,85 @@ fn tabulate<'a>(
     r
 }
 
-/// Cost of one evaluation of a node, in units of one addition. `besselj` and `bessely` run
-/// a recurrence of as many steps as the order, so a call weighs `1 + 4 * |order|` and a call
-/// whose order is not a constant weighs as the largest order (10000). Not owner-confirmed.
-/// Measured in release with `pc-cli ir`: `besselj(9999, t)` over 1000000 points took 34.9 s
-/// before this weight; at the cap (5200 points, order 9999) it takes 0.33 s, and 0.15 to
-/// 0.25 s for t in 9000 to 11000 or 20000 to 30000.
-fn node_cost(dag: &Dag, id: NodeId) -> usize {
+/// Order of a Bessel call as a step count: `|trunc(value)|`, and the cap for a value that
+/// is not finite or is over the cap.
+fn order_steps(value: f64) -> usize {
     const MAX_ORDER: usize = 10_000;
+    let t = value.trunc();
+    if t.is_finite() && t.abs() <= MAX_ORDER as f64 {
+        t.abs() as usize
+    } else {
+        MAX_ORDER
+    }
+}
+
+/// What a table fill holds fixed: the point `x` and the parameters `p` of the scratch DAG
+/// the fill evaluates, and the nodes that change from point to point.
+struct FixedOrders<'d> {
+    dag: &'d Dag,
+    x: &'d [f64],
+    p: &'d [f64],
+    /// `dep[i]` is true when node `i` reads `t` (`Var(0)`), a call frame or a direction, so
+    /// its value changes from point to point. Built the first time a Bessel call needs it.
+    dep: Option<Vec<bool>>,
+    values: HashMap<NodeId, f64>,
+}
+
+impl<'d> FixedOrders<'d> {
+    fn new(dag: &'d Dag, x: &'d [f64], p: &'d [f64]) -> Self {
+        FixedOrders {
+            dag,
+            x,
+            p,
+            dep: None,
+            values: HashMap::new(),
+        }
+    }
+
+    /// The value of node `n` when it does not depend on `t`, else `None`.
+    fn value(&mut self, n: NodeId) -> Option<f64> {
+        let dag = self.dag;
+        let dep = self.dep.get_or_insert_with(|| {
+            let mut d = vec![false; dag.len()];
+            for i in 0..dag.len() {
+                let id = NodeId(i as u32);
+                let mut v =
+                    matches!(dag.op(id), Op::Var(0) | Op::Arg(_) | Op::Dir(_)) || dag.has_call(id);
+                dag.operands(dag.op(id), &mut |c| {
+                    v |= d.get(c.0 as usize).copied().unwrap_or(true);
+                });
+                d[i] = v;
+            }
+            d
+        });
+        if dep.get(n.0 as usize).copied().unwrap_or(true) {
+            return None;
+        }
+        if let Some(&v) = self.values.get(&n) {
+            return Some(v);
+        }
+        let mut out = [0.0];
+        eval(dag, &[n], self.x, self.p, &[], &mut out);
+        self.values.insert(n, out[0]);
+        Some(out[0])
+    }
+}
+
+/// Cost of one evaluation of a node, in units of one addition. `besselj` and `bessely` run
+/// a recurrence of as many steps as the order, so a call weighs `1 + 4 * |order|`. In a
+/// table formula only `t` changes from point to point (parameters take their declared
+/// values and states their initial values), so an order that does not read `t` is evaluated
+/// once and weighs by `|trunc(value)|`, with a non-finite value or one over 10000 weighing
+/// as 10000; an order that reads `t` weighs as the largest order (10000). Not
+/// owner-confirmed. Measured in release with `pc-cli ir`: `besselj(9999, t)` over 1000000
+/// points took 34.9 s before this weight; at the cap (5200 points, order 9999) it takes
+/// 0.33 s, and 0.15 to 0.25 s for t in 9000 to 11000 or 20000 to 30000.
+fn node_cost(dag: &Dag, id: NodeId, fixed: &mut FixedOrders<'_>) -> usize {
     match dag.op(id) {
         Op::Call2(Fn2::BesselJ | Fn2::BesselY, n, _) => {
             let order = match dag.op(*n) {
-                Op::Const(bits) => {
-                    let t = f64::from_bits(*bits).trunc();
-                    if t.is_finite() && t.abs() <= MAX_ORDER as f64 {
-                        t.abs() as usize
-                    } else {
-                        MAX_ORDER
-                    }
-                }
-                _ => MAX_ORDER,
+                Op::Const(bits) => order_steps(f64::from_bits(*bits)),
+                _ => fixed.value(*n).map_or(10_000, order_steps),
             };
             1 + 4 * order
         }
@@ -1183,8 +1242,18 @@ fn tabulate_in<'a>(
     }
     let live = live_set(&lw.dag, &[root]);
     let live_ids: Vec<usize> = (0..live.len()).filter(|&i| live[i]).collect();
+    let mut x = vec![0.0; env.init.len() + 1];
+    if let Some(dst) = x.get_mut(1..) {
+        dst.copy_from_slice(&env.init);
+    }
+    if let Some(t) = x.first_mut() {
+        *t = lo;
+    }
+    let mut p = env.par_values.clone();
+    p.push(0.0);
+    let mut fixed = FixedOrders::new(&lw.dag, &x, &p);
     let cost = live_ids.iter().fold(0usize, |acc, &k| {
-        acc.saturating_add(node_cost(&lw.dag, NodeId(k as u32)))
+        acc.saturating_add(node_cost(&lw.dag, NodeId(k as u32), &mut fixed))
     });
     let evals = cost.saturating_mul(npts);
     let total = env.evals.get().saturating_add(evals);
@@ -1196,12 +1265,6 @@ fn tabulate_in<'a>(
         );
         return Err(vec![IrError::new(IrErrorKind::TooLarge, span, msg)]);
     }
-    let mut x = vec![0.0; env.init.len() + 1];
-    if let Some(dst) = x.get_mut(1..) {
-        dst.copy_from_slice(&env.init);
-    }
-    let mut p = env.par_values.clone();
-    p.push(0.0);
     let dx = (hi - lo) / (npts - 1) as f64;
     let mut data = Vec::with_capacity(npts + 3);
     data.extend([npts as f64, lo, hi]);

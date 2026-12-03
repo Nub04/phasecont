@@ -874,8 +874,9 @@ fn bessel_order_counts_in_the_table_evaluation_budget() {
         assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
         assert!(e[0].message.contains("table 0"), "{e:?}");
     }
-    // The order held in a parameter is weighted at the largest order.
-    let src = table_src("par n=2\ntable a % 1000 1 20 besselj(n,t)\n");
+    // An order that reads t is weighted at the largest order. (An order held in a
+    // parameter weighs by its value: see `bessel_order_fixed_for_the_table_is_weighed_by_its_value`.)
+    let src = table_src("table a % 1000 1 20 besselj(t,t)\n");
     let l = loaded(&src);
     let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
     assert!(m.stats.table_evals > 1000 * 100, "{}", m.stats.table_evals);
@@ -884,6 +885,64 @@ fn bessel_order_counts_in_the_table_evaluation_budget() {
     let l = loaded(&src);
     let m = lower_with_evals_limit(&l.expanded, &l.info, 100_000).expect("low order lowers");
     assert!(m.stats.table_evals < 100_000, "{}", m.stats.table_evals);
+}
+
+#[test]
+fn bessel_order_fixed_for_the_table_is_weighed_by_its_value() {
+    // (i) Only `t` changes from point to point, so an order held in a parameter at its
+    // declared value 0 is cheap: 40001 x 20000 evaluations would be a false refusal.
+    let src = table_src("par n=0\ntable b % 20000 0 50 besselj(n,t)\n");
+    let l = loaded(&src);
+    let m = lower(&l.expanded, &l.info).expect("a parameter order of 0 lowers");
+    assert!(m.stats.table_evals < 20000 * 100, "{}", m.stats.table_evals);
+    // (ii) A fixed order of 9999 is still refused by the evaluation budget.
+    let src = table_src("par n=9999\ntable b % 1000000 1 20 besselj(n,t)\n");
+    let l = loaded(&src);
+    let e = lower(&l.expanded, &l.info)
+        .err()
+        .expect("order 9999 over 1000000 points is refused");
+    assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
+    assert!(e[0].message.contains("evaluations"), "{e:?}");
+    // (iii) An order that depends on t keeps the worst-case weight.
+    for f in ["besselj", "bessely"] {
+        let src = table_src(&format!("table c % 1000 0 1 {f}(t*100,t)\n"));
+        let l = loaded(&src);
+        let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
+        assert!(
+            m.stats.table_evals >= 1000 * 40_001,
+            "{f}: {}",
+            m.stats.table_evals
+        );
+    }
+    // An order that reads a table of t is also worst case.
+    let src = table_src("table g % 100 0 1 t\ntable c % 1000 0 1 besselj(g(t)*100,t)\n");
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
+    assert!(
+        m.stats.table_evals >= 1000 * 40_001,
+        "{}",
+        m.stats.table_evals
+    );
+    // (iv) An order built from a parameter and a constant weighs 1 + 4 * 3 = 13.
+    let src = table_src("par n=2\ntable a % 1000 1 20 besselj(n+1,t)\n");
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
+    // Live nodes: the constant 1, the parameter, their sum, t and the call.
+    assert_eq!(
+        m.stats.table_evals,
+        1000 * (4 + 13),
+        "{}",
+        m.stats.table_evals
+    );
+    // A non-finite fixed order takes the cap.
+    let src = table_src("par n=1e300\ntable a % 1000 1 20 besselj(n,t)\n");
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, usize::MAX).expect("lowers");
+    assert!(
+        m.stats.table_evals >= 1000 * 40_001,
+        "{}",
+        m.stats.table_evals
+    );
 }
 
 #[test]
