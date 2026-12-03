@@ -1,7 +1,7 @@
 classdef StrogatzProofSampleTest < matlab.unittest.TestCase
     % STROGATZPROOFSAMPLETEST The general proofs on random members of each figure's family.
     %   Each test draws from RandStream("twister", Seed = k), where k is
-    %   the row number 1 to 11, so every run draws the same 150 sets. On a
+    %   the row number 1 to 15, so every run draws the same 230 sets. On a
     %   Newton row (rows 1, 2, 3, 9 and 10) a solve that fails with
     %   phasecont:engine:numeric is counted as not converged. On the other
     %   rows that error fails the test, and any other engine error fails
@@ -428,6 +428,156 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             finish(testCase, "12.2.2", toc(s), n, draws);
         end
 
+        function fig_2_1_2(testCase)
+            % Row 12, T4: one sine-flow orbit from a random x0 in
+            % [0.1, 3.0], against its closed form.
+            testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
+            m = strogatzModel("sine_flow.ode");
+            v0 = manifestValues("2.1.2");
+            rs = RandStream("twister", Seed = 12);
+            n = [0 0 0]; tied = false; s = tic;
+            draws = 20;
+            for j = 1:draws
+                x0 = 0.1 + 2.9*rand(rs);
+                v = v0; v.x0 = x0;
+                inst = figproof.inst.fig_2_1_2(v);
+                ctx = context(testCase, "T4", "sine_flow.ode", 12, j, ...
+                    sprintf("x0 %.17g", x0));
+                if ~tied
+                    figproof.tieRhs(ctx, inst, m);
+                    tied = true;
+                end
+                [ok, tr] = engineCall(ctx, @() phasecont.simulate(m, v.x0, v.tspan, ...
+                    RelTol = v.relTol, AbsTol = v.absTol, Hmax = v.hmax), false);
+                if ~ok
+                    n(2) = n(2) + 1;
+                    continue
+                end
+                n(1) = n(1) + 1;
+                figproof.closedForm(ctx, inst, tr, Group = "Trajectory");
+            end
+            finish(testCase, "2.1.2", toc(s), n, draws);
+        end
+
+        function fig_2_2_5(testCase)
+            % Row 13, T4: one RC charging curve at random v0, rr and cc,
+            % run for four time constants.
+            testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
+            m = strogatzModel("rc_circuit.ode");
+            v0 = manifestValues("2.2.5");
+            rs = RandStream("twister", Seed = 13);
+            n = [0 0 0]; tied = false; s = tic;
+            draws = 20;
+            for j = 1:draws
+                p = [0.5; 0.5; 0.5] + [2.5; 2.5; 1.5].*rand(rs, 3, 1);
+                v = v0; v.v0 = p(1); v.rr = p(2); v.cc = p(3);
+                v.tspan = [0; 4*p(2)*p(3)];
+                inst = figproof.inst.fig_2_2_5(v);
+                ctx = context(testCase, "T4", "rc_circuit.ode", 13, j, ...
+                    sprintf("v0 %.17g rr %.17g cc %.17g", p(1), p(2), p(3)));
+                if ~tied
+                    figproof.tieRhs(ctx, inst, m);
+                    tied = true;
+                end
+                [ok, tr] = engineCall(ctx, @() phasecont.simulate(m, v.q0, v.tspan, ...
+                    Params = struct("v0", v.v0, "rr", v.rr, "cc", v.cc), ...
+                    RelTol = v.relTol, AbsTol = v.absTol, Hmax = v.hmax), false);
+                if ~ok
+                    n(2) = n(2) + 1;
+                    continue
+                end
+                n(1) = n(1) + 1;
+                figproof.closedForm(ctx, inst, tr, Group = "Trajectory");
+            end
+            finish(testCase, "2.2.5", toc(s), n, draws);
+        end
+
+        function fig_2_3_4(testCase)
+            % Row 14, T4: the six logistic orbits of the figure at random r
+            % and k. A draw with k within 0.1 of a start is rejected, since
+            % that orbit barely moves and "monotone" then tests rounding.
+            testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
+            m = strogatzModel("logistic_growth.ode");
+            v0 = manifestValues("2.3.4");
+            rs = RandStream("twister", Seed = 14);
+            n = [0 0 0]; tied = false; s = tic;
+            draws = 20;
+            for j = 1:draws
+                r = 0.2 + 2.8*rand(rs);
+                k = 5 + 10*rand(rs);
+                if min(abs(k - v0.n0)) < 0.1
+                    n(3) = n(3) + 1;
+                    continue
+                end
+                v = v0; v.r = r; v.k = k;
+                inst = figproof.inst.fig_2_3_4(v);
+                ctx = context(testCase, "T4", "logistic_growth.ode", 14, j, ...
+                    sprintf("r %.17g k %.17g", r, k));
+                if ~tied
+                    figproof.tieRhs(ctx, inst, m);
+                    tied = true;
+                end
+                trs = cell(1, numel(v.n0));
+                ok = true;
+                for q = 1:numel(v.n0)
+                    [ok, trs{q}] = engineCall(ctx, @() phasecont.simulate(m, v.n0(q), ...
+                        v.tspan, Params = struct("r", r, "k", k), RelTol = v.relTol, ...
+                        AbsTol = v.absTol, Hmax = v.hmax), false);
+                    if ~ok
+                        break
+                    end
+                end
+                if ~ok
+                    n(2) = n(2) + 1;
+                    continue
+                end
+                n(1) = n(1) + 1;
+                figproof.closedForm(ctx, inst, trs, Group = "Trajectories");
+            end
+            finish(testCase, "2.3.4", toc(s), n, draws);
+        end
+
+        function fig_4_3_6(testCase)
+            % Row 15, T4: one nonuniform-oscillator orbit to t = 20 at
+            % random w and a < w. A draw whose turn count T W/(2 pi) lies
+            % within 1e-3 of an integer is rejected, since "full turns"
+            % then depends on rounding.
+            testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
+            m = strogatzModel("nonuniform_oscillator.ode");
+            v0 = manifestValues("4.3.6");
+            rs = RandStream("twister", Seed = 15);
+            n = [0 0 0]; tied = false; s = tic;
+            draws = 20;
+            for j = 1:draws
+                w = 1 + 0.5*rand(rs);
+                a = 0.1 + 0.89*rand(rs);
+                tspan = [0; 20];
+                turns = tspan(2)*sqrt(w^2 - a^2)/(2*pi);
+                if abs(turns - round(turns)) < 1e-3
+                    n(3) = n(3) + 1;
+                    continue
+                end
+                v = v0; v.w = w; v.a = a; v.tspan = tspan;
+                inst = figproof.inst.fig_4_3_6(v);
+                ctx = context(testCase, "T4", "nonuniform_oscillator.ode", 15, j, ...
+                    sprintf("w %.17g a %.17g", w, a));
+                if ~tied
+                    figproof.tieRhs(ctx, inst, m);
+                    tied = true;
+                end
+                [ok, tr] = engineCall(ctx, @() phasecont.simulate(m, v.theta0, v.tspan, ...
+                    Params = struct("w", w, "a", a), RelTol = v.relTol, ...
+                    AbsTol = v.absTol, Hmax = v.hmax), false);
+                if ~ok
+                    n(2) = n(2) + 1;
+                    continue
+                end
+                n(1) = n(1) + 1;
+                figproof.closedForm(ctx, inst, tr, Group = "Trajectory");
+            end
+            finish(testCase, "4.3.6", toc(s), n, draws);
+        end
+
         function notSampled(testCase)
             % The figures this class does not sample, each with its reason,
             % and a check that the sampled and skipped figures together are
@@ -435,17 +585,12 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             rows = StrogatzProofSampleTest.readRows("manifest.json");
             figures = sort(string(cellfun(@(r) r.figure, rows, UniformOutput = false)));
             sampled = ["2.2.6" "5.2.8" "6.4.7" "9.3.2" "3.6.2" "8.3.4" "9.5.1" ...
-                "8.4.3" "10.3.4" "10.1.3" "12.2.2"];
-            later = "not sampled yet";
+                "8.4.3" "10.3.4" "10.1.3" "12.2.2" "2.1.2" "2.2.5" "2.3.4" "4.3.6"];
             skipped = [ ...
                 "3.4.2" "pitchfork: its family is the book's single parameter, already swept by the branch"
                 "8.4.3" "homoclinic curve: one oracle solve per point is too slow for the budget"
                 "1.1.1" "same model and verifier as 9.3.2"
-                "2.1.3" "same model and closed form as 2.1.2"
-                "2.1.2" later
-                "2.2.5" later
-                "2.3.4" later
-                "4.3.6" later];
+                "2.1.3" "same model and closed form as 2.1.2"];
             testCase.verifyEqual(figures, sort(unique([sampled skipped(:, 1).'])).');
             for k = 1:size(skipped, 1)
                 fprintf("figproof-sample-skip %s %s\n", skipped(k, 1), skipped(k, 2));
