@@ -20,8 +20,8 @@ function R = scanModel(source, options)
 %               Line is NaN when a finding has no line.
 %     Summary   states, parameters, functions and aux (NaN when the engine
 %               refused the model) and LongestLine
-%     Limits    the engine limits: Tables, TablePoints, InlineWork and
-%               TextBytes
+%     Limits    the engine limits: Tables, TablePoints, InlineWork,
+%               TableEvaluations and TextBytes
 %     Note      what "ok" covers
 %
 %   Rules
@@ -70,8 +70,9 @@ arguments
     options.Text (1,1) string = missing
 end
 
-limits = struct("Tables", 64, "TablePoints", 4000000, ...
-    "InlineWork", 5000000, "TextBytes", 16 * 1024 * 1024);
+limits = struct("Tables", 10000, "TablePoints", 4000000, ...
+    "InlineWork", 5000000, "TableEvaluations", 750000000, ...
+    "TextBytes", 16 * 1024 * 1024);
 note = "ok covers parse and lowering within the limits, not compiling " + ...
     "or running the model.";
 

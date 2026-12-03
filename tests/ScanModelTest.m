@@ -39,6 +39,24 @@ classdef ScanModelTest < matlab.unittest.TestCase
         function rows = rule(~, R, id)
             rows = R.Findings(R.Findings.Rule == id, :);
         end
+
+        function s = wideTree(~, n)
+            % Fixed quantities c0_1..c0_n = sin(t+k), summed in pairs up to
+            % one root c<L>_0, with n a power of 2: about 4*n nodes.
+            s = "";
+            for k = 1:n
+                s = s + sprintf("c0_%d=sin(t+%d)\n", k - 1, k);
+            end
+            level = 0;
+            while n > 1
+                for k = 0:n/2 - 1
+                    s = s + sprintf("c%d_%d=c%d_%d+c%d_%d\n", level + 1, k, ...
+                        level, 2*k, level, 2*k + 1);
+                end
+                level = level + 1;
+                n = n / 2;
+            end
+        end
     end
 
     methods (Test)
@@ -66,7 +84,7 @@ classdef ScanModelTest < matlab.unittest.TestCase
         end
 
         function tablesOverTheLimitAreRefusedWithoutThrowing(testCase)
-            text = "table t[1..70] % 10 0 1 x" + newline + ...
+            text = "table t[1..10001] % 2 0 1 x" + newline + ...
                 "x'=-x" + newline + "done" + newline;
             tic
             R = phasecont.scanModel(Text = text);
@@ -95,16 +113,34 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyLessThan(t, 5);
         end
 
-        function aModelJustUnderTheTableLimitIsOk(testCase)
-            text = "table t[1..64] % 10 0 1 x" + newline + ...
-                "x'=-x" + newline + "done" + newline;
+        function aModelWithManyCheapTablesIsOk(testCase)
+            % 200 tables of 61 points, as in a benign chemistry model; the
+            % table count limit was 64 before the tables became a cost limit.
+            text = "table t[1..200] % 61 200 320 exp(-2000/t)" + newline + ...
+                "x'=-x+t1(x)" + newline + "done" + newline;
             R = phasecont.scanModel(Text = text);
             testCase.verifyEqual(R.Verdict, "ok");
         end
 
+        function aTableOfTooManyNodeEvaluationsIsRefusedQuickly(testCase)
+            % One table of 1000000 points whose formula has about 1000
+            % nodes: over the table evaluation limit, refused before the
+            % table is filled.
+            text = testCase.wideTree(256) + ...
+                "table big % 1000000 0 1 c8_0" + newline + ...
+                "x'=-x+big(x)" + newline + "done" + newline;
+            tic
+            R = phasecont.scanModel(Text = text);
+            t = toc;
+            testCase.verifyEqual(R.Verdict, "refused");
+            row = testCase.rule(R, "SCAN010");
+            testCase.verifySubstring(row.Message, "node evaluations");
+            testCase.verifyLessThan(t, 5);
+        end
+
         function limitsMatchTheEngineMessages(testCase)
             R = phasecont.scanModel(Text = "x'=-x" + newline + "done" + newline);
-            tbl = "table t[1..70] % 10 0 1 x" + newline + ...
+            tbl = "table t[1..10001] % 2 0 1 x" + newline + ...
                 "x'=-x" + newline + "done" + newline;
             m = testCase.rule(phasecont.scanModel(Text = tbl), "SCAN010").Message;
             tok = regexp(m, "the limits are (\d+) tables and (\d+) points", ...
@@ -122,9 +158,17 @@ classdef ScanModelTest < matlab.unittest.TestCase
                 "tokens", "once");
             testCase.verifyNotEmpty(tok);
             testCase.verifyEqual(R.Limits.InlineWork, str2double(tok(1)));
-            testCase.verifyEqual(R.Limits.Tables, 64);
+            big = testCase.wideTree(256) + ...
+                "table big % 1000000 0 1 c8_0" + newline + ...
+                "x'=-x+big(x)" + newline + "done" + newline;
+            m = testCase.rule(phasecont.scanModel(Text = big), "SCAN010").Message;
+            tok = regexp(m, "more than (\d+) node evaluations", "tokens", "once");
+            testCase.verifyNotEmpty(tok);
+            testCase.verifyEqual(R.Limits.TableEvaluations, str2double(tok(1)));
+            testCase.verifyEqual(R.Limits.Tables, 10000);
             testCase.verifyEqual(R.Limits.TablePoints, 4000000);
             testCase.verifyEqual(R.Limits.InlineWork, 5000000);
+            testCase.verifyEqual(R.Limits.TableEvaluations, 750000000);
         end
 
         function aBidiCharacterInACommentIsFlaggedWithItsLine(testCase)
