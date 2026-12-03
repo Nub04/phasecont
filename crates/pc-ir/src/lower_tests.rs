@@ -945,6 +945,41 @@ fn bessel_order_fixed_for_the_table_is_weighed_by_its_value() {
     );
 }
 
+/// A balanced sum of `n` calls `besselj(n0 + 0.00001*c, t)` with distinct fixed orders.
+fn distinct_orders(lo: usize, hi: usize) -> String {
+    if hi - lo == 1 {
+        return format!("besselj(n0+0.00001*{},t)", lo + 1);
+    }
+    let mid = (lo + hi) / 2;
+    format!(
+        "({}+{})",
+        distinct_orders(lo, mid),
+        distinct_orders(mid, hi)
+    )
+}
+
+#[test]
+fn many_distinct_fixed_orders_cost_one_pass_over_the_dag() {
+    // Deciding the weight of each fixed order must not evaluate the whole scratch DAG once
+    // per order node, which allocates and scans a DAG-sized buffer each time. Count the
+    // scratch size over the `eval_eager` calls made while lowering: at most a few DAG
+    // sizes in all, not calls x DAG size (about 16 million for 2000 calls before the fix).
+    let k = 2000;
+    let src = table_src(&format!(
+        "par n0=0\ntable b % 2 0 1 {}\n",
+        distinct_orders(0, k)
+    ));
+    let l = loaded(&src);
+    crate::eval::EAGER_SCAN.with(|c| c.set(0));
+    let m = lower(&l.expanded, &l.info).expect("lowers");
+    let ops = crate::eval::EAGER_SCAN.with(|c| c.get());
+    assert!(m.stats.table_evals > 0);
+    assert!(
+        ops < 40 * k as u64,
+        "{ops} scratch slots for {k} distinct orders"
+    );
+}
+
 #[test]
 fn table_evaluation_limit_is_inclusive() {
     let src = table_src(&format!("{}table a % 1000 0 1 root\n", fixed_tree(8)));

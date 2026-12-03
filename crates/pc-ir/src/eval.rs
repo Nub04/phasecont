@@ -85,6 +85,13 @@ fn powi(x: f64, n: i32) -> f64 {
     if n < 0 { 1.0 / r } else { r }
 }
 
+// Test hook: the sum of `dag.len()` over this thread's `eval_eager` calls, the size of the
+// scratch vectors those calls allocate and scan.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static EAGER_SCAN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Value of one op. `arg` returns the value of a child node; leaves read `x`, `p` and `v`
 /// (a missing entry gives NaN). Unknown table ids give NaN.
 pub fn eval_op(
@@ -243,6 +250,8 @@ pub(crate) fn eval_eager(
     out: &mut [f64],
 ) {
     let n = dag.len();
+    #[cfg(test)]
+    EAGER_SCAN.with(|c| c.set(c.get() + n as u64));
     let live = live_set(dag, outputs);
     let mut vals = vec![f64::NAN; n];
     for i in 0..n {
@@ -433,6 +442,8 @@ pub(crate) fn eval_err_eager(
     err: &mut [f64],
 ) {
     let n = dag.len();
+    #[cfg(test)]
+    EAGER_SCAN.with(|c| c.set(c.get() + n as u64));
     let live = live_set(dag, outputs);
     let mut vals = vec![f64::NAN; n];
     let mut errs = vec![f64::NAN; n];

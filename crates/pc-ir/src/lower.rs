@@ -1140,14 +1140,27 @@ fn order_steps(value: f64) -> usize {
 
 /// What a table fill holds fixed: the point `x` and the parameters `p` of the scratch DAG
 /// the fill evaluates, and the nodes that change from point to point.
+///
+/// Values are memoized per node over the whole DAG, so the work for all the order nodes
+/// together is one visit of each node they reach, not a DAG-sized pass per order node.
 struct FixedOrders<'d> {
     dag: &'d Dag,
     x: &'d [f64],
     p: &'d [f64],
+    /// Built the first time a Bessel call needs it.
+    memo: Option<Memo>,
+}
+
+struct Memo {
     /// `dep[i]` is true when node `i` reads `t` (`Var(0)`), a call frame or a direction, so
-    /// its value changes from point to point. Built the first time a Bessel call needs it.
-    dep: Option<Vec<bool>>,
-    values: HashMap<NodeId, f64>,
+    /// its value changes from point to point. This must stay conservative: a node that
+    /// reads time and is not marked would be evaluated at the first point and weighed too
+    /// low. A new `Op` that reads `t` other than through `Var(0)` or an operand must be
+    /// added to the test in `FixedOrders::value`.
+    dep: Vec<bool>,
+    /// Value of node `i`, valid where `done[i]`.
+    vals: Vec<f64>,
+    done: Vec<bool>,
 }
 
 impl<'d> FixedOrders<'d> {
@@ -1156,15 +1169,14 @@ impl<'d> FixedOrders<'d> {
             dag,
             x,
             p,
-            dep: None,
-            values: HashMap::new(),
+            memo: None,
         }
     }
 
     /// The value of node `n` when it does not depend on `t`, else `None`.
     fn value(&mut self, n: NodeId) -> Option<f64> {
         let dag = self.dag;
-        let dep = self.dep.get_or_insert_with(|| {
+        let memo = self.memo.get_or_insert_with(|| {
             let mut d = vec![false; dag.len()];
             for i in 0..dag.len() {
                 let id = NodeId(i as u32);
@@ -1175,18 +1187,42 @@ impl<'d> FixedOrders<'d> {
                 });
                 d[i] = v;
             }
-            d
+            Memo {
+                dep: d,
+                vals: vec![f64::NAN; dag.len()],
+                done: vec![false; dag.len()],
+            }
         });
-        if dep.get(n.0 as usize).copied().unwrap_or(true) {
+        if memo.dep.get(n.0 as usize).copied().unwrap_or(true) {
             return None;
         }
-        if let Some(&v) = self.values.get(&n) {
-            return Some(v);
+        // The operands of a node that does not read `t` do not read it either. Visit the
+        // nodes not yet valued, operands first.
+        let mut stack = vec![n];
+        while let Some(&top) = stack.last() {
+            let i = top.0 as usize;
+            if memo.done[i] {
+                stack.pop();
+                continue;
+            }
+            let before = stack.len();
+            dag.operands(dag.op(top), &mut |c| {
+                if !memo.done.get(c.0 as usize).copied().unwrap_or(true) {
+                    stack.push(c);
+                }
+            });
+            if stack.len() == before {
+                let r = {
+                    let get =
+                        |id: NodeId| memo.vals.get(id.0 as usize).copied().unwrap_or(f64::NAN);
+                    eval_op(dag.op(top), &dag.tables, &get, self.x, self.p, &[])
+                };
+                memo.vals[i] = r;
+                memo.done[i] = true;
+                stack.pop();
+            }
         }
-        let mut out = [0.0];
-        eval(dag, &[n], self.x, self.p, &[], &mut out);
-        self.values.insert(n, out[0]);
-        Some(out[0])
+        memo.vals.get(n.0 as usize).copied()
     }
 }
 
