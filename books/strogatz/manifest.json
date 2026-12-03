@@ -246,7 +246,7 @@
     "api": ["PhasePlane.showField", "PhasePlane.setWindow"],
     "values": {"window": [0, 10, 0, 2]},
     "source": {"window": "chosen"},
-    "check": "field arrows against the drawField formula on the 20 by 20 grid, all pointing right, slope sign of x(1 - x)",
+    "check": "field arrows against the drawField formula on the app's even grid, all pointing right, slope sign of x(1 - x)",
     "state": "done",
     "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
   },

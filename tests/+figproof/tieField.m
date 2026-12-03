@@ -4,7 +4,8 @@ function tieField(tc, inst, app, options)
 %   phasecont.app.PhasePlane (or any object with its Axes, Params, XIndex,
 %   YIndex and Window). It checks that APP uses the parameters
 %   INST.pbase and plots state 1 against state 2, that the axes hold one
-%   quiver tagged pc-field whose grid spans APP.Window, that the grid lies
+%   quiver tagged pc-field whose grid is the even grid of APP.Window
+%   (the meshgrid of two linspace vectors), that the grid lies
 %   in the tie box, and that every arrow equals the one the app's rule
 %   gives for INST.f: the field scaled by the window, made unit length and
 %   drawn 0.8 grid steps long, or zero where the field is zero or not
@@ -35,7 +36,9 @@ w = app.Window;
 ok = isequal(size(X), size(Y), size(U), size(V)) && all(size(X) >= 2) && ...
     all(X == X(1, :), "all") && all(Y == Y(:, 1), "all") && ...
     all(diff(X(1, :)) > 0) && all(diff(Y(:, 1)) > 0) && ...
-    isequal([X(1, 1) X(1, end) Y(1, 1) Y(end, 1)], w(:).');
+    isequal([X(1, 1) X(1, end) Y(1, 1) Y(end, 1)], w(:).') && ...
+    isequal(X(1, :), linspace(w(1), w(2), size(X, 2))) && ...
+    isequal(Y(:, 1).', linspace(w(3), w(4), size(Y, 1)));
 check(tc, ok, true, Label = name + "grid spans the window");
 if ~ok
     return
@@ -62,7 +65,10 @@ fprintf("figproof-field %s %d of %d grid points have a zero field\n", ...
 check(tc, all(u(~good) == 0 & v(~good) == 0), true, ...
     Label = name + "zero arrows where the field is zero");
 check(tc, any(good), true, Label = name + "some nonzero arrows");
-figproof.internal.bound(tc, max([abs(u(good) - ue(good))/dx, abs(v(good) - ve(good))/dy, 0]), t.field, ...
+% "includenan" keeps a NaN arrow at a nonzero-field point, which max
+% would otherwise drop, so the bound fails on it.
+gap = max([abs(u(good) - ue(good))/dx, abs(v(good) - ve(good))/dy, 0], [], "includenan");
+figproof.internal.bound(tc, gap, t.field, ...
     Label = name + "arrows [tol field]");
 figproof.claims(tc, inst, app, options.Group);
 end

@@ -76,7 +76,7 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Verifier.** `figproof.closedForm`: checks the same form as `trajectory` (T strictly increasing with at least two samples and T(1) = 0, X of size numel(T) by n, every entry of T and X finite, the parameters equal to `pbase`) and that every state lies in the tie box. It then requires a claim in the same group whose label contains `closed form`. That claim compares each trajectory with the closed solution through its first sample at the solver's own output times (tolerance `closed`). By T4 that closed solution is the orbit, so the gap measures only the integration error.
 
-**Verifier.** `figproof.tieField`: for a phase-plane app, checks that the app uses `pbase` and plots state 1 against state 2, that its axes hold one quiver tagged `pc-field` on a grid that spans the window and lies in the tie box, and that every arrow equals the app's rule applied to `inst.f`: each component divided by the window width in its direction, the result made unit length and drawn 0.8 grid steps long, or a zero arrow where the field is zero or not finite (tolerance `field`). It prints how many grid points have a zero field and fails when no arrow is nonzero. Then it runs the claims of its group on the app. Each arrow is a positive multiple of (f1/wx, f2/wy), with wx and wy the window widths, so the signs of its components are the signs of f1 and f2.
+**Verifier.** `figproof.tieField`: for a phase-plane app, checks that the app uses `pbase` and plots state 1 against state 2, that its axes hold one quiver tagged `pc-field` on the even grid of the window (the meshgrid of two linspace vectors) that lies in the tie box, and that every arrow equals the app's rule applied to `inst.f`: each component divided by the window width in its direction, the result made unit length and drawn 0.8 grid steps long, or a zero arrow where the field is zero or not finite (tolerance `field`). It prints how many grid points have a zero field and fails when no arrow is nonzero. Then it runs the claims of its group on the app. Each arrow is a positive multiple of (f1/wx, f2/wy), with wx and wy the window widths, so the signs of its components are the signs of f1 and f2.
 
 **Figure 9.3.2.** The Lorenz field f = [σ(y − x); rx − y − xz; xy − bz] is polynomial, so T4 gives local existence and uniqueness on all of R³. With σ, b > 0 and V = x² + y² + (z − σ − r)², V'/2 = −σx² − y² − bz² + b(σ + r)z, so V' ≤ −2mV + b(σ + r)² with m = min(σ, 1, b/2) > 0. Comparison with u' = −2mu + b(σ + r)² gives V(t) ≤ max(V(0), b(σ + r)²/(2m)) for t ≥ 0, so V stays bounded and by the continuation step the solution exists for all t ≥ 0. Every check runs forward from t = 0. Its Jacobian is J = [−σ σ 0; r − z −1 −x; y x −b]. The check runs to the first output time at or after t = 1, because nearby solutions of a chaotic flow separate fast and a longer horizon would measure that separation instead of the integration errors. Labels: L (the identity for V′ and the bound V′ ≤ −2mV + b(σ + r)² with m > 0: the `StrogatzProofs.F9_3_2` theorems), H (uniqueness, existence for t ≥ 0, with the comparison and continuation steps by hand), C (local existence), N (`ode45`).
 
@@ -403,18 +403,19 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 4.3.6 | none (new figure) | claim | T4 | `full turns` |
 | 1.1.1 | none (new figure) | claim | T4 | `end time` |
 | 1.1.1 | none (new figure) | bound claim, run by `trajectory` after its form checks | T4 | `ode45 at t = 1` |
-| 2.8.2 | none (new figure) | `tieField` | T4 | `field arrows [tol field]` |
+| 2.8.2 | none (new figure) | bound, run by `tieField` after its checks of the parameters, the axes, the quiver, the even grid, the tie box and the zero arrows | T4 | `field arrows [tol field]` |
 | 2.8.2 | none (new figure) | claim | T4 | `window` |
 | 2.8.2 | none (new figure) | claim | T4 | `markers` |
 | 2.8.2 | none (new figure) | claim | T4 | `arrows point right` |
 | 2.8.2 | none (new figure) | claim | T4 | `slope sign` |
+| 2.8.3 | none (new figure) | bound, run by `tieField` after its checks of the parameters, the axes, the quiver, the even grid, the tie box and the zero arrows | T4 | `field arrows [tol field]` |
 | 2.8.3 | none (new figure) | claim | T4 | `window` |
 | 2.8.3 | none (new figure) | claim | T4 | `markers` |
 | 2.8.3 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
 | 2.8.3 | none (new figure) | claim | T4 | `starts` |
 | 2.8.3 | none (new figure) | claim | T4 | `end time` |
 | 2.8.3 | none (new figure) | claim | T4 | `time axis` |
-| 5.1.2 | none (new figure) | `tieField` | T4 | `field arrows [tol field]` |
+| 5.1.2 | none (new figure) | bound, run by `tieField` after its checks of the parameters, the axes, the quiver, the even grid, the tie box and the zero arrows | T4 | `field arrows [tol field]` |
 | 5.1.2 | none (new figure) | claim | T2 | `window` |
 | 5.1.2 | none (new figure) | claim | T2 | `markers` |
 | 5.1.2 | none (new figure) | claim | T2 | `clockwise` |
