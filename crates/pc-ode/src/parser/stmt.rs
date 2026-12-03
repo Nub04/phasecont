@@ -16,8 +16,8 @@ use crate::ast::{
     Assign, Comment, Entry, Expr, Ident, Index, MarkovLine, MarkovRow, Model, OdeForm, RawAssign,
     Stmt, StmtKind, Unsupported, Value,
 };
-use crate::diag::{Code, Diagnostic, FixIt};
-use crate::lexer::{BACKSLASH_COMMENT, BACKSLASH_TEXT, Token, TokenKind, lex_file};
+use crate::diag::{Code, Diagnostic, FixIt, keep_first};
+use crate::lexer::{Token, TokenKind, Unwanted, lex_bounded};
 use crate::options::is_known_option;
 use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
 use crate::parser::{ExprCursor, parse_expr, parse_index, parse_name};
@@ -182,33 +182,64 @@ pub fn parse(src: &str, file: FileId) -> (Model, Vec<Diagnostic>) {
 /// [`parse`] for the text of a main file (`main` true) or of an included
 /// file (`main` false).
 pub(crate) fn parse_file(src: &str, file: FileId, main: bool) -> (Model, Vec<Diagnostic>) {
-    let (tokens, lex_diags) = lex_file(file, src, main);
+    let (model, diags, _) = parse_bounded(src, file, main, usize::MAX);
+    (model, diags)
+}
+
+/// [`parse_file`] that holds a bounded number of diagnostics: the lexer and
+/// the statement parser each keep the `cap` that come first by start offset
+/// and count the others. It returns the diagnostics of both, sorted by start
+/// offset (at most `2 * cap`), and the number of diagnostics that it counted
+/// instead of returning. Cutting the returned list at `cap` gives what the
+/// unbounded path gives, and the count plus the cut is its total less `cap`.
+/// With a `cap` of `usize::MAX` nothing is dropped.
+pub(crate) fn parse_bounded(
+    src: &str,
+    file: FileId,
+    main: bool,
+    cap: usize,
+) -> (Model, Vec<Diagnostic>, usize) {
+    let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, None);
     let mut p = StmtParser {
         file,
         text: src,
         tokens: &tokens,
         pos: 0,
         diags: Vec::new(),
+        cap,
+        dropped: 0,
         raw: Vec::new(),
         dead: Vec::new(),
     };
     let model = p.run();
     let raw = merge_ranges(std::mem::take(&mut p.raw));
     let dead = merge_ranges(std::mem::take(&mut p.dead));
+    let unwanted = Unwanted {
+        raw: &raw,
+        dead: &dead,
+    };
+    // The ranges are known only now. If the lexer dropped anything, its held
+    // list may hold diagnostics that the ranges remove while a dropped one
+    // stays, so lex again with the ranges applied before the cap. The tokens
+    // are the same both times.
+    let (lex_diags, mut dropped) = if lex_dropped > 0 {
+        let (_, diags, dropped) = lex_bounded(file, src, main, cap, Some(&unwanted));
+        (diags, dropped)
+    } else {
+        (lex_diags, 0)
+    };
     let mut diags: Vec<Diagnostic> = lex_diags
         .into_iter()
-        .filter(|d| {
-            let start = d.span.start;
-            if matches!(d.code, BACKSLASH_TEXT | BACKSLASH_COMMENT) {
-                !in_ranges(&dead, start)
-            } else {
-                !in_ranges(&raw, start)
-            }
-        })
+        .filter(|d| !unwanted.contains(d))
         .collect();
-    diags.extend(p.diags);
+    let mut p_diags = std::mem::take(&mut p.diags);
+    if cap != usize::MAX {
+        keep_first(&mut p_diags, cap, &mut p.dropped);
+    }
+    dropped += p.dropped;
+    diags.extend(p_diags);
     diags.sort_by_key(|d| d.span.start);
-    (model, diags)
+    (model, diags, dropped)
 }
 
 /// Sorts half-open byte ranges and merges the ones that overlap or touch.
@@ -225,11 +256,6 @@ fn merge_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
 }
 
 /// True when `offset` is inside one of the sorted, disjoint `ranges`.
-fn in_ranges(ranges: &[(usize, usize)], offset: usize) -> bool {
-    let after = ranges.partition_point(|&(s, _)| s <= offset);
-    after > 0 && offset < ranges[after - 1].1
-}
-
 /// The byte ranges of the words in the text of an `only` line: pieces
 /// separated by commas and blanks (space, tab, line break). A backslash ends
 /// the words of its line and the next line goes on, as the lexer reads it
@@ -284,6 +310,10 @@ struct StmtParser<'a> {
     /// Index of the current token.
     pos: usize,
     diags: Vec<Diagnostic>,
+    /// The most diagnostics to keep in `diags` between two statements.
+    cap: usize,
+    /// Diagnostics dropped from `diags` so far.
+    dropped: usize,
     /// Byte ranges kept as raw text, where lexer diagnostics are dropped,
     /// except the backslash warnings.
     raw: Vec<(usize, usize)>,
@@ -591,6 +621,10 @@ impl StmtParser<'_> {
         let mut top: Vec<Stmt> = Vec::new();
         let mut block: Option<OpenBlock> = None;
         loop {
+            // No statement is open here, so no index into `diags` is live.
+            if self.diags.len() >= self.cap.saturating_mul(2) {
+                keep_first(&mut self.diags, self.cap, &mut self.dropped);
+            }
             while *self.kind(0) == TokenKind::Newline {
                 self.advance();
             }

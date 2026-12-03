@@ -108,12 +108,69 @@ impl Sink {
         self.items.len()
     }
 
+    /// Counts `n` diagnostics that were dropped before they reached the sink.
+    pub(crate) fn add_dropped(&mut self, n: usize) {
+        self.dropped += n;
+    }
+
     pub(crate) fn get_mut(&mut self, i: usize) -> &mut Diagnostic {
         &mut self.items[i]
     }
 
     /// The stored diagnostics and the number that were not stored.
     pub(crate) fn finish(self) -> (Vec<Diagnostic>, usize) {
+        (self.items, self.dropped)
+    }
+}
+
+/// Sorts `diags` stably by start offset, keeps the first `cap` and
+/// adds the rest to `dropped`.
+pub(crate) fn keep_first(diags: &mut Vec<Diagnostic>, cap: usize, dropped: &mut usize) {
+    diags.sort_by_key(|d| d.span.start);
+    if diags.len() > cap {
+        *dropped += diags.len() - cap;
+        diags.truncate(cap);
+    }
+}
+
+/// Holds the `cap` diagnostics of one pass that come first by start
+/// offset (all of one file), and counts the others.
+///
+/// A diagnostic is dropped only when `cap` others that sort at or before it
+/// are held, and the sort is stable, so the held list is what a stable sort
+/// of everything pushed, cut at `cap`, would give, whatever the order of the
+/// pushes. At most `2 * cap` are held at once.
+#[derive(Debug)]
+pub(crate) struct Keeper {
+    items: Vec<Diagnostic>,
+    dropped: usize,
+    cap: usize,
+}
+
+impl Keeper {
+    pub(crate) fn new(cap: usize) -> Keeper {
+        Keeper {
+            items: Vec::new(),
+            dropped: 0,
+            cap,
+        }
+    }
+
+    pub(crate) fn push(&mut self, d: Diagnostic) {
+        self.items.push(d);
+        if self.items.len() >= self.cap.saturating_mul(2) {
+            keep_first(&mut self.items, self.cap, &mut self.dropped);
+        }
+    }
+
+    /// The held diagnostics, sorted, and the number that were not held.
+    /// A keeper made with `cap` of `usize::MAX` holds everything and returns
+    /// it in the order pushed.
+    pub(crate) fn finish(mut self) -> (Vec<Diagnostic>, usize) {
+        if self.cap == usize::MAX {
+            return (self.items, 0);
+        }
+        keep_first(&mut self.items, self.cap, &mut self.dropped);
         (self.items, self.dropped)
     }
 }

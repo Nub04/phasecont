@@ -16,9 +16,9 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::{Model, Stmt, StmtKind};
-use crate::diag::{Code, Diagnostic, FixIt, Sink, with_summary};
+use crate::diag::{Code, Diagnostic, FixIt, MAX_DIAGNOSTICS, Sink, with_summary};
 use crate::parser::stmt::MALFORMED_STATEMENT;
-use crate::parser::stmt::parse_file;
+use crate::parser::stmt::parse_bounded;
 use crate::span::{FileId, SourceMap, Span};
 
 /// An `#include` file name in quotes.
@@ -489,10 +489,12 @@ impl Resolver<'_> {
         }
         if !self.parsed.contains_key(&key) {
             let id = self.map.add(name.clone(), text);
-            let (mut model, diags) = parse_file(self.map.text(id), id, false);
+            let (mut model, diags, dropped) =
+                parse_bounded(self.map.text(id), id, false, MAX_DIAGNOSTICS);
             for d in diags {
                 self.diags.push(d);
             }
+            self.diags.add_dropped(dropped);
             // `done` ends this file only (the parser stops there).
             if model
                 .statements

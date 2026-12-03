@@ -9,7 +9,7 @@
 //! Only ASCII letters, digits and `_` can appear in names and numbers, so
 //! every other character outside the punctuation list is a stray character.
 
-use crate::diag::{Code, Diagnostic, FixIt, QuickFix, Severity};
+use crate::diag::{Code, Diagnostic, FixIt, Keeper, QuickFix, Severity};
 use crate::parser::expr::clip;
 use crate::span::{FileId, Span};
 
@@ -113,6 +113,45 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 /// and does not join the next line; an included file has no such line
 /// (probes `backslash-comment-line1` and `backslash-comment-inc`).
 pub(crate) fn lex_file(file: FileId, text: &str, main: bool) -> (Vec<Token>, Vec<Diagnostic>) {
+    let (tokens, diags, _) = lex_bounded(file, text, main, usize::MAX, None);
+    (tokens, diags)
+}
+
+/// Byte ranges where lexer diagnostics are not wanted: the backslash warnings
+/// are dropped inside `dead`, every other diagnostic inside `raw` or `dead`.
+pub(crate) struct Unwanted<'a> {
+    pub(crate) raw: &'a [(usize, usize)],
+    pub(crate) dead: &'a [(usize, usize)],
+}
+
+impl Unwanted<'_> {
+    pub(crate) fn contains(&self, d: &Diagnostic) -> bool {
+        let start = d.span.start;
+        if matches!(d.code, BACKSLASH_TEXT | BACKSLASH_COMMENT) {
+            in_ranges(self.dead, start)
+        } else {
+            in_ranges(self.raw, start)
+        }
+    }
+}
+
+/// Sorted, merged half-open byte ranges: is `offset` inside one?
+pub(crate) fn in_ranges(ranges: &[(usize, usize)], offset: usize) -> bool {
+    let after = ranges.partition_point(|&(s, _)| s <= offset);
+    after > 0 && offset < ranges[after - 1].1
+}
+
+/// [`lex_file`] that holds at most about `2 * cap` diagnostics at once. It
+/// returns the `cap` that come first by start offset and the number of
+/// others; with a `cap` of `usize::MAX` it returns all of them in emission
+/// order. A diagnostic that `unwanted` contains is neither held nor counted.
+pub(crate) fn lex_bounded(
+    file: FileId,
+    text: &str,
+    main: bool,
+    cap: usize,
+    unwanted: Option<&Unwanted>,
+) -> (Vec<Token>, Vec<Diagnostic>, usize) {
     let mut lexer = Lexer {
         file,
         text,
@@ -122,16 +161,18 @@ pub(crate) fn lex_file(file: FileId, text: &str, main: bool) -> (Vec<Token>, Vec
         first_line_end: 0,
         active_comment: false,
         tokens: Vec::new(),
-        diags: Vec::new(),
+        diags: Keeper::new(cap),
+        unwanted,
     };
     if main {
         lexer.first_line_end = lexer.line_end(0);
     }
     lexer.run();
-    (lexer.tokens, lexer.diags)
+    let (diags, dropped) = lexer.diags.finish();
+    (lexer.tokens, diags, dropped)
 }
 
-struct Lexer<'a> {
+struct Lexer<'a, 'u> {
     file: FileId,
     text: &'a str,
     bytes: &'a [u8],
@@ -144,10 +185,18 @@ struct Lexer<'a> {
     /// The current line is an active comment: a line that starts with `"`.
     active_comment: bool,
     tokens: Vec<Token>,
-    diags: Vec<Diagnostic>,
+    diags: Keeper,
+    unwanted: Option<&'u Unwanted<'u>>,
 }
 
-impl Lexer<'_> {
+impl Lexer<'_, '_> {
+    fn emit(&mut self, d: Diagnostic) {
+        if self.unwanted.is_some_and(|u| u.contains(&d)) {
+            return;
+        }
+        self.diags.push(d);
+    }
+
     fn run(&mut self) {
         // A byte order mark at the very start of the file is ignored. Anywhere
         // else U+FEFF is a stray character.
@@ -224,7 +273,7 @@ impl Lexer<'_> {
 
     fn error(&mut self, code: Code, start: usize, end: usize, message: String) {
         let span = self.span(start, end);
-        self.diags.push(Diagnostic {
+        self.emit(Diagnostic {
             code,
             severity: Severity::Error,
             span,
@@ -245,7 +294,7 @@ impl Lexer<'_> {
         fixes: Vec<QuickFix>,
     ) {
         let span = self.span(start, end);
-        self.diags.push(Diagnostic {
+        self.emit(Diagnostic {
             code,
             severity: Severity::Warning,
             span,

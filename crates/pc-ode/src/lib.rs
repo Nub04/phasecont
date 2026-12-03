@@ -70,10 +70,11 @@ pub struct Loaded {
 /// `loader` (adding each included file to `map`), expands its arrays and
 /// checks the result.
 pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) -> Loaded {
-    let (template, mut diagnostics) = parse(map.text(file), file);
-    let (resolved, include_diags, mut dropped) =
-        include::resolve_counted(&template, file, map, loader);
+    let (template, mut diagnostics, mut dropped) =
+        parser::stmt::parse_bounded(map.text(file), file, true, MAX_DIAGNOSTICS);
+    let (resolved, include_diags, n) = include::resolve_counted(&template, file, map, loader);
     diagnostics.extend(include_diags);
+    dropped += n;
     let (expanded, expand_diags, n) = expand::expand_counted(&resolved);
     diagnostics.extend(expand_diags);
     dropped += n;
