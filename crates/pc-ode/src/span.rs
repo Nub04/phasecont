@@ -55,17 +55,34 @@ struct SourceFile {
     text: String,
     /// Byte offset of the first character of each line.
     line_starts: Vec<usize>,
+    /// Byte offset of the end of each line, before its terminator.
+    line_ends: Vec<usize>,
+    /// Column checkpoints inside long lines, in increasing byte order:
+    /// `(byte offset, chars from the start of its line to that offset)`.
+    /// A line gets one at the first char boundary at least
+    /// [`MARK_GAP`] bytes after the line start or after its previous mark, so
+    /// a column lookup counts at most about `MARK_GAP` bytes.
+    col_marks: Vec<(usize, usize)>,
 }
+
+/// Distance in bytes between column checkpoints inside a line.
+const MARK_GAP: usize = 4096;
 
 impl SourceFile {
     /// Byte range of line `index` (0-based) without its terminator.
     fn line_range(&self, index: usize) -> (usize, usize) {
-        let start = self.line_starts[index];
-        let rest = &self.text[start..];
-        // The line ends at the first LF or CR: a CR is a terminator whether an
-        // LF follows it or not.
-        let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
-        (start, start + end)
+        (self.line_starts[index], self.line_ends[index])
+    }
+
+    /// Number of chars from `line_start` to `target`, where `target` lies in
+    /// the line text or at its end.
+    fn chars_before(&self, line_start: usize, target: usize) -> usize {
+        let k = self.col_marks.partition_point(|&(o, _)| o <= target);
+        let (from, base) = match k.checked_sub(1).map(|i| self.col_marks[i]) {
+            Some((o, n)) if o >= line_start => (o, n),
+            _ => (line_start, 0),
+        };
+        base + self.text[from..target].chars().count()
     }
 }
 
@@ -87,11 +104,39 @@ impl SourceMap {
     pub fn add(&mut self, name: impl Into<String>, text: impl Into<String>) -> FileId {
         let text = text.into();
         let mut line_starts = vec![0];
+        let mut line_ends = Vec::new();
         let bytes = text.as_bytes();
-        for (i, &b) in bytes.iter().enumerate() {
-            let ends_line = b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
-            if ends_line {
-                line_starts.push(i + 1);
+        let mut i = 0;
+        while i < bytes.len() {
+            // A line ends at the first LF or CR: a CR is a terminator whether an
+            // LF follows it or not. CR LF is one terminator.
+            match bytes[i..].iter().position(|&b| b == b'\n' || b == b'\r') {
+                None => break,
+                Some(k) => {
+                    let end = i + k;
+                    line_ends.push(end);
+                    i = if bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n') {
+                        end + 2
+                    } else {
+                        end + 1
+                    };
+                    line_starts.push(i);
+                }
+            }
+        }
+        line_ends.push(bytes.len().max(*line_starts.last().unwrap_or(&0)));
+        let mut col_marks = Vec::new();
+        for (&start, &end) in line_starts.iter().zip(&line_ends) {
+            if end - start <= MARK_GAP {
+                continue;
+            }
+            let mut last = start;
+            for (count, (at, _)) in text[start..end].char_indices().enumerate() {
+                let at = start + at;
+                if at - last >= MARK_GAP {
+                    col_marks.push((at, count));
+                    last = at;
+                }
             }
         }
         // Invariant: the map holds fewer than 2^32 files; a load adds at most
@@ -101,6 +146,8 @@ impl SourceMap {
             name: name.into(),
             text,
             line_starts,
+            line_ends,
+            col_marks,
         });
         id
     }
@@ -146,7 +193,7 @@ impl SourceMap {
         );
         let line = file.line_starts.partition_point(|&s| s <= offset);
         let (line_start, line_end) = file.line_range(line - 1);
-        let col = file.text[line_start..offset.min(line_end)].chars().count() + 1;
+        let col = file.chars_before(line_start, offset.min(line_end)) + 1;
         (line, col)
     }
 
@@ -161,6 +208,46 @@ impl SourceMap {
         }
         let (start, end) = file.line_range(index);
         Some(&file.text[start..end])
+    }
+
+    /// Number of chars in a 1-based line, without its terminator. Returns
+    /// `None` when the line does not exist. Panics on an unknown file id.
+    pub fn line_width(&self, file: FileId, line: usize) -> Option<usize> {
+        let file = self.file(file);
+        let index = line
+            .checked_sub(1)
+            .filter(|&i| i < file.line_starts.len())?;
+        let (start, end) = file.line_range(index);
+        Some(file.chars_before(start, end))
+    }
+
+    /// Byte offset inside the text of a 1-based line (see
+    /// [`SourceMap::line_text`]) of its `char_index`-th char, counting from 0.
+    /// `char_index` equal to [`SourceMap::line_width`] gives the length of the
+    /// line text. Returns `None` for a missing line or an index past the end.
+    /// The cost is bounded by the checkpoint gap, not by the line length.
+    /// Panics on an unknown file id.
+    pub fn line_char_byte(&self, file: FileId, line: usize, char_index: usize) -> Option<usize> {
+        let file = self.file(file);
+        let index = line
+            .checked_sub(1)
+            .filter(|&i| i < file.line_starts.len())?;
+        let (start, end) = file.line_range(index);
+        let lo = file.col_marks.partition_point(|&(o, _)| o < start);
+        let hi = file.col_marks.partition_point(|&(o, _)| o < end);
+        let marks = &file.col_marks[lo..hi];
+        let k = marks.partition_point(|&(_, n)| n <= char_index);
+        let (from, base) = match k.checked_sub(1).map(|i| marks[i]) {
+            Some((o, n)) => (o, n),
+            None => (start, 0),
+        };
+        let rest = &file.text[from..end];
+        let skip = char_index - base;
+        match rest.char_indices().nth(skip) {
+            Some((b, _)) => Some(from + b - start),
+            None if rest.chars().count() == skip => Some(end - start),
+            None => None,
+        }
     }
 
     /// The number of files stored so far.

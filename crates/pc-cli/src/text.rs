@@ -45,10 +45,8 @@ fn at(map: &SourceMap, span: Span) -> String {
 fn snippet(map: &SourceMap, span: Span) -> Option<String> {
     let (line, col) = map.line_col(span);
     let text = map.line_text(span.file, line)?;
-    let text = text.strip_suffix('\r').unwrap_or(text);
     let (end_line, end_col) = map.line_col(Span::new(span.file, span.end, span.end));
-    let chars: Vec<char> = text.chars().collect();
-    let width = chars.len();
+    let width = map.line_width(span.file, line)?;
     let end_col = if end_line == line {
         end_col.min(width + 1)
     } else {
@@ -66,18 +64,24 @@ fn snippet(map: &SourceMap, span: Span) -> Option<String> {
         (hi - WINDOW, hi)
     };
     let (cut_left, cut_right) = (lo > 0, hi < width);
+    // Only the window is read, so a very long line costs the window.
+    let (blo, bhi) = (
+        map.line_char_byte(span.file, line, lo)?,
+        map.line_char_byte(span.file, line, hi)?,
+    );
+    let chars: Vec<char> = text[blo..bhi].chars().collect();
     let mut shown = String::new();
     let mut caret = String::new();
     if cut_left {
         shown.push_str("...");
         caret.push_str("   ");
     }
-    shown.push_str(&plain(&chars[lo..hi].iter().collect::<String>()));
+    shown.push_str(&plain(&text[blo..bhi]));
     if cut_right {
         shown.push_str("...");
     }
     // Tabs before the span are copied so the caret lines up.
-    for c in chars.iter().take(start.min(hi)).skip(lo) {
+    for c in chars.iter().take(start.min(hi).saturating_sub(lo)) {
         caret.push(if *c == '\t' { '\t' } else { ' ' });
     }
     // A span past the end of the line (a missing token at the line end)
