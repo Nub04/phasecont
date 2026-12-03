@@ -88,6 +88,25 @@ classdef ModelTest < matlab.unittest.TestCase
             testCase.verifyTrue(strlength(m.File) > strlength("rel.ode"));
         end
 
+        function tablesOverTheLimitAreRefused(testCase)
+            % 5 tables of 1000000 points are 5000000 points in all, over the
+            % engine limit of 4000000 (SPEC 8aj).
+            text = "table t[1..5] % 1000000 0 1 x" + newline + ...
+                "x'=-x" + newline + "done" + newline;
+            f = testCase.write("bigtables.ode", text);
+            err = [];
+            try
+                phasecont.Model(f);
+            catch err
+            end
+            testCase.verifyNotEmpty(err, "the model loaded");
+            if ~isempty(err)
+                testCase.verifyEqual(string(err.identifier), ...
+                    "phasecont:engine:model");
+                testCase.verifySubstring(string(err.message), "the limits are");
+            end
+        end
+
         function rhsMatchesFormula(testCase, Evaluator)
             f = testCase.write("lorenz.ode", testCase.Lorenz);
             m = phasecont.Model(f, Evaluator = Evaluator);
