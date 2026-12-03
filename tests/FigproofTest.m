@@ -332,7 +332,7 @@ classdef FigproofTest < matlab.unittest.TestCase
                 figproof.tieRhs(testCase, inst, strogatzModel(string(row.model)));
                 done = done + 1;
             end
-            testCase.verifyEqual(done, 24, "The manifest has twenty-four done rows");
+            testCase.verifyEqual(done, 27, "The manifest has twenty-seven done rows");
         end
 
         function eigGapPairsUpToOrder(testCase)

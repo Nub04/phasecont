@@ -597,7 +597,10 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
                 "5.1.2" app
                 "5.1.3" app
                 "5.1.4" "the center needs a + d = 0 and a positive determinant"
-                "5.3.1" app];
+                "5.3.1" app
+                "5.2.2" app
+                "5.3.2" app
+                "5.1.5" app];
             testCase.verifyEqual(figures, sort(unique([sampled skipped(:, 1).'])).');
             for k = 1:size(skipped, 1)
                 fprintf("figproof-sample-skip %s %s\n", skipped(k, 1), skipped(k, 2));

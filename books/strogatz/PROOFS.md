@@ -39,6 +39,12 @@ The book rows run in `tests/StrogatzFigureTest.m` and the random-parameter rows 
 
 **Figure 5.3.1.** A = [0 1; −2 0], τ = 0, Δ = 2. E = 2x² + y² has E' = 4xy + 2y(−2x) = 0. The solution is x = x0 cos √2t + (y0/√2) sin √2t, y = −√2 x0 sin √2t + y0 cos √2t, with period 2π/√2 and eigenvalues ±i√2, so the origin is a center. Labels: H (the energy, the closed form, the period and the eigenvalues).
 
+**Figure 5.2.2.** A = [1 1; 4 −2], τ = −1, Δ = −6 < 0, so by T2 the origin is a saddle. λ² + λ − 6 = (λ − 2)(λ + 3), with eigenvector [1 1] for λ = 2 and [1 −4] for λ = −3; the app draws these two lines. Labels: H (the eigenvalues, the eigenvectors and the type).
+
+**Figure 5.3.2.** Two panels. [−2 1; 1 −2] has τ = −4, Δ = 3, τ² − 4Δ = 4 > 0 and eigenvalues −1 and −3, a stable node. [−1 2; 2 −1] has Δ = −3 < 0 and eigenvalues 1 and −3 with eigenvectors [1 1] and [1 −1], a saddle. Labels: H (the eigenvalues, the eigenvectors and the types).
+
+**Figure 5.1.5.** Five panels of A = diag(a, −1), with solution x = x0 e^(at), y = y0 e^(−t). a = −2 (τ = −3, Δ = 2) and a = −0.5 (τ = −1.5, Δ = 0.5) have τ² − 4Δ > 0 and τ < 0, stable nodes. a = 1 has Δ = −1, a saddle with eigenvectors [1 0] and [0 1]. a = −1 is the star case that T2 leaves out: A = −I, every vector is an eigenvector for −1, so x(t) = e^(−t) x0 and every ray from the origin is invariant. a = 0 has Δ = 0: the x axis is a line of equilibria, x stays at x0 and y = y0 e^(−t), and the Jacobian is singular, so `findEquilibrium` raises `phasecont:engine:numeric` and the panel has no marked point. Labels: H (the closed form and the type of each panel).
+
 ## T3: Equilibria of planar flows and linearization
 
 **Statement.** For x' = f(x) with f continuously differentiable on the plane, an equilibrium x* solves f(x*) = 0, and its linearization is A = Df(x*). If no eigenvalue of A has zero real part, the flow near x* is topologically equivalent to the flow of x' = Ax (Hartman-Grobman). So x* is a saddle, a sink or a source of the nonlinear flow exactly as it is for x' = Ax, and it is asymptotically stable when both real parts are negative. Node and spiral name the type of A from T2. Topological equivalence does not separate them, so no claim about the nonlinear flow rests on them.
@@ -99,6 +105,12 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 **Figure 5.1.4, trajectories.** As for 5.1.3. Labels: H (existence and uniqueness for all t).
 
 **Figure 5.3.1, trajectories.** As for 5.1.3, with the A of 5.3.1. Labels: H (existence and uniqueness for all t).
+
+**Figure 5.2.2, trajectories.** The field is linear, so T4 gives one solution for all t: x(t) = e^(At) x0, here c1 e^(2t)[1 1] + c2 e^(−3t)[1 −4]. Labels: H (existence and uniqueness for all t).
+
+**Figure 5.3.2, trajectories.** As for 5.2.2, in each panel. Labels: H (existence and uniqueness for all t).
+
+**Figure 5.1.5, trajectories.** As for 5.2.2, in each panel, with the solution above. Labels: H (existence and uniqueness for all t).
 
 ## T5: Loci of codimension-one bifurcations of equilibria
 
@@ -436,6 +448,36 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 5.1.4 | none (new figure) | claim | T2 | `marked points` |
 | 5.1.4 | none (new figure) | claim | T2 | `energy` |
 | 5.1.4 | none (new figure) | claim | T2 | `returns to the start` |
+| 5.2.2 | none (new figure) | `linearType` on the point | T2 | `type` |
+| 5.2.2 | none (new figure) | claim | T2 | `parameters` |
+| 5.2.2 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 5.2.2 | none (new figure) | claim | T4 | `starts` |
+| 5.2.2 | none (new figure) | claim | T4 | `end time` |
+| 5.2.2 | none (new figure) | claim | T2 | `window` |
+| 5.2.2 | none (new figure) | claim | T2 | `markers` |
+| 5.2.2 | none (new figure) | claim | T2 | `eigenvector lines` |
+| 5.3.2 | none (new figure) | `linearType` on each panel's point | T2 | `type` |
+| 5.3.2 | none (new figure) | claim, each panel | T2 | `parameters` |
+| 5.3.2 | none (new figure) | claim, run by `closedForm` after its form checks, each panel | T4 | `closed form [tol closed]` |
+| 5.3.2 | none (new figure) | claim, each panel | T4 | `starts` |
+| 5.3.2 | none (new figure) | claim, each panel | T4 | `end time` |
+| 5.3.2 | none (new figure) | claim, each panel | T2 | `window` |
+| 5.3.2 | none (new figure) | claim, each panel | T2 | `markers` |
+| 5.3.2 | none (new figure) | claim, saddle panel | T2 | `eigenvector lines` |
+| 5.1.5 | none (new figure) | `linearType` on the node and saddle panels | T2 | `type` |
+| 5.1.5 | none (new figure) | claim, each panel but the zero panel | T2 | `parameters` |
+| 5.1.5 | none (new figure) | claim, star panel | T2 | `f = 0 [tol f]` |
+| 5.1.5 | none (new figure) | claim, star panel | T2 | `eigenvalues [tol eig]` |
+| 5.1.5 | none (new figure) | claim, star panel | T2 | `T and D [tol test]` |
+| 5.1.5 | none (new figure) | claim, star panel | T2 | `type` |
+| 5.1.5 | none (new figure) | claim, star panel | T2 | `stability` |
+| 5.1.5 | none (new figure) | claim, run by `closedForm` after its form checks, each panel | T4 | `closed form [tol closed]` |
+| 5.1.5 | none (new figure) | claim, each panel | T4 | `starts` |
+| 5.1.5 | none (new figure) | claim, each panel | T4 | `end time` |
+| 5.1.5 | none (new figure) | claim, each panel | T2 | `window` |
+| 5.1.5 | none (new figure) | claim, each panel | T2 | `markers` |
+| 5.1.5 | none (new figure) | claim, saddle panel | T2 | `eigenvector lines` |
+| 5.1.5 | none (new figure) | claim, zero panel | T2 | `no equilibrium found` |
 | 5.2.8 | T at a sampled origin against -c, AbsTol 1e-8 | claim, sampled test only | T2 | `point T` |
 | 5.2.8 | D at a sampled origin against k, AbsTol 1e-8 | claim, sampled test only | T2 | `point D` |
 | 5.2.8 | type at a sampled origin against the region of c | claim, sampled test only | T2 | `point type` |

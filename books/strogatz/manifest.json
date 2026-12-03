@@ -309,5 +309,41 @@
     "check": "center at the origin with eigenvalues +-sqrt(2) i, orbits against the matrix exponential, conserved 2x^2 + y^2, one period returns to the start",
     "state": "done",
     "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.2.2",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_2_2",
+    "api": ["PhasePlane.setParameter", "PhasePlane.setWindow", "PhasePlane.setT", "PhasePlane.findEquilibrium", "PhasePlane.addTrajectory"],
+    "values": {"abcd": [1, 1, 4, -2], "window": [-3, 3, -3, 3], "points": [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.2, 0.2], [0.2, -0.8]], "guess": [0.1, 0.1], "T": 1.2},
+    "source": {"abcd": "chosen", "window": "chosen", "points": "chosen", "guess": "chosen", "T": "chosen"},
+    "check": "saddle with eigenvalues 2 and -3, drawn eigenvector lines against the eigenvectors, orbits against the matrix exponential",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.3.2",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_3_2",
+    "api": ["PhasePlane.setParameter", "PhasePlane.setWindow", "PhasePlane.setT", "PhasePlane.findEquilibrium", "PhasePlane.addTrajectory"],
+    "values": {"abcd": [[-2, 1, 1, -2], [-1, 2, 2, -1]], "window": [-3, 3, -3, 3], "points": [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]], "guess": [0.1, 0.1], "T": 1.5},
+    "source": {"abcd": "chosen", "window": "chosen", "points": "chosen", "guess": "chosen", "T": "chosen"},
+    "check": "one app per panel: stable node, then saddle with eigenvector lines; orbits against the matrix exponential",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "5.1.5",
+    "edition": 3,
+    "model": "linear2.ode",
+    "script": "fig_5_1_5",
+    "api": ["PhasePlane.setParameter", "PhasePlane.setWindow", "PhasePlane.setT", "PhasePlane.findEquilibrium", "PhasePlane.addTrajectory"],
+    "values": {"abcd": [[-2, 0, 0, -1], [-1, 0, 0, -1], [-0.5, 0, 0, -1], [0, 0, 0, -1], [1, 0, 0, -1]], "window": [-2, 2, -2, 2], "points": [[1, 1], [1, -1], [-1, 1], [-1, -1]], "guess": [0.1, 0.1], "T": 2},
+    "source": {"abcd": "chosen", "window": "chosen", "points": "chosen", "guess": "chosen", "T": "chosen"},
+    "check": "one app per panel: node, star, node, a line of equilibria with no isolated one, saddle; types and orbits against the matrix exponential",
+    "state": "done",
+    "proof": {"theorems": ["T2", "T4"], "lean": [], "labels": ["H"]}
   }
 ]

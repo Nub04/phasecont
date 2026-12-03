@@ -601,5 +601,54 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             figproof.claims(testCase, inst, out.App, "App");
         end
 
+        function inst = check_fig_5_2_2(testCase, out)
+            % A saddle with eigenvalues 2 and -3 (T2): its type, its orbits
+            % against expm(A t) x0 (T4) and the two eigenvector lines the
+            % app draws.
+            inst = figproof.inst.fig_5_2_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.linearType(testCase, inst, out.Point, Group = "Point");
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+            figproof.claims(testCase, inst, out.App, "App");
+        end
+
+        function inst = check_fig_5_3_2(testCase, out)
+            % One app per panel: a stable node, then a saddle (T2, T4).
+            % Each failure names its panel. The harness checks the moved
+            % claim on panel 1, the instance this returns.
+            testCase.addTeardown(@() cellfun(@delete, out.Apps(2:end)));
+            inst = figproof.inst.fig_5_3_2(out.Values, 1);
+            figproof.tieRhs(testCase, inst, out.Model);
+            for k = size(out.Values.abcd, 1):-1:1
+                inst = figproof.inst.fig_5_3_2(out.Values, k);
+                ctx = figproof.internal.ContextCase(testCase, "panel " + k);
+                figproof.linearType(ctx, inst, out.Points{k}, Group = "Point");
+                figproof.closedForm(ctx, inst, out.Trajectories{k}, Group = "Trajectories");
+                figproof.claims(ctx, inst, out.Apps{k}, "App");
+            end
+        end
+
+        function inst = check_fig_5_1_5(testCase, out)
+            % One app per panel, A = diag(a, -1) for a = -2, -1, -0.5, 0, 1
+            % (T2, T4). The star is checked with its own Point claims, the
+            % zero-eigenvalue panel has no Point and asks the app for none.
+            testCase.addTeardown(@() cellfun(@delete, out.Apps(2:end)));
+            inst = figproof.inst.fig_5_1_5(out.Values, 1);
+            figproof.tieRhs(testCase, inst, out.Model);
+            for k = size(out.Values.abcd, 1):-1:1
+                inst = figproof.inst.fig_5_1_5(out.Values, k);
+                ctx = figproof.internal.ContextCase(testCase, "panel " + k);
+                A = reshape(out.Values.abcd(k, :), 2, 2).';
+                kind = figproof.internal.linearKind(A);
+                if endsWith(kind, "star")
+                    figproof.claims(ctx, inst, out.Points{k}, "Point");
+                elseif kind ~= "zero eigenvalue"
+                    figproof.linearType(ctx, inst, out.Points{k}, Group = "Point");
+                end
+                figproof.closedForm(ctx, inst, out.Trajectories{k}, Group = "Trajectories");
+                figproof.claims(ctx, inst, out.Apps{k}, "App");
+            end
+        end
+
     end
 end
