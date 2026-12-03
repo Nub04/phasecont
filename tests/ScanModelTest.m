@@ -295,6 +295,24 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(R.Summary.LongestLine, 4);
         end
 
+        function aFileOverTheLineCapIsRefused(testCase)
+            % The engine reads at most 100000 lines that hold a token and
+            % refuses a longer file (ODE0079) without parsing the rest.
+            text = string(repmat(['#' newline], 1, 100000)) + testCase.Lorenz;
+            tic
+            R = phasecont.scanModel(Text = text);
+            t = toc;
+            testCase.verifyEqual(R.Verdict, "refused");
+            row = testCase.rule(R, "SCAN010");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyEqual(row.Line, 100001);
+            testCase.verifySubstring(row.Message, "100000 lines");
+            testCase.verifyLessThan(t, 5);
+            R = phasecont.scanModel(Text = string(repmat(['#' newline], 1, 99990)) + ...
+                testCase.Lorenz);
+            testCase.verifyEqual(R.Verdict, "ok");
+        end
+
         function textThatIsNotWorthParsingStillGivesAReport(testCase)
             R = phasecont.scanModel(Text = "");
             testCase.verifyEqual(R.Verdict, "refused");
@@ -511,7 +529,8 @@ classdef ScanModelTest < matlab.unittest.TestCase
         end
 
         function manyCommentMarksAreOneFindingAndFast(testCase)
-            n = 200000;
+            % Under the engine's cap of 100000 lines that hold a token.
+            n = 99000;
             block = repmat(['# a' char(8203) newline], 1, n);
             text = string(block) + testCase.Lorenz;
             tic
@@ -520,11 +539,21 @@ classdef ScanModelTest < matlab.unittest.TestCase
             fprintf("SCANTIME %.3f s for %d comment lines\n", t, n);
             row = testCase.rule(R, "SCAN012");
             testCase.verifyEqual(height(row), 1);
-            testCase.verifySubstring(row.Message, "200000");
+            testCase.verifySubstring(row.Message, "99000");
             testCase.verifyEqual(row.Line, 1);
             testCase.verifyEmpty(testCase.rule(R, "SCAN003"));
             testCase.verifyEqual(R.Verdict, "ok");
             testCase.verifyLessThan(t, 10);
+            % Past the engine's line cap the text pass still gives one
+            % finding; the engine refuses the file.
+            n = 200000;
+            text = string(repmat(['# a' char(8203) newline], 1, n)) + testCase.Lorenz;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "200000");
+            testCase.verifyEmpty(testCase.rule(R, "SCAN003"));
+            testCase.verifyEqual(R.Verdict, "refused");
         end
 
         function aRelativeNameResolvesAgainstPwdLikeModel(testCase)
