@@ -732,6 +732,164 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyEqual(figproof.internal.tagCounts(app, "pc-cobweb"), 0);
         end
 
+        function linearFlowMatchesExpm(testCase)
+            % Every matrix of the chapter 5 rows plus one of each other type.
+            mats = [0 1 -4 0; 1 1 4 -2; -1 0 0 -1; 0 0 0 -1; 1 0 0 -1; ...
+                -1 2 2 -1; -2 0 0 -1; -0.5 0 0 -1; -2 1 1 -2; 0 1 -2 0; ...
+                -1 2 -2 -1; 1 2 -2 1; -1 1 0 -1; 2 0 0 1; 1 0 0 1];
+            t = linspace(0, 2, 21);
+            x0 = [0.7 -0.4];
+            for k = 1:size(mats, 1)
+                A = reshape(mats(k, :), 2, 2).';
+                X = figproof.internal.linearFlow(A, t, x0);
+                ref = zeros(numel(t), 2);
+                for i = 1:numel(t)
+                    ref(i, :) = (expm(A*t(i))*x0.').';
+                end
+                testCase.verifySize(X, [numel(t) 2]);
+                testCase.verifyEqual(X, ref, mat2str(mats(k, :)), ...
+                    AbsTol = 1e-12, RelTol = 1e-12);
+            end
+        end
+
+        function linearKindNamesEachType(testCase)
+            cases = {[0 1 -4 0], "center"; [1 1 4 -2], "saddle"; ...
+                [-1 0 0 -1], "stable star"; [1 0 0 1], "unstable star"; ...
+                [0 0 0 -1], "zero eigenvalue"; [-2 0 0 -1], "stable node"; ...
+                [2 0 0 1], "unstable node"; [-1 2 -2 -1], "stable spiral"; ...
+                [1 2 -2 1], "unstable spiral"; [-1 1 0 -1], "stable degenerate node"; ...
+                [1 1 0 1], "unstable degenerate node"; [1 0 0 -1], "saddle"};
+            for k = 1:size(cases, 1)
+                A = reshape(cases{k, 1}, 2, 2).';
+                testCase.verifyEqual(figproof.internal.linearKind(A), cases{k, 2}, ...
+                    mat2str(cases{k, 1}));
+                % The kind is the type Point.classify gives the same Jacobian.
+                c = phasecont.internal.classifyJacobian(A, false, 1e-9);
+                testCase.verifyEqual(string(c.Type), cases{k, 2}, mat2str(cases{k, 1}));
+            end
+        end
+
+        function eigLinesAndLineGapAgree(testCase)
+            A = [1 1; 4 -2];
+            V = figproof.internal.eigLines(A);
+            % lambda = 2 has direction [1 1], lambda = -3 has [1 -4].
+            want = [1 1; 1 -4]./vecnorm([1 1; 1 -4], 2, 2);
+            g = @figproof.internal.lineGap;
+            testCase.verifyLessThan(g(V, want), 1e-14);
+            testCase.verifyLessThan(g(-flipud(V), want), 1e-14, "sign and order");
+            for M = {[1 0; 0 -1], [-1 2; 2 -1], [-2 1; 1 -2]}
+                A = M{1};
+                [E, ~] = eig(A);
+                W = figproof.internal.eigLines(A);
+                testCase.verifyLessThan(g(W, E.'), 1e-14);
+                % Each row is an eigenvector: A w has no part normal to w.
+                R = W*A.';
+                testCase.verifyLessThan(max(vecnorm(R - sum(R.*W, 2).*W, 2, 2)), 1e-14);
+            end
+            testCase.verifyEqual(g([1 0; 0 1], [1 0; 0 1; 1 1]), Inf);
+            testCase.verifyEqual(g(zeros(0, 2), [1 0; 0 1]), Inf);
+            testCase.verifyGreaterThan(g([1 0; 0 1], [1 0; 0.6 0.8]), 0.1);
+            testCase.verifyGreaterThan(g([2 0; 0 1], [1 0; 0 1]), 0.9, "length counts");
+        end
+
+        function energyAndReturnGapsOnACenter(testCase)
+            A = [0 1; -4 0];
+            tr = centerOrbit(A, [1 0], pi);
+            testCase.verifyLessThan(figproof.internal.energyDrift(tr, A), 1e-14);
+            testCase.verifyLessThan(figproof.internal.returnGap(tr), 1e-14);
+            testCase.verifyLessThan(figproof.internal.energyDrift({tr, tr}, A), 1e-14);
+            off = tr; off.X(end, 1) = off.X(end, 1) + 1e-3;
+            % E = 4 x^2 + y^2 = 4 on the orbit; at x = 1.001 it is 4.008004.
+            testCase.verifyEqual(figproof.internal.energyDrift({tr, off}, A), ...
+                0.008004/4, RelTol = 1e-9);
+            testCase.verifyEqual(figproof.internal.returnGap([tr off]), 1e-3, AbsTol = 1e-14);
+            testCase.verifyTrue(isnan(figproof.internal.energyDrift({}, A)));
+            testCase.verifyTrue(isnan(figproof.internal.returnGap({})));
+            bad = tr; bad.X(3, 2) = NaN;
+            testCase.verifyTrue(isnan(figproof.internal.energyDrift(bad, A)));
+            bad = tr; bad.X(end, 1) = NaN;
+            testCase.verifyTrue(isnan(figproof.internal.returnGap(bad)));
+        end
+
+        function linearPointClaimsPassAndCatchMutants(testCase)
+            cases = {[0 1 -4 0], 0; [-1 0 0 -1], 1; [1 0 0 1], 1};
+            for k = 1:size(cases, 1)
+                A = reshape(cases{k, 1}, 2, 2).';
+                inst = linearPointInstance(A);
+                pt = linearPoint(A);
+                rec = figproof.internal.RecordingCase;
+                figproof.claims(rec, inst, pt, "Point");
+                testCase.verifyEmpty(rec.Failures, mat2str(cases{k, 1}));
+                testCase.verifyEqual(sum([inst.claims.Label] == "stability"), cases{k, 2});
+            end
+            A = [0 1; -4 0];
+            inst = linearPointInstance(A);
+            pt = linearPoint(A);
+            moved = pt; moved.U = [0.1; 0];
+            wrongP = pt; wrongP.P = [0; 1; -3; 0];
+            wrongEig = pt; wrongEig.Eigenvalues = [1i; -1i];
+            c = pt.classify(); c.Type = "unstable spiral";
+            wrongType = setField(pt, "classify", @() c);
+            c = pt.classify(); c.D = 3;
+            wrongD = setField(pt, "classify", @() c);
+            cases = {moved, "f = 0"; wrongP, "parameters"; wrongEig, "eigenvalues"; ...
+                wrongType, "type"; wrongD, "T and D"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.claims(rec, inst, cases{k, 1}, "Point");
+                % A moved point also fails the instance tie claim.
+                testCase.verifyNumElements(rec.Failures, 1 + (k == 1), cases{k, 2});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+            A = [-1 0; 0 -1];
+            inst = linearPointInstance(A);
+            c = linearPoint(A).classify(); c.Stable = false;
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, setField(linearPoint(A), "classify", @() c), "Point");
+            testCase.verifyTrue(any(contains(rec.Failures, "stability")));
+        end
+
+        function linearAppClaimsCountMarkersAndLines(testCase)
+            A = [1 1; 4 -2];
+            w = [-3 3 -3 3];
+            inst = linearAppInstance(A, w, 2, true);
+            app = linearApp(testCase, A, w, 2, "unstable", true);
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, app, "App");
+            testCase.verifyEmpty(rec.Failures);
+            % One line turned by a small angle fails only the line claim.
+            h = findall(app.Axes, "Tag", "pc-eigenvector");
+            h(1).UserData = h(1).UserData*[cos(1e-6) sin(1e-6); -sin(1e-6) cos(1e-6)];
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, app, "App");
+            testCase.verifyNumElements(rec.Failures, 1);
+            testCase.verifyTrue(any(contains(rec.Failures, "eigenvector lines")));
+            delete(h(2));
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, app, "App");
+            testCase.verifyTrue(any(contains(rec.Failures, "markers")));
+            testCase.verifyTrue(any(contains(rec.Failures, "eigenvector lines")));
+            % A center passes with either equilibrium tag and fails with none.
+            A = [0 1; -4 0];
+            inst = linearAppInstance(A, w, 3, true);
+            for tag = ["stable" "unstable"]
+                rec = figproof.internal.RecordingCase;
+                figproof.claims(rec, inst, linearApp(testCase, A, w, 3, tag, true), "App");
+                testCase.verifyEmpty(rec.Failures, tag);
+            end
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, linearApp(testCase, A, w, 3, "", true), "App");
+            testCase.verifyTrue(any(contains(rec.Failures, "markers")));
+            % No point: only trajectories.
+            A = [0 0; 0 -1];
+            inst = linearAppInstance(A, w, 4, false);
+            rec = figproof.internal.RecordingCase;
+            figproof.claims(rec, inst, linearApp(testCase, A, w, 4, "", false), "App");
+            testCase.verifyEmpty(rec.Failures);
+            testCase.verifyError(@() figproof.internal.linearAppClaims(A, w, 4), ...
+                "figproof:badInstance");
+        end
+
         function locusChecksFoldPoints(testCase)
             inst = imperfectInstance();
             s = 1/sqrt(3); h = 2/(3*sqrt(3));
@@ -1352,6 +1510,61 @@ dy = 0.8*(w(4) - w(3))/(n - 1);
 quiver(ax, X, Y, reshape(u*dx, size(X)), reshape(v*dy, size(Y)), ...
     AutoScale = "off", Tag = "pc-field");
 app = struct("Axes", ax, "Window", w, "Params", p, "XIndex", 1, "YIndex", 2);
+end
+
+function tr = centerOrbit(A, x0, T)
+% Samples of the exact solution of x' = A x from X0 over [0, T].
+t = linspace(0, T, 201).';
+tr = struct("T", t, "X", figproof.internal.linearFlow(A, t, x0), ...
+    "P", reshape(A.', [], 1));
+end
+
+function pt = linearPoint(A)
+% A mimic of the Point at the origin of x' = A x, classified by the
+% toolbox's own rule.
+c = phasecont.internal.classifyJacobian(A, false, 1e-9);
+pt = struct("U", [0; 0], "P", reshape(A.', [], 1), "Eigenvalues", eig(A), ...
+    "classify", @() c);
+end
+
+function inst = linearPointInstance(A)
+inst = figproof.internal.linearInstance("0.0.20", "T2", reshape(A.', 1, []), ...
+    [-3 3; -3 3]);
+inst.claims = figproof.internal.linearPointClaims(A, "Point");
+inst.claims(end + 1) = figproof.internal.claim("tie", "Point", @(o) o.U(:), [0; 0], ...
+    AbsTol = 1e-12);
+inst.move = "tie";
+end
+
+function inst = linearAppInstance(A, w, n, hasPoint)
+inst = figproof.internal.linearInstance("0.0.21", "T2", reshape(A.', 1, []), ...
+    [-4 4; -4 4]);
+inst.claims = figproof.internal.linearAppClaims(A, w, n, HasPoint = hasPoint);
+inst.move = "window";
+end
+
+function app = linearApp(tc, A, w, n, tag, hasPoint)
+% A stand-in for phasecont.app.PhasePlane: a hidden figure whose axes hold
+% N trajectory lines, an equilibrium marker tagged pc-equilibrium-TAG (none
+% when TAG is ""), and for a saddle the two eigenvector lines drawn with
+% the rule of PhasePlane.drawEigenvectors (UserData is the unit direction).
+fig = figure(Visible = "off");
+tc.addTeardown(@delete, fig);
+ax = axes(fig);
+for k = 1:n
+    line(ax, [0 1], [k k], Tag = "pc-trajectory");
+end
+if hasPoint && tag ~= ""
+    line(ax, 0, 0, Marker = "o", Tag = "pc-equilibrium-" + tag);
+end
+if hasPoint && figproof.internal.linearKind(A) == "saddle"
+    [V, ~] = eig(A);
+    for k = 1:2
+        d = V(:, k).'/norm(V(:, k));
+        line(ax, [-d(1) d(1)], [-d(2) d(2)], Tag = "pc-eigenvector", UserData = d);
+    end
+end
+app = struct("Axes", ax, "Window", w);
 end
 
 function inst = dampedInstance()

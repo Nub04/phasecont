@@ -1,0 +1,13 @@
+function inst = linearInstance(figure, theorems, abcd, box)
+% LINEARINSTANCE Proof instance skeleton for linear2.ode, x' = A x.
+%   INST = figproof.internal.linearInstance(FIGURE, THEOREMS, ABCD, BOX)
+%   returns an instance with f = A x, J = A for A = [a b; c d], the
+%   parameters a, b, c, d in that order with base ABCD, the tie box BOX,
+%   the parameter box [-5 5] for each, and no claims. The caller sets
+%   claims and move.
+inst = struct("figure", figure, "theorems", {theorems}, ...
+    "f", @(x, p) [p(1)*x(1) + p(2)*x(2); p(3)*x(1) + p(4)*x(2)], ...
+    "J", @(x, p) [p(1) p(2); p(3) p(4)], ...
+    "pbase", reshape(abcd, [], 1), "pnames", {["a" "b" "c" "d"]}, "box", box, ...
+    "pbox", repmat([-5 5], 4, 1), "isMap", false, "claims", [], "move", "");
+end
