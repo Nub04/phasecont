@@ -5,13 +5,14 @@ function c = linearAppClaims(A, window, nTraj, options)
 %   "markers" (counts of the tags pc-equilibrium-stable,
 %   pc-equilibrium-unstable, pc-equilibrium-unknown, pc-eigenvector and
 %   pc-trajectory) and, for a saddle, "eigenvector lines" (lineGap of the
-%   drawn directions against eigLines, bound 1e-9). PhasePlane marks a
-%   point with the stable tag when every eigenvalue has a negative real
-%   part and with the unstable tag otherwise, and draws two eigenvector
-%   lines at a saddle only. The computed eigenvalues of a center have real
-%   parts at rounding level of either sign, so for a center "markers"
-%   counts the two equilibrium tags together: [1 0 0 NTRAJ] for
-%   stable + unstable, unknown, eigenvector and trajectory.
+%   directions of the drawn lines, from their XData and YData, against
+%   eigLines, bound 1e-9). PhasePlane marks a point with the stable tag
+%   when every eigenvalue has a negative real part and with the unstable
+%   tag otherwise, and draws two eigenvector lines at a saddle only. The
+%   computed eigenvalues of a center have real parts at rounding level of
+%   either sign, so for a center "markers" counts the two equilibrium tags
+%   together: [1 0 0 NTRAJ] for stable + unstable, unknown, eigenvector
+%   and trajectory.
 %   HasPoint = false is for an app with no equilibrium marked: markers
 %   [0 0 0 0 NTRAJ] and no line claim.
 arguments
@@ -48,11 +49,14 @@ end
 end
 
 function U = drawnLines(app)
-% The UserData directions of the eigenvector lines, one row each.
+% The direction of each eigenvector line as drawn, from its first point to
+% its last, made unit length, one row each. A line of zero length gives a
+% NaN row, and lineGap returns Inf for it.
 h = findall(app.Axes, "Tag", "pc-eigenvector");
 U = zeros(0, 2);
 for k = 1:numel(h)
-    U = [U; reshape(h(k).UserData, 1, [])]; %#ok<AGROW>
+    d = [h(k).XData(end) - h(k).XData(1), h(k).YData(end) - h(k).YData(1)];
+    U = [U; d/norm(d)]; %#ok<AGROW>
 end
 end
 

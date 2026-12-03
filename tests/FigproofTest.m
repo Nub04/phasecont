@@ -800,6 +800,7 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyEqual(g(zeros(0, 2), [1 0; 0 1]), Inf);
             testCase.verifyGreaterThan(g([1 0; 0 1], [1 0; 0.6 0.8]), 0.1);
             testCase.verifyGreaterThan(g([2 0; 0 1], [1 0; 0 1]), 0.9, "length counts");
+            testCase.verifyEqual(g([NaN NaN; 0 1], [1 0; 0 1]), Inf, "a NaN row");
         end
 
         function energyAndReturnGapsOnACenter(testCase)
@@ -867,9 +868,13 @@ classdef FigproofTest < matlab.unittest.TestCase
             rec = figproof.internal.RecordingCase;
             figproof.claims(rec, inst, app, "App");
             testCase.verifyEmpty(rec.Failures);
-            % One line turned by a small angle fails only the line claim.
+            % One line drawn turned by a small angle about its middle fails
+            % only the line claim, whatever its UserData says.
             h = findall(app.Axes, "Tag", "pc-eigenvector");
-            h(1).UserData = h(1).UserData*[cos(1e-6) sin(1e-6); -sin(1e-6) cos(1e-6)];
+            P = [h(1).XData; h(1).YData];
+            m = mean(P, 2);
+            P = m + [cos(1e-6) -sin(1e-6); sin(1e-6) cos(1e-6)]*(P - m);
+            h(1).XData = P(1, :); h(1).YData = P(2, :);
             rec = figproof.internal.RecordingCase;
             figproof.claims(rec, inst, app, "App");
             testCase.verifyNumElements(rec.Failures, 1);
