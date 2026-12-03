@@ -12,7 +12,7 @@
 use crate::dag::{Cmp, Dag, Fn1, Fn2, MAX_NODES, NodeId, Op};
 use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::error::{IrError, IrErrorKind};
-use crate::eval::eval;
+use crate::eval::{eval, eval_op, live_set};
 use pc_ode::builtins::{Status, builtin};
 use pc_ode::{
     BinaryOp, DUMMY_SPAN, Entry, Expr, Ident, Model, ModelInfo, ModelKind, Span, Stmt, StmtKind,
@@ -24,13 +24,14 @@ use std::collections::{HashMap, HashSet};
 /// Deepest expression or function nesting the lowering follows.
 const MAX_DEPTH: usize = 1000;
 
-/// Most tables a model may declare, after array expansion. The cost of the tables is bounded
-/// by `MAX_INLINE_WORK` (table formulas count toward it) and `MAX_TABLE_POINTS`, so this
-/// count only bounds the per-table overhead. Not owner-confirmed. Measured in release with
+/// Most tables a model may declare, after array expansion. This count only bounds the
+/// per-table overhead. The cost of filling the tables is bounded by `MAX_TABLE_EVALS` (node
+/// evaluations), `MAX_INLINE_WORK` (formula visits) and `MAX_TABLE_POINTS`; none of these
+/// alone keeps lowering under a second. Not owner-confirmed. Measured in release with
 /// `pc-cli ir`: the repository corpus has at most 2 tables and the largest benign generated
 /// model has 200, so 10000 is 50 times that; a model of 16000 tables of 2 points lowers in
-/// 0.02 s and 25 MB, so the cap costs well under 1 s. Before this limit counted table work
-/// it was 64 and refused a benign 65-table chemistry model.
+/// 0.02 s and 25 MB. Before this limit counted table work it was 64 and refused a benign
+/// 65-table chemistry model.
 pub const MAX_TABLES: usize = 10_000;
 
 /// Most table points a model may declare in all, after array expansion.
@@ -45,6 +46,19 @@ pub const MAX_TABLE_POINTS: usize = 4_000_000;
 /// that reach a large fixed tree cost tables times the size of that tree.
 pub const MAX_INLINE_WORK: usize = 5_000_000;
 
+/// Most node evaluations the tables may need to fill, in all: for each table, the nodes
+/// reachable from its formula (fixed quantities and derived parameters included) times its
+/// points. The work budget counts formula visits and not this product, so a small text with
+/// a large fixed tree and a table of a million points was not bounded by it. Not
+/// owner-confirmed. Measured in release with `pc-cli ir` under `ulimit -v 3000000`: the
+/// largest benign generated model needs 72000000 (four tables of 1000000 points, 18 nodes
+/// each, 0.3 s) and the repository corpus 202, so 750000000 is about 10 times the benign
+/// maximum. A table filled to the cap takes 1.7 to 2.5 s for 128-leaf trees of `sin`,
+/// `lgamma`, `erf` or `tanh` (about 512 nodes by 1000000 points), and a model over the cap
+/// is refused after at most about 3.5 s, with under 40 MB. A text that needs 3000000000
+/// evaluations took 33 s before this limit.
+pub const MAX_TABLE_EVALS: usize = 750_000_000;
+
 /// The limits `lower_impl` checks. The public entry points use the constants; the test
 /// hooks pass small ones.
 #[derive(Clone, Copy)]
@@ -52,12 +66,14 @@ struct Limits {
     tables: usize,
     points: usize,
     work: usize,
+    evals: usize,
 }
 
 const DEFAULT_LIMITS: Limits = Limits {
     tables: MAX_TABLES,
     points: MAX_TABLE_POINTS,
     work: MAX_INLINE_WORK,
+    evals: MAX_TABLE_EVALS,
 };
 
 /// What lowering counted in a model. The corpus test reads it to keep the limits at least
@@ -71,6 +87,9 @@ pub struct LowerStats {
     /// Steps of lowering work: expression visits inside an inlined user-function frame and
     /// inside table formulas, over the main lowering, the function bodies and every table.
     pub inline_work: usize,
+    /// Node evaluations made to fill the tables: live nodes of each table formula times its
+    /// points, over all tables.
+    pub table_evals: usize,
 }
 
 pub struct IrModel {
@@ -165,6 +184,9 @@ struct Env<'a> {
     work_limit: usize,
     /// Set once the limit error is recorded, so it is recorded once.
     work_over: Cell<bool>,
+    /// Table node evaluations so far, against `evals_limit`.
+    evals: Cell<usize>,
+    evals_limit: usize,
 }
 
 struct Frame {
@@ -760,6 +782,7 @@ pub(crate) fn lower_with_limits(
         tables: max_tables,
         points: max_points,
         work,
+        evals: MAX_TABLE_EVALS,
     };
     lower_impl(model, info, MAX_NODES, false, limits)
 }
@@ -786,6 +809,21 @@ pub(crate) fn lower_with_table_limits(
         tables: max_tables,
         points: max_points,
         work: MAX_INLINE_WORK,
+        evals: MAX_TABLE_EVALS,
+    };
+    lower_impl(model, info, MAX_NODES, false, limits)
+}
+
+/// Test hook: lowers with a small table evaluation limit.
+#[cfg(test)]
+pub(crate) fn lower_with_evals_limit(
+    model: &Model,
+    info: &ModelInfo,
+    evals: usize,
+) -> Result<IrModel, Vec<IrError>> {
+    let limits = Limits {
+        evals,
+        ..DEFAULT_LIMITS
     };
     lower_impl(model, info, MAX_NODES, false, limits)
 }
@@ -859,6 +897,8 @@ fn lower_impl(
         work: Cell::new(0),
         work_limit: limits.work,
         work_over: Cell::new(false),
+        evals: Cell::new(0),
+        evals_limit: limits.evals,
     };
     let mut state_names = Vec::new();
     let mut param_names = Vec::new();
@@ -1027,6 +1067,7 @@ fn lower_impl(
             tables: tables.len(),
             table_points,
             inline_work: env.work.get(),
+            table_evals: env.evals.get(),
         },
         dag,
         kind: info.kind,
@@ -1102,6 +1143,18 @@ fn tabulate_in<'a>(
     if !errors.is_empty() {
         return Err(errors);
     }
+    let live = live_set(&lw.dag, &[root]);
+    let live_ids: Vec<usize> = (0..live.len()).filter(|&i| live[i]).collect();
+    let evals = live_ids.len().saturating_mul(npts);
+    let total = env.evals.get().saturating_add(evals);
+    env.evals.set(total);
+    if total > env.evals_limit {
+        let msg = format!(
+            "the tables need more than {} node evaluations to fill; lowering stopped there",
+            env.evals_limit
+        );
+        return Err(vec![IrError::new(IrErrorKind::TooLarge, span, msg)]);
+    }
     let mut x = vec![0.0; env.init.len() + 1];
     if let Some(dst) = x.get_mut(1..) {
         dst.copy_from_slice(&env.init);
@@ -1112,11 +1165,34 @@ fn tabulate_in<'a>(
     let mut data = Vec::with_capacity(npts + 3);
     data.extend([npts as f64, lo, hi]);
     let mut out = [0.0];
+    // Without calls, the live nodes are evaluated in id order into one reused buffer, the
+    // same values `eval` gives, at a cost of the live nodes per point rather than the whole
+    // scratch DAG.
+    let eager = !lw.dag.has_call(root);
+    let mut vals = vec![f64::NAN; if eager { lw.dag.len() } else { 0 }];
     for i in 0..npts {
         if let Some(t) = x.first_mut() {
             *t = lo + i as f64 * dx;
         }
-        eval(&lw.dag, &[root], &x, &p, &[], &mut out);
+        if eager {
+            for &k in &live_ids {
+                let r = {
+                    let get = |id: NodeId| vals.get(id.0 as usize).copied().unwrap_or(f64::NAN);
+                    eval_op(
+                        lw.dag.op(NodeId(k as u32)),
+                        &lw.dag.tables,
+                        &get,
+                        &x,
+                        &p,
+                        &[],
+                    )
+                };
+                vals[k] = r;
+            }
+            out[0] = vals.get(root.0 as usize).copied().unwrap_or(f64::NAN);
+        } else {
+            eval(&lw.dag, &[root], &x, &p, &[], &mut out);
+        }
         data.push(out[0]);
     }
     Ok(data)

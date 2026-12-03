@@ -415,7 +415,8 @@ fn a_model_exactly_at_both_table_limits_lowers() {
         LowerStats {
             tables: 4,
             table_points: 40,
-            inline_work: 4
+            inline_work: 4,
+            table_evals: 40
         }
     );
     assert_eq!(m.dag.tables.len(), 4);
@@ -459,7 +460,8 @@ fn a_model_without_tables_has_empty_stats_and_the_public_limits_are_set() {
         LowerStats {
             tables: 2,
             table_points: 12,
-            inline_work: 2
+            inline_work: 2,
+            table_evals: 12
         }
     );
 }
@@ -491,7 +493,8 @@ fn the_table_limits_are_ten_times_the_corpus_maximum() {
     for d in ["crates", "books", "references", "tests"] {
         collect_ode(&root.join(d), &mut files);
     }
-    let (mut max_tables, mut max_points, mut max_work, mut lowered) = (0, 0, 0, 0);
+    let (mut max_tables, mut max_points, mut max_work, mut lowered, mut max_evals) =
+        (0, 0, 0, 0, 0);
     for f in &files {
         let Ok(bytes) = std::fs::read(f) else {
             continue;
@@ -515,15 +518,17 @@ fn the_table_limits_are_ten_times_the_corpus_maximum() {
         max_tables = max_tables.max(m.stats.tables);
         max_points = max_points.max(m.stats.table_points);
         max_work = max_work.max(m.stats.inline_work);
+        max_evals = max_evals.max(m.stats.table_evals);
     }
     eprintln!(
-        "corpus: {} files, {lowered} lowered, max tables {max_tables}, max table points {max_points}, max inline work {max_work}",
+        "corpus: {} files, {lowered} lowered, max tables {max_tables}, max table points {max_points}, max inline work {max_work}, max table evals {max_evals}",
         files.len()
     );
     assert!(lowered > 100, "the corpus walk found {lowered} models");
     assert!(MAX_TABLES >= 10 * max_tables);
     assert!(MAX_TABLE_POINTS >= 10 * max_points);
     assert!(MAX_INLINE_WORK >= 10 * max_work);
+    assert!(MAX_TABLE_EVALS >= 10 * max_evals);
 }
 
 /// `f0(u)=u+1` and `fk(u)=f(k-1)(u)+f(k-1)(u)` up to level `levels`: 2^k calls of `f0`.
@@ -816,4 +821,19 @@ fn time_table_copy_paths() {
     }
     let s = "x'=-x\ntable t[1..2000] % 1000 0 1 x\ndone\n".to_string();
     time_lowering("2000 tables x 1000 points", &s, 2000, 10_000_000);
+}
+
+#[test]
+fn table_node_evaluations_over_the_limit_are_refused() {
+    // 64 leaves, about 130 live nodes, 1000 points: about 130000 evaluations.
+    let src = table_src(&format!("{}table big % 1000 0 1 root\n", fixed_tree(64)));
+    let l = loaded(&src);
+    let m = lower_with_evals_limit(&l.expanded, &l.info, 1_000_000).expect("lowers");
+    assert!(m.stats.table_evals > 100_000, "{}", m.stats.table_evals);
+    let e = lower_with_evals_limit(&l.expanded, &l.info, 100_000)
+        .err()
+        .expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+    assert!(e[0].message.contains("evaluations"), "{e:?}");
 }
