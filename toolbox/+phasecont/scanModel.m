@@ -119,7 +119,13 @@ counts = containers.Map("KeyType", "char", "ValueType", "double");
 maxShown = 20;
 
 c = char(text);
-isnl = c == 10;
+% The engine's lexer ends a line at LF, at CRLF and at a CR that no LF
+% follows, so a lone CR is a line break here too. cn is c with each lone CR
+% turned into LF (same length and positions), for the line-anchored regexps.
+nextLf = [c(2:end) == 10, false];
+isnl = c == 10 | (c == 13 & ~nextLf);
+cn = c;
+cn(isnl) = newline;
 nl = find(isnl);
 lineAt = @(pos) 1 + sum(nl < pos);
 ends = [nl, numel(c) + 1];
@@ -190,8 +196,10 @@ if ~isempty(hits)
     % that starts with d or D, followed by a blank, a CR, '#' or the line
     % end, and not by '=' (the lexer reads a name of letters, digits, '_' and
     % '.'; the parser takes any such word that begins with d as done).
-    doneAt = regexp(c, ...
-        '^[ \t]*[dD][A-Za-z0-9_.]*(?=[ \t\r#]|$)(?![ \t]*=(?!=))', ...
+    % A backslash after the word also counts: the lexer reads a backslash
+    % and newline as a blank, so "done\" ends the model too.
+    doneAt = regexp(cn, ...
+        '^[ \t]*[dD][A-Za-z0-9_.]*(?=[ \t\r#\\]|$)(?![ \t]*=(?!=))', ...
         "start", "once", "lineanchors");
     beforeDone = true(size(hits));
     if ~isempty(doneAt)
@@ -225,7 +233,7 @@ if longest > 1000
 end
 
 % SCAN006
-[tok, st] = regexp(c, '^[ \t]*#include[ \t]+([^\r\n]*?)[ \t]*\r?$', ...
+[tok, st] = regexp(cn, '^[ \t]*#include[ \t]+([^\r\n]*?)[ \t]*\r?$', ...
     "tokens", "start", "lineanchors");
 for k = 1:numel(tok)
     if ~room("SCAN006")
@@ -254,7 +262,7 @@ for k = 1:numel(tok)
 end
 
 % SCAN007 and SCAN008
-[optLines, st] = regexp(c, '^[ \t]*@[^\r\n]*', "match", "start", "lineanchors");
+[optLines, st] = regexp(cn, '^[ \t]*@[^\r\n]*', "match", "start", "lineanchors");
 optPattern = ['(?i)(?<![A-Za-z0-9_])(dll_lib|dll_fun|logfile|output|backimage)' ...
     '[ \t]*=[ \t]*([^,\s]*)'];
 for k = 1:numel(optLines)

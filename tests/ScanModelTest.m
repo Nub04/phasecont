@@ -392,6 +392,80 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
         end
 
+        function loneCarriageReturnsAreLineBreaks(testCase)
+            z = char(8203);
+            cr = char(13);
+            cases = {
+                "# note" + cr + "@ total=10," + z + "dt=0.1" + cr + "x'=-x" + cr + "done" + cr
+                "x'=-x" + cr + "done" + cr + "# x" + z + cr
+                "x'=-x" + cr + "done" + cr + "x" + z + cr
+                };
+            for k = 1:numel(cases)
+                R = phasecont.scanModel(Text = cases{k});
+                testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1, ...
+                    "case " + k);
+                testCase.verifyEmpty(testCase.rule(R, "SCAN012"), "case " + k);
+                testCase.verifyNotEqual(R.Verdict, "ok", "case " + k);
+            end
+            % A comment line between CR breaks is still a comment.
+            R = phasecont.scanModel(Text = "x'=-x" + cr + "# a" + z + cr + ...
+                "done" + cr);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN012")), 1);
+            testCase.verifyEqual(testCase.rule(R, "SCAN012").Line, 2);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN003"));
+        end
+
+        function aBackslashJoinedDoneLineStillEndsTheModel(testCase)
+            text = "x'=-x" + newline + "done\" + newline + "# c" + newline + ...
+                "# a" + char(8203) + newline;
+            R = phasecont.scanModel(Text = text);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
+        end
+
+        function anyBackslashOnThePreviousLineWarns(testCase)
+            z = char(8203);
+            prev = ["x=1 \ note", "# a \  ", "# a \"];
+            for k = 1:numel(prev)
+                R = phasecont.scanModel(Text = prev(k) + newline + "# b" + z + ...
+                    newline + testCase.Lorenz);
+                testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1, ...
+                    "case " + k);
+                testCase.verifyEmpty(testCase.rule(R, "SCAN012"), "case " + k);
+            end
+        end
+
+        function lowercaseDoneWithBlanksAndAMarkOnTheDoneLine(testCase)
+            z = char(8203);
+            R = phasecont.scanModel(Text = "x'=-x" + newline + "  done" + ...
+                newline + "# a" + z + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
+            R = phasecont.scanModel(Text = "x'=-x" + newline + "done # a" + ...
+                z + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
+        end
+
+        function allSixDistinctMarksAreListedWithoutAnEllipsis(testCase)
+            % The set holds only six code points, so the cap of 8 never shows.
+            text = "# a" + string(char([8203:8207 65279])) + newline + testCase.Lorenz;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "6 ");
+            testCase.verifySubstring(row.Message, "U+FEFF");
+            testCase.verifyFalse(contains(row.Message, "..."));
+        end
+
+        function aByteOrderMarkInsideACommentReadFromDisk(testCase)
+            testCase.write("bom.ode", "# a" + char(65279) + newline + testCase.Lorenz);
+            R = phasecont.scanModel(fullfile(testCase.Dir, "bom.ode"));
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "U+FEFF");
+        end
+
         function manyCommentMarksAreOneFindingAndFast(testCase)
             n = 200000;
             block = repmat(['# a' char(8203) newline], 1, n);
