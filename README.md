@@ -24,6 +24,7 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 - Solve or invert a small real or complex linear system by Cramer's rule, the adjugate or Gauss-Jordan, with the determinants or row steps shown, and print complex numbers in the `3 - j4` form with engineering E notation such as `9.78E3` (`phasecont.ee.solve`, `phasecont.ee.inverse`, `phasecont.ee.jstr`).
 - Iterate maps (`x(t+1)=...`), find their fixed points and period-k points with their multipliers, continue them in one parameter with LP, BP, PD and NS points and their normal form coefficients, and follow their LP, PD and NS curves in two parameters with codim-2 labels. The phase-plane app and `phasecont.cobweb` draw maps, and `phasecont.ensemble` iterates them. [Maps](#maps) has examples.
 - Build a model from equation text, a table, a MATLAB function handle, a MATLAB function file or an SBML file, with no `.ode` file (`phasecont.Model.fromEquations`, `fromTable`, `fromFunction`, `fromFile`), or type it into the model editor (`phasecont.app.ModelEditor`).
+- Check a model file before you load it, for control characters, `#include` lines, `@` options that name a library, unsupported statements and the engine's limits (`phasecont.scanModel`). The check never builds or runs the model.
 
 `Lyapunov`, `Coefficients` and `Floquet` (delay models), `InclinationFlips` (homoclinic curves) and `Detect = "BPC"` (delay cycles) are off unless you pass them, because each one adds work at every point. `help phasecont.continuation` describes them.
 

@@ -3000,6 +3000,48 @@ It is appended after `model_jacobian_many`, with no `abi_version` bump; `pckern.
 5. `tests/EquilibriaTest.m`: on $\dot x = x - x^3$, $\dot y = -y$ from a 5-by-5 grid of starts on $[-1.5, 1.5]^2$, three groups at $x = -1, 0, 1$ whose points equal `phasecont.equilibrium` from their representatives with `isequaln` (the Index of an equilibrium Point is NaN, so `isequal` is false even for two identical calls); the representative is the first converging start of its group; `raw.Group` and `raw.Converged` match; the RunRecord has Kind `"equilibrium"` and that start's `U0`. On the logistic map $x \mapsto r x (1 - x)$ at $r = 3.2$ with `Iterate` 2, starts on $[-0.1, 1.1]$ find the fixed points 0 and $1 - 1/r$ and both points of the 2-cycle, each equal to `phasecont.equilibrium` with `Iterate` 2 from its representative. A box with no converging start returns an empty `pts`. A bad `MergeTol`, a `X0` with the wrong number of rows and a complex `X0` are refused. The gateway's K = 0 returns empty outputs.
 6. The full MATLAB suite stays green (0 failed), and `LC_ALL=C grep -c` of the em dash gives 0 in every file this slice changes.
 
+## 8aj. Model file limits and the safety report
+
+Status: built on branch `ode-safety-scan` (2026-12-03). The three limit values and the rule tiers below are not owner-confirmed.
+
+### 8aj-1. Limits of the engine
+
+`model_from_ode` refuses a model that goes past one of these, with an error that names the limit and the model's own figure (the MATLAB error id is `phasecont:engine:model`):
+
+| Limit | Value | Counts |
+|---|---|---|
+| Tables | 64 | the `table` statements of the model after array expansion |
+| Table points | 4000000 | the points of all tables together, after array expansion |
+| Inlining work | 5000000 | `expr` visits made inside an inlined user function, one budget for the whole lowering |
+
+The limits sit on top of the older ones: 1000000 points in one table, 16 MiB of model text, and the node, depth, array and include caps. The values are at least 10 times the largest figure in the corpus of `.ode` files of this repository. The engine stops lowering early once the expression graph has passed its node cap. The limits change no result of a model that lowers (the snapshot of `pc-cli parse --json` and `pc-cli ir` over the corpus is identical before and after).
+
+### 8aj-2. `phasecont.scanModel`
+
+`R = phasecont.scanModel(FILE)` reads an `.ode` file, `phasecont.scanModel(FILE)` with a name that ends in `.json` reads a session file through `phasecont.internal.sessionCodec.readFile` and scans the model source stored in it, and `phasecont.scanModel(Text = T)` scans text. With no output argument it prints the report. The scan is opt-in and part of the toolbox (no new dependency). It never builds a `phasecont.Model`, never calls `model_compile`, never runs the model and never loads a session. It takes MATLAB-side text checks and one `model_from_ode` call, whose handle it frees at once.
+
+`R` has the fields `Source`, `Verdict`, `Findings` (a table with `Rule`, `Tier`, `Kind`, `Line`, `Message`; `Line` is NaN when a finding has no line), `Summary` (`states`, `parameters`, `functions`, `aux` from the diagnostics summary, NaN when the engine refused the model, and `LongestLine`), `Limits` (the three values above and `TextBytes`) and `Note`. The verdict is "refused" if any finding has tier "refused", else "warnings" if any has tier "warning", else "ok". Info findings never change it. "ok" covers parse and lowering within the limits and says nothing about compiling or running the model. At most 20 findings of one rule are listed; a last row of that rule counts the rest.
+
+The rules live in one table, `phasecont.internal.scanRules`, and a finding takes its tier and kind from it:
+
+| Rule | Tier | Finds |
+|---|---|---|
+| SCAN001 | warning | a NUL character. The engine gateway refuses model text that holds one, so SCAN010 follows |
+| SCAN002 | warning | a bidirectional control character, U+202A to U+202E or U+2066 to U+2069 |
+| SCAN003 | warning | a zero-width or direction mark, U+200B to U+200F, or U+FEFF anywhere but the first character |
+| SCAN004 | info | the count of other non-ASCII characters |
+| SCAN005 | info | a line of more than 1000 characters |
+| SCAN006 | warning | an `#include` line, marked absolute, `..`, drive or UNC where so. The MATLAB front end refuses includes |
+| SCAN007 | warning | the `@` option `dll_lib` or `dll_fun`. It is recorded and not acted on: PhaseCont never loads a library |
+| SCAN008 | info | the `@` option `logfile`, `output` or `backimage`. It is recorded and not acted on |
+| SCAN009 | warning | a statement the engine does not support (ODE0028 to ODE0038), with its line |
+| SCAN010 | refused | the engine refused the model: a parse error, a limit, text over 16 MiB, text that is not UTF-8 or an internal error |
+| SCAN011 | warning | more than 1000 states |
+
+Errors: `phasecont:scan:noFile` for a file that does not exist, `phasecont:scan:badInput` for no input or for both a file and `Text`, `phasecont:session:badFile` for a `.json` file that is not a session. A model the engine refuses is a finding, not an error.
+
+Tests: `tests/ScanModelTest.m`, and `tests/ModelTest.m` (`tablesOverTheLimitAreRefused`, which fails on an engine built before the limits). A test compares `Limits` with the figures in the engine's own messages.
+
 ## 9. Acceptance tests
 
 Exact tests (no oracle needed):
