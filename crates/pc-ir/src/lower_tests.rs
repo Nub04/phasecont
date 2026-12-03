@@ -415,7 +415,7 @@ fn a_model_exactly_at_both_table_limits_lowers() {
         LowerStats {
             tables: 4,
             table_points: 40,
-            inline_work: 0
+            inline_work: 4
         }
     );
     assert_eq!(m.dag.tables.len(), 4);
@@ -452,14 +452,14 @@ fn a_bad_header_keeps_its_own_error_under_the_limits() {
 fn a_model_without_tables_has_empty_stats_and_the_public_limits_are_set() {
     let m = ir("x'=-x\ndone\n");
     assert_eq!(m.stats, LowerStats::default());
-    assert_eq!((MAX_TABLES, MAX_TABLE_POINTS), (64, 4_000_000));
+    assert_eq!((MAX_TABLES, MAX_TABLE_POINTS), (10_000, 4_000_000));
     let m = ir("x'=-x\ntable a % 5 0 1 t\ntable b % 7 0 1 t\ndone\n");
     assert_eq!(
         m.stats,
         LowerStats {
             tables: 2,
             table_points: 12,
-            inline_work: 0
+            inline_work: 2
         }
     );
 }
@@ -601,6 +601,75 @@ fn the_work_budget_is_shared_by_the_tables() {
     let e = refused_for_work(&format!("{chain}{many}"), limit);
     assert_eq!(e.len(), 1, "{e:?}");
     assert_eq!(e[0].kind, K::TooLarge);
+}
+
+/// `n` fixed leaves `a0..` summed pairwise up to the one fixed quantity `root`.
+fn fixed_tree(n: usize) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        s.push_str(&format!("a0_{i}=sin(t+{i})\n"));
+    }
+    let (mut level, mut w) = (0, n);
+    while w > 1 {
+        for j in 0..w / 2 {
+            s.push_str(&format!(
+                "a{}_{j}=a{level}_{}+a{level}_{}\n",
+                level + 1,
+                2 * j,
+                2 * j + 1
+            ));
+        }
+        level += 1;
+        w /= 2;
+    }
+    s.push_str(&format!("root=a{level}_0\n"));
+    s
+}
+
+fn with_all_limits(
+    src: &str,
+    tables: usize,
+    points: usize,
+    work: usize,
+) -> Result<IrModel, Vec<IrError>> {
+    let l = loaded(src);
+    lower_with_limits(&l.expanded, &l.info, tables, points, work)
+}
+
+#[test]
+fn many_tables_that_reach_a_wide_fixed_tree_are_refused_by_the_work_budget() {
+    let tree = fixed_tree(64);
+    let one = format!("{tree}x'=-x\ntable a % 3 0 1 root\ndone\n");
+    let w1 = with_all_limits(&one, 1000, 1_000_000, usize::MAX)
+        .expect("one table lowers")
+        .stats
+        .inline_work;
+    assert!(w1 > 400, "{w1}");
+    let decls: String = (0..20)
+        .map(|i| format!("table b{i} % 3 0 1 root\n"))
+        .collect();
+    let many = format!("{tree}x'=-x\n{decls}done\n");
+    let limit = 3 * w1;
+    let e = with_all_limits(&many, 1000, 1_000_000, limit)
+        .err()
+        .expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+    let text = e[0].to_string();
+    assert!(
+        text.contains("steps of inlining work") && text.contains(&limit.to_string()),
+        "{text}"
+    );
+}
+
+#[test]
+fn more_than_64_cheap_tables_lower_when_the_limits_allow() {
+    let src = table_src("table t[1..200] % 61 200 320 486.1*exp(-24592/(8.314*t))\n");
+    // The public limits: 200 tables of 61 points are over today's count cap.
+    let m = ir(&src);
+    assert_eq!(m.stats.tables, 200);
+    assert_eq!(m.dag.tables.len(), 200);
+    assert!(m.stats.inline_work > 0);
 }
 
 #[test]

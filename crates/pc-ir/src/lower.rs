@@ -24,16 +24,25 @@ use std::collections::{HashMap, HashSet};
 /// Deepest expression or function nesting the lowering follows.
 const MAX_DEPTH: usize = 1000;
 
-/// Most tables a model may declare, after array expansion.
-pub const MAX_TABLES: usize = 64;
+/// Most tables a model may declare, after array expansion. The cost of the tables is bounded
+/// by `MAX_INLINE_WORK` (table formulas count toward it) and `MAX_TABLE_POINTS`, so this
+/// count only bounds the per-table overhead. Not owner-confirmed. Measured in release with
+/// `pc-cli ir`: the repository corpus has at most 2 tables and the largest benign generated
+/// model has 200, so 10000 is 50 times that; a model of 16000 tables of 2 points lowers in
+/// 0.02 s and 25 MB, so the cap costs well under 1 s. Before this limit counted table work
+/// it was 64 and refused a benign 65-table chemistry model.
+pub const MAX_TABLES: usize = 10_000;
 
 /// Most table points a model may declare in all, after array expansion.
 pub const MAX_TABLE_POINTS: usize = 4_000_000;
 
-/// Most steps of inlining work a model may need. A step is one expression visit made while
-/// the body of a user function is being expanded at a call. Expanding a function walks its
-/// whole body at every call, so the work grows with calls times body size, and a chain of
-/// functions that each call the one below twice doubles it at every level.
+/// Most steps of lowering work a model may need. A step is one expression visit made while
+/// the body of a user function is being expanded at a call, or while a table formula is
+/// being lowered. Expanding a function walks its whole body at every call, so the work grows
+/// with calls times body size, and a chain of functions that each call the one below twice
+/// doubles it at every level. Every table lowers its formula again in a scratch DAG,
+/// including each fixed quantity and derived parameter the formula reaches, so many tables
+/// that reach a large fixed tree cost tables times the size of that tree.
 pub const MAX_INLINE_WORK: usize = 5_000_000;
 
 /// The limits `lower_impl` checks. The public entry points use the constants; the test
@@ -59,7 +68,8 @@ pub struct LowerStats {
     pub tables: usize,
     /// Declared points over all tables.
     pub table_points: usize,
-    /// Steps of inlining work, over the main lowering, the function bodies and every table.
+    /// Steps of lowering work: expression visits inside an inlined user-function frame and
+    /// inside table formulas, over the main lowering, the function bodies and every table.
     pub inline_work: usize,
 }
 
@@ -221,7 +231,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         if self.dag.exceeded() {
             return self.dag.konst(f64::NAN);
         }
-        if !self.frames.is_empty() && !self.count_work(e.span()) {
+        if (!self.frames.is_empty() || self.table_mode) && !self.count_work(e.span()) {
             return self.dag.konst(f64::NAN);
         }
         if self.depth >= MAX_DEPTH {
@@ -237,7 +247,8 @@ impl<'e, 'a> Lw<'e, 'a> {
         r
     }
 
-    /// Counts one step of inlining work against the model's budget. Returns false once the
+    /// Counts one step of lowering work against the model's budget: an expression visit
+    /// inside an inlined user-function frame or inside a table formula. Returns false once the
     /// budget is spent; the first step past it records the error.
     fn count_work(&mut self, span: Span) -> bool {
         let env = self.env;
@@ -248,7 +259,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         }
         if !env.work_over.replace(true) {
             let msg = format!(
-                "user functions expand to more than {} steps of inlining work; lowering stopped there",
+                "user functions and table formulas expand to more than {} steps of inlining work; lowering stopped there",
                 env.work_limit
             );
             self.errors
@@ -734,6 +745,23 @@ fn table_header(
         return Err(bad("the table range must be finite with lo < hi"));
     }
     Ok((*n as usize, *lo, *hi))
+}
+
+/// Test hook: lowers with small table and work limits together.
+#[cfg(test)]
+pub(crate) fn lower_with_limits(
+    model: &Model,
+    info: &ModelInfo,
+    max_tables: usize,
+    max_points: usize,
+    work: usize,
+) -> Result<IrModel, Vec<IrError>> {
+    let limits = Limits {
+        tables: max_tables,
+        points: max_points,
+        work,
+    };
+    lower_impl(model, info, MAX_NODES, false, limits)
 }
 
 #[cfg(test)]
