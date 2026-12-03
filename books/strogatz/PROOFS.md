@@ -76,7 +76,7 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Figure 2.3.4.** N' = rN(1 − N/K) with r, K > 0 has the solution N(t) = K N0 e^(rt)/(K + N0(e^(rt) − 1)), and for N0 > 0 and t ≥ 0 the denominator is at least K > 0, so it exists for all t ≥ 0. N = K is an equilibrium, so by uniqueness an orbit never crosses it. N' has the sign of K − N, so N moves monotonically toward K and stays between N0 and K. Labels: H (the closed form, existence for t ≥ 0, monotone motion and the bound).
 
-**Figure 4.3.6.** θ' = ω − a sin θ with 0 < a < ω, so θ' ≥ ω − a > 0 and θ increases. With u = tan(θ/2), 2u' = ωu² − 2au + ω, whose solution is u = (a + W tan ψ)/ω with W = √(ω² − a²) and ψ = Wt/2 + arctan((ω tan(θ0/2) − a)/W). θ grows by 2π each time ψ grows by π, so the period is 2π/W and the run [0, T] holds floor(TW/2π) full turns. Labels: H (the closed form, the increase, the period and the count of turns).
+**Figure 4.3.6.** θ' = ω − a sin θ with 0 < a < ω, so θ' ≥ ω − a > 0 and θ increases. With u = tan(θ/2), 2u' = ωu² − 2au + ω, whose solution is u = (a + W tan ψ)/ω with W = √(ω² − a²) and ψ = Wt/2 + arctan((ω tan(θ0/2) − a)/W), for θ0 in (−π, π). θ grows by 2π each time ψ grows by π, so the period is 2π/W and the run [0, T] holds floor(TW/2π) full turns. Labels: H (the closed form, the increase, the period and the count of turns).
 
 **Figure 1.1.1.** The Lorenz field of 9.3.2 with the same σ, b > 0, so the V bound of 9.3.2 gives a unique solution for all t ≥ 0. The check runs to the first output time at or after t = 1, for the reason given there. Labels: H (uniqueness and existence for t ≥ 0, as in 9.3.2), C (local existence), N (`ode45`).
 

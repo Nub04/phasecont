@@ -659,6 +659,12 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyTrue(isnan(figproof.internal.closedGap(bad, sol)), "NaN sample");
             testCase.verifyTrue(isnan(figproof.internal.closedGap(tr, ...
                 @(t, x0, p) [t t])), "wrong width");
+            % sineFlow keeps a start on the equilibrium at pi or -pi there,
+            % and keeps any other start in its own band.
+            testCase.verifyEqual(figproof.internal.sineFlow([0; 1], pi, []), [pi; pi]);
+            testCase.verifyEqual(figproof.internal.sineFlow([0; 1], -pi, []), [-pi; -pi]);
+            testCase.verifyEqual(figproof.internal.sineFlow(0, 1.25*pi, []), 1.25*pi, ...
+                AbsTol = 1e-14);
         end
 
         function closedFormNeedsAClosedFormClaim(testCase)
