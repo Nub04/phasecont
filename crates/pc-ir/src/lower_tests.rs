@@ -414,7 +414,8 @@ fn a_model_exactly_at_both_table_limits_lowers() {
         m.stats,
         LowerStats {
             tables: 4,
-            table_points: 40
+            table_points: 40,
+            inline_work: 0
         }
     );
     assert_eq!(m.dag.tables.len(), 4);
@@ -457,7 +458,8 @@ fn a_model_without_tables_has_empty_stats_and_the_public_limits_are_set() {
         m.stats,
         LowerStats {
             tables: 2,
-            table_points: 12
+            table_points: 12,
+            inline_work: 0
         }
     );
 }
@@ -489,7 +491,7 @@ fn the_table_limits_are_ten_times_the_corpus_maximum() {
     for d in ["crates", "books", "references", "tests"] {
         collect_ode(&root.join(d), &mut files);
     }
-    let (mut max_tables, mut max_points, mut lowered) = (0, 0, 0);
+    let (mut max_tables, mut max_points, mut max_work, mut lowered) = (0, 0, 0, 0);
     for f in &files {
         let Ok(bytes) = std::fs::read(f) else {
             continue;
@@ -512,12 +514,128 @@ fn the_table_limits_are_ten_times_the_corpus_maximum() {
         lowered += 1;
         max_tables = max_tables.max(m.stats.tables);
         max_points = max_points.max(m.stats.table_points);
+        max_work = max_work.max(m.stats.inline_work);
     }
     eprintln!(
-        "corpus: {} files, {lowered} lowered, max tables {max_tables}, max table points {max_points}",
+        "corpus: {} files, {lowered} lowered, max tables {max_tables}, max table points {max_points}, max inline work {max_work}",
         files.len()
     );
     assert!(lowered > 100, "the corpus walk found {lowered} models");
     assert!(MAX_TABLES >= 10 * max_tables);
     assert!(MAX_TABLE_POINTS >= 10 * max_points);
+    assert!(MAX_INLINE_WORK >= 10 * max_work);
+}
+
+/// `f0(u)=u+1` and `fk(u)=f(k-1)(u)+f(k-1)(u)` up to level `levels`: 2^k calls of `f0`.
+fn doubling_chain(levels: usize) -> String {
+    let mut s = String::from("f0(u)=u+1\n");
+    for k in 1..=levels {
+        s.push_str(&format!("f{k}(u)=f{}(u)+f{}(u)\n", k - 1, k - 1));
+    }
+    s
+}
+
+fn with_work_limit(src: &str, work: usize) -> Result<IrModel, Vec<IrError>> {
+    let l = loaded(src);
+    lower_with_work_limit(&l.expanded, &l.info, MAX_NODES, work)
+}
+
+fn lowers_with_work(src: &str, work: usize) -> IrModel {
+    match with_work_limit(src, work) {
+        Ok(m) => m,
+        Err(e) => panic!("refused: {e:?}"),
+    }
+}
+
+fn refused_for_work(src: &str, work: usize) -> Vec<IrError> {
+    let Err(e) = with_work_limit(src, work) else {
+        panic!("lowered under a work limit of {work}");
+    };
+    e
+}
+
+#[test]
+fn a_doubling_chain_over_the_work_limit_is_refused_with_the_limit_named() {
+    let src = format!("{}x'=-f16(x)\ndone\n", doubling_chain(16));
+    let e = refused_for_work(&src, 10_000);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+    let text = e[0].to_string();
+    assert!(
+        text.contains("steps of inlining work") && text.contains("10000"),
+        "{text}"
+    );
+}
+
+#[test]
+fn work_not_calls_is_what_the_budget_counts() {
+    // Five levels make 31 calls of the one big function's wrapper chain, far fewer than any
+    // call limit, but each call walks a body of 200 terms.
+    let body: Vec<String> = (0..200).map(|k| format!("{}*u", k + 1)).collect();
+    let mut src = format!("g(u)={}\n", body.join("+"));
+    src.push_str("h1(u)=g(u)+g(u)\n");
+    for k in 2..=5 {
+        src.push_str(&format!("h{k}(u)=h{}(u)+h{}(u)\n", k - 1, k - 1));
+    }
+    src.push_str("x'=-h5(x)\ndone\n");
+    let m = lowers_with_work(&src, usize::MAX);
+    assert!(m.stats.inline_work > 6000, "{}", m.stats.inline_work);
+    let e = refused_for_work(&src, 3000);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+}
+
+#[test]
+fn the_work_budget_is_shared_by_the_tables() {
+    let one = "x'=-x\ntable a % 3 0 1 f6(t)\ndone\n";
+    let many = "x'=-x\ntable a % 3 0 1 f6(t)\ntable b % 3 0 1 f6(t+1)\ntable c % 3 0 1 f6(t+2)\ntable d % 3 0 1 f6(t+3)\ndone\n";
+    let chain = doubling_chain(6);
+    let w1 = lowers_with_work(&format!("{chain}{one}"), usize::MAX)
+        .stats
+        .inline_work;
+    assert!(w1 > 100, "{w1}");
+    // The limit lets one table through and not four, so a fresh budget per table would not
+    // refuse the four.
+    let limit = 2 * w1;
+    assert!(with_work_limit(&format!("{chain}{one}"), limit).is_ok());
+    let e = refused_for_work(&format!("{chain}{many}"), limit);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+}
+
+#[test]
+fn a_model_under_the_work_budget_lowers_unchanged() {
+    let src = format!("{}x'=-f5(x)\naux a=f3(x)\ndone\n", doubling_chain(5));
+    let wide = lowers_with_work(&src, usize::MAX);
+    let w = wide.stats.inline_work;
+    assert!(w > 0);
+    let exact = lowers_with_work(&src, w);
+    assert_eq!(exact.stats.inline_work, w);
+    assert_eq!(exact.dag.len(), wide.dag.len());
+    assert_eq!(exact.f, wide.f);
+    assert_eq!(exact.aux, wide.aux);
+    // One step less is over the limit.
+    refused_for_work(&src, w - 1);
+    // Without a user function nothing is counted.
+    assert_eq!(ir("x'=-x\ndone\n").stats.inline_work, 0);
+}
+
+#[test]
+fn lowering_stops_early_once_the_dag_is_over_its_node_cap() {
+    let src = format!("{}x'=-f16(x)\ndone\n", doubling_chain(16));
+    let l = loaded(&src);
+    let full = lower_with_work_limit(&l.expanded, &l.info, MAX_NODES, usize::MAX)
+        .unwrap()
+        .stats
+        .inline_work;
+    assert!(full > 100_000, "{full}");
+    let Err(e) = lower_with_work_limit(&l.expanded, &l.info, 3, usize::MAX) else {
+        panic!("lowered under a cap of 3 nodes");
+    };
+    assert!(
+        e.iter().any(|e| e.to_string().contains("more nodes")),
+        "{e:?}"
+    );
+    let seen = LAST_WORK.with(Cell::get);
+    assert!(seen < 100, "walked {seen} of {full} steps after the cap");
 }

@@ -18,6 +18,7 @@ use pc_ode::{
     BinaryOp, DUMMY_SPAN, Entry, Expr, Ident, Model, ModelInfo, ModelKind, Span, Stmt, StmtKind,
     UnaryOp, Unsupported, Value,
 };
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 /// Deepest expression or function nesting the lowering follows.
@@ -29,17 +30,25 @@ pub const MAX_TABLES: usize = 64;
 /// Most table points a model may declare in all, after array expansion.
 pub const MAX_TABLE_POINTS: usize = 4_000_000;
 
-/// The table limits `lower_impl` checks. The public entry points use the constants; the
-/// test hook `lower_with_table_limits` passes small ones.
+/// Most steps of inlining work a model may need. A step is one expression visit made while
+/// the body of a user function is being expanded at a call. Expanding a function walks its
+/// whole body at every call, so the work grows with calls times body size, and a chain of
+/// functions that each call the one below twice doubles it at every level.
+pub const MAX_INLINE_WORK: usize = 5_000_000;
+
+/// The limits `lower_impl` checks. The public entry points use the constants; the test
+/// hooks pass small ones.
 #[derive(Clone, Copy)]
-struct TableLimits {
+struct Limits {
     tables: usize,
     points: usize,
+    work: usize,
 }
 
-const DEFAULT_TABLE_LIMITS: TableLimits = TableLimits {
+const DEFAULT_LIMITS: Limits = Limits {
     tables: MAX_TABLES,
     points: MAX_TABLE_POINTS,
+    work: MAX_INLINE_WORK,
 };
 
 /// What lowering counted in a model. The corpus test reads it to keep the limits at least
@@ -50,6 +59,8 @@ pub struct LowerStats {
     pub tables: usize,
     /// Declared points over all tables.
     pub table_points: usize,
+    /// Steps of inlining work, over the main lowering, the function bodies and every table.
+    pub inline_work: usize,
 }
 
 pub struct IrModel {
@@ -107,7 +118,7 @@ impl IrModel {
 /// Lowers a checked model. `model` is `Loaded::expanded` and `info` is `Loaded::info`.
 /// A `delay(...)` call is refused; `lower_dde` accepts it.
 pub fn lower(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, MAX_NODES, false, DEFAULT_TABLE_LIMITS)
+    lower_impl(model, info, MAX_NODES, false, DEFAULT_LIMITS)
 }
 
 /// Lowers a model with `delay(x, tau)` calls. Each distinct pair of a state and a delay
@@ -115,7 +126,7 @@ pub fn lower(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
 /// model without a delay call is an error, so a caller that wants a delay equation does
 /// not get an ODE by accident.
 pub fn lower_dde(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, MAX_NODES, true, DEFAULT_TABLE_LIMITS)
+    lower_impl(model, info, MAX_NODES, true, DEFAULT_LIMITS)
 }
 
 /// Everything the lowering reads from the statements.
@@ -138,6 +149,12 @@ struct Env<'a> {
     par_values: Vec<f64>,
     init: Vec<f64>,
     cap: usize,
+    /// Inlining work so far. One counter serves the main lowering, the function bodies and
+    /// every table's scratch lowering, so the tables do not each get a fresh budget.
+    work: Cell<usize>,
+    work_limit: usize,
+    /// Set once the limit error is recorded, so it is recorded once.
+    work_over: Cell<bool>,
 }
 
 struct Frame {
@@ -200,6 +217,13 @@ impl<'e, 'a> Lw<'e, 'a> {
     }
 
     fn expr(&mut self, e: &'a Expr) -> NodeId {
+        // Past the node cap the model is refused whatever is lowered next, so stop now.
+        if self.dag.exceeded() {
+            return self.dag.konst(f64::NAN);
+        }
+        if !self.frames.is_empty() && !self.count_work(e.span()) {
+            return self.dag.konst(f64::NAN);
+        }
         if self.depth >= MAX_DEPTH {
             return self.fail(
                 IrErrorKind::TooLarge,
@@ -211,6 +235,26 @@ impl<'e, 'a> Lw<'e, 'a> {
         let r = self.expr_inner(e);
         self.depth -= 1;
         r
+    }
+
+    /// Counts one step of inlining work against the model's budget. Returns false once the
+    /// budget is spent; the first step past it records the error.
+    fn count_work(&mut self, span: Span) -> bool {
+        let env = self.env;
+        let n = env.work.get().saturating_add(1);
+        env.work.set(n);
+        if n <= env.work_limit {
+            return true;
+        }
+        if !env.work_over.replace(true) {
+            let msg = format!(
+                "user functions expand to more than {} steps of inlining work; lowering stopped there",
+                env.work_limit
+            );
+            self.errors
+                .push(IrError::new(IrErrorKind::TooLarge, span, msg));
+        }
+        false
     }
 
     fn expr_inner(&mut self, e: &'a Expr) -> NodeId {
@@ -436,6 +480,9 @@ impl<'e, 'a> Lw<'e, 'a> {
     }
 
     fn call(&mut self, name: &'a Ident, args: &'a [Expr], span: Span) -> NodeId {
+        if self.dag.exceeded() {
+            return self.dag.konst(f64::NAN);
+        }
         let key = name.key.as_str();
         let env = self.env;
         if let Some((params, body)) = env.funcs.get(key) {
@@ -695,7 +742,7 @@ pub(crate) fn lower_with_cap(
     info: &ModelInfo,
     cap: usize,
 ) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, cap, false, DEFAULT_TABLE_LIMITS)
+    lower_impl(model, info, cap, false, DEFAULT_LIMITS)
 }
 
 /// Test hook: lowers with small table limits so a test reaches the `TooLarge` path without
@@ -707,11 +754,34 @@ pub(crate) fn lower_with_table_limits(
     max_tables: usize,
     max_points: usize,
 ) -> Result<IrModel, Vec<IrError>> {
-    let limits = TableLimits {
+    let limits = Limits {
         tables: max_tables,
         points: max_points,
+        work: MAX_INLINE_WORK,
     };
     lower_impl(model, info, MAX_NODES, false, limits)
+}
+
+/// Test hook: lowers with a small inlining work limit and a node cap.
+#[cfg(test)]
+pub(crate) fn lower_with_work_limit(
+    model: &Model,
+    info: &ModelInfo,
+    cap: usize,
+    work: usize,
+) -> Result<IrModel, Vec<IrError>> {
+    let limits = Limits {
+        work,
+        ..DEFAULT_LIMITS
+    };
+    lower_impl(model, info, cap, false, limits)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The work count of the last `lower_impl` on this thread, kept for tests that need it
+    /// when lowering fails.
+    pub(crate) static LAST_WORK: Cell<usize> = const { Cell::new(0) };
 }
 
 fn lower_impl(
@@ -719,8 +789,10 @@ fn lower_impl(
     info: &ModelInfo,
     cap: usize,
     allow_delays: bool,
-    limits: TableLimits,
+    limits: Limits,
 ) -> Result<IrModel, Vec<IrError>> {
+    #[cfg(test)]
+    LAST_WORK.with(|c| c.set(0));
     let mut errors = Vec::new();
     if info.kind == ModelKind::None {
         let msg = "the model has no ODE and no map";
@@ -748,6 +820,9 @@ fn lower_impl(
         par_values: Vec::new(),
         init: Vec::new(),
         cap,
+        work: Cell::new(0),
+        work_limit: limits.work,
+        work_over: Cell::new(false),
     };
     let mut state_names = Vec::new();
     let mut param_names = Vec::new();
@@ -897,6 +972,8 @@ fn lower_impl(
     let f: Vec<NodeId> = rhs_of_state.iter().map(|e| lw.expr(e)).collect();
     let aux: Vec<NodeId> = aux_decl.iter().map(|(_, e)| lw.expr(e)).collect();
     lw.lower_bodies();
+    #[cfg(test)]
+    LAST_WORK.with(|c| c.set(env.work.get()));
     errors.append(&mut lw.errors);
     if lw.dag.exceeded() {
         let msg = "the model needs more nodes than the limit";
@@ -911,6 +988,7 @@ fn lower_impl(
         stats: LowerStats {
             tables: tables.len(),
             table_points,
+            inline_work: env.work.get(),
         },
         dag,
         kind: info.kind,
