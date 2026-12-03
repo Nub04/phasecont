@@ -639,3 +639,112 @@ fn lowering_stops_early_once_the_dag_is_over_its_node_cap() {
     let seen = LAST_WORK.with(Cell::get);
     assert!(seen < 100, "walked {seen} of {full} steps after the cap");
 }
+
+fn copies_after_lowering(src: &str) -> usize {
+    let _ = ir(src);
+    TABLE_COPIES.with(Cell::get)
+}
+
+#[test]
+fn chained_tables_copy_no_table_values() {
+    let src = "x'=-x\ntable a % 5 0 1 t\ntable b % 5 0 1 a(t)+1\ntable c % 5 0 1 b(t)*2\ndone\n";
+    assert_eq!(copies_after_lowering(src), 0);
+}
+
+/// Lowers with the old copy path or the move path and returns what must match.
+fn lower_both_ways(src: &str, clone: bool) -> String {
+    CLONE_TABLES.with(|c| c.set(clone));
+    let l = loaded(src);
+    let out = match lower(&l.expanded, &l.info) {
+        Ok(m) => {
+            let tables: Vec<Vec<u64>> = m
+                .dag
+                .tables
+                .iter()
+                .map(|t| t.iter().map(|v| v.to_bits()).collect())
+                .collect();
+            let ops: Vec<String> = (0..m.dag.len())
+                .map(|i| format!("{:?}", m.dag.op(NodeId(i as u32))))
+                .collect();
+            format!(
+                "ok tables {tables:?} nodes {} ops {ops:?} f {:?} aux {:?}",
+                m.dag.len(),
+                m.f,
+                m.aux
+            )
+        }
+        Err(e) => format!(
+            "err {:?}",
+            e.iter()
+                .map(|e| (e.kind, e.span, e.message.clone()))
+                .collect::<Vec<_>>()
+        ),
+    };
+    CLONE_TABLES.with(|c| c.set(false));
+    out
+}
+
+#[test]
+fn moving_tables_matches_copying_them() {
+    let mut srcs: Vec<String> = vec![
+        "x'=-x\ntable a % 5 0 1 t\ntable b % 5 0 1 a(t)+1\ntable c % 5 0 1 b(t)*2\ndone\n".into(),
+        "x'=-x\ntable a % 5 0 1 t\ntable b % 5 0 1 nosuch(a(t))\ntable c % 5 0 1 a(t)+2\ndone\n"
+            .into(),
+        "x'=-x\ntable a % 5 0 1 t\ntable b % 1 0 1 t\ntable c % 5 0 1 a(t)*3\ndone\n".into(),
+        "x'=-x\ntable a % 5 0 1 t\ntable b % 5 0 1 c(t)\ntable c % 5 0 1 a(t)\ndone\n".into(),
+        "x'=h(x)\ntable h[1..4] % 9 0 1 t^2\ndone\n".into(),
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for d in ["crates", "books", "references", "tests"] {
+        collect_ode(&root.join(d), &mut files);
+    }
+    for f in &files {
+        let Ok(bytes) = std::fs::read(f) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if text.lines().any(|l| l.trim_start().starts_with("table ")) {
+            srcs.push(text);
+        }
+    }
+    let mut lowered = 0;
+    for src in &srcs {
+        let old = lower_both_ways(src, true);
+        let new = lower_both_ways(src, false);
+        assert_eq!(old, new, "move and copy differ for\n{src}");
+        lowered += usize::from(old.starts_with("ok"));
+    }
+    eprintln!("exactness: {} models, {lowered} lowered", srcs.len());
+    assert!(lowered >= 5);
+}
+
+fn time_lowering(label: &str, src: &str, tables: usize, points: usize) {
+    let l = loaded(src);
+    for clone in [true, false] {
+        CLONE_TABLES.with(|c| c.set(clone));
+        let t0 = std::time::Instant::now();
+        let r = lower_with_table_limits(&l.expanded, &l.info, tables, points);
+        let dt = t0.elapsed().as_secs_f64();
+        let copied = TABLE_COPIES.with(Cell::get);
+        eprintln!(
+            "{label}: {} path {dt:.3} s, ok {}, values copied {copied}",
+            if clone { "clone" } else { "move " },
+            r.is_ok()
+        );
+    }
+    CLONE_TABLES.with(|c| c.set(false));
+}
+
+#[test]
+#[ignore]
+fn time_table_copy_paths() {
+    let big = "x'=-x\ntable t[1..64] % 62500 0 1 x\ndone\n".to_string();
+    time_lowering("64 tables x 62500 points", &big, 64, 4_000_000);
+    for k in [1000, 2000, 4000, 8000] {
+        let s = format!("x'=-x\ntable t[1..{k}] % 2 0 1 x\ndone\n");
+        time_lowering(&format!("{k} tables x 2 points"), &s, k, 10_000_000);
+    }
+    let s = "x'=-x\ntable t[1..2000] % 1000 0 1 x\ndone\n".to_string();
+    time_lowering("2000 tables x 1000 points", &s, 2000, 10_000_000);
+}

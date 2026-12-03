@@ -782,6 +782,12 @@ thread_local! {
     /// The work count of the last `lower_impl` on this thread, kept for tests that need it
     /// when lowering fails.
     pub(crate) static LAST_WORK: Cell<usize> = const { Cell::new(0) };
+    /// Table values copied into a scratch DAG by `tabulate` since the last `lower_impl`
+    /// on this thread.
+    pub(crate) static TABLE_COPIES: Cell<usize> = const { Cell::new(0) };
+    /// Test switch: when set, `tabulate` copies the earlier tables into its scratch DAG
+    /// (the old path) instead of moving them.
+    pub(crate) static CLONE_TABLES: Cell<bool> = const { Cell::new(false) };
 }
 
 fn lower_impl(
@@ -793,6 +799,8 @@ fn lower_impl(
 ) -> Result<IrModel, Vec<IrError>> {
     #[cfg(test)]
     LAST_WORK.with(|c| c.set(0));
+    #[cfg(test)]
+    TABLE_COPIES.with(|c| c.set(0));
     let mut errors = Vec::new();
     if info.kind == ModelKind::None {
         let msg = "the model has no ODE and no map";
@@ -956,11 +964,13 @@ fn lower_impl(
             continue;
         };
         let block = match table_header(npts, lo, hi, s.span) {
-            Ok((n, lo, hi)) => tabulate(&env, &lw.dag.tables, id as u32, rhs, n, lo, hi, s.span)
-                .unwrap_or_else(|mut e| {
-                    errors.append(&mut e);
-                    Vec::new()
-                }),
+            Ok((n, lo, hi)) => {
+                tabulate(&env, &mut lw.dag.tables, id as u32, rhs, n, lo, hi, s.span)
+                    .unwrap_or_else(|mut e| {
+                        errors.append(&mut e);
+                        Vec::new()
+                    })
+            }
             Err(e) => {
                 errors.push(e);
                 Vec::new()
@@ -1012,20 +1022,49 @@ fn lower_impl(
 /// formula is lowered into a scratch DAG where `t` is `Var(0)` and state `i` is
 /// `Var(i + 1)`; parameters and states take their declared values.
 #[allow(clippy::too_many_arguments)]
-fn tabulate(
-    env: &Env,
-    built: &[Vec<f64>],
+fn tabulate<'a>(
+    env: &Env<'a>,
+    built: &mut Vec<Vec<f64>>,
     id: u32,
-    rhs: &Expr,
+    rhs: &'a Expr,
     npts: usize,
     lo: f64,
     hi: f64,
     span: Span,
 ) -> Result<Vec<f64>, Vec<IrError>> {
+    debug_assert_eq!(built.len(), id as usize);
     let mut lw = Lw::new(env, true, id);
-    for t in built.iter().take(id as usize) {
-        lw.dag.add_table(t.clone());
+    #[cfg(test)]
+    let clone = CLONE_TABLES.with(Cell::get);
+    #[cfg(not(test))]
+    let clone = false;
+    if clone {
+        #[cfg(test)]
+        for t in built.iter() {
+            TABLE_COPIES.with(|c| c.set(c.get() + t.len()));
+            lw.dag.add_table(t.clone());
+        }
+    } else {
+        // The scratch DAG takes the built tables for the call, so none is copied. They go
+        // back below on every path.
+        lw.dag.tables = std::mem::take(built);
     }
+    let r = tabulate_in(&mut lw, env, rhs, npts, lo, hi, span);
+    if !clone {
+        *built = std::mem::take(&mut lw.dag.tables);
+    }
+    r
+}
+
+fn tabulate_in<'a>(
+    lw: &mut Lw<'_, 'a>,
+    env: &Env<'a>,
+    rhs: &'a Expr,
+    npts: usize,
+    lo: f64,
+    hi: f64,
+    span: Span,
+) -> Result<Vec<f64>, Vec<IrError>> {
     let root = lw.expr(rhs);
     let mut errors = std::mem::take(&mut lw.errors);
     if lw.dag.exceeded() {
