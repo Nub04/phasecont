@@ -429,15 +429,27 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
         end
 
         function notSampled(testCase)
-            % The two parts of the figures this class does not sample, and
-            % a check that the eleven rows plus 3.4.2 cover the manifest.
+            % The figures this class does not sample, each with its reason,
+            % and a check that the sampled and skipped figures together are
+            % the manifest's figures.
             rows = StrogatzProofSampleTest.readRows("manifest.json");
             figures = sort(string(cellfun(@(r) r.figure, rows, UniformOutput = false)));
             sampled = ["2.2.6" "5.2.8" "6.4.7" "9.3.2" "3.6.2" "8.3.4" "9.5.1" ...
                 "8.4.3" "10.3.4" "10.1.3" "12.2.2"];
-            testCase.verifyEqual(figures, sort([sampled "3.4.2"]).');
-            fprintf("figproof-sample-skip 3.4.2 pitchfork: its family is the book's single parameter, already swept by the branch\n");
-            fprintf("figproof-sample-skip 8.4.3 homoclinic curve: one oracle solve per point is too slow for the budget\n");
+            later = "not sampled yet";
+            skipped = [ ...
+                "3.4.2" "pitchfork: its family is the book's single parameter, already swept by the branch"
+                "8.4.3" "homoclinic curve: one oracle solve per point is too slow for the budget"
+                "1.1.1" "same model and verifier as 9.3.2"
+                "2.1.3" "same model and closed form as 2.1.2"
+                "2.1.2" later
+                "2.2.5" later
+                "2.3.4" later
+                "4.3.6" later];
+            testCase.verifyEqual(figures, sort(unique([sampled skipped(:, 1).'])).');
+            for k = 1:size(skipped, 1)
+                fprintf("figproof-sample-skip %s %s\n", skipped(k, 1), skipped(k, 2));
+            end
         end
     end
 end

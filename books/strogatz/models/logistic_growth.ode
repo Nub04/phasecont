@@ -1,0 +1,5 @@
+# Logistic growth with rate r and carrying capacity k
+par r=1, k=10
+init n=0.5
+n'=r*n*(1-n/k)
+done

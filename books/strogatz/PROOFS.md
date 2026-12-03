@@ -66,6 +66,18 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Figure 6.4.7, trajectories.** The rabbits and sheep field is polynomial, so T4 gives local existence and uniqueness on all of R². Every start point lies in the open first quadrant (the `starts positive` claim) and every run goes forward. Since x(t) = x0 exp(∫ from 0 to t of (3 − x − 2y) ds) and y(t) = y0 exp(∫ from 0 to t of (2 − x − y) ds), x and y keep the signs of x0 and y0. With x, y ≥ 0, x' ≤ x(3 − x) and y' ≤ y(2 − y), so x ≤ max(x0, 3) and y ≤ max(y0, 2) for t ≥ 0, and by the continuation step the solution exists on [0, T]. Labels: H (existence on [0, T]), N (`ode45`).
 
+**Figure 2.1.2.** f(x) = sin x is Lipschitz with constant 1 and |f| ≤ 1, so T4 gives one solution, and it exists for all t. Separating dx/sin x = dt gives tan(x/2) = tan(x0/2) e^t. For x0 in (0, π), tan(x0/2) > 0, so x(t) = 2 arctan(tan(x0/2) e^t) lies in (0, π), increases and stays below π. Labels: H (the closed form, existence for all t, the increase and the bound).
+
+**Figure 2.1.3.** The same field has equilibria at kπ. By uniqueness no orbit crosses one, so an orbit stays in the band (kπ, (k + 1)π) of its start and moves in the direction of sin x0. The closed form of 2.1.2 holds in each band after adding 2π·round(x0/2π), and none of the starts is an odd multiple of π. Labels: H (the closed form in each band, the bands and the monotone motion).
+
+**Figure 2.2.5.** Q' = V0/R − Q/(RC) is linear with Lipschitz constant 1/(RC), so its solution is unique and exists for all t: Q(t) = CV0 + (Q0 − CV0) e^(−t/RC). With Q0 < CV0 it increases and stays below CV0. Labels: H (the closed form, the increase and the bound).
+
+**Figure 2.3.4.** N' = rN(1 − N/K) with r, K > 0 has the solution N(t) = K N0 e^(rt)/(K + N0(e^(rt) − 1)), and for N0 > 0 and t ≥ 0 the denominator is at least K > 0, so it exists for all t ≥ 0. N = K is an equilibrium, so by uniqueness an orbit never crosses it. N' has the sign of K − N, so N moves monotonically toward K and stays between N0 and K. Labels: H (the closed form, existence for t ≥ 0, monotone motion and the bound).
+
+**Figure 4.3.6.** θ' = ω − a sin θ with 0 < a < ω, so θ' ≥ ω − a > 0 and θ increases. With u = tan(θ/2), 2u' = ωu² − 2au + ω, whose solution is u = (a + W tan ψ)/ω with W = √(ω² − a²) and ψ = Wt/2 + arctan((ω tan(θ0/2) − a)/W). θ grows by 2π each time ψ grows by π, so the period is 2π/W and the run [0, T] holds floor(TW/2π) full turns. Labels: H (the closed form, the increase, the period and the count of turns).
+
+**Figure 1.1.1.** The Lorenz field of 9.3.2 with the same σ, b > 0, so the V bound of 9.3.2 gives a unique solution for all t ≥ 0. The check runs to the first output time at or after t = 1, for the reason given there. Labels: H (uniqueness and existence for t ≥ 0, as in 9.3.2), C (local existence), N (`ode45`).
+
 ## T5: Loci of codimension-one bifurcations of equilibria
 
 **Statement.** Let x' = f(x, α) with f smooth, x in Rⁿ and α a parameter, and let A = f_x at a point with f = 0.
@@ -330,6 +342,33 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 10.3.4 | PD2 parameter against r = 1 + sqrt(6), AbsTol 1e-6 | claim | T7 | `PD2 r` |
 | 12.2.2 | Final has size [2 n^2] | claim | T7 | `final size` |
 | 12.2.2 | Final against one step of the map formula, AbsTol 1e-14 | claim, and the image step of `map` | T7 | `image [tol image]` |
+| 2.1.2 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 2.1.2 | none (new figure) | claim | T4 | `starts` |
+| 2.1.2 | none (new figure) | claim | T4 | `end time` |
+| 2.1.2 | none (new figure) | claim | T4 | `increasing` |
+| 2.1.2 | none (new figure) | claim | T4 | `below pi` |
+| 2.1.3 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 2.1.3 | none (new figure) | claim | T4 | `starts` |
+| 2.1.3 | none (new figure) | claim | T4 | `end time` |
+| 2.1.3 | none (new figure) | claim | T4 | `monotone` |
+| 2.1.3 | none (new figure) | claim | T4 | `stays in its band` |
+| 2.2.5 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 2.2.5 | none (new figure) | claim | T4 | `starts` |
+| 2.2.5 | none (new figure) | claim | T4 | `end time` |
+| 2.2.5 | none (new figure) | claim | T4 | `increasing` |
+| 2.2.5 | none (new figure) | claim | T4 | `below the limit` |
+| 2.3.4 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 2.3.4 | none (new figure) | claim | T4 | `starts` |
+| 2.3.4 | none (new figure) | claim | T4 | `end time` |
+| 2.3.4 | none (new figure) | claim | T4 | `monotone` |
+| 2.3.4 | none (new figure) | claim | T4 | `between start and k` |
+| 4.3.6 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 4.3.6 | none (new figure) | claim | T4 | `starts` |
+| 4.3.6 | none (new figure) | claim | T4 | `end time` |
+| 4.3.6 | none (new figure) | claim | T4 | `increasing` |
+| 4.3.6 | none (new figure) | claim | T4 | `full turns` |
+| 1.1.1 | none (new figure) | claim | T4 | `end time` |
+| 1.1.1 | none (new figure) | bound claim, run by `trajectory` after its form checks | T4 | `ode45 at t = 1` |
 | 5.2.8 | T at a sampled origin against -c, AbsTol 1e-8 | claim, sampled test only | T2 | `point T` |
 | 5.2.8 | D at a sampled origin against k, AbsTol 1e-8 | claim, sampled test only | T2 | `point D` |
 | 5.2.8 | type at a sampled origin against the region of c | claim, sampled test only | T2 | `point type` |

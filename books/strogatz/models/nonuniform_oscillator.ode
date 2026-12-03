@@ -1,0 +1,5 @@
+# Nonuniform oscillator on the circle
+par w=1, a=0.99
+init theta=0
+theta'=w-a*sin(theta)
+done

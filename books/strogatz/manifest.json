@@ -165,5 +165,77 @@
     "check": "tau = -c and Delta = 1; types by region of c; tdplot path and parabola tau^2 = 4 Delta",
     "state": "done",
     "proof": {"theorems": ["T2"], "lean": ["StrogatzProofs.F5_2_8.field", "StrogatzProofs.F5_2_8.trace_det", "StrogatzProofs.F5_2_8.charpoly", "StrogatzProofs.F5_2_8.root_form", "StrogatzProofs.F5_2_8.unstable_node", "StrogatzProofs.F5_2_8.unstable_spiral", "StrogatzProofs.F5_2_8.stable_spiral", "StrogatzProofs.F5_2_8.stable_node"], "labels": ["L", "H"]}
+  },
+  {
+    "figure": "2.1.2",
+    "edition": 3,
+    "model": "sine_flow.ode",
+    "script": "fig_2_1_2",
+    "api": ["simulate"],
+    "values": {"x0": 0.7853981633974483, "tspan": [0, 8], "hmax": 0.02, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"x0": "chosen", "tspan": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "closed form 2 atan(tan(x0/2) e^t) at the solver times, increasing and below pi",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "2.1.3",
+    "edition": 3,
+    "model": "sine_flow.ode",
+    "script": "fig_2_1_3",
+    "api": ["simulate"],
+    "values": {"x0": [-5.497787143782138, -3.9269908169872414, -2.356194490192345, -0.7853981633974483, 0.7853981633974483, 2.356194490192345, 3.9269908169872414, 5.497787143782138], "tspan": [0, 8], "hmax": 0.02, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"x0": "chosen", "tspan": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "closed form of 2.1.2 shifted by the nearest multiple of 2 pi, each orbit monotone and inside its band between multiples of pi",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "2.2.5",
+    "edition": 3,
+    "model": "rc_circuit.ode",
+    "script": "fig_2_2_5",
+    "api": ["simulate"],
+    "values": {"v0": 2, "rr": 2, "cc": 1.5, "q0": 0, "tspan": [0, 12], "hmax": 0.05, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"v0": "chosen", "rr": "chosen", "cc": "chosen", "q0": "chosen", "tspan": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "closed form C V0 + (Q0 - C V0) e^(-t/(R C)) at the solver times, increasing and below C V0",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "2.3.4",
+    "edition": 3,
+    "model": "logistic_growth.ode",
+    "script": "fig_2_3_4",
+    "api": ["simulate"],
+    "values": {"r": 1, "k": 10, "n0": [0.5, 2, 6, 8, 12, 15], "tspan": [0, 8], "hmax": 0.05, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"r": "chosen", "k": "chosen", "n0": "chosen", "tspan": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "closed form K/(1 + (K/N0 - 1) e^(-r t)) at the solver times, each orbit monotone toward K and between N0 and K",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "4.3.6",
+    "edition": 3,
+    "model": "nonuniform_oscillator.ode",
+    "script": "fig_4_3_6",
+    "api": ["simulate"],
+    "values": {"w": 1, "a": 0.99, "theta0": 0, "tspan": [0, 150], "hmax": 0.05, "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"w": "chosen", "a": "chosen", "theta0": "chosen", "tspan": "chosen", "hmax": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "closed form through the Riccati substitution u = tan(theta/2) at the solver times, increasing, full turns floor(T sqrt(w^2 - a^2)/(2 pi))",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "1.1.1",
+    "edition": 3,
+    "model": "lorenz.ode",
+    "script": "fig_1_1_1",
+    "api": ["simulate"],
+    "values": {"sigma": 10, "r": 28, "b": 2.6666666666666665, "x0": [1, 1, 1], "tspan": [0, 60], "relTol": 1e-10, "absTol": 1e-12},
+    "source": {"sigma": "chosen", "r": "chosen", "b": "chosen", "x0": "chosen", "tspan": "chosen", "relTol": "chosen", "absTol": "chosen"},
+    "check": "ode45 at RelTol and AbsTol 1e-12 to the first sample at or after t = 1, relative error below 1e-6",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H", "C", "N"]}
   }
 ]

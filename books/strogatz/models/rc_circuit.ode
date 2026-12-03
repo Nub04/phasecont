@@ -1,0 +1,5 @@
+# Charge q on a capacitor cc in series with a resistor rr and a battery v0
+par v0=2, rr=2, cc=1.5
+init q=0
+q'=v0/rr-q/(rr*cc)
+done

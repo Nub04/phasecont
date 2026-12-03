@@ -1,0 +1,4 @@
+# Flow on the line, x' = sin x
+init x=0.7853981633974483
+x'=sin(x)
+done

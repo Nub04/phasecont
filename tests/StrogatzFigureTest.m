@@ -492,5 +492,60 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             figproof.tieRhs(testCase, inst, out.Model);
             figproof.linearType(testCase, inst, out.Branch, Group = "Branch", AllowSkip = true);
         end
+
+        function inst = check_fig_2_1_2(testCase, out)
+            % x' = sin x has the closed solution x(t) = 2 atan(tan(x0/2) e^t) for
+            % x0 in (-pi, pi), checked by differentiation: with u = tan(x/2),
+            % u' = u, so u = u0 e^t. Oracle: that closed form through the first
+            % sample, at the solver's own times.
+            inst = figproof.inst.fig_2_1_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectory, Group = "Trajectory");
+        end
+
+        function inst = check_fig_2_1_3(testCase, out)
+            % The closed form of 2.1.2, shifted by the multiple of 2 pi nearest x0
+            % (figproof.internal.sineFlow), for each start.
+            inst = figproof.inst.fig_2_1_3(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+        end
+
+        function inst = check_fig_2_2_5(testCase, out)
+            % Q' = V0/R - Q/(R C) is linear with constant coefficients, so
+            % Q(t) = C V0 + (Q0 - C V0) e^(-t/(R C)).
+            inst = figproof.inst.fig_2_2_5(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectory, Group = "Trajectory");
+        end
+
+        function inst = check_fig_2_3_4(testCase, out)
+            % N' = r N (1 - N/K) is a Bernoulli equation: with u = 1/N,
+            % u' = -r u + r/K, so N(t) = K/(1 + (K/N0 - 1) e^(-r t)).
+            inst = figproof.inst.fig_2_3_4(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+        end
+
+        function inst = check_fig_4_3_6(testCase, out)
+            % theta' = w - a sin theta with a < w. With u = tan(theta/2),
+            % 2u' = w u^2 - 2 a u + w, solved by u = (a + W tan psi)/w with
+            % W = sqrt(w^2 - a^2) and psi = W t/2 + c. The instance unwraps
+            % theta = 2 atan u across the poles of tan psi (see its local
+            % function), so the closed form is continuous over many turns.
+            inst = figproof.inst.fig_4_3_6(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.closedForm(testCase, inst, out.Trajectory, Group = "Trajectory");
+        end
+
+        function inst = check_fig_1_1_1(testCase, out)
+            % As for 9.3.2: ode45 on the same equations with RelTol = AbsTol =
+            % 1e-12 up to the first output time at or after t = 1. The horizon is
+            % short because the flow is chaotic.
+            inst = figproof.inst.fig_1_1_1(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.trajectory(testCase, inst, out.Trajectory, Group = "Trajectory");
+        end
+
     end
 end
