@@ -1,6 +1,6 @@
 # Model file limits and safety report: plan
 
-Spec: `docs/superpowers/specs/2026-12-03-ode-safety-scan-design.md`. Branch `ode-safety-scan` from f4308cd, in the worktree of `strogatz-figures` (one `target`). Local commits only, `git -c user.name=Nubayat commit`, `git add` by path, imperative subjects of 72 characters or fewer, no attribution. The choices here and the cap values are not owner-confirmed. Status 2026-12-03 morning: T0 to T4 done and gated (d65de92); the false-positive fixes and the evaluation limit were added after the plan (aa2ac53 gated); call reuse is on the side branch `ode-safety-scan-memo` until it passes its gates. See STATUS.
+Spec: `docs/superpowers/specs/2026-12-03-ode-safety-scan-design.md`. Branch `ode-safety-scan` from f4308cd, in the worktree of `strogatz-figures` (one `target`). Local commits only, `git -c user.name=Nubayat commit`, `git add` by path, imperative subjects of 72 characters or fewer, no attribution. The choices here and the cap values are not owner-confirmed. Status 2026-12-03 morning: T0 to T4 done and gated (d65de92); the false-positive fixes and the evaluation limit were added after the plan (aa2ac53 gated); after a branch review the scan also reads the options the engine recorded (196ab95, 94bec2f); the Bessel order weight landed (00e4d0e, 7d2c36a); call reuse is gated on the side branch `ode-safety-scan-memo` and not landed (owner item 16). See STATUS.
 
 ## Global constraints
 

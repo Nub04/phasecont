@@ -44,7 +44,7 @@ The owner asked for generated benign models that the limits or the report still 
 |---|---|---|
 | Table count cap 64 (models of 65 to 200 tables, 7 to 60 MB at the base) | 6 | Move instead of copy; count table-formula visits in the work budget; cap 10000; evaluation limit for the fill |
 | SCAN003 on direction marks, ZWNJ and ZWJ in comments | 6 | SCAN012 (info) for marks on plain `#` comment lines; anything else stays a warning |
-| Inlining work budget on a ladder of helper functions called with the same argument | 1 | Exact call reuse keyed by function and argument nodes, on the side branch `ode-safety-scan-memo` until it passes its gates |
+| Inlining work budget on a ladder of helper functions called with the same argument | 1 | Exact call reuse keyed by function and argument nodes, built and gated on the side branch `ode-safety-scan-memo` but not landed: it lets models with exponential expanded trees lower, which the f64 interpreter evaluates node by node (STATUS owner item 16) |
 | SCAN011 on networks of 1001 to 20000 states | 15 | None: the warning is true on cost (one Jacobian of 1002 states takes 6.4 s, loading 20000 states 283 s) |
 | A sum of 200 terms on one line (parser depth limit ODE0017) | 2 | None: a limit older than this work |
 
