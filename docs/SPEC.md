@@ -3028,7 +3028,7 @@ The rules live in one table, `phasecont.internal.scanRules`, and a finding takes
 |---|---|---|
 | SCAN001 | warning | a NUL character. The engine gateway refuses model text that holds one, so SCAN010 follows |
 | SCAN002 | warning | a bidirectional control character, U+202A to U+202E or U+2066 to U+2069 |
-| SCAN003 | warning | a zero-width or direction mark, U+200B to U+200F, or U+FEFF anywhere but the first character |
+| SCAN003 | warning | a zero-width or direction mark, U+200B to U+200F, or U+FEFF anywhere but the first character, that is not on a plain comment line (SCAN012). One finding per rule: the count, up to 8 distinct code points and the first line |
 | SCAN004 | info | the count of other non-ASCII characters |
 | SCAN005 | info | a line of more than 1000 characters |
 | SCAN006 | warning | an `#include` line, marked absolute, `..`, drive or UNC where so. The MATLAB front end refuses includes |
@@ -3037,6 +3037,9 @@ The rules live in one table, `phasecont.internal.scanRules`, and a finding takes
 | SCAN009 | warning | a statement the engine does not support (ODE0028 to ODE0038), with its line |
 | SCAN010 | refused | the engine refused the model: a parse error, a limit, text over 16 MiB, text that is not UTF-8 or an internal error |
 | SCAN011 | warning | more than 1000 states |
+| SCAN012 | info | a mark of the SCAN003 set on a `#` comment line: the first non-blank character of the line is `#`, the line is not an `#include` line, it comes before the `done` line and the previous line holds no backslash. One finding like SCAN003. Editors put these marks in multilingual comments, and the engine refuses them anywhere outside a comment (SCAN010), so a comment mark does not change the model. A mark in an `@` option value, in a `"` line, after `done`, or next to a backslash stays SCAN003. When unsure, the scan warns |
+
+The `done` line is found as the engine finds it: the first line whose first word starts with `d` or `D` (letters, digits, `_` and `.`), followed by a blank, `#` or the line end, and not by `=`. A file name is resolved as `phasecont.Model` does: an absolute name is kept, any other is taken against `pwd` (not the MATLAB path), and the file is read as UTF-8.
 
 Errors: `phasecont:scan:noFile` for a file that does not exist, `phasecont:scan:badInput` for no input or for both a file and `Text`, `phasecont:session:badFile` for a `.json` file that is not a session. A model the engine refuses is a finding, not an error.
 

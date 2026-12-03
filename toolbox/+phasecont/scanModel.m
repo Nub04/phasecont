@@ -29,7 +29,9 @@ function R = scanModel(source, options)
 %     SCAN002 warning  bidirectional control character (U+202A to U+202E,
 %                      U+2066 to U+2069)
 %     SCAN003 warning  zero-width or direction mark (U+200B to U+200F, U+FEFF
-%                      anywhere but the first character)
+%                      anywhere but the first character) that is not on a
+%                      plain comment line. One finding: the count, the
+%                      distinct code points and the first line
 %     SCAN004 info     count of other non-ASCII characters
 %     SCAN005 info     a line of more than 1000 characters
 %     SCAN006 warning  #include line; the MATLAB front end refuses includes
@@ -42,6 +44,10 @@ function R = scanModel(source, options)
 %                      (tables, table points, inlining work), text over 16 MiB,
 %                      text that is not UTF-8 or an internal error
 %     SCAN011 warning  more than 1000 states
+%     SCAN012 info     the same marks on a '#' comment line (first non-blank
+%                      character '#', not an #include line, before the done
+%                      line, previous line without a backslash). One
+%                      finding, like SCAN003
 %
 %   What "ok" covers. It means the text checks found nothing and the engine
 %   parses and lowers the model within its limits. It says nothing about
@@ -81,15 +87,29 @@ elseif strlength(source) == 0
         "Give a file name or Text = model text.");
 else
     name = source;
-    if ~isfile(source)
+    % Resolve the name as phasecont.Model does (its private static fullPath):
+    % an absolute name is kept, any other is taken against pwd, never
+    % against the MATLAB path.
+    f = char(source);
+    if ispc
+        isAbs = ~isempty(regexp(f, '^([A-Za-z]:[\\/]|\\\\)', 'once'));
+    else
+        isAbs = startsWith(f, "/");
+    end
+    if isAbs
+        full = source;
+    else
+        full = string(fullfile(pwd, f));
+    end
+    if ~isfile(full)
         error("phasecont:scan:noFile", "Cannot read ""%s"": no such file.", ...
             source);
     end
     if endsWith(source, ".json", IgnoreCase = true)
-        S = phasecont.internal.sessionCodec.readFile(source);
+        S = phasecont.internal.sessionCodec.readFile(full);
         text = string(S.Model.Source);
     else
-        text = string(fileread(source, Encoding = "UTF-8"));
+        text = string(fileread(full, Encoding = "UTF-8"));
     end
 end
 
@@ -134,13 +154,61 @@ for p = hits(1:min(numel(hits), maxShown))
         double(c(p)), lineAt(p)));
 end
 bump("SCAN002", numel(hits) - min(numel(hits), maxShown));
+% SCAN003 and SCAN012: one finding each, with the count, the distinct code
+% points and the first line. A mark on a '#' comment line is info (SCAN012).
+% Everything else stays a warning: when unsure, warn. All of it is vectorised
+% over the text; no loop runs over characters or lines.
 hits = find(zero);
-for p = hits(1:min(numel(hits), maxShown))
-    add("SCAN003", lineAt(p), sprintf( ...
-        "zero-width or direction mark U+%04X on line %d.", ...
-        double(c(p)), lineAt(p)));
+if ~isempty(hits)
+    lineOf = cumsum(isnl) + 1;
+    hl = lineOf(hits);
+    inComment = false(size(hits));
+    % First non-blank (not space, tab, CR or LF) character of each hit line.
+    solid = ~(isnl | c == 32 | c == 9 | c == 13);
+    solidPos = find(solid);
+    solidBefore = cumsum(solid);
+    lineStart = starts(hl);
+    before = zeros(size(lineStart));
+    before(lineStart > 1) = solidBefore(lineStart(lineStart > 1) - 1);
+    k = before + 1;
+    okFirst = k <= numel(solidPos);
+    first = zeros(size(hits));
+    first(okFirst) = solidPos(k(okFirst));
+    okFirst = okFirst & first <= ends(hl) - 1;
+    isHash = false(size(hits));
+    isHash(okFirst) = c(first(okFirst)) == 35;
+    % Not an #include line: any comment that starts with "#include" warns.
+    include = false(size(hits));
+    at = first(isHash);
+    if ~isempty(at)
+        inc = double('#include');
+        win = at(:) + (0:numel(inc) - 1);
+        win(win > numel(c)) = numel(c);
+        include(isHash) = all(double(c(win)) == inc, 2);
+    end
+    % The line comes before the done line: the engine's first word of a line
+    % that starts with d or D, followed by a blank, a CR, '#' or the line
+    % end, and not by '=' (the lexer reads a name of letters, digits, '_' and
+    % '.'; the parser takes any such word that begins with d as done).
+    doneAt = regexp(c, ...
+        '^[ \t]*[dD][A-Za-z0-9_.]*(?=[ \t\r#]|$)(?![ \t]*=(?!=))', ...
+        "start", "once", "lineanchors");
+    beforeDone = true(size(hits));
+    if ~isempty(doneAt)
+        beforeDone = hits < doneAt;
+    end
+    % A backslash on the previous line may join it to this one in the engine
+    % (the lexer docs say a backslash anywhere in a comment does), so a line
+    % after any line with a backslash warns.
+    bsLines = unique(lineOf(c == 92));
+    afterBackslash = ismember(hl - 1, bsLines);
+    inComment = isHash & ~include & beforeDone & ~afterBackslash;
+    describe(hits(inComment), lineOf, "SCAN012", ...
+        "on comment lines", "; comments do not change the model");
+    describe(hits(~inComment), lineOf, "SCAN003", ...
+        "outside plain comment lines", ...
+        "; the text may show differently from what it says");
 end
-bump("SCAN003", numel(hits) - min(numel(hits), maxShown));
 
 % SCAN004: code points, so a surrogate pair counts once.
 other = c > 127 & ~bidi & ~zero & ~(c == 65279);
@@ -324,6 +392,28 @@ if nargout == 0
     printReport(R);
     clear R
 end
+
+    function describe(pos, lineOf, rid, where, tail)
+        % One finding for a rule: count, distinct code points, first line.
+        if isempty(pos)
+            return
+        end
+        dCps = unique(double(c(pos)));
+        dShown = sprintf("U+%04X, ", dCps(1:min(numel(dCps), 8)));
+        dShown = extractBefore(string(dShown), strlength(string(dShown)) - 1);
+        if numel(dCps) > 8
+            dShown = dShown + ", ...";
+        end
+        dN = numel(pos);
+        if dN == 1
+            dNoun = "zero-width or direction mark";
+        else
+            dNoun = "zero-width or direction marks";
+        end
+        dFirst = lineOf(pos(1));
+        add(rid, dFirst, sprintf("%d %s %s (%s), the first on line %d%s.", ...
+            dN, dNoun, where, dShown, dFirst, tail));
+    end
 
     function tf = room(rid)
         rkey = char(rid);

@@ -304,18 +304,125 @@ classdef ScanModelTest < matlab.unittest.TestCase
 
         function theRuleTableHoldsEveryTier(testCase)
             T = phasecont.internal.scanRules();
-            testCase.verifyEqual(T.Id', "SCAN0" + compose("%02d", 1:11));
+            testCase.verifyEqual(T.Id', "SCAN0" + compose("%02d", 1:12));
             testCase.verifyEqual(string(T.Properties.VariableNames), ...
                 ["Id" "Tier" "Kind" "Text"]);
             tier = containers.Map(cellstr(T.Id), cellstr(T.Tier));
             testCase.verifyEqual(tier("SCAN010"), 'refused');
-            for id = ["SCAN004" "SCAN005" "SCAN008"]
+            for id = ["SCAN004" "SCAN005" "SCAN008" "SCAN012"]
                 testCase.verifyEqual(tier(char(id)), 'info');
             end
             for id = ["SCAN001" "SCAN002" "SCAN003" "SCAN006" "SCAN007" ...
                     "SCAN009" "SCAN011"]
                 testCase.verifyEqual(tier(char(id)), 'warning');
             end
+        end
+
+        function marksOnCommentLinesAreOneInfoFinding(testCase)
+            fa = char([1605 1740 8204 1582 1608 1575 1607 1605]);
+            he = ['# ' char([1513 1500 1493 1501]) ' ' char(8207) 'abc' char(8206) ...
+                ' ' char([1506 1493 1500 1501])];
+            zwj = char([55357 56424 8205 55357 56489]);
+            text = ["# " + string(fa), he, "# family " + string(zwj), ...
+                "#  tail" + char(8207) + char(13)];
+            text = strjoin(text, newline) + newline + testCase.Lorenz;
+            R = phasecont.scanModel(Text = text);
+            testCase.verifyEqual(R.Verdict, "ok");
+            testCase.verifyEmpty(testCase.rule(R, "SCAN003"));
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyEqual(row.Tier, "info");
+            testCase.verifyEqual(row.Kind, "comment-mark");
+            testCase.verifyEqual(row.Line, 1);
+            testCase.verifySubstring(row.Message, "5 ");
+            testCase.verifySubstring(row.Message, "U+200C");
+            testCase.verifySubstring(row.Message, "U+200D");
+            testCase.verifySubstring(row.Message, "U+200E");
+            testCase.verifySubstring(row.Message, "U+200F");
+            testCase.verifySubstring(row.Message, "line 1");
+        end
+
+        function aMarkOnALaterCommentLineGivesItsFirstLine(testCase)
+            text = "# a" + newline + "  # b" + char(8204) + newline + ...
+                "# c" + char(8205) + newline + testCase.Lorenz;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyEqual(row.Line, 2);
+            testCase.verifySubstring(row.Message, "2 ");
+        end
+
+        function marksThatAreNotPlainCommentsStayWarnings(testCase)
+            z = char(8203);
+            cases = {
+                "@ total=10," + z + "dt=0.1" + newline + testCase.Lorenz
+                """ note" + z + newline + testCase.Lorenz
+                testCase.Lorenz + "# after" + z + newline
+                "# a \" + newline + "# b" + z + newline + testCase.Lorenz
+                "#include a.ode" + z + newline + testCase.Lorenz
+                };
+            for k = 1:numel(cases)
+                R = phasecont.scanModel(Text = cases{k});
+                testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1, ...
+                    "case " + k);
+                testCase.verifyEmpty(testCase.rule(R, "SCAN012"), "case " + k);
+                testCase.verifyNotEqual(R.Verdict, "ok", "case " + k);
+            end
+        end
+
+        function aMarkInCodeIsAWarningAndTheEngineRefuses(testCase)
+            text = "x" + char(8203) + "'=-x" + newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1);
+            testCase.verifyEqual(testCase.rule(R, "SCAN003").Tier, "warning");
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN010")), 1);
+            testCase.verifyEqual(R.Verdict, "refused");
+        end
+
+        function aDoneLikeWordEndsTheCommentRegion(testCase)
+            z = char(8203);
+            % "dx = 1" is a formula, so the comment after it is still read.
+            R = phasecont.scanModel(Text = "dx = 1" + newline + "# a" + z + ...
+                newline + "x'=-x" + newline + "done" + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN012")), 1);
+            % Any word that starts with d, alone or before a blank, is done.
+            R = phasecont.scanModel(Text = "x'=-x" + newline + "Done now" + ...
+                newline + "# a" + z + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN003")), 1);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
+        end
+
+        function manyCommentMarksAreOneFindingAndFast(testCase)
+            n = 200000;
+            block = repmat(['# a' char(8203) newline], 1, n);
+            text = string(block) + testCase.Lorenz;
+            tic
+            R = phasecont.scanModel(Text = text);
+            t = toc;
+            fprintf("SCANTIME %.3f s for %d comment lines\n", t, n);
+            row = testCase.rule(R, "SCAN012");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "200000");
+            testCase.verifyEqual(row.Line, 1);
+            testCase.verifyEmpty(testCase.rule(R, "SCAN003"));
+            testCase.verifyEqual(R.Verdict, "ok");
+            testCase.verifyLessThan(t, 10);
+        end
+
+        function aRelativeNameResolvesAgainstPwdLikeModel(testCase)
+            testCase.write("rel.ode", testCase.Lorenz);
+            sub = fullfile(testCase.Dir, "elsewhere");
+            mkdir(sub);
+            fid = fopen(fullfile(sub, "other.ode"), "w");
+            fwrite(fid, char(testCase.Lorenz), "char");
+            fclose(fid);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(sub));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
+            R = phasecont.scanModel("rel.ode");
+            testCase.verifyEqual(R.Verdict, "ok");
+            testCase.verifyError(@() phasecont.scanModel("other.ode"), ...
+                "phasecont:scan:noFile");
         end
 
         function everyFindingTakesItsTierFromTheTable(testCase)
