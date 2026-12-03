@@ -30,4 +30,4 @@ pub use diff::{Wrt, d};
 pub use entry::{Entry, EntryKind, Slot};
 pub use error::{IrError, IrErrorKind};
 pub use interp::{Dual, Fallback, Interp, Scalar};
-pub use lower::{IrModel, lower, lower_dde};
+pub use lower::{IrModel, LowerStats, MAX_TABLE_POINTS, MAX_TABLES, lower, lower_dde};

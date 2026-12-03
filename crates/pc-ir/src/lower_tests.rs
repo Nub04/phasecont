@@ -380,3 +380,144 @@ fn aux_repeating_a_fixed_name_reads_the_fixed_quantity() {
         assert_eq!(run(&m, &m.aux, &[1.0], &[]), [4.0], "{src:?}");
     }
 }
+
+fn table_src(decls: &str) -> String {
+    format!("x'=-x\n{decls}done\n")
+}
+
+fn with_table_limits(src: &str, tables: usize, points: usize) -> Result<IrModel, Vec<IrError>> {
+    let l = loaded(src);
+    lower_with_table_limits(&l.expanded, &l.info, tables, points)
+}
+
+#[test]
+fn more_tables_than_the_limit_are_refused() {
+    let src = table_src("table a % 3 0 1 t\ntable b % 3 0 1 t\ntable c % 3 0 1 t\n");
+    let e = with_table_limits(&src, 2, 1000).err().expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+}
+
+#[test]
+fn more_points_than_the_limit_are_refused_through_an_array_range() {
+    let src = table_src("table t[1..4] % 10 0 1 t\n");
+    let e = with_table_limits(&src, 100, 39).err().expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+}
+
+#[test]
+fn a_model_exactly_at_both_table_limits_lowers() {
+    let src = table_src("table t[1..4] % 10 0 1 t\n");
+    let m = with_table_limits(&src, 4, 40).expect("lowers");
+    assert_eq!(
+        m.stats,
+        LowerStats {
+            tables: 4,
+            table_points: 40
+        }
+    );
+    assert_eq!(m.dag.tables.len(), 4);
+}
+
+#[test]
+fn the_table_limit_message_names_the_figures_and_the_limits() {
+    let src = table_src("table t[1..7] % 1000 0 1 t\n");
+    let e = with_table_limits(&src, 5, 6000).err().expect("refused");
+    let text = e[0].to_string();
+    assert!(
+        text.contains("7 tables with 7000 points in all; the limits are 5 tables and 6000 points"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_oversized_model_builds_no_table_data() {
+    // The formula is an error, so a table that was built would add a second error.
+    let src = table_src("table a % 3 0 1 t\ntable b % 3 0 1 nosuch(t)\n");
+    let e = with_table_limits(&src, 1, 1000).err().expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge);
+}
+
+#[test]
+fn a_bad_header_keeps_its_own_error_under_the_limits() {
+    let src = table_src("table a % 1 0 1 t\n");
+    let e = with_table_limits(&src, 1, 1000).err().expect("refused");
+    assert_eq!(e[0].kind, K::BadTable);
+}
+
+#[test]
+fn a_model_without_tables_has_empty_stats_and_the_public_limits_are_set() {
+    let m = ir("x'=-x\ndone\n");
+    assert_eq!(m.stats, LowerStats::default());
+    assert_eq!((MAX_TABLES, MAX_TABLE_POINTS), (64, 4_000_000));
+    let m = ir("x'=-x\ntable a % 5 0 1 t\ntable b % 7 0 1 t\ndone\n");
+    assert_eq!(
+        m.stats,
+        LowerStats {
+            tables: 2,
+            table_points: 12
+        }
+    );
+}
+
+fn collect_ode(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if p.is_dir() {
+            if !matches!(name, "target" | ".claude" | ".git" | "node_modules") {
+                collect_ode(&p, out);
+            }
+        } else if p.extension().and_then(|e| e.to_str()) == Some("ode") {
+            out.push(p);
+        }
+    }
+}
+
+/// Every `.ode` file under the source folders that lowers today is within a tenth of
+/// each table limit.
+#[test]
+fn the_table_limits_are_ten_times_the_corpus_maximum() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for d in ["crates", "books", "references", "tests"] {
+        collect_ode(&root.join(d), &mut files);
+    }
+    let (mut max_tables, mut max_points, mut lowered) = (0, 0, 0);
+    for f in &files {
+        let Ok(bytes) = std::fs::read(f) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let l = loaded(&text);
+        if l.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            continue;
+        }
+        let m = match lower(&l.expanded, &l.info) {
+            Ok(m) => m,
+            Err(e) if e.iter().any(|e| e.kind == K::Delay) => {
+                match lower_dde(&l.expanded, &l.info) {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                }
+            }
+            Err(_) => continue,
+        };
+        lowered += 1;
+        max_tables = max_tables.max(m.stats.tables);
+        max_points = max_points.max(m.stats.table_points);
+    }
+    eprintln!(
+        "corpus: {} files, {lowered} lowered, max tables {max_tables}, max table points {max_points}",
+        files.len()
+    );
+    assert!(lowered > 100, "the corpus walk found {lowered} models");
+    assert!(MAX_TABLES >= 10 * max_tables);
+    assert!(MAX_TABLE_POINTS >= 10 * max_points);
+}

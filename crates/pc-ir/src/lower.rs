@@ -23,7 +23,38 @@ use std::collections::{HashMap, HashSet};
 /// Deepest expression or function nesting the lowering follows.
 const MAX_DEPTH: usize = 1000;
 
+/// Most tables a model may declare, after array expansion.
+pub const MAX_TABLES: usize = 64;
+
+/// Most table points a model may declare in all, after array expansion.
+pub const MAX_TABLE_POINTS: usize = 4_000_000;
+
+/// The table limits `lower_impl` checks. The public entry points use the constants; the
+/// test hook `lower_with_table_limits` passes small ones.
+#[derive(Clone, Copy)]
+struct TableLimits {
+    tables: usize,
+    points: usize,
+}
+
+const DEFAULT_TABLE_LIMITS: TableLimits = TableLimits {
+    tables: MAX_TABLES,
+    points: MAX_TABLE_POINTS,
+};
+
+/// What lowering counted in a model. The corpus test reads it to keep the limits at least
+/// 10 times above the largest model in the repository.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LowerStats {
+    /// Number of `table` declarations.
+    pub tables: usize,
+    /// Declared points over all tables.
+    pub table_points: usize,
+}
+
 pub struct IrModel {
+    /// Counts taken while lowering.
+    pub stats: LowerStats,
     pub dag: Dag,
     pub kind: ModelKind,
     pub state_names: Vec<String>,
@@ -76,7 +107,7 @@ impl IrModel {
 /// Lowers a checked model. `model` is `Loaded::expanded` and `info` is `Loaded::info`.
 /// A `delay(...)` call is refused; `lower_dde` accepts it.
 pub fn lower(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, MAX_NODES, false)
+    lower_impl(model, info, MAX_NODES, false, DEFAULT_TABLE_LIMITS)
 }
 
 /// Lowers a model with `delay(x, tau)` calls. Each distinct pair of a state and a delay
@@ -84,7 +115,7 @@ pub fn lower(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
 /// model without a delay call is an error, so a caller that wants a delay equation does
 /// not get an ODE by accident.
 pub fn lower_dde(model: &Model, info: &ModelInfo) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, MAX_NODES, true)
+    lower_impl(model, info, MAX_NODES, true, DEFAULT_TABLE_LIMITS)
 }
 
 /// Everything the lowering reads from the statements.
@@ -664,7 +695,23 @@ pub(crate) fn lower_with_cap(
     info: &ModelInfo,
     cap: usize,
 ) -> Result<IrModel, Vec<IrError>> {
-    lower_impl(model, info, cap, false)
+    lower_impl(model, info, cap, false, DEFAULT_TABLE_LIMITS)
+}
+
+/// Test hook: lowers with small table limits so a test reaches the `TooLarge` path without
+/// building a large model.
+#[cfg(test)]
+pub(crate) fn lower_with_table_limits(
+    model: &Model,
+    info: &ModelInfo,
+    max_tables: usize,
+    max_points: usize,
+) -> Result<IrModel, Vec<IrError>> {
+    let limits = TableLimits {
+        tables: max_tables,
+        points: max_points,
+    };
+    lower_impl(model, info, MAX_NODES, false, limits)
 }
 
 fn lower_impl(
@@ -672,6 +719,7 @@ fn lower_impl(
     info: &ModelInfo,
     cap: usize,
     allow_delays: bool,
+    limits: TableLimits,
 ) -> Result<IrModel, Vec<IrError>> {
     let mut errors = Vec::new();
     if info.kind == ModelKind::None {
@@ -802,6 +850,29 @@ fn lower_impl(
         }
     }
 
+    // Read every header before any table is built. A model over a limit builds no table
+    // data; a header that fails keeps its own error, reported by the loop below.
+    let mut table_points = 0usize;
+    for (s, _, _) in &tables {
+        if let StmtKind::Table { npts, lo, hi, .. } = &s.kind
+            && let Ok((n, _, _)) = table_header(npts, lo, hi, s.span)
+        {
+            table_points = table_points.saturating_add(n);
+        }
+    }
+    if tables.len() > limits.tables || table_points > limits.points {
+        let msg = format!(
+            "the model declares {} tables with {} points in all; the limits are {} tables and {} points",
+            tables.len(),
+            table_points,
+            limits.tables,
+            limits.points
+        );
+        let span = tables.first().map_or(DUMMY_SPAN, |t| t.0.span);
+        errors.push(IrError::new(IrErrorKind::TooLarge, span, msg));
+        return Err(errors);
+    }
+
     let mut lw = Lw::new(&env, false, u32::MAX);
 
     // Tables first, in declaration order, so ids match the order of the file.
@@ -837,6 +908,10 @@ fn lower_impl(
     let autonomous = !lw.uses_t;
     let dag = lw.dag;
     Ok(IrModel {
+        stats: LowerStats {
+            tables: tables.len(),
+            table_points,
+        },
         dag,
         kind: info.kind,
         state_names,
