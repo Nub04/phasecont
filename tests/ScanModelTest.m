@@ -556,4 +556,149 @@ classdef ScanModelTest < matlab.unittest.TestCase
             end
         end
     end
+
+    methods (Test)
+        % What the engine records, the report lists (review of 2026-12-03).
+
+        function everyOptionTheEngineRecordsIsReported(testCase)
+            % For each shape: when phasecont.Model loads the file and its
+            % Options hold one of the five keys, the scan of the file and of
+            % the text both list that key; when it does not load, the scan
+            % refuses it.
+            keys = ["dll_lib" "dll_fun" "logfile" "output" "backimage"];
+            lf = string(newline);
+            cr = string(char(13));
+            bom = string(char(65279));
+            body = "par s=10" + lf + "init x=1" + lf + "x'=s*(1-x)" + lf;
+            joined = body + "@ total=10 \" + lf + "dll_lib=a" + lf + "done" + lf;
+            shapes = {
+                "cont-lf",     joined
+                "cont-crlf",   replace(joined, lf, cr + lf)
+                "cont-cr",     replace(joined, lf, cr)
+                "cont-blank",  body + "@ total=10 \  " + char(9) + lf + "dll_fun=f" + lf + "done" + lf
+                "cont-twice",  body + "@ total=10 \" + lf + "maxstor=100 \" + lf + "dll_fun=f" + lf + "done" + lf
+                "cont-text",   body + "@ total=10 \ junk" + lf + "logfile=l.txt" + lf + "done" + lf
+                "cont-indent", body + "@ total=10, \" + lf + "   dll_lib=a" + lf + "done" + lf
+                "line1",       "@ dll_lib=a" + lf + body + "done" + lf
+                "bom-line1",   bom + "@ dll_lib=a" + lf + body + "done" + lf
+                "bom-cont",    bom + "@ total=10 \" + lf + "output=o.dat" + lf + body + "done" + lf
+                "no-blank",    body + "@dll_lib=a" + lf + "done" + lf
+                "upper",       body + "@ DLL_LIB=a" + lf + "done" + lf
+                "comment1",    "# c \" + lf + "@ backimage=b.png" + lf + body + "done" + lf
+                "ff",          body + char(12) + "@ dll_lib=a" + lf + "done" + lf
+                "vt",          body + char(11) + "@ dll_lib=a" + lf + "done" + lf
+                "nbsp",        body + char(160) + "@ dll_lib=a" + lf + "done" + lf
+                };
+            recorded = 0;
+            for k = 1:size(shapes, 1)
+                label = shapes{k, 1};
+                text = shapes{k, 2};
+                file = testCase.write("opt-" + label + ".ode", text);
+                Rf = phasecont.scanModel(file);
+                Rt = phasecont.scanModel(Text = text);
+                ws = warning("off", "all");
+                try
+                    M = phasecont.Model(file);
+                    have = intersect(lower(string(fieldnames(M.Options)))', keys);
+                    loaded = true;
+                catch
+                    have = strings(1, 0);
+                    loaded = false;
+                end
+                warning(ws);
+                fprintf("OPTSHAPE %-11s loaded %d keys %s\n", label, loaded, strjoin(have, ","));
+                recorded = recorded + ~isempty(have);
+                for R = [Rf Rt]
+                    if ~loaded
+                        testCase.verifyEqual(R.Verdict, "refused", label);
+                        continue
+                    end
+                    for key = have
+                        if startsWith(key, "dll")
+                            rid = "SCAN007";
+                        else
+                            rid = "SCAN008";
+                        end
+                        rows = testCase.rule(R, rid);
+                        testCase.verifyTrue( ...
+                            any(contains(rows.Message, key + "=", IgnoreCase = true)), ...
+                            label + ": the engine records " + key + ", the scan does not list it");
+                    end
+                end
+            end
+            % The shapes are not vacuous: most of them load with a key.
+            testCase.verifyGreaterThanOrEqual(recorded, 10);
+        end
+
+        function anOptionOnAJoinedLineIsListedOnceWithNoLine(testCase)
+            text = "par s=10" + newline + "x'=-s*x" + newline + ...
+                "@ total=10 \" + newline + "dll_lib=a" + newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN007");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyTrue(isnan(row.Line));
+            testCase.verifySubstring(row.Message, "dll_lib=a");
+            testCase.verifyEqual(R.Verdict, "warnings");
+        end
+
+        function optionsTheEngineSkipsAreStillListedFromTheText(testCase)
+            body = "par s=10" + newline + "x'=-s*x" + newline;
+            % A spaced '=' is not recorded by the engine.
+            R = phasecont.scanModel(Text = body + "@ dll_lib = a" + newline + ...
+                "done" + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN007")), 1);
+            % Nothing after done is read by the engine.
+            R = phasecont.scanModel(Text = body + "done" + newline + ...
+                "@ dll_lib=a" + newline);
+            testCase.verifyEqual(height(testCase.rule(R, "SCAN007")), 1);
+        end
+
+        function diagnosticsTheEngineLeavesOutGiveAWarning(testCase)
+            % The engine passes at most 1000 diagnostics; an unsupported
+            % statement after 1100 warnings is not among them.
+            opts = compose("@ foo%d=1", (1:1100)');
+            text = "par s=10" + newline + "x'=-s*x" + newline + ...
+                strjoin(opts, newline) + newline + """an active comment" + ...
+                newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN009");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyTrue(isnan(row.Line));
+            testCase.verifySubstring(row.Message, "left out");
+            testCase.verifyEqual(R.Verdict, "warnings");
+        end
+
+        function theArabicLetterMarkIsABidiControl(testCase)
+            R = phasecont.scanModel(Text = "# a" + char(1564) + newline + ...
+                testCase.Lorenz);
+            row = testCase.rule(R, "SCAN002");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "U+061C");
+            testCase.verifyEmpty(testCase.rule(R, "SCAN004"));
+            testCase.verifyEqual(R.Verdict, "warnings");
+        end
+
+        function manyOptionLinesAreCountedAndFast(testCase)
+            for shape = ["@ logfile=x" "@ dll_lib=x" "@"]
+                ln = char(shape + newline);
+                n = floor(2 * 2^20 / numel(ln));
+                text = string(repmat(ln, 1, n)) + testCase.Lorenz;
+                tic
+                R = phasecont.scanModel(Text = text);
+                t = toc;
+                fprintf("SCANTIME %.3f s for %d lines of '%s'\n", t, n, shape);
+                testCase.verifyLessThan(t, 6, shape);
+                if shape == "@ logfile=x"
+                    rows = testCase.rule(R, "SCAN008");
+                    testCase.verifyEqual(height(rows), 21);
+                    testCase.verifySubstring(rows.Message(end), sprintf("%d more", n - 20));
+                elseif shape == "@ dll_lib=x"
+                    rows = testCase.rule(R, "SCAN007");
+                    testCase.verifyEqual(height(rows), 21);
+                    testCase.verifySubstring(rows.Message(end), sprintf("%d more", n - 20));
+                    testCase.verifyEqual(rows.Line(1:3), (1:3)');
+                end
+            end
+        end
+    end
 end

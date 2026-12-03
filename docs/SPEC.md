@@ -3019,7 +3019,7 @@ The limits sit on top of the older ones: 1000000 points in one table, 16 MiB of 
 
 ### 8aj-2. `phasecont.scanModel`
 
-`R = phasecont.scanModel(FILE)` reads an `.ode` file, `phasecont.scanModel(FILE)` with a name that ends in `.json` reads a session file through `phasecont.internal.sessionCodec.readFile` and scans the model source stored in it, and `phasecont.scanModel(Text = T)` scans text. With no output argument it prints the report. The scan is opt-in and part of the toolbox (no new dependency). It never builds a `phasecont.Model`, never calls `model_compile`, never runs the model and never loads a session. It takes MATLAB-side text checks and one `model_from_ode` call, whose handle it frees at once.
+`R = phasecont.scanModel(FILE)` reads an `.ode` file, `phasecont.scanModel(FILE)` with a name that ends in `.json` reads a session file through `phasecont.internal.sessionCodec.readFile` and scans the model source stored in it, and `phasecont.scanModel(Text = T)` scans text. With no output argument it prints the report. The scan is opt-in and part of the toolbox (no new dependency). It never builds a `phasecont.Model`, never calls `model_compile`, never runs the model and never loads a session. It takes MATLAB-side text checks and one `model_from_ode` call; before it frees that handle it reads the `@` options the engine recorded with `model_info`, which only reads the handle and compiles nothing.
 
 `R` has the fields `Source`, `Verdict`, `Findings` (a table with `Rule`, `Tier`, `Kind`, `Line`, `Message`; `Line` is NaN when a finding has no line), `Summary` (`states`, `parameters`, `functions`, `aux` from the diagnostics summary, NaN when the engine refused the model, and `LongestLine`), `Limits` (`Tables`, `TablePoints`, `InlineWork`, `TableEvaluations` and `TextBytes`) and `Note`. The verdict is "refused" if any finding has tier "refused", else "warnings" if any has tier "warning", else "ok". Info findings never change it. "ok" covers parse and lowering within the limits and says nothing about compiling or running the model. At most 20 findings of one rule are listed; a last row of that rule counts the rest.
 
@@ -3028,19 +3028,19 @@ The rules live in one table, `phasecont.internal.scanRules`, and a finding takes
 | Rule | Tier | Finds |
 |---|---|---|
 | SCAN001 | warning | a NUL character. The engine gateway refuses model text that holds one, so SCAN010 follows |
-| SCAN002 | warning | a bidirectional control character, U+202A to U+202E or U+2066 to U+2069 |
+| SCAN002 | warning | a bidirectional control character, U+061C, U+202A to U+202E or U+2066 to U+2069 |
 | SCAN003 | warning | a zero-width or direction mark, U+200B to U+200F, or U+FEFF anywhere but the first character, that is not on a plain comment line (SCAN012). One finding per rule: the count, up to 8 distinct code points and the first line |
 | SCAN004 | info | the count of other non-ASCII characters |
 | SCAN005 | info | a line of more than 1000 characters |
 | SCAN006 | warning | an `#include` line, marked absolute, `..`, drive or UNC where so. The MATLAB front end refuses includes |
-| SCAN007 | warning | the `@` option `dll_lib` or `dll_fun`. It is recorded and not acted on: PhaseCont never loads a library |
-| SCAN008 | info | the `@` option `logfile`, `output` or `backimage`. It is recorded and not acted on |
-| SCAN009 | warning | a statement the engine does not support (ODE0028 to ODE0038), with its line |
+| SCAN007 | warning | the `@` option `dll_lib` or `dll_fun`. It is recorded and not acted on: PhaseCont never loads a library. Listed from lines that start with `@` (with a line), and from the options the engine recorded that the text pass did not find, such as one in an `@` statement joined over lines by a backslash (no line). A failed read of the engine's options is a SCAN007 finding too |
+| SCAN008 | info | the `@` option `logfile`, `output` or `backimage`. It is recorded and not acted on. Listed like SCAN007 |
+| SCAN009 | warning | a statement the engine does not support (ODE0028 to ODE0038), with its line. The engine passes at most 1000 diagnostics; when it leaves some out, one more SCAN009 finding with no line says how many |
 | SCAN010 | refused | the engine refused the model: a parse error, a limit, text over 16 MiB, text that is not UTF-8 or an internal error |
 | SCAN011 | warning | more than 1000 states |
 | SCAN012 | info | a mark of the SCAN003 set on a `#` comment line: the first non-blank character of the line is `#`, the line is not an `#include` line, it comes before the `done` line and the previous line holds no backslash. Lines end at LF, CRLF or a lone CR, as in the engine's lexer, and `done` followed by a backslash counts as the done line. One finding like SCAN003. Editors put these marks in multilingual comments, and the engine refuses them anywhere outside a comment (SCAN010), so a comment mark does not change the model. A mark in an `@` option value, in a `"` line, after `done`, or next to a backslash stays SCAN003. When unsure, the scan warns |
 
-The `done` line is found as the engine finds it: the first line whose first word starts with `d` or `D` (letters, digits, `_` and `.`), followed by a blank, `#` or the line end, and not by `=`. A file name is resolved as `phasecont.Model` does: an absolute name is kept, any other is taken against `pwd` (not the MATLAB path), and the file is read as UTF-8.
+A U+FEFF at the very start of the text is a blank for the line patterns, as the lexer skips it. The `done` line is found as the engine finds it: the first line whose first word starts with `d` or `D` (letters, digits, `_` and `.`), followed by a blank, `#` or the line end, and not by `=`. A file name is resolved as `phasecont.Model` does: an absolute name is kept, any other is taken against `pwd` (not the MATLAB path), and the file is read as UTF-8.
 
 Errors: `phasecont:scan:noFile` for a file that does not exist, `phasecont:scan:badInput` for no input or for both a file and `Text`, `phasecont:session:badFile` for a `.json` file that is not a session. A model the engine refuses is a finding, not an error.
 

@@ -9,7 +9,8 @@ function R = scanModel(source, options)
 %   The scan never builds a phasecont.Model, never compiles the model, never
 %   runs it and never loads a session. It reads the text, looks for the
 %   rules below, and asks the engine to parse and lower the text under its
-%   limits (the engine call allocates the model and frees it at once). On a
+%   limits (the engine call allocates the model, the scan reads the @
+%   options the engine recorded, and frees the model at once). On a
 %   typical model it takes about as long as loading it: a median of 10 ms,
 %   against 7 ms for phasecont.Model, over 104 typical models on the
 %   development machine.
@@ -28,8 +29,8 @@ function R = scanModel(source, options)
 %
 %   Rules
 %     SCAN001 warning  NUL character; the engine refuses text that holds one
-%     SCAN002 warning  bidirectional control character (U+202A to U+202E,
-%                      U+2066 to U+2069)
+%     SCAN002 warning  bidirectional control character (U+061C, U+202A to
+%                      U+202E, U+2066 to U+2069)
 %     SCAN003 warning  zero-width or direction mark (U+200B to U+200F, U+FEFF
 %                      anywhere but the first character) that is not on a
 %                      plain comment line. One finding: the count, the
@@ -37,11 +38,15 @@ function R = scanModel(source, options)
 %     SCAN004 info     count of other non-ASCII characters
 %     SCAN005 info     a line of more than 1000 characters
 %     SCAN006 warning  #include line; the MATLAB front end refuses includes
-%     SCAN007 warning  @ option dll_lib or dll_fun (recorded, not acted on)
+%     SCAN007 warning  @ option dll_lib or dll_fun (recorded, not acted on),
+%                      from lines that start with @ and from the options
+%                      the engine recorded (no line for those, for example
+%                      an option on a line joined by a backslash)
 %     SCAN008 info     @ option logfile, output or backimage (recorded, not
-%                      acted on)
+%                      acted on), found like SCAN007
 %     SCAN009 warning  statement the engine does not support (ODE0028 to
-%                      ODE0038)
+%                      ODE0038), or a count of diagnostics the engine left
+%                      out of its list of 1000
 %     SCAN010 refused  the engine refused the model: a parse error, a limit
 %                      (tables, table points, inlining work), text over 16 MiB,
 %                      text that is not UTF-8 or an internal error
@@ -129,6 +134,12 @@ nextLf = [c(2:end) == 10, false];
 isnl = c == 10 | (c == 13 & ~nextLf);
 cn = c;
 cn(isnl) = newline;
+% The lexer skips a U+FEFF at the very start of the text, so the patterns
+% that look at the start of a line see a blank there.
+bomAtStart = ~isempty(c) && c(1) == 65279;
+if bomAtStart
+    cn(1) = ' ';
+end
 nl = find(isnl);
 lineAt = @(pos) 1 + sum(nl < pos);
 ends = [nl, numel(c) + 1];
@@ -153,7 +164,7 @@ if ~isempty(pos)
 end
 
 % SCAN002 and SCAN003
-bidi = (c >= 8234 & c <= 8238) | (c >= 8294 & c <= 8297);
+bidi = c == 1564 | (c >= 8234 & c <= 8238) | (c >= 8294 & c <= 8297);
 idx = 1:numel(c);
 zero = (c >= 8203 & c <= 8207) | (c == 65279 & idx > 1);
 hits = find(bidi);
@@ -174,6 +185,7 @@ if ~isempty(hits)
     inComment = false(size(hits));
     % First non-blank (not space, tab, CR or LF) character of each hit line.
     solid = ~(isnl | c == 32 | c == 9 | c == 13);
+    solid(1) = solid(1) && ~bomAtStart;
     solidPos = find(solid);
     solidBefore = cumsum(solid);
     lineStart = starts(hl);
@@ -264,37 +276,44 @@ for k = 1:numel(tok)
     add("SCAN006", lineAt(st(k)), msg);
 end
 
-% SCAN007 and SCAN008
-[optLines, st] = regexp(cn, '^[ \t]*@[^\r\n]*', "match", "start", "lineanchors");
+% SCAN007 and SCAN008, from the text: the options on lines that start with
+% '@'. The work is two regexps over the text and does not grow with the
+% number of findings: the '@' lines are kept in place (every other character
+% becomes a line break), one pattern finds every option on them, and only
+% the first 20 of each rule are read for their names and values.
 optPattern = ['(?i)(?<![A-Za-z0-9_])(dll_lib|dll_fun|logfile|output|backimage)' ...
     '[ \t]*=[ \t]*([^,\s]*)'];
-for k = 1:numel(optLines)
-    if ~room("SCAN007") && ~room("SCAN008")
-        % Both rules have listed all they will: count the rest in one pass.
-        rest = regexp(strjoin(optLines(k:end), newline), optPattern, "tokens");
-        found = lower(string(cellfun(@(t) t{1}, rest, UniformOutput = false)));
-        bump("SCAN007", sum(found == "dll_lib" | found == "dll_fun"));
-        bump("SCAN008", sum(found ~= "dll_lib" & found ~= "dll_fun"));
-        break
+[os, oe] = regexp(cn, '^[ \t]*@[^\r\n]*', "start", "end", "lineanchors");
+optText = repmat(newline, size(cn));
+if ~isempty(os)
+    edge = zeros(1, numel(cn) + 1);
+    edge(os) = 1;
+    edge(oe + 1) = edge(oe + 1) - 1;
+    keep = cumsum(edge(1:end - 1)) > 0;
+    optText(keep) = cn(keep);
+end
+[ms, me] = regexp(optText, optPattern, "start", "end");
+isDll = optText(ms) == 'd' | optText(ms) == 'D';
+for rid = ["SCAN007" "SCAN008"]
+    if rid == "SCAN007"
+        sel = find(isDll);
+    else
+        sel = find(~isDll);
     end
-    names = regexp(optLines{k}, optPattern, "tokens");
-    for j = 1:numel(names)
-        key = lower(string(names{j}{1}));
-        value = string(names{j}{2});
-        if any(key == ["dll_lib" "dll_fun"])
-            id = "SCAN007";
+    for q = sel(1:min(numel(sel), maxShown))
+        p = ms(q);
+        tokens = regexp(optText(p:me(q)), optPattern, "tokens", "once");
+        key = lower(string(tokens{1}));
+        value = string(tokens{2});
+        if rid == "SCAN007"
             msg = sprintf("@ %s=%s is recorded and not acted on; PhaseCont never loads a library.", ...
                 key, value);
         else
-            id = "SCAN008";
             msg = sprintf("@ %s=%s is recorded and not acted on.", key, value);
         end
-        if room(id)
-            add(id, lineAt(st(k)), msg);
-        else
-            bump(id, 1);
-        end
+        add(rid, lineAt(p), msg);
     end
+    bump(rid, numel(sel) - min(numel(sel), maxShown));
 end
 
 % The engine: parse and lower under the limits, then free the handle.
@@ -308,6 +327,8 @@ end
 id = uint64(0);
 diag = "";
 refusal = "";
+engineOptions = struct("name", {}, "value", {});
+infoError = "";
 try
     [id, diag, msg] = pckern("model_from_ode", char(text));
     if id == 0
@@ -317,6 +338,16 @@ catch err
     refusal = string(err.identifier) + ": " + string(err.message);
 end
 if id ~= 0
+    % The @ options the engine recorded, which the text pass can miss: an
+    % option on a line that a backslash joins to an '@' line, for example.
+    try
+        info = jsondecode(pckern("model_info", id));
+        if isfield(info, "options") && ~isempty(info.options)
+            engineOptions = info.options;
+        end
+    catch err
+        infoError = string(err.message);
+    end
     try
         pckern("free", id);
     catch
@@ -331,6 +362,11 @@ if strlength(string(diag)) > 0
             entries = num2cell(dg);
         elseif iscell(dg)
             entries = dg;
+        end
+        if isfield(d, "omitted") && double(d.omitted) > 0
+            add("SCAN009", NaN, sprintf( ...
+                "the engine passed on %d diagnostics and left out %d more; a statement it does not support may be among those left out.", ...
+                numel(entries), double(d.omitted)));
         end
         if id ~= 0 && isfield(d, "summary")
             for f = ["states" "parameters" "functions" "aux"]
@@ -353,6 +389,39 @@ for k = 1:numel(entries)
     if n >= 28 && n <= 38
         add("SCAN009", double(e.line), sprintf("%s: %s", code, string(e.message)));
     end
+end
+engineKeys = ["dll_lib" "dll_fun" "logfile" "output" "backimage"];
+for k = 1:numel(engineOptions)
+    if iscell(engineOptions)
+        o = engineOptions{k};
+    else
+        o = engineOptions(k);
+    end
+    key = lower(string(o.name));
+    if ~any(key == engineKeys)
+        continue
+    end
+    value = string(o.value);
+    % Listed already when the text pass found the same pair.
+    pairPattern = ['(?i)(?<![A-Za-z0-9_])' regexptranslate("escape", char(key)) ...
+        '[ \t]*=[ \t]*' regexptranslate("escape", char(value)) '(?=[,\s]|$)'];
+    if ~isempty(regexp(optText, pairPattern, "once"))
+        continue
+    end
+    if startsWith(key, "dll")
+        rid = "SCAN007";
+        msg = sprintf("@ %s=%s is recorded and not acted on; PhaseCont never loads a library. The engine reads it in an @ statement that the text checks do not see, such as one joined over lines by a backslash.", ...
+            key, value);
+    else
+        rid = "SCAN008";
+        msg = sprintf("@ %s=%s is recorded and not acted on. The engine reads it in an @ statement that the text checks do not see, such as one joined over lines by a backslash.", ...
+            key, value);
+    end
+    add(rid, NaN, msg);
+end
+if strlength(infoError) > 0
+    add("SCAN007", NaN, "the @ options the engine recorded could not be read (" + ...
+        infoError + "); an option in a statement joined over lines may be missing from this report.");
 end
 if id == 0
     if ~isempty(firstError)
