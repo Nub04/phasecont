@@ -281,9 +281,9 @@ Each figure has one instance file in `tests/+figproof/+inst/` and one row in `bo
 | Theorem | Verifier | Figures |
 |---|---|---|
 | T1 | `equilibrium1d` | 2.2.6 |
-| T2 | `linearType` | 5.2.8 |
+| T2 | `linearType`, and claims for the center and star cases | 5.2.8, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.2, 5.3.1, 5.3.2 |
 | T3 | `equilibria` | 6.4.7 |
-| T4 | `trajectory` | 9.3.2, 6.4.7 |
+| T4 | `trajectory`, `closedForm`, `tieField` | 9.3.2, 6.4.7, 1.1.1, 2.1.2, 2.1.3, 2.2.5, 2.3.4, 4.3.6, 2.8.2, 2.8.3, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.2, 5.3.1, 5.3.2 |
 | T5 | `locus` | 3.4.2, 3.6.2, 8.3.4, 9.5.1, 8.4.3 |
 | T6 | `cycle`, `homoclinic` | 9.5.1, 8.4.3 |
 | T7 | `map` | 10.1.3, 10.3.4, 12.2.2 |
@@ -294,7 +294,7 @@ Before the verifiers run, `figproof.tieRhs` compares the hand-written `f` and `J
 
 Each book row also moves one claim by ten times its tolerance and checks that it then fails, and the log prints `figproof-moved <figure> <claim> caught`. So every figure has at least one claim that can fail.
 
-`tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters inside each row's box, with the row number as the seed. 3.4.2 and the 8.4.3 homoclinic curve are not sampled, and its `notSampled` test prints why. The claims with label L are listed under "Lean proofs".
+`tests/StrogatzProofSampleTest.m` runs the same verifiers on random parameters inside each row's box, with a fixed seed per figure. 3.4.2, the 8.4.3 homoclinic curve, 1.1.1, 2.1.3, 5.1.4 and the phase-plane rows (2.8.2, 2.8.3, 5.1.2, 5.1.3, 5.1.5, 5.2.2, 5.3.1, 5.3.2) are not sampled, and its `notSampled` test prints why for each. The claims with label L are listed under "Lean proofs".
 
 ## Mapping
 
