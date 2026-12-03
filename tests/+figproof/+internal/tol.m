@@ -14,4 +14,5 @@ t.cusp = 1e-6;      % Frozen 2026-11-29: worst 0 (3.6.2), margin Inf.
 t.eig = 1e-6;       % Old value from 6.4.7, kept.
 t.iterate = 1e-15;  % Old value from 10.1.3 (RelTol), kept.
 t.image = 1e-14;    % Old value from 12.2.2 (AbsTol), kept.
+t.closed = 1e-6;    % Proposed 2026-12-02: probe worst 1.65e-11 (4.3.6).
 end

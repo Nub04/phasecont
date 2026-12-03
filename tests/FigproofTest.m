@@ -600,12 +600,73 @@ classdef FigproofTest < matlab.unittest.TestCase
             inst.isMap = true;
             rec = figproof.internal.RecordingCase;
             verifiers = {@figproof.equilibrium1d, @figproof.linearType, ...
-                @figproof.equilibria, @figproof.trajectory};
+                @figproof.equilibria, @figproof.trajectory, @figproof.closedForm};
             for k = 1:numel(verifiers)
                 v = verifiers{k};
                 testCase.verifyError(@() v(rec, inst, struct()), "figproof:badInstance", ...
                     func2str(v));
             end
+        end
+
+        function closedFormPassesAndCatchesABadForm(testCase)
+            inst = closedInstance();
+            rec = figproof.internal.RecordingCase;
+            figproof.closedForm(rec, inst, decayTrajectory(), Group = "Trajectory");
+            testCase.verifyEmpty(rec.Failures);
+            tied = decayTrajectory(); tied.T(3) = tied.T(2);
+            gap = decayTrajectory(); gap.X(5) = NaN;
+            wide = decayTrajectory(); wide.X = [wide.X wide.X];
+            drifted = decayTrajectory(); drifted.P = 1.5;
+            shifted = decayTrajectory(); shifted.T = shifted.T + 0.5;
+            far = decayTrajectory(); far.X(1) = 3;
+            cases = {tied, "T4 time increases"; gap, "T4 finite"; ...
+                wide, "T4 state size"; drifted, "T4 parameters 1"; ...
+                shifted, "T4 starts at time 0"; far, "T4 in the tie box"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.closedForm(rec, inst, cases{k, 1}, Group = "Trajectory");
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+            % Each of these is well formed and fails exactly one claim: a
+            % faster decay fails the closed form, a trajectory scaled as a
+            % whole keeps the closed form through its own first sample and
+            % fails the start, and a shorter one fails the end time.
+            fast = decayTrajectory(); fast.X = exp(-1.1*fast.T);
+            scaled = decayTrajectory(); scaled.X = 1.1*scaled.X;
+            short = decayTrajectory(); short.T = short.T(1:end-1); short.X = short.X(1:end-1);
+            cases = {fast, "0.0.18 closed form"; scaled, "0.0.18 starts"; ...
+                short, "0.0.18 end time"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.closedForm(rec, inst, cases{k, 1}, Group = "Trajectory");
+                testCase.verifyNumElements(rec.Failures, 1, cases{k, 2});
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+        end
+
+        function closedGapMeasuresTheScaledGap(testCase)
+            sol = @(t, x0, p) x0.*exp(-p(1)*t);
+            tr = decayTrajectory();
+            testCase.verifyEqual(figproof.internal.closedGap(tr, sol), 0);
+            off = tr; off.X(end) = off.X(end) + 0.1;
+            % The gap at the last sample is 0.1/(1 + exp(-1)).
+            testCase.verifyEqual(figproof.internal.closedGap({tr, off}, sol), ...
+                0.1/(1 + exp(-1)), AbsTol = 1e-15);
+            testCase.verifyEqual(figproof.internal.closedGap([tr tr], sol), 0);
+            bad = tr; bad.X(4) = NaN;
+            testCase.verifyTrue(isnan(figproof.internal.closedGap({}, sol)), "no trajectory");
+            testCase.verifyTrue(isnan(figproof.internal.closedGap(bad, sol)), "NaN sample");
+            testCase.verifyTrue(isnan(figproof.internal.closedGap(tr, ...
+                @(t, x0, p) [t t])), "wrong width");
+        end
+
+        function closedFormNeedsAClosedFormClaim(testCase)
+            rec = figproof.internal.RecordingCase;
+            testCase.verifyError(@() figproof.closedForm(rec, decayInstance(), ...
+                decayTrajectory(), Group = "Trajectory"), "figproof:badInstance");
+            testCase.verifyError(@() figproof.closedForm(rec, closedInstance(), ...
+                decayTrajectory()), "figproof:badInstance");
+            testCase.verifyEmpty(rec.Failures);
         end
 
         function locusChecksFoldPoints(testCase)
@@ -1183,6 +1244,15 @@ end
 
 function s = setClaim(s, k, name, value)
 s.claims(k).(name) = value;
+end
+
+function inst = closedInstance()
+% x' = -p x at p = 1 from x(0) = 1 on [0 1], with the closed form x0 e^(-p t).
+inst = struct("figure", "0.0.18", "theorems", "T4", "f", @(x, p) -p(1)*x, ...
+    "J", @(x, p) -p(1), "pbase", 1, "pnames", "p", "box", [-2 2], ...
+    "pbox", [0.5 2], "isMap", false, "claims", [], "move", "end time");
+inst.claims = figproof.internal.flowClaims("Trajectory", ...
+    @(t, x0, p) x0.*exp(-p(1)*t), 1, 1);
 end
 
 function inst = dampedInstance()
