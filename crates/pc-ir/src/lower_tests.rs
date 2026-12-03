@@ -837,3 +837,26 @@ fn table_node_evaluations_over_the_limit_are_refused() {
     assert_eq!(e[0].kind, K::TooLarge);
     assert!(e[0].message.contains("evaluations"), "{e:?}");
 }
+
+#[test]
+fn table_evaluation_budget_is_shared_by_all_tables() {
+    // One table fits under 1.5 times its own count; two together do not.
+    let one = table_src(&format!("{}table a % 1000 0 1 root\n", fixed_tree(64)));
+    let two = table_src(&format!(
+        "{}table a % 1000 0 1 root\ntable b % 1000 0 1 root\n",
+        fixed_tree(64)
+    ));
+    let l1 = loaded(&one);
+    let n1 = lower_with_evals_limit(&l1.expanded, &l1.info, usize::MAX)
+        .expect("lowers")
+        .stats
+        .table_evals;
+    let limit = n1 + n1 / 2;
+    lower_with_evals_limit(&l1.expanded, &l1.info, limit).expect("one table lowers");
+    let l2 = loaded(&two);
+    let e = lower_with_evals_limit(&l2.expanded, &l2.info, limit)
+        .err()
+        .expect("two tables together are refused");
+    assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
+    assert!(e[0].message.contains("evaluations"), "{e:?}");
+}
