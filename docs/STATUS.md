@@ -1146,6 +1146,55 @@ Push of 2026-12-02:
 - `ci` run 46857101439 on 218e581 finished green: every job passed (the three `matlab` jobs, `rust` on three hosts, `rust-arm` on two, `rust-windows-gnu`, `pckern-win`, `asan`, `prism`, `gpu-pocl`, `gpu-nvrtc`, `gpu-macos` on two images, and the four `vscode` jobs). `advisories` was skipped, because it runs only on a schedule or a manual dispatch.
 - Command used to read the result: `gh run view 46857101439 --json status,conclusion,jobs`.
 
+### Strogatz figure proofs, chapters 1, 2, 4 and 5 (2026-12-03)
+
+Branch `strogatz-figures`; plan `docs/superpowers/plans/2026-12-02-strogatz-chapters-1-2-4-5-figproof.md`; spec `docs/superpowers/specs/2026-11-28-strogatz-figure-proofs-design.md`. Fifteen rows were added on the `tests/+figproof` verifiers: 1.1.1, 2.1.2, 2.1.3, 2.2.5, 2.3.4, 4.3.6, 2.8.2, 2.8.3, 5.1.2, 5.1.3, 5.1.4, 5.3.1, 5.2.2, 5.3.2 and 5.1.5. They map to T2 and T4 of `books/strogatz/PROOFS.md` with labels H (1.1.1 also C and N); no new theorem. Two new verifiers: `figproof.closedForm` (a trajectory against its closed form at the solver's own time points) and `figproof.tieField` (the arrows PhasePlane draws against the instance's `f`). No Rust, C ABI, public API, toolbox or dependency change. Local commits from 08b9a7c through the docs commit with this entry, on top of 9688d8d; not pushed.
+
+- Rows: 27 of 27 done in the manifest. Every moved claim fails as it should: 27 `caught` lines, 0 `missed`.
+- Commits: 08b9a7c (closedForm), 15350a9 (1.1.1, 2.1.2, 2.1.3, 2.2.5, 2.3.4, 4.3.6), 7a12858 (four sampled families), f802a6c (tieField), 977eaa0 (2.8.2, 2.8.3), f37960a (review fix: sineFlow at an odd multiple of pi), 67fccad (linear-system helpers), 3ba70d8 (5.1.2, 5.1.3, 5.1.4, 5.3.1), 057f25e (5.2.2, 5.3.2, 5.1.5), 4fcb7c7 (review fix: NaN arrows and uneven grids in tieField, a missing Mapping row), d489462 (freeze comments, theorem map), e04ab24 (review fix: eigenvector lines by their drawn geometry, `lineGap` on non-finite input, the arrow sentences of `PROOFS.md`), and the docs commit with this entry.
+- Cold time of the figure class (fresh MATLAB, no other MATLAB running, 2026-12-03 on e04ab24): 41.8 s, with 60 total, 51 passed, 0 failed and 9 incomplete (the `plotTrueDraws` test of each of the nine app rows, assumed away as for 6.4.7). Budget 90 s. It was 19.1 s with 28 tests (27 passed, 1 incomplete) on 2026-11-30.
+- Cold time of the sampled class, same conditions: 19.1 s and then 13.2 s on a second run, 16 passed, 0 failed. In the first run every row, the old ones too, ran about 1.5 times slower; the Windows desktop was busy. Budget 20 s, so the class now uses two thirds to all of it. It was 6.0 s with 12 tests on 2026-11-30.
+- Sampled test: seeds 12 to 15 add 2.1.2, 2.2.5, 2.3.4 and 4.3.6, 20 draws each, so 230 sets in all. 1.1.1, 2.1.3, 5.1.4 and the eight phase-plane rows are skipped, each with its reason printed.
+
+Tolerances. Each was proposed in writing on 2026-12-02 before it was measured. The margin is the tolerance over the worst residual, from the figure class and the sampled class after the last fix.
+
+| Name or claim | Value | Worst residual | Figure | Margin | State |
+|---|---|---|---|---|---|
+| `closed` (tol.m) | 1e-6 | 2.21e-11 | 2.3.4, sampled (book rows: 1.65e-11, 4.3.6) | 4.5e+04 | frozen 2026-12-03; owner to confirm |
+| `field` (tol.m) | 1e-12 | 0 | 2.8.2, 2.8.3, 5.1.2 | Inf | frozen 2026-12-03; owner to confirm |
+| time axis (literal) | AbsTol 1e-10 | 2.22e-16 | 2.8.3 | 4.5e+05 | literal in the instance |
+| eigenvector lines (literal) | bound 1e-9 | 1.57e-16 | 5.3.2 | 6.4e+06 | literal in `linearAppClaims` |
+| energy drift of a center, relative (literal) | bound 1e-6 | 1.1e-11 | 5.1.4 | 9.1e+04 | literal in the instances |
+| return after one period (literal) | AbsTol 1e-6 | 5.51e-12 | 5.1.4 | 1.8e+05 | literal in the instances |
+| marked points against `linearFlow` (literal) | AbsTol 1e-6 | 8.24e-12 | 5.1.4 | 1.2e+05 | literal in the instance |
+| ode45 at t = 1 (literal) | bound 1e-6 | 2.38e-11 | 1.1.1 | 4.2e+04 | literal in the instance |
+| `linearFlow` against `expm`, scaled by 1 + abs (test literal) | 1e-12 | 1.72e-15 | matrix [1 1 4 -2] | 581 | literal in `FigproofTest`; measured once by a probe outside the repo |
+
+The new rows reuse `eig` (worst 4.44e-16, 5.3.2), `f` (0), `test` (0), `tieF` (0) and `tieJ` (7.45e-10, 5.1.5); none of these worsened and none changed.
+
+Rulings on task A. These are advisor rulings, not owner approval; the owner asked for approvals to go to the advisor. Each is also a ruling in the plan.
+
+1. No T8. Rows map to T1, T2 and T4 (T3 where it fits; in the end only T2 and T4 were needed). Two new shared verifiers, `tieField` and `closedForm`, need no spec change. `trajectory` and `linearType` are not changed.
+2. Labels H, N and C only. Lean proofs for these rows are a follow-up.
+3. `tol.m` gains a named field only for a value a shared verifier uses (`closed`, `field`). One-off claims keep literals, with residual and margin in the table above.
+4. The sampled test covers the simulate rows whose closed form holds over the whole box (2.1.2, 2.2.5, 2.3.4, 4.3.6), in the commit right after the rows. App rows are skipped with a printed reason.
+5. 5.1.4 draws the orbit and the marked points only; the manifest and `PROOFS.md` say the spring drawings are not produced.
+6. 5.1.5 and 5.3.2 check every panel, one app per panel, while the class stays inside 90 s cold.
+7. The four values that may be book values are marked "chosen" (list below).
+8. Execution after a reviewer pass, local commits only. The reviewer pass did not happen before execution: see the process departures below.
+9. The "read as confirmed" wording about open question 5 was removed (9688d8d).
+10. Stop conditions: a class over its cold budget, a row that needs a toolbox change, a row that needs a new theorem class, an unconfirmed citation, or a residual more than 10 times its proposed tolerance. None was met.
+11. Execution rulings, made after the owner asked for speed: cargo checks at the base 9688d8d and once before the docs commit, with `git diff --name-only 9688d8d | grep -vE '^(books/strogatz|tests|docs)/'` empty at every commit; the full MATLAB suite after Tasks 3, 5 and 8 and at the end; implementers in three batches, one after another; one read-only review per batch plus one review of the whole branch; the plan written after the work.
+12. Design rulings made during the work: 5.1.2 lists T2 and T4; 5.3.1 and 5.3.2 carry abcd only; 5.1.4 lists the api `["simulate", "Trajectory.plot"]`; the app rows list every PhasePlane method their script calls, `setWindow` included (checked against the scripts); the eigenvector lines are a bound of 1e-9 on `lineGap`; a center's "markers" claim counts the stable and unstable equilibrium tags together, so a center drawn with the stable tag passes (owner item below).
+
+Probe of 2026-12-02 (throwaway, run alone, 28 s): worst closed-form residual 1.65e-11 (4.3.6); field arrows exactly equal to the drawing rule on all rows; time axis 2.22e-16; center energy drift 1.09e-12 (app) and 1.1e-11 (simulate); return after one period 8.27e-13 and 5.53e-12; 1.1.1 against ode45 2.38e-11; first app 4.88 s cold, then 0.13 to 0.51 s per app. `findEquilibrium` on the singular matrix [0 0; 0 -1] raises `phasecont:engine:numeric`, so that panel of 5.1.5 has no Point.
+
+Candidates for "stated", for the owner to check against the book: 2.1.2 x0 = pi/4; 2.2.5 q0 = 0; 2.8.2 window [0 10 0 2]; 5.2.2 abcd [1 1 4 -2]. All four are "chosen" in the manifest.
+
+Batch reviews: Tasks 1 to 3 had 3 minor findings, Tasks 4 and 5 had 1 important and 3 minor; all were fixed (f37960a, 4fcb7c7, d489462), each code fix with a test that failed first. The whole-branch review (two read-only reviewers, one on the chapter 5 math and one on consistency and repo rules) found 2 minor items; both were fixed in e04ab24, the code one with a test that failed first. While fixing it, `lineGap` turned out to drop a NaN row through `max`, so it now returns Inf for any non-finite entry.
+
+Checks on e04ab24, run one after the other: the four cargo checks (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --no-fail-fast` with 2995 passed, 0 failed and 26 ignored, the base counts, and `cargo deny check` with advisories, bans, licenses and sources ok); no Rust or Cargo file changed (`git diff --stat 9688d8d -- '*.rs' 'Cargo.*'` is empty). Full MATLAB suite (`buildtool test`): 1189 total, 1158 passed, 0 failed, 31 incomplete. Eleven of the incompletes are LaTeX tests skipped because `latexmk -v` failed through the WSL wrapper (open question below), and a rerun of the two LaTeX classes passed 61 of 61. After Task 8 the full suite gave 1189 total, 1169 passed, 0 failed, 20 incomplete. Logs: `~/phasecont-wip/strogatz-ch1245-2026-12-02/logs/` (`matlab-full-t9.log`, `t9-*.log`, `t9-latex3.log`, `cargo-final.log`) and the work ledger copy `~/phasecont-wip/strogatz-ch1245-2026-12-02/progress.md`.
+
 ## Roadmap (2026-11-13)
 
 This section comes from a read-only audit of 2026-11-13 (launch gaps, hardware coverage, optimization headroom and parity with XPPAUT) and from the owner's answers that day. Launch here means a release of the work after v1.0.0-preview to GitHub Releases, and later File Exchange and the Add-On Explorer.
@@ -1426,6 +1475,20 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
 
 ## Open questions
 
+- Strogatz chapters 1, 2, 4 and 5 (2026-12-03, branch `strogatz-figures`, local commits from 08b9a7c, not pushed). Owner items from the report "Strogatz figure proofs, chapters 1, 2, 4 and 5":
+  1. Confirm the freeze of `closed` (1e-6) and `field` (1e-12) and the one-off literals, with their residuals and margins in the report.
+  2. The T2 statement now ends by saying the center and star cases are proved in the paragraphs of the figures that draw them. The ruling named only the center; the star (5.1.5, second panel) is proved the same way. Confirm the wording.
+  3. Check the four candidate "stated" values against the book: 2.1.2 x0 = pi/4, 2.2.5 q0 = 0, 2.8.2 window [0 10 0 2], 5.2.2 abcd [1 1 4 -2].
+  4. 5.1.5 and 5.3.2 build one app per panel (seven apps). The class runs in 41.8 s cold. Confirm, or ask for the last panel only.
+  5. Lean proofs for the fifteen rows are a follow-up and are not started.
+  6. The zero-eigenvalue panel of 5.1.5 has no Point: `findEquilibrium` raises `phasecont:engine:numeric` on the singular matrix, and the check asserts that error. Its trajectories and markers are checked.
+  7. 1.1.1 does not claim sign changes of x; the earlier plan had that claim.
+  8. PhasePlane tags a center stable or unstable from the sign of real parts that are rounding noise, so the same center can get either tag. The "markers" claim counts the two tags together, so a center drawn with the stable tag passes. A toolbox change, such as a center tag or a band around zero, is your call; nothing changed.
+  9. `tieField` does not check the grid size (20 by 20), because PhasePlane's `FieldGrid` is a private constant. It checks that the grid is the even grid of the window.
+  10. Process departures, all advisor rulings: the plan was written after the work instead of being reviewed before it; reviews ran per batch, plus one whole-branch review; the cargo checks ran at the base and before the docs commit only, with a check at every commit that no file outside `books/strogatz`, `tests` and `docs` changed; the full MATLAB suite ran after Tasks 3, 5, 8 and 9 only; no red run of Task 2 was kept.
+  11. The sampled class took 19.1 s and 13.2 s on two cold runs, against its 20 s budget.
+  12. The LaTeX tests are flaky on this machine through `%USERPROFILE%\bin\latexmk.cmd`, which calls WSL from Windows MATLAB. In the full run on e04ab24 the class setup's `latexmk -v` failed, so 11 LaTeX tests were skipped (31 incomplete instead of 20). Three reruns of `LatexTest` and `LatexStudioTest` gave 58 passed with 3 errors ("Cannot run ... latexmk.CMD (status -1)"), then 54 passed with 7 skipped, then 61 of 61 passed. Ten direct calls of the wrapper from Windows all worked. No LaTeX or toolbox code changed on this branch, and the Task 8 full run passed every LaTeX test.
+  13. Push: the commits from 9688d8d onward are local and need your go.
 - Strogatz figure proofs, plan A (2026-11-29, branch `strogatz-figures`). Owner items from the spec:
   1. Done 2026-11-30: rule 4 of CLAUDE.md now lists Lean 4 with Mathlib, for `books/strogatz/lean/` only.
   2. Done 2026-12-01: confirm the theorem list T1 to T7 in `books/strogatz/PROOFS.md`. Text updated and cross-checked on 2026-11-30 (656bea7, 31e64d1, f61dd8c), and confirmed by the owner on 2026-12-01 ("go ahead"). A read-only review compared every statement, proof and verifier paragraph with the code. T6 now says the return time is a period, not necessarily the minimal one, and T7 adds that a fixed point with |F′(x*)| < 1 is asymptotically stable, with its proof. The CP proof now argues the contrapositive under (f_h, f_r) ≠ 0, since the old proof showed sufficiency. Each verifier paragraph now lists the checks the code makes, and 6.4.7 gained the claim `starts positive` (every start in the open first quadrant). The three classes ran 88 passed, 0 failed, 1 incomplete after each commit. The owner accepted these choices as they are on 2026-12-01:
