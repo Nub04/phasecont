@@ -600,7 +600,8 @@ classdef FigproofTest < matlab.unittest.TestCase
             inst.isMap = true;
             rec = figproof.internal.RecordingCase;
             verifiers = {@figproof.equilibrium1d, @figproof.linearType, ...
-                @figproof.equilibria, @figproof.trajectory, @figproof.closedForm};
+                @figproof.equilibria, @figproof.trajectory, @figproof.closedForm, ...
+                @figproof.tieField};
             for k = 1:numel(verifiers)
                 v = verifiers{k};
                 testCase.verifyError(@() v(rec, inst, struct()), "figproof:badInstance", ...
@@ -667,6 +668,62 @@ classdef FigproofTest < matlab.unittest.TestCase
             testCase.verifyError(@() figproof.closedForm(rec, closedInstance(), ...
                 decayTrajectory()), "figproof:badInstance");
             testCase.verifyEmpty(rec.Failures);
+        end
+
+        function tieFieldPassesAndCatchesBadArrows(testCase)
+            inst = fieldInstance();
+            w = [-2 2 -2 2];
+            rec = figproof.internal.RecordingCase;
+            figproof.tieField(rec, inst, fieldApp(testCase, inst.f, 2, w, 5), Group = "App");
+            testCase.verifyEmpty(rec.Failures);
+            % Each mutant breaks one property of the drawn field.
+            scaled = fieldApp(testCase, inst.f, 2, w, 5);
+            h = findall(scaled.Axes, "Tag", "pc-field"); h.UData = 1.1*h.UData;
+            params = fieldApp(testCase, inst.f, 2, w, 5); params.Params = 3;
+            swapped = fieldApp(testCase, inst.f, 2, w, 5); swapped.XIndex = 2; swapped.YIndex = 1;
+            shifted = fieldApp(testCase, inst.f, 2, w, 5);
+            h = findall(shifted.Axes, "Tag", "pc-field"); h.XData = h.XData + 0.1;
+            twice = fieldApp(testCase, inst.f, 2, w, 5);
+            copyobj(findall(twice.Axes, "Tag", "pc-field"), twice.Axes);
+            origin = fieldApp(testCase, inst.f, 2, w, 5);
+            h = findall(origin.Axes, "Tag", "pc-field"); h.UData(3, 3) = 0.1;
+            outside = fieldApp(testCase, inst.f, 2, [-4 4 -4 4], 5);
+            cases = {scaled, "0.0.19 field arrows [tol field]"; ...
+                params, "0.0.19 field parameters"; ...
+                swapped, "0.0.19 field axes are the two states"; ...
+                shifted, "0.0.19 field grid spans the window"; ...
+                twice, "0.0.19 field one quiver"; ...
+                origin, "0.0.19 field zero arrows where the field is zero"; ...
+                outside, "0.0.19 field grid in the tie box"};
+            for k = 1:size(cases, 1)
+                rec = figproof.internal.RecordingCase;
+                figproof.tieField(rec, inst, cases{k, 1}, Group = "App");
+                testCase.verifyTrue(any(contains(rec.Failures, cases{k, 2})), cases{k, 2});
+            end
+            % A field that is zero at every grid point draws no arrow, and
+            % tieField fails exactly that claim.
+            flat = inst; flat.f = @(x, p) zeros(2, 1);
+            rec = figproof.internal.RecordingCase;
+            figproof.tieField(rec, flat, fieldApp(testCase, flat.f, 2, w, 5), Group = "App");
+            testCase.verifyNumElements(rec.Failures, 1);
+            testCase.verifyTrue(any(contains(rec.Failures, "0.0.19 field some nonzero arrows")));
+        end
+
+        function tieFieldNeedsAPlanarFlow(testCase)
+            rec = figproof.internal.RecordingCase;
+            testCase.verifyError(@() figproof.tieField(rec, FigproofTest.toy(), struct()), ...
+                "figproof:badInstance");
+            testCase.verifyEmpty(rec.Failures);
+        end
+
+        function tagCountsCountsHiddenObjects(testCase)
+            inst = fieldInstance();
+            app = fieldApp(testCase, inst.f, 2, [-2 2 -2 2], 5);
+            tags = ["pc-field" "pc-trajectory"];
+            testCase.verifyEqual(figproof.internal.tagCounts(app, tags), [1 0]);
+            line(app.Axes, [0 1], [0 1], Tag = "pc-trajectory", HandleVisibility = "off");
+            testCase.verifyEqual(figproof.internal.tagCounts(app, tags), [1 1]);
+            testCase.verifyEqual(figproof.internal.tagCounts(app, "pc-cobweb"), 0);
         end
 
         function locusChecksFoldPoints(testCase)
@@ -1253,6 +1310,42 @@ inst = struct("figure", "0.0.18", "theorems", "T4", "f", @(x, p) -p(1)*x, ...
     "pbox", [0.5 2], "isMap", false, "claims", [], "move", "end time");
 inst.claims = figproof.internal.flowClaims("Trajectory", ...
     @(t, x0, p) x0.*exp(-p(1)*t), 1, 1);
+end
+
+function inst = fieldInstance()
+% x' = p y, y' = -x at p = 2, with one App claim on the window.
+import figproof.internal.claim
+inst = struct("figure", "0.0.19", "theorems", "T1", ...
+    "f", @(x, p) [p(1)*x(2); -x(1)], "J", @(x, p) [0 p(1); -1 0], ...
+    "pbase", 2, "pnames", "p", "box", [-3 3; -3 3], "pbox", [0.5 3], ...
+    "isMap", false, "claims", [], "move", "window");
+inst.claims = claim("window", "App", @(a) a.Window, [-2 2 -2 2], AbsTol = 1e-12);
+end
+
+function app = fieldApp(tc, f, p, w, n)
+% A stand-in for phasecont.app.PhasePlane: a hidden figure whose axes hold
+% one quiver tagged pc-field, drawn on an n-by-n grid of the window W with
+% the rule of PhasePlane.drawField, and the fields tieField reads.
+fig = figure(Visible = "off");
+tc.addTeardown(@delete, fig);
+ax = axes(fig);
+[X, Y] = meshgrid(linspace(w(1), w(2), n), linspace(w(3), w(4), n));
+F = zeros(2, numel(X));
+for k = 1:numel(X)
+    F(:, k) = f([X(k); Y(k)], p);
+end
+sx = F(1, :)/(w(2) - w(1));
+sy = F(2, :)/(w(4) - w(3));
+len = hypot(sx, sy);
+good = isfinite(len) & len > 0;
+u = zeros(size(sx)); v = u;
+u(good) = sx(good)./len(good);
+v(good) = sy(good)./len(good);
+dx = 0.8*(w(2) - w(1))/(n - 1);
+dy = 0.8*(w(4) - w(3))/(n - 1);
+quiver(ax, X, Y, reshape(u*dx, size(X)), reshape(v*dy, size(Y)), ...
+    AutoScale = "off", Tag = "pc-field");
+app = struct("Axes", ax, "Window", w, "Params", p, "XIndex", 1, "YIndex", 2);
 end
 
 function inst = dampedInstance()
