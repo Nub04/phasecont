@@ -1195,6 +1195,47 @@ Batch reviews: Tasks 1 to 3 had 3 minor findings, Tasks 4 and 5 had 1 important 
 
 Checks on e04ab24, run one after the other: the four cargo checks (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --no-fail-fast` with 2995 passed, 0 failed and 26 ignored, the base counts, and `cargo deny check` with advisories, bans, licenses and sources ok); no Rust or Cargo file changed (`git diff --stat 9688d8d -- '*.rs' 'Cargo.*'` is empty). Full MATLAB suite (`buildtool test`): 1189 total, 1158 passed, 0 failed, 31 incomplete. Eleven of the incompletes are LaTeX tests skipped because `latexmk -v` failed through the WSL wrapper (open question below), and a rerun of the two LaTeX classes passed 61 of 61. After Task 8 the full suite gave 1189 total, 1169 passed, 0 failed, 20 incomplete. Logs: `~/phasecont-wip/strogatz-ch1245-2026-12-02/logs/` (`matlab-full-t9.log`, `t9-*.log`, `t9-latex3.log`, `cargo-final.log`) and the work ledger copy `~/phasecont-wip/strogatz-ch1245-2026-12-02/progress.md`.
 
+### Model file limits and safety report (2026-12-03)
+
+Branch `ode-safety-scan`, cut from `strogatz-figures` at f4308cd; spec `docs/superpowers/specs/2026-12-03-ode-safety-scan-design.md`, plan `docs/superpowers/plans/2026-12-03-ode-safety-scan.md`, SPEC 8aj. The owner chose option 2 on 2026-12-03 (an opt-in report of a model file before it loads, plus fixes for the gaps it finds), asked that it ship inside the toolbox with no separate install and cost milliseconds, asked for generated benign models that the scan still flags and for algorithms that fix those flags, and handed every decision to the advisor overnight. Every ruling below is an advisor ruling, not owner approval. Local commits only, not pushed.
+
+- Limits (SPEC 8aj-1): at most 10000 tables, 4000000 table points, 750000000 table evaluations (live formula nodes times points over all tables; `besselj` and `bessely` weigh 1 + 4 times the order) and 5000000 steps of inlining work (expression visits inside user functions and table formulas, one budget per lowering). Lowering stops once the graph passes its node cap. A table no longer copies the tables before it.
+- Parser: the lexer and statement parser keep at most the diagnostic cap (keep the smallest, count the rest), and a column lookup costs about 4096 bytes instead of the whole line. Over-cap files give byte-identical output to the base binary in both output modes.
+- `phasecont.scanModel` (SPEC 8aj-2): rules SCAN001 to SCAN012, verdict ok, warnings or refused, no model built, nothing compiled or run.
+- Commits: dc3308a (spec and plan), cd969ed (table limits), e690aab (inlining work budget), e2be786 (column index), a005221 (bounded diagnostics), 47c06ca (Model test of the table limit, red on the base DLL), 21d9e65 (scanModel), d65de92 (docs), e46a48f and 2bea85d (SCAN012 and its review fix for lone CR line breaks), 05a0645 (tables moved, not copied), a03c26d (table-formula visits in the work budget, table cap 10000), d482fa5 (table evaluation limit, fill over live nodes only), 9f91b6b (shared-budget test), ebbb1b0 (Bessel weight, table named in the message), aa2ac53 (scanModel limits) and the docs commit with this entry.
+
+Probes, base binary of f4308cd against the new one (release `pc-cli ir`, under `timeout` and `ulimit -v`):
+
+| Input | Base | New |
+|---|---|---|
+| `table t[1..64] % 1000000 0 1 x` (one 40-byte line) | 3.6 s, 1.0 GB | refused, 0.00 s |
+| doubling chain of 28 functions, same argument | 48.2 s | refused, 0.11 s |
+| doubling chain of 30 functions, distinct arguments | 17.2 s, 1.5 GB | refused at the node cap, 0.31 s |
+| 160000 stray characters on one line (`parse --json`) | 2.10 s | 0.06 s |
+| 5000000 stray characters on one line | 70.8 s, 1.38 GB | 1.0 s, 0.57 GB |
+| one table of 1000000 points over a 49000-node formula | over 40 s (timeout) | refused, 0.20 s |
+| `besselj(9999, t)` over 1000000 points | 34.9 s | refused, 0.00 s |
+| `x[1..4000]'=-x[j]` | 20.7 s, 1.7 GB | 21.4 s, 1.7 GB (not limited) |
+
+Caps, with the largest figure in the 572 tracked `.ode` files (corpus) and in the 95 generated benign models (study):
+
+| Limit | Value | Corpus max | Study max | Time near the limit |
+|---|---|---|---|---|
+| Tables | 10000 (was 64 until a03c26d) | 2 | 200 | 10000 tables of 2 points: 0.02 s |
+| Table points | 4000000 | 101 per table | 4000000 | 4 tables of 1000000: 0.5 s, 37 MB |
+| Table evaluations | 750000000 | 202 | 72000000 | 720000000: 2.0 s; worst refusal 3.4 s, 40 MB |
+| Inlining work | 5000000 | 68 | refused for one study model (below) | refusal at the limit 0.4 s |
+
+Times, MATLAB on the development machine, DLL of aa2ac53, quiet machine, 104 typical models (`books/strogatz/models` and `crates/pc-engine/tests/models`), scan and load interleaved, median of 5: `scanModel` 10.0 ms (p90 11.6, max 24.2), `phasecont.Model` 6.9 ms (p90 8.2, max 19.5). Corpus scan median 9.5 ms, max 49 ms. Load time before and after the limits, base DLL and new DLL run alternately twice: 6.5 and 5.6 ms against 5.8 and 5.9 ms, no change. A first measurement under a running cargo build read 11.9 ms; it was the load on the machine.
+
+False-positive study (design spec, last section). Four generators wrote 95 benign models; the scan flagged 31 before the fixes. Fixed: six table models (65 to 200 tables) refused by the old count cap, now accepted with identical output for every table model both binaries accept; six multilingual files warned for direction marks, ZWNJ and ZWJ in comments, now ok with SCAN012 info. Not fixed: one helper-function ladder refused by the work budget (call reuse is on the side branch `ode-safety-scan-memo`, see Next); fifteen networks of 1001 to 20000 states warned by SCAN011, which is true on cost (one Jacobian at 1002 states takes 6.4 s and 297 MB, at 2000 states 25 s and 624 MB; loading 6000 states 9.1 s, 20000 states 283 s); two 200-term one-line sums refused by the older parser depth limit; one model just over the points limit. No corpus verdict changed (316 ok, 6 warnings, all active comments, 250 refused, all models the engine refuses anyway).
+
+Checks. Gate on d65de92: the four cargo checks with 3019 passed, 0 failed, 26 ignored; the full MATLAB suite run alone, 1215 tests, 1195 passed, 0 failed, 20 incomplete, 447.6 s. Gate on aa2ac53: the four cargo checks run in this worktree with 3027 passed, 0 failed, 27 ignored (7.5 min); the full MATLAB suite run alone, 1229 tests, 1209 passed, 0 failed, 20 incomplete, 404.2 s. After every Rust commit the snapshot of `pc-cli parse --json` and `pc-cli ir` over the 572 models was identical to the one at f4308cd.
+
+Rulings (advisor, not owner approval): scope in and out as in the spec; caps at least 10 times the corpus maximum and under about 1 s where possible; a budget rather than memoisation for inlining in T2 (later revised: exact call reuse with a depth guard is allowed); the table count made a cost limit after the study; the evaluation limit kept at 750000000 (10 times the study maximum) although it gives about 2 s; SCAN011 kept a warning; SCAN012 only for marks on plain `#` comment lines, any backslash on the previous line keeps the warning; one finding per rule with a count for SCAN003 and SCAN012; the scan resolves a file name exactly as `phasecont.Model` does.
+
+Process notes. Two scratch folders were removed with `rm -rf` and `rm -r` during T2 (`check-t2`, `baseline/snap2`), against the standing rule; new folder names were used from then on. T3 changes no output, so its tests had no failing-first run; a mutation turned 5 of its 7 bound tests red. The spec first said the gateway truncates text at a NUL; it refuses it, and the spec is corrected. The generated models and the sweep tables are outside the repository and are not committed.
+
 ## Roadmap (2026-11-13)
 
 This section comes from a read-only audit of 2026-11-13 (launch gaps, hardware coverage, optimization headroom and parity with XPPAUT) and from the owner's answers that day. Launch here means a release of the work after v1.0.0-preview to GitHub Releases, and later File Exchange and the Add-On Explorer.
@@ -1474,6 +1515,21 @@ PhaseCont is ahead in continuation (two-parameter curves with codim-2 labels and
 - Nothing.
 
 ## Open questions
+
+- Model file limits and safety report (2026-12-03, branch `ode-safety-scan`, local, not pushed). Owner items from the report "Model file limits and safety report":
+  1. Confirm the limit values (10000 tables, 4000000 points, 750000000 table evaluations, 5000000 steps of inlining work), the Bessel weight (1 + 4 times the order) and the rule tiers of `phasecont.scanModel`.
+  2. The 1 s aim is not met at the evaluation limit (about 2 s) or for the worst refusal found (3.4 s). Accept, or ask for a lower evaluation limit, which would refuse benign models with large tables.
+  3. Lowering is not time-bounded outside tables: constant folding evaluates every Bessel call, so 1000 copies of a line of 100 `besselj(9999, k)` terms take about 6 s (1 s with order 0), and the scan takes as long. Options: a fold cache keyed by the op (exact, removes repeats), counting fold cost in the work budget, or not folding Bessel calls of a high order.
+  4. State count: SCAN011 warns above 1000 states and is true on cost; it misses an 800-state model that takes 8.5 s in `pc-cli ir`, and loading 20000 states takes 283 s (the JIT of one large function). A cost estimate from the graph size would need a new field in the diagnostics summary.
+  5. `pc-cli` follows `#include` to any path with no read cap (the MATLAB front end refuses includes).
+  6. Loading a session file parses, lowers, compiles and evaluates the stored source before the hash check; the scan of a session file is opt-in.
+  7. A sum of 200 or more terms on one line is refused by the parser depth limit (ODE0017).
+  8. Fuzzing (option 3) is not built.
+  9. `@ dll_lib`, `dll_fun`, `logfile`, `output` and `backimage` are recorded in `Model.Options` with no parser diagnostic; only the scan reports them.
+  10. A backslash in a `#` comment joins the next line to the comment (ODE0076, as XPPAUT does), so a line that reads as code can be ignored. The scan could list it as a warning; not built.
+  11. `pc-cli` text-mode diagnostics print bidirectional characters of the source line raw to the terminal; the message escapes them.
+  12. The doc line of `crates/pc-codegen/src/lib.rs` names LaTeX and MATLAB emitters the crate does not contain.
+  13. Push: `ode-safety-scan` and `strogatz-figures` are local and need your go; the spec's list of what is out would be public once pushed.
 
 - Strogatz chapters 1, 2, 4 and 5 (2026-12-03, branch `strogatz-figures`, local commits from 08b9a7c, not pushed). Owner items from the report "Strogatz figure proofs, chapters 1, 2, 4 and 5":
   1. Confirm the freeze of `closed` (1e-6) and `field` (1e-12) and the one-off literals, with their residuals and margins in the report.

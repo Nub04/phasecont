@@ -3002,7 +3002,7 @@ It is appended after `model_jacobian_many`, with no `abi_version` bump; `pckern.
 
 ## 8aj. Model file limits and the safety report
 
-Status: built on branch `ode-safety-scan` (2026-12-03). The three limit values and the rule tiers below are not owner-confirmed.
+Status: built on branch `ode-safety-scan` (2026-12-03). The limit values, the Bessel weight and the rule tiers below are not owner-confirmed.
 
 ### 8aj-1. Limits of the engine
 
@@ -3012,16 +3012,16 @@ Status: built on branch `ode-safety-scan` (2026-12-03). The three limit values a
 |---|---|---|
 | Tables | 10000 | the `table` statements of the model after array expansion |
 | Table points | 4000000 | the points of all tables together, after array expansion |
-| Inlining work | 5000000 | `expr` visits made inside an inlined user function, one budget for the whole lowering |
+| Inlining work | 5000000 | `expr` visits made inside an inlined user function or while lowering a table formula, one budget for the whole lowering |
 | Table evaluations | 750000000 | the nodes a table formula reaches times its points, over all tables; `besselj` and `bessely` weigh `1 + 4 * order` |
 
-The limits sit on top of the older ones: 1000000 points in one table, 16 MiB of model text, and the node, depth, array and include caps. The values are at least 10 times the largest figure in the corpus of `.ode` files of this repository. The engine stops lowering early once the expression graph has passed its node cap. The limits change no result of a model that lowers (the snapshot of `pc-cli parse --json` and `pc-cli ir` over the corpus is identical before and after).
+The limits sit on top of the older ones: 1000000 points in one table, 16 MiB of model text, and the node, depth, array and include caps. The values are at least 10 times the largest figure in the corpus of `.ode` files of this repository. The engine stops lowering early once the expression graph has passed its node cap. The limits change no result of a model that lowers (the snapshot of `pc-cli parse --json` and `pc-cli ir` over the corpus is identical before and after). A table no longer copies the tables built before it into its scratch graph: they are moved in and back, which gives the same values with no copy. The time at the limits, measured on the development machine with a release build: 10000 tables of 2 points lower in 0.02 s; four tables of 1000000 points whose formula has about 180 nodes (720000000 evaluations, just under the limit) take 2.0 s; the worst refusal found, 9500 tables of 420 points over a 64-leaf tree, takes 3.4 s and 40 MB. These sit above the design aim of about 1 s, because the evaluation limit is kept at 10 times the largest benign model generated for the false-positive study (72000000 evaluations). The limits do not bound everything: constant folding outside tables evaluates every Bessel call of a high order, so 1000 copies of a line with 100 `besselj(9999, k)` terms take about 6 s to lower.
 
 ### 8aj-2. `phasecont.scanModel`
 
 `R = phasecont.scanModel(FILE)` reads an `.ode` file, `phasecont.scanModel(FILE)` with a name that ends in `.json` reads a session file through `phasecont.internal.sessionCodec.readFile` and scans the model source stored in it, and `phasecont.scanModel(Text = T)` scans text. With no output argument it prints the report. The scan is opt-in and part of the toolbox (no new dependency). It never builds a `phasecont.Model`, never calls `model_compile`, never runs the model and never loads a session. It takes MATLAB-side text checks and one `model_from_ode` call, whose handle it frees at once.
 
-`R` has the fields `Source`, `Verdict`, `Findings` (a table with `Rule`, `Tier`, `Kind`, `Line`, `Message`; `Line` is NaN when a finding has no line), `Summary` (`states`, `parameters`, `functions`, `aux` from the diagnostics summary, NaN when the engine refused the model, and `LongestLine`), `Limits` (the three values above and `TextBytes`) and `Note`. The verdict is "refused" if any finding has tier "refused", else "warnings" if any has tier "warning", else "ok". Info findings never change it. "ok" covers parse and lowering within the limits and says nothing about compiling or running the model. At most 20 findings of one rule are listed; a last row of that rule counts the rest.
+`R` has the fields `Source`, `Verdict`, `Findings` (a table with `Rule`, `Tier`, `Kind`, `Line`, `Message`; `Line` is NaN when a finding has no line), `Summary` (`states`, `parameters`, `functions`, `aux` from the diagnostics summary, NaN when the engine refused the model, and `LongestLine`), `Limits` (`Tables`, `TablePoints`, `InlineWork`, `TableEvaluations` and `TextBytes`) and `Note`. The verdict is "refused" if any finding has tier "refused", else "warnings" if any has tier "warning", else "ok". Info findings never change it. "ok" covers parse and lowering within the limits and says nothing about compiling or running the model. At most 20 findings of one rule are listed; a last row of that rule counts the rest.
 
 The rules live in one table, `phasecont.internal.scanRules`, and a finding takes its tier and kind from it:
 
