@@ -11,8 +11,8 @@ function R = scanModel(source, options)
 %   rules below, and asks the engine to parse and lower the text under its
 %   limits (the engine call allocates the model, the scan reads the @
 %   options the engine recorded, and frees the model at once). On a
-%   typical model it takes about as long as loading it: a median of 10 ms,
-%   against 7 ms for phasecont.Model, over 104 typical models on the
+%   typical model it takes about as long as loading it: a median of 9 ms,
+%   against 6 ms for phasecont.Model, over 104 typical models on the
 %   development machine.
 %
 %   R is a struct with the fields
