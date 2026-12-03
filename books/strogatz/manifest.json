@@ -237,5 +237,29 @@
     "check": "ode45 at RelTol and AbsTol 1e-12 to the first sample at or after t = 1, relative error below 1e-6",
     "state": "done",
     "proof": {"theorems": ["T4"], "lean": [], "labels": ["H", "C", "N"]}
+  },
+  {
+    "figure": "2.8.2",
+    "edition": 3,
+    "model": "logistic_time_state.ode",
+    "script": "fig_2_8_2",
+    "api": ["PhasePlane.showField", "PhasePlane.setWindow"],
+    "values": {"window": [0, 10, 0, 2]},
+    "source": {"window": "chosen"},
+    "check": "field arrows against the drawField formula on the 20 by 20 grid, all pointing right, slope sign of x(1 - x)",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
+  },
+  {
+    "figure": "2.8.3",
+    "edition": 3,
+    "model": "logistic_time_state.ode",
+    "script": "fig_2_8_3",
+    "api": ["PhasePlane.setWindow", "PhasePlane.showField", "PhasePlane.addTrajectory", "PhasePlane.setT"],
+    "values": {"window": [0, 10, 0, 2], "x0": [0.1, 0.3, 1.5, 1.9], "s0": 0, "T": 10},
+    "source": {"window": "chosen", "x0": "chosen", "s0": "chosen", "T": "chosen"},
+    "check": "field arrows against the drawField formula, four orbits against the logistic closed form, time axis s = s0 + t",
+    "state": "done",
+    "proof": {"theorems": ["T4"], "lean": [], "labels": ["H"]}
   }
 ]

@@ -1,0 +1,6 @@
+# Logistic equation with the time as a state: s' = 1 gives the time axis,
+# because t is reserved in the parser
+init s=0, x=0.5
+s'=1
+x'=x*(1-x)
+done

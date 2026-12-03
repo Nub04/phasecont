@@ -586,11 +586,14 @@ classdef StrogatzProofSampleTest < matlab.unittest.TestCase
             figures = sort(string(cellfun(@(r) r.figure, rows, UniformOutput = false)));
             sampled = ["2.2.6" "5.2.8" "6.4.7" "9.3.2" "3.6.2" "8.3.4" "9.5.1" ...
                 "8.4.3" "10.3.4" "10.1.3" "12.2.2" "2.1.2" "2.2.5" "2.3.4" "4.3.6"];
+            app = "checked at the manifest values only";
             skipped = [ ...
                 "3.4.2" "pitchfork: its family is the book's single parameter, already swept by the branch"
                 "8.4.3" "homoclinic curve: one oracle solve per point is too slow for the budget"
                 "1.1.1" "same model and verifier as 9.3.2"
-                "2.1.3" "same model and closed form as 2.1.2"];
+                "2.1.3" "same model and closed form as 2.1.2"
+                "2.8.2" app
+                "2.8.3" app];
             testCase.verifyEqual(figures, sort(unique([sampled skipped(:, 1).'])).');
             for k = 1:size(skipped, 1)
                 fprintf("figproof-sample-skip %s %s\n", skipped(k, 1), skipped(k, 2));

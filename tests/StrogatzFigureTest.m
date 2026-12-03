@@ -547,5 +547,23 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
             figproof.trajectory(testCase, inst, out.Trajectory, Group = "Trajectory");
         end
 
+        function inst = check_fig_2_8_2(testCase, out)
+            % s' = 1, x' = x(1 - x): the field drawn over (s, x) is the slope
+            % field of the logistic equation. figproof.tieField recomputes
+            % every arrow from the field with the app's own rule.
+            inst = figproof.inst.fig_2_8_2(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.tieField(testCase, inst, out.App, Group = "App");
+        end
+
+        function inst = check_fig_2_8_3(testCase, out)
+            % As for 2.8.2, plus the solutions s = s0 + t,
+            % x = 1/(1 + (1/x0 - 1) e^(-t)) through each start (T4).
+            inst = figproof.inst.fig_2_8_3(out.Values);
+            figproof.tieRhs(testCase, inst, out.Model);
+            figproof.tieField(testCase, inst, out.App, Group = "App");
+            figproof.closedForm(testCase, inst, out.Trajectories, Group = "Trajectories");
+        end
+
     end
 end

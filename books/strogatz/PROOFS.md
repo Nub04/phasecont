@@ -80,6 +80,10 @@ Continuation (H): let a solution stay in a compact subset of U for t in [0, t*) 
 
 **Figure 1.1.1.** The Lorenz field of 9.3.2 with the same σ, b > 0, so the V bound of 9.3.2 gives a unique solution for all t ≥ 0. The check runs to the first output time at or after t = 1, for the reason given there. Labels: H (uniqueness and existence for t ≥ 0, as in 9.3.2), C (local existence), N (`ode45`).
 
+**Figure 2.8.2.** The field is s' = 1, x' = x(1 − x), so s is the time and x is logistic. Each arrow is a positive multiple of (1/ws, x(1 − x)/wx) (see `tieField`), so every nonzero arrow points right and its slope has the sign of x(1 − x): up for 0 < x < 1, down for x > 1 and flat on x = 0 and x = 1. Labels: H (the arrow directions from the signs of the field).
+
+**Figure 2.8.3.** The same field. The field is polynomial, so T4 gives a unique solution: s = s0 + t and x = x0 e^t/(1 + x0(e^t − 1)), which exists for all t ≥ 0 when x0 > 0. Labels: H (the closed form and the time axis s = s0 + t).
+
 ## T5: Loci of codimension-one bifurcations of equilibria
 
 **Statement.** Let x' = f(x, α) with f smooth, x in Rⁿ and α a parameter, and let A = f_x at a point with f = 0.
@@ -371,6 +375,17 @@ Each row maps one assertion of the old check method to the claim or verifier ste
 | 4.3.6 | none (new figure) | claim | T4 | `full turns` |
 | 1.1.1 | none (new figure) | claim | T4 | `end time` |
 | 1.1.1 | none (new figure) | bound claim, run by `trajectory` after its form checks | T4 | `ode45 at t = 1` |
+| 2.8.2 | none (new figure) | `tieField` | T4 | `field arrows [tol field]` |
+| 2.8.2 | none (new figure) | claim | T4 | `window` |
+| 2.8.2 | none (new figure) | claim | T4 | `markers` |
+| 2.8.2 | none (new figure) | claim | T4 | `arrows point right` |
+| 2.8.2 | none (new figure) | claim | T4 | `slope sign` |
+| 2.8.3 | none (new figure) | claim | T4 | `window` |
+| 2.8.3 | none (new figure) | claim | T4 | `markers` |
+| 2.8.3 | none (new figure) | claim, run by `closedForm` after its form checks | T4 | `closed form [tol closed]` |
+| 2.8.3 | none (new figure) | claim | T4 | `starts` |
+| 2.8.3 | none (new figure) | claim | T4 | `end time` |
+| 2.8.3 | none (new figure) | claim | T4 | `time axis` |
 | 5.2.8 | T at a sampled origin against -c, AbsTol 1e-8 | claim, sampled test only | T2 | `point T` |
 | 5.2.8 | D at a sampled origin against k, AbsTol 1e-8 | claim, sampled test only | T2 | `point D` |
 | 5.2.8 | type at a sampled origin against the region of c | claim, sampled test only | T2 | `point type` |
