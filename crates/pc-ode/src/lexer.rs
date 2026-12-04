@@ -37,7 +37,9 @@ pub const TOO_MANY_LINES: Code = Code(79);
 /// memory of a load alone, since one line can hold a long formula. The lexer
 /// reads the whole file before the parser finds `done`, so lines after `done`
 /// count. It stops at the first token past the limit and reports
-/// [`TOO_MANY_LINES`], so a longer file is refused.
+/// [`TOO_MANY_LINES`], so a longer file is refused, unless a `done` comes
+/// before the limit: the parser drops what lies after `done`, the error
+/// included.
 pub const MAX_LINES: usize = 100_000;
 
 /// What a token is. Text is not stored, except for names: the spelling comes
