@@ -49,3 +49,6 @@ Thumbs.db
 /CLAUDE.md
 *.log
 junit*.xml
+
+# Lean build output and the Mathlib checkout (books/strogatz/lean)
+books/strogatz/lean/.lake/

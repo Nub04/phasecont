@@ -1,0 +1,59 @@
+# Builds the Lean 4 proofs of the Strogatz figure theorems in
+# books/strogatz/lean and audits them. The proofs are a CI dependency only;
+# nothing here ships in the toolbox. See books/strogatz/PROOFS.md.
+#
+# The job uses no action beyond the checkout that ci.yml pins. elan comes from
+# its release tarball, checked against a sha256 recorded here, and elan
+# installs the toolchain named in books/strogatz/lean/lean-toolchain.
+name: lean
+
+on:
+  push:
+    paths:
+      - "books/strogatz/**"
+      - ".github/workflows/lean.yml"
+      - "scripts/lean-gates"
+  pull_request:
+    paths:
+      - "books/strogatz/**"
+      - ".github/workflows/lean.yml"
+      - "scripts/lean-gates"
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: books/strogatz/lean
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install elan v4.4.0
+        env:
+          ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.4.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          ELAN_SHA256: 0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2
+        run: |
+          curl -sSLf -o "$RUNNER_TEMP/elan.tar.gz" "$ELAN_URL"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake --version
+      - name: Fetch the Mathlib build cache
+        run: lake exe cache get
+      - name: Build the proofs and the axiom audit
+        run: lake build
+      - name: Licenses, gaps and the sorry fixture
+        run: ../../../scripts/lean-gates all
