@@ -6,6 +6,7 @@ use pc_ode::{
     Diagnostic, MAX_DIAGNOSTICS, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_LINES, MapLoader,
     Severity, SourceMap, TOO_MANY_DIAGNOSTICS, check, expand, load, parse, resolve_includes,
 };
+use proptest::prelude::*;
 
 fn load_text(top: &str, files: &[(String, String)]) -> pc_ode::Loaded {
     let mut map = SourceMap::new();
@@ -256,4 +257,57 @@ fn runs_of_blank_lines_parse_like_one_line_break() {
     let (model, diags) = parse(map.text(id), id);
     assert!(diags.is_empty(), "{diags:#?}");
     assert_eq!(model.statements.len(), 1);
+}
+
+/// Lines that hold a token, for the line cap proptest. `{nl}` is the line
+/// break of the case: the last one is two physical lines joined by a
+/// backslash, which count as one.
+const COUNTED: &[&str] = &[
+    "x'=-x",
+    "par a=1",
+    "# c",
+    "aux b=x+1",
+    "@ total=10",
+    "init x=1",
+    "aux c=x+\\{nl}1",
+];
+
+/// Lines that hold no token and do not count.
+const BLANK: &[&str] = &["", "  ", "\t "];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+    /// Safety item 8 (advisor ruling of 2026-12-03, not owner approval): a
+    /// text with more than `MAX_LINES` lines that hold a token, and no `done`
+    /// before the limit, always carries an error, whatever its line breaks,
+    /// blank lines, joined lines and line kinds, and whether a `done` follows
+    /// the limit.
+    #[test]
+    fn a_text_over_the_line_cap_with_no_early_done_carries_an_error(
+        pattern in prop::collection::vec((0..COUNTED.len(), 0..BLANK.len() + 1), 1..12),
+        extra in 1usize..64,
+        nl in prop::sample::select(vec!["\n", "\r\n", "\r"]),
+        done_after in any::<bool>(),
+    ) {
+        let mut text = String::new();
+        for &(kind, blank) in pattern.iter().cycle().take(MAX_LINES + extra) {
+            text.push_str(&COUNTED[kind].replace("{nl}", nl));
+            text.push_str(nl);
+            if let Some(b) = BLANK.get(blank) {
+                text.push_str(b);
+                text.push_str(nl);
+            }
+        }
+        if done_after {
+            text.push_str("done");
+            text.push_str(nl);
+        }
+        let loaded = load_text(&text, &[]);
+        prop_assert!(
+            loaded.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "no error in {} diagnostics",
+            loaded.diagnostics.len()
+        );
+    }
 }

@@ -102,6 +102,7 @@ Not measured: the MATLAB process. `phasecont.Model` also lowers and JIT-compiles
   - Only one cap error is given: if the line cap and the budget are both reached, the first one reached reports.
   - A stray character at the stop also gets its own ODE0003, as it does at the line cap today.
 - **Error text.** "the file has more than 2000000 tokens (names, numbers, operators and comments); nothing from here on is read, and the model is refused".
+- **The cap error survives the diagnostic cap.** Today a file over the line cap whose earlier lines give more than 10000 diagnostics (100005 lines of `x'=-x` or of `par a=1`) loses its ODE0079 to the cap of `MAX_DIAGNOSTICS`. The model is still refused through ODE0073, but the reason is not shown. The final truncation in `load` should keep ODE0079 and ODE0080 in place of the last kept diagnostic. This changes which diagnostics a refused file shows, so it is owner decision 6.
 - **After `done`.** The lexer reads the whole file before the parser finds `done`, so tokens after `done` count. The parser drops what lies after `done`, the error included. So a model followed by a long tail of notes still loads, and its memory is still bounded, since the lexer stopped.
 - **Includes, one budget per load (recommended).** The line cap is per file. If the budget were per file too, a main file at the budget plus one included file at the budget would cost both (1322 MiB above).
   - One counter shared by every file of a load caps the total instead. The include pass lexes an included file with the budget that is left.
@@ -181,6 +182,7 @@ Tests come first in each step, and every commit passes `cargo fmt --check`, `car
 - blank lines are not counted, and a `#` comment line counts 1;
 - tokens after an early `done` do not refuse the model;
 - a file over both caps gives one cap error;
+- a file over a cap whose earlier lines give more than `MAX_DIAGNOSTICS` diagnostics still shows the cap error;
 - with one budget per load: a main file and an included file share the budget, and the error falls in the file where the total passes it;
 - with one budget per load: a long tail after the main file's `done` does not take budget from its includes;
 - a proptest: a text over the budget with no early `done` always carries an error (ODE0079 or ODE0080);
@@ -210,3 +212,4 @@ Tests come first in each step, and every commit passes `cargo fmt --check`, `car
 3. **A 16 MiB read cap in `FsLoader`** for `pc-cli` and `pc-lsp`. Without it, the budget does not bound memory there when names are long.
 4. **Approval of Part 2**, which changes no result.
 5. **A cheaper refusal.** Whether a later step builds nothing after a stop. It is not part of this plan.
+6. **Keep the cap error through the diagnostic cap** (ODE0079 today, ODE0080 with the budget), so a refused file always says why.
