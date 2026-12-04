@@ -22,7 +22,7 @@ Setup:
 - Tools: peak memory is the maximum RSS from `/usr/bin/time`, in MiB. Time is the median of 5 runs. Peak memory varied by less than 1 MiB between runs.
 - Token counts: from `pc_ode::lex`, counting every token except Newline and Eof.
 - Files: each starts with `x'=-x` and `init x=1`, repeats the line shape below, and ends with `done`.
-- Reproducibility: the generators and logs are scratch files and are not committed. The shapes are described here so they can be rebuilt.
+- Reproducibility: the generators (ad-hoc Python, not repository code), the two probe sources and the raw logs are kept outside the repository in `~/phasecont-wip/ode-safety-scan-2026-12-03/load-memory/token-budget-2026-12-04/` and are not committed. The shapes are described here so they can be rebuilt.
 
 `pc-cli parse` on files that load with no errors:
 
@@ -57,6 +57,13 @@ The last two rows are 3 runs, and the include cases go through `FsLoader`, which
 | a 3-line main file with three `#include`s of 1,987,578-token files (ODE0072 at the first) | 3 × 1,987,578 on disk | 3 × 1.99 MiB | 537 | 0.39 |
 | the 80-term file at 1,987,588 tokens plus one such `#include` (ODE0072) | 1,987,589 + 1,987,578 | 2 × 1.99 MiB | 1322 | 1.42 |
 
+Lowering, on shapes the IR cannot share (single runs, `pc-cli parse` against `pc-cli ir`):
+
+| Shape | Tokens | Text | Parse peak (MiB), time (s) | `ir` peak (MiB), time (s) |
+|---|---|---|---|---|
+| 40-term `aux` sums `x*c` with a different integer `c` in every term | 999,874 | 2.07 MiB | 388, 0.41 | 434, 0.52 (734,467 Aux nodes) |
+| same | 1,999,900 | 4.25 MiB | 771, 0.82 | 863, 1.02, refused: `ir:too-large` (`MAX_NODES`, 1,000,000 DAG nodes) |
+
 What the tables show:
 - **Memory grows linearly in tokens.** The worst cost per token is about 420 bytes, base included (the `aux` sums, with names or numbers). The slope between 0.5M and 4M tokens is about 417 bytes per token.
 - **Long names do not raise the cost under the 16 MiB text cap.** 8-letter names cost the same per token as `x`, and longer names fill the text with fewer tokens.
@@ -64,7 +71,11 @@ What the tables show:
 - **A flat sum is refused today.** A left-to-right sum of more than 200 terms stops with ODE0017 (`MAX_DEPTH`, 200 levels). A balanced sum with parentheses is not refused, so it is in the table.
 - **An array block adds up to about 0.39 GB.** `MAX_ARRAY_WORK` (2,000,000) bounds it independently of the token count: 1186 MiB against 795 MiB without it.
 - **Includes add at most one more file.** ODE0072 stops resolving at the first include that passes 1 MiB, but that file has already been parsed in full. So a large main file plus one large include costs about both (1322 MiB), while three large includes cost no more than one.
-- **Lowering adds little.** `pc-cli ir` adds about 0.3 s and no memory on these shapes (single runs), because the IR shares equal subexpressions.
+- **Lowering adds little, and `MAX_NODES` bounds it.**
+  - On the shapes that repeat one term, `pc-cli ir` adds about 0.3 s and no memory (single runs), because the IR shares equal subexpressions.
+  - With a different constant in every term, `ir` adds 46 MiB at 1M tokens.
+  - At 2M tokens lowering refuses the model with `ir:too-large` (`MAX_NODES`, 1,000,000 DAG nodes) at 92 MiB above the parse.
+  - JIT compile time and memory are not measured; MATLAB step 3 measures them on this shape.
 - **Lexing alone is cheap.** It takes 142 MiB and 0.08 s at 2M tokens, which is the token vector.
 
 Benign sizes, for the headroom:
@@ -95,6 +106,7 @@ Not measured: the MATLAB process. `phasecont.Model` also lowers and JIT-compiles
 - **Includes, one budget per load (recommended).** The line cap is per file. If the budget were per file too, a main file at the budget plus one included file at the budget would cost both (1322 MiB above).
   - One counter shared by every file of a load caps the total instead. The include pass lexes an included file with the budget that is left.
   - The MATLAB front end refuses `#include` (ODE0060), so through MATLAB only the main file counts either way, and the choice affects `pc-cli` and `pc-lsp` only.
+  - Catch: the main file is lexed whole before the include pass, so a long tail after `done` would spend the shared counter and leave an included file nothing. The shared counter therefore counts the main file's tokens only up to its `done`, which the parser knows. The tail is still capped by the main file's own budget, since the lexer stops at it either way.
 - **Text size.**
   - Through MATLAB the text is capped at 16 MiB (`MAX_MODEL_TEXT`), and under that cap long names cost less per byte than short ones.
   - `pc-cli` and `pc-lsp` read files with `FsLoader`, which has no size cap, so 2M tokens of 1000-letter names would be 2 GB of text. The 2026-12-03 safety spec left the CLI read cap out of scope.
@@ -170,6 +182,7 @@ Tests come first in each step, and every commit passes `cargo fmt --check`, `car
 - tokens after an early `done` do not refuse the model;
 - a file over both caps gives one cap error;
 - with one budget per load: a main file and an included file share the budget, and the error falls in the file where the total passes it;
+- with one budget per load: a long tail after the main file's `done` does not take budget from its includes;
 - a proptest: a text over the budget with no early `done` always carries an error (ODE0079 or ODE0080);
 - a corpus test: 10 times the largest token count of the tracked `.ode` files is at most `MAX_TOKENS`.
 
@@ -183,7 +196,7 @@ Tests come first in each step, and every commit passes `cargo fmt --check`, `car
 **3. MATLAB:**
 - `ScanModelTest` gets a refused case over the budget and an accepted case just under it;
 - run the full MATLAB suite;
-- measure, with MATLAB alone, the process peak rise of `phasecont.Model` and `scanModel` on the 2M-token shapes, on the array-block shape and on a refused 16 MiB file, and record the numbers in STATUS.
+- measure, with MATLAB alone, the process peak rise and time of `phasecont.Model` and `scanModel` on the 2M-token shapes, on the array-block shape, on the distinct-constant shape at 1M tokens (lowering and JIT of about 734,000 nodes) and on a refused 16 MiB file, and record the numbers in STATUS.
 
 **4. Template drop:**
 - test that `load_expanded` and `load` give the same expanded list and diagnostics on the tracked models and a proptest corpus;
@@ -193,7 +206,7 @@ Tests come first in each step, and every commit passes `cargo fmt --check`, `car
 ## Owner decisions
 
 1. **The budget value.** The working value is 2,000,000, and "Choosing the value" gives the alternatives.
-2. **One budget per load or per file.** Per load is recommended, since it bounds `pc-cli` and `pc-lsp` with includes. MATLAB is the same either way.
+2. **One budget per load or per file.** Per load is recommended, since it bounds `pc-cli` and `pc-lsp` with includes, with the main file counted only up to its `done` (Includes bullet). MATLAB is the same either way.
 3. **A 16 MiB read cap in `FsLoader`** for `pc-cli` and `pc-lsp`. Without it, the budget does not bound memory there when names are long.
 4. **Approval of Part 2**, which changes no result.
 5. **A cheaper refusal.** Whether a later step builds nothing after a stop. It is not part of this plan.
