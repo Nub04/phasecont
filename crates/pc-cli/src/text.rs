@@ -42,6 +42,22 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
+/// `s` as a JSON string, with each bidirectional control written as a `\u`
+/// escape too, since `serde_json` escapes only the control characters. The
+/// text stays exact, and the terminal does not reorder it.
+fn quoted(s: &str) -> String {
+    let json = serde_json::to_string(s).expect("a string serializes");
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if is_bidi_control(c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// `file:line:col` of the start of `span`.
 fn at(map: &SourceMap, span: Span) -> String {
     let (line, col) = map.line_col(span);
@@ -125,7 +141,7 @@ fn diagnostic(out: &mut String, map: &SourceMap, d: &Diagnostic) {
         let _ = writeln!(
             out,
             "  fix-it: replace {l1}:{c1}-{l2}:{c2} with {}",
-            serde_json::to_string(&fix.replacement).expect("a string serializes")
+            quoted(&fix.replacement)
         );
     }
     for (span, message) in &d.notes {
@@ -374,6 +390,27 @@ mod tests {
              \x20 fix-it: replace 1:6-1:7 with \"a\\\"b\u{e9}\"\n\
              \x20 note: a.ode:2:1: here\n\
              \x20 note: inc/b.ode:1:1: there\n"
+        );
+    }
+
+    #[test]
+    fn bidi_controls_in_a_fix_it_are_escaped() {
+        // A fix-it can copy source text, such as the text after a backslash.
+        // Its bidirectional controls are written as JSON `\u` escapes, so the
+        // replacement stays exact and the terminal does not reorder it.
+        let mut map = SourceMap::new();
+        let f = map.add("a.ode", "x\n");
+        let mut d = Diagnostic::new(Code(12), Span::new(f, 0, 1), "msg".to_string());
+        d.fix_it = Some(FixIt {
+            span: Span::new(f, 0, 1),
+            replacement: "a\u{202e}b\u{61c}\u{2069}\u{202f}".to_string(),
+        });
+        let mut out = String::new();
+        diagnostic(&mut out, &map, &d);
+        assert_eq!(
+            out,
+            "a.ode:1:1: error[ODE0012]: msg\nx\n^\n\
+             \x20 fix-it: replace 1:1-1:2 with \"a\\u202eb\\u061c\\u2069\u{202f}\"\n"
         );
     }
 }
