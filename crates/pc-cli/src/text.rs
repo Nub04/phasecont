@@ -18,13 +18,22 @@ const WINDOW: usize = 120;
 /// cut on the left.
 const LEFT_CONTEXT: usize = 40;
 
-/// `s` with every control character other than tab replaced by U+FFFD, one
-/// for one, so the terminal sees no escape codes and no line breaks. JSON
-/// output keeps the true strings, since it escapes them.
+/// Whether `c` is a bidirectional control: U+061C, U+202A to U+202E or U+2066
+/// to U+2069, the set `phasecont.scanModel` reports as SCAN002. A terminal
+/// would reorder the text around one, so the echoed line could read
+/// differently from what it holds.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `s` with every control character other than tab, and every bidirectional
+/// control, replaced by U+FFFD, one for one, so the terminal sees no escape
+/// codes, no line breaks and no reordering. JSON output keeps the true
+/// strings, since it escapes them.
 fn plain(s: &str) -> String {
     s.chars()
         .map(|c| {
-            if c != '\t' && c.is_control() {
+            if (c != '\t' && c.is_control()) || is_bidi_control(c) {
                 '\u{FFFD}'
             } else {
                 c
@@ -265,6 +274,22 @@ mod tests {
         assert_eq!(
             got,
             "a.ode:1:5: error[ODE0012]: msg\nx'=\u{fffd}@\u{fffd}a\n    ^\n"
+        );
+    }
+
+    #[test]
+    fn bidi_controls_in_the_source_line_are_replaced() {
+        // Each bidirectional control of SCAN002 (U+061C, U+202A to U+202E,
+        // U+2066 to U+2069) becomes U+FFFD, so the terminal shows the line in
+        // its stored order. U+202F and U+2065, just outside the ranges, stay.
+        let bidi =
+            "\u{61c}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+        let text = format!("x'=@ # {bidi}\u{202f}\u{2065}\n");
+        let got = one(&text, 3, 4);
+        let shown = format!("x'=@ # {}\u{202f}\u{2065}", "\u{fffd}".repeat(10));
+        assert_eq!(
+            got,
+            format!("a.ode:1:4: error[ODE0012]: msg\n{shown}\n   ^\n")
         );
     }
 
