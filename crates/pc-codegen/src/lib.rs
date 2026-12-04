@@ -1,4 +1,4 @@
-//! Emitters for C, CUDA, OpenCL C, Metal Shading Language, LaTeX and MATLAB reference code.
+//! Emitters for C, CUDA C, OpenCL C and Metal Shading Language code.
 
 mod c;
 pub mod kernel;
