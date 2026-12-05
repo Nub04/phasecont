@@ -1140,6 +1140,25 @@ mod tests {
     }
 
     #[test]
+    fn a_run_spec_shares_the_model_of_its_handle() {
+        use crate::json::problem::{Mode, parse_problem};
+        let h = handle_of(VDP);
+        let v = serde_json::json!({"type": "IVP", "tspan": [0, 1]});
+        let problem = parse_problem(&v, &h.ir, Mode::Abi).unwrap();
+        // As `api::run_start` passes them: the run reads the handle's model, with no copy.
+        let spec = problem.into_spec(
+            Arc::clone(&h.model),
+            Arc::clone(&h.info),
+            pc_engine::Evaluator::Fallback,
+        );
+        assert!(Arc::ptr_eq(&spec.model, &h.model));
+        assert!(Arc::ptr_eq(&spec.info, &h.info));
+        assert_eq!(Arc::strong_count(&h.model), 3);
+        drop(spec);
+        assert_eq!(Arc::strong_count(&h.model), 2);
+    }
+
+    #[test]
     fn the_handle_compiles_once_and_a_recompile_leaves_the_code_alone() {
         let h = handle_of(VDP);
         let first = h.native_rhs(Precision::Double).unwrap();

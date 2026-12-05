@@ -17,6 +17,7 @@ use pc_engine::{DdeFloquetOptions, DdeHopfExtras, DdeMeshAdapt};
 use pc_ir::IrModel;
 use pc_ode::{Model, ModelInfo, ModelKind};
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// What a run follows: an equilibrium branch, the curve of fold (LP) or Hopf points of two
 /// parameters, a branch of periodic orbits (LC), or the curve of LPC, PD or NS points of
@@ -457,7 +458,13 @@ impl Problem {
     }
 
     /// The run to start, with the start taken from `setup` as it is now.
-    pub fn into_spec(self, model: Model, info: ModelInfo, evaluator: Evaluator) -> RunSpec {
+    pub fn into_spec(
+        self,
+        model: impl Into<Arc<Model>>,
+        info: impl Into<Arc<ModelInfo>>,
+        evaluator: Evaluator,
+    ) -> RunSpec {
+        let (model, info): (Arc<Model>, Arc<ModelInfo>) = (model.into(), info.into());
         let kind = self.run_kind();
         match kind {
             RunKind::Ep => {

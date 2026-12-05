@@ -372,7 +372,7 @@ pub unsafe extern "C" fn run_start(
         let kind = problem.kind;
         // The aux count of the model, or 0 when the key `aux` is off (round E, SPEC 10).
         let naux = problem.n_aux;
-        let spec = problem.into_spec((*h.model).clone(), (*h.info).clone(), evaluator);
+        let spec = problem.into_spec(Arc::clone(&h.model), Arc::clone(&h.info), evaluator);
         let run = Run::start(spec);
         *out_run = registry::insert(RunHandle {
             run,

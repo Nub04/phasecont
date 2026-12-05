@@ -123,11 +123,12 @@ pub enum RunKind {
     MapNsCurve(CurveSetup),
 }
 
-/// What to run. The worker lowers and compiles the model on its own thread.
+/// What to run. The worker lowers and compiles the model on its own thread. It only reads
+/// the model and its info, so a caller that keeps them shares them through the `Arc`s.
 #[derive(Clone, Debug)]
 pub struct RunSpec {
-    pub model: Model,
-    pub info: ModelInfo,
+    pub model: Arc<Model>,
+    pub info: Arc<ModelInfo>,
     pub evaluator: Evaluator,
     pub kind: RunKind,
     /// Start of an `Ep` run. A curve run ignores it.
@@ -151,17 +152,18 @@ pub struct RunSpec {
 }
 
 impl RunSpec {
-    /// A spec without a switch.
+    /// A spec without a switch. `model` and `info` are a `Model` and a `ModelInfo`, or `Arc`s
+    /// of them to share.
     pub fn new(
-        model: Model,
-        info: ModelInfo,
+        model: impl Into<Arc<Model>>,
+        info: impl Into<Arc<ModelInfo>>,
         evaluator: Evaluator,
         setup: EpSetup,
         opts: Options,
     ) -> RunSpec {
         RunSpec {
-            model,
-            info,
+            model: model.into(),
+            info: info.into(),
             evaluator,
             kind: RunKind::Ep,
             setup,
@@ -177,8 +179,8 @@ impl RunSpec {
     /// A spec for a run that starts from `kind` alone, which is any kind but `Ep`.
     /// With `Ep` the run fails with `BadProblem` because there is no equilibrium start.
     pub fn curve(
-        model: Model,
-        info: ModelInfo,
+        model: impl Into<Arc<Model>>,
+        info: impl Into<Arc<ModelInfo>>,
         evaluator: Evaluator,
         kind: RunKind,
         opts: Options,
