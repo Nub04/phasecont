@@ -393,27 +393,26 @@ pub(crate) fn resolve_into(
     tokens_left: Option<usize>,
     out: &mut dyn FnMut(&Stmt),
 ) -> (Vec<Diagnostic>, usize) {
-    let name = map.name(file).to_string();
-    let key = loader.identity(&name);
-    let mut resolver = Resolver {
-        map,
-        loader,
-        diags: Sink::default(),
-        stack: vec![Open {
-            file,
-            name,
-            key,
-            via: None,
-        }],
-        loads: HashMap::new(),
-        parsed: HashMap::new(),
-        count: 0,
-        too_many: false,
-        emitted: (0, 0),
-        too_much: false,
-        tokens_left,
-    };
+    let mut resolver = Resolver::new(file, map, loader, tokens_left);
     resolver.statements(&model.statements, out);
+    resolver.diags.finish()
+}
+
+/// [`resolve_into`] that takes the top file's statements by value and drops
+/// each one once `out` has seen it, so the statements already handed on are
+/// not held twice. [`crate::load_expanded`] uses it.
+pub(crate) fn resolve_into_owned(
+    model: Model,
+    file: FileId,
+    map: &mut SourceMap,
+    loader: &mut dyn SourceLoader,
+    tokens_left: Option<usize>,
+    out: &mut dyn FnMut(&Stmt),
+) -> (Vec<Diagnostic>, usize) {
+    let mut resolver = Resolver::new(file, map, loader, tokens_left);
+    for stmt in model.statements {
+        resolver.statement(&stmt, out);
+    }
     resolver.diags.finish()
 }
 
@@ -461,25 +460,60 @@ struct Resolver<'a> {
     tokens_left: Option<usize>,
 }
 
+impl<'a> Resolver<'a> {
+    /// A resolver for the top file `file`.
+    fn new(
+        file: FileId,
+        map: &'a mut SourceMap,
+        loader: &'a mut dyn SourceLoader,
+        tokens_left: Option<usize>,
+    ) -> Resolver<'a> {
+        let name = map.name(file).to_string();
+        let key = loader.identity(&name);
+        Resolver {
+            map,
+            loader,
+            diags: Sink::default(),
+            stack: vec![Open {
+                file,
+                name,
+                key,
+                via: None,
+            }],
+            loads: HashMap::new(),
+            parsed: HashMap::new(),
+            count: 0,
+            too_many: false,
+            emitted: (0, 0),
+            too_much: false,
+            tokens_left,
+        }
+    }
+}
+
 impl Resolver<'_> {
     fn statements(&mut self, input: &[Stmt], out: &mut dyn FnMut(&Stmt)) {
         for stmt in input {
-            match &stmt.kind {
-                StmtKind::Include { path, path_span } => self.include(stmt, path, *path_span, out),
-                StmtKind::Block { body, .. } | StmtKind::BadBlock { body } => {
-                    for inner in body {
-                        if matches!(inner.kind, StmtKind::Include { .. }) && self.counted(inner) {
-                            let message = "`#include` cannot be used inside an array block, \
-                                           since the block would copy the file once per index; \
-                                           move it outside the block"
-                                .to_string();
-                            self.report(INCLUDE_IN_BLOCK, inner.span, message, None);
-                        }
+            self.statement(stmt, out);
+        }
+    }
+
+    fn statement(&mut self, stmt: &Stmt, out: &mut dyn FnMut(&Stmt)) {
+        match &stmt.kind {
+            StmtKind::Include { path, path_span } => self.include(stmt, path, *path_span, out),
+            StmtKind::Block { body, .. } | StmtKind::BadBlock { body } => {
+                for inner in body {
+                    if matches!(inner.kind, StmtKind::Include { .. }) && self.counted(inner) {
+                        let message = "`#include` cannot be used inside an array block, \
+                                       since the block would copy the file once per index; \
+                                       move it outside the block"
+                            .to_string();
+                        self.report(INCLUDE_IN_BLOCK, inner.span, message, None);
                     }
-                    out(stmt);
                 }
-                _ => out(stmt),
+                out(stmt);
             }
+            _ => out(stmt),
         }
     }
 

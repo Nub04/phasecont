@@ -1,7 +1,7 @@
 //! Limits on the work and the output of one pipeline run: the statement and
 //! size caps of the include pass and the diagnostic caps of every pass.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pc_ode::lexer::{STRAY_CHARACTER, TOO_MANY_LINES, TOO_MANY_TOKENS};
 use pc_ode::{
@@ -10,6 +10,8 @@ use pc_ode::{
     lex, load, parse, resolve_includes,
 };
 use proptest::prelude::*;
+
+mod common;
 
 fn load_text(top: &str, files: &[(String, String)]) -> pc_ode::Loaded {
     let mut map = SourceMap::new();
@@ -504,36 +506,9 @@ fn a_tail_after_done_takes_no_budget_from_the_includes() {
     );
 }
 
-/// Every `.ode` file of the repository, outside build and tool folders.
-fn repo_ode_files() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if path.is_dir() {
-                let skip = name.starts_with('.')
-                    || matches!(name.as_ref(), "target" | "node_modules" | "graphify-out");
-                if !skip {
-                    walk(&path, out);
-                }
-            } else if name.ends_with(".ode") {
-                out.push(path);
-            }
-        }
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut out = Vec::new();
-    walk(&root, &mut out);
-    out
-}
-
 #[test]
 fn the_budget_is_ten_times_the_largest_model_of_the_repository() {
-    let files = repo_ode_files();
+    let files = common::repo_ode_files();
     assert!(files.len() >= 500, "found only {} .ode files", files.len());
     let mut largest = (0, PathBuf::new());
     for path in files {

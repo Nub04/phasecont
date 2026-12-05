@@ -1,7 +1,7 @@
 //! Parsing a model on its own thread and shaping the diagnostics for the C ABI.
 
 use pc_ode::lexer::{TOO_MANY_LINES, TOO_MANY_TOKENS};
-use pc_ode::{MapLoader, SourceMap, load};
+use pc_ode::{MapLoader, SourceMap, load_expanded};
 use serde_json::{Value, json};
 
 use crate::barrier::guarded;
@@ -131,7 +131,7 @@ fn parse_inline(text: &str) -> Outcome {
     let mut map = SourceMap::new();
     let file = map.add(FILE_NAME, text);
     // The ABI gets text only, so an `#include` cannot be read and is reported as an error.
-    let loaded = load(file, &mut map, &mut MapLoader::new());
+    let loaded = load_expanded(file, &mut map, &mut MapLoader::new());
     let mut diag = diag::value(FILE_NAME, &map, &loaded);
     let errors = diag["summary"]["errors"].as_u64().unwrap_or(0);
     let first = (errors > 0).then(|| first_error(&diag));

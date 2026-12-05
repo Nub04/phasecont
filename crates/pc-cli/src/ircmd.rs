@@ -14,13 +14,13 @@ use pc_ir::check::{EntryReport, Options, check_model, slot_label};
 use pc_ir::eval::live_set;
 use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
 use pc_jit::check::{Row, jit_rows};
-use pc_ode::{Loaded, Severity};
+use pc_ode::{Expanded, Severity};
 
 use crate::{load_file, out, text};
 
 /// A loaded and lowered model.
 pub(crate) struct Prepared {
-    pub(crate) loaded: Loaded,
+    pub(crate) loaded: Expanded,
     pub(crate) ir: IrModel,
 }
 

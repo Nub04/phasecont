@@ -26,7 +26,7 @@ use std::process::ExitCode;
 
 use args::{Command, HELP, USAGE, parse_args};
 use pc_cli::session::{ReplayOptions, Session, replay};
-use pc_ode::{FsLoader, Loaded, Severity, SourceMap, load};
+use pc_ode::{Expanded, FsLoader, Severity, SourceMap, load_expanded};
 
 fn main() -> ExitCode {
     match parse_args(std::env::args_os().skip(1)) {
@@ -128,7 +128,7 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
 
 /// Reads and loads `file` and its includes. An unreadable file prints a
 /// message on stderr and gives exit code 1 as the error.
-fn load_file(file: &Path) -> Result<(SourceMap, Loaded), ExitCode> {
+fn load_file(file: &Path) -> Result<(SourceMap, Expanded), ExitCode> {
     let mut map = SourceMap::new();
     let mut loader = FsLoader::new();
     // One read path for the top file and its includes: strict UTF-8, so
@@ -140,7 +140,7 @@ fn load_file(file: &Path) -> Result<(SourceMap, Loaded), ExitCode> {
             return Err(ExitCode::from(1));
         }
     };
-    let loaded = load(top, &mut map, &mut loader);
+    let loaded = load_expanded(top, &mut map, &mut loader);
     Ok((map, loaded))
 }
 

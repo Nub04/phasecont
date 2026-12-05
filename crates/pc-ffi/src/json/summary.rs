@@ -1,6 +1,6 @@
 //! The counts shared by the text and JSON reports.
 
-use pc_ode::{Loaded, ModelKind, Severity, SymbolKind};
+use pc_ode::{Expanded, ModelKind, Severity, SymbolKind};
 
 pub struct Summary {
     pub kind: &'static str,
@@ -16,7 +16,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn of(loaded: &Loaded) -> Summary {
+    pub fn of(loaded: &Expanded) -> Summary {
         let info = &loaded.info;
         let count =
             |pred: fn(SymbolKind) -> bool| info.symbols.iter().filter(|s| pred(s.kind)).count();

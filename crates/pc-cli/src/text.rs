@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use pc_ir::{IrError, IrErrorKind};
-use pc_ode::{DUMMY_SPAN, Diagnostic, Loaded, SourceMap, Span};
+use pc_ode::{DUMMY_SPAN, Diagnostic, Expanded, SourceMap, Span};
 
 use pckern::json::diag::severity_name;
 use pckern::json::summary::Summary;
@@ -150,7 +150,7 @@ fn diagnostic(out: &mut String, map: &SourceMap, d: &Diagnostic) {
 }
 
 /// The diagnostics of a load, as `render` prints them, without the summary.
-pub fn diagnostics(map: &SourceMap, loaded: &Loaded) -> String {
+pub fn diagnostics(map: &SourceMap, loaded: &Expanded) -> String {
     let mut out = String::new();
     for d in &loaded.diagnostics {
         diagnostic(&mut out, map, d);
@@ -195,7 +195,7 @@ pub fn ir_errors(map: &SourceMap, shown: &str, errors: &[IrError]) -> String {
 }
 
 /// The whole text report: diagnostics, a blank line, the summary.
-pub fn render(map: &SourceMap, loaded: &Loaded) -> String {
+pub fn render(map: &SourceMap, loaded: &Expanded) -> String {
     let mut out = diagnostics(map, loaded);
     if !loaded.diagnostics.is_empty() {
         out.push('\n');
@@ -216,12 +216,12 @@ pub fn render(map: &SourceMap, loaded: &Loaded) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pc_ode::{Code, FixIt, MapLoader, load};
+    use pc_ode::{Code, FixIt, MapLoader, load_expanded};
 
     fn run(name: &str, text: &str) -> String {
         let mut map = SourceMap::new();
         let top = map.add(name, text);
-        let loaded = load(top, &mut map, &mut MapLoader::new());
+        let loaded = load_expanded(top, &mut map, &mut MapLoader::new());
         render(&map, &loaded)
     }
 

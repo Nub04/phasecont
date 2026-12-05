@@ -265,10 +265,10 @@ enum CaseKind {
 }
 
 fn lower_text(file: &str, text: &str) -> IrModel {
-    use pc_ode::{MapLoader, SourceMap, load};
+    use pc_ode::{MapLoader, SourceMap, load_expanded};
     let mut map = SourceMap::new();
     let top = map.add(file, text);
-    let loaded = load(top, &mut map, &mut MapLoader::new());
+    let loaded = load_expanded(top, &mut map, &mut MapLoader::new());
     pc_ir::lower(&loaded.expanded, &loaded.info).expect("a benchmark model lowers")
 }
 

@@ -16,7 +16,7 @@ use pc_engine::{
     dde_equilibrium, dde_linearize, dde_residual,
 };
 use pc_ir::{IrModel, lower_dde};
-use pc_ode::{Loaded, Severity};
+use pc_ode::{Expanded, Severity};
 use serde_json::{Map, Value, json};
 
 use crate::{load_file, out, text};
@@ -132,7 +132,7 @@ pub fn dde_eq(problem_file: &Path) -> ExitCode {
 /// Loads the model of a delay command and lowers it with `lower_dde`. A relative model path
 /// is read from the directory of the problem file. Diagnostics go to stderr, and a model with
 /// errors or one that does not lower is exit 1.
-pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Loaded, IrModel), ExitCode> {
+pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, IrModel), ExitCode> {
     let model_path = match problem_file.parent() {
         Some(dir) => dir.join(model),
         None => Path::new(model).to_path_buf(),

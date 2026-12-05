@@ -1,7 +1,7 @@
 //! JSON rendering of a loaded model. Keys come out in sorted order
 //! (`serde_json` maps are ordered), so the output is stable.
 
-use pc_ode::{Diagnostic, Loaded, Severity, SourceMap, Span};
+use pc_ode::{Diagnostic, Expanded, Severity, SourceMap, Span};
 use serde_json::{Value, json};
 
 use super::summary::Summary;
@@ -54,7 +54,7 @@ fn diagnostic(map: &SourceMap, d: &Diagnostic) -> Value {
     })
 }
 
-pub fn value(file: &str, map: &SourceMap, loaded: &Loaded) -> Value {
+pub fn value(file: &str, map: &SourceMap, loaded: &Expanded) -> Value {
     let diagnostics: Vec<Value> = loaded
         .diagnostics
         .iter()
@@ -74,7 +74,7 @@ pub fn value(file: &str, map: &SourceMap, loaded: &Loaded) -> Value {
 }
 
 /// Pretty-printed JSON with a final newline.
-pub fn render(file: &str, map: &SourceMap, loaded: &Loaded) -> String {
+pub fn render(file: &str, map: &SourceMap, loaded: &Expanded) -> String {
     let mut s = serde_json::to_string_pretty(&value(file, map, loaded))
         .expect("a JSON value always serializes");
     s.push('\n');
@@ -84,13 +84,13 @@ pub fn render(file: &str, map: &SourceMap, loaded: &Loaded) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pc_ode::{Code, FixIt, MapLoader, load};
+    use pc_ode::{Code, FixIt, MapLoader, load_expanded};
 
     #[test]
     fn shape_of_an_error_report() {
         let mut map = SourceMap::new();
         let top = map.add("a.ode", "x'=-x\nfoo(\ndone\n");
-        let loaded = load(top, &mut map, &mut MapLoader::new());
+        let loaded = load_expanded(top, &mut map, &mut MapLoader::new());
         let v = value("a.ode", &map, &loaded);
         assert_eq!(v["file"], "a.ode");
         assert_eq!(v["diagnostics"][0]["severity"], "error");

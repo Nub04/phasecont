@@ -10,7 +10,8 @@
 //! [`resolve_includes`] replaces its `#include` lines with the files they
 //! name, [`expand()`] copies its range lines and array blocks once per
 //! index, and [`check()`] resolves names and reports model errors. [`load`]
-//! runs all four. [`write()`] turns a [`Model`] back into `.ode` text that
+//! runs all four, and [`load_expanded`] does the same without keeping the
+//! parsed top file. [`write()`] turns a [`Model`] back into `.ode` text that
 //! parses to the same model.
 
 pub mod ast;
@@ -68,11 +69,48 @@ pub struct Loaded {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// What [`load_expanded`] gives for one model file: [`Loaded`] without the
+/// template.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expanded {
+    /// The model after includes are resolved and arrays are expanded; this
+    /// is what [`check()`] saw.
+    pub expanded: Model,
+    /// What [`check()`] learned about `expanded`.
+    pub info: ModelInfo,
+    /// The diagnostics of every pass, as in [`Loaded::diagnostics`].
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 /// Loads the file `file` of `map`: parses it, resolves its includes through
 /// `loader` (adding each included file to `map`), expands its arrays and
 /// checks the result. The file and its includes share one budget of
 /// [`MAX_TOKENS`] tokens; each file takes the tokens before its `done`.
 pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) -> Loaded {
+    let (template, rest) = load_with(file, map, loader, true);
+    Loaded {
+        template: template.expect("the template is kept"),
+        expanded: rest.expanded,
+        info: rest.info,
+        diagnostics: rest.diagnostics,
+    }
+}
+
+/// [`load`] without the template, for callers that never read it. Each
+/// statement of the top file is dropped once the include and array passes
+/// have taken it, so the template and the expanded model are not both held
+/// whole. The result equals what [`load`] gives, less the template.
+pub fn load_expanded(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) -> Expanded {
+    load_with(file, map, loader, false).1
+}
+
+/// [`load`] that keeps the template only with `keep`.
+fn load_with(
+    file: FileId,
+    map: &mut SourceMap,
+    loader: &mut dyn SourceLoader,
+    keep: bool,
+) -> (Option<Model>, Expanded) {
     let (template, mut diagnostics, mut dropped, used) =
         parser::stmt::parse_bounded(map.text(file), file, true, MAX_DIAGNOSTICS, MAX_TOKENS);
     let tokens_left = if diagnostics.iter().any(|d| d.code == lexer::TOO_MANY_TOKENS) {
@@ -81,15 +119,22 @@ pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) ->
         Some(MAX_TOKENS - used)
     };
     // The include pass hands each statement straight to the expand pass, so
-    // only the template and the expanded list are held whole.
+    // the resolved list is never held whole, and without `keep` neither is
+    // the template.
     let mut included = (Vec::new(), 0);
-    let (expanded, expand_diags, n) = expand::expand_fed(
-        Vec::new(),
-        template.statements.len(),
-        |emit: &mut dyn FnMut(&Stmt)| {
-            included = include::resolve_into(&template, file, map, loader, tokens_left, emit);
-        },
-    );
+    let mut kept = None;
+    let capacity = template.statements.len();
+    let (expanded, expand_diags, n) =
+        expand::expand_fed(Vec::new(), capacity, |emit: &mut dyn FnMut(&Stmt)| {
+            included = if keep {
+                let resolved =
+                    include::resolve_into(&template, file, map, loader, tokens_left, emit);
+                kept = Some(template);
+                resolved
+            } else {
+                include::resolve_into_owned(template, file, map, loader, tokens_left, emit)
+            };
+        });
     let (include_diags, n_included) = included;
     diagnostics.extend(include_diags);
     diagnostics.extend(expand_diags);
@@ -100,10 +145,12 @@ pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) ->
     diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
     diag::cut(&mut diagnostics, MAX_DIAGNOSTICS, &mut dropped);
     let diagnostics = diag::with_summary(diagnostics, dropped, file);
-    Loaded {
-        template,
-        expanded,
-        info,
-        diagnostics,
-    }
+    (
+        kept,
+        Expanded {
+            expanded,
+            info,
+            diagnostics,
+        },
+    )
 }

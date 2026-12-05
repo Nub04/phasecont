@@ -1,6 +1,6 @@
-//! One run of `pc_ode::load` over a document.
+//! One run of `pc_ode::load_expanded` over a document.
 
-use pc_ode::{FileId, Loaded, SourceLoader, SourceMap};
+use pc_ode::{Expanded, FileId, SourceLoader, SourceMap};
 
 /// The result of loading one document, with the source map that the spans in
 /// it refer to.
@@ -9,7 +9,7 @@ pub struct Analysis {
     pub map: SourceMap,
     /// The document itself.
     pub top: FileId,
-    pub loaded: Loaded,
+    pub loaded: Expanded,
 }
 
 impl Analysis {
@@ -26,6 +26,6 @@ impl Analysis {
 pub fn analyze(name: &str, text: String, loader: &mut dyn SourceLoader) -> Analysis {
     let mut map = SourceMap::new();
     let top = map.add(name, text);
-    let loaded = pc_ode::load(top, &mut map, loader);
+    let loaded = pc_ode::load_expanded(top, &mut map, loader);
     Analysis { map, top, loaded }
 }
