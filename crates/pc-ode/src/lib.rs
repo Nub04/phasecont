@@ -36,10 +36,10 @@ pub use diag::{
 };
 pub use expand::{MAX_ARRAY_COPIES, MAX_ARRAY_WORK, MAX_INDEX, expand};
 pub use include::{
-    FsLoader, MAX_INCLUDE_DEPTH, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_INCLUDES,
-    MapLoader, SourceLoader, resolve_includes,
+    FsLoader, MAX_FILE_BYTES, MAX_INCLUDE_DEPTH, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS,
+    MAX_INCLUDES, MapLoader, SourceLoader, resolve_includes,
 };
-pub use lexer::{MAX_LINES, Token, TokenKind, lex};
+pub use lexer::{MAX_LINES, MAX_TOKENS, Token, TokenKind, lex};
 pub use parser::parse;
 #[doc(hidden)]
 pub use parser::parse_expr_text;
@@ -62,16 +62,24 @@ pub struct Loaded {
     /// place keep the order of the passes. There are at most
     /// [`MAX_DIAGNOSTICS`] of them, followed by one error
     /// ([`TOO_MANY_DIAGNOSTICS`]) that counts the rest when there were
-    /// more.
+    /// more. The error of a lexer cap ([`lexer::TOO_MANY_LINES`],
+    /// [`lexer::TOO_MANY_TOKENS`]) is always kept, in place of the last
+    /// diagnostic before it.
     pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Loads the file `file` of `map`: parses it, resolves its includes through
 /// `loader` (adding each included file to `map`), expands its arrays and
-/// checks the result.
+/// checks the result. The file and its includes share one budget of
+/// [`MAX_TOKENS`] tokens; each file takes the tokens before its `done`.
 pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) -> Loaded {
-    let (template, mut diagnostics, mut dropped) =
-        parser::stmt::parse_bounded(map.text(file), file, true, MAX_DIAGNOSTICS);
+    let (template, mut diagnostics, mut dropped, used) =
+        parser::stmt::parse_bounded(map.text(file), file, true, MAX_DIAGNOSTICS, MAX_TOKENS);
+    let tokens_left = if diagnostics.iter().any(|d| d.code == lexer::TOO_MANY_TOKENS) {
+        None
+    } else {
+        Some(MAX_TOKENS - used)
+    };
     // The include pass hands each statement straight to the expand pass, so
     // only the template and the expanded list are held whole.
     let mut included = (Vec::new(), 0);
@@ -79,7 +87,7 @@ pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) ->
         Vec::new(),
         template.statements.len(),
         |emit: &mut dyn FnMut(&Stmt)| {
-            included = include::resolve_into(&template, file, map, loader, emit);
+            included = include::resolve_into(&template, file, map, loader, tokens_left, emit);
         },
     );
     let (include_diags, n_included) = included;
@@ -90,10 +98,7 @@ pub fn load(file: FileId, map: &mut SourceMap, loader: &mut dyn SourceLoader) ->
     diagnostics.extend(check_diags);
     dropped += n;
     diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
-    if diagnostics.len() > MAX_DIAGNOSTICS {
-        dropped += diagnostics.len() - MAX_DIAGNOSTICS;
-        diagnostics.truncate(MAX_DIAGNOSTICS);
-    }
+    diag::cut(&mut diagnostics, MAX_DIAGNOSTICS, &mut dropped);
     let diagnostics = diag::with_summary(diagnostics, dropped, file);
     Loaded {
         template,

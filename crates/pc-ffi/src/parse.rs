@@ -1,5 +1,6 @@
 //! Parsing a model on its own thread and shaping the diagnostics for the C ABI.
 
+use pc_ode::lexer::{TOO_MANY_LINES, TOO_MANY_TOKENS};
 use pc_ode::{MapLoader, SourceMap, load};
 use serde_json::{Value, json};
 
@@ -12,8 +13,9 @@ use crate::sha256::sha256_hex;
 /// Diagnostics returned across the ABI. The rest are counted in `omitted`.
 pub const MAX_ABI_DIAGNOSTICS: usize = 1000;
 
-/// The largest model text the ABI accepts.
-pub const MAX_MODEL_TEXT: usize = 16 * 1024 * 1024;
+/// The largest model text the ABI accepts, the same cap as the files that
+/// `pc-cli` reads.
+pub const MAX_MODEL_TEXT: usize = pc_ode::MAX_FILE_BYTES;
 
 /// The parser and the lowering recurse on nested expressions.
 const PARSE_STACK: usize = 8 * 1024 * 1024;
@@ -45,23 +47,45 @@ pub(crate) fn parse_model(text: String) -> Result<Outcome> {
         .map_err(|_| Error::Internal("the parse thread ended without a result".into()))?
 }
 
-/// Keeps the first `MAX_ABI_DIAGNOSTICS` entries and records how many were dropped.
+/// Whether the entry is the error of a lexer cap (ODE0079, ODE0080), which says why a model is
+/// refused.
+fn is_cap_entry(d: &Value) -> bool {
+    [TOO_MANY_LINES, TOO_MANY_TOKENS]
+        .iter()
+        .any(|code| d["code"].as_str() == Some(code.to_string().as_str()))
+}
+
+/// Keeps the first `MAX_ABI_DIAGNOSTICS` entries and records how many were dropped. A cap error
+/// past the limit takes the place of the last entry kept.
 fn cap(v: &mut Value) {
     let mut omitted = 0;
     if let Some(list) = v.get_mut("diagnostics").and_then(Value::as_array_mut) {
         omitted = list.len().saturating_sub(MAX_ABI_DIAGNOSTICS);
-        list.truncate(MAX_ABI_DIAGNOSTICS);
+        if omitted > 0 {
+            let pinned: Vec<Value> = list
+                .drain(MAX_ABI_DIAGNOSTICS..)
+                .filter(is_cap_entry)
+                .take(MAX_ABI_DIAGNOSTICS)
+                .collect();
+            list.truncate(MAX_ABI_DIAGNOSTICS - pinned.len());
+            list.extend(pinned);
+        }
     }
     v["omitted"] = json!(omitted);
 }
 
-/// The first error as `line:col: message`.
+/// The first error as `line:col: message`, or the first cap error when there is one, since it
+/// says why the model is refused.
 fn first_error(v: &Value) -> String {
-    v["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|d| d["severity"] == "error")
+    let list = v["diagnostics"].as_array();
+    let errors = || {
+        list.into_iter()
+            .flatten()
+            .filter(|d| d["severity"] == "error")
+    };
+    errors()
+        .find(|d| is_cap_entry(d))
+        .or_else(|| errors().next())
         .map(|d| {
             format!(
                 "{}:{}: {}",
@@ -181,6 +205,43 @@ mod tests {
         let mut v = json!({"diagnostics": [1, 2]});
         cap(&mut v);
         assert_eq!(v["omitted"], 0);
+    }
+
+    #[test]
+    fn cap_keeps_a_cap_error_past_the_limit() {
+        let mut list: Vec<Value> = (0..1200)
+            .map(|i| json!({"code": "ODE0012", "severity": "error", "line": i}))
+            .collect();
+        list.push(json!({"code": "ODE0080", "severity": "error", "line": 1200}));
+        let mut v = json!({"diagnostics": list});
+        cap(&mut v);
+        let kept = v["diagnostics"].as_array().unwrap();
+        assert_eq!(kept.len(), 1000);
+        assert_eq!(kept[998]["line"], 998);
+        assert_eq!(kept[999]["code"], "ODE0080");
+        assert_eq!(v["omitted"], 201);
+    }
+
+    #[test]
+    fn the_error_raised_is_a_cap_error_when_there_is_one() {
+        let v = json!({"diagnostics": [
+            {"code": "ODE0040", "severity": "error", "line": 2, "col": 5, "message": "dup"},
+            {"code": "ODE0079", "severity": "error", "line": 9, "col": 1, "message": "lines"},
+        ]});
+        assert_eq!(first_error(&v), "9:1: lines");
+    }
+
+    #[test]
+    fn a_model_over_the_line_cap_says_so_after_many_other_errors() {
+        // Every `par a=1` after the first defines `a` again: 99999 errors
+        // come before the cap, more than the ABI list holds.
+        let text = "par a=1\n".repeat(pc_ode::MAX_LINES) + "x'=-x\n";
+        let o = parse_model(text).unwrap();
+        let msg = o.result.err().unwrap().to_string();
+        assert!(msg.contains("100000 lines"), "{msg}");
+        let list = o.diag["diagnostics"].as_array().unwrap();
+        assert_eq!(list.len(), MAX_ABI_DIAGNOSTICS);
+        assert!(list.iter().any(|d| d["code"] == "ODE0079"));
     }
 
     #[test]

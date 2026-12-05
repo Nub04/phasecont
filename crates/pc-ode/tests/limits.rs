@@ -1,10 +1,13 @@
 //! Limits on the work and the output of one pipeline run: the statement and
 //! size caps of the include pass and the diagnostic caps of every pass.
 
-use pc_ode::lexer::TOO_MANY_LINES;
+use std::path::{Path, PathBuf};
+
+use pc_ode::lexer::{STRAY_CHARACTER, TOO_MANY_LINES, TOO_MANY_TOKENS};
 use pc_ode::{
-    Diagnostic, MAX_DIAGNOSTICS, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_LINES, MapLoader,
-    Severity, SourceMap, TOO_MANY_DIAGNOSTICS, check, expand, load, parse, resolve_includes,
+    Diagnostic, MAX_DIAGNOSTICS, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS, MAX_LINES,
+    MAX_TOKENS, MapLoader, Severity, SourceMap, TOO_MANY_DIAGNOSTICS, TokenKind, check, expand,
+    lex, load, parse, resolve_includes,
 };
 use proptest::prelude::*;
 
@@ -298,6 +301,307 @@ proptest! {
                 text.push_str(b);
                 text.push_str(nl);
             }
+        }
+        if done_after {
+            text.push_str("done");
+            text.push_str(nl);
+        }
+        let loaded = load_text(&text, &[]);
+        prop_assert!(
+            loaded.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "no error in {} diagnostics",
+            loaded.diagnostics.len()
+        );
+    }
+}
+
+/// `special` lines that hold `tokens` tokens in all, 1000 to a line and the
+/// rest on the last: the keyword, then `1`s. The parser keeps each line as
+/// text, with one warning, so the lines cost little beyond their tokens.
+fn token_lines(tokens: usize) -> String {
+    let mut text = String::with_capacity(2 * tokens + 8 * (tokens / 1000 + 1));
+    let mut left = tokens;
+    while left > 0 {
+        let n = left.min(1000);
+        text.push_str("special");
+        for _ in 1..n {
+            text.push_str(" 1");
+        }
+        text.push('\n');
+        left -= n;
+    }
+    text
+}
+
+/// The byte offset of token `k` (from 1) of a `special` line made by
+/// [`token_lines`]: `special` is token 1 and the `1`s follow, two bytes apart.
+fn special_token_at(k: usize) -> usize {
+    assert!(k >= 2);
+    2 * k + 4
+}
+
+fn errors(diags: &[Diagnostic]) -> Vec<&Diagnostic> {
+    diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect()
+}
+
+#[test]
+fn a_file_at_the_token_budget_loads() {
+    let loaded = load_text(&token_lines(MAX_TOKENS), &[]);
+    assert_eq!(count(&loaded.diagnostics, TOO_MANY_TOKENS), 0);
+    assert!(errors(&loaded.diagnostics).is_empty());
+    assert_eq!(loaded.template.statements.len(), MAX_TOKENS / 1000);
+}
+
+#[test]
+fn one_token_past_the_budget_is_refused_and_read_no_further() {
+    let head = token_lines(MAX_TOKENS);
+    let text = head.clone() + "x'=-x\n" + &token_lines(5000);
+    let loaded = load_text(&text, &[]);
+    let errs = errors(&loaded.diagnostics);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].code, TOO_MANY_TOKENS);
+    // It sits on the first token past the budget, the ODE line.
+    assert_eq!(errs[0].span.start, head.len());
+    assert!(errs[0].message.contains("2000000"), "{}", errs[0].message);
+    assert_eq!(loaded.template.statements.len(), MAX_TOKENS / 1000);
+}
+
+#[test]
+fn a_stop_inside_text_kept_as_written_still_refuses() {
+    // The budget runs out in the middle of a `special` line, whose text the
+    // parser keeps as written and whose lexer errors it drops.
+    let head = token_lines(MAX_TOKENS - 500);
+    let text = head.clone() + &token_lines(1000);
+    let loaded = load_text(&text, &[]);
+    let errs = errors(&loaded.diagnostics);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].code, TOO_MANY_TOKENS);
+    assert_eq!(errs[0].span.start, head.len() + special_token_at(501));
+}
+
+#[test]
+fn a_stray_character_past_the_budget_gives_its_own_error_and_the_cap() {
+    let head = token_lines(MAX_TOKENS);
+    let text = head.clone() + "$x\n";
+    let loaded = load_text(&text, &[]);
+    let errs: Vec<_> = errors(&loaded.diagnostics)
+        .iter()
+        .map(|d| (d.code, d.span.start))
+        .collect();
+    assert_eq!(
+        errs,
+        [(STRAY_CHARACTER, head.len()), (TOO_MANY_TOKENS, head.len())]
+    );
+}
+
+#[test]
+fn blank_lines_do_not_count_and_a_comment_counts_one_token() {
+    let lines = token_lines(MAX_TOKENS - 1).replace('\n', "\n\n \t\r\n");
+    let at = lines + "# a comment of several words\n";
+    let loaded = load_text(&at, &[]);
+    assert_eq!(count(&loaded.diagnostics, TOO_MANY_TOKENS), 0);
+    let past = at.clone() + "# one more\n";
+    let loaded = load_text(&past, &[]);
+    let errs = errors(&loaded.diagnostics);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(
+        (errs[0].code, errs[0].span.start),
+        (TOO_MANY_TOKENS, at.len())
+    );
+}
+
+#[test]
+fn tokens_after_an_early_done_do_not_refuse_the_model() {
+    let text = "x'=-x\ndone\n".to_string() + &token_lines(MAX_TOKENS + 1000);
+    let loaded = load_text(&text, &[]);
+    assert!(loaded.diagnostics.is_empty(), "{:#?}", loaded.diagnostics);
+    assert_eq!(loaded.expanded.statements.len(), 2);
+}
+
+#[test]
+fn a_file_over_both_caps_gives_one_cap_error() {
+    // The budget first, then more lines than the line cap.
+    let budget_first = token_lines(MAX_TOKENS + 1) + &"# c\n".repeat(MAX_LINES);
+    // The line cap first, then more tokens than the budget.
+    let lines_first = "# c\n".repeat(MAX_LINES) + &token_lines(MAX_TOKENS + 1);
+    // Both on the same token: 20 tokens to a line.
+    let line = "special".to_string() + &" 1".repeat(19) + "\n";
+    let both = line.repeat(MAX_LINES + 1);
+    for (text, code) in [
+        (budget_first, TOO_MANY_TOKENS),
+        (lines_first, TOO_MANY_LINES),
+        (both, TOO_MANY_LINES),
+    ] {
+        let loaded = load_text(&text, &[]);
+        let caps = count(&loaded.diagnostics, TOO_MANY_LINES)
+            + count(&loaded.diagnostics, TOO_MANY_TOKENS);
+        assert_eq!((caps, count(&loaded.diagnostics, code)), (1, 1), "{code}");
+    }
+}
+
+#[test]
+fn the_cap_error_survives_more_than_the_diagnostic_limit_before_it() {
+    // 20000 parser warnings, one per `special` line, then the token past the
+    // budget: the cap error takes the place of the last warning kept.
+    let line = "special".to_string() + &" 1".repeat(99) + "\n";
+    let warned = line.repeat(MAX_TOKENS / 100) + "x'=-x\n";
+    let loaded = load_text(&warned, &[]);
+    let d = &loaded.diagnostics;
+    assert_eq!(count(d, TOO_MANY_TOKENS), 1);
+    assert_eq!(d.len(), MAX_DIAGNOSTICS + 1);
+    assert_eq!(d[MAX_DIAGNOSTICS - 1].code, TOO_MANY_TOKENS);
+    assert_eq!(
+        dropped_in(&d[MAX_DIAGNOSTICS]),
+        MAX_TOKENS / 100 - (MAX_DIAGNOSTICS - 1)
+    );
+
+    // Two million lexer errors, one per stray character, before it.
+    let line = "$".to_string() + &" $".repeat(99) + "\n";
+    let strays = line.repeat(MAX_TOKENS / 100) + "x'=-x\n";
+    let loaded = load_text(&strays, &[]);
+    assert_eq!(count(&loaded.diagnostics, TOO_MANY_TOKENS), 1);
+
+    // The same through the line cap.
+    let lines = "par a=1\n".repeat(MAX_LINES) + "x'=-x\n";
+    let loaded = load_text(&lines, &[]);
+    assert_eq!(count(&loaded.diagnostics, TOO_MANY_LINES), 1);
+}
+
+#[test]
+fn a_main_file_and_its_includes_share_the_budget() {
+    // The main file leaves 99 tokens: `#include a.ode` is one, a comment.
+    let main = token_lines(MAX_TOKENS - 100) + "#include a.ode\n";
+    let fits = [("a.ode".to_string(), token_lines(99))];
+    let loaded = load_text(&main, &fits);
+    assert!(
+        errors(&loaded.diagnostics).is_empty(),
+        "{:#?}",
+        errors(&loaded.diagnostics)
+    );
+
+    let over = [("a.ode".to_string(), token_lines(200))];
+    let loaded = load_text(&main, &over);
+    let errs = errors(&loaded.diagnostics);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].code, TOO_MANY_TOKENS);
+    // The error is in the included file, where the total passes the budget.
+    assert_ne!(errs[0].span.file, pc_ode::FileId(0));
+    assert_eq!(errs[0].span.start, special_token_at(100));
+}
+
+#[test]
+fn a_tail_after_done_takes_no_budget_from_the_includes() {
+    let main = "#include a.ode\nx'=-x\ndone\n".to_string() + &token_lines(MAX_TOKENS);
+    let files = [("a.ode".to_string(), token_lines(1000))];
+    let loaded = load_text(&main, &files);
+    assert!(
+        errors(&loaded.diagnostics).is_empty(),
+        "{:#?}",
+        errors(&loaded.diagnostics)
+    );
+}
+
+/// Every `.ode` file of the repository, outside build and tool folders.
+fn repo_ode_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                let skip = name.starts_with('.')
+                    || matches!(name.as_ref(), "target" | "node_modules" | "graphify-out");
+                if !skip {
+                    walk(&path, out);
+                }
+            } else if name.ends_with(".ode") {
+                out.push(path);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut out = Vec::new();
+    walk(&root, &mut out);
+    out
+}
+
+#[test]
+fn the_budget_is_ten_times_the_largest_model_of_the_repository() {
+    let files = repo_ode_files();
+    assert!(files.len() >= 500, "found only {} .ode files", files.len());
+    let mut largest = (0, PathBuf::new());
+    for path in files {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut map = SourceMap::new();
+        let id = map.add("model.ode", text.as_str());
+        let (tokens, _) = lex(id, map.text(id));
+        let n = tokens
+            .iter()
+            .filter(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof))
+            .count();
+        if n > largest.0 {
+            largest = (n, path);
+        }
+    }
+    assert!(
+        10 * largest.0 <= MAX_TOKENS,
+        "{} has {} tokens",
+        largest.1.display(),
+        largest.0
+    );
+}
+
+/// Lines for the token budget proptest, with the tokens each holds. `{i}`
+/// is the line number, so no name is defined twice, and `{nl}` the line
+/// break of the case.
+const TOKEN_LINES: &[(&str, usize)] = &[
+    ("x{i}'=-x{i}", 5),
+    ("par p{i}=1", 4),
+    ("# c {i}", 1),
+    ("aux a{i}=1+2*3", 8),
+    ("init x{i}=1", 4),
+    ("aux b{i}=1+\\{nl}2", 6),
+    ("", 0),
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 8, ..ProptestConfig::default() })]
+
+    /// A text with more than `MAX_TOKENS` tokens, and no `done` before the
+    /// stop, always carries an error, whatever its line breaks and line
+    /// kinds, and whether a `done` follows. Each round of the pattern ends
+    /// with a `special` line of 300 tokens, so the budget, not the line
+    /// cap, is what stops most cases.
+    #[test]
+    fn a_text_over_the_token_budget_with_no_early_done_carries_an_error(
+        pattern in prop::collection::vec(0..TOKEN_LINES.len(), 0..12),
+        extra in 1usize..64,
+        nl in prop::sample::select(vec!["\n", "\r\n", "\r"]),
+        done_after in any::<bool>(),
+    ) {
+        let special = "special".to_string() + &" 1".repeat(299);
+        let mut text = String::new();
+        let mut tokens = 0;
+        let mut i = 0;
+        while tokens <= MAX_TOKENS + extra {
+            for &kind in &pattern {
+                let (line, n) = TOKEN_LINES[kind];
+                text.push_str(&line.replace("{i}", &i.to_string()).replace("{nl}", nl));
+                text.push_str(nl);
+                tokens += n;
+                i += 1;
+            }
+            text.push_str(&special);
+            text.push_str(nl);
+            tokens += 300;
         }
         if done_after {
             text.push_str("done");

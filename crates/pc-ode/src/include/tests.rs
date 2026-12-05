@@ -1049,3 +1049,43 @@ fn blank_quoted_name() {
         assert!(resolved.statements.is_empty());
     }
 }
+
+#[test]
+fn fs_loader_reads_at_most_the_text_cap() {
+    let tmp = TempDir::new("big");
+    let at_cap = "#".repeat(MAX_FILE_BYTES);
+    tmp.write("at.ode", &at_cap);
+    tmp.write("over.ode", &(at_cap + "\n"));
+    tmp.write("main.ode", "#include over.ode\n");
+    let mut map = SourceMap::new();
+    let mut loader = FsLoader::new();
+    let id = loader.load_top(&mut map, tmp.0.join("at.ode")).unwrap();
+    assert_eq!(map.text(id).len(), MAX_FILE_BYTES);
+    let err = loader
+        .load_top(&mut map, tmp.0.join("over.ode"))
+        .unwrap_err();
+    assert!(
+        err.ends_with("over.ode: the file is larger than 16 MiB"),
+        "{err}"
+    );
+
+    // An included file over the cap cannot be read either.
+    let top = loader.load_top(&mut map, tmp.0.join("main.ode")).unwrap();
+    let (model, _) = parse(map.text(top), top);
+    let (_, diags) = resolve_includes(&model, top, &mut map, &mut loader);
+    assert_eq!(codes(&diags), [INCLUDE_UNREADABLE]);
+    assert!(
+        diags[0].message.contains("larger than 16 MiB"),
+        "{}",
+        diags[0].message
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fs_loader_stops_reading_a_file_with_no_end() {
+    let err = FsLoader::new()
+        .load_top(&mut SourceMap::new(), "/dev/zero")
+        .unwrap_err();
+    assert!(err.ends_with("the file is larger than 16 MiB"), "{err}");
+}

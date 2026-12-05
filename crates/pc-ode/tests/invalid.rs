@@ -33,11 +33,21 @@ const BUILT_IN: &[(u16, &str, &str)] = &[(
 /// A code, a function that builds the input text, and the reason.
 type Generated = (u16, fn() -> String, &'static str);
 
-const GENERATED: &[Generated] = &[(
-    79,
-    || "# ODE0079 too many lines\n".to_string() + &"#\n".repeat(pc_ode::MAX_LINES),
-    "the input passes the cap of lines that hold a token, about 200 KB of `#` lines",
-)];
+const GENERATED: &[Generated] = &[
+    (
+        79,
+        || "# ODE0079 too many lines\n".to_string() + &"#\n".repeat(pc_ode::MAX_LINES),
+        "the input passes the cap of lines that hold a token, about 200 KB of `#` lines",
+    ),
+    (
+        80,
+        || {
+            let line = "special".to_string() + &" 1".repeat(999) + "\n";
+            "# ODE0080 too many tokens\n".to_string() + &line.repeat(pc_ode::MAX_TOKENS / 1000 + 1)
+        },
+        "the input passes the token budget, about 4 MB of `special` lines",
+    ),
+];
 
 /// Codes that the parser no longer gives. The number stays in `CODES` so that
 /// it is never reused, and the code has no invalid file.

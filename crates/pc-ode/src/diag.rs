@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::lexer::is_cap_error;
 use crate::span::Span;
 
 /// How serious a diagnostic is.
@@ -95,11 +96,19 @@ pub(crate) struct Sink {
 }
 
 impl Sink {
+    /// Stores `d` or counts it. When the sink is full, a cap error
+    /// ([`is_cap_error`]) takes the place of the last diagnostic stored
+    /// that is not one.
     pub(crate) fn push(&mut self, d: Diagnostic) {
         if self.items.len() < MAX_DIAGNOSTICS {
             self.items.push(d);
-        } else {
-            self.dropped += 1;
+            return;
+        }
+        self.dropped += 1;
+        if is_cap_error(&d)
+            && let Some(slot) = self.items.iter_mut().rev().find(|x| !is_cap_error(x))
+        {
+            *slot = d;
         }
     }
 
@@ -124,13 +133,34 @@ impl Sink {
 }
 
 /// Sorts `diags` stably by start offset, keeps the first `cap` and
-/// adds the rest to `dropped`.
+/// adds the rest to `dropped` (see [`cut`]).
 pub(crate) fn keep_first(diags: &mut Vec<Diagnostic>, cap: usize, dropped: &mut usize) {
     diags.sort_by_key(|d| d.span.start);
-    if diags.len() > cap {
-        *dropped += diags.len() - cap;
-        diags.truncate(cap);
+    cut(diags, cap, dropped);
+}
+
+/// Keeps the first `cap` of the sorted `diags` and adds the rest to
+/// `dropped`. A cap error ([`is_cap_error`]) past the cut takes the place of
+/// the last one kept, since it says why the model is refused; it sits at the
+/// stop of its file, so the list stays sorted.
+pub(crate) fn cut(diags: &mut Vec<Diagnostic>, cap: usize, dropped: &mut usize) {
+    if diags.len() <= cap {
+        return;
     }
+    *dropped += diags.len() - cap;
+    let mut pinned: Vec<Diagnostic> = diags.drain(cap..).filter(is_cap_error).collect();
+    // Make room by dropping the last kept diagnostics that are not cap errors.
+    let mut i = diags.len();
+    let mut need = pinned.len();
+    while need > 0 && i > 0 {
+        i -= 1;
+        if !is_cap_error(&diags[i]) {
+            diags.remove(i);
+            need -= 1;
+        }
+    }
+    pinned.truncate(pinned.len() - need);
+    diags.extend(pinned);
 }
 
 /// Holds the `cap` diagnostics of one pass that come first by start
@@ -444,6 +474,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Error,
         "more lines that hold a statement or a comment than the limit",
     ),
+    (Code(80), Severity::Error, "more tokens than the limit"),
 ];
 
 #[cfg(test)]

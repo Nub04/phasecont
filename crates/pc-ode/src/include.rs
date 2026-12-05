@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use crate::ast::{Model, Stmt, StmtKind};
 use crate::diag::{Code, Diagnostic, FixIt, MAX_DIAGNOSTICS, Sink, with_summary};
+use crate::lexer::{MAX_TOKENS, TOO_MANY_TOKENS};
 use crate::parser::stmt::MALFORMED_STATEMENT;
 use crate::parser::stmt::parse_bounded;
 use crate::span::{FileId, SourceMap, Span};
@@ -57,6 +58,12 @@ pub const MAX_INCLUDED_STATEMENTS: usize = 100_000;
 /// does not bound the work, since one statement can be a megabyte long; the
 /// syntax tree takes several hundred bytes of memory per byte of text.
 pub const MAX_INCLUDED_BYTES: usize = 1024 * 1024;
+
+/// The largest file [`FsLoader`] reads, top file or included file: 16 MiB,
+/// the same cap as the model text that `pc-ffi` takes from MATLAB. With it,
+/// [`crate::MAX_TOKENS`] bounds the memory of a load from disk too, since a
+/// file of long names would otherwise hold more text per token.
+pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Supplies the text of included files.
 pub trait SourceLoader {
@@ -216,9 +223,27 @@ fn drive_relative(path: &Path) -> Option<String> {
     ))
 }
 
-/// Reads `path`. The error names the path.
+/// Reads `path`, at most [`MAX_FILE_BYTES`] of it. The error names the path.
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", show(&path.display().to_string())))
+    use std::io::Read as _;
+    let failed = |e: std::io::Error| format!("{}: {e}", show(&path.display().to_string()));
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "{}: the file is larger than {} MiB",
+            show(&path.display().to_string()),
+            MAX_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        failed(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        ))
+    })
 }
 
 /// `path` without its `.` components. `..` is kept.
@@ -313,6 +338,13 @@ fn show(text: &str) -> String {
 /// past the limit is reported once ([`INCLUDE_TOO_MUCH`]); it and every
 /// later include are dropped, with no other diagnostic and no loader call.
 ///
+/// The included files share one token budget ([`crate::MAX_TOKENS`]): each
+/// is read with what the files before it left, and takes the tokens before
+/// its `done`. The file where the total passes the budget gets the error
+/// ([`crate::lexer::TOO_MANY_TOKENS`]); every later include is dropped with
+/// no other diagnostic and no loader call. [`crate::load`] counts the top
+/// file in the same budget.
+///
 /// The list holds at most [`crate::diag::MAX_DIAGNOSTICS`] diagnostics; if there were
 /// more, an error ends it that counts the rest.
 pub fn resolve_includes(
@@ -334,7 +366,7 @@ pub(crate) fn resolve_counted(
     loader: &mut dyn SourceLoader,
 ) -> (Model, Vec<Diagnostic>, usize) {
     let mut statements = Vec::with_capacity(model.statements.len());
-    let (diags, dropped) = resolve_into(model, file, map, loader, &mut |stmt| {
+    let (diags, dropped) = resolve_into(model, file, map, loader, Some(MAX_TOKENS), &mut |stmt| {
         statements.push(stmt.clone())
     });
     (
@@ -350,11 +382,15 @@ pub(crate) fn resolve_counted(
 /// [`resolve_counted`] that hands each statement of the result to `out`, in
 /// order, instead of collecting copies. [`crate::load`] passes them straight
 /// to the expand pass, so the resolved list is never held whole.
+///
+/// `tokens_left` is what the top file left of the token budget, or `None`
+/// when the top file used it up and reported it: then no include is read.
 pub(crate) fn resolve_into(
     model: &Model,
     file: FileId,
     map: &mut SourceMap,
     loader: &mut dyn SourceLoader,
+    tokens_left: Option<usize>,
     out: &mut dyn FnMut(&Stmt),
 ) -> (Vec<Diagnostic>, usize) {
     let name = map.name(file).to_string();
@@ -375,6 +411,7 @@ pub(crate) fn resolve_into(
         too_many: false,
         emitted: (0, 0),
         too_much: false,
+        tokens_left,
     };
     resolver.statements(&model.statements, out);
     resolver.diags.finish()
@@ -419,6 +456,9 @@ struct Resolver<'a> {
     emitted: (usize, usize),
     /// Whether the statement limit was reached.
     too_much: bool,
+    /// What is left of the token budget of the load, or `None` once a file
+    /// passed it and reported it.
+    tokens_left: Option<usize>,
 }
 
 impl Resolver<'_> {
@@ -469,6 +509,11 @@ impl Resolver<'_> {
         if !self.counted(stmt) {
             return;
         }
+        // A file passed the token budget, so the model is refused: read no
+        // more files.
+        let Some(tokens_left) = self.tokens_left else {
+            return;
+        };
         let Some(path) = self.unquote(path, path_span) else {
             return;
         };
@@ -504,8 +549,13 @@ impl Resolver<'_> {
         }
         if !self.parsed.contains_key(&key) {
             let id = self.map.add(name.clone(), text);
-            let (mut model, diags, dropped) =
-                parse_bounded(self.map.text(id), id, false, MAX_DIAGNOSTICS);
+            let (mut model, diags, dropped, used) =
+                parse_bounded(self.map.text(id), id, false, MAX_DIAGNOSTICS, tokens_left);
+            self.tokens_left = if diags.iter().any(|d| d.code == TOO_MANY_TOKENS) {
+                None
+            } else {
+                Some(tokens_left - used)
+            };
             for d in diags {
                 self.diags.push(d);
             }

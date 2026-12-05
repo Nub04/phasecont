@@ -28,6 +28,8 @@ pub const BACKSLASH_TEXT: Code = Code(75);
 pub const BACKSLASH_COMMENT: Code = Code(76);
 /// A file with more than [`MAX_LINES`] lines that hold a token.
 pub const TOO_MANY_LINES: Code = Code(79);
+/// A load whose files hold more than [`MAX_TOKENS`] tokens.
+pub const TOO_MANY_TOKENS: Code = Code(80);
 
 /// The most lines of one file that hold a token (a statement, part of one, or
 /// a `#` comment). A line joined to the one before by a backslash counts with
@@ -41,6 +43,19 @@ pub const TOO_MANY_LINES: Code = Code(79);
 /// before the limit: the parser drops what lies after `done`, the error
 /// included.
 pub const MAX_LINES: usize = 100_000;
+
+/// The most tokens one load reads: names, numbers, operators, `#` comments
+/// (one token each) and stray characters, but not line breaks. It bounds the
+/// memory of a load, since every later pass is linear in the tokens, except
+/// for array blocks, which [`MAX_ARRAY_WORK`](crate::MAX_ARRAY_WORK) bounds
+/// (owner-confirmed value, 2026-12-04; the largest tracked model has about
+/// 10,000 tokens). The files of one load share it: an included file is read
+/// with what the files before it left, and a file counts only the tokens
+/// before its `done`. The lexer stops at the first token past it and
+/// reports [`TOO_MANY_TOKENS`], so the model is refused, unless a `done`
+/// comes before the stop: the parser drops what lies after `done`, the
+/// error included.
+pub const MAX_TOKENS: usize = 2_000_000;
 
 /// What a token is. Text is not stored, except for names: the spelling comes
 /// from the token's span.
@@ -128,12 +143,27 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 /// and does not join the next line; an included file has no such line
 /// (probes `backslash-comment-line1` and `backslash-comment-inc`).
 pub(crate) fn lex_file(file: FileId, text: &str, main: bool) -> (Vec<Token>, Vec<Diagnostic>) {
-    let (tokens, diags, _) = lex_bounded(file, text, main, usize::MAX, None, false);
+    let (tokens, diags, _) = lex_bounded(file, text, main, usize::MAX, MAX_TOKENS, None, false);
     (tokens, diags)
 }
 
+/// Whether `d` is the error of a cap that stops the lexer
+/// ([`TOO_MANY_LINES`] or [`TOO_MANY_TOKENS`]). The diagnostic caps keep it,
+/// since it says why the model is refused.
+pub(crate) fn is_cap_error(d: &Diagnostic) -> bool {
+    matches!(d.code, TOO_MANY_LINES | TOO_MANY_TOKENS)
+}
+
+/// Whether `kind` counts toward [`MAX_TOKENS`]: every token but line breaks
+/// and the end.
+pub(crate) fn counts_toward_budget(kind: &TokenKind) -> bool {
+    !matches!(kind, TokenKind::Newline | TokenKind::Eof)
+}
+
 /// Byte ranges where lexer diagnostics are not wanted: the backslash warnings
-/// are dropped inside `dead`, every other diagnostic inside `raw` or `dead`.
+/// and the cap errors are dropped inside `dead`, every other diagnostic
+/// inside `raw` or `dead`. A cap can stop the lexer in the middle of text
+/// that the parser keeps as written, and the model must still be refused.
 pub(crate) struct Unwanted<'a> {
     pub(crate) raw: &'a [(usize, usize)],
     pub(crate) dead: &'a [(usize, usize)],
@@ -142,7 +172,7 @@ pub(crate) struct Unwanted<'a> {
 impl Unwanted<'_> {
     pub(crate) fn contains(&self, d: &Diagnostic) -> bool {
         let start = d.span.start;
-        if matches!(d.code, BACKSLASH_TEXT | BACKSLASH_COMMENT) {
+        if matches!(d.code, BACKSLASH_TEXT | BACKSLASH_COMMENT) || is_cap_error(d) {
             in_ranges(self.dead, start)
         } else {
             in_ranges(self.raw, start)
@@ -162,12 +192,16 @@ pub(crate) fn in_ranges(ranges: &[(usize, usize)], offset: usize) -> bool {
 /// order. A diagnostic that `unwanted` contains is neither held nor counted.
 /// With `one_newline`, a run of line breaks gives one `Newline` token, the
 /// first: the parser skips such runs, so it reads the same statements, and a
-/// file of blank lines holds one token instead of one per line.
+/// file of blank lines holds one token instead of one per line. The lexer
+/// reads at most `budget` tokens that count toward [`MAX_TOKENS`] and stops
+/// at the next one with [`TOO_MANY_TOKENS`]; an included file (`main`
+/// false) gets what the files before it left.
 pub(crate) fn lex_bounded(
     file: FileId,
     text: &str,
     main: bool,
     cap: usize,
+    budget: usize,
     unwanted: Option<&Unwanted>,
     one_newline: bool,
 ) -> (Vec<Token>, Vec<Diagnostic>, usize) {
@@ -183,6 +217,8 @@ pub(crate) fn lex_bounded(
         diags: Keeper::new(cap),
         unwanted,
         lines: 0,
+        tokens_left: budget,
+        main,
         stopped: None,
         one_newline,
     };
@@ -211,7 +247,12 @@ struct Lexer<'a, 'u> {
     unwanted: Option<&'u Unwanted<'u>>,
     /// Lines that hold a token so far.
     lines: usize,
-    /// Where the lexer stopped at [`MAX_LINES`]; nothing after it is read.
+    /// Tokens that may still be read (see [`MAX_TOKENS`]).
+    tokens_left: usize,
+    /// The text is a main file, not an included one.
+    main: bool,
+    /// Where the lexer stopped at [`MAX_LINES`] or [`MAX_TOKENS`]; nothing
+    /// after it is read.
     stopped: Option<usize>,
     /// Keep only the first `Newline` token of a run (see [`lex_bounded`]).
     one_newline: bool,
@@ -314,6 +355,23 @@ impl Lexer<'_, '_> {
                 self.stopped = Some(start);
                 return;
             }
+        }
+        if counts_toward_budget(&kind) {
+            if self.tokens_left == 0 {
+                let whose = if self.main {
+                    "the file has"
+                } else {
+                    "this file and the files read before it have"
+                };
+                let message = format!(
+                    "{whose} more than {MAX_TOKENS} tokens (names, numbers, operators and \
+                     comments); nothing from here on is read, and the model is refused"
+                );
+                self.error(TOO_MANY_TOKENS, start, end, message);
+                self.stopped = Some(start);
+                return;
+            }
+            self.tokens_left -= 1;
         }
         if kind == TokenKind::Newline {
             self.active_comment = false;

@@ -17,7 +17,7 @@ use crate::ast::{
     Stmt, StmtKind, Unsupported, Value,
 };
 use crate::diag::{Code, Diagnostic, FixIt, keep_first};
-use crate::lexer::{Token, TokenKind, Unwanted, lex_bounded};
+use crate::lexer::{MAX_TOKENS, Token, TokenKind, Unwanted, counts_toward_budget, lex_bounded};
 use crate::options::is_known_option;
 use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
 use crate::parser::{ExprCursor, parse_expr, parse_index, parse_name};
@@ -168,10 +168,12 @@ fn keyword_of(key: &str) -> Option<Keyword> {
 /// Lexer diagnostics inside text kept raw (an `@` or `set` value, an active
 /// comment, an unsupported statement) or after `done` are dropped, since
 /// that text is not read as tokens. The two backslash warnings
-/// ([`BACKSLASH_TEXT`], [`BACKSLASH_COMMENT`]) are the exception: they stay
-/// inside raw text, because XPPAUT drops the text there too, and go only
-/// after `done` and in an old-style file, where nothing is read. An
-/// old-style file gives one error and an empty model.
+/// ([`BACKSLASH_TEXT`], [`BACKSLASH_COMMENT`]) and the errors of the lexer
+/// caps (`TOO_MANY_LINES`, `TOO_MANY_TOKENS`) are the exception: they stay
+/// inside raw text, because XPPAUT drops the text there too or because the
+/// model is refused, and go only after `done` and in an old-style file,
+/// where nothing is read. An old-style file gives one error and an empty
+/// model.
 ///
 /// The text is taken as a main file, so a comment on its first line keeps a
 /// backslash as text (see [`crate::lexer::lex_file`]).
@@ -182,7 +184,7 @@ pub fn parse(src: &str, file: FileId) -> (Model, Vec<Diagnostic>) {
 /// [`parse`] for the text of a main file (`main` true) or of an included
 /// file (`main` false).
 pub(crate) fn parse_file(src: &str, file: FileId, main: bool) -> (Model, Vec<Diagnostic>) {
-    let (model, diags, _) = parse_bounded(src, file, main, usize::MAX);
+    let (model, diags, _, _) = parse_bounded(src, file, main, usize::MAX, MAX_TOKENS);
     (model, diags)
 }
 
@@ -192,14 +194,20 @@ pub(crate) fn parse_file(src: &str, file: FileId, main: bool) -> (Model, Vec<Dia
 /// offset (at most `2 * cap`), and the number of diagnostics that it counted
 /// instead of returning. Cutting the returned list at `cap` gives what the
 /// unbounded path gives, and the count plus the cut is its total less `cap`.
-/// With a `cap` of `usize::MAX` nothing is dropped.
+/// With a `cap` of `usize::MAX` nothing is dropped. A cap error of the lexer
+/// is kept in place of the last diagnostic (see [`crate::diag::cut`]).
+///
+/// The lexer reads at most `budget` tokens (see [`MAX_TOKENS`]). The last
+/// number returned is how many of them come before the text that `done`
+/// ends, which is what this file takes from the budget of its load.
 pub(crate) fn parse_bounded(
     src: &str,
     file: FileId,
     main: bool,
     cap: usize,
-) -> (Model, Vec<Diagnostic>, usize) {
-    let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, None, true);
+    budget: usize,
+) -> (Model, Vec<Diagnostic>, usize, usize) {
+    let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, budget, None, true);
     let mut p = StmtParser {
         file,
         text: src,
@@ -223,7 +231,7 @@ pub(crate) fn parse_bounded(
     // stays, so lex again with the ranges applied before the cap. The tokens
     // are the same both times.
     let (lex_diags, mut dropped) = if lex_dropped > 0 {
-        let (_, diags, dropped) = lex_bounded(file, src, main, cap, Some(&unwanted), true);
+        let (_, diags, dropped) = lex_bounded(file, src, main, cap, budget, Some(&unwanted), true);
         (diags, dropped)
     } else {
         (lex_diags, 0)
@@ -239,7 +247,18 @@ pub(crate) fn parse_bounded(
     dropped += p.dropped;
     diags.extend(p_diags);
     diags.sort_by_key(|d| d.span.start);
-    (model, diags, dropped)
+    // The text after `done` (or the whole of an old-style file) is a dead
+    // range that runs past the end of the text.
+    let tail = dead
+        .last()
+        .filter(|&&(_, end)| end > src.len())
+        .map_or(src.len() + 1, |&(start, _)| start);
+    let used = tokens
+        .iter()
+        .take_while(|t| t.span.start < tail)
+        .filter(|t| counts_toward_budget(&t.kind))
+        .count();
+    (model, diags, dropped, used)
 }
 
 /// Sorts half-open byte ranges and merges the ones that overlap or touch.
