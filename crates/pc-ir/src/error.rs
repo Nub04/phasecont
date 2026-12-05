@@ -44,12 +44,12 @@ impl std::fmt::Display for IrError {
 
 impl std::error::Error for IrError {}
 
-/// The most lowering errors that `join_messages` names. Not owner-confirmed: the largest count
+/// The most lowering errors that `join_messages` names. Owner-confirmed 2026-12-05; the largest count
 /// in the 667 test and study files is 12.
 pub const MAX_JOINED_ERRORS: usize = 50;
 
 /// The most bytes of the messages that `join_messages` keeps, before the count of the rest.
-/// Not owner-confirmed. A message can repeat a statement of the model.
+/// Owner-confirmed 2026-12-05. A message can repeat a statement of the model.
 pub const MAX_JOINED_BYTES: usize = 16 * 1024;
 
 /// The messages of `errs` joined with "; " into one error string: the first messages in order,

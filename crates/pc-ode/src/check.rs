@@ -306,7 +306,7 @@ fn clip_quoted(message: String) -> String {
 }
 
 /// The most members of a cycle (ODE0043, ODE0047) that its error names and notes; the rest
-/// are counted. Not owner-confirmed: the largest cycle in the 667 test and study files has 2.
+/// are counted. Owner-confirmed 2026-12-05; the largest cycle in the 667 test and study files has 2.
 pub const MAX_CYCLE_NAMES: usize = 20;
 
 /// The start of the note that names the copy a diagnostic comes from.

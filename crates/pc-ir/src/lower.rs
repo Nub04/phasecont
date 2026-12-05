@@ -221,7 +221,7 @@ struct Frame {
 }
 
 /// Most expansions the call memo of one `Lw` keeps. A miss is always correct, so the cap
-/// only bounds memory. Not owner-confirmed.
+/// only bounds memory. Owner-confirmed 2026-12-05.
 const MAX_CALL_MEMO: usize = 100_000;
 
 /// [`MAX_CALL_MEMO`], or the lower test value of `CALL_MEMO_CAP` in tests.

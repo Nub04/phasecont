@@ -218,7 +218,7 @@ impl Checkpoint {
 /// [`Dag`]). A grid of distinct constant calls over a few operands, such as
 /// `besselj(n, x)` for many `n` and `x`, folds to few nodes, so a bound of the node count
 /// alone would drop most of them. 10000 kept folds raised the peak of `pc-cli ir` by under
-/// 1 MiB. Not owner-confirmed.
+/// 1 MiB. Owner-confirmed 2026-12-05.
 pub(crate) const MIN_FOLDS_KEPT: usize = 1 << 16;
 
 #[derive(Clone)]
