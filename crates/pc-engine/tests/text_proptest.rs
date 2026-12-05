@@ -1,0 +1,155 @@
+//! Item 8 of the model-file safety list, end to end (advisor ruling of 2026-12-05, not owner
+//! approval): random statement lines go through loading, lowering and both evaluators. A text
+//! that loads without errors builds or is refused without a panic, and when the JIT and the
+//! f64 interpreter both build, their `F` agree at one point.
+
+mod common;
+
+use common::ulp_dist;
+use pc_engine::{EngineError, Evaluator, build_allowing_t};
+use pc_ir::EntryKind;
+use pc_ode::{MapLoader, Severity, SourceMap, load_expanded};
+use proptest::prelude::*;
+
+/// Heads of statements, as in the line generator of `pc-ode/tests/robust.rs`.
+const HEADS: &[&str] = &[
+    "x'=",
+    "y'=",
+    "par p=",
+    "par p=1, q=",
+    "aux a=",
+    "init x=",
+    "f(u)=",
+    "g(u,v)=",
+    "w=",
+    "x[1..3]'=",
+    "z[j]=",
+    "number n=",
+    "x(t+1)=",
+    "@ total=",
+    "table tb % 3 0 1 ",
+    "global 1 x-1 {x=0}",
+    "#include inc.ode",
+    "wiener ",
+    "set s {p=2}",
+    "#",
+];
+
+/// Pieces of formulas, as in `pc-ode/tests/robust.rs`.
+const BODY: &[&str] = &[
+    "x", "y", "p", "q", "u", "v", "t", "j", "a", "n", "tb(", "f(", "g(", "1", "0.5", "1e309", "+",
+    "-", "*", "/", "^", "(", ")", ",", "sin(", "besselj(", "delay(", "heav(", "[j]", "[j-1]",
+    "if(", ")then(", ")else(", "<", "&", " ",
+];
+
+/// A line of the generator of `pc-ode/tests/robust.rs`: a head and up to 11 pieces.
+fn line() -> impl Strategy<Value = String> {
+    (
+        prop::sample::select(HEADS),
+        prop::collection::vec(prop::sample::select(BODY), 0..12),
+    )
+        .prop_map(|(head, body)| format!("{head}{}", body.concat()))
+}
+
+/// A well-formed formula over `leaves`, so that most texts load clean and reach the
+/// evaluators, which the pieces alone rarely do.
+fn formula(leaves: &'static [&'static str]) -> impl Strategy<Value = String> {
+    let leaf = prop::sample::select(leaves).prop_map(str::to_owned);
+    leaf.prop_recursive(4, 24, 3, |inner| {
+        prop_oneof![
+            (
+                inner.clone(),
+                prop::sample::select(&["+", "-", "*", "/", "^", "<"][..]),
+                inner.clone()
+            )
+                .prop_map(|(a, op, b)| format!("({a}{op}{b})")),
+            (
+                prop::sample::select(&["sin", "exp", "ln", "sqrt", "abs", "heav", "atan"][..]),
+                inner.clone()
+            )
+                .prop_map(|(f, a)| format!("{f}({a})")),
+            (inner.clone(), inner.clone(), inner.clone())
+                .prop_map(|(c, a, b)| format!("if({c})then({a})else({b})")),
+            inner.clone().prop_map(|a| format!("f({a})")),
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("max({a},{b})")),
+        ]
+    })
+}
+
+/// The names a formula of `w` reads, and those an equation reads.
+const W_LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2"];
+const LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2", "w"];
+
+/// A clean model of two equations, a fixed variable, a function and two parameters, with up
+/// to two lines of the `robust.rs` generator put in at random places.
+fn text() -> impl Strategy<Value = String> {
+    (
+        formula(W_LEAVES),
+        formula(LEAVES),
+        formula(LEAVES),
+        prop::collection::vec((line(), any::<prop::sample::Index>()), 0..3),
+    )
+        .prop_map(|(w, fx, fy, extra)| {
+            let mut lines = vec![
+                "par p=1.5, q=-0.25".to_owned(),
+                "f(u)=u*u-1".to_owned(),
+                format!("w={w}"),
+                format!("x'={fx}"),
+                format!("y'={fy}"),
+            ];
+            for (l, at) in extra {
+                let k = at.index(lines.len() + 1);
+                lines.insert(k, l);
+            }
+            lines.join("\n") + "\ndone\n"
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+    #[test]
+    fn a_clean_text_builds_or_is_refused_and_both_evaluators_agree_on_f(
+        top in text(),
+    ) {
+        let mut map = SourceMap::new();
+        let id = map.add("main.ode", top.clone());
+        let loaded = load_expanded(id, &mut map, &mut MapLoader::new());
+        if loaded.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            return Ok(());
+        }
+        // A panic in lowering or in either evaluator fails the case.
+        let jit = build_allowing_t(&loaded.expanded, &loaded.info, Evaluator::Jit);
+        let fb = build_allowing_t(&loaded.expanded, &loaded.info, Evaluator::Fallback);
+        let (Ok(mut jit), Ok(mut fb)) = (jit, fb) else {
+            return Ok(());
+        };
+        let (n, n_p) = (jit.n(), jit.n_p());
+        prop_assert_eq!((fb.n(), fb.n_p()), (n, n_p), "{}", top);
+        let x: Vec<f64> = (0..n).map(|i| 0.5 + 0.1 * i as f64).collect();
+        let mut p: Vec<f64> = (0..n_p).map(|i| 0.7 + 0.1 * i as f64).collect();
+        p.push(0.3);
+        let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
+        let ra = jit.eval(&EntryKind::F, &x, &p, &[], &mut a);
+        let rb = fb.eval(&EntryKind::F, &x, &p, &[], &mut b);
+        match (ra, rb) {
+            (Ok(()), Ok(())) => {}
+            // Both found a NaN or an infinity: `out` need not hold the same values.
+            (Err(EngineError::NotFinite(_)), Err(EngineError::NotFinite(_))) => return Ok(()),
+            (Err(EngineError::NotFinite(_)), Ok(())) | (Ok(()), Err(EngineError::NotFinite(_))) => {
+                prop_assert!(false, "one evaluator is finite: jit {:?}, fallback {:?}, for {:?}", a, b, top);
+            }
+            // The interpreter may refuse work that the JIT runs.
+            _ => return Ok(()),
+        }
+        for (i, (u, w)) in a.iter().zip(&b).enumerate() {
+            prop_assert!(
+                u == w || ulp_dist(*u, *w) <= 4,
+                "F[{}]: jit {:e}, fallback {:e}, for {:?}",
+                i,
+                u,
+                w,
+                top
+            );
+        }
+    }
+}
