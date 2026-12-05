@@ -97,7 +97,26 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyLessThan(t, 5);
         end
 
-        function aDoublingChainIsRefusedWithoutThrowing(testCase)
+        function manyTablesOverAWideTreeAreRefusedWithoutThrowing(testCase)
+            % 1000 tables that each read a fixed tree of 1024 leaves: every
+            % table lowers the tree in its own scratch DAG, so the call reuse
+            % cannot help and the inlining work budget refuses it.
+            s = testCase.wideTree(1024) + ...
+                "table tb[1..1000] % 2 0 1 c10_0" + newline + ...
+                "x'=-x" + newline + "done" + newline;
+            tic
+            R = phasecont.scanModel(Text = s);
+            t = toc;
+            testCase.verifyEqual(R.Verdict, "refused");
+            row = testCase.rule(R, "SCAN010");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "steps of inlining work");
+            testCase.verifyLessThan(t, 10);
+        end
+
+        function aSameArgumentDoublingChainIsOk(testCase)
+            % Every level calls the one below twice with the same argument:
+            % the engine reuses the first expansion, so this is cheap.
             s = "f0(u)=u+1" + newline;
             for k = 1:30
                 s = s + sprintf("f%d(u)=f%d(u)+f%d(u)\n", k, k - 1, k - 1);
@@ -106,10 +125,7 @@ classdef ScanModelTest < matlab.unittest.TestCase
             tic
             R = phasecont.scanModel(Text = s);
             t = toc;
-            testCase.verifyEqual(R.Verdict, "refused");
-            row = testCase.rule(R, "SCAN010");
-            testCase.verifyEqual(height(row), 1);
-            testCase.verifySubstring(row.Message, "steps of inlining work");
+            testCase.verifyEqual(R.Verdict, "ok");
             testCase.verifyLessThan(t, 5);
         end
 
@@ -148,11 +164,9 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(tok);
             testCase.verifyEqual(R.Limits.Tables, str2double(tok(1)));
             testCase.verifyEqual(R.Limits.TablePoints, str2double(tok(2)));
-            chain = "f0(u)=u+1" + newline;
-            for k = 1:30
-                chain = chain + sprintf("f%d(u)=f%d(u)+f%d(u)\n", k, k - 1, k - 1);
-            end
-            chain = chain + "x'=-f30(x)" + newline + "done" + newline;
+            chain = testCase.wideTree(1024) + ...
+                "table tb[1..1000] % 2 0 1 c10_0" + newline + ...
+                "x'=-x" + newline + "done" + newline;
             m = testCase.rule(phasecont.scanModel(Text = chain), "SCAN010").Message;
             tok = regexp(m, "more than (\d+) steps of inlining work", ...
                 "tokens", "once");
