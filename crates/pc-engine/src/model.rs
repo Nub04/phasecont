@@ -221,6 +221,7 @@ fn finish(
             Box::new(AotEval::open(&lib, ir.n(), ir.n_p(), ir.aux.len(), tag)?)
         }
         Evaluator::Fallback => {
+            ir.check_interpretable().map_err(EngineError::Model)?;
             let fb = Fallback::new(model, info, &ir);
             Box::new(FallbackEval {
                 fb,

@@ -205,6 +205,10 @@ pub fn check_derivs(file: &Path, points: usize, seed: u64) -> ExitCode {
         Ok(p) => p,
         Err(code) => return code,
     };
+    if let Err(msg) = ir.check_interpretable() {
+        to_stderr(&format!("pc-cli: {}: {msg}\n", file.display()));
+        return ExitCode::from(1);
+    }
     let fb = Fallback::new(&loaded.expanded, &loaded.info, &ir);
     let opt = Options::new(points, seed);
     let report = check_model(&mut ir, &fb, points, seed);

@@ -416,6 +416,7 @@ fn a_model_exactly_at_both_table_limits_lowers() {
             tables: 4,
             table_points: 40,
             inline_work: 4,
+            expanded_work: 4,
             table_evals: 40
         }
     );
@@ -461,6 +462,7 @@ fn a_model_without_tables_has_empty_stats_and_the_public_limits_are_set() {
             tables: 2,
             table_points: 12,
             inline_work: 2,
+            expanded_work: 2,
             table_evals: 12
         }
     );
@@ -561,7 +563,8 @@ fn refused_for_work(src: &str, work: usize) -> Vec<IrError> {
 
 #[test]
 fn a_doubling_chain_over_the_work_limit_is_refused_with_the_limit_named() {
-    let src = format!("{}x'=-f16(x)\ndone\n", doubling_chain(16));
+    // Distinct arguments: the call memo cannot reuse an expansion, so the work is real.
+    let src = format!("{}x'=-f16(x)\ndone\n", distinct_arg_chain(16));
     let e = refused_for_work(&src, 10_000);
     assert_eq!(e.len(), 1, "{e:?}");
     assert_eq!(e[0].kind, K::TooLarge);
@@ -578,9 +581,9 @@ fn work_not_calls_is_what_the_budget_counts() {
     // call limit, but each call walks a body of 200 terms.
     let body: Vec<String> = (0..200).map(|k| format!("{}*u", k + 1)).collect();
     let mut src = format!("g(u)={}\n", body.join("+"));
-    src.push_str("h1(u)=g(u)+g(u)\n");
+    src.push_str("h1(u)=g(u)+g(u+1)\n");
     for k in 2..=5 {
-        src.push_str(&format!("h{k}(u)=h{}(u)+h{}(u)\n", k - 1, k - 1));
+        src.push_str(&format!("h{k}(u)=h{}(u+1)+h{}(u*2)\n", k - 1, k - 1));
     }
     src.push_str("x'=-h5(x)\ndone\n");
     let m = lowers_with_work(&src, usize::MAX);
@@ -594,7 +597,7 @@ fn work_not_calls_is_what_the_budget_counts() {
 fn the_work_budget_is_shared_by_the_tables() {
     let one = "x'=-x\ntable a % 3 0 1 f6(t)\ndone\n";
     let many = "x'=-x\ntable a % 3 0 1 f6(t)\ntable b % 3 0 1 f6(t+1)\ntable c % 3 0 1 f6(t+2)\ntable d % 3 0 1 f6(t+3)\ndone\n";
-    let chain = doubling_chain(6);
+    let chain = distinct_arg_chain(6);
     let w1 = lowers_with_work(&format!("{chain}{one}"), usize::MAX)
         .stats
         .inline_work;
@@ -696,7 +699,7 @@ fn a_model_under_the_work_budget_lowers_unchanged() {
 
 #[test]
 fn lowering_stops_early_once_the_dag_is_over_its_node_cap() {
-    let src = format!("{}x'=-f16(x)\ndone\n", doubling_chain(16));
+    let src = format!("{}x'=-f16(x)\ndone\n", distinct_arg_chain(16));
     let l = loaded(&src);
     let full = lower_with_work_limit(&l.expanded, &l.info, MAX_NODES, usize::MAX)
         .unwrap()
@@ -992,4 +995,441 @@ fn table_evaluation_limit_is_inclusive() {
     lower_with_evals_limit(&l.expanded, &l.info, n - 1)
         .err()
         .expect("one over is refused");
+}
+
+// ---- call reuse (SPEC 8aj) ----
+
+/// Lowers `src` with the public limits, with the call memo on or off, and returns what must
+/// match: node ops, tables (bits), units with their bodies, argument lists, `f`, `aux`,
+/// errors, the autonomous flag and the delays. A model with `delay` goes through
+/// `lower_dde`.
+fn memo_fingerprint(src: &str, memo_off: bool) -> String {
+    CALL_MEMO_OFF.with(|c| c.set(memo_off));
+    let l = loaded(src);
+    let r = match lower(&l.expanded, &l.info) {
+        Err(e) if e.iter().any(|e| e.kind == K::Delay) => lower_dde(&l.expanded, &l.info),
+        r => r,
+    };
+    CALL_MEMO_OFF.with(|c| c.set(false));
+    match r {
+        Ok(m) => {
+            if memo_off {
+                assert_eq!(m.stats.expanded_work, m.stats.inline_work, "{src}");
+            }
+            let tables: Vec<Vec<u64>> = m
+                .dag
+                .tables
+                .iter()
+                .map(|t| t.iter().map(|v| v.to_bits()).collect())
+                .collect();
+            let ops: Vec<String> = (0..m.dag.len())
+                .map(|i| format!("{:?}", m.dag.op(NodeId(i as u32))))
+                .collect();
+            let lists: Vec<String> = ops
+                .iter()
+                .enumerate()
+                .filter_map(|(i, _)| match m.dag.op(NodeId(i as u32)) {
+                    Op::Call(_, l) => Some(format!("{:?}", m.dag.args(*l))),
+                    _ => None,
+                })
+                .collect();
+            format!(
+                "ok nodes {} ops {ops:?} tables {tables:?} units {:?} lists {lists:?} f {:?} aux {:?} auto {} delays {:?} params {:?} expanded {} evals {}",
+                m.dag.len(),
+                m.dag.units(),
+                m.f,
+                m.aux,
+                m.autonomous,
+                m.delays,
+                m.param_names,
+                m.stats.expanded_work,
+                m.stats.table_evals,
+            )
+        }
+        Err(e) => format!(
+            "err {:?}",
+            e.iter()
+                .map(|e| (e.kind, e.span, e.message.clone()))
+                .collect::<Vec<_>>()
+        ),
+    }
+}
+
+/// The memo-off and memo-on fingerprints must be equal. Returns the hits of the memo-on run.
+fn assert_memo_equal(src: &str) -> usize {
+    let off = memo_fingerprint(src, true);
+    let on = memo_fingerprint(src, false);
+    let hits = CALL_MEMO_HITS.with(Cell::get);
+    assert_eq!(off, on, "memo on and off differ for\n{src}");
+    hits
+}
+
+/// The ring of 225 cells of the false-positive study (`inline-ring225-over.ode`): a 6-level
+/// ladder where each level calls the one below several times with the same argument.
+fn ladder_ring(cells: usize, levels: usize) -> String {
+    let mut s = String::from("par drive=1.4, coup=0.35, kdec=1.0, kon=0.9\n");
+    s.push_str("a0(u)=kon*u/(1+u)\nb0(u)=1/(1+u)\n");
+    for d in 1..=levels {
+        let p = d - 1;
+        s.push_str(&format!("s{d}(u)=1+a{p}(u)+b{p}(u)\n"));
+        s.push_str(&format!("a{d}(u)=a{p}(u)/s{d}(u)+0.1*b{p}(u)\n"));
+        s.push_str(&format!("b{d}(u)=b{p}(u)/s{d}(u)\n"));
+    }
+    s.push_str(&format!(
+        "x[2..{cells}]'=-kdec*x[j]+drive*a{levels}(x[j]+coup*x[j-1])\n"
+    ));
+    s.push_str(&format!("x1'=-kdec*x1+drive*a{levels}(x1+coup*x{cells})\n"));
+    s.push_str(&format!("init x[1..{cells}]=0.2\ndone\n"));
+    s
+}
+
+/// `f0(u)=u+1`, `fk(u)=f(k-1)(u)+f(k-1)(u)`: the same argument at every call.
+fn same_arg_chain(levels: usize) -> String {
+    doubling_chain(levels)
+}
+
+/// `fk(u)=f(k-1)(u+1)+f(k-1)(u*2)`: two different arguments at every call.
+fn distinct_arg_chain(levels: usize) -> String {
+    let mut s = String::from("f0(u)=u+1\n");
+    for k in 1..=levels {
+        s.push_str(&format!("f{k}(u)=f{}(u+1)+f{}(u*2)\n", k - 1, k - 1));
+    }
+    s
+}
+
+fn lowers_public(src: &str) -> Result<IrModel, Vec<IrError>> {
+    let l = loaded(src);
+    lower(&l.expanded, &l.info)
+}
+
+#[test]
+fn the_ring_of_225_ladder_cells_lowers_under_the_public_limits() {
+    let src = ladder_ring(225, 6);
+    let t0 = std::time::Instant::now();
+    let r = lowers_public(&src);
+    let dt = t0.elapsed();
+    let m = r.unwrap_or_else(|e| panic!("refused: {e:?}"));
+    eprintln!(
+        "ring225: {} nodes, work {}, {dt:?}",
+        m.dag.len(),
+        m.stats.inline_work
+    );
+    assert!(m.stats.inline_work < MAX_INLINE_WORK);
+}
+
+#[test]
+fn a_same_argument_doubling_chain_of_30_levels_lowers_in_well_under_a_second() {
+    let src = format!("{}x'=-f30(x)\ndone\n", same_arg_chain(30));
+    let t0 = std::time::Instant::now();
+    let r = lowers_public(&src);
+    let dt = t0.elapsed();
+    assert!(r.is_ok(), "{:?}", r.err());
+    assert!(dt.as_millis() < 500, "{dt:?}");
+}
+
+#[test]
+fn the_call_memo_answers_repeated_calls_and_changes_nothing() {
+    let hits = assert_memo_equal(&format!("{}x'=-f12(x)\ndone\n", same_arg_chain(12)));
+    assert!(hits > 0, "no call was answered from the memo");
+    // The expanded work is what the lowering would have done without reuse (SPEC 8aj-1).
+    let src = format!("{}x'=-f12(x)\ndone\n", same_arg_chain(12));
+    let on = lowers_public(&src).unwrap().stats;
+    CALL_MEMO_OFF.with(|c| c.set(true));
+    let off = lowers_public(&src).unwrap().stats;
+    CALL_MEMO_OFF.with(|c| c.set(false));
+    assert!(on.inline_work < off.inline_work / 100, "{on:?} {off:?}");
+    assert_eq!(on.expanded_work, off.inline_work);
+    assert_eq!(off.expanded_work, off.inline_work);
+    let hits = assert_memo_equal(&ladder_ring(6, 6));
+    assert!(hits > 0);
+    // With the switch on nothing is reused.
+    CALL_MEMO_OFF.with(|c| c.set(true));
+    let _ = lowers_public(&ladder_ring(6, 3));
+    assert_eq!(CALL_MEMO_HITS.with(Cell::get), 0);
+    CALL_MEMO_OFF.with(|c| c.set(false));
+}
+
+/// Documents a known consequence of the call memo (SPEC 8aj-1, accepted, not owner-confirmed):
+/// a chain of 40 levels that call the level below twice with the same argument lowers to a
+/// small DAG, while its expanded tree has 2^40 leaves. Evaluators that walk the tree
+/// (`Fallback`, `--fallback`, `check-derivs`) cost the tree size and refuse the model through
+/// `check_interpretable`; the JIT and the C emitter cost the DAG.
+#[test]
+fn the_call_memo_admits_a_chain_whose_tree_is_exponential() {
+    let ir = lowers_public(&format!("{}x'=-x+f40(x)\ndone\n", same_arg_chain(40))).unwrap();
+    assert!(ir.dag.len() < 1000, "{} nodes", ir.dag.len());
+    assert!(ir.stats.expanded_work > MAX_INLINE_WORK, "{:?}", ir.stats);
+    assert!(ir.check_interpretable().unwrap_err().contains("JIT"));
+}
+
+#[test]
+fn memo_on_equals_memo_off_for_synthetic_models() {
+    let deep_chain = |n: usize| {
+        let mut s = String::from("h0(u)=u+1\n");
+        for k in 1..=n {
+            s.push_str(&format!("h{k}(u)=h{}(u)+1\n", k - 1));
+        }
+        s
+    };
+    // A hit in a context where it would fit and one where the depth guard must refuse it.
+    let depth_hit = format!(
+        "{}r0(u)=h300(x)\n{}x'=h300(x)\naux a=r250(x)\ndone\n",
+        deep_chain(300),
+        (1..=250)
+            .map(|j| format!("r{j}(u)=r{}(u)+1\n", j - 1))
+            .collect::<String>()
+    );
+    let depth_ok = format!(
+        "{}x'=h300(x)\naux a=h300(x)+h299(x)\ndone\n",
+        deep_chain(300)
+    );
+    let frames = {
+        // 1005 nested user frames: the frame guard fires at 1000.
+        let mut s = deep_chain(1005);
+        s.push_str("x'=h1005(x)\naux a=h400(x)\ndone\n");
+        s
+    };
+    let srcs: Vec<String> = vec![
+        // ladders, same and distinct arguments
+        ladder_ring(5, 4),
+        format!("{}x'=-f10(x)\naux a=f10(x+1)\ndone\n", same_arg_chain(10)),
+        format!("{}x'=-f8(x)\ndone\n", distinct_arg_chain(8)),
+        // argK names, declared formals named argK
+        "g(u,v)=arg1*arg2+u\nk(u)=g(u,u)+g(u,u)+g(u,2)\nx'=k(x)+k(x)\ndone\n".into(),
+        "g(arg2,arg1)=arg1-arg2\nx'=g(x,1)+g(x,1)+g(1,x)\ndone\n".into(),
+        // t in bodies
+        "w(u)=u*sin(t)\nx'=w(x)+w(x)\ny'=w(y)+w(x)\ndone\n".into(),
+        // fixed quantities and derived parameters read in bodies
+        "par a=2\nfixed c=a*3\nd=c+1\nw(u)=u*c+d\nx'=w(x)+w(x)+w(1)+w(1)\naux q=w(x)\ndone\n".into(),
+        // table formulas that call functions, and function bodies that read tables
+        "par p=1\nw(u)=u*u+p\ntable tb % 20 0 2 w(t)+w(t)\nv(u)=tb(u)+tb(u)\nx'=v(x)+v(x)+v(0.5)\ndone\n"
+            .into(),
+        "w(u)=u*u\nv(u)=w(u)+w(u)\ntable a % 9 0 1 v(t)\ntable b % 9 0 1 a(t)+v(t)\nx'=a(x)+b(x)\ndone\n"
+            .into(),
+        // recursive functions next to plain ones
+        "fa(n,u)=if(n<=0)then(u)else(fa(n-1,u)+1)\nw(u)=u+u\nv(u)=w(u)+fa(3,u)+fa(3,u)\nx'=v(x)+v(x)\ndone\n"
+            .into(),
+        // bodies with an error: unknown name, wrong arity
+        "w(u)=u+nosuch\nx'=w(x)+w(x)\ndone\n".into(),
+        "w(u,v)=u+v\nx'=w(x)+w(x,1)+w(x,1)\ndone\n".into(),
+        "w(u)=u+1\nx'=w(x,2)+w(x)+w(x)\ndone\n".into(),
+        // a delay inside a function body
+        "par tau=1\nw(u)=u+delay(x,tau)\nx'=-w(x)-w(x)\ndone\n".into(),
+        // a function reading a fixed quantity that reads the function
+        "fixed c=w(1)\nw(u)=u+c\nx'=w(x)+w(x)\ndone\n".into(),
+        depth_hit,
+        depth_ok,
+        frames,
+    ];
+    let mut total_hits = 0;
+    for s in &srcs {
+        total_hits += assert_memo_equal(s);
+    }
+    assert!(total_hits > 20, "only {total_hits} hits over the models");
+}
+
+#[test]
+fn a_hit_at_the_depth_limit_is_refused_like_a_miss() {
+    let deep = |n: usize| {
+        let mut s = String::from("h0(u)=u+1\n");
+        for k in 1..=n {
+            s.push_str(&format!("h{k}(u)=h{}(u)+1\n", k - 1));
+        }
+        s
+    };
+    // `h300(x)` is stored at depth 2 and must not be reused 500 levels down.
+    let mut src = deep(300);
+    src.push_str("r0(u)=h300(x)\n");
+    for j in 1..=250 {
+        src.push_str(&format!("r{j}(u)=r{}(u)+1\n", j - 1));
+    }
+    src.push_str("x'=h300(x)\naux a=r250(x)\ndone\n");
+    let off = memo_fingerprint(&src, true);
+    assert!(
+        off.starts_with("err") && off.contains("nested too deeply"),
+        "{off}"
+    );
+    assert_eq!(off, memo_fingerprint(&src, false));
+}
+
+#[test]
+fn memo_on_equals_memo_off_over_the_corpus_and_the_generated_models() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for d in ["crates", "books", "references", "tests"] {
+        collect_ode(&root.join(d), &mut files);
+    }
+    // Generated benign models of the false-positive study, when this machine has them.
+    let mut generated = 0;
+    if let Ok(home) = std::env::var("HOME") {
+        let fp = std::path::Path::new(&home).join("phasecont-wip/ode-safety-scan-2026-12-03/fp");
+        if let Ok(rd) = std::fs::read_dir(&fp) {
+            for d in rd.flatten().map(|e| e.path()) {
+                let is_gen = d
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("gen-"));
+                if is_gen {
+                    collect_ode(&d, &mut files);
+                }
+            }
+        }
+    }
+    let (mut compared, mut skipped, mut hits) = (0, 0, 0);
+    for f in &files {
+        let Ok(bytes) = std::fs::read(f) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let l = loaded(&text);
+        if l.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let off = memo_fingerprint(&text, true);
+        if t0.elapsed().as_secs_f64() > 2.0 {
+            skipped += 1;
+            continue;
+        }
+        if !off.starts_with("ok") {
+            continue;
+        }
+        let on = memo_fingerprint(&text, false);
+        hits += CALL_MEMO_HITS.with(Cell::get);
+        assert_eq!(off, on, "memo on and off differ for {}", f.display());
+        compared += 1;
+        if f.to_string_lossy().contains("/fp/") {
+            generated += 1;
+        }
+    }
+    eprintln!(
+        "memo equality: {compared} models ({generated} generated), {skipped} skipped over 2 s, {hits} hits"
+    );
+    assert!(compared > 100, "compared {compared} models");
+}
+
+#[test]
+fn the_work_budget_still_refuses_what_the_memo_cannot_help() {
+    // 1000 tables that read a fixed tree of 1024 leaves: every table lowers the tree again
+    // in its own scratch DAG, so no call or name is shared between tables.
+    let tree = fixed_tree_named(1024);
+    let src = format!("{tree}x'=-x\ntable tb[1..1000] % 2 0 1 c10_0\ndone\n");
+    let t0 = std::time::Instant::now();
+    let e = lowers_public(&src).err().expect("refused");
+    eprintln!("table tree: {:?}", t0.elapsed());
+    assert!(
+        e.iter()
+            .any(|e| e.to_string().contains("steps of inlining work")),
+        "{e:?}"
+    );
+    // Distinct arguments give every call its own expansion: the node cap refuses it, quickly.
+    let src = format!("{}x'=-f30(x)\ndone\n", distinct_arg_chain(30));
+    let t0 = std::time::Instant::now();
+    let e = lowers_public(&src).err().expect("refused");
+    let dt = t0.elapsed();
+    eprintln!("distinct chain: {dt:?}");
+    assert!(
+        e.iter().any(|e| e.to_string().contains("more nodes")),
+        "{e:?}"
+    );
+    // Under 1 s in release (see the report); the bound allows a debug build.
+    assert!(
+        dt.as_secs_f64() < if cfg!(debug_assertions) { 5.0 } else { 1.0 },
+        "{dt:?}"
+    );
+}
+
+/// `n` fixed leaves `c0_k=sin(t+k)` summed in pairs up to `c<level>_0`.
+fn fixed_tree_named(n: usize) -> String {
+    let mut s = String::new();
+    for k in 0..n {
+        s.push_str(&format!("c0_{k}=sin(t+{k})\n"));
+    }
+    let (mut level, mut w) = (0, n);
+    while w > 1 {
+        for j in 0..w / 2 {
+            s.push_str(&format!(
+                "c{}_{j}=c{level}_{}+c{level}_{}\n",
+                level + 1,
+                2 * j,
+                2 * j + 1
+            ));
+        }
+        level += 1;
+        w /= 2;
+    }
+    s
+}
+
+mod memo_prop {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A body over formal `u` built from a few pieces; `callee` is a lower function or none.
+    fn body(piece: u8, callee: Option<usize>, cs: u8) -> String {
+        let c = |a: &str| callee.map_or(String::from("1"), |k| format!("g{k}({a})"));
+        match piece % 9 {
+            0 => format!("{}+{}", c("u"), c("u")),
+            1 => format!("{}*u+{}", c("u+1"), c("u")),
+            2 => format!("arg1+{}", c("arg1")),
+            3 => format!("{}+t", c("u")),
+            4 => format!("{}+c{}+d{}", c("u"), cs % 2, cs % 2),
+            5 => format!("tb({})+{}", "u", c("u")),
+            6 => format!("{}+tb2({})", c("2*u"), c("2*u")),
+            7 => format!("besselj(2,u)+bessely(c{},u+1)+{}", cs % 2, c("u")),
+            _ => format!("u-{}", c("u")),
+        }
+    }
+
+    fn call_arg(a: u8) -> &'static str {
+        match a % 5 {
+            0 => "x",
+            1 => "x",
+            2 => "x+1",
+            3 => "y",
+            _ => "t",
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(200))]
+        #[test]
+        fn memo_on_equals_memo_off(
+            pieces in prop::collection::vec((0u8..9, 0u8..4), 1..7),
+            sites in prop::collection::vec((0usize..7, 0u8..5), 1..6),
+            table_site in prop::option::of(0usize..7),
+        ) {
+            let mut s = String::from("par p=1\nc0=p*2\nc1=c0+3\nd0=p+1\nd1=d0*2\n");
+            s.push_str("table tb % 9 0 2 t*t\ntable tb2 % 9 0 2 t+1\n");
+            for (k, (piece, cs)) in pieces.iter().enumerate() {
+                let callee = if k == 0 { None } else { Some(k - 1) };
+                s.push_str(&format!("g{k}(u)={}\n", body(*piece, callee, *cs)));
+            }
+            let n = pieces.len();
+            s.push_str("x'=-x\ny'=-y\n");
+            for (i, (f, a)) in sites.iter().enumerate() {
+                s.push_str(&format!("aux q{i}=g{}({})\n", f % n, call_arg(*a)));
+            }
+            if let Some(f) = table_site {
+                s.push_str(&format!("table tz % 5 0 1 g{}(t)\n", f % n));
+            }
+            s.push_str("done\n");
+            let off = memo_fingerprint(&s, true);
+            let on = memo_fingerprint(&s, false);
+            prop_assert_eq!(off, on, "differ for\n{}", s);
+        }
+    }
+}
+
+#[test]
+fn a_reuse_after_the_first_read_of_a_fixed_quantity_counts_what_a_second_expansion_counts() {
+    // In a table formula the first expansion of g0 lowers c0 for the first time, which
+    // counts work there; a second expansion would find c0 lowered already. The reuse
+    // must count what that second expansion counts, not the first one's work.
+    for (c0, call) in [("p*2+p*3", "g1(t)"), ("sin(p)*cos(p)+p", "g1(t)+g1(t)")] {
+        let src = format!(
+            "par p=1\nc0={c0}\ng0(u)=u*c0\ng1(u)=g0(u)+g0(u)\nx'=-x\ntable tz % 5 0 1 {call}\naux q=g1(x)\ndone\n"
+        );
+        assert_memo_equal(&src);
+    }
 }

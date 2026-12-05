@@ -1418,6 +1418,14 @@ fn call2<S: Scalar>(key: &str, x: S, y: S) -> Option<S> {
 /// The f64 evaluator for every [`EntryKind`]: values from `Interp` over `f64`, Jacobian
 /// columns from `Dual<f64>` and directional derivatives from nested duals (up to five
 /// slots). It is the evaluator for hosts without a JIT.
+///
+/// It walks the expanded tree, so its cost follows the tree size, not the DAG. Lowering
+/// reuses the expansion of a user function called with the same argument nodes (SPEC
+/// 8aj-1), so a model whose tree has 2^40 leaves can lower to a few hundred nodes; the JIT
+/// and the C emitter cost the DAG, this evaluator costs the tree. The callers that build it
+/// for a user model refuse the model first when `IrModel::check_interpretable` fails, that
+/// is when its expanded work is over `MAX_INLINE_WORK` (not owner-confirmed); `Fallback::new`
+/// itself does not check.
 pub struct Fallback {
     interp: Interp,
     n: usize,

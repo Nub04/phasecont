@@ -88,6 +88,12 @@ pub struct LowerStats {
     /// Steps of lowering work: expression visits inside an inlined user-function frame and
     /// inside table formulas, over the main lowering, the function bodies and every table.
     pub inline_work: usize,
+    /// The inlining work the lowering would have done without call reuse (SPEC 8aj-1): a
+    /// reused expansion adds the expanded work it recorded. Equal to `inline_work` when
+    /// nothing was reused. It saturates, and it does not enter the work budget. The f64
+    /// interpreter walks the expanded tree, so it refuses a model whose value is over
+    /// `MAX_INLINE_WORK`.
+    pub expanded_work: usize,
     /// Node evaluations made to fill the tables: live nodes of each table formula times its
     /// points, over all tables.
     pub table_evals: usize,
@@ -123,6 +129,21 @@ pub struct IrModel {
 impl IrModel {
     pub fn n(&self) -> usize {
         self.state_names.len()
+    }
+
+    /// Refuses a model that the f64 interpreter cannot run in reasonable time: the
+    /// interpreter walks the expanded tree, and call reuse (SPEC 8aj-1) lets a small DAG
+    /// stand for a tree of any size. The model is refused when its expanded work is over
+    /// [`MAX_INLINE_WORK`], the budget the tree had before reuse. The JIT, the C emitters and
+    /// the ensemble kernels cost the DAG and do not call this. The limit is not
+    /// owner-confirmed.
+    pub fn check_interpretable(&self) -> Result<(), String> {
+        if self.stats.expanded_work <= MAX_INLINE_WORK {
+            return Ok(());
+        }
+        Err(format!(
+            "the f64 interpreter would walk an expanded expression tree of more than {MAX_INLINE_WORK} steps of inlining work (the limit); the JIT can run this model"
+        ))
     }
 
     /// Number of parameters, hidden delay slots included. `p` has one more entry, `t`.
@@ -182,6 +203,9 @@ struct Env<'a> {
     /// Inlining work so far. One counter serves the main lowering, the function bodies and
     /// every table's scratch lowering, so the tables do not each get a fresh budget.
     work: Cell<usize>,
+    /// The work the lowering would have counted without call reuse. Saturating; the budget
+    /// never reads it.
+    expanded: Cell<usize>,
     work_limit: usize,
     /// Set once the limit error is recorded, so it is recorded once.
     work_over: Cell<bool>,
@@ -193,6 +217,26 @@ struct Env<'a> {
 struct Frame {
     params: Vec<String>,
     args: Vec<NodeId>,
+}
+
+/// Most expansions the call memo of one `Lw` keeps. A miss is always correct, so the cap
+/// only bounds memory. Not owner-confirmed.
+const MAX_CALL_MEMO: usize = 100_000;
+
+/// A stored expansion of a user function: the node it gave and how far it went above the
+/// depth and the frame count it started at, so a reuse can refuse to go past `MAX_DEPTH`.
+#[derive(Clone, Copy)]
+struct Reuse {
+    node: NodeId,
+    /// Most `self.depth` seen at an expression visit inside the expansion, above the depth
+    /// at the call.
+    height: usize,
+    /// Most `frames.len()` seen at a call check inside the expansion, above the frame count
+    /// before the call's own frame.
+    frame_height: usize,
+    /// Expanded work of the expansion: what it counted, nested reuses at their own expanded
+    /// work.
+    expanded: usize,
 }
 
 struct Lw<'e, 'a> {
@@ -213,6 +257,23 @@ struct Lw<'e, 'a> {
     units: HashMap<&'a str, u32>,
     /// Units whose body is not lowered yet.
     pending: Vec<&'a str>,
+    /// Expansions of non-recursive user functions, by function key and argument nodes. The
+    /// node ids belong to `dag`, so the memo lives here and not in `Env`: a table's scratch
+    /// lowering has its own DAG and its own memo.
+    ///
+    /// Exact because every node comes from `Dag::intern` and the op constructors read only
+    /// the op and immutable node data: expanding the same body with the same argument nodes
+    /// again would find every node it makes already interned and return the same id. An
+    /// expansion is stored only when it pushed no error, did not trip the work budget and
+    /// left the DAG under its node cap, so a reuse never hides an error, and when it lowered
+    /// no fixed quantity or derived parameter for the first time: that lowering counts work
+    /// once, and a second expansion would find it done, so the recorded expanded work would
+    /// be too large.
+    call_memo: HashMap<&'a str, HashMap<Vec<NodeId>, Reuse>>,
+    call_memo_len: usize,
+    /// Most `depth` and `frames.len()` seen since the innermost open expansion began.
+    peak_depth: usize,
+    peak_frames: usize,
 }
 
 fn small_int(v: f64) -> Option<i32> {
@@ -241,6 +302,10 @@ impl<'e, 'a> Lw<'e, 'a> {
             depth: 0,
             units: HashMap::new(),
             pending: Vec::new(),
+            call_memo: HashMap::new(),
+            call_memo_len: 0,
+            peak_depth: 0,
+            peak_frames: 0,
         }
     }
 
@@ -257,6 +322,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         if (!self.frames.is_empty() || self.table_mode) && !self.count_work(e.span()) {
             return self.dag.konst(f64::NAN);
         }
+        self.peak_depth = self.peak_depth.max(self.depth);
         if self.depth >= MAX_DEPTH {
             return self.fail(
                 IrErrorKind::TooLarge,
@@ -277,6 +343,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         let env = self.env;
         let n = env.work.get().saturating_add(1);
         env.work.set(n);
+        env.expanded.set(env.expanded.get().saturating_add(1));
         if n <= env.work_limit {
             return true;
         }
@@ -531,6 +598,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             if let Some(&text) = env.recursive.get(key) {
                 return self.recursive_call(key, text, params.len(), &nodes, span);
             }
+            self.peak_frames = self.peak_frames.max(self.frames.len());
             if self.frames.len() >= MAX_DEPTH {
                 return self.fail(
                     IrErrorKind::TooLarge,
@@ -538,12 +606,69 @@ impl<'e, 'a> Lw<'e, 'a> {
                     "user functions are nested too deeply",
                 );
             }
+            #[cfg(test)]
+            let reuse = !CALL_MEMO_OFF.with(Cell::get);
+            #[cfg(not(test))]
+            let reuse = true;
+            if reuse
+                && let Some(r) = self
+                    .call_memo
+                    .get(key)
+                    .and_then(|m| m.get(nodes.as_slice()))
+                && self.depth + r.height < MAX_DEPTH
+                && self.frames.len() + r.frame_height < MAX_DEPTH
+            {
+                let r = *r;
+                // The expansion this stands for would have gone as deep as it did before.
+                self.peak_depth = self.peak_depth.max(self.depth + r.height);
+                self.peak_frames = self.peak_frames.max(self.frames.len() + r.frame_height);
+                env.expanded
+                    .set(env.expanded.get().saturating_add(r.expanded));
+                #[cfg(test)]
+                CALL_MEMO_HITS.with(|c| c.set(c.get() + 1));
+                return r.node;
+            }
+            let base_depth = self.depth;
+            let base_frames = self.frames.len();
+            let errors_before = self.errors.len();
+            let named_before = self.memo.len();
+            let expanded_before = env.expanded.get();
+            let (outer_depth, outer_frames) = (self.peak_depth, self.peak_frames);
+            self.peak_depth = base_depth;
+            self.peak_frames = base_frames;
             self.frames.push(Frame {
                 params: params.iter().map(|p| (*p).to_string()).collect(),
-                args: nodes,
+                args: nodes.clone(),
             });
             let n = self.expr(body);
             self.frames.pop();
+            let height = self.peak_depth - base_depth;
+            let frame_height = self.peak_frames - base_frames;
+            self.peak_depth = self.peak_depth.max(outer_depth);
+            self.peak_frames = self.peak_frames.max(outer_frames);
+            if reuse
+                && self.errors.len() == errors_before
+                && self.memo.len() == named_before
+                && !env.work_over.get()
+                && !self.dag.exceeded()
+                && self.call_memo_len < MAX_CALL_MEMO
+            {
+                let entry = Reuse {
+                    node: n,
+                    height,
+                    frame_height,
+                    expanded: env.expanded.get().saturating_sub(expanded_before),
+                };
+                if self
+                    .call_memo
+                    .entry(key)
+                    .or_default()
+                    .insert(nodes, entry)
+                    .is_none()
+                {
+                    self.call_memo_len += 1;
+                }
+            }
             return n;
         }
         if let Some(&id) = env.table_ids.get(key) {
@@ -855,6 +980,10 @@ thread_local! {
     /// Test switch: when set, `tabulate` copies the earlier tables into its scratch DAG
     /// (the old path) instead of moving them.
     pub(crate) static CLONE_TABLES: Cell<bool> = const { Cell::new(false) };
+    /// Test switch: when set, user-function calls are expanded at every call (no reuse).
+    pub(crate) static CALL_MEMO_OFF: Cell<bool> = const { Cell::new(false) };
+    /// Calls answered from the call memo since the last `lower_impl` on this thread.
+    pub(crate) static CALL_MEMO_HITS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn lower_impl(
@@ -868,6 +997,8 @@ fn lower_impl(
     LAST_WORK.with(|c| c.set(0));
     #[cfg(test)]
     TABLE_COPIES.with(|c| c.set(0));
+    #[cfg(test)]
+    CALL_MEMO_HITS.with(|c| c.set(0));
     let mut errors = Vec::new();
     if info.kind == ModelKind::None {
         let msg = "the model has no ODE and no map";
@@ -896,6 +1027,7 @@ fn lower_impl(
         init: Vec::new(),
         cap,
         work: Cell::new(0),
+        expanded: Cell::new(0),
         work_limit: limits.work,
         work_over: Cell::new(false),
         evals: Cell::new(0),
@@ -1068,6 +1200,7 @@ fn lower_impl(
             tables: tables.len(),
             table_points,
             inline_work: env.work.get(),
+            expanded_work: env.expanded.get(),
             table_evals: env.evals.get(),
         },
         dag,

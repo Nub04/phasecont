@@ -1098,3 +1098,57 @@ fn a_recursion_cap_hit_exits_1_and_keeps_the_branch_points() {
         "{v}"
     );
 }
+
+/// `f0(u)=u`, `fk(u)=f(k-1)(u)+sin(f(k-1)(u))` and `x'=-x+f<levels>(x)`. Call reuse lowers it
+/// to a small DAG, but the f64 interpreter walks a tree with 2^levels leaves.
+fn sin_chain_model(levels: usize) -> String {
+    let mut s = String::from("f0(u)=u\n");
+    for k in 1..=levels {
+        s.push_str(&format!("f{k}(u)=f{j}(u)+sin(f{j}(u))\n", j = k - 1));
+    }
+    s.push_str(&format!("x'=-x+f{levels}(x)\ninit x=0.1\ndone\n"));
+    s
+}
+
+const IVP_ONE_STEP: &str = r#"{"type":"IVP","tspan":[0,1e-9],"options":{"max_steps":1}}"#;
+
+/// The interpreter refuses a model whose expanded work is over the limit (SPEC 8aj-1, not
+/// owner-confirmed), at once and with the limit named; the JIT runs the same model.
+#[test]
+fn the_interpreter_refuses_an_exponential_tree_and_the_jit_runs_it() {
+    let ode = scratch().join("chain22.ode");
+    std::fs::write(&ode, sin_chain_model(22)).unwrap();
+    let json = scratch().join("chain-ivp.json");
+    std::fs::write(&json, IVP_ONE_STEP).unwrap();
+    let (ode, json) = (ode.to_str().unwrap(), json.to_str().unwrap());
+    let t0 = std::time::Instant::now();
+    let o = run(&scratch(), &["cont", ode, json, "--fallback"]);
+    let msg = stderr(&o) + &stdout(&o);
+    assert_ne!(code(&o), 0, "{msg}");
+    assert!(msg.contains("5000000") && msg.contains("JIT"), "{msg}");
+    let o = run(&scratch(), &["check-derivs", ode]);
+    let msg = stderr(&o) + &stdout(&o);
+    assert_eq!(code(&o), 1, "{msg}");
+    assert!(msg.contains("5000000") && msg.contains("JIT"), "{msg}");
+    assert!(t0.elapsed().as_secs_f64() < 5.0, "{:?}", t0.elapsed());
+    let o = run(&scratch(), &["cont", ode, json]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}
+
+#[test]
+fn the_interpreter_still_runs_a_19_level_chain() {
+    let ode = scratch().join("chain19.ode");
+    std::fs::write(&ode, sin_chain_model(19)).unwrap();
+    let json = scratch().join("chain-ivp.json");
+    std::fs::write(&json, IVP_ONE_STEP).unwrap();
+    let o = run(
+        &scratch(),
+        &[
+            "cont",
+            ode.to_str().unwrap(),
+            json.to_str().unwrap(),
+            "--fallback",
+        ],
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}

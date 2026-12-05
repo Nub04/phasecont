@@ -1608,6 +1608,50 @@ done\n";
         done
     }
 
+    /// `f0(u)=u`, `fk(u)=f(k-1)(u)+sin(f(k-1)(u))`: call reuse lowers it to a small DAG, but
+    /// the expanded tree has 2^k leaves.
+    fn sin_chain(levels: usize) -> String {
+        let mut s = String::from("f0(u)=u\n");
+        for k in 1..=levels {
+            s.push_str(&format!("f{k}(u)=f{j}(u)+sin(f{j}(u))\n", j = k - 1));
+        }
+        s
+    }
+
+    #[test]
+    fn the_fallback_evaluator_refuses_a_model_whose_expanded_tree_is_over_the_work_limit() {
+        // The expanded-work refusal (SPEC 8aj-1, not owner-confirmed): the interpreter
+        // walks the tree, so the build is refused at once; the JIT runs the same model.
+        for (delay, tail) in [(false, "x'=-x+f22(x)\n"), (true, "x'=-x+f22(x(t-1))\n")] {
+            let text = format!("{}par tau=1\n{tail}init x=0.1\ndone\n", sin_chain(22));
+            let text = if delay {
+                text.replace("x(t-1)", "delay(x,tau)")
+            } else {
+                text
+            };
+            let h = handle_of(&text);
+            let t0 = std::time::Instant::now();
+            let e = h
+                .compile(Build::Fallback)
+                .expect_err("the fallback must refuse");
+            let dt = t0.elapsed();
+            assert!(matches!(e, Error::Model(_)), "{e:?}");
+            let msg = e.to_string();
+            assert!(
+                msg.contains("5000000") && msg.contains("JIT"),
+                "delay {delay}: {msg}"
+            );
+            assert!(dt.as_secs_f64() < 1.0, "delay {delay}: {dt:?}");
+            h.compile(Build::Jit).expect("the JIT builds the model");
+        }
+    }
+
+    #[test]
+    fn the_fallback_evaluator_still_builds_a_19_level_chain() {
+        let text = format!("{}x'=-x+f19(x)\ninit x=0.1\ndone\n", sin_chain(19));
+        handle_of(&text).compile(Build::Fallback).unwrap();
+    }
+
     #[test]
     fn equilibrium_many_has_the_bits_of_single_calls() {
         // SPEC 8ai-2, test 1, for the JIT and the fallback (the AOT case runs through the
