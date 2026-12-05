@@ -20,7 +20,7 @@ To keep the server somewhere else, set `phasecont.server.path` to the absolute p
 - Hover for builtins and for declared names.
 - Completion for builtins, declared names and `@` option names.
 - Go to definition and the outline view.
-- `#include` is read from the workspace folders and the folder of the open file. Anything outside them, and anything that is not a regular file (a named pipe, a device, a folder), is reported as an unresolved include.
+- `#include` is read from the workspace folders and the folder of the open file. Anything outside them, and anything that is not a regular file (a named pipe, a device, a folder; tested on Unix only), is reported as an unresolved include.
 
 Only files on disk are served (`file:` URIs), so an untitled buffer gets highlighting but no diagnostics until it is saved.
 
