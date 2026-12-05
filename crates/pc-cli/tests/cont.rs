@@ -1118,7 +1118,7 @@ const IVP_ONE_STEP: &str = r#"{"type":"IVP","tspan":[0,1e-9],"options":{"max_ste
 fn the_interpreter_refuses_an_exponential_tree_and_the_jit_runs_it() {
     let ode = scratch().join("chain22.ode");
     std::fs::write(&ode, sin_chain_model(22)).unwrap();
-    let json = scratch().join("chain-ivp.json");
+    let json = scratch().join("chain22-ivp.json");
     std::fs::write(&json, IVP_ONE_STEP).unwrap();
     let (ode, json) = (ode.to_str().unwrap(), json.to_str().unwrap());
     let t0 = std::time::Instant::now();
@@ -1139,7 +1139,7 @@ fn the_interpreter_refuses_an_exponential_tree_and_the_jit_runs_it() {
 fn the_interpreter_still_runs_a_19_level_chain() {
     let ode = scratch().join("chain19.ode");
     std::fs::write(&ode, sin_chain_model(19)).unwrap();
-    let json = scratch().join("chain-ivp.json");
+    let json = scratch().join("chain19-ivp.json");
     std::fs::write(&json, IVP_ONE_STEP).unwrap();
     let o = run(
         &scratch(),
