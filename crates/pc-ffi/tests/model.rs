@@ -1032,3 +1032,97 @@ fn a_cycle_through_many_copies_gives_a_bounded_error() {
     );
     assert_eq!(e["notes"].as_array().unwrap().len(), 3);
 }
+
+/// The text of a model of `pc-engine/tests/models`.
+fn engine_model(name: &str) -> String {
+    let path = format!(
+        "{}/../pc-engine/tests/models/{name}.ode",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// A delay model that reads `t` (STATUS item 17, shrunk by the `pc-ffi` proptest).
+const DELAY_READS_T: &str = "par p=1.5, q=-0.25\nf(u)=u*u-1\nw=max(x,t)\npar tau=0.5\n\
+                             x'=x-0.1*delay(x,tau)\ny'=max(x,t)\ndone\n";
+
+/// The `compile_refusal` of `model_info` as a code and a message, or `None` for `null`.
+fn refusal(m: &Mod) -> Option<(i32, String)> {
+    let v = info(m);
+    let r = &v["compile_refusal"];
+    assert!(r.is_null() || r.is_object(), "compile_refusal {r}");
+    r.is_object().then(|| {
+        (
+            r["code"].as_i64().unwrap() as i32,
+            r["message"].as_str().unwrap().to_owned(),
+        )
+    })
+}
+
+/// `model_info` reports, before any compile, the refusal that `model_compile` gives for the
+/// model itself, and `model_compile` gives exactly that code and message on both evaluators
+/// (owner item 4 of 2026-12-05, STATUS item 17). A delay model that reads `t` says so.
+#[test]
+fn model_info_reports_the_refusal_that_model_compile_gives() {
+    let table = |name: &str| {
+        format!(
+            "bad problem: table {name} reads a parameter; tables are tabulated once from the \
+             declared values"
+        )
+    };
+    let both = format!(
+        "{}table h % 11 0 1 q*t\n",
+        DELAY_READS_T.trim_end_matches("done\n")
+    ) + "done\n";
+    let cases = [
+        (engine_model("table_par"), 6, table("h")),
+        (engine_model("table_derived"), 6, table("h")),
+        (engine_model("table_fixed_par"), 6, table("h")),
+        (engine_model("table_via_table"), 6, table("g")),
+        (DELAY_READS_T.to_owned(), 7, String::new()),
+        // Both refusals: the one of `t` comes first, as in the engine.
+        (both, 7, String::new()),
+    ];
+    for (text, code, message) in cases {
+        let m = model(&text);
+        let (got_code, got) = refusal(&m).unwrap_or_else(|| panic!("no refusal for {text:?}"));
+        assert_eq!(got_code, code, "{text:?}");
+        if code == 7 {
+            assert!(got.starts_with("the model depends on t"), "{got}");
+            assert!(got.contains("delay("), "{got}");
+        } else {
+            assert_eq!(got, message);
+        }
+        for opts in [r#"{"evaluator":"jit"}"#, r#"{"evaluator":"fallback"}"#] {
+            assert_eq!(compile(&m, Some(opts)), code, "{opts} {text:?}");
+            assert_eq!(last_error(), got, "{opts}");
+        }
+        assert!(info(&m)["evaluator"].is_null());
+    }
+}
+
+/// A model that compiles has `"compile_refusal": null`: tables that read no parameter, an
+/// ODE model that reads `t` and a delay model that does not.
+#[test]
+fn model_info_reports_no_refusal_for_a_model_that_compiles() {
+    let delay = "par r=1.3, tau=1\nx'=r*x*(1-delay(x,tau))\ndone\n";
+    let texts = [
+        engine_model("table_t"),
+        engine_model("table_fixed_const"),
+        engine_model("table_func_shadow"),
+        NON_AUTONOMOUS.to_owned(),
+        delay.to_owned(),
+        LORENZ.to_owned(),
+    ];
+    for text in texts {
+        let m = model(&text);
+        assert!(info(&m)["compile_refusal"].is_null(), "{text:?}");
+        assert_eq!(
+            compile(&m, Some(r#"{"evaluator":"jit"}"#)),
+            0,
+            "{}",
+            last_error()
+        );
+        assert!(info(&m)["compile_refusal"].is_null());
+    }
+}

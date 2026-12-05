@@ -199,6 +199,23 @@ pub fn check_tables(model: &Model, info: &ModelInfo) -> Result<(), EngineError> 
     }
 }
 
+/// The refusal that `build`, `build_allowing_t` and `build_dde` give for the model itself,
+/// whatever the evaluator, or `None`: with `require_autonomous` (`build` and `build_dde`),
+/// a model whose lowered form `ir` reads `t` (`NonAutonomous`), then a formula table that
+/// reads a parameter (`BadProblem`, see [`check_tables`]). The builds make this check, so a
+/// front end that holds the lowered model can report the refusal before it builds one.
+pub fn model_refusal(
+    model: &Model,
+    info: &ModelInfo,
+    ir: &IrModel,
+    require_autonomous: bool,
+) -> Option<EngineError> {
+    if require_autonomous && !ir.autonomous {
+        return Some(EngineError::NonAutonomous);
+    }
+    check_tables(model, info).err()
+}
+
 /// The checks and the evaluator that `build` and `build_dde` share.
 fn finish(
     model: &Model,
@@ -207,10 +224,9 @@ fn finish(
     ir: IrModel,
     require_autonomous: bool,
 ) -> Result<Box<dyn ModelEval>, EngineError> {
-    if require_autonomous && !ir.autonomous {
-        return Err(EngineError::NonAutonomous);
+    if let Some(e) = model_refusal(model, info, &ir, require_autonomous) {
+        return Err(e);
     }
-    check_tables(model, info)?;
     if matches!(which, Evaluator::Aot { .. }) {
         refuse_calls(&ir)?;
     }
@@ -294,12 +310,16 @@ pub fn build_dde(
 /// directly or through a derived parameter, a fixed quantity, a user function or another
 /// table.
 fn table_reading_a_parameter(model: &Model, info: &ModelInfo) -> Option<String> {
+    // One `seen` for all tables: the walk stops at the first `true`, so every statement it
+    // has seen once a table's walk ends reads no parameter, and a later table that reaches
+    // it need not walk it again. The check is then linear in the model, not in the tables
+    // times the model.
+    let mut seen = HashSet::new();
     for stmt in &model.statements {
-        if let StmtKind::Table { name, rhs, .. } = &stmt.kind {
-            let mut seen = HashSet::new();
-            if reads_parameter(rhs, &[], model, info, &mut seen) {
-                return Some(name.text.clone());
-            }
+        if let StmtKind::Table { name, rhs, .. } = &stmt.kind
+            && reads_parameter(rhs, &[], model, info, &mut seen)
+        {
+            return Some(name.text.clone());
         }
     }
     None

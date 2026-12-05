@@ -85,7 +85,9 @@ pub use mapcurve::{
 };
 pub use mapfix::MapAsRoot;
 pub use mapiter::IteratedMap;
-pub use model::{DdeModel, Evaluator, ModelEval, build, build_allowing_t, build_dde, check_tables};
+pub use model::{
+    DdeModel, Evaluator, ModelEval, build, build_allowing_t, build_dde, check_tables, model_refusal,
+};
 pub use normal::{
     GH_NORMALIZATION, H_NORMALIZATION, LP_NORMALIZATION, first_lyapunov, fold_coefficient,
     hopf_eigenvectors, special_coefficient,

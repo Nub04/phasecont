@@ -10,7 +10,8 @@ function R = scanModel(source, options)
 %   runs it and never loads a session. It reads the text, looks for the
 %   rules below, and asks the engine to parse and lower the text under its
 %   limits (the engine call allocates the model, the scan reads the @
-%   options the engine recorded, and frees the model at once). On a
+%   options the engine recorded and the refusal the engine would give at
+%   compile, and frees the model at once). On a
 %   typical model it takes about as long as loading it: a median of 9.5
 %   ms, against 6.6 ms for phasecont.Model, over 104 typical models on the
 %   development machine.
@@ -59,12 +60,21 @@ function R = scanModel(source, options)
 %                      character '#', not an #include line, before the done
 %                      line, previous line without a backslash). One
 %                      finding, like SCAN003
+%     SCAN013 refused  the engine parses and lowers the model but refuses to
+%                      build it with any evaluator: a formula table that
+%                      reads a parameter (phasecont:engine:badProblem) or a
+%                      delay model that reads t
+%                      (phasecont:engine:nonAutonomous). The row gives the
+%                      message phasecont.Model raises
 %
-%   What "ok" covers. It means the text checks found nothing and the engine
-%   parses and lowers the model within its limits. It says nothing about
-%   compiling the model or running it. The limit values are not confirmed by
-%   the project owner, except the token limit (2000000 tokens, confirmed
-%   on 2026-12-04).
+%   What "ok" covers. It means the text checks found nothing, the engine
+%   parses and lowers the model within its limits, and the engine has no
+%   refusal for the model itself at compile (SCAN013). It says nothing about
+%   the evaluator: the fallback evaluator can still refuse a model whose
+%   expanded work is over its limit, which the JIT runs, and the scan says
+%   nothing about running the model. The limit values are not confirmed by
+%   the project owner, except the token limit (2000000 tokens, confirmed on
+%   2026-12-04) and the line limit (100000 lines, confirmed on 2026-12-05).
 %
 %   Errors. Only bad input throws: phasecont:scan:noFile for a file that does
 %   not exist, phasecont:scan:badInput for no input or for both a file and
@@ -85,8 +95,8 @@ end
 limits = struct("Tables", 10000, "TablePoints", 4000000, ...
     "InlineWork", 5000000, "TableEvaluations", 750000000, ...
     "TextBytes", 16 * 1024 * 1024);
-note = "ok covers parse and lowering within the limits, not compiling " + ...
-    "or running the model.";
+note = "ok covers parse and lowering within the limits and the engine's " + ...
+    "refusals of the model at compile (SCAN013), not the evaluator or running the model.";
 
 if ~ismissing(options.Text)
     if strlength(source) > 0
@@ -339,6 +349,7 @@ diag = "";
 refusal = "";
 engineOptions = struct("name", {}, "value", {});
 infoError = "";
+compileRefusal = [];
 try
     [id, diag, msg] = pckern("model_from_ode", char(text));
     if id == 0
@@ -358,6 +369,11 @@ if id ~= 0
                 opts = [opts{:}];
             end
             engineOptions = struct("name", {opts.name}, "value", {opts.value});
+        end
+        % The refusal model_compile gives for this model whatever the
+        % evaluator, which the engine decides with the check it compiles with.
+        if isfield(info, "compile_refusal") && ~isempty(info.compile_refusal)
+            compileRefusal = info.compile_refusal;
         end
     catch err
         infoError = string(err.message);
@@ -450,6 +466,17 @@ elseif summary.states > 1000
     add("SCAN011", NaN, sprintf( ...
         "%d states; the derivative entries grow with the square of the state count.", ...
         summary.states));
+end
+if ~isempty(compileRefusal)
+    switch double(compileRefusal.code)
+        case 6
+            refusalId = "phasecont:engine:badProblem";
+        case 7
+            refusalId = "phasecont:engine:nonAutonomous";
+        otherwise
+            refusalId = sprintf("code %d", double(compileRefusal.code));
+    end
+    add("SCAN013", NaN, sprintf("%s (%s)", string(compileRefusal.message), refusalId));
 end
 
 % Findings and verdict, with the tier and kind of each rule from the table.

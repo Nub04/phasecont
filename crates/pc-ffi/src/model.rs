@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 
 use pc_engine::{
     EngineError, EpSetup, Evaluator, IteratedMap, MapAsRoot, ModelEval, Options, build_allowing_t,
-    build_dde, check_tables, engine_kinds, entry_symbol, equilibrium,
+    build_dde, check_tables, engine_kinds, entry_symbol, equilibrium, model_refusal,
 };
 use pc_ensemble::Precision;
 use pc_ensemble::job::{NATIVE_FRAME_LIMIT, NativeRhs};
@@ -184,6 +184,20 @@ enum Msg {
     Stop,
 }
 
+/// The message of a delay model that reads `t`, which `build_dde` refuses (`NonAutonomous`,
+/// the code and the MATLAB id of any model that depends on `t`).
+pub(crate) const DELAY_READS_T: &str =
+    "the model depends on t, which a model with delay(...) must not: delay models are autonomous";
+
+/// The error `model_compile` gives for an engine error of a build: a delay model that reads
+/// `t` says so, and every other error keeps its text.
+pub(crate) fn compile_error(e: EngineError, delay: bool) -> Error {
+    match e {
+        EngineError::NonAutonomous if delay => Error::NonAutonomous(DELAY_READS_T.into()),
+        e => e.into(),
+    }
+}
+
 pub(crate) struct ModelHandle {
     /// The expanded model, cloned for each run. The model thread shares it and `info`, so
     /// one copy of each stays in memory.
@@ -198,6 +212,9 @@ pub(crate) struct ModelHandle {
     /// ITER and EP runs and `model_equilibrium` take one (SPEC 8u, 8v). A delay model is never
     /// a map, since lowering refuses a delay in a map.
     pub map: bool,
+    /// The refusal `model_compile` gives for this model whatever the evaluator, as its code
+    /// and message (see [`compile_error`]), or `None`. `model_info` reports it.
+    pub refusal: Option<(i32, String)>,
     /// The compiled `F` of the ensemble workers, one per precision (see [`slot_of`]), each
     /// from the first CPU run of that precision. The outer `None` means not tried yet, the
     /// inner one that the model has none (a delay model, an `F` with a frame over
@@ -242,6 +259,12 @@ impl ModelHandle {
         let evaluator = Arc::new(Mutex::new(None));
         let delay = !ir.delays.is_empty();
         let map = info.kind == ModelKind::Map;
+        // A delay model is built with `build_dde`, which requires an autonomous model, and
+        // any other with `build_allowing_t`; the compile request below makes the same check.
+        let refusal = model_refusal(&model, &info, &ir, delay).map(|e| {
+            let e = compile_error(e, delay);
+            (e.code(), e.to_string())
+        });
         let ir = Arc::new(ir);
         let model = Arc::new(model);
         let info = Arc::new(info);
@@ -272,6 +295,7 @@ impl ModelHandle {
             names,
             delay,
             map,
+            refusal,
             native: Mutex::new([None, None]),
             #[cfg(test)]
             panic_in_native,
@@ -823,11 +847,13 @@ fn handle(
             };
             let mut built = if ctx.delay {
                 // The hidden delay slots follow the declared parameters, then `t`.
-                let dm = build_dde(&ctx.model, &ctx.info, which.clone())?;
+                let dm = build_dde(&ctx.model, &ctx.info, which.clone())
+                    .map_err(|e| compile_error(e, true))?;
                 p.resize(p.len() + dm.delays.len(), 0.0);
                 dm.eval
             } else {
-                build_allowing_t(&ctx.model, &ctx.info, which.clone())?
+                build_allowing_t(&ctx.model, &ctx.info, which.clone())
+                    .map_err(|e| compile_error(e, false))?
             };
             // The JIT compiles an entry on its first call. Run `F` once so that the
             // compile happens here and `jit_max_frame` is set. The value does not matter,

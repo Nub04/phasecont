@@ -115,7 +115,11 @@ typedef struct pc_api_v1_t {
    * writes the C file and builds no evaluator, and it leaves the evaluator of
    * an already compiled handle as it is. "aot" loads a library built from the
    * C text of this model and gives PC_ERR_MODEL when the library reports
-   * another pc_aot_tag. See docs/SPEC.md section 10. */
+   * another pc_aot_tag. Whatever the evaluator, a delay model that reads t
+   * gives PC_ERR_NON_AUTONOMOUS, and a model with a formula table that reads
+   * a parameter gives PC_ERR_BAD_PROBLEM (in that order); model_info reports
+   * that refusal as compile_refusal before any compile. See docs/SPEC.md
+   * section 10. */
   int32_t (*model_compile)(uint64_t model, const char *opts_json);
 
   /* Evaluates f(x, p). Needs a compiled model. nx and nout must equal n, np
@@ -171,7 +175,9 @@ typedef struct pc_api_v1_t {
    * autonomous is false when the right-hand side uses t. evaluator is "jit",
    * "fallback" or null before an evaluator is built (model_compile with
    * "evaluator":"none" builds none). jit_max_frame is the largest JIT stack
-   * frame compiled so far (0 before the JIT is built). */
+   * frame compiled so far (0 before the JIT is built). compile_refusal is
+   * null, or {"code":c,"message":m} with the code and message model_compile
+   * gives for this model whatever the evaluator. */
   int32_t (*model_info)(uint64_t model, char **info_json);
 
   /* Newton solve from u0 with the given parameters. opts_json is NULL or the

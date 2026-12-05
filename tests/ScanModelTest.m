@@ -309,6 +309,63 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(R.Summary.LongestLine, 4);
         end
 
+        function aModelTheEngineRefusesAtCompileIsRefused(testCase)
+            % Owner item 4 of 2026-12-05: the scan reports the refusal
+            % phasecont.Model raises at compile for the model itself, with
+            % the same message and id, and no line.
+            nl = newline;
+            texts = [
+                "par a=1" + nl + "table h % 11 0 1 a*t" + nl + "x'=-x+h(x)" + nl + "done" + nl
+                "par a=1" + nl + "!d=2*a" + nl + "g(u)=u+d" + nl + "table h % 11 0 1 g(t)" + nl + "x'=-x+h(x)" + nl + "done" + nl
+                "par a=1" + nl + "!d=2*a" + nl + "table h % 11 0 1 d*t" + nl + "x'=-x+h(x)" + nl + "done" + nl
+                "par a=1" + nl + "table g % 11 0 1 a*t" + nl + "table h % 11 0 1 g(t)" + nl + "x'=-x+h(x)" + nl + "done" + nl
+                "par tau=0.5" + nl + "x'=x-0.1*delay(x,tau)" + nl + "y'=max(x,t)" + nl + "done" + nl
+                ];
+            ids = ["phasecont:engine:badProblem", "phasecont:engine:badProblem", ...
+                "phasecont:engine:badProblem", "phasecont:engine:badProblem", ...
+                "phasecont:engine:nonAutonomous"];
+            for k = 1:numel(texts)
+                f = testCase.write(sprintf("refused%d.ode", k), texts(k));
+                R = phasecont.scanModel(f);
+                testCase.verifyEqual(R.Verdict, "refused", texts(k));
+                row = testCase.rule(R, "SCAN013");
+                testCase.verifyEqual(height(row), 1, texts(k));
+                testCase.verifyEqual(row.Tier, "refused");
+                testCase.verifyEqual(row.Kind, "compile-refused");
+                testCase.verifyTrue(isnan(row.Line));
+                testCase.verifyEmpty(testCase.rule(R, "SCAN010"));
+                err = [];
+                try
+                    phasecont.Model(f);
+                catch err
+                end
+                testCase.verifyNotEmpty(err, texts(k));
+                testCase.verifyEqual(string(err.identifier), ids(k));
+                testCase.verifyEqual(row.Message, ...
+                    string(err.message) + " (" + ids(k) + ")");
+            end
+            m = testCase.rule(phasecont.scanModel(Text = texts(end)), "SCAN013").Message;
+            testCase.verifySubstring(m, "delay(");
+        end
+
+        function aModelThatCompilesHasNoCompileRefusal(testCase)
+            % A table that reads only t or a constant, an ODE model that
+            % reads t and a delay model that does not: no SCAN013 row.
+            nl = newline;
+            texts = [
+                "par a=1" + nl + "table h % 11 0 1 t^2" + nl + "x'=-a*x+h(x)" + nl + "done" + nl
+                "par a=1" + nl + "!c=2" + nl + "table h % 11 0 1 c*t" + nl + "x'=-a*x+h(x)" + nl + "done" + nl
+                "par a=1,u=3" + nl + "g(u)=u*u" + nl + "table h % 11 0 1 g(t)" + nl + "x'=-a*x+h(x)" + nl + "done" + nl
+                "x'=-x+sin(t)" + nl + "done" + nl
+                "par r=1.3, tau=1" + nl + "x'=r*x*(1-delay(x,tau))" + nl + "done" + nl
+                ];
+            for k = 1:numel(texts)
+                R = phasecont.scanModel(Text = texts(k));
+                testCase.verifyEmpty(testCase.rule(R, "SCAN013"), texts(k));
+                testCase.verifyNotEqual(R.Verdict, "refused", texts(k));
+            end
+        end
+
         function aFileOverTheLineCapIsRefused(testCase)
             % The engine reads at most 100000 lines that hold a token and
             % refuses a longer file (ODE0079) without parsing the rest.
@@ -417,11 +474,12 @@ classdef ScanModelTest < matlab.unittest.TestCase
 
         function theRuleTableHoldsEveryTier(testCase)
             T = phasecont.internal.scanRules();
-            testCase.verifyEqual(T.Id', "SCAN0" + compose("%02d", 1:12));
+            testCase.verifyEqual(T.Id', "SCAN0" + compose("%02d", 1:13));
             testCase.verifyEqual(string(T.Properties.VariableNames), ...
                 ["Id" "Tier" "Kind" "Text"]);
             tier = containers.Map(cellstr(T.Id), cellstr(T.Tier));
             testCase.verifyEqual(tier("SCAN010"), 'refused');
+            testCase.verifyEqual(tier("SCAN013"), 'refused');
             for id = ["SCAN004" "SCAN005" "SCAN008" "SCAN012"]
                 testCase.verifyEqual(tier(char(id)), 'info');
             end

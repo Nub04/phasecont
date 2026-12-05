@@ -536,6 +536,10 @@ pub unsafe extern "C" fn model_info(model: u64, out_json: *mut *mut c_char) -> i
             "c_file": c_file,
             "jit_max_frame": h.max_frame(),
             "recursive": recursive,
+            "compile_refusal": h
+                .refusal
+                .as_ref()
+                .map(|(code, message)| json!({ "code": code, "message": message })),
         });
         let s =
             serde_json::to_string(&v).map_err(|e| Error::Internal(format!("info JSON: {e}")))?;

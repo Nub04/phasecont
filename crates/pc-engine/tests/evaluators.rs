@@ -3,7 +3,7 @@
 mod common;
 
 use common::{load, ulp_dist};
-use pc_engine::{EngineError, Evaluator, build, build_allowing_t, build_dde};
+use pc_engine::{EngineError, Evaluator, build, build_allowing_t, build_dde, check_tables};
 use pc_ir::{EntryKind, Slot};
 
 /// Points per model: the declared state with the declared parameters, then two shifted
@@ -127,6 +127,49 @@ fn table_that_reads_a_parameter_is_refused() {
                 Err(EngineError::BadProblem(m)) => assert!(m.contains("table"), "{name}: {m}"),
                 other => panic!("{name}: expected BadProblem, got {:?}", other.err()),
             }
+        }
+    }
+}
+
+/// Tables that reach the same statements: the check walks a statement once for all tables,
+/// and still finds a later table that reads a parameter through a call argument, another
+/// fixed quantity or another table, with the name of the first such table.
+#[test]
+fn tables_that_share_statements_are_checked_like_one_table_each() {
+    let cases = [
+        (
+            "!c=2\ng(u)=u*c\ntable h1 % 3 0 1 g(t)\ntable h2 % 3 0 1 g(a)",
+            Some("h2"),
+        ),
+        (
+            "!c=2\n!d=c+1\ntable h1 % 3 0 1 d*t\ntable h2 % 3 0 1 d+t",
+            None,
+        ),
+        (
+            "!c=2\n!e=a\ntable h1 % 3 0 1 c*t\ntable h2 % 3 0 1 c+e",
+            Some("h2"),
+        ),
+        ("table h1 % 3 0 1 t\ntable h2 % 3 0 1 h1(t)+a", Some("h2")),
+        ("table h1 % 3 0 1 a*t\ntable h2 % 3 0 1 h1(t)", Some("h1")),
+    ];
+    for (tables, refused) in cases {
+        let text = format!("par a=1\n{tables}\nx'=-x+h1(x)+h2(x)\ndone\n");
+        let mut map = pc_ode::SourceMap::new();
+        let id = map.add("t.ode", text.clone());
+        let loaded = pc_ode::load_expanded(id, &mut map, &mut pc_ode::MapLoader::new());
+        assert!(
+            loaded
+                .diagnostics
+                .iter()
+                .all(|d| d.severity != pc_ode::Severity::Error),
+            "{text}"
+        );
+        match (check_tables(&loaded.expanded, &loaded.info), refused) {
+            (Ok(()), None) => {}
+            (Err(EngineError::BadProblem(m)), Some(name)) => {
+                assert!(m.starts_with(&format!("table {name} reads")), "{m}")
+            }
+            (got, want) => panic!("{text}: got {got:?}, want {want:?}"),
         }
     }
 }

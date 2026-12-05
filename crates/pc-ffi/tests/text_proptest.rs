@@ -2,9 +2,10 @@
 //! owner approval): random model texts go through `model_from_ode`, `model_compile` and
 //! `free_handle`, the calls `phasecont.Model` makes. A text gives a model or a model error,
 //! never a panic or an internal error, with at most `MAX_ABI_DIAGNOSTICS` diagnostics that
-//! agree with the return code, and a model compiles or is refused with a model error or one
-//! of the two refusals `compile_refusal` names. The clean models are plain ODEs, delay
-//! models, models that read a table, models with an array block, and maps. A third property
+//! agree with the return code, and a model compiles, gives a model error, or gives exactly
+//! the refusal that `model_info` reported as `compile_refusal` before the compile. The clean
+//! models are plain ODEs, delay models, models that read a table, models with an array block,
+//! and maps. A third property
 //! holds the floods found by hand on 2026-12-05: over array lines and `%[1..K]` blocks of up
 //! to 1999 copies and names of up to 3999 bytes, no diagnostic message, note or note list and
 //! no `last_error` grows with the copy count (each goes red with its fix switched off).
@@ -17,23 +18,25 @@ use pckern::{PcApiV1, pc_api_v1};
 use proptest::prelude::*;
 use serde_json::Value;
 
-/// Return codes of `pckern.h`. For these texts and options the header documents only
-/// `PC_OK` and `PC_ERR_MODEL` for `model_from_ode` and for `model_compile` with "jit" or
-/// "fallback". `model_compile` also gives the other two for two refusals the header does
-/// not list (an owner item in `docs/STATUS.md`), which `compile_refusal` allows by message.
+/// Return codes of `pckern.h`. For these texts and options `model_from_ode` gives `PC_OK`
+/// or `PC_ERR_MODEL`, and `model_compile` with "jit" or "fallback" gives those two or the
+/// refusal that `model_info` reports as `compile_refusal`.
 const PC_OK: i32 = 0;
 const PC_ERR_MODEL: i32 = 5;
-const PC_ERR_BAD_PROBLEM: i32 = 6;
-const PC_ERR_NON_AUTONOMOUS: i32 = 7;
 
-/// Whether `model_compile` gave one of the two refusals the header does not list: a formula
-/// table that reads a parameter (`PC_ERR_BAD_PROBLEM`), or a delay model that depends on `t`
-/// (`PC_ERR_NON_AUTONOMOUS`).
-fn compile_refusal(rc: i32, msg: &str, text: &str) -> bool {
-    (rc == PC_ERR_BAD_PROBLEM && msg.contains("reads a parameter"))
-        || (rc == PC_ERR_NON_AUTONOMOUS
-            && msg == "the model depends on t"
-            && text.contains("delay("))
+/// The `compile_refusal` of `model_info` for the model `id`: its code and message, or `None`.
+fn reported_refusal(id: u64) -> Option<(i32, String)> {
+    let mut out: *mut c_char = ptr::null_mut();
+    assert_eq!(unsafe { (api().model_info)(id, &mut out) }, PC_OK);
+    let v: Value = serde_json::from_str(&take_string(out).expect("info")).unwrap();
+    let r = &v["compile_refusal"];
+    assert!(r.is_null() || r.is_object(), "compile_refusal {r}");
+    r.is_object().then(|| {
+        (
+            r["code"].as_i64().expect("a code") as i32,
+            r["message"].as_str().expect("a message").to_owned(),
+        )
+    })
 }
 
 fn api() -> &'static PcApiV1 {
@@ -283,19 +286,35 @@ fn check(text: &str) -> Result<bool, TestCaseError> {
     }
     prop_assert_eq!(errors, 0, "a model with errors, for {:?}", text);
     prop_assert_ne!(id, 0);
+    // The refusal `model_info` reports before any compile is the one `model_compile` gives,
+    // with the same code and message, for both evaluators; without one, `model_compile`
+    // builds the model or gives a model error of the evaluator.
+    let refusal = reported_refusal(id);
     for opts in [None, Some(r#"{"evaluator":"fallback"}"#)] {
         let c = opts.map(|s| CString::new(s).unwrap());
         let p = c.as_ref().map_or(ptr::null(), |c| c.as_ptr());
         let rc = unsafe { (api().model_compile)(id, p) };
         let msg = last_error();
-        prop_assert!(
-            rc == PC_OK || rc == PC_ERR_MODEL || compile_refusal(rc, &msg, text),
-            "model_compile({:?}) gave {}: {}, for {:?}",
-            opts,
-            rc,
-            msg,
-            text
-        );
+        match &refusal {
+            Some((code, message)) => prop_assert!(
+                rc == *code && msg == *message,
+                "model_compile({:?}) gave {}: {}, where model_info reported {}: {}, for {:?}",
+                opts,
+                rc,
+                msg,
+                code,
+                message,
+                text
+            ),
+            None => prop_assert!(
+                rc == PC_OK || rc == PC_ERR_MODEL,
+                "model_compile({:?}) gave {}: {}, with no refusal reported, for {:?}",
+                opts,
+                rc,
+                msg,
+                text
+            ),
+        }
         if rc != PC_OK {
             prop_assert!(!msg.is_empty());
         }
