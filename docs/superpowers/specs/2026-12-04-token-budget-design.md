@@ -3,10 +3,10 @@
 Date: 2026-12-04. Branch `ode-load-memory`, at af13ddc.
 
 Status:
-- This is a plan for owner review, and nothing in it is built yet.
+- The owner approved all six decisions on 2026-12-04 (answers "1. working value, 2. ok thats fine, 3. ok, 4. OK, 5. OK, 6. ok"): the budget is 2,000,000 tokens, one budget per load, a 16 MiB read cap in `FsLoader`, Part 2, a cheaper refusal as a later step, and the cap error kept through the diagnostic caps. The build follows "Order and tests".
 - STATUS safety item 14 asks for a bound on parse memory.
 - The advisor rulings of 2026-12-03 approved this work for planning (advisor ruling, not owner approval).
-- The budget value below is a working value and is not owner-confirmed. The owner's approval of this document settles it.
+- The budget value was a working value until the owner confirmed it on 2026-12-04.
 - A read-only review (two agents, one checking the numbers against the raw logs and one checking the code claims) found gaps in the first draft. The shapes in "Shapes the review added" and the corrections below come from it.
 
 ## Problem
