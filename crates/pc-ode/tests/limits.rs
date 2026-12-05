@@ -161,6 +161,17 @@ fn copies_of_one_line_do_not_fill_the_list() {
 }
 
 #[test]
+fn copies_of_a_long_undeclared_name_give_short_errors_one_per_copy() {
+    // The checker clips the quoted name as the parser clips quoted text; the
+    // clipped name keeps its end, which holds the index of the copy.
+    let name = "n".repeat(500);
+    let loaded = load_text(&format!("x[1..20]'=-x[j]+{name}[j]\n"), &[]);
+    let d = &loaded.diagnostics;
+    assert_eq!(count(d, pc_ode::check::UNDEFINED_NAME), 20);
+    assert!(d.iter().all(|e| e.message.len() < 100), "{d:#?}");
+}
+
+#[test]
 fn a_full_list_still_collapses_nothing_wrongly() {
     // Fill the list, then add copies: they are counted, not stored, and the
     // result still ends with exactly one summary.

@@ -961,3 +961,31 @@ fn many_lowering_errors_give_one_bounded_message() {
         "`ran` is for simulation only; `normal` is for simulation only"
     );
 }
+
+/// The copies of an array line quote a long name clipped, as the parser quotes text, so the
+/// diagnostics do not grow with the name (advisor ruling of 2026-12-05, not owner approval).
+#[test]
+fn copies_quote_a_long_name_clipped() {
+    let name = "a".repeat(1000);
+    let (rc, id, diag) = parse(&format!("x[1..50]'=-x[j]+{name}[j]\ndone\n"));
+    assert_eq!(rc, 5);
+    assert_eq!(id, 0);
+    assert!(last_error().len() < 120, "{} bytes", last_error().len());
+    let d = diag.unwrap();
+    let list = d["diagnostics"].as_array().unwrap();
+    // Each copy keeps its own error: the clipped name keeps its end, which holds the index.
+    assert_eq!(list.len(), 50);
+    let mut seen = std::collections::BTreeSet::new();
+    for e in list {
+        let m = e["message"].as_str().unwrap();
+        assert!(m.len() < 100, "{} bytes: {m:.80}", m.len());
+        assert!(m.contains("...") && m.ends_with("` is not declared"), "{m}");
+        seen.insert(m.to_owned());
+    }
+    assert_eq!(seen.len(), 50);
+    assert!(seen.contains(&format!(
+        "`{}...{}17` is not declared",
+        &name[..28],
+        &name[..26]
+    )));
+}

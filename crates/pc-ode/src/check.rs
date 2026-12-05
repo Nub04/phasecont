@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::ast::{Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
 use crate::builtins::{Status, builtin};
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, Sink, with_summary};
-use crate::parser::expr::{PORTABILITY, clip};
+use crate::parser::expr::{PORTABILITY, QUOTE_MAX, clip};
 use crate::parser::stmt::UNSUPPORTED_SUM_OF;
 use crate::span::{FileId, Span};
 
@@ -277,6 +277,34 @@ pub(crate) fn check_counted(model: &Model) -> (ModelInfo, Vec<Diagnostic>, usize
     (info, diags, dropped)
 }
 
+/// `message` with each piece between backticks passed through [`clip`] when it is longer than
+/// [`QUOTE_MAX`] bytes. In the checker's messages and notes every such piece is a name, or text
+/// that is clipped already, so a message stays short however long a name is. The copies of an
+/// array line repeat the name of their own copy, and the clipped name keeps its end, which
+/// holds the index, so the copies still give one diagnostic each.
+fn clip_quoted(message: String) -> String {
+    if !message
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .any(|q| q.len() > QUOTE_MAX)
+    {
+        return message;
+    }
+    let mut out = String::with_capacity(message.len().min(4 * QUOTE_MAX));
+    for (k, piece) in message.split('`').enumerate() {
+        if k > 0 {
+            out.push('`');
+        }
+        if k % 2 == 1 && piece.len() > QUOTE_MAX {
+            out.push_str(&clip(piece));
+        } else {
+            out.push_str(piece);
+        }
+    }
+    out
+}
+
 /// The start of the note that names the copy a diagnostic comes from.
 const COPY_NOTE: &str = "in the copy with j = ";
 
@@ -399,9 +427,14 @@ impl<'a> Checker<'a> {
     ///   code, severity, span and message, only the first is kept.
     ///
     /// Diagnostics outside copies are kept.
+    ///
+    /// Every quoted piece of the message and the notes goes through [`clip_quoted`].
     fn report(&mut self, code: Code, span: Span, message: String, notes: Vec<(Span, String)>) {
-        let mut d = Diagnostic::new(code, span, message);
-        d.notes = notes;
+        let mut d = Diagnostic::new(code, span, clip_quoted(message));
+        d.notes = notes
+            .into_iter()
+            .map(|(span, note)| (span, clip_quoted(note)))
+            .collect();
         if let Some(i) = self.current {
             let stmt = &self.model.statements[i];
             if let Some(j) = stmt.array_index {

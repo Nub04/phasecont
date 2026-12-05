@@ -77,7 +77,7 @@ const MAX_DEPTH: usize = 200;
 /// The longest piece of source text a message quotes, in bytes. Longer text
 /// is cut in the middle, so that the size of a message does not grow with
 /// the size of the expression.
-const QUOTE_MAX: usize = 60;
+pub(crate) const QUOTE_MAX: usize = 60;
 
 /// `s` as it should appear in a message: unchanged when it is at most
 /// [`QUOTE_MAX`] bytes, otherwise its start and end joined by `...`. A

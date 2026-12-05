@@ -1525,3 +1525,27 @@ fn only_keeps_the_list_of_a_model_that_has_other_errors() {
         vec![UNDEFINED_NAME]
     );
 }
+
+#[test]
+fn clip_quoted_clips_only_long_quoted_pieces() {
+    let short = "`abc` is not declared".to_string();
+    assert_eq!(clip_quoted(short.clone()), short);
+    let long = "b".repeat(100);
+    // Text outside backticks is kept, however long.
+    let plain = format!("{long} and `x`");
+    assert_eq!(clip_quoted(plain.clone()), plain);
+    let got = clip_quoted(format!("`{long}` is first declared here; `y` too"));
+    assert_eq!(
+        got,
+        format!("`{}` is first declared here; `y` too", clip(&long))
+    );
+    assert!(got.len() < 100);
+    // Exactly QUOTE_MAX bytes stays whole; a multi-byte name is cut on character boundaries.
+    let edge = format!("`{}`", "c".repeat(QUOTE_MAX));
+    assert_eq!(clip_quoted(edge.clone()), edge);
+    let wide = "\u{e9}".repeat(40);
+    assert_eq!(
+        clip_quoted(format!("`{wide}`")),
+        format!("`{}`", clip(&wide))
+    );
+}
