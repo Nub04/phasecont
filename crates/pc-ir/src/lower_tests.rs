@@ -865,6 +865,33 @@ fn table_evaluation_budget_is_shared_by_all_tables() {
 }
 
 #[test]
+fn tables_past_the_evaluation_limit_give_one_error() {
+    // The second of five tables goes over; the three after it are skipped without an error
+    // of their own (a refused model gave one error per table, 9543 in one case).
+    let five = table_src(&format!(
+        "{}table a % 1000 0 1 root\ntable b % 1000 0 1 root\ntable c % 1000 0 1 root\n\
+         table d % 1000 0 1 root\ntable e % 1000 0 1 root\n",
+        fixed_tree(64)
+    ));
+    let one = table_src(&format!("{}table a % 1000 0 1 root\n", fixed_tree(64)));
+    let l1 = loaded(&one);
+    let n1 = lower_with_evals_limit(&l1.expanded, &l1.info, usize::MAX)
+        .expect("lowers")
+        .stats
+        .table_evals;
+    let l5 = loaded(&five);
+    let e = lower_with_evals_limit(&l5.expanded, &l5.info, n1 + n1 / 2)
+        .err()
+        .expect("refused");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
+    assert!(e[0].message.ends_with("stopped at table 1"), "{e:?}");
+    let line_of_b = five.lines().position(|l| l.starts_with("table b")).unwrap();
+    let start = e[0].span.start;
+    assert_eq!(five[..start].matches('\n').count(), line_of_b, "{e:?}");
+}
+
+#[test]
 fn bessel_order_counts_in_the_table_evaluation_budget() {
     // `libm::jn` and `yn` take time proportional to the order, so a table of 1000 points
     // of an order 9999 call must cost far more than 4000 evaluations.

@@ -1404,12 +1404,9 @@ fn tabulate_in<'a>(
     span: Span,
 ) -> Result<Vec<f64>, Vec<IrError>> {
     if env.evals.get() > env.evals_limit {
-        // An earlier table already went over the budget: skip this formula.
-        let msg = format!(
-            "the tables need more than {} node evaluations to fill; lowering stopped at table {id}",
-            env.evals_limit
-        );
-        return Err(vec![IrError::new(IrErrorKind::TooLarge, span, msg)]);
+        // An earlier table went over the budget and carries the one error that names it:
+        // skip this formula without another.
+        return Err(Vec::new());
     }
     let root = lw.expr(rhs);
     let mut errors = std::mem::take(&mut lw.errors);
