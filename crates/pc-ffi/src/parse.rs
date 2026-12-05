@@ -233,9 +233,9 @@ mod tests {
 
     #[test]
     fn a_model_over_the_line_cap_says_so_after_many_other_errors() {
-        // Every `par a=1` after the first defines `a` again: 99999 errors
-        // come before the cap, more than the ABI list holds.
-        let text = "par a=1\n".repeat(pc_ode::MAX_LINES) + "x'=-x\n";
+        // Every `par a=(` line is a syntax error: 100000 errors come before
+        // the cap, more than the ABI list holds.
+        let text = "par a=(\n".repeat(pc_ode::MAX_LINES) + "x'=-x\n";
         let o = parse_model(text).unwrap();
         let msg = o.result.err().unwrap().to_string();
         assert!(msg.contains("100000 lines"), "{msg}");

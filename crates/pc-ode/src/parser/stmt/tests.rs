@@ -1801,3 +1801,79 @@ fn only_as_a_name_is_still_a_formula() {
     let kinds = clean("only=3");
     assert!(matches!(kinds[0], StmtKind::Fixed { .. }), "{kinds:#?}");
 }
+
+/// Lines for the proptest of a refused main file: statements of each kind
+/// the parser builds, text it keeps as written, errors, `done`, an array
+/// block, an include line, a joined line and a stray character.
+const REFUSAL_LINES: &[&str] = &[
+    "x'=-x+a",
+    "par a=1, b=2",
+    "aux s=x+y*2",
+    "# a comment",
+    "@ total=10, dt=0.1",
+    "special k=conv(x,10,w)",
+    "par a=(",
+    "x'=",
+    "%[1..3]",
+    "y[j]'=-y[j]",
+    "%",
+    "done",
+    "#include inc.ode",
+    "init x=1",
+    "w(t)=sin(t)",
+    "x'=-x \\\n +1",
+    "$ x",
+];
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 512,
+        ..proptest::prelude::ProptestConfig::default()
+    })]
+
+    /// A main file that the lexer stopped at a cap, with no `done` before
+    /// the stop, builds no statement and reports what a full parse reports:
+    /// the same diagnostics, the same count of dropped ones and the same
+    /// share of the budget. Every other file parses as before.
+    #[test]
+    fn a_refused_main_file_builds_nothing_and_reports_the_same(
+        picks in proptest::collection::vec(0..REFUSAL_LINES.len(), 0..40),
+        budget in 1usize..160,
+        cap in proptest::prop_oneof![proptest::strategy::Just(usize::MAX), 1usize..6],
+        main in proptest::bool::ANY,
+    ) {
+        let text: String = picks
+            .iter()
+            .map(|&i| format!("{}\n", REFUSAL_LINES[i]))
+            .collect();
+        let (model, diags, dropped, used) =
+            parse_bounded_with(&text, F, main, cap, budget, Build::UnlessRefused);
+        let (all, all_diags, all_dropped, all_used) =
+            parse_bounded_with(&text, F, main, cap, budget, Build::Always);
+        proptest::prop_assert_eq!(&diags, &all_diags);
+        proptest::prop_assert_eq!(dropped, all_dropped);
+        proptest::prop_assert_eq!(used, all_used);
+        let refused = main && diags.iter().any(crate::lexer::is_cap_error);
+        if refused {
+            proptest::prop_assert_eq!(model, Model::default());
+        } else {
+            proptest::prop_assert_eq!(model, all);
+        }
+    }
+}
+
+#[test]
+fn a_refused_main_file_builds_nothing_but_an_included_one_does() {
+    // The stop falls in the `aux` line.
+    let text = "x'=-x\npar a=1\naux b=2\n";
+    let (model, diags, _, _) = parse_bounded(text, F, true, usize::MAX, 9);
+    assert!(diags.iter().any(crate::lexer::is_cap_error), "{diags:#?}");
+    assert_eq!(model, Model::default());
+    let (model, _, _, _) = parse_bounded(text, F, false, usize::MAX, 9);
+    assert!(model.statements.len() >= 2, "{model:#?}");
+    // A `done` before the stop: the model is read, the cap error dropped.
+    let text = "x'=-x\ndone\npar a=1\naux b=2\n";
+    let (model, diags, _, _) = parse_bounded(text, F, true, usize::MAX, 9);
+    assert!(diags.is_empty(), "{diags:#?}");
+    assert_eq!(model.statements.len(), 2);
+}

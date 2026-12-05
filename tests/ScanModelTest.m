@@ -340,9 +340,9 @@ classdef ScanModelTest < matlab.unittest.TestCase
 
         function theLimitErrorIsReportedBeforeAnEarlierError(testCase)
             % Owner decision 6 (2026-12-04): a refused file says why. Each
-            % `par a=1` after the first is a duplicate, an error before the
-            % line limit.
-            text = string(repmat(['par a=1' newline], 1, 100000)) + testCase.Lorenz;
+            % `par a=(` line is a syntax error, which a refused file still
+            % reports, before the line limit.
+            text = string(repmat(['par a=(' newline], 1, 100000)) + testCase.Lorenz;
             R = phasecont.scanModel(Text = text);
             row = testCase.rule(R, "SCAN010");
             testCase.verifyEqual(height(row), 1);

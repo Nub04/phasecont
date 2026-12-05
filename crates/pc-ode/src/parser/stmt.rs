@@ -17,7 +17,9 @@ use crate::ast::{
     Stmt, StmtKind, Unsupported, Value,
 };
 use crate::diag::{Code, Diagnostic, FixIt, keep_first};
-use crate::lexer::{MAX_TOKENS, Token, TokenKind, Unwanted, counts_toward_budget, lex_bounded};
+use crate::lexer::{
+    MAX_TOKENS, Token, TokenKind, Unwanted, counts_toward_budget, is_cap_error, lex_bounded,
+};
 use crate::options::is_known_option;
 use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
 use crate::parser::{ExprCursor, parse_expr, parse_index, parse_name};
@@ -175,6 +177,10 @@ fn keyword_of(key: &str) -> Option<Keyword> {
 /// where nothing is read. An old-style file gives one error and an empty
 /// model.
 ///
+/// A text that a lexer cap stopped, with no `done` before the stop, is
+/// refused: its model is empty, and its diagnostics are the lexer's and the
+/// parser's as for any other text.
+///
 /// The text is taken as a main file, so a comment on its first line keeps a
 /// backslash as text (see [`crate::lexer::lex_file`]).
 pub fn parse(src: &str, file: FileId) -> (Model, Vec<Diagnostic>) {
@@ -200,6 +206,12 @@ pub(crate) fn parse_file(src: &str, file: FileId, main: bool) -> (Model, Vec<Dia
 /// The lexer reads at most `budget` tokens (see [`MAX_TOKENS`]). The last
 /// number returned is how many of them come before the text that `done`
 /// ends, which is what this file takes from the budget of its load.
+///
+/// A main file that the lexer stopped at a cap, with no `done` before the
+/// stop, is refused, so no statement of it is built: the model returned is
+/// empty and the diagnostics are those of a full parse. An included file
+/// keeps its statements, since the main file has already been expanded in
+/// part when the include pass reads it.
 pub(crate) fn parse_bounded(
     src: &str,
     file: FileId,
@@ -207,8 +219,33 @@ pub(crate) fn parse_bounded(
     cap: usize,
     budget: usize,
 ) -> (Model, Vec<Diagnostic>, usize, usize) {
+    parse_bounded_with(src, file, main, cap, budget, Build::UnlessRefused)
+}
+
+/// Whether [`parse_bounded_with`] builds the statements of a refused main
+/// file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Build {
+    /// Build every statement, as for a file that loads.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Always,
+    /// Build nothing when the file is a main file that the lexer stopped at
+    /// a cap with no `done` before the stop.
+    UnlessRefused,
+}
+
+/// [`parse_bounded`] with the choice of [`Build`].
+pub(crate) fn parse_bounded_with(
+    src: &str,
+    file: FileId,
+    main: bool,
+    cap: usize,
+    budget: usize,
+    build: Build,
+) -> (Model, Vec<Diagnostic>, usize, usize) {
     let (tokens, lex_diags, lex_dropped) = lex_bounded(file, src, main, cap, budget, None, true);
-    let mut p = StmtParser {
+    let stopped = main && lex_diags.iter().any(is_cap_error);
+    let parser = |keep: bool| StmtParser {
         file,
         text: src,
         tokens: &tokens,
@@ -218,8 +255,18 @@ pub(crate) fn parse_bounded(
         dropped: 0,
         raw: Vec::new(),
         dead: Vec::new(),
+        keep,
+        done: false,
     };
-    let model = p.run();
+    let mut p = parser(!(stopped && build == Build::UnlessRefused));
+    let mut model = p.run();
+    if !p.keep && p.done {
+        // `done` comes before the stop, so the cap error is dropped and the
+        // file is read: parse it again, keeping the statements. The second
+        // pass gives the same diagnostics and ranges as the first.
+        p = parser(true);
+        model = p.run();
+    }
     let raw = merge_ranges(std::mem::take(&mut p.raw));
     let dead = merge_ranges(std::mem::take(&mut p.dead));
     let unwanted = Unwanted {
@@ -339,6 +386,11 @@ struct StmtParser<'a> {
     /// Byte ranges that are not read at all (after `done`, an old-style
     /// file), where every lexer diagnostic is dropped.
     dead: Vec<(usize, usize)>,
+    /// False when the file is refused and no statement is kept: each one is
+    /// dropped once it is parsed, so its diagnostics are still given.
+    keep: bool,
+    /// True once a `done` statement has been read.
+    done: bool,
 }
 
 static EOF: TokenKind = TokenKind::Eof;
@@ -660,15 +712,18 @@ impl StmtParser<'_> {
             let done = stmt.kind == StmtKind::Done;
             if done {
                 // `done` ends the file, and any open block with it.
+                self.done = true;
                 self.close_unclosed(&mut block, &mut top);
-                top.push(stmt);
+                self.keep_stmt(&mut top, stmt);
                 break;
             }
             let target = match block.as_mut() {
                 Some(b) => &mut b.body,
                 None => &mut top,
             };
-            target.push(stmt);
+            if self.keep {
+                target.push(stmt);
+            }
         }
         self.close_unclosed(&mut block, &mut top);
         Model {
@@ -734,7 +789,15 @@ impl StmtParser<'_> {
             self.report(BAD_BLOCK, range.2, message, None);
         }
         let end = b.body.last().map_or(b.head.end, |s| s.span.end);
-        top.push(self.block_stmt(b, end));
+        let stmt = self.block_stmt(b, end);
+        self.keep_stmt(top, stmt);
+    }
+
+    /// Adds `stmt` to `list`, unless the file is refused and builds nothing.
+    fn keep_stmt(&self, list: &mut Vec<Stmt>, stmt: Stmt) {
+        if self.keep {
+            list.push(stmt);
+        }
     }
 
     /// A line that starts with `%`: `%[i1..i2]` opens a block, `%` alone
@@ -758,7 +821,8 @@ impl StmtParser<'_> {
                 Some(b) if b.ignored > 0 => b.ignored -= 1,
                 Some(_) => {
                     if let Some(b) = block.take() {
-                        top.push(self.block_stmt(b, percent.end));
+                        let stmt = self.block_stmt(b, percent.end);
+                        self.keep_stmt(top, stmt);
                     }
                 }
                 None => {

@@ -214,7 +214,9 @@ fn a_file_past_the_line_cap_is_refused_and_read_no_further() {
     assert_eq!(errors[0].code, TOO_MANY_LINES);
     // It sits on the first token past the cap, the ODE line.
     assert_eq!(errors[0].span.start, "# c\n".len() * MAX_LINES);
-    assert_eq!(loaded.template.statements.len(), MAX_LINES);
+    // A refused file builds no statement.
+    assert!(loaded.template.statements.is_empty());
+    assert!(loaded.expanded.statements.is_empty());
 }
 
 #[test]
@@ -239,8 +241,8 @@ fn the_largest_text_of_comment_lines_stops_at_the_line_cap() {
     let text = "#\n".repeat(8 * 1024 * 1024);
     let loaded = load_text(&text, &[]);
     assert_eq!(count(&loaded.diagnostics, TOO_MANY_LINES), 1);
-    assert_eq!(loaded.template.statements.len(), MAX_LINES);
-    assert!(loaded.expanded.statements.len() <= MAX_LINES);
+    assert!(loaded.template.statements.is_empty());
+    assert!(loaded.expanded.statements.is_empty());
 }
 
 #[test]
@@ -368,7 +370,8 @@ fn one_token_past_the_budget_is_refused_and_read_no_further() {
     // It sits on the first token past the budget, the ODE line.
     assert_eq!(errs[0].span.start, head.len());
     assert!(errs[0].message.contains("2000000"), "{}", errs[0].message);
-    assert_eq!(loaded.template.statements.len(), MAX_TOKENS / 1000);
+    assert!(loaded.template.statements.is_empty());
+    assert!(loaded.expanded.statements.is_empty());
 }
 
 #[test]
@@ -466,10 +469,45 @@ fn the_cap_error_survives_more_than_the_diagnostic_limit_before_it() {
     let loaded = load_text(&strays, &[]);
     assert_eq!(count(&loaded.diagnostics, TOO_MANY_TOKENS), 1);
 
-    // The same through the line cap.
-    let lines = "par a=1\n".repeat(MAX_LINES) + "x'=-x\n";
+    // The same through the line cap, after a syntax error on every line.
+    let lines = "par a=(\n".repeat(MAX_LINES) + "x'=-x\n";
     let loaded = load_text(&lines, &[]);
     assert_eq!(count(&loaded.diagnostics, TOO_MANY_LINES), 1);
+    assert_eq!(loaded.diagnostics.len(), MAX_DIAGNOSTICS + 1);
+}
+
+#[test]
+fn a_refused_file_reads_no_include_and_runs_no_check() {
+    // Before the stop: an include whose file has a syntax error, a name
+    // that is not defined, a name defined twice and a syntax error. Only
+    // the syntax error of the main file and the cap error are reported.
+    let head = "#include a.ode\ny'=u\npar b=1\npar b=2\npar c=(\n";
+    let files = [("a.ode".to_string(), "par d=(\n".to_string())];
+    let syntax_at = head.find("par c=(").unwrap();
+    for (tail, code) in [
+        (token_lines(MAX_TOKENS), TOO_MANY_TOKENS),
+        ("# c\n".repeat(MAX_LINES), TOO_MANY_LINES),
+    ] {
+        let text = head.to_string() + &tail + "x'=-x\n";
+        let loaded = load_text(&text, &files);
+        let errs = errors(&loaded.diagnostics);
+        assert_eq!(errs.len(), 2, "{errs:#?}");
+        assert!(errs[0].span.start >= syntax_at, "{errs:#?}");
+        assert_eq!(errs[0].span.file, pc_ode::FileId(0));
+        assert_eq!(errs[1].code, code);
+        assert!(loaded.template.statements.is_empty());
+        assert!(loaded.expanded.statements.is_empty());
+        // The same text with `done` before the stop loads its statements
+        // and reports the include, the undefined and the duplicate name.
+        let done = head.to_string() + "done\n" + &tail;
+        let loaded = load_text(&done, &files);
+        assert!(
+            errors(&loaded.diagnostics).len() >= 4,
+            "{:#?}",
+            loaded.diagnostics
+        );
+        assert_eq!(count(&loaded.diagnostics, code), 0);
+    }
 }
 
 #[test]
@@ -492,6 +530,14 @@ fn a_main_file_and_its_includes_share_the_budget() {
     // The error is in the included file, where the total passes the budget.
     assert_ne!(errs[0].span.file, pc_ode::FileId(0));
     assert_eq!(errs[0].span.start, special_token_at(100));
+    // The included file keeps its statements up to the stop.
+    let from_include = loaded
+        .expanded
+        .statements
+        .iter()
+        .filter(|s| s.span.file != pc_ode::FileId(0))
+        .count();
+    assert_eq!(from_include, 1);
 }
 
 #[test]

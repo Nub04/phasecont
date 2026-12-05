@@ -245,13 +245,13 @@ classdef ModelTest < matlab.unittest.TestCase
 
         function aLimitErrorIsRaisedBeforeAnEarlierError(testCase)
             % Owner decision 6 (2026-12-04): a refused file says why. Each
-            % `par a=1` after the first is a duplicate, an error that comes
-            % before the line limit and before the token limit.
-            dup = string(repmat(['par a=1' newline], 1, 100000));
-            f = testCase.write("lines.ode", dup + "x'=-x" + newline);
+            % `par a=(` line is a syntax error, which a refused file still
+            % reports, before the line limit and before the token limit.
+            bad = string(repmat(['par a=(' newline], 1, 100000));
+            f = testCase.write("lines.ode", bad + "x'=-x" + newline);
             testCase.verifyLimitError(f, ":100001:1: ", "100000 lines");
             line = ['special' repmat(' 1', 1, 999) newline];
-            text = "par a=1" + newline + "par a=1" + newline + ...
+            text = "par a=(" + newline + "par b=(" + newline + ...
                 string(repmat(line, 1, 2000)) + "x'=-x" + newline;
             f = testCase.write("tokens.ode", text);
             testCase.verifyLimitError(f, ":2002:", "2000000 tokens");
