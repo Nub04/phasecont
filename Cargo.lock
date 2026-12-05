@@ -1035,6 +1035,7 @@ dependencies = [
  "pc-latex",
  "pc-linalg",
  "pc-ode",
+ "proptest",
  "serde_json",
 ]
 
