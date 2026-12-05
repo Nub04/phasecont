@@ -278,14 +278,16 @@ end
 bump("SCAN006", numel(st) - min(numel(st), maxShown));
 
 % SCAN007 and SCAN008, from the text: the options on lines that start with
-% '@'. The work is two regexps over the text and does not grow with the
-% number of findings: the '@' lines are kept in place (every other character
-% becomes a line break), one pattern finds every option on them, and only
-% the first 20 of each rule are read for their names and values.
+% '@'. The work is two regexps and does not grow with the number of
+% findings: the '@' lines are taken out of the text, each with the line
+% break after it so that no match runs from one line into the next, one
+% pattern finds every option on them, and only the first 20 of each rule
+% are read for their names and values. optAt maps a position in optText
+% back to the text.
 optPattern = ['(?i)(?<![A-Za-z0-9_])(dll_lib|dll_fun|logfile|output|backimage)' ...
     '[ \t]*=[ \t]*([^,\s]*)'];
 [os, oe] = regexp(cn, '^[ \t]*@[^\r\n]*', "start", "end", "lineanchors");
-optText = repmat(newline, size(cn));
+optAt = zeros(1, 0);
 if ~isempty(os)
     % +1 where an '@' line starts and -1 after it ends; the running sum is
     % 1 on the line. The lines do not overlap, so int8 holds the sum.
@@ -294,9 +296,12 @@ if ~isempty(os)
     edge(oe + 1) = edge(oe + 1) - 1;
     keep = cumsum(edge(1:end - 1)) > 0;
     edge = [];
-    optText(keep) = cn(keep);
+    % The character after each line is a line break, CR or LF.
+    keep(oe(oe < numel(cn)) + 1) = true;
+    optAt = find(keep);
     keep = [];
 end
+optText = cn(optAt);
 [ms, me] = regexp(optText, optPattern, "start", "end");
 isDll = optText(ms) == 'd' | optText(ms) == 'D';
 for rid = ["SCAN007" "SCAN008"]
@@ -316,7 +321,7 @@ for rid = ["SCAN007" "SCAN008"]
         else
             msg = sprintf("@ %s=%s is recorded and not acted on.", key, value);
         end
-        add(rid, lineAt(p), msg);
+        add(rid, lineAt(optAt(p)), msg);
     end
     bump(rid, numel(sel) - min(numel(sel), maxShown));
 end
