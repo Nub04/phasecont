@@ -989,3 +989,46 @@ fn copies_quote_a_long_name_clipped() {
         &name[..26]
     )));
 }
+
+/// A cycle through the copies of an array line names its first members and counts the rest,
+/// so the error does not grow with the copies (advisor ruling of 2026-12-05, not owner
+/// approval). Under the cap the message and notes are as before.
+#[test]
+fn a_cycle_through_many_copies_gives_a_bounded_error() {
+    use pc_ode::check::MAX_CYCLE_NAMES;
+    let n = 1000;
+    let (rc, _, diag) = parse(&format!("x'=-x\na0=a{n}\na[1..{n}]=a[j-1]\ndone\n"));
+    assert_eq!(rc, 5);
+    let d = diag.unwrap();
+    let list = d["diagnostics"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    let e = &list[0];
+    let msg = e["message"].as_str().unwrap();
+    let more = n + 1 - MAX_CYCLE_NAMES;
+    assert!(
+        msg.ends_with(&format!(
+            " and {more} more are defined in terms of each other"
+        )),
+        "{msg}"
+    );
+    assert_eq!(msg.matches('`').count(), 2 * MAX_CYCLE_NAMES, "{msg}");
+    assert!(msg.starts_with("`a0`, `a1`, `a2`"), "{msg}");
+    let notes = e["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), MAX_CYCLE_NAMES, "{notes:#?}");
+    let last = notes.last().unwrap()["message"].as_str().unwrap();
+    assert_eq!(
+        last,
+        format!("{more} more members of the cycle are not listed")
+    );
+    assert!(last_error().len() < 400, "{}", last_error());
+    // Under the cap: every member, as before.
+    let (rc, _, diag) = parse("x'=-x\na0=a3\na[1..3]=a[j-1]\ndone\n");
+    assert_eq!(rc, 5);
+    let d = diag.unwrap();
+    let e = &d["diagnostics"][0];
+    assert_eq!(
+        e["message"],
+        "`a0`, `a1`, `a2` and `a3` are defined in terms of each other"
+    );
+    assert_eq!(e["notes"].as_array().unwrap().len(), 3);
+}

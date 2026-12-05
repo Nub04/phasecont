@@ -1549,3 +1549,68 @@ fn clip_quoted_clips_only_long_quoted_pieces() {
         format!("`{}`", clip(&wide))
     );
 }
+
+/// A ring of `n` fixed quantities: w1=w2, ..., wn=w1.
+fn ring(n: usize) -> String {
+    let mut text = String::from("x'=-x\n");
+    for k in 1..=n {
+        text.push_str(&format!("w{k}=w{}\n", k % n + 1));
+    }
+    text
+}
+
+#[test]
+fn a_cycle_names_at_most_max_cycle_names_members() {
+    // At the cap: every member named, one note per member after the first.
+    let (_, diags) = run(&ring(MAX_CYCLE_NAMES));
+    let d: Vec<_> = diags.iter().filter(|d| d.code == CIRCULAR).collect();
+    assert_eq!(d.len(), 1);
+    let names: Vec<String> = (1..=MAX_CYCLE_NAMES).map(|k| format!("w{k}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(
+        d[0].message,
+        format!("{} are defined in terms of each other", name_list(&refs, 0))
+    );
+    assert!(!d[0].message.contains("more"));
+    assert_eq!(d[0].notes.len(), MAX_CYCLE_NAMES - 1);
+    // One over: the last member is counted, with a note at its declaration.
+    let (_, diags) = run(&ring(MAX_CYCLE_NAMES + 1));
+    let d: Vec<_> = diags.iter().filter(|d| d.code == CIRCULAR).collect();
+    assert_eq!(
+        d[0].message,
+        format!(
+            "{} and 1 more are defined in terms of each other",
+            refs.iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    );
+    assert_eq!(d[0].notes.len(), MAX_CYCLE_NAMES);
+    assert_eq!(
+        d[0].notes.last().unwrap().1,
+        "1 more member of the cycle is not listed"
+    );
+}
+
+#[test]
+fn a_ring_of_functions_names_at_most_max_cycle_names() {
+    let n = MAX_CYCLE_NAMES + 5;
+    let mut text = String::from("x'=f1(x)\n");
+    for k in 1..=n {
+        text.push_str(&format!("f{k}(u)=f{}(u)\n", k % n + 1));
+    }
+    let (_, diags) = run(&text);
+    let d: Vec<_> = diags
+        .iter()
+        .filter(|d| d.code == RECURSIVE_FUNCTION)
+        .collect();
+    assert_eq!(d.len(), 1);
+    assert!(
+        d[0].message
+            .contains(&format!("`f{MAX_CYCLE_NAMES}` and 5 more call each other")),
+        "{}",
+        d[0].message
+    );
+    assert_eq!(d[0].notes.len(), MAX_CYCLE_NAMES);
+}

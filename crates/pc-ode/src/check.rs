@@ -305,6 +305,10 @@ fn clip_quoted(message: String) -> String {
     out
 }
 
+/// The most members of a cycle (ODE0043, ODE0047) that its error names and notes; the rest
+/// are counted. Not owner-confirmed: the largest cycle in the 667 test and study files has 2.
+pub const MAX_CYCLE_NAMES: usize = 20;
+
 /// The start of the note that names the copy a diagnostic comes from.
 const COPY_NOTE: &str = "in the copy with j = ";
 
@@ -1327,7 +1331,10 @@ impl<'a> Checker<'a> {
         for g in groups {
             self.at(Some(self.symbols[g[0]].stmt));
             let first = &self.symbols[g[0]];
-            let names: Vec<&str> = g
+            // The first `MAX_CYCLE_NAMES` members are named; the rest are counted.
+            let shown = g.len().min(MAX_CYCLE_NAMES);
+            let hidden = g.len() - shown;
+            let names: Vec<&str> = g[..shown]
                 .iter()
                 .map(|&s| self.symbols[s].name.text.as_str())
                 .collect();
@@ -1337,7 +1344,7 @@ impl<'a> Checker<'a> {
                     self.recursive.insert(self.symbols[s].name.key.clone());
                 }
             }
-            let message = match (is_function, names.len()) {
+            let message = match (is_function, g.len()) {
                 (true, 1) => format!(
                     "function `{}` calls itself; it is evaluated with at most \
                      1,000,000 active calls",
@@ -1346,10 +1353,13 @@ impl<'a> Checker<'a> {
                 (true, _) => format!(
                     "functions {} call each other; they are evaluated with at most \
                      1,000,000 active calls",
-                    name_list(&names)
+                    name_list(&names, hidden)
                 ),
                 (false, 1) => format!("`{}` is defined in terms of itself", names[0]),
-                (false, _) => format!("{} are defined in terms of each other", name_list(&names)),
+                (false, _) => format!(
+                    "{} are defined in terms of each other",
+                    name_list(&names, hidden)
+                ),
             };
             let code = if is_function {
                 RECURSIVE_FUNCTION
@@ -1357,7 +1367,7 @@ impl<'a> Checker<'a> {
                 CIRCULAR
             };
             let span = first.name.span;
-            let notes = g[1..]
+            let mut notes: Vec<(Span, String)> = g[1..shown]
                 .iter()
                 .map(|&s| {
                     let sym = &self.symbols[s];
@@ -1365,6 +1375,15 @@ impl<'a> Checker<'a> {
                     (sym.name.span, format!("`{}` is {what} here", sym.name.text))
                 })
                 .collect();
+            if hidden > 0 {
+                let at = self.symbols[g[shown]].name.span;
+                let message = if hidden == 1 {
+                    "1 more member of the cycle is not listed".to_string()
+                } else {
+                    format!("{hidden} more members of the cycle are not listed")
+                };
+                notes.push((at, message));
+            }
             self.report(code, span, message, notes);
         }
 
@@ -1548,9 +1567,13 @@ fn components(n: usize, adj: &[Vec<usize>]) -> Vec<usize> {
     comp
 }
 
-/// `a`, `b` and `c` as "`a`, `b` and `c`".
-fn name_list(names: &[&str]) -> String {
+/// `names` quoted and joined as a list, "`a`, `b` and `c`", or with `hidden` more members
+/// counted at the end, "`a`, `b`, `c` and 5 more".
+fn name_list(names: &[&str], hidden: usize) -> String {
     let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    if hidden > 0 {
+        return format!("{} and {hidden} more", quoted.join(", "));
+    }
     match quoted.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => quoted.concat(),
