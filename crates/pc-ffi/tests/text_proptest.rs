@@ -307,8 +307,11 @@ fn check(text: &str) -> Result<bool, TestCaseError> {
 /// Array lines whose copies each add to the diagnostics or the lowering errors: an undeclared
 /// long name read by every copy, a ring through the copies, copies that read both neighbors,
 /// `ran` in every copy, a bad `delay` in every copy, declared long state names, a `%[1..K]`
-/// block that reads two undeclared long names, one template that reads two, and a random
-/// formula whose leaf `Q` reads an undeclared long name.
+/// block that reads two undeclared long names, one template that reads two, a random
+/// formula whose leaf `Q` reads an undeclared long name, long state names declared twice,
+/// a call with the wrong number of arguments (a builtin or a user function) or to an
+/// undeclared long-named function in every copy, and a block of `par`, `init` and `global`
+/// heads on long names.
 #[derive(Clone, Copy, Debug)]
 enum Flood {
     Undeclared,
@@ -320,6 +323,9 @@ enum Flood {
     Block,
     TwoNames,
     Formula,
+    Twice,
+    Arity,
+    Heads,
 }
 
 const FLOODS: &[Flood] = &[
@@ -332,6 +338,9 @@ const FLOODS: &[Flood] = &[
     Flood::Block,
     Flood::TwoNames,
     Flood::Formula,
+    Flood::Twice,
+    Flood::Arity,
+    Flood::Heads,
 ];
 
 /// Leaves of the formula of `Flood::Formula`; `Q` becomes the long name.
@@ -381,6 +390,29 @@ fn flood_text() -> impl Strategy<Value = String> {
                 Flood::Formula => {
                     let body = f.replace('Q', &format!("{name}[j]"));
                     out.push(format!("y{i}[1..{k}]'={body}"));
+                }
+                Flood::Twice => {
+                    out.push(format!("{name}[1..{k}]'=-{name}[j]"));
+                    out.push(format!("{name}[1..{k}]'=-{name}[j]"));
+                }
+                Flood::Arity => {
+                    let call = match k % 3 {
+                        0 => format!("sin(y{i}[j],{name}[j])"),
+                        1 => {
+                            out.push(format!("f{i}(u)=u"));
+                            format!("f{i}(y{i}[j],{name}[j])")
+                        }
+                        _ => format!("{name}(y{i}[j])"),
+                    };
+                    out.push(format!("y{i}[1..{k}]'={call}"));
+                }
+                Flood::Heads => {
+                    out.push(format!("y{i}[1..{k}]'=-y{i}[j]"));
+                    out.push(format!("%[1..{k}]"));
+                    out.push(format!("par {name}[j]=1"));
+                    out.push(format!("init {other}[j]=1"));
+                    out.push(format!("global 1 y{i}[j]-{name}[j] {{y{i}[j]=0}}"));
+                    out.push("%".to_owned());
                 }
             }
         }
