@@ -1,7 +1,9 @@
 //! Item 8 of the model-file safety list, end to end (advisor ruling of 2026-12-05, not owner
 //! approval): random statement lines go through loading, lowering and both evaluators. A text
 //! that loads without errors builds or is refused without a panic, and when the JIT and the
-//! f64 interpreter both build, their `F`, `JacU` and `JacP` agree at one point.
+//! f64 interpreter both build, their `F`, `JacU` and `JacP` agree at one point. The models
+//! are plain, call a formula table (at a node, between nodes and outside its range, so
+//! `JacU` checks the slope rule of both evaluators), or hold an array block.
 
 mod common;
 
@@ -80,23 +82,58 @@ fn formula(leaves: &'static [&'static str]) -> impl Strategy<Value = String> {
 const W_LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2"];
 const LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2", "w"];
 
-/// A clean model of two equations, a fixed variable, a function and two parameters, with up
-/// to two lines of the `robust.rs` generator put in at random places.
+/// Kinds of the clean model: plain, one that calls a table, and one with an array block of
+/// three more states.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Plain,
+    Table,
+    Array,
+}
+
+/// Arguments of the table call. The table has nodes at 0, 0.25, 0.5, 0.75 and 1, and the
+/// point of the test has x = 0.5 (a node) and y = 0.6 (between nodes), so these land on a
+/// node, between nodes, at an end and outside the range; a formula lands anywhere.
+const TABLE_ARGS: &[&str] = &[
+    "x", "y", "x+0.25", "y-0.6", "2*y", "x-1", "0.5", "1", "-0.3",
+];
+
+/// A clean model of two equations, a fixed variable, a function and two parameters, in one of
+/// the kinds above, with up to two lines of the `robust.rs` generator put in at random places.
 fn text() -> impl Strategy<Value = String> {
     (
+        prop::sample::select(&[Kind::Plain, Kind::Table, Kind::Array][..]),
         formula(W_LEAVES),
         formula(LEAVES),
         formula(LEAVES),
+        prop_oneof![
+            prop::sample::select(TABLE_ARGS).prop_map(str::to_owned),
+            formula(LEAVES),
+        ],
         prop::collection::vec((line(), any::<prop::sample::Index>()), 0..3),
     )
-        .prop_map(|(w, fx, fy, extra)| {
+        .prop_map(|(kind, w, fx, fy, arg, extra)| {
             let mut lines = vec![
                 "par p=1.5, q=-0.25".to_owned(),
                 "f(u)=u*u-1".to_owned(),
                 format!("w={w}"),
-                format!("x'={fx}"),
-                format!("y'={fy}"),
             ];
+            match kind {
+                Kind::Plain => {
+                    lines.push(format!("x'={fx}"));
+                    lines.push(format!("y'={fy}"));
+                }
+                Kind::Table => {
+                    lines.push("table tb % 5 0 1 sin(3*t)+t*t".to_owned());
+                    lines.push(format!("x'={fx}+tb({arg})"));
+                    lines.push(format!("y'={fy}-tb(y)"));
+                }
+                Kind::Array => {
+                    lines.push(format!("x'={fx}"));
+                    lines.push(format!("y'={fy}"));
+                    lines.push("z[1..3]'=-z[j]*x+w".to_owned());
+                }
+            }
             for (l, at) in extra {
                 let k = at.index(lines.len() + 1);
                 lines.insert(k, l);

@@ -54,9 +54,10 @@ pub const MAX_INLINE_WORK: usize = 5_000_000;
 /// largest benign generated model needs 72000000 (four tables of 1000000 points, 18 nodes
 /// each, 0.3 s) and the repository corpus 202, so 750000000 is about 10 times the benign
 /// maximum. A table filled to the cap takes 1.7 to 2.5 s for 128-leaf trees of `sin`,
-/// `lgamma`, `erf` or `tanh` (about 512 nodes by 1000000 points) and 0.3 s for `besselj`
-/// of order 9999 (weighted by order, see `node_cost`), and a model over the cap
-/// is refused after at most about 3.5 s, with under 40 MB. A text that needs 3000000000
+/// `lgamma`, `erf` or `tanh` (about 512 nodes by 1000000 points), up to 6.2 s for a chain of
+/// non-integer powers, and 0.3 s for `besselj` of order 9999 (weighted by order, see
+/// `node_cost`), and a model over the cap is refused after at most about 4 s, with under
+/// 40 MB. A text that needs 3000000000
 /// evaluations took 33 s before this limit.
 pub const MAX_TABLE_EVALS: usize = 750_000_000;
 
