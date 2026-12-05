@@ -50,8 +50,10 @@ function R = scanModel(source, options)
 %                      ODE0038), or a count of diagnostics the engine left
 %                      out of its list of 1000
 %     SCAN010 refused  the engine refused the model: a parse error, a limit
-%                      (tables, table points, inlining work), text over 16 MiB,
-%                      text that is not UTF-8 or an internal error
+%                      (lines, tokens, tables, table points, inlining work),
+%                      text over 16 MiB, text that is not UTF-8 or an internal
+%                      error. The row gives the first error, or the error of
+%                      the line or token limit when there is one
 %     SCAN011 warning  more than 1000 states
 %     SCAN012 info     the same marks on a '#' comment line (first non-blank
 %                      character '#', not an #include line, before the done
@@ -61,7 +63,8 @@ function R = scanModel(source, options)
 %   What "ok" covers. It means the text checks found nothing and the engine
 %   parses and lowers the model within its limits. It says nothing about
 %   compiling the model or running it. The limit values are not confirmed by
-%   the project owner.
+%   the project owner, except the token limit (2000000 tokens, confirmed
+%   on 2026-12-04).
 %
 %   Errors. Only bad input throws: phasecont:scan:noFile for a file that does
 %   not exist, phasecont:scan:badInput for no input or for both a file and
@@ -389,7 +392,11 @@ for k = 1:numel(entries)
     e = entries{k};
     code = string(e.code);
     n = str2double(extractAfter(code, "ODE"));
-    if string(e.severity) == "error" && isempty(firstError)
+    % The first error, or the error of a cap that stopped the lexer
+    % (ODE0079, ODE0080), which says why the model is refused.
+    if string(e.severity) == "error" && (isempty(firstError) || ...
+            (any(code == ["ODE0079" "ODE0080"]) && ...
+            ~any(string(firstError.code) == ["ODE0079" "ODE0080"])))
         firstError = e;
     end
     if n >= 28 && n <= 38

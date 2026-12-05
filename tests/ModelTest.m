@@ -39,6 +39,20 @@ classdef ModelTest < matlab.unittest.TestCase
             fwrite(fid, char(text), "char");
             fclose(fid);
         end
+
+        function verifyLimitError(testCase, f, where, what)
+            % Loading f raises phasecont:engine:model with the error of a
+            % lexer limit: the file, then `where`, and a message with `what`.
+            try
+                phasecont.Model(f);
+                testCase.verifyFail("no error raised");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:engine:model");
+                testCase.verifyTrue(startsWith(string(err.message), string(f) + where), ...
+                    err.message);
+                testCase.verifySubstring(string(err.message), what);
+            end
+        end
     end
 
     methods (Test)
@@ -227,6 +241,20 @@ classdef ModelTest < matlab.unittest.TestCase
                 testCase.verifyTrue(startsWith(string(err.message), string(f) + ":2:"));
                 testCase.verifyFalse(contains(err.message, "model.ode"));
             end
+        end
+
+        function aLimitErrorIsRaisedBeforeAnEarlierError(testCase)
+            % Owner decision 6 (2026-12-04): a refused file says why. Each
+            % `par a=1` after the first is a duplicate, an error that comes
+            % before the line limit and before the token limit.
+            dup = string(repmat(['par a=1' newline], 1, 100000));
+            f = testCase.write("lines.ode", dup + "x'=-x" + newline);
+            testCase.verifyLimitError(f, ":100001:1: ", "100000 lines");
+            line = ['special' repmat(' 1', 1, 999) newline];
+            text = "par a=1" + newline + "par a=1" + newline + ...
+                string(repmat(line, 1, 2000)) + "x'=-x" + newline;
+            f = testCase.write("tokens.ode", text);
+            testCase.verifyLimitError(f, ":2002:", "2000000 tokens");
         end
 
         function loweringErrorKeepsTheLibraryMessage(testCase)

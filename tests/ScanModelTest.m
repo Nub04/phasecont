@@ -313,6 +313,43 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(R.Verdict, "ok");
         end
 
+        function aFileOverTheTokenLimitIsRefused(testCase)
+            % The engine reads at most 2000000 tokens in one load and
+            % refuses a longer file (ODE0080) without reading the rest.
+            line = ['special' repmat(' 1', 1, 999) newline];
+            text = string(repmat(line, 1, 2000)) + testCase.Lorenz;
+            tic
+            R = phasecont.scanModel(Text = text);
+            t = toc;
+            testCase.verifyEqual(R.Verdict, "refused");
+            row = testCase.rule(R, "SCAN010");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyEqual(row.Line, 2001);
+            testCase.verifySubstring(row.Message, "2000000 tokens");
+            testCase.verifySubstring(row.Message, "ODE0080");
+            testCase.verifyLessThan(t, 10);
+            % Just under: 1990 lines of 1000 tokens leave 10000 for the
+            % model. `special` lines are refused when the model is lowered,
+            % so these are `@` lines, which load.
+            line = ['@ ' repmat('total=10,', 1, 249) 'total=10' newline];
+            R = phasecont.scanModel(Text = string(repmat(line, 1, 1990)) + ...
+                testCase.Lorenz);
+            testCase.verifyNotEqual(R.Verdict, "refused");
+            testCase.verifyEmpty(testCase.rule(R, "SCAN010"));
+        end
+
+        function theLimitErrorIsReportedBeforeAnEarlierError(testCase)
+            % Owner decision 6 (2026-12-04): a refused file says why. Each
+            % `par a=1` after the first is a duplicate, an error before the
+            % line limit.
+            text = string(repmat(['par a=1' newline], 1, 100000)) + testCase.Lorenz;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN010");
+            testCase.verifyEqual(height(row), 1);
+            testCase.verifyEqual(row.Line, 100001);
+            testCase.verifySubstring(row.Message, "ODE0079");
+        end
+
         function textThatIsNotWorthParsingStillGivesAReport(testCase)
             R = phasecont.scanModel(Text = "");
             testCase.verifyEqual(R.Verdict, "refused");

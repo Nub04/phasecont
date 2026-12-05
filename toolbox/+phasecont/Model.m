@@ -484,13 +484,26 @@ classdef Model < handle
             d = jsondecode(diag);
             entries = phasecont.Model.toStructs(d.diagnostics);
             if id == 0
+                % The first error, or the error of a cap that stopped the
+                % lexer (ODE0079, ODE0080) when there is one, since it says
+                % why the model is refused.
                 text = "";
+                pick = [];
                 for k = 1:numel(entries)
-                    if string(entries(k).severity) == "error"
-                        e = entries(k);
-                        text = sprintf("%s:%d:%d: %s", file, e.line, e.col, e.message);
+                    if string(entries(k).severity) ~= "error"
+                        continue
+                    end
+                    if any(string(entries(k).code) == ["ODE0079" "ODE0080"])
+                        pick = k;
                         break
                     end
+                    if isempty(pick)
+                        pick = k;
+                    end
+                end
+                if ~isempty(pick)
+                    e = entries(pick);
+                    text = sprintf("%s:%d:%d: %s", file, e.line, e.col, e.message);
                 end
                 if text == ""
                     text = file + ": " + string(msg);
