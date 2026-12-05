@@ -4,7 +4,10 @@
 //! never a panic or an internal error, with at most `MAX_ABI_DIAGNOSTICS` diagnostics that
 //! agree with the return code, and a model compiles or is refused with a model error or one
 //! of the two refusals `compile_refusal` names. The clean models are plain ODEs, delay
-//! models, models that read a table, models with an array block, and maps.
+//! models, models that read a table, models with an array block, and maps. A third property
+//! holds the floods found by hand on 2026-12-05: over array lines of up to 1999 copies and
+//! names of up to 3999 bytes, no diagnostic message, note or note list and no `last_error`
+//! grows with the copy count (each goes red with its fix switched off).
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
@@ -301,6 +304,123 @@ fn check(text: &str) -> Result<bool, TestCaseError> {
     Ok(true)
 }
 
+/// Array lines whose copies each add to the diagnostics or the lowering errors: an undeclared
+/// long name read by every copy, a ring through the copies, copies that read both neighbors,
+/// `ran` in every copy, a bad `delay` in every copy, and declared long state names.
+#[derive(Clone, Copy, Debug)]
+enum Flood {
+    Undeclared,
+    Ring,
+    Neighbors,
+    Ran,
+    BadDelay,
+    LongStates,
+}
+
+const FLOODS: &[Flood] = &[
+    Flood::Undeclared,
+    Flood::Ring,
+    Flood::Neighbors,
+    Flood::Ran,
+    Flood::BadDelay,
+    Flood::LongStates,
+];
+
+/// One to three flood lines with up to 1999 copies each and names of up to 3999 bytes.
+fn flood_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        (
+            prop::sample::select(FLOODS),
+            1usize..2000,
+            prop_oneof![1usize..8, 61usize..4000],
+        ),
+        1..4,
+    )
+    .prop_map(|lines| {
+        let mut out = vec!["x'=-x".to_owned()];
+        for (i, (kind, k, len)) in lines.into_iter().enumerate() {
+            let first = char::from(b'a' + i as u8);
+            let name: String = std::iter::once(first)
+                .chain(std::iter::repeat_n('n', len - 1))
+                .collect();
+            match kind {
+                Flood::Undeclared => out.push(format!("y{i}[1..{k}]'=-y{i}[j]+{name}[j]")),
+                Flood::Ring => {
+                    out.push(format!("{name}0={name}{k}"));
+                    out.push(format!("{name}[1..{k}]={name}[j-1]"));
+                }
+                Flood::Neighbors => out.push(format!("{name}[1..{k}]={name}[j-1]+{name}[j+1]")),
+                Flood::Ran => out.push(format!("y{i}[1..{k}]'=ran(1)")),
+                Flood::BadDelay => {
+                    out.push("par tau=1".to_owned());
+                    out.push(format!("y{i}[1..{k}]'=-delay(y{i}[j]+1,tau)"));
+                }
+                Flood::LongStates => out.push(format!("{name}[1..{k}]'=-{name}[j]")),
+            }
+        }
+        out.join("\n") + "\ndone\n"
+    })
+}
+
+/// The most bytes of one diagnostic message or note, and of `last_error` past the joined
+/// lowering errors: none of them may grow with the copies of an array line.
+const FLOOD_MESSAGE_MAX: usize = 2048;
+const FLOOD_NOTE_MAX: usize = 512;
+
+/// The floods found by hand on 2026-12-05 as a property (advisor ruling, not owner approval):
+/// no message, note list or `last_error` grows with the copy count.
+fn flood_check(text: &str) -> Result<(), TestCaseError> {
+    let mut id = 99u64;
+    let mut diag: *mut c_char = ptr::null_mut();
+    let rc =
+        unsafe { (api().model_from_ode)(text.as_ptr().cast(), text.len(), &mut id, &mut diag) };
+    prop_assert!(
+        rc == PC_OK || rc == PC_ERR_MODEL,
+        "rc {}: {}",
+        rc,
+        last_error()
+    );
+    if rc == PC_ERR_MODEL {
+        let msg = last_error();
+        prop_assert!(
+            msg.len() <= pc_ir::MAX_JOINED_BYTES + 64,
+            "last_error of {} bytes: {:.200}",
+            msg.len(),
+            msg
+        );
+    }
+    let d: Value = serde_json::from_str(&take_string(diag).expect("diagnostics")).unwrap();
+    for e in d["diagnostics"].as_array().unwrap() {
+        let m = e["message"].as_str().unwrap();
+        prop_assert!(
+            m.len() <= FLOOD_MESSAGE_MAX,
+            "message of {} bytes: {:.200}",
+            m.len(),
+            m
+        );
+        let notes = e["notes"].as_array().unwrap();
+        prop_assert!(
+            notes.len() <= pc_ode::check::MAX_CYCLE_NAMES + 2,
+            "{} notes on {:.200}",
+            notes.len(),
+            m
+        );
+        for n in notes {
+            let n = n["message"].as_str().unwrap();
+            prop_assert!(
+                n.len() <= FLOOD_NOTE_MAX,
+                "note of {} bytes: {:.200}",
+                n.len(),
+                n
+            );
+        }
+    }
+    if rc == PC_OK {
+        prop_assert_eq!((api().free_handle)(id), PC_OK);
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -312,5 +432,10 @@ proptest! {
     #[test]
     fn a_clean_text_gives_a_model_that_compiles_or_a_model_error(text in clean_text()) {
         check(&text)?;
+    }
+
+    #[test]
+    fn no_diagnostic_or_error_grows_with_the_copies_of_an_array_line(text in flood_text()) {
+        flood_check(&text)?;
     }
 }
