@@ -5,9 +5,9 @@
 //! agree with the return code, and a model compiles or is refused with a model error or one
 //! of the two refusals `compile_refusal` names. The clean models are plain ODEs, delay
 //! models, models that read a table, models with an array block, and maps. A third property
-//! holds the floods found by hand on 2026-12-05: over array lines of up to 1999 copies and
-//! names of up to 3999 bytes, no diagnostic message, note or note list and no `last_error`
-//! grows with the copy count (each goes red with its fix switched off).
+//! holds the floods found by hand on 2026-12-05: over array lines and `%[1..K]` blocks of up
+//! to 1999 copies and names of up to 3999 bytes, no diagnostic message, note or note list and
+//! no `last_error` grows with the copy count (each goes red with its fix switched off).
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
@@ -306,7 +306,9 @@ fn check(text: &str) -> Result<bool, TestCaseError> {
 
 /// Array lines whose copies each add to the diagnostics or the lowering errors: an undeclared
 /// long name read by every copy, a ring through the copies, copies that read both neighbors,
-/// `ran` in every copy, a bad `delay` in every copy, and declared long state names.
+/// `ran` in every copy, a bad `delay` in every copy, declared long state names, a `%[1..K]`
+/// block that reads two undeclared long names, one template that reads two, and a random
+/// formula whose leaf `Q` reads an undeclared long name.
 #[derive(Clone, Copy, Debug)]
 enum Flood {
     Undeclared,
@@ -315,6 +317,9 @@ enum Flood {
     Ran,
     BadDelay,
     LongStates,
+    Block,
+    TwoNames,
+    Formula,
 }
 
 const FLOODS: &[Flood] = &[
@@ -324,7 +329,13 @@ const FLOODS: &[Flood] = &[
     Flood::Ran,
     Flood::BadDelay,
     Flood::LongStates,
+    Flood::Block,
+    Flood::TwoNames,
+    Flood::Formula,
 ];
+
+/// Leaves of the formula of `Flood::Formula`; `Q` becomes the long name.
+const FLOOD_LEAVES: &[&str] = &["x", "1", "0.5", "Q"];
 
 /// One to three flood lines with up to 1999 copies each and names of up to 3999 bytes.
 fn flood_text() -> impl Strategy<Value = String> {
@@ -333,15 +344,19 @@ fn flood_text() -> impl Strategy<Value = String> {
             prop::sample::select(FLOODS),
             1usize..2000,
             prop_oneof![1usize..8, 61usize..4000],
+            formula(FLOOD_LEAVES),
         ),
         1..4,
     )
     .prop_map(|lines| {
         let mut out = vec!["x'=-x".to_owned()];
-        for (i, (kind, k, len)) in lines.into_iter().enumerate() {
+        for (i, (kind, k, len, f)) in lines.into_iter().enumerate() {
             let first = char::from(b'a' + i as u8);
             let name: String = std::iter::once(first)
                 .chain(std::iter::repeat_n('n', len - 1))
+                .collect();
+            let other: String = std::iter::once(char::from(b'q' + i as u8))
+                .chain(std::iter::repeat_n('m', len - 1))
                 .collect();
             match kind {
                 Flood::Undeclared => out.push(format!("y{i}[1..{k}]'=-y{i}[j]+{name}[j]")),
@@ -356,6 +371,17 @@ fn flood_text() -> impl Strategy<Value = String> {
                     out.push(format!("y{i}[1..{k}]'=-delay(y{i}[j]+1,tau)"));
                 }
                 Flood::LongStates => out.push(format!("{name}[1..{k}]'=-{name}[j]")),
+                Flood::Block => {
+                    out.push(format!("%[1..{k}]"));
+                    out.push(format!("y{i}[j]'=-y{i}[j]+{name}[j]"));
+                    out.push(format!("aux w{i}[j]={other}[j]"));
+                    out.push("%".to_owned());
+                }
+                Flood::TwoNames => out.push(format!("y{i}[1..{k}]'=-y{i}[j]+{name}[j]*{other}[j]")),
+                Flood::Formula => {
+                    let body = f.replace('Q', &format!("{name}[j]"));
+                    out.push(format!("y{i}[1..{k}]'={body}"));
+                }
             }
         }
         out.join("\n") + "\ndone\n"
