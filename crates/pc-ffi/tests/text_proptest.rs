@@ -2,7 +2,9 @@
 //! owner approval): random model texts go through `model_from_ode`, `model_compile` and
 //! `free_handle`, the calls `phasecont.Model` makes. A text gives a model or a model error,
 //! never a panic or an internal error, with at most `MAX_ABI_DIAGNOSTICS` diagnostics that
-//! agree with the return code, and a model compiles or is refused with a model error.
+//! agree with the return code, and a model compiles or is refused with a model error or one
+//! of the two refusals `compile_refusal` names. The clean models are plain ODEs, delay
+//! models, models that read a table, models with an array block, and maps.
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
@@ -12,10 +14,24 @@ use pckern::{PcApiV1, pc_api_v1};
 use proptest::prelude::*;
 use serde_json::Value;
 
-/// Return codes of `pckern.h`.
+/// Return codes of `pckern.h`. For these texts and options the header documents only
+/// `PC_OK` and `PC_ERR_MODEL` for `model_from_ode` and for `model_compile` with "jit" or
+/// "fallback". `model_compile` also gives the other two for two refusals the header does
+/// not list (an owner item in `docs/STATUS.md`), which `compile_refusal` allows by message.
 const PC_OK: i32 = 0;
 const PC_ERR_MODEL: i32 = 5;
-const PC_ERR_UNSUPPORTED_MODEL: i32 = 13;
+const PC_ERR_BAD_PROBLEM: i32 = 6;
+const PC_ERR_NON_AUTONOMOUS: i32 = 7;
+
+/// Whether `model_compile` gave one of the two refusals the header does not list: a formula
+/// table that reads a parameter (`PC_ERR_BAD_PROBLEM`), or a delay model that depends on `t`
+/// (`PC_ERR_NON_AUTONOMOUS`).
+fn compile_refusal(rc: i32, msg: &str, text: &str) -> bool {
+    (rc == PC_ERR_BAD_PROBLEM && msg.contains("reads a parameter"))
+        || (rc == PC_ERR_NON_AUTONOMOUS
+            && msg == "the model depends on t"
+            && text.contains("delay("))
+}
 
 fn api() -> &'static PcApiV1 {
     let p = pc_api_v1();
@@ -122,24 +138,79 @@ fn formula(leaves: &'static [&'static str]) -> impl Strategy<Value = String> {
 
 const W_LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2"];
 const LEAVES: &[&str] = &["x", "y", "p", "q", "t", "1", "0.5", "2", "w"];
+/// The same without `t`, for half of the delay models: one that reads `t` is refused.
+const W_LEAVES_NO_T: &[&str] = &["x", "y", "p", "q", "1", "0.5", "2"];
+const LEAVES_NO_T: &[&str] = &["x", "y", "p", "q", "1", "0.5", "2", "w"];
 
-/// The clean model of `pc-engine/tests/text_proptest.rs`, with up to two generator lines put
-/// in at random places.
+/// Kinds of the clean model: a plain ODE, one with a delay term, one that reads a table, one
+/// with an array block of three more states, and a map.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Plain,
+    Delay,
+    Table,
+    Array,
+    Map,
+}
+
+const KINDS: &[Kind] = &[
+    Kind::Plain,
+    Kind::Delay,
+    Kind::Table,
+    Kind::Array,
+    Kind::Map,
+];
+
+/// The clean model of `pc-engine/tests/text_proptest.rs` in one of the kinds above, with up
+/// to two generator lines put in at random places.
 fn clean_text() -> impl Strategy<Value = String> {
     (
-        formula(W_LEAVES),
-        formula(LEAVES),
-        formula(LEAVES),
+        prop::sample::select(KINDS),
+        (formula(W_LEAVES), formula(LEAVES), formula(LEAVES)),
+        (
+            formula(W_LEAVES_NO_T),
+            formula(LEAVES_NO_T),
+            formula(LEAVES_NO_T),
+        ),
+        any::<bool>(),
         prop::collection::vec((line(), any::<prop::sample::Index>()), 0..3),
     )
-        .prop_map(|(w, fx, fy, extra)| {
+        .prop_map(|(kind, with_t, no_t, pick, extra)| {
+            let (w, fx, fy) = if matches!(kind, Kind::Delay) && pick {
+                no_t
+            } else {
+                with_t
+            };
             let mut lines = vec![
                 "par p=1.5, q=-0.25".to_owned(),
                 "f(u)=u*u-1".to_owned(),
                 format!("w={w}"),
-                format!("x'={fx}"),
-                format!("y'={fy}"),
             ];
+            match kind {
+                Kind::Plain => {
+                    lines.push(format!("x'={fx}"));
+                    lines.push(format!("y'={fy}"));
+                }
+                Kind::Delay => {
+                    lines.push("par tau=0.5".to_owned());
+                    lines.push(format!("x'={fx}-0.1*delay(x,tau)"));
+                    lines.push(format!("y'={fy}"));
+                }
+                Kind::Table => {
+                    lines.push("table tb % 5 0 1 sin(t)+1".to_owned());
+                    lines.push(format!("x'={fx}+tb(y)"));
+                    lines.push(format!("y'={fy}"));
+                }
+                Kind::Array => {
+                    lines.push(format!("x'={fx}"));
+                    lines.push(format!("y'={fy}"));
+                    lines.push("z[1..3]'=-z[j]+x".to_owned());
+                }
+                Kind::Map => {
+                    lines.push(format!("x(t+1)={fx}"));
+                    lines.push(format!("y(t+1)={fy}"));
+                }
+            }
             for (l, at) in extra {
                 let k = at.index(lines.len() + 1);
                 lines.insert(k, l);
@@ -213,16 +284,17 @@ fn check(text: &str) -> Result<bool, TestCaseError> {
         let c = opts.map(|s| CString::new(s).unwrap());
         let p = c.as_ref().map_or(ptr::null(), |c| c.as_ptr());
         let rc = unsafe { (api().model_compile)(id, p) };
+        let msg = last_error();
         prop_assert!(
-            rc == PC_OK || rc == PC_ERR_MODEL || rc == PC_ERR_UNSUPPORTED_MODEL,
+            rc == PC_OK || rc == PC_ERR_MODEL || compile_refusal(rc, &msg, text),
             "model_compile({:?}) gave {}: {}, for {:?}",
             opts,
             rc,
-            last_error(),
+            msg,
             text
         );
         if rc != PC_OK {
-            prop_assert!(!last_error().is_empty());
+            prop_assert!(!msg.is_empty());
         }
     }
     prop_assert_eq!((api().free_handle)(id), PC_OK);
