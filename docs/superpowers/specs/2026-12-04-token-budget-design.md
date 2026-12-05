@@ -4,6 +4,7 @@ Date: 2026-12-04. Branch `ode-load-memory`, at af13ddc.
 
 Status:
 - The owner approved all six decisions on 2026-12-04 (answers "1. working value, 2. ok thats fine, 3. ok, 4. OK, 5. OK, 6. ok"): the budget is 2,000,000 tokens, one budget per load, a 16 MiB read cap in `FsLoader`, Part 2, a cheaper refusal as a later step, and the cap error kept through the diagnostic caps. The build follows "Order and tests".
+- Built on 2026-12-04: 0797708 (budget, steps 1 and 2), a41ddfe (MATLAB, step 3), dc8dc84 (Part 2, step 4). Decision 5, the cheaper refusal, is not built. Results and measurements are in STATUS, "Token budget and no template copy". The numbers in the tables below are the measurements before the build.
 - STATUS safety item 14 asks for a bound on parse memory.
 - The advisor rulings of 2026-12-03 approved this work for planning (advisor ruling, not owner approval).
 - The budget value was a working value until the owner confirmed it on 2026-12-04.
