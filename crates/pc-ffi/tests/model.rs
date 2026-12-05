@@ -910,3 +910,54 @@ fn info_lists_the_reached_recursive_functions() {
     assert_eq!(v["recursive"], serde_json::json!(["f"]));
     assert_eq!(info(&model(LORENZ))["recursive"], serde_json::json!([]));
 }
+
+/// A model with many lowering errors gives one bounded message (advisor ruling of 2026-12-05,
+/// not owner approval): the first `MAX_JOINED_ERRORS` messages, then a count of the rest.
+#[test]
+fn many_lowering_errors_give_one_bounded_message() {
+    use pc_ir::{MAX_JOINED_BYTES, MAX_JOINED_ERRORS};
+    let n = 2000;
+    for line in ["x[1..N]'=ran(1)", "par tau=1\nx[1..N]'=-delay(x[j]+1,tau)"] {
+        // The message of one copy, which every copy repeats.
+        assert_eq!(parse(&format!("{}\ndone\n", line.replace('N', "1"))).0, 5);
+        let each = last_error();
+        let text = format!("{}\ndone\n", line.replace('N', &n.to_string()));
+        let (rc, id, _) = parse(&text);
+        assert_eq!(rc, 5);
+        assert_eq!(id, 0);
+        let msg = last_error();
+        let more = format!("; and {} more errors", n - MAX_JOINED_ERRORS);
+        assert!(
+            msg.ends_with(&more),
+            "{}",
+            &msg[msg.len().saturating_sub(200)..]
+        );
+        assert_eq!(msg.matches(&each).count(), MAX_JOINED_ERRORS, "{each}");
+        assert!(
+            msg.len() <= MAX_JOINED_BYTES + more.len(),
+            "{} bytes",
+            msg.len()
+        );
+    }
+    // A long statement that the error repeats is cut at the byte limit.
+    let long = format!(
+        "x'=-x\nvolt q=sin(t){}+int{{q}}\ndone\n",
+        "+q".repeat(20_000)
+    );
+    let (rc, _, _) = parse(&long);
+    assert_eq!(rc, 5);
+    let msg = last_error();
+    assert!(
+        msg.starts_with("unsupported statement `volt q=sin(t)+q+q"),
+        "{msg:.80}"
+    );
+    assert!(msg.len() <= MAX_JOINED_BYTES + 3, "{} bytes", msg.len());
+    assert!(msg.ends_with("..."), "{}", &msg[msg.len() - 40..]);
+    // Under the limits the message is the plain join, as before.
+    let (rc, _, _) = parse("x'=ran(1)\ny'=normal(0,1)\ndone\n");
+    assert_eq!(rc, 5);
+    assert_eq!(
+        last_error(),
+        "`ran` is for simulation only; `normal` is for simulation only"
+    );
+}

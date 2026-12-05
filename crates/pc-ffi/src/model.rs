@@ -951,10 +951,8 @@ fn handle(
 
 /// Lowers the model and emits C for every entry in `engine_kinds`, with the load tag.
 fn emit_model(model: &Model, info: &ModelInfo) -> Result<pc_codegen::EmittedC> {
-    let mut ir = pc_ir::lower(model, info).map_err(|errs| {
-        let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
-        Error::Model(msgs.join("; "))
-    })?;
+    let mut ir =
+        pc_ir::lower(model, info).map_err(|errs| Error::Model(pc_ir::join_messages(&errs)))?;
     let kinds = engine_kinds();
     let mut entries = Vec::with_capacity(kinds.len());
     for k in &kinds {

@@ -174,8 +174,7 @@ pub fn build_allowing_t(
 }
 
 fn model_error(errs: Vec<IrError>) -> EngineError {
-    let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
-    EngineError::Model(msgs.join("; "))
+    EngineError::Model(pc_ir::join_messages(&errs))
 }
 
 fn build_checked(

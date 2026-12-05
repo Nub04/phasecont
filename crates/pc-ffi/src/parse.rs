@@ -164,10 +164,7 @@ fn parse_inline(text: &str) -> Outcome {
                 info: loaded.info,
             })
         }
-        Err(errs) => {
-            let msgs: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
-            Err(Error::Model(msgs.join("; ")))
-        }
+        Err(errs) => Err(Error::Model(pc_ir::join_messages(&errs))),
     };
     Outcome { diag, result }
 }
