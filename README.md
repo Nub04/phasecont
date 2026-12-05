@@ -143,6 +143,7 @@ The reader also stops with an error on these files:
 - A file whose first line starts with a number is in the old XPPAUT format. Convert it to the current format.
 - A file that has both ODE lines (`x'=`) and map lines (`x(t+1)=`).
 - A file with `#include`. MATLAB passes the model to the engine as text, so the included file cannot be found. Paste its lines into the model instead.
+- A file with more than 100000 lines that hold a statement or a comment (ODE0079), or more than 2000000 tokens, counting each name, number, operator and comment line as one (ODE0080). Lines after `done` do not refuse the model. These limits bound the memory a load takes.
 
 Some lines load and do nothing. Active comments (lines that start with `"`) give the warning `phasecont:model:parseWarning`, and `set` blocks are ignored with no warning.
 
@@ -443,7 +444,7 @@ cargo deny check
 
 `pc-cli` is a headless tool for the same engine. For example, `target/debug/pc-cli parse FILE` parses a model and prints its diagnostics, and `pc-cli session replay FILE` replays a session file.
 
-`pc-cli` follows `#include` to any path a model names, so opening an untrusted `.ode` file with it can read other files on your machine and print lines of them in its diagnostics. The MATLAB toolbox refuses `#include`.
+`pc-cli` follows `#include` to any path a model names, so opening an untrusted `.ode` file with it can read other files on your machine and print lines of them in its diagnostics. The MATLAB toolbox refuses `#include`. `pc-cli` reads at most 16 MiB of a model file or an included file, the same cap MATLAB has.
 
 ## Layout
 
