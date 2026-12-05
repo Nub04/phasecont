@@ -113,6 +113,10 @@ impl SourceLoader for OverlayLoader<'_> {
             ));
         }
         let meta = std::fs::metadata(&canonical).map_err(|e| format!("{name}: {e}"))?;
+        // A named pipe blocks in the open itself, which would stop the server.
+        if !meta.is_file() {
+            return Err(format!("{name}: not a regular file"));
+        }
         if meta.len() > MAX_FILE_BYTES {
             return Err(format!(
                 "{name}: the file is larger than {} MiB",

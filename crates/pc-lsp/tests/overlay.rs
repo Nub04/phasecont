@@ -159,3 +159,31 @@ fn an_include_cycle_ends_with_a_diagnostic() {
         codes(&a)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_include_that_is_not_a_regular_file_is_refused() {
+    // A named pipe blocks in the open itself, which would stop the server. A
+    // folder that holds the model, such as an unpacked archive, can hold one.
+    let tmp = TempDir::new("pipe");
+    let main = tmp.write("main.ode", "");
+    let made = std::process::Command::new("mkfifo")
+        .arg(tmp.path().join("pipe.ode"))
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let overlay = Overlay::new();
+        let mut loader = overlay.loader(Some(dir_of(&main)));
+        let a = analyze(&main, "#include pipe.ode\nx'=-x\n".to_string(), &mut loader);
+        let first = a.loaded.diagnostics.first().map(|d| d.message.clone());
+        tx.send((codes(&a), first)).ok();
+    });
+    let (codes, first) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the include of a named pipe did not end within 10 s");
+    assert!(codes.contains(&"ODE0060".to_string()), "{codes:?}");
+    let first = first.unwrap();
+    assert!(first.contains("not a regular file"), "{first}");
+}

@@ -190,6 +190,7 @@ impl SourceLoader for FsLoader {
         let from = self.real_path(from_name);
         let dir = from.parent().unwrap_or(Path::new(""));
         let full = dir.join(path);
+        regular(&full)?;
         let text = read(&full)?;
         Ok((self.remember(display_name(&full)), text))
     }
@@ -221,6 +222,20 @@ fn drive_relative(path: &Path) -> Option<String> {
          directory; write a full path or one relative to the including file",
         show(&path.display().to_string())
     ))
+}
+
+/// Fails unless `path`, after links, is a regular file. A named pipe blocks
+/// in the open itself and a device can read without end, so an included file
+/// is checked before it is opened. The top file is not checked: the user names
+/// it, and may name `/dev/stdin`. The error names the path.
+fn regular(path: &Path) -> Result<(), String> {
+    let shown = || show(&path.display().to_string());
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", shown()))?;
+    if meta.is_file() {
+        Ok(())
+    } else {
+        Err(format!("{}: not a regular file", shown()))
+    }
 }
 
 /// Reads `path`, at most [`MAX_FILE_BYTES`] of it. The error names the path.

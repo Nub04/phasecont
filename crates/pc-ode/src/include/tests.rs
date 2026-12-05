@@ -1089,3 +1089,45 @@ fn fs_loader_stops_reading_a_file_with_no_end() {
         .unwrap_err();
     assert!(err.ends_with("the file is larger than 16 MiB"), "{err}");
 }
+
+/// Runs `f` on a thread and fails, instead of hanging, when it does not end
+/// within 10 s.
+#[cfg(unix)]
+fn within_10_s<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(f()).ok());
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the load did not end within 10 s")
+}
+
+#[cfg(unix)]
+#[test]
+fn fs_loader_refuses_an_include_that_is_not_a_regular_file() {
+    // A named pipe blocks in the open itself and a device can read without
+    // end, so an included file must be a regular file.
+    let tmp = TempDir::new("special");
+    tmp.write("sub/a.ode", "par a=1");
+    let pipe = tmp.0.join("pipe.ode");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let from = tmp.0.join("m.ode").display().to_string();
+    for path in ["/dev/null", "/dev/zero", "sub", "pipe.ode"] {
+        let (from, path) = (from.clone(), path.to_string());
+        let err = within_10_s(move || FsLoader::new().load(FileId(0), &from, &path)).unwrap_err();
+        assert!(err.ends_with(": not a regular file"), "{err}");
+    }
+    // A regular file next to them still loads.
+    assert!(FsLoader::new().load(FileId(0), &from, "sub/a.ode").is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn fs_loader_reads_a_top_file_that_is_not_a_regular_file() {
+    // The top file is named by the user, who may pass `/dev/stdin`.
+    let mut map = SourceMap::new();
+    let id = FsLoader::new().load_top(&mut map, "/dev/null").unwrap();
+    assert_eq!(map.text(id), "");
+}
