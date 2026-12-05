@@ -185,9 +185,10 @@ enum Msg {
 }
 
 pub(crate) struct ModelHandle {
-    /// The expanded model, cloned for each run.
-    pub model: Model,
-    pub info: ModelInfo,
+    /// The expanded model, cloned for each run. The model thread shares it and `info`, so
+    /// one copy of each stays in memory.
+    pub model: Arc<Model>,
+    pub info: Arc<ModelInfo>,
     /// The lowered model. A run reads its names and defaults to check a problem.
     pub ir: Arc<IrModel>,
     pub names: Names,
@@ -234,7 +235,7 @@ fn gone() -> Error {
 }
 
 impl ModelHandle {
-    /// Starts the model thread. It owns a copy of the model.
+    /// Starts the model thread. It shares the model with the handle.
     pub fn new(model: Model, info: ModelInfo, names: Names, ir: IrModel) -> Result<ModelHandle> {
         let (tx, rx) = mpsc::channel();
         let max_frame = Arc::new(AtomicU32::new(0));
@@ -242,11 +243,13 @@ impl ModelHandle {
         let delay = !ir.delays.is_empty();
         let map = info.kind == ModelKind::Map;
         let ir = Arc::new(ir);
+        let model = Arc::new(model);
+        let info = Arc::new(info);
         #[cfg(test)]
         let panic_in_native = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ctx = Context {
-            model: model.clone(),
-            info: info.clone(),
+            model: Arc::clone(&model),
+            info: Arc::clone(&info),
             ir: Arc::clone(&ir),
             delay,
             warm_x: names.init.clone(),
@@ -699,8 +702,8 @@ fn one_start(
 
 /// What the model thread owns besides the evaluator.
 struct Context {
-    model: Model,
-    info: ModelInfo,
+    model: Arc<Model>,
+    info: Arc<ModelInfo>,
     /// A delay model compiles through `build_dde`.
     delay: bool,
     /// The declared start and parameters, used to compile `F` at once.
@@ -1014,8 +1017,8 @@ mod tests {
             max_frame: Arc::new(AtomicU32::new(0)),
             evaluator: Arc::new(Mutex::new(None)),
             ir: Arc::new(p.ir),
-            model: p.model,
-            info: p.info,
+            model: Arc::new(p.model),
+            info: Arc::new(p.info),
             tag: Cell::new(None),
             panic_in_native: Arc::new(AtomicBool::new(false)),
         }
@@ -1121,6 +1124,19 @@ mod tests {
             Precision::Double,
         ));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_handle_and_the_model_thread_share_one_model() {
+        let h = handle_of(VDP);
+        // One reference in the handle and one in the model thread's context: the expanded
+        // model and its info are not copied for the thread.
+        assert_eq!(Arc::strong_count(&h.model), 2);
+        assert_eq!(Arc::strong_count(&h.info), 2);
+        // A compile runs on the model thread from its reference, and leaves both shared.
+        h.compile(Build::Jit).unwrap();
+        assert_eq!(Arc::strong_count(&h.model), 2);
+        assert_eq!(Arc::strong_count(&h.info), 2);
     }
 
     #[test]
