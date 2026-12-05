@@ -238,6 +238,12 @@ pub struct Dag {
     /// The activity of each unit whose closure is complete (see `diff::activity`). Every
     /// restore clears it.
     activity: HashMap<u32, Arc<Activity>>,
+    /// The constant node each folded op gave, so a repeated op with the same constant
+    /// operands is not evaluated again (a high-order Bessel call costs milliseconds). Exact:
+    /// equal ops have equal operand nodes, hence equal operand values. Table lookups are not
+    /// kept, since lowering moves the tables of a graph out and back. Cleared by
+    /// [`Dag::restore`]; at most as many entries as the graph has nodes (1024 at least).
+    folded: HashMap<Op, NodeId>,
     /// How many times a derivative was refused, and the reason of the last refusal.
     refused_hits: u64,
     refused_last: Option<NoDerivative>,
@@ -283,6 +289,7 @@ impl Dag {
             derived: HashMap::new(),
             derived_log: Vec::new(),
             activity: HashMap::new(),
+            folded: HashMap::new(),
             refused_hits: 0,
             refused_last: None,
         }
@@ -347,6 +354,7 @@ impl Dag {
         self.tables.truncate(cp.tables);
         self.exceeded = cp.exceeded;
         self.activity.clear();
+        self.folded.clear();
         let gone = |w: NoDerivative| w.unit().is_some_and(|u| u as usize >= self.units.len());
         if self.refused_last.is_some_and(gone) {
             self.refused_last = None;
@@ -694,16 +702,31 @@ impl Dag {
         self.cval(id) == Some(1.0)
     }
 
-    /// Evaluates `op` when every operand is a constant, using the interpreter's code.
+    /// Evaluates `op` when every operand is a constant, using the interpreter's code, or
+    /// returns the node an equal op gave before (see `folded`).
     fn fold(&mut self, op: Op, args: &[NodeId]) -> Option<NodeId> {
         if !args.iter().all(|&a| self.cval(a).is_some()) {
             return None;
         }
+        #[cfg(test)]
+        let cache = !FOLD_CACHE_OFF.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let cache = true;
+        let keep = cache && !matches!(op, Op::Table(..) | Op::TableSlope(..));
+        if keep && let Some(&id) = self.folded.get(&op) {
+            return Some(id);
+        }
+        #[cfg(test)]
+        FOLD_EVALS.with(|c| c.set(c.get() + 1));
         let r = {
             let get = |id: NodeId| self.cval(id).unwrap_or(f64::NAN);
             eval_op(&op, &self.tables, &get, &[], &[], &[])
         };
-        Some(self.konst(r))
+        let id = self.konst(r);
+        if keep && self.folded.len() < self.nodes.len().max(1024) {
+            self.folded.insert(op, id);
+        }
+        Some(id)
     }
 
     pub fn konst(&mut self, x: f64) -> NodeId {
@@ -969,3 +992,15 @@ impl Dag {
         self.intern(op)
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Ops that `fold` evaluated on this thread.
+    pub(crate) static FOLD_EVALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test switch: when set, `fold` keeps nothing and evaluates every op.
+    pub(crate) static FOLD_CACHE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+#[path = "dag_tests.rs"]
+mod tests;
