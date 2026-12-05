@@ -1,7 +1,7 @@
 //! Item 8 of the model-file safety list, end to end (advisor ruling of 2026-12-05, not owner
 //! approval): random statement lines go through loading, lowering and both evaluators. A text
 //! that loads without errors builds or is refused without a panic, and when the JIT and the
-//! f64 interpreter both build, their `F` agree at one point.
+//! f64 interpreter both build, their `F`, `JacU` and `JacP` agree at one point.
 
 mod common;
 
@@ -108,7 +108,7 @@ fn text() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
     #[test]
-    fn a_clean_text_builds_or_is_refused_and_both_evaluators_agree_on_f(
+    fn a_clean_text_builds_or_is_refused_and_both_evaluators_agree(
         top in text(),
     ) {
         let mut map = SourceMap::new();
@@ -128,28 +128,35 @@ proptest! {
         let x: Vec<f64> = (0..n).map(|i| 0.5 + 0.1 * i as f64).collect();
         let mut p: Vec<f64> = (0..n_p).map(|i| 0.7 + 0.1 * i as f64).collect();
         p.push(0.3);
-        let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
-        let ra = jit.eval(&EntryKind::F, &x, &p, &[], &mut a);
-        let rb = fb.eval(&EntryKind::F, &x, &p, &[], &mut b);
-        match (ra, rb) {
-            (Ok(()), Ok(())) => {}
-            // Both found a NaN or an infinity: `out` need not hold the same values.
-            (Err(EngineError::NotFinite(_)), Err(EngineError::NotFinite(_))) => return Ok(()),
-            (Err(EngineError::NotFinite(_)), Ok(())) | (Ok(()), Err(EngineError::NotFinite(_))) => {
-                prop_assert!(false, "one evaluator is finite: jit {:?}, fallback {:?}, for {:?}", a, b, top);
+        for (kind, len) in [
+            (EntryKind::F, n),
+            (EntryKind::JacU, n * n),
+            (EntryKind::JacP, n * n_p),
+        ] {
+            let (mut a, mut b) = (vec![0.0; len], vec![0.0; len]);
+            let ra = jit.eval(&kind, &x, &p, &[], &mut a);
+            let rb = fb.eval(&kind, &x, &p, &[], &mut b);
+            match (ra, rb) {
+                (Ok(()), Ok(())) => {}
+                // Both found a NaN or an infinity: `out` need not hold the same values.
+                (Err(EngineError::NotFinite(_)), Err(EngineError::NotFinite(_))) => continue,
+                (Err(EngineError::NotFinite(_)), Ok(())) | (Ok(()), Err(EngineError::NotFinite(_))) => {
+                    prop_assert!(false, "{:?}: one evaluator is finite: jit {:?}, fallback {:?}, for {:?}", kind, a, b, top);
+                }
+                // The interpreter may refuse work that the JIT runs.
+                _ => return Ok(()),
             }
-            // The interpreter may refuse work that the JIT runs.
-            _ => return Ok(()),
-        }
-        for (i, (u, w)) in a.iter().zip(&b).enumerate() {
-            prop_assert!(
-                u == w || ulp_dist(*u, *w) <= 4,
-                "F[{}]: jit {:e}, fallback {:e}, for {:?}",
-                i,
-                u,
-                w,
-                top
-            );
+            for (i, (u, w)) in a.iter().zip(&b).enumerate() {
+                prop_assert!(
+                    u == w || ulp_dist(*u, *w) <= 4,
+                    "{:?}[{}]: jit {:e}, fallback {:e}, for {:?}",
+                    kind,
+                    i,
+                    u,
+                    w,
+                    top
+                );
+            }
         }
     }
 }

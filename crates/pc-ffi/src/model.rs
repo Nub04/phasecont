@@ -1159,6 +1159,42 @@ mod tests {
     }
 
     #[test]
+    fn a_run_started_through_the_abi_shares_the_model_of_its_handle() {
+        let id = registry::insert(handle_of(VDP));
+        let h = registry::get::<ModelHandle>(id).unwrap();
+        h.compile(Build::Jit).unwrap();
+        // A run far longer than the test, so its worker still holds the spec below.
+        let problem = std::ffi::CString::new(
+            r#"{"type":"IVP","tspan":[0,1e12],"options":{"max_steps":1000000000000}}"#,
+        )
+        .unwrap();
+        let (u0, p) = ([2.0, 0.0], [1.5]);
+        let mut run = 0u64;
+        // SAFETY: the pointers and lengths describe the arrays above, and `run` is writable.
+        let rc = unsafe {
+            crate::api::run_start(
+                id,
+                problem.as_ptr(),
+                u0.as_ptr(),
+                2,
+                p.as_ptr(),
+                1,
+                &mut run,
+            )
+        };
+        assert_eq!(rc, 0);
+        // The handle, the model thread and the run: one model, three references.
+        assert_eq!(Arc::strong_count(&h.model), 3);
+        assert_eq!(Arc::strong_count(&h.info), 3);
+        assert_eq!(crate::api::run_cancel(run), 0);
+        // Freeing the run cancels it and waits for its worker, which drops the spec.
+        assert_eq!(crate::api::free_handle(run), 0);
+        assert_eq!(Arc::strong_count(&h.model), 2);
+        assert_eq!(Arc::strong_count(&h.info), 2);
+        assert_eq!(crate::api::free_handle(id), 0);
+    }
+
+    #[test]
     fn the_handle_compiles_once_and_a_recompile_leaves_the_code_alone() {
         let h = handle_of(VDP);
         let first = h.native_rhs(Precision::Double).unwrap();
