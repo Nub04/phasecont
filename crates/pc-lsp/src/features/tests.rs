@@ -334,3 +334,28 @@ fn a_state_of_a_map_is_described_as_a_map_variable() {
         assert_eq!(x.detail.as_deref(), Some(want), "{text}");
     }
 }
+
+#[test]
+fn a_document_refused_by_the_line_limit_offers_builtins_but_none_of_its_own_names() {
+    // A main file that the line limit stops, with no `done` before the stop,
+    // builds no statements, so the checks declare no names.
+    let mut text = MODEL.replace("done\n", "");
+    text.push_str(&"par q=(\n".repeat(pc_ode::MAX_LINES));
+    let a = analysis(&text);
+    assert!(
+        a.loaded
+            .diagnostics
+            .iter()
+            .any(|d| d.code == pc_ode::lexer::TOO_MANY_LINES)
+    );
+    assert!(document_symbols(&a, a.top).is_empty());
+    assert!(hover_text(&a, pos_of(&text, "a*x", 0, 0)).is_none());
+    let mut uri_of = |n: &str| uri_from_path(n);
+    assert!(definition(&a, a.top, pos_of(&text, "a*x", 0, 0), &mut uri_of).is_none());
+    let sin = hover_text(&a, pos_of(&text, "sin(", 0, 1)).unwrap();
+    assert!(sin.starts_with("`sin`: builtin function"), "{sin}");
+    let names = completion(&a, a.top, pos_of(&text, "sin(", 0, 2));
+    let names = labels(&names);
+    assert!(names.contains(&"sin"));
+    assert!(!names.contains(&"a") && !names.contains(&"total"));
+}
