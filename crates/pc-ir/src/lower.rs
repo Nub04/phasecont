@@ -223,6 +223,14 @@ struct Frame {
 /// only bounds memory. Not owner-confirmed.
 const MAX_CALL_MEMO: usize = 100_000;
 
+/// [`MAX_CALL_MEMO`], or the lower test value of `CALL_MEMO_CAP` in tests.
+fn call_memo_cap() -> usize {
+    #[cfg(test)]
+    return CALL_MEMO_CAP.with(Cell::get).min(MAX_CALL_MEMO);
+    #[cfg(not(test))]
+    MAX_CALL_MEMO
+}
+
 /// A stored expansion of a user function: the node it gave and how far it went above the
 /// depth and the frame count it started at, so a reuse can refuse to go past `MAX_DEPTH`.
 #[derive(Clone, Copy)]
@@ -651,7 +659,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 && self.memo.len() == named_before
                 && !env.work_over.get()
                 && !self.dag.exceeded()
-                && self.call_memo_len < MAX_CALL_MEMO
+                && self.call_memo_len < call_memo_cap()
             {
                 let entry = Reuse {
                     node: n,
@@ -984,6 +992,9 @@ thread_local! {
     pub(crate) static CALL_MEMO_OFF: Cell<bool> = const { Cell::new(false) };
     /// Calls answered from the call memo since the last `lower_impl` on this thread.
     pub(crate) static CALL_MEMO_HITS: Cell<usize> = const { Cell::new(0) };
+    /// Test switch: the call memo keeps at most this many expansions (below
+    /// `MAX_CALL_MEMO`), so a test can reach the cap with a small model.
+    pub(crate) static CALL_MEMO_CAP: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 fn lower_impl(

@@ -160,6 +160,31 @@ fn an_include_cycle_ends_with_a_diagnostic() {
     );
 }
 
+/// Analyzes `text` as the document `main` with `buffers` open, on a thread, and fails
+/// instead of hanging when the analysis does not end within 10 s. Returns the codes, the
+/// first message and whether `b` was declared.
+#[cfg(unix)]
+fn analyze_within_10_s(
+    main: String,
+    text: &'static str,
+    buffers: Vec<(String, String)>,
+) -> (Vec<String>, Option<String>, bool) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut overlay = Overlay::new();
+        for (path, text) in buffers {
+            overlay.set_buffer(&path, text);
+        }
+        let mut loader = overlay.loader(Some(dir_of(&main)));
+        let a = analyze(&main, text.to_string(), &mut loader);
+        let first = a.loaded.diagnostics.first().map(|d| d.message.clone());
+        let b = a.loaded.info.symbol("b").is_some();
+        tx.send((codes(&a), first, b)).ok();
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the analysis did not end within 10 s")
+}
+
 #[cfg(unix)]
 #[test]
 fn an_include_that_is_not_a_regular_file_is_refused() {
@@ -167,23 +192,23 @@ fn an_include_that_is_not_a_regular_file_is_refused() {
     // folder that holds the model, such as an unpacked archive, can hold one.
     let tmp = TempDir::new("pipe");
     let main = tmp.write("main.ode", "");
+    let pipe = tmp.path().join("pipe.ode");
     let made = std::process::Command::new("mkfifo")
-        .arg(tmp.path().join("pipe.ode"))
+        .arg(&pipe)
         .status()
         .expect("mkfifo runs");
     assert!(made.success());
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let overlay = Overlay::new();
-        let mut loader = overlay.loader(Some(dir_of(&main)));
-        let a = analyze(&main, "#include pipe.ode\nx'=-x\n".to_string(), &mut loader);
-        let first = a.loaded.diagnostics.first().map(|d| d.message.clone());
-        tx.send((codes(&a), first)).ok();
-    });
-    let (codes, first) = rx
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("the include of a named pipe did not end within 10 s");
-    assert!(codes.contains(&"ODE0060".to_string()), "{codes:?}");
-    let first = first.unwrap();
-    assert!(first.contains("not a regular file"), "{first}");
+    // A link to the pipe inside the folder is followed and refused the same way.
+    std::os::unix::fs::symlink(&pipe, tmp.path().join("link.ode")).unwrap();
+    for text in ["#include pipe.ode\nx'=-x\n", "#include link.ode\nx'=-x\n"] {
+        let (codes, first, _) = analyze_within_10_s(main.clone(), text, Vec::new());
+        assert!(codes.contains(&"ODE0060".to_string()), "{text}: {codes:?}");
+        let first = first.unwrap();
+        assert!(first.contains("not a regular file"), "{text}: {first}");
+    }
+    // An open buffer of that path is not a file, so it still wins.
+    let buffer = vec![(tmp.name("pipe.ode"), "par b=2\n".to_string())];
+    let (codes, _, b) = analyze_within_10_s(main, "#include pipe.ode\nx'=b-x\n", buffer);
+    assert_eq!(codes, Vec::<String>::new());
+    assert!(b, "the buffer was not used");
 }

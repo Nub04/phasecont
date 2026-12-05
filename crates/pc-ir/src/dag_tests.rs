@@ -102,3 +102,62 @@ proptest! {
         prop_assert_eq!(build(&steps, true), build(&steps, false));
     }
 }
+
+#[test]
+fn the_fold_cache_stops_at_its_bound_and_changes_no_node() {
+    // 300 by 300 comparisons over 600 operand nodes fold to the constants 0 and 1, so the
+    // graph stays small and the bound is MIN_FOLDS_KEPT. The grid is built twice.
+    let m = 300;
+    assert!(m * m > MIN_FOLDS_KEPT);
+    let build = |keep: bool| {
+        FOLD_CACHE_OFF.with(|c| c.set(!keep));
+        let mut d = Dag::new(10_000);
+        let a: Vec<NodeId> = (0..m).map(|i| d.konst(i as f64)).collect();
+        let b: Vec<NodeId> = (0..m).map(|j| d.konst(j as f64 + 0.5)).collect();
+        let before = evals();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            for &x in &a {
+                for &y in &b {
+                    ids.push(d.cmp(Cmp::Lt, x, y));
+                }
+            }
+        }
+        FOLD_CACHE_OFF.with(|c| c.set(false));
+        let ops: Vec<Op> = (0..d.len()).map(|i| *d.op(NodeId(i as u32))).collect();
+        (ops, ids, d.folded.len(), evals() - before)
+    };
+    let (ops, ids, kept, n) = build(true);
+    assert_eq!(kept, MIN_FOLDS_KEPT);
+    // The first pass evaluates every op; the second only those past the bound.
+    assert_eq!(n, (2 * m * m - MIN_FOLDS_KEPT) as u64);
+    let (ops_off, ids_off, kept_off, n_off) = build(false);
+    assert_eq!((kept_off, n_off), (0, (2 * m * m) as u64));
+    assert_eq!(ops, ops_off);
+    assert_eq!(ids, ids_off);
+}
+
+#[test]
+fn signed_zeros_and_nans_are_kept_apart() {
+    let mut d = Dag::new(1000);
+    let one = d.konst(1.0);
+    let pz = d.konst(0.0);
+    let nz = d.konst(-0.0);
+    assert_ne!(pz, nz);
+    let a = d.div(one, pz);
+    let b = d.div(one, nz);
+    let before = evals();
+    assert_eq!(d.div(one, pz), a);
+    assert_eq!(d.div(one, nz), b);
+    assert_eq!(evals(), before);
+    assert_eq!(d.cval(a), Some(f64::INFINITY));
+    assert_eq!(d.cval(b), Some(f64::NEG_INFINITY));
+    // Two NaN payloads are two operands, and each keeps its own fold.
+    let n1 = d.konst(f64::NAN);
+    let n2 = d.konst(f64::from_bits(f64::NAN.to_bits() | 1));
+    assert_ne!(n1, n2);
+    let s1 = d.call1(Fn1::Sin, n1);
+    let s2 = d.call1(Fn1::Sin, n2);
+    assert_eq!(d.call1(Fn1::Sin, n1), s1);
+    assert_eq!(d.call1(Fn1::Sin, n2), s2);
+}

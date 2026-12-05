@@ -1055,6 +1055,14 @@ fn memo_fingerprint(src: &str, memo_off: bool) -> String {
     }
 }
 
+/// The memo-on fingerprint with the call memo capped at `cap` expansions.
+fn memo_fingerprint_capped(src: &str, cap: usize) -> String {
+    CALL_MEMO_CAP.with(|c| c.set(cap));
+    let r = memo_fingerprint(src, false);
+    CALL_MEMO_CAP.with(|c| c.set(usize::MAX));
+    r
+}
+
 /// The memo-off and memo-on fingerprints must be equal. Returns the hits of the memo-on run.
 fn assert_memo_equal(src: &str) -> usize {
     let off = memo_fingerprint(src, true);
@@ -1147,6 +1155,23 @@ fn the_call_memo_answers_repeated_calls_and_changes_nothing() {
     let _ = lowers_public(&ladder_ring(6, 3));
     assert_eq!(CALL_MEMO_HITS.with(Cell::get), 0);
     CALL_MEMO_OFF.with(|c| c.set(false));
+}
+
+#[test]
+fn a_full_call_memo_expands_the_rest_and_changes_nothing() {
+    // g(x) and g(y) are each called twice. With room for one expansion only g(x) is kept,
+    // so only its second call is answered from the memo.
+    let src = "g(u)=u*u+sin(u)\nx'=-x+g(x)+g(x)\ny'=-y+g(y)+g(y)\ndone\n";
+    let off = memo_fingerprint(src, true);
+    for (cap, hits) in [(0, 0), (1, 1), (2, 2), (usize::MAX, 2)] {
+        assert_eq!(memo_fingerprint_capped(src, cap), off, "cap {cap}");
+        assert_eq!(CALL_MEMO_HITS.with(Cell::get), hits, "cap {cap}");
+    }
+    let ladder = ladder_ring(6, 4);
+    let off = memo_fingerprint(&ladder, true);
+    for cap in [0, 1, 3, 10] {
+        assert_eq!(memo_fingerprint_capped(&ladder, cap), off, "cap {cap}");
+    }
 }
 
 /// Documents a known consequence of the call memo (SPEC 8aj-1, accepted, not owner-confirmed):
@@ -1398,6 +1423,7 @@ mod memo_prop {
             pieces in prop::collection::vec((0u8..9, 0u8..4), 1..7),
             sites in prop::collection::vec((0usize..7, 0u8..5), 1..6),
             table_site in prop::option::of(0usize..7),
+            cap in 0usize..4,
         ) {
             let mut s = String::from("par p=1\nc0=p*2\nc1=c0+3\nd0=p+1\nd1=d0*2\n");
             s.push_str("table tb % 9 0 2 t*t\ntable tb2 % 9 0 2 t+1\n");
@@ -1416,7 +1442,10 @@ mod memo_prop {
             s.push_str("done\n");
             let off = memo_fingerprint(&s, true);
             let on = memo_fingerprint(&s, false);
-            prop_assert_eq!(off, on, "differ for\n{}", s);
+            // A memo that fills up expands the remaining calls, which changes nothing.
+            let capped = memo_fingerprint_capped(&s, cap);
+            prop_assert_eq!(&off, &on, "differ for\n{}", s);
+            prop_assert_eq!(&off, &capped, "differ with a cap of {} for\n{}", cap, s);
         }
     }
 }

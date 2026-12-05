@@ -214,6 +214,12 @@ impl Checkpoint {
     }
 }
 
+/// The fewest folds a graph keeps, however few nodes it has (see the `folded` field of
+/// [`Dag`]). A grid of distinct constant calls over a few operands, such as
+/// `besselj(n, x)` for many `n` and `x`, folds to few nodes, so a bound of the node count
+/// alone would drop most of them. The map then takes about 3 MiB. Not owner-confirmed.
+pub(crate) const MIN_FOLDS_KEPT: usize = 1 << 16;
+
 #[derive(Clone)]
 pub struct Dag {
     nodes: Vec<Op>,
@@ -241,8 +247,10 @@ pub struct Dag {
     /// The constant node each folded op gave, so a repeated op with the same constant
     /// operands is not evaluated again (a high-order Bessel call costs milliseconds). Exact:
     /// equal ops have equal operand nodes, hence equal operand values. Table lookups are not
-    /// kept, since lowering moves the tables of a graph out and back. Cleared by
-    /// [`Dag::restore`]; at most as many entries as the graph has nodes (1024 at least).
+    /// kept, since lowering moves the tables of a graph out and back. Every
+    /// [`Dag::restore`] clears it, the folds before the checkpoint too. It keeps at most as
+    /// many entries as the graph has nodes, or [`MIN_FOLDS_KEPT`] when that is more; past the
+    /// bound a new op is evaluated each time it is met.
     folded: HashMap<Op, NodeId>,
     /// How many times a derivative was refused, and the reason of the last refusal.
     refused_hits: u64,
@@ -723,7 +731,7 @@ impl Dag {
             eval_op(&op, &self.tables, &get, &[], &[], &[])
         };
         let id = self.konst(r);
-        if keep && self.folded.len() < self.nodes.len().max(1024) {
+        if keep && self.folded.len() < self.nodes.len().max(MIN_FOLDS_KEPT) {
             self.folded.insert(op, id);
         }
         Some(id)
