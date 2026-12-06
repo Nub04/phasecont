@@ -4,7 +4,8 @@
 //! messages and FNV-1a 64 hashes of the diagnostics, `model_info` before and after each
 //! compile, `F` and `JacU` at the declared start, a few runs and `equilibrium_many` with the
 //! JIT and the fallback evaluator, and the C text of `emit_c`. Two builds give the same
-//! outputs when the two files are equal.
+//! outputs when the two files are equal. A run that passes 60 s is cancelled and recorded as
+//! such, without its points, which depend on the speed of the machine.
 //!
 //! `PC_ABI_SNAPSHOT_LIST=list.txt PC_ABI_SNAPSHOT_OUT=out.tsv cargo test -p pc-ffi --test abi_snapshot -- --ignored --nocapture`
 
@@ -161,6 +162,8 @@ fn runs(o: &mut Out, tag: &str, id: u64, x0: &[f64], p: &[f64], params: &[String
         }
         let (rc, status) = wait(run);
         let line = match status {
+            // Where a run stops at the 60 s cap depends on the speed of the machine.
+            Some(s) if rc == 0 && s["state"] == "cancelled" => "cancelled at the 60 s cap".into(),
             Some(s) if rc == 0 => {
                 let stride = s["stride"].as_u64().unwrap_or(0) as usize;
                 let points = s["branches"][0]["points"].as_u64().unwrap_or(0) as usize;
@@ -321,7 +324,10 @@ fn snapshot(o: &mut Out, bytes: &[u8], scratch: &std::path::Path) {
 fn record_what_the_abi_gives_for_each_file() {
     let list = std::env::var("PC_ABI_SNAPSHOT_LIST").expect("PC_ABI_SNAPSHOT_LIST");
     let out = std::env::var("PC_ABI_SNAPSHOT_OUT").expect("PC_ABI_SNAPSHOT_OUT");
-    let scratch = std::env::temp_dir().join(format!("pc-abi-snapshot-{}", std::process::id()));
+    // A fixed folder, since `model_info` reports the path of the C file: two recordings
+    // compare equal only if they write it to the same place.
+    let scratch = std::env::temp_dir().join("pc-abi-snapshot");
+    let _ = std::fs::remove_dir_all(&scratch);
     std::fs::write(&out, "").unwrap();
     let t0 = Instant::now();
     for (k, file) in std::fs::read_to_string(list).unwrap().lines().enumerate() {
