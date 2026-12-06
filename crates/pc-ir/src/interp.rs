@@ -17,8 +17,10 @@ use crate::lower::IrModel;
 use crate::machine::{EvalError, MAX_ACTIVE_CALLS};
 use crate::math;
 use pc_ode::{BinaryOp, Expr, Ident, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::{Add, Div, Mul, Neg, Sub};
+use std::sync::Arc;
 
 /// Deepest expression or function nesting the walker follows, for a small scalar.
 const MAX_DEPTH: usize = 1000;
@@ -579,7 +581,9 @@ struct FuncDef {
     recursive: bool,
 }
 
-/// Owns copies of everything the walker reads, so it outlives the parsed model.
+/// Owns everything the walker reads, copied from the parsed model or moved out of it
+/// ([`Interp::from_tree`]), so it outlives that model. Evaluation takes `&self`, so one
+/// interpreter can serve several evaluators at once through an `Arc` ([`Fallback::shared`]).
 pub struct Interp {
     n: usize,
     n_p: usize,
@@ -599,6 +603,18 @@ pub struct Interp {
     /// Parameter index of the hidden slot of each delayed state and delay time. Empty
     /// unless the model was lowered with `lower_dde`.
     delay_slots: HashMap<SlotKey, usize>,
+}
+
+impl std::fmt::Debug for Interp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Interp")
+            .field("n", &self.n)
+            .field("n_p", &self.n_p)
+            .field("n_aux", &self.aux.len())
+            .field("functions", &self.funcs.len())
+            .field("tables", &self.tables.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Names for Interp {
@@ -624,6 +640,39 @@ fn flatten<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Stmt>) {
     }
 }
 
+fn flatten_owned(stmts: Vec<Stmt>, out: &mut Vec<StmtKind>) {
+    for s in stmts {
+        match s.kind {
+            StmtKind::Block { body, .. } | StmtKind::BadBlock { body } => flatten_owned(body, out),
+            kind => out.push(kind),
+        }
+    }
+}
+
+/// The formula of an ODE, map, derived, fixed, aux or function statement: moved out of an
+/// owned statement, copied from a borrowed one. `None` for any other statement.
+fn formula(kind: Cow<'_, StmtKind>) -> Option<Expr> {
+    match kind {
+        Cow::Borrowed(
+            StmtKind::Ode { rhs, .. }
+            | StmtKind::Map { rhs, .. }
+            | StmtKind::Derived { rhs, .. }
+            | StmtKind::Fixed { rhs, .. }
+            | StmtKind::Aux { rhs, .. }
+            | StmtKind::Function { rhs, .. },
+        ) => Some((**rhs).clone()),
+        Cow::Owned(
+            StmtKind::Ode { rhs, .. }
+            | StmtKind::Map { rhs, .. }
+            | StmtKind::Derived { rhs, .. }
+            | StmtKind::Fixed { rhs, .. }
+            | StmtKind::Aux { rhs, .. }
+            | StmtKind::Function { rhs, .. },
+        ) => Some(*rhs),
+        _ => None,
+    }
+}
+
 fn num(v: &Option<Value>) -> f64 {
     match v {
         Some(Value::Num { value, .. }) => *value,
@@ -635,10 +684,27 @@ impl Interp {
     /// `model` and `info` are `Loaded::expanded` and `Loaded::info`; `ir` is the lowering
     /// of the same model. The tables come from `ir.dag.tables` (they were baked from the
     /// parameter defaults and initial values at lowering), and `ir` also fixes `n` and
-    /// `n_p`.
+    /// `n_p`. The interpreter copies the formulas it walks; [`Interp::from_tree`] moves
+    /// them out of a tree the caller no longer needs.
     pub fn new(model: &Model, info: &ModelInfo, ir: &IrModel) -> Self {
         let mut stmts = Vec::new();
         flatten(&model.statements, &mut stmts);
+        Self::build(stmts.into_iter().map(|s| Cow::Borrowed(&s.kind)), info, ir)
+    }
+
+    /// [`Interp::new`] for an owned tree: the formulas move into the interpreter instead
+    /// of being copied, and the rest of the tree is dropped here.
+    pub fn from_tree(model: Model, info: &ModelInfo, ir: &IrModel) -> Self {
+        let mut stmts = Vec::new();
+        flatten_owned(model.statements, &mut stmts);
+        Self::build(stmts.into_iter().map(Cow::Owned), info, ir)
+    }
+
+    fn build<'a>(
+        stmts: impl Iterator<Item = Cow<'a, StmtKind>>,
+        info: &ModelInfo,
+        ir: &IrModel,
+    ) -> Self {
         let mut it = Interp {
             n: ir.n(),
             n_p: ir.n_p(),
@@ -660,11 +726,14 @@ impl Interp {
                 .collect(),
         };
         let mut n_tables = 0;
-        for s in stmts {
-            match &s.kind {
-                StmtKind::Ode { name, rhs, .. } | StmtKind::Map { name, rhs } => {
-                    it.states.insert(name.key().to_string(), it.f.len());
-                    it.f.push((**rhs).clone());
+        for kind in stmts {
+            match &*kind {
+                StmtKind::Ode { name, .. } | StmtKind::Map { name, .. } => {
+                    let key = name.key().to_string();
+                    if let Some(rhs) = formula(kind) {
+                        it.states.insert(key, it.f.len());
+                        it.f.push(rhs);
+                    }
                 }
                 StmtKind::Par { entries } => {
                     for e in entries {
@@ -677,18 +746,27 @@ impl Interp {
                         it.numbers.insert(e.name.key().to_string(), num(&e.value));
                     }
                 }
-                StmtKind::Derived { name, rhs } | StmtKind::Fixed { name, rhs } => {
-                    it.named.insert(name.key().to_string(), (**rhs).clone());
+                StmtKind::Derived { name, .. } | StmtKind::Fixed { name, .. } => {
+                    let key = name.key().to_string();
+                    if let Some(rhs) = formula(kind) {
+                        it.named.insert(key, rhs);
+                    }
                 }
-                StmtKind::Aux { rhs, .. } => it.aux.push((**rhs).clone()),
-                StmtKind::Function { name, params, rhs } => {
-                    let def = FuncDef {
-                        name: name.text.to_string(),
-                        params: params.iter().map(|p| p.key().to_string()).collect(),
-                        body: (**rhs).clone(),
-                        recursive: info.recursive.contains(name.key()),
-                    };
-                    it.funcs.insert(name.key().to_string(), def);
+                StmtKind::Aux { .. } => it.aux.extend(formula(kind)),
+                StmtKind::Function { name, params, .. } => {
+                    let key = name.key().to_string();
+                    let name_text = name.text.to_string();
+                    let params = params.iter().map(|p| p.key().to_string()).collect();
+                    let recursive = info.recursive.contains(&key);
+                    if let Some(body) = formula(kind) {
+                        let def = FuncDef {
+                            name: name_text,
+                            params,
+                            body,
+                            recursive,
+                        };
+                        it.funcs.insert(key, def);
+                    }
                 }
                 StmtKind::Table { name, .. } => {
                     it.table_ids.insert(name.key().to_string(), n_tables);
@@ -1427,7 +1505,7 @@ fn call2<S: Scalar>(key: &str, x: S, y: S) -> Option<S> {
 /// is when its expanded work is over `MAX_INLINE_WORK` (not owner-confirmed); `Fallback::new`
 /// itself does not check.
 pub struct Fallback {
-    interp: Interp,
+    interp: Arc<Interp>,
     n: usize,
     n_p: usize,
     n_aux: usize,
@@ -1439,6 +1517,12 @@ impl Fallback {
     }
 
     pub fn from_interp(interp: Interp) -> Self {
+        Self::shared(Arc::new(interp))
+    }
+
+    /// A fallback that walks `interp` and shares it with every other holder of the `Arc`,
+    /// so that several evaluators of one model keep one copy of its formulas.
+    pub fn shared(interp: Arc<Interp>) -> Self {
         Fallback {
             n: interp.n(),
             n_p: interp.n_p(),

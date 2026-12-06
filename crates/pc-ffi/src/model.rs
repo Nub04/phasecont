@@ -17,9 +17,9 @@ use pc_engine::{
 };
 use pc_ensemble::Precision;
 use pc_ensemble::job::{NATIVE_FRAME_LIMIT, NativeRhs};
-use pc_ir::{Entry, EntryKind, IrModel};
+use pc_ir::{Entry, EntryKind, Interp, IrModel};
 use pc_jit::JitEntries;
-use pc_ode::{Model, ModelInfo, ModelKind};
+use pc_ode::ModelKind;
 
 use crate::barrier::guarded;
 use crate::error::{Error, MAP_MODEL, Result, bad_arg};
@@ -199,9 +199,6 @@ pub(crate) fn compile_error(e: EngineError, delay: bool) -> Error {
     }
 }
 
-/// The expanded model and its info, which only the fallback evaluator needs.
-pub(crate) type Tree = (Arc<Model>, Arc<ModelInfo>);
-
 pub(crate) struct ModelHandle {
     /// The lowered model and what a build needs besides it. The handle keeps no expanded
     /// tree (SPEC 8aj-1): every evaluator but the fallback one, and every run, starts from
@@ -210,11 +207,13 @@ pub(crate) struct ModelHandle {
     /// The lowered model, `lowered.ir()`. A run reads its names and defaults to check a
     /// problem.
     pub ir: Arc<IrModel>,
-    /// The model text, which the first fallback compile parses again for [`Self::tree`].
+    /// The model text, which the first fallback compile parses again for [`Self::interp`].
     text: Arc<str>,
-    /// The expanded tree of `text`, set by the first fallback compile and kept from then on,
-    /// since a fallback evaluator walks it. The model thread shares it.
-    tree: Arc<OnceLock<Tree>>,
+    /// The interpreter of `text`, which holds the formulas of the expanded tree, set by the
+    /// first fallback compile and kept from then on. Every fallback evaluator of the model
+    /// (the model thread's, each `equilibrium_many` worker's, each run's) shares it, so the
+    /// handle keeps one copy of the formulas and no tree. The model thread shares the slot.
+    interp: Arc<OnceLock<Arc<Interp>>>,
     pub names: Names,
     /// True for a model with `delay(...)` calls (SPEC 8s). Only an "EP" run takes one.
     pub delay: bool,
@@ -277,12 +276,12 @@ impl ModelHandle {
             let e = compile_error(e, delay);
             (e.code(), e.to_string())
         });
-        let tree = Arc::new(OnceLock::new());
+        let interp = Arc::new(OnceLock::new());
         #[cfg(test)]
         let panic_in_native = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ctx = Context {
             lowered: Arc::clone(&lowered),
-            tree: Arc::clone(&tree),
+            interp: Arc::clone(&interp),
             ir: Arc::clone(&ir),
             delay,
             warm_x: names.init.clone(),
@@ -302,7 +301,7 @@ impl ModelHandle {
             lowered,
             ir,
             text: Arc::from(text),
-            tree,
+            interp,
             names,
             delay,
             map,
@@ -369,32 +368,36 @@ impl ModelHandle {
         Ok(())
     }
 
-    /// The expanded tree, parsed again from the text on the first call (on a thread whose
-    /// stack fits the depth of the tree) and kept.
-    pub fn tree(&self) -> Result<Tree> {
-        if let Some(t) = self.tree.get() {
-            return Ok(t.clone());
+    /// The interpreter, built on the first call from the text parsed again (on a thread
+    /// whose stack fits the depth of the tree), which moves the formulas out of the tree
+    /// and drops the rest of it there, and kept.
+    pub fn interp(&self) -> Result<Arc<Interp>> {
+        if let Some(it) = self.interp.get() {
+            return Ok(Arc::clone(it));
         }
-        let (model, info) = reparse(Arc::clone(&self.text))?;
-        let _ = self.tree.set((Arc::new(model), Arc::new(info)));
-        Ok(self.tree.get().expect("set above").clone())
+        let ir = Arc::clone(&self.ir);
+        let it = reparse(Arc::clone(&self.text), move |model, info| {
+            Interp::from_tree(model, &info, &ir)
+        })?;
+        let _ = self.interp.set(Arc::new(it));
+        Ok(Arc::clone(self.interp.get().expect("set above")))
     }
 
-    /// What a run builds its evaluator from: the lowered model, and the tree once a
-    /// fallback compile has parsed it.
+    /// What a run builds its evaluator from: the lowered model, and the interpreter once a
+    /// fallback compile has built it.
     pub fn source(&self) -> ModelSource {
         ModelSource::Lowered {
             lowered: Arc::clone(&self.lowered),
-            tree: self.tree.get().cloned(),
+            interp: self.interp.get().cloned(),
         }
     }
 
     pub fn compile(&self, which: Build) -> Result<()> {
-        // A refused fallback build fails before it reads the tree, with the same error, so
-        // the text is parsed only for a build that walks the tree. The model thread
-        // builds a delay model with `build_dde`, which requires an autonomous model.
+        // A refused fallback build fails before it reads the interpreter, with the same
+        // error, so the text is parsed only for a build that walks the formulas. The model
+        // thread builds a delay model with `build_dde`, which requires an autonomous model.
         if matches!(which, Build::Fallback) && self.lowered.fallback_reaches_tree(self.delay) {
-            self.tree()?;
+            self.interp()?;
         }
         match self.call(Request::Compile(which))? {
             Reply::Compiled => Ok(()),
@@ -522,8 +525,8 @@ impl ModelHandle {
                 let r = guarded(|| {
                     hook.check(j)?;
                     if ev.is_none() {
-                        let tree = self.tree.get().map(|(m, i)| (&**m, &**i));
-                        ev = Some(self.lowered.build(tree, which.clone(), false)?);
+                        let interp = self.interp.get();
+                        ev = Some(self.lowered.build(interp, which.clone(), false)?);
                     }
                     let ev = ev.as_deref_mut().expect("built above");
                     one_start(ev, self.map, &u0[j * n..(j + 1) * n], &p, &opts, iterate)
@@ -765,8 +768,8 @@ fn one_start(
 /// What the model thread owns besides the evaluator.
 struct Context {
     lowered: Arc<Lowered>,
-    /// The handle's expanded tree, set before a fallback compile reaches this thread.
-    tree: Arc<OnceLock<Tree>>,
+    /// The handle's interpreter, set before a fallback compile reaches this thread.
+    interp: Arc<OnceLock<Arc<Interp>>>,
     /// A delay model compiles through `build_dde`.
     delay: bool,
     /// The declared start and parameters, used to compile `F` at once.
@@ -884,18 +887,18 @@ fn handle(
                     lib,
                 },
             };
-            let tree = ctx.tree.get().map(|(m, i)| (&**m, &**i));
+            let interp = ctx.interp.get();
             let mut built = if ctx.delay {
                 // The hidden delay slots follow the declared parameters, then `t`.
                 let dm = ctx
                     .lowered
-                    .build_dde(tree, which.clone())
+                    .build_dde(interp, which.clone())
                     .map_err(|e| compile_error(e, true))?;
                 p.resize(p.len() + dm.delays.len(), 0.0);
                 dm.eval
             } else {
                 ctx.lowered
-                    .build(tree, which.clone(), false)
+                    .build(interp, which.clone(), false)
                     .map_err(|e| compile_error(e, false))?
             };
             // The JIT compiles an entry on its first call. Run `F` once so that the
@@ -1085,7 +1088,7 @@ mod tests {
             evaluator: Arc::new(Mutex::new(None)),
             ir: Arc::clone(p.lowered.ir()),
             lowered: Arc::new(p.lowered),
-            tree: Arc::new(OnceLock::new()),
+            interp: Arc::new(OnceLock::new()),
             tag: Cell::new(None),
             panic_in_native: Arc::new(AtomicBool::new(false)),
         }
@@ -1199,20 +1202,23 @@ mod tests {
         // One reference in the handle and one in the model thread's context: the lowered
         // model is not copied for the thread, and no expanded tree is kept.
         assert_eq!(Arc::strong_count(&h.lowered), 2);
-        assert!(h.tree.get().is_none());
+        assert!(h.interp.get().is_none());
         // A JIT compile builds from a clone of the lowered model and parses nothing.
         h.compile(Build::Jit).unwrap();
         assert_eq!(Arc::strong_count(&h.lowered), 2);
-        assert!(h.tree.get().is_none());
-        // The fallback evaluator walks the tree: the compile parses the text once and keeps
-        // the tree, also after a later JIT compile.
+        assert!(h.interp.get().is_none());
+        // The fallback evaluator walks the formulas: the compile parses the text once and
+        // keeps the interpreter, also after a later JIT compile. The model thread's
+        // evaluator shares it: one reference in the handle's slot and one in that
+        // evaluator, which a JIT compile drops.
         h.compile(Build::Fallback).unwrap();
-        let first = h.tree().unwrap();
+        let first = Arc::clone(h.interp.get().unwrap());
+        assert_eq!(Arc::strong_count(&first), 3);
         h.compile(Build::Jit).unwrap();
+        assert_eq!(Arc::strong_count(&first), 2);
         h.compile(Build::Fallback).unwrap();
-        let again = h.tree().unwrap();
-        assert!(Arc::ptr_eq(&first.0, &again.0));
-        assert!(Arc::ptr_eq(&first.1, &again.1));
+        assert_eq!(Arc::strong_count(&first), 3);
+        assert!(Arc::ptr_eq(&first, &h.interp().unwrap()));
     }
 
     #[test]
@@ -1232,7 +1238,7 @@ mod tests {
                     .any(|d| d.severity == pc_ode::Severity::Error),
                 "{text}"
             );
-            let (model, info) = reparse(Arc::from(text)).unwrap();
+            let (model, info) = reparse(Arc::from(text), |m, i| (m, i)).unwrap();
             assert_eq!(model, loaded.expanded, "{text}");
             assert_eq!(info, loaded.info, "{text}");
         }
@@ -1246,14 +1252,14 @@ mod tests {
         let spec_of = |h: &ModelHandle| {
             let problem = parse_problem(&v, &h.ir, Mode::Abi).unwrap();
             // As `api::run_start` passes it: the run reads the handle's lowered model, with
-            // no copy, and the tree once a fallback compile has parsed it.
+            // no copy, and the interpreter once a fallback compile has built it.
             problem.into_spec(h.source(), pc_engine::Evaluator::Fallback)
         };
         let spec = spec_of(&h);
         match &spec.source {
-            ModelSource::Lowered { lowered, tree } => {
+            ModelSource::Lowered { lowered, interp } => {
                 assert!(Arc::ptr_eq(lowered, &h.lowered));
-                assert!(tree.is_none());
+                assert!(interp.is_none());
             }
             ModelSource::Tree { .. } => panic!("the handle has no tree to pass"),
         }
@@ -1263,12 +1269,13 @@ mod tests {
         h.compile(Build::Fallback).unwrap();
         let spec = spec_of(&h);
         let ModelSource::Lowered {
-            tree: Some(tree), ..
+            interp: Some(interp),
+            ..
         } = &spec.source
         else {
-            panic!("a fallback compile parses the tree");
+            panic!("a fallback compile builds the interpreter");
         };
-        assert!(Arc::ptr_eq(&tree.0, &h.tree().unwrap().0));
+        assert!(Arc::ptr_eq(interp, &h.interp().unwrap()));
     }
 
     #[test]
@@ -1298,7 +1305,7 @@ mod tests {
         assert_eq!(rc, 0);
         // The handle, the model thread and the run: one lowered model, three references.
         assert_eq!(Arc::strong_count(&h.lowered), 3);
-        assert!(h.tree.get().is_none());
+        assert!(h.interp.get().is_none());
         assert_eq!(crate::api::run_cancel(run), 0);
         // Freeing the run cancels it and waits for its worker, which drops the spec.
         assert_eq!(crate::api::free_handle(run), 0);
@@ -1316,17 +1323,17 @@ mod tests {
         ] {
             let h = handle_of(text);
             h.compile(Build::Fallback).expect_err(text);
-            assert!(h.tree.get().is_none(), "{text}");
+            assert!(h.interp.get().is_none(), "{text}");
             // The JIT build gives the same refusal, so the two paths stay in step.
             let jit = h.compile(Build::Jit).expect_err(text).to_string();
             let fallback = h.compile(Build::Fallback).expect_err(text).to_string();
             assert_eq!(jit, fallback, "{text}");
         }
-        // An accepted fallback build, delay or not, parses the tree it walks.
+        // An accepted fallback build, delay or not, parses the tree for the interpreter.
         for text in [VDP, HUTCH] {
             let h = handle_of(text);
             h.compile(Build::Fallback).unwrap();
-            assert!(h.tree.get().is_some(), "{text}");
+            assert!(h.interp.get().is_some(), "{text}");
             assert!(matches!(h.evaluator(), Some(Evaluator::Fallback)), "{text}");
         }
     }
@@ -1334,13 +1341,16 @@ mod tests {
     #[test]
     fn a_fallback_run_through_the_abi_reads_the_parsed_tree() {
         // `run_start` and `model_equilibrium_many` build the evaluator of the last
-        // successful compile, and a fallback compile parses the tree before it succeeds,
-        // so a fallback run always has the tree.
+        // successful compile, and a fallback compile builds the interpreter before it
+        // succeeds, so a fallback run always has it. Each evaluator shares it: when the run
+        // and the workers are done, only the handle's slot and the model thread's
+        // evaluator hold it.
         let id = registry::insert(handle_of(VDP));
         let h = registry::get::<ModelHandle>(id).unwrap();
         h.compile(Build::Fallback).unwrap();
         assert!(matches!(h.evaluator(), Some(Evaluator::Fallback)));
-        assert!(h.tree.get().is_some());
+        let interp = Arc::clone(h.interp.get().unwrap());
+        assert_eq!(Arc::strong_count(&interp), 3);
         let problem = std::ffi::CString::new(r#"{"type":"IVP","tspan":[0,1]}"#).unwrap();
         let (u0, p) = ([2.0, 0.0], [1.5]);
         let mut run = 0u64;
@@ -1386,6 +1396,7 @@ mod tests {
             };
             assert!(eq.u.iter().all(|x| x.abs() < 1e-10), "{:?}", eq.u);
         }
+        assert_eq!(Arc::strong_count(&interp), 3);
         assert_eq!(crate::api::free_handle(id), 0);
     }
 
@@ -1902,7 +1913,7 @@ done\n";
                 .expect_err("the fallback must refuse");
             let dt = t0.elapsed();
             assert!(
-                h.tree.get().is_none(),
+                h.interp.get().is_none(),
                 "a refused fallback build parses no tree"
             );
             assert!(matches!(e, Error::Model(_)), "{e:?}");

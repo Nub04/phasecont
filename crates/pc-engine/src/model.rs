@@ -2,7 +2,7 @@
 
 use crate::aot::AotEval;
 use crate::error::EngineError;
-use pc_ir::{DelaySlot, EntryKind, Fallback, IrError, IrModel, lower, lower_dde};
+use pc_ir::{DelaySlot, EntryKind, Fallback, Interp, IrError, IrModel, lower, lower_dde};
 use pc_jit::CompiledModel;
 use pc_ode::{Expr, Model, ModelInfo, ModelKind, StmtKind, SymbolKind};
 use std::collections::HashSet;
@@ -269,8 +269,10 @@ fn finish_ir(
 /// A lowered model that builds evaluators without its expanded tree: what the tree adds
 /// to the lowered model for a build is kept here, and every build starts from a clone of
 /// the lowered model, which [`IrModel::entry`] then extends. The tree is needed only for
-/// the f64 interpreter, which walks it, so a fallback build takes it as an argument. A
-/// front end that keeps a model loaded holds this instead of the tree (SPEC 8aj-1).
+/// the f64 interpreter, which walks its formulas, so a fallback build takes that
+/// interpreter ([`Interp::from_tree`] of the same text, lowered as here) as an argument and
+/// shares it. A front end that keeps a model loaded holds this instead of the tree (SPEC
+/// 8aj-1).
 pub struct Lowered {
     /// The lowered model as `lower` (or `lower_dde` for a delay model) returned it. No
     /// build extends it.
@@ -334,24 +336,25 @@ impl Lowered {
         self.refusal(require_autonomous).is_none() && self.ir.check_interpretable().is_ok()
     }
 
-    /// [`build`] (`require_autonomous`) or [`build_allowing_t`] of the model. `tree` is the
-    /// model and its info, needed for `Evaluator::Fallback` only.
+    /// [`build`] (`require_autonomous`) or [`build_allowing_t`] of the model. `interp` is
+    /// the interpreter of the model, needed for `Evaluator::Fallback` only; the evaluator
+    /// shares it.
     pub fn build(
         &self,
-        tree: Option<(&Model, &ModelInfo)>,
+        interp: Option<&Arc<Interp>>,
         which: Evaluator,
         require_autonomous: bool,
     ) -> Result<Box<dyn ModelEval>, EngineError> {
         let refusal = self.refusal(require_autonomous);
         finish_ir(which, (*self.ir).clone(), refusal, |ir| {
-            fallback_of(tree, ir)
+            fallback_of(interp, ir)
         })
     }
 
-    /// [`build_dde`] of a delay model.
+    /// [`build_dde`] of a delay model. `interp` is as for [`Lowered::build`].
     pub fn build_dde(
         &self,
-        tree: Option<(&Model, &ModelInfo)>,
+        interp: Option<&Arc<Interp>>,
         which: Evaluator,
     ) -> Result<DdeModel, EngineError> {
         if matches!(which, Evaluator::Aot { .. }) {
@@ -363,7 +366,7 @@ impl Lowered {
         let delays = ir.delays.clone();
         let n_user_params = ir.n_user_params;
         let refusal = self.refusal(true);
-        let eval = finish_ir(which, ir, refusal, |ir| fallback_of(tree, ir))?;
+        let eval = finish_ir(which, ir, refusal, |ir| fallback_of(interp, ir))?;
         Ok(DdeModel {
             eval,
             delays,
@@ -372,9 +375,12 @@ impl Lowered {
     }
 }
 
-fn fallback_of(tree: Option<(&Model, &ModelInfo)>, ir: &IrModel) -> Result<Fallback, EngineError> {
-    match tree {
-        Some((model, info)) => Ok(Fallback::new(model, info, ir)),
+fn fallback_of(interp: Option<&Arc<Interp>>, ir: &IrModel) -> Result<Fallback, EngineError> {
+    match interp {
+        Some(interp) => {
+            debug_assert_eq!((interp.n(), interp.n_p()), (ir.n(), ir.n_p()));
+            Ok(Fallback::shared(Arc::clone(interp)))
+        }
         None => Err(EngineError::Model(
             "the fallback evaluator needs the expanded model, which this build was not given"
                 .into(),

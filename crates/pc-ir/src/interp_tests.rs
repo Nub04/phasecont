@@ -1160,3 +1160,134 @@ fn wrapper_arguments_are_eager_in_the_interpreter() {
         .unwrap_err();
     assert!(matches!(err, EvalError::Depth { .. }), "{err:?}");
 }
+
+/// Every entry of `a` against `b`, bit for bit, at `x` and `p`, with direction vectors made
+/// from the point.
+fn same_entries(a: &Fallback, b: &Fallback, ir: &IrModel, x: &[f64], p: &[f64], what: &str) {
+    let (n, n_p) = (ir.n(), ir.n_p());
+    let kinds = [
+        EntryKind::F,
+        EntryKind::Aux,
+        EntryKind::JacU,
+        EntryKind::JacP,
+        EntryKind::Dir(vec![Slot::U]),
+        EntryKind::Dir(vec![Slot::U, Slot::P]),
+        EntryKind::Dir(vec![Slot::Full, Slot::U, Slot::U]),
+    ];
+    for kind in kinds {
+        let len = match &kind {
+            EntryKind::F => n,
+            EntryKind::Aux => ir.aux.len(),
+            EntryKind::JacU => n * n,
+            EntryKind::JacP => n * n_p,
+            EntryKind::Dir(_) => n,
+        };
+        let v: Vec<f64> = match &kind {
+            EntryKind::Dir(slots) => (0..slots.iter().map(|s| s.len(n, n_p)).sum::<usize>())
+                .map(|k| 0.25 + 0.5 * k as f64 - x[k % n])
+                .collect(),
+            _ => Vec::new(),
+        };
+        let (mut ga, mut gb) = (vec![0.0; len], vec![0.0; len]);
+        a.eval(&kind, x, p, &v, &mut ga);
+        b.eval(&kind, x, p, &v, &mut gb);
+        assert!(
+            ga.iter().zip(&gb).all(|(u, w)| u.to_bits() == w.to_bits()),
+            "{what} {kind:?}: {ga:?} vs {gb:?}"
+        );
+        if kind == EntryKind::F {
+            assert!(ga.iter().any(|u| *u != 0.0), "{what}: F is all zero");
+        }
+    }
+}
+
+/// The interpreter built from the owned tree, which moves the formulas out of it, gives
+/// the bits of the one built from a borrowed tree, which copies them, for every statement
+/// kind it reads: states of an ODE and of a map, numbers, derived parameters, fixed
+/// quantities, aux quantities, plain and recursive functions, tables, an array block and a
+/// delay model.
+#[test]
+fn an_interpreter_from_the_owned_tree_matches_the_copying_one() {
+    let models: [(&str, bool, &[f64], &[f64]); 6] = [
+        (
+            "par a=2, b=0.5\nnumber c=3\nq=a*c\n!s=b+1\ng(u,v)=u*v+sin(u)\n\
+             x'=g(x,y)-q*x+s\ny'=x^2-w*y+c\nw=y*b+x\naux e=w+g(y,a)\ndone\n",
+            false,
+            &[0.3, -0.7],
+            &[2.0, 0.5, 0.0],
+        ),
+        (
+            "par k=3\npw(u,n)=if(n<1)then(1)else(u*pw(u,n-1))\n\
+             x'=pw(x,k)-y\ny'=x+pw(y,2)\naux r=pw(x+y,k)\ndone\n",
+            false,
+            &[0.6, 1.1],
+            &[3.0, 0.0],
+        ),
+        (
+            "par a=2\ntable h % 3 0 2 t^2\ntable k % 3 0 2 h(t)\n\
+             x'=h(x)+k(x)*a\naux z=h(x)\ndone\n",
+            false,
+            &[1.5],
+            &[2.0, 0.0],
+        ),
+        (
+            "par r=3\nx(t+1)=r*x*(1-x)+y\ny(t+1)=0.5*x\nx(0)=0.5\ndone\n",
+            false,
+            &[0.21, 0.1],
+            &[3.7, 0.0],
+        ),
+        (
+            "%[1..3]\nx[j]'=-x[j]+[j]+x[j]^2\n%\naux m=x1*x2\ndone\n",
+            false,
+            &[1.0, 0.5, -2.0],
+            &[0.0],
+        ),
+        (
+            "par a=0.7, b=1.3\nf(u)=delay(x,a)*u\n\
+             x'=-delay(y,a)+f(x)+delay(x,b)*x\ny'=delay(x,b)-2*y\n\
+             aux s=delay(y,a)+x\ndone\n",
+            true,
+            &[0.3, -0.4],
+            &[0.7, 1.3, 0.1, 0.2, 0.3, 0.0],
+        ),
+    ];
+    for (src, delay, x, p) in models {
+        let l = loaded(src);
+        assert!(
+            l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{src:?}: {:?}",
+            l.diagnostics
+        );
+        let ir = if delay {
+            crate::lower::lower_dde(&l.expanded, &l.info).expect("lowers")
+        } else {
+            lower(&l.expanded, &l.info).expect("lowers")
+        };
+        assert_eq!(p.len(), ir.n_p() + 1, "{src:?}");
+        let copied = Fallback::new(&l.expanded, &l.info, &ir);
+        let moved = Fallback::from_interp(Interp::from_tree(l.expanded, &l.info, &ir));
+        same_entries(&copied, &moved, &ir, x, p, src);
+    }
+}
+
+/// A fallback built from a shared interpreter holds that interpreter, not a copy, and
+/// gives the bits of one that owns its own.
+#[test]
+fn fallbacks_share_one_interpreter() {
+    let src = "par a=2\ng(u)=u*a+1\nx'=g(x)-y\ny'=x*y\naux e=g(y)\ndone\n";
+    let l = loaded(src);
+    let ir = lower(&l.expanded, &l.info).expect("lowers");
+    let own = Fallback::new(&l.expanded, &l.info, &ir);
+    let shared = Arc::new(Interp::from_tree(l.expanded, &l.info, &ir));
+    let a = Fallback::shared(Arc::clone(&shared));
+    let b = Fallback::shared(Arc::clone(&shared));
+    assert_eq!(Arc::strong_count(&shared), 3);
+    assert!(Arc::ptr_eq(&a.interp, &b.interp));
+    same_entries(&own, &a, &ir, &[0.4, -1.2], &[2.0, 0.0], src);
+    same_entries(&own, &b, &ir, &[0.4, -1.2], &[2.0, 0.0], src);
+    drop((a, b));
+    assert_eq!(Arc::strong_count(&shared), 1);
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Interp>();
+    send_sync::<Fallback>();
+}

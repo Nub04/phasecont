@@ -51,10 +51,14 @@ pub(crate) fn parse_model(text: String) -> Result<Outcome> {
         .map_err(|_| Error::Internal("the parse thread ended without a result".into()))?
 }
 
-/// Parses `text` again on a thread named `pckern-parse` and returns the expanded model and
-/// its info, for the fallback evaluator. The text loaded before, so the result is the
-/// tree that load saw: the parse reads the text alone.
-pub(crate) fn reparse(text: Arc<str>) -> Result<(pc_ode::Model, pc_ode::ModelInfo)> {
+/// Parses `text` again on a thread named `pckern-parse` and returns `then` of the expanded
+/// model and its info, for the fallback evaluator. The text loaded before, so the tree is
+/// the one that load saw: the parse reads the text alone. `then` runs on the same thread,
+/// whose stack fits the depth of the tree, and what it leaves of the tree is dropped there.
+pub(crate) fn reparse<T: Send + 'static>(
+    text: Arc<str>,
+    then: impl FnOnce(pc_ode::Model, pc_ode::ModelInfo) -> T + Send + 'static,
+) -> Result<T> {
     let t = std::thread::Builder::new()
         .name("pckern-parse".into())
         .stack_size(PARSE_STACK)
@@ -72,7 +76,7 @@ pub(crate) fn reparse(text: Arc<str>) -> Result<(pc_ode::Model, pc_ode::ModelInf
                         "the model text no longer parses without errors".into(),
                     ));
                 }
-                Ok((loaded.expanded, loaded.info))
+                Ok(then(loaded.expanded, loaded.info))
             })
         })
         .map_err(|e| Error::Internal(format!("cannot start the parse thread: {e}")))?;

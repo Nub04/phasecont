@@ -40,6 +40,7 @@ use crate::model::{DdeModel, Evaluator, Lowered, ModelEval, build, build_allowin
 use crate::panic::{clear_last_panic, install_hook, mark_worker, payload_message, take_last_panic};
 use crate::rows::Rows;
 use crate::switch::{pd_start, special_index, switch_bp, switch_pd};
+use pc_ir::Interp;
 use pc_ode::{Model, ModelInfo};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,11 +133,12 @@ pub enum ModelSource {
         model: Arc<Model>,
         info: Arc<ModelInfo>,
     },
-    /// A lowered model; the worker clones it. `tree` is the expanded model and its info of
-    /// the same text, which only `Evaluator::Fallback` needs.
+    /// A lowered model; the worker clones it. `interp` is the interpreter of the same text
+    /// (see [`Lowered::build`]), which only `Evaluator::Fallback` needs; the worker's
+    /// evaluator shares it.
     Lowered {
         lowered: Arc<Lowered>,
-        tree: Option<(Arc<Model>, Arc<ModelInfo>)>,
+        interp: Option<Arc<Interp>>,
     },
 }
 
@@ -157,9 +159,8 @@ impl ModelSource {
         match self {
             ModelSource::Tree { model, info } if require_autonomous => build(model, info, which),
             ModelSource::Tree { model, info } => build_allowing_t(model, info, which),
-            ModelSource::Lowered { lowered, tree } => {
-                let tree = tree.as_ref().map(|(m, i)| (&**m, &**i));
-                lowered.build(tree, which, require_autonomous)
+            ModelSource::Lowered { lowered, interp } => {
+                lowered.build(interp.as_ref(), which, require_autonomous)
             }
         }
     }
@@ -168,10 +169,7 @@ impl ModelSource {
     fn build_dde(&self, which: Evaluator) -> Result<DdeModel, EngineError> {
         match self {
             ModelSource::Tree { model, info } => build_dde(model, info, which),
-            ModelSource::Lowered { lowered, tree } => {
-                let tree = tree.as_ref().map(|(m, i)| (&**m, &**i));
-                lowered.build_dde(tree, which)
-            }
+            ModelSource::Lowered { lowered, interp } => lowered.build_dde(interp.as_ref(), which),
         }
     }
 }
