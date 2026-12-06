@@ -1210,7 +1210,8 @@ mod tests {
         // The fallback evaluator walks the formulas: the compile parses the text once and
         // keeps the interpreter, also after a later JIT compile. The model thread's
         // evaluator shares it: one reference in the handle's slot and one in that
-        // evaluator, which a JIT compile drops.
+        // evaluator, which a JIT compile drops. The counts are exact because the model
+        // thread replaces its evaluator before it replies to the compile.
         h.compile(Build::Fallback).unwrap();
         let first = Arc::clone(h.interp.get().unwrap());
         assert_eq!(Arc::strong_count(&first), 3);
@@ -1339,12 +1340,13 @@ mod tests {
     }
 
     #[test]
-    fn a_fallback_run_through_the_abi_reads_the_parsed_tree() {
+    fn a_fallback_run_through_the_abi_shares_the_interpreter() {
         // `run_start` and `model_equilibrium_many` build the evaluator of the last
         // successful compile, and a fallback compile builds the interpreter before it
         // succeeds, so a fallback run always has it. Each evaluator shares it: when the run
-        // and the workers are done, only the handle's slot and the model thread's
-        // evaluator hold it.
+        // and the workers are done (`free_handle` of the run joins its worker, and
+        // `equilibrium_many` joins its workers before it returns), only the handle's slot
+        // and the model thread's evaluator hold it.
         let id = registry::insert(handle_of(VDP));
         let h = registry::get::<ModelHandle>(id).unwrap();
         h.compile(Build::Fallback).unwrap();
