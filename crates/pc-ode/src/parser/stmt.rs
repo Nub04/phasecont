@@ -567,11 +567,11 @@ impl StmtParser<'_> {
         let TokenKind::Name(key) = self.kind(0) else {
             return None;
         };
-        let key = key.clone();
+        let key = key.as_str().into();
         let span = self.span_at(0);
         self.advance();
         Some(Ident {
-            text: self.src(span).to_string(),
+            text: self.src(span).into(),
             key,
             index: None,
             span,
@@ -1210,7 +1210,7 @@ impl StmtParser<'_> {
                     };
                     value = Some(Value::Num {
                         value: if negative { -v } else { v },
-                        text,
+                        text: text.into(),
                         span: self.span(start, num_span.end),
                     });
                     self.pos += num_at + 1;
@@ -1264,8 +1264,8 @@ impl StmtParser<'_> {
             .map(|(from, to)| {
                 let word = &text[from..to];
                 Ident {
-                    text: word.to_string(),
-                    key: word.to_ascii_lowercase(),
+                    text: word.into(),
+                    key: word.to_ascii_lowercase().into(),
                     index: None,
                     span: self.span(rest.start + from, rest.start + to),
                 }
@@ -1964,8 +1964,8 @@ impl StmtParser<'_> {
         let span = self.span_at(0);
         let name_span = self.span(span.start + 1, span.end);
         Some(Ident {
-            text: self.src(name_span).to_string(),
-            key: key[1..].to_string(),
+            text: self.src(name_span).into(),
+            key: key[1..].into(),
             index: None,
             span: name_span,
         })
@@ -1980,7 +1980,7 @@ impl StmtParser<'_> {
             chars.next() == Some('d') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
         let is_dt = matches!(self.kind(1), TokenKind::Name(k) if k == "dt");
         starts_d
-            && matches!(name.index, Some(Index::Fixed { .. }))
+            && matches!(name.index.as_deref(), Some(Index::Fixed { .. }))
             && is_dt
             && *self.kind(2) == TokenKind::Eq
     }
@@ -1991,8 +1991,8 @@ impl StmtParser<'_> {
         let span = self.span(name.span.start + 1, name.span.end);
         let base = name.text.len();
         Ident {
-            text: name.text[1..base].to_string(),
-            key: name.key[1..].to_string(),
+            text: name.text[1..base].into(),
+            key: name.key[1..].into(),
             index: name.index,
             span,
         }
@@ -2085,7 +2085,7 @@ impl StmtParser<'_> {
             }
         }
         // `g[2](u)=...` declares `g2`, like the other constant indices.
-        if let Some(index) = &name.index
+        if let Some(index) = name.index.as_deref()
             && !matches!(index, Index::Fixed { .. })
         {
             let message = format!(

@@ -900,7 +900,7 @@ impl Parser<'_, '_> {
     fn number(&mut self, value: f64) -> Parsed {
         let span = self.span_at(0);
         self.advance();
-        let text = self.src(span).to_string();
+        let text = self.src(span).into();
         Parsed::leaf(Expr::Num { value, text, span })
     }
 
@@ -990,8 +990,8 @@ impl Parser<'_, '_> {
         };
         self.advance();
         let mut ident = Box::new(Ident {
-            text: self.src(span).to_string(),
-            key,
+            text: self.src(span).into(),
+            key: key.into(),
             index: None,
             span,
         });
@@ -1000,7 +1000,7 @@ impl Parser<'_, '_> {
             match self.index() {
                 Some(index) => {
                     ident.span = span.to(index.span());
-                    ident.index = Some(index);
+                    ident.index = Some(Box::new(index));
                 }
                 None => recovered = true,
             }
@@ -1041,7 +1041,6 @@ impl Parser<'_, '_> {
 
     /// Builds the call node, or reports that it would be too deep.
     #[expect(
-        clippy::boxed_local,
         clippy::vec_box,
         reason = "the boxes keep the recursive frames small: 200 nested \
                   calls need about 800 KB of stack boxed and 1 MB unboxed"
@@ -1060,7 +1059,7 @@ impl Parser<'_, '_> {
             return Parsed::error(span);
         }
         let expr = Expr::Call {
-            name: *ident,
+            name: ident,
             args: args.into_iter().map(|a| *a).collect(),
             span,
         };

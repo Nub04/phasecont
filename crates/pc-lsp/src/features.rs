@@ -181,7 +181,7 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
         })
         .collect();
     items.extend(a.loaded.info.symbols.iter().map(|s| CompletionItem {
-        label: s.name.text.clone(),
+        label: s.name.text.to_string(),
         kind: Some(completion_kind(s.kind)),
         detail: Some(describe(a, s.kind)),
         ..CompletionItem::default()
@@ -217,7 +217,7 @@ pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
         .filter_map(|s| {
             let range = span_range(a, s.name.span)?;
             Some(DocumentSymbol {
-                name: s.name.text.clone(),
+                name: s.name.text.to_string(),
                 detail: Some(describe(a, s.kind)),
                 kind: symbol_kind(s.kind),
                 tags: None,

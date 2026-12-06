@@ -519,7 +519,7 @@ impl<'a> Checker<'a> {
         // that name.
         let adding_aux = kind == SymbolKind::Aux;
         !self.symbols.iter().any(|s| {
-            s.name.key == key
+            *s.name.key == *key
                 && if adding_aux {
                     s.kind == SymbolKind::Aux
                 } else {
@@ -535,7 +535,7 @@ impl<'a> Checker<'a> {
             return;
         }
         if let Some(reason) = reserved_reason(&name.key) {
-            self.reserved_tried.insert(name.key.clone());
+            self.reserved_tried.insert(name.key.to_string());
             let message = format!("`{}` {reason} and cannot be declared", name.text);
             self.report(RESERVED_NAME, name.span, message, Vec::new());
             return;
@@ -548,7 +548,7 @@ impl<'a> Checker<'a> {
                 // pointing at it.
                 self.declared.push((self.current, name));
                 if kind != SymbolKind::Aux {
-                    self.index.insert(name.key.clone(), self.symbols.len());
+                    self.index.insert(name.key.to_string(), self.symbols.len());
                 }
                 self.symbols.push(Symbol {
                     name: name.clone(),
@@ -588,7 +588,7 @@ impl<'a> Checker<'a> {
             return;
         }
         self.declared.push((self.current, name));
-        self.index.insert(name.key.clone(), self.symbols.len());
+        self.index.insert(name.key.to_string(), self.symbols.len());
         self.symbols.push(Symbol {
             name: name.clone(),
             kind,
@@ -806,7 +806,7 @@ impl<'a> Checker<'a> {
             for name in names.into_iter().filter(|n| n.index.is_none()) {
                 match self.lookup(&name.key).map(|s| &self.symbols[s]) {
                     Some(sym) if matches!(sym.kind, SymbolKind::State(_)) => {
-                        if let Some(&first) = seen.get(name.key.as_str()) {
+                        if let Some(&first) = seen.get(&*name.key) {
                             let message =
                                 format!("`{}` is given an initial value more than once", name.text);
                             let note = (first, "the first initial value is here".to_string());
@@ -828,7 +828,7 @@ impl<'a> Checker<'a> {
                         self.report(INIT_NOT_STATE, name.span, message, vec![note]);
                     }
                     // The declaration was already reported as reserved.
-                    None if self.reserved_tried.contains(&name.key) => {}
+                    None if self.reserved_tried.contains(&*name.key) => {}
                     None => {
                         if let Some(reason) = reserved_reason(&name.key) {
                             let message = format!(
@@ -867,7 +867,7 @@ impl<'a> Checker<'a> {
         {
             for (i, sym) in self.symbols.iter().enumerate() {
                 if matches!(sym.kind, SymbolKind::State(_) | SymbolKind::Aux) {
-                    outputs.entry(sym.name.key.clone()).or_insert(i);
+                    outputs.entry(sym.name.key.to_string()).or_insert(i);
                 }
             }
         }
@@ -889,11 +889,13 @@ impl<'a> Checker<'a> {
                 } else {
                     ""
                 };
-                let key = word.key.as_str();
+                let key = &*word.key;
                 let canonical = if key == "t" {
                     Some("t".to_string())
                 } else {
-                    outputs.get(key).map(|&s| self.symbols[s].name.text.clone())
+                    outputs
+                        .get(key)
+                        .map(|&s| self.symbols[s].name.text.to_string())
                 };
                 if let Some(name) = canonical {
                     if let Some(&first) = first_use.get(key) {
@@ -1030,7 +1032,7 @@ impl<'a> Checker<'a> {
     fn is_param(key: &str, owner: Owner<'a>) -> bool {
         match owner {
             Owner::Function(_, params) => {
-                params.iter().any(|p| p.key == key)
+                params.iter().any(|p| *p.key == *key)
                     || arg_number(key).is_some_and(|k| k <= params.len())
             }
             _ => false,
@@ -1052,7 +1054,7 @@ impl<'a> Checker<'a> {
         if let Owner::Function(Some(f), _) = owner {
             self.fn_bad
                 .entry(f)
-                .or_insert_with(|| (id.text.clone(), what, id.span));
+                .or_insert_with(|| (id.text.to_string(), what, id.span));
         }
     }
 
@@ -1082,7 +1084,7 @@ impl<'a> Checker<'a> {
             // state of that name is an ordinary target (checked above).
             // Every `global` statement already makes the model simulation
             // only, so the IR refuses these models by name.
-            if matches!(id.key.as_str(), "arret" | "out_put") {
+            if matches!(&*id.key, "arret" | "out_put") {
                 return;
             }
             if self.suppressed(&id.key) {
@@ -1132,7 +1134,7 @@ impl<'a> Checker<'a> {
             self.report(BAD_ARG, id.span, message, Vec::new());
             return;
         }
-        match id.key.as_str() {
+        match &*id.key {
             "t" => {
                 if matches!(owner, Owner::Derived(_)) {
                     self.derived_misuse(id, "the time variable");
@@ -1226,7 +1228,7 @@ impl<'a> Checker<'a> {
             self.report(BAD_ARG, name.span, message, Vec::new());
             return;
         }
-        if let Some(reason) = match name.key.as_str() {
+        if let Some(reason) = match &*name.key {
             "t" => Some("the time variable"),
             "pi" => Some("a constant"),
             _ => None,
@@ -1270,7 +1272,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let Some(s) = self.lookup(&name.key) else {
-            if name.key == "sum" {
+            if &*name.key == "sum" {
                 let message =
                     "`sum(..)of(..)` is not supported; the call is kept as written".to_string();
                 self.report(UNSUPPORTED_SUM_OF, name.span, message, Vec::new());
@@ -1336,12 +1338,12 @@ impl<'a> Checker<'a> {
             let hidden = g.len() - shown;
             let names: Vec<&str> = g[..shown]
                 .iter()
-                .map(|&s| self.symbols[s].name.text.as_str())
+                .map(|&s| &*self.symbols[s].name.text)
                 .collect();
             let is_function = g.iter().all(|&s| self.is_function(s));
             if is_function {
                 for &s in &g {
-                    self.recursive.insert(self.symbols[s].name.key.clone());
+                    self.recursive.insert(self.symbols[s].name.key.to_string());
                 }
             }
             let message = match (is_function, g.len()) {

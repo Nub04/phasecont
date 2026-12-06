@@ -144,9 +144,10 @@ impl Index {
 /// form. The span covers the name and its index.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
-    pub text: String,
-    pub key: String,
-    pub index: Option<Index>,
+    pub text: Box<str>,
+    pub key: Box<str>,
+    /// Boxed, since few names carry an index form and every name is an [`Expr`] node.
+    pub index: Option<Box<Index>>,
     pub span: Span,
 }
 
@@ -156,7 +157,7 @@ impl Ident {
         Ident {
             text: self.text.clone(),
             key: self.key.clone(),
-            index: self.index.as_ref().map(Index::strip_spans),
+            index: self.index.as_ref().map(|i| Box::new(i.strip_spans())),
             span: DUMMY_SPAN,
         }
     }
@@ -172,7 +173,7 @@ pub enum Expr {
     /// `Neg` of `2`, so it does not round-trip.
     Num {
         value: f64,
-        text: String,
+        text: Box<str>,
         span: Span,
     },
     /// A name, possibly with an index form (`x`, `x[j+1]`).
@@ -192,9 +193,10 @@ pub enum Expr {
         implicit: bool,
         span: Span,
     },
-    /// A call of any arity; builtin arity is checked later.
+    /// A call of any arity; builtin arity is checked later. The name is boxed so that
+    /// a call does not make every node larger.
     Call {
-        name: Ident,
+        name: Box<Ident>,
         args: Vec<Expr>,
         span: Span,
     },
@@ -259,7 +261,7 @@ impl Expr {
                 span: DUMMY_SPAN,
             },
             Self::Call { name, args, .. } => Self::Call {
-                name: name.strip_spans(),
+                name: Box::new(name.strip_spans()),
                 args: args.iter().map(Expr::strip_spans).collect(),
                 span: DUMMY_SPAN,
             },
@@ -368,7 +370,7 @@ pub enum Value {
     /// written, with a leading `-` when there is one (`-1.5e3`).
     Num {
         value: f64,
-        text: String,
+        text: Box<str>,
         span: Span,
     },
     /// A bare index form (`[j]`, `[j+1]`), expanded with the arrays.

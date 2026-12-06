@@ -37,16 +37,16 @@ fn sp(start: usize, end: usize) -> Span {
 fn n(text: &str) -> Expr {
     Expr::Num {
         value: text.parse().unwrap(),
-        text: text.to_string(),
+        text: text.into(),
         span: DUMMY_SPAN,
     }
 }
 
 fn ident(text: &str, index: Option<Index>) -> Ident {
     Ident {
-        text: text.to_string(),
-        key: text.to_ascii_lowercase(),
-        index,
+        text: text.into(),
+        key: text.to_ascii_lowercase().into(),
+        index: index.map(Box::new),
         span: DUMMY_SPAN,
     }
 }
@@ -120,7 +120,7 @@ fn not(e: Expr) -> Expr {
 
 fn call(name: &str, args: Vec<Expr>) -> Expr {
     Expr::Call {
-        name: ident(name, None),
+        name: Box::new(ident(name, None)),
         args,
         span: DUMMY_SPAN,
     }
@@ -556,7 +556,7 @@ fn calls_take_any_number_of_arguments() {
     assert_eq!(clean("Max(1,2,3)"), {
         let mut e = call("Max", vec![n("1"), n("2"), n("3")]);
         if let Expr::Call { name, .. } = &mut e {
-            assert_eq!(name.key, "max");
+            assert_eq!(&*name.key, "max");
         }
         e
     });
@@ -619,7 +619,7 @@ fn index_forms_after_a_name() {
     assert_eq!(
         clean("f[j](x)"),
         Expr::Call {
-            name: ident("f", Some(var(IndexOp::None, 0))),
+            name: Box::new(ident("f", Some(var(IndexOp::None, 0)))),
             args: vec![v("x")],
             span: DUMMY_SPAN,
         }
@@ -641,7 +641,7 @@ fn constant_index_after_a_name() {
     assert_eq!(
         clean("g[2](4)"),
         Expr::Call {
-            name: ident("g", Some(fixed(2))),
+            name: Box::new(ident("g", Some(fixed(2)))),
             args: vec![n("4")],
             span: DUMMY_SPAN,
         }

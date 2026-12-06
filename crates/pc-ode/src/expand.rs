@@ -278,7 +278,7 @@ fn occurrences(kind: &StmtKind) -> (Vec<Occurrence>, u128) {
             Slot::Name(id) => {
                 if let Some(index) = &id.index {
                     found.push(Occurrence {
-                        index: index.clone(),
+                        index: (**index).clone(),
                         text: format!("{}{}", id.text, index_text(index)),
                         span: id.span,
                     });
@@ -352,7 +352,7 @@ fn refused_fixed(kind: &StmtKind) -> Option<&Ident> {
     };
     names
         .into_iter()
-        .find(|id| matches!(id.index, Some(Index::Fixed { .. })))
+        .find(|id| matches!(id.index.as_deref(), Some(Index::Fixed { .. })))
 }
 
 /// True for a function whose name has an index other than `[n]`; the
@@ -361,7 +361,7 @@ fn function_with_bad_index(kind: &StmtKind) -> bool {
     matches!(
         kind,
         StmtKind::Function { name, .. }
-            if name.index.as_ref().is_some_and(|i| !matches!(i, Index::Fixed { .. }))
+            if name.index.as_deref().is_some_and(|i| !matches!(i, Index::Fixed { .. }))
     )
 }
 
@@ -372,8 +372,8 @@ fn number_name(id: &mut Ident, j: i64) {
         // Invariant: `bounds_ok` ran on the statement and rejected every index
         // that is out of range or overflows, so each value here is in range.
         let v = index_value(&index, j).expect("index checked before copying");
-        id.text = format!("{}{v}", id.text);
-        id.key = format!("{}{v}", id.key);
+        id.text = format!("{}{v}", id.text).into();
+        id.key = format!("{}{v}", id.key).into();
     }
 }
 
@@ -454,7 +454,7 @@ impl Expander {
             kind => {
                 for name in declared_names(kind) {
                     self.suppressed.push(SuppressedName {
-                        key: name.key.clone(),
+                        key: name.key.to_string(),
                         indexed: name.index.is_some(),
                     });
                 }
@@ -468,7 +468,7 @@ impl Expander {
         let Some(id) = refused_fixed(&stmt.kind) else {
             return false;
         };
-        let Some(index @ Index::Fixed { n, .. }) = &id.index else {
+        let Some(index @ Index::Fixed { n, .. }) = id.index.as_deref() else {
             return false;
         };
         let message = format!(
@@ -776,7 +776,7 @@ fn copy(stmt: &Stmt, j: i64, template: u32) -> Stmt {
                 let v = value(index);
                 *expr = Expr::Num {
                     value: v as f64,
-                    text: v.to_string(),
+                    text: v.to_string().into(),
                     span: index.span(),
                 };
             }
@@ -786,7 +786,7 @@ fn copy(stmt: &Stmt, j: i64, template: u32) -> Stmt {
                 let v = value(index);
                 *val = Value::Num {
                     value: v as f64,
-                    text: v.to_string(),
+                    text: v.to_string().into(),
                     span: index.span(),
                 };
             }

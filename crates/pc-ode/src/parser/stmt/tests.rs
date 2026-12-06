@@ -71,8 +71,8 @@ fn check_one(text: &str, code: Code, span: (usize, usize), fix: Option<((usize, 
 
 fn ident(text: &str) -> Ident {
     Ident {
-        text: text.to_string(),
-        key: text.to_ascii_lowercase(),
+        text: text.into(),
+        key: text.to_ascii_lowercase().into(),
         index: None,
         span: DUMMY_SPAN,
     }
@@ -80,11 +80,11 @@ fn ident(text: &str) -> Ident {
 
 fn ident_j(text: &str) -> Ident {
     Ident {
-        index: Some(Index::Var {
+        index: Some(Box::new(Index::Var {
             op: IndexOp::None,
             n: 0,
             span: DUMMY_SPAN,
-        }),
+        })),
         ..ident(text)
     }
 }
@@ -92,7 +92,7 @@ fn ident_j(text: &str) -> Ident {
 fn n(text: &str) -> Expr {
     Expr::Num {
         value: text.parse().unwrap(),
-        text: text.to_string(),
+        text: text.into(),
         span: DUMMY_SPAN,
     }
 }
@@ -122,7 +122,7 @@ fn bin(op: B, lhs: Expr, rhs: Expr) -> Expr {
 fn num(text: &str) -> Value {
     Value::Num {
         value: text.parse().unwrap(),
-        text: text.to_string(),
+        text: text.into(),
         span: DUMMY_SPAN,
     }
 }
@@ -386,11 +386,11 @@ fn entry_lists() {
         StmtKind::Par {
             entries: vec![Entry {
                 name: Ident {
-                    index: Some(Index::Range {
+                    index: Some(Box::new(Index::Range {
                         start: 1,
                         end: 2,
                         span: DUMMY_SPAN
-                    }),
+                    })),
                     ..ident("x")
                 },
                 value: Some(num("1")),
@@ -742,7 +742,7 @@ fn a_comment_that_swallows_a_statement_gives_one_warning() {
         .statements
         .iter()
         .filter_map(|s| match &s.kind {
-            StmtKind::Ode { name, .. } => Some(name.key.clone()),
+            StmtKind::Ode { name, .. } => Some(name.key.to_string()),
             _ => None,
         })
         .collect();
@@ -820,7 +820,7 @@ fn constant_index_on_a_left_side() {
         span: DUMMY_SPAN,
     };
     let id = |text: &str| Ident {
-        index: Some(two.clone()),
+        index: Some(Box::new(two.clone())),
         ..ident(text)
     };
     // `dy[2]/dt=` has the name `y[2]`, as `dy/dt=` has the name `y`.
@@ -844,10 +844,10 @@ fn constant_index_on_a_left_side() {
         clean_one("f[3]=1"),
         StmtKind::Fixed {
             name: Ident {
-                index: Some(Index::Fixed {
+                index: Some(Box::new(Index::Fixed {
                     n: 3,
                     span: DUMMY_SPAN
-                }),
+                })),
                 ..ident("f")
             },
             rhs: Box::new(n("1")),
@@ -1612,7 +1612,7 @@ fn odes_and_codes(text: &str, main: bool) -> (Vec<String>, Vec<Code>) {
         .statements
         .iter()
         .filter_map(|s| match &s.kind {
-            StmtKind::Ode { name, .. } => Some(name.key.clone()),
+            StmtKind::Ode { name, .. } => Some(name.key.to_string()),
             _ => None,
         })
         .collect();
@@ -1729,10 +1729,7 @@ fn only_keeps_the_spelling_and_a_lower_case_key() {
     let StmtKind::Only { names } = clean_one("only Xy,T,aB") else {
         panic!()
     };
-    let words: Vec<(&str, &str)> = names
-        .iter()
-        .map(|n| (n.text.as_str(), n.key.as_str()))
-        .collect();
+    let words: Vec<(&str, &str)> = names.iter().map(|n| (&*n.text, &*n.key)).collect();
     assert_eq!(words, vec![("Xy", "xy"), ("T", "t"), ("aB", "ab")]);
 }
 

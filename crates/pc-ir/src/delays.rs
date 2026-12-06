@@ -105,7 +105,7 @@ pub(crate) fn classify(
     let time = match b {
         Expr::Num { value, .. } => positive(*value)?,
         Expr::Name(id) => {
-            let key = id.key.as_str();
+            let key = &*id.key;
             let reserved = hides(formals, key) || key == "t" || key == "pi";
             if reserved || names.state(key).is_some() {
                 return Err(format!("`{}` cannot be a delay time; {FORM}", id.text));
@@ -150,7 +150,7 @@ fn each_delay<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a [Expr], Span)) {
             each_delay(else_, f);
         }
         Expr::Call { name, args, span } => {
-            if name.key == "delay" {
+            if &*name.key == "delay" {
                 f(args, *span);
             }
             for a in args {
@@ -196,7 +196,7 @@ pub(crate) fn scan(stmts: &[&Stmt], names: &dyn Names, map_model: bool) -> Scan 
                 (Vec::new(), true)
             }
             StmtKind::Function { params, .. } => {
-                (params.iter().map(|p| p.key.clone()).collect(), true)
+                (params.iter().map(|p| p.key.to_string()).collect(), true)
             }
             StmtKind::Derived { .. } | StmtKind::Map { .. } | StmtKind::Table { .. } => {
                 (Vec::new(), false)

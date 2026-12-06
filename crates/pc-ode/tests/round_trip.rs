@@ -34,8 +34,8 @@ fn canon(src: &str) -> String {
 
 fn ident(text: &str) -> Ident {
     Ident {
-        text: text.to_string(),
-        key: text.to_ascii_lowercase(),
+        text: text.into(),
+        key: text.to_ascii_lowercase().into(),
         index: None,
         span: DUMMY_SPAN,
     }
@@ -43,7 +43,7 @@ fn ident(text: &str) -> Ident {
 
 fn indexed(text: &str, index: Index) -> Ident {
     Ident {
-        index: Some(index),
+        index: Some(Box::new(index)),
         ..ident(text)
     }
 }
@@ -67,7 +67,7 @@ fn range(start: u32, end: u32) -> Index {
 fn num(value: f64) -> Expr {
     Expr::Num {
         value,
-        text: format_number(value),
+        text: format_number(value).into(),
         span: DUMMY_SPAN,
     }
 }
@@ -219,7 +219,7 @@ fn literal_text_is_kept_as_written() {
 fn empty_literal_text_falls_back_to_the_canonical_form() {
     let e = Expr::Num {
         value: 1e20,
-        text: String::new(),
+        text: "".into(),
         span: DUMMY_SPAN,
     };
     assert_eq!(expr_text(e), "1e20");
@@ -228,7 +228,7 @@ fn empty_literal_text_falls_back_to_the_canonical_form() {
             name: ident("a"),
             value: Some(Value::Num {
                 value: -0.25,
-                text: String::new(),
+                text: "".into(),
                 span: DUMMY_SPAN,
             }),
             span: DUMMY_SPAN,
@@ -277,7 +277,7 @@ fn a_declared_arg_formal_round_trips() {
             .find_map(|s| match &s.kind {
                 StmtKind::Function {
                     name: n, params, ..
-                } if n.key == name => Some(params.iter().map(|p| p.key.clone()).collect()),
+                } if *n.key == *name => Some(params.iter().map(|p| p.key.to_string()).collect()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no function {name}"))
@@ -433,7 +433,7 @@ fn implicit_multiplication_puts_a_merging_right_side_in_parentheses() {
     assert_eq!(expr_text(e), "0(x1)");
     let zeros = Expr::Num {
         value: 0.0,
-        text: "00".to_string(),
+        text: "00".into(),
         span: DUMMY_SPAN,
     };
     let e = implicit(zeros, name("XF"));
@@ -704,7 +704,7 @@ fn negative_literals_never_give_a_parse_error() {
     // Hand-built only: the parser never gives a negative `Expr::Num`.
     let neg = |v: f64| Expr::Num {
         value: v,
-        text: String::new(),
+        text: "".into(),
         span: DUMMY_SPAN,
     };
     let cases = [
@@ -736,8 +736,8 @@ fn names_and_index_forms() {
     assert_eq!(canon("[j]+[j+1]"), "[j] + [j+1]");
     assert_eq!(canon("Foo+BAR"), "Foo + BAR");
     let e = Expr::Name(Ident {
-        text: String::new(),
-        key: "k".to_string(),
+        text: "".into(),
+        key: "k".into(),
         index: None,
         span: DUMMY_SPAN,
     });
@@ -1150,7 +1150,7 @@ fn use_name(ctx: Ctx) -> BoxedStrategy<Ident> {
         prop_oneof![
             pool_name(ctx),
             (pool_name(ctx), index_var(ctx)).prop_map(|(mut id, ix)| {
-                id.index = Some(ix);
+                id.index = Some(Box::new(ix));
                 id
             }),
         ]
@@ -1214,7 +1214,7 @@ fn lit_expr() -> BoxedStrategy<Expr> {
         4 => num_expr(),
         1 => prop::sample::select(vec!["0", "00"]).prop_map(|text| Expr::Num {
             value: 0.0,
-            text: text.to_string(),
+            text: text.into(),
             span: DUMMY_SPAN,
         }),
     ]
@@ -1284,7 +1284,7 @@ fn expr(ctx: Ctx) -> BoxedStrategy<Expr> {
                 use_name(ctx).prop_map(Expr::Name),
                 (call_name(ctx), prop::collection::vec(inner.clone(), 1..3)).prop_map(
                     |(name, args)| Expr::Call {
-                        name,
+                        name: Box::new(name),
                         args,
                         span: DUMMY_SPAN,
                     }
@@ -1321,7 +1321,7 @@ fn expr(ctx: Ctx) -> BoxedStrategy<Expr> {
                 }),
                 1 => (call_name(ctx), prop::collection::vec(inner.clone(), 1..4)).prop_map(
                     |(name, args)| Expr::Call {
-                        name,
+                        name: Box::new(name),
                         args,
                         span: DUMMY_SPAN,
                     }
@@ -1343,7 +1343,7 @@ fn value_num() -> BoxedStrategy<Value> {
             let v = if neg && v != 0.0 { -v } else { v };
             Value::Num {
                 value: v,
-                text: format_number(v),
+                text: format_number(v).into(),
                 span: DUMMY_SPAN,
             }
         })
@@ -1620,7 +1620,7 @@ fn top_stmt(pool: &'static [&'static str]) -> BoxedStrategy<Stmt> {
                     name,
                     npts: Box::new(Value::Num {
                         value: n,
-                        text: format_number(n),
+                        text: format_number(n).into(),
                         span: DUMMY_SPAN,
                     }),
                     lo: Box::new(lo),
@@ -1893,13 +1893,13 @@ fn norm_ident(id: &mut Ident) {
 
 fn norm_value(v: &mut Value) {
     if let Value::Num { text, .. } = v {
-        *text = text.to_ascii_lowercase();
+        *text = text.to_ascii_lowercase().into();
     }
 }
 
 fn norm_expr(e: &mut Expr) {
     match e {
-        Expr::Num { text, .. } => *text = text.to_ascii_lowercase(),
+        Expr::Num { text, .. } => *text = text.to_ascii_lowercase().into(),
         Expr::Name(id) => norm_ident(id),
         Expr::Index(_) | Expr::Error { .. } => {}
         Expr::Unary { operand, .. } => norm_expr(operand),

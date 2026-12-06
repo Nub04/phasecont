@@ -139,7 +139,7 @@ fn stmt(out: &mut String, s: &Stmt) {
     match &s.kind {
         StmtKind::Ode { name, form, rhs } => {
             // Only a constant index is read after `d`: `dy[2]/dt=`.
-            let ddt_ok = matches!(name.index, None | Some(Index::Fixed { .. }));
+            let ddt_ok = matches!(name.index.as_deref(), None | Some(Index::Fixed { .. }));
             if *form == OdeForm::Ddt && ddt_ok {
                 out.push('d');
                 out.push_str(&ident(name));
@@ -337,9 +337,9 @@ fn raw_assigns(entries: &[RawAssign], sep: &str) -> String {
 
 fn ident(id: &Ident) -> String {
     let mut s = if id.text.is_empty() {
-        id.key.clone()
+        id.key.to_string()
     } else {
-        id.text.clone()
+        id.text.to_string()
     };
     if let Some(ix) = &id.index {
         s.push_str(&index(ix));

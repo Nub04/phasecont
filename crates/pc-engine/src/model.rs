@@ -445,7 +445,7 @@ fn table_reading_a_parameter(model: &Model, info: &ModelInfo) -> Option<String> 
         if let StmtKind::Table { name, rhs, .. } = &stmt.kind
             && reads_parameter(rhs, &[], model, info, &mut seen)
         {
-            return Some(name.text.clone());
+            return Some(name.text.to_string());
         }
     }
     None
@@ -464,7 +464,7 @@ fn reads_parameter(
     match e {
         Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => false,
         Expr::Name(id) => {
-            if bound.contains(&id.key.as_str()) {
+            if bound.contains(&&*id.key) {
                 return false;
             }
             let Some(sym) = info.symbol(&id.key) else {
@@ -516,7 +516,7 @@ fn follow(stmt: usize, model: &Model, info: &ModelInfo, seen: &mut HashSet<usize
         }
         Some(StmtKind::Table { rhs, .. }) => reads_parameter(rhs, &[], model, info, seen),
         Some(StmtKind::Function { params, rhs, .. }) => {
-            let bound: Vec<&str> = params.iter().map(|p| p.key.as_str()).collect();
+            let bound: Vec<&str> = params.iter().map(|p| &*p.key).collect();
             reads_parameter(rhs, &bound, model, info, seen)
         }
         _ => false,
