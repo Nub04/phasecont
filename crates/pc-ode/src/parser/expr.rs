@@ -27,7 +27,7 @@ use crate::ast::{BinaryOp, Expr, Ident, Index, IndexOp, UnaryOp};
 use crate::diag::{Code, Diagnostic, FixIt};
 use std::borrow::Cow;
 
-use crate::lexer::{Token, TokenKind, lex, name_key};
+use crate::lexer::{Token, TokenKind, lex, name_key, number_value};
 use crate::span::{FileId, Span};
 
 /// An operand is missing (`2*`, `*3`, `()`).
@@ -271,7 +271,7 @@ fn ends_at_any_depth(kind: &TokenKind) -> bool {
 /// Tokens that can start an operand, for the juxtaposition rules.
 fn starts_operand(kind: &TokenKind) -> bool {
     use TokenKind::*;
-    matches!(kind, Num(_) | Name | LParen | LBracket | Unknown)
+    matches!(kind, Num | Name | LParen | LBracket | Unknown)
 }
 
 /// Tokens that can come right after a complete operand: a binary operator
@@ -583,9 +583,9 @@ impl Parser<'_, '_> {
         if silent {
             return true;
         }
-        let numeric_left = matches!(left_kind, Some(TokenKind::Num(_)));
+        let numeric_left = matches!(left_kind, Some(TokenKind::Num));
         let word_left = match left_kind {
-            Some(TokenKind::Num(_)) => true,
+            Some(TokenKind::Num) => true,
             Some(TokenKind::Name) => {
                 let word = left_tok.map_or("", |t| self.src(t.span));
                 !["not", "if", "then", "else"]
@@ -594,7 +594,7 @@ impl Parser<'_, '_> {
             }
             _ => false,
         };
-        let word_right = matches!(right, TokenKind::Num(_) | TokenKind::Name);
+        let word_right = matches!(right, TokenKind::Num | TokenKind::Name);
         let insert_star = FixIt {
             span: right_point,
             replacement: "*".to_string(),
@@ -890,10 +890,7 @@ impl Parser<'_, '_> {
     /// levels of nesting fit in a 2 MB stack in a debug build.
     fn atom_inner(&mut self) -> Parsed {
         match self.kind(0) {
-            TokenKind::Num(value) => {
-                let value = *value;
-                self.number(value)
-            }
+            TokenKind::Num => self.number(),
             TokenKind::Name if self.name_is(0, "not") => self.prefix(UnaryOp::Not, false),
             TokenKind::Name if self.name_is(0, "if") => self.if_form(),
             TokenKind::Name => self.name_or_call(),
@@ -914,10 +911,13 @@ impl Parser<'_, '_> {
         }
     }
 
-    fn number(&mut self, value: f64) -> Parsed {
+    fn number(&mut self) -> Parsed {
         let span = self.span_at(0);
         self.advance();
-        let text = self.src(span).into();
+        let text = self.src(span);
+        // The lexer made the token of text that parses, so the NaN never shows.
+        let value = number_value(text).unwrap_or(f64::NAN);
+        let text = text.into();
         Parsed::leaf(Expr::Num { value, text, span })
     }
 
@@ -1230,7 +1230,7 @@ impl Parser<'_, '_> {
         use TokenKind::*;
         let int = |k: usize| -> Option<u32> {
             match self.kind(k) {
-                Num(_) => {
+                Num => {
                     let text = self.src(self.span_at(k));
                     if text.bytes().all(|b| b.is_ascii_digit()) {
                         text.parse().ok()

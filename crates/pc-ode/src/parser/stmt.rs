@@ -21,7 +21,7 @@ use std::borrow::Cow;
 
 use crate::lexer::{
     MAX_TOKENS, Token, TokenKind, Unwanted, counts_toward_budget, is_cap_error, lex_bounded,
-    name_key,
+    name_key, number_value,
 };
 use crate::options::is_known_option;
 use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
@@ -892,7 +892,7 @@ impl StmtParser<'_> {
         if negative {
             self.advance();
         }
-        let TokenKind::Num(_) = self.kind(0) else {
+        let TokenKind::Num = self.kind(0) else {
             return None;
         };
         let text = self.src(self.span_at(0));
@@ -1208,9 +1208,10 @@ impl StmtParser<'_> {
         } else {
             let negative = *self.kind(0) == TokenKind::Minus;
             let num_at = usize::from(negative);
-            if let TokenKind::Num(v) = self.kind(num_at) {
-                let v = *v;
+            if *self.kind(num_at) == TokenKind::Num {
                 let num_span = self.span_at(num_at);
+                // The lexer made the token of text that parses, so the NaN never shows.
+                let v = number_value(self.src(num_span)).unwrap_or(f64::NAN);
                 let attached = !negative || !self.blank_at(1);
                 if attached {
                     let digits = self.src(num_span);
@@ -1416,7 +1417,7 @@ impl StmtParser<'_> {
         let negative = *self.kind(0) == TokenKind::Minus;
         let at = usize::from(negative);
         let sign = match self.kind(at) {
-            TokenKind::Num(_) if !(negative && self.blank_at(1)) => {
+            TokenKind::Num if !(negative && self.blank_at(1)) => {
                 match (negative, self.src(self.span_at(at))) {
                     (false, "0") => Some(0),
                     (false, "1") => Some(1),
@@ -1608,7 +1609,7 @@ impl StmtParser<'_> {
             return None;
         };
         let states = match self.kind(0) {
-            TokenKind::Num(_) => {
+            TokenKind::Num => {
                 let text = self.src(self.span_at(0));
                 if text.bytes().all(|b| b.is_ascii_digit()) {
                     text.parse::<u32>().ok().filter(|&n| n > 0)
@@ -2003,7 +2004,7 @@ impl StmtParser<'_> {
         // `x(t+1)`
         if is_t(self, 1)
             && *self.kind(2) == TokenKind::Plus
-            && matches!(self.kind(3), TokenKind::Num(_))
+            && matches!(self.kind(3), TokenKind::Num)
             && src_at(self, 3) == "1"
             && close(self, 4)
         {
@@ -2024,7 +2025,7 @@ impl StmtParser<'_> {
             ));
         }
         // `x(0)`
-        if matches!(self.kind(1), TokenKind::Num(_)) && src_at(self, 1) == "0" && close(self, 2) {
+        if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
             self.pos += 3;
             let label = format!("{}(0)", name.text);
             if !self.expect_eq(&label) {
@@ -2113,7 +2114,7 @@ impl StmtParser<'_> {
             .map(|t| &t.kind)
             .take_while(|k| !ends_line(k))
             .collect();
-        if let (Some(TokenKind::Num(_)), Some(TokenKind::Eq)) = (line.first(), line.get(1))
+        if let (Some(TokenKind::Num), Some(TokenKind::Eq)) = (line.first(), line.get(1))
             && self.src(self.span_at(0)) == "0"
         {
             return Some(Unsupported::Dae);

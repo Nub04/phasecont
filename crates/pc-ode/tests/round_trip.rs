@@ -6,6 +6,7 @@
 //! `PROPTEST_CASES=2000 cargo test -p pc-ode --release round_trip` runs
 //! them with more cases.
 
+use pc_ode::lexer::number_value;
 use pc_ode::{
     Assign, BinaryOp, Code, Comment, DUMMY_SPAN, Entry, Expr, FileId, Ident, Index, IndexOp,
     MapLoader, MarkovLine, MarkovRow, Model, OdeForm, RawAssign, Severity, SourceMap, Stmt,
@@ -1761,7 +1762,7 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
                 t.preceded_by_blank || Some(i) == first_eq || first_eq.is_some_and(|q| i > q);
             let excluded = t.kind == TokenKind::Comment
                 || depth > 0
-                || (matches!(prev.kind, TokenKind::Num(_))
+                || (matches!(prev.kind, TokenKind::Num)
                     && matches!(t.kind, TokenKind::Name | TokenKind::LParen)
                     && !t.preceded_by_blank)
                 || (matches!(prev.kind, TokenKind::Name)
@@ -1788,7 +1789,7 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
                 random_case(rng, &word)
             }
             TokenKind::Name if depth == 0 => random_case(rng, text),
-            TokenKind::Num(_) if rng.chance(50) => text.replace('e', "E"),
+            TokenKind::Num if rng.chance(50) => text.replace('e', "E"),
             _ => text.to_string(),
         };
         out.push_str(&new_text);
@@ -2281,8 +2282,14 @@ proptest! {
         let (tokens, diags) = lex(FILE, &text);
         prop_assert!(diags.is_empty(), "{} {:?}", text, diags);
         prop_assert_eq!(tokens.len(), 2, "{} {:?}", text, tokens);
+        let spelling = &text[tokens[0].span.start()..tokens[0].span.end()];
         match tokens[0].kind {
-            TokenKind::Num(back) => prop_assert_eq!(back.to_bits(), v.to_bits(), "{}", text),
+            TokenKind::Num => prop_assert_eq!(
+                number_value(spelling).map(f64::to_bits),
+                Some(v.to_bits()),
+                "{}",
+                text
+            ),
             ref other => prop_assert!(false, "{} lexed as {:?}", text, other),
         }
     }

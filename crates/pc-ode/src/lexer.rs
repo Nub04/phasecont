@@ -60,12 +60,14 @@ pub const MAX_LINES: usize = 100_000;
 pub const MAX_TOKENS: usize = 2_000_000;
 
 /// What a token is. Text is not stored: the spelling comes from the token's
-/// span, and the lookup key of a name is [`name_key`] of that spelling.
+/// span, the lookup key of a name is [`name_key`] of that spelling and the
+/// value of a number is [`number_value`] of it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
-    /// A number literal with its value. A literal too large for `f64` still
-    /// gives a token, with value infinity, next to its diagnostic.
-    Num(f64),
+    /// A number literal; its value is [`number_value`] of its text. A
+    /// literal too large for `f64` still gives a token, with value infinity,
+    /// next to its diagnostic.
+    Num,
     /// A name. Its lookup key is its text in lower case ([`name_key`]).
     Name,
     /// `'`
@@ -126,6 +128,14 @@ pub fn name_key(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+/// The value of a number spelled `text`, as the lexer reads it:
+/// `str::parse::<f64>`, which gives infinity for a literal too large for
+/// `f64`. `None` for text that is not a number; the lexer makes a
+/// [`TokenKind::Num`] token only of text that is one.
+pub fn number_value(text: &str) -> Option<f64> {
+    text.parse().ok()
 }
 
 /// One token with its place in the text.
@@ -813,8 +823,8 @@ impl Lexer<'_, '_> {
         }
 
         let end = i;
-        match self.text[start..end].parse::<f64>() {
-            Ok(value) => {
+        match number_value(&self.text[start..end]) {
+            Some(value) => {
                 if value.is_infinite() {
                     let message = format!(
                         "the number {} is too large for a double precision value",
@@ -823,11 +833,11 @@ impl Lexer<'_, '_> {
                     self.error(NUMBER_TOO_LARGE, start, end, message);
                 }
                 self.pos = end;
-                self.push(TokenKind::Num(value), start, end);
+                self.push(TokenKind::Num, start, end);
             }
             // Cannot happen for the grammar above, but a malformed run is a
             // safe answer if it ever does.
-            Err(_) => self.malformed_number(start, end),
+            None => self.malformed_number(start, end),
         }
     }
 
@@ -920,7 +930,7 @@ mod tests {
     fn view(text: &str, t: &Token) -> TokenKind {
         let spelling = &text[t.span.start()..t.span.end()];
         match t.kind {
-            Real::Num(v) => TokenKind::Num(v),
+            Real::Num => TokenKind::Num(number_value(spelling).expect("a number token")),
             Real::Name => TokenKind::Name(name_key(spelling).into_owned()),
             Real::Quote => TokenKind::Quote,
             Real::LParen => TokenKind::LParen,
@@ -1381,7 +1391,7 @@ mod tests {
                 "{text:?}: {diags:#?}"
             );
             // The text and the line end are gone, the next token follows a blank.
-            if let Some(next) = tokens.get(2).filter(|t| matches!(t.kind, Real::Num(_))) {
+            if let Some(next) = tokens.get(2).filter(|t| matches!(t.kind, Real::Num)) {
                 assert!(next.preceded_by_blank, "{text:?}");
             }
         }
