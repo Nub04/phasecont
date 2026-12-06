@@ -372,8 +372,9 @@ fn number_name(id: &mut Ident, j: i64) {
         // Invariant: `bounds_ok` ran on the statement and rejected every index
         // that is out of range or overflows, so each value here is in range.
         let v = index_value(&index, j).expect("index checked before copying");
-        id.text = format!("{}{v}", id.text).into();
-        id.key = format!("{}{v}", id.key).into();
+        let text = format!("{}{v}", id.text);
+        let key = format!("{}{v}", id.key());
+        id.set_name(&text, &key);
     }
 }
 
@@ -454,7 +455,7 @@ impl Expander {
             kind => {
                 for name in declared_names(kind) {
                     self.suppressed.push(SuppressedName {
-                        key: name.key.to_string(),
+                        key: name.key().to_string(),
                         indexed: name.index.is_some(),
                     });
                 }

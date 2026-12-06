@@ -464,10 +464,10 @@ fn reads_parameter(
     match e {
         Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => false,
         Expr::Name(id) => {
-            if bound.contains(&&*id.key) {
+            if bound.contains(&id.key()) {
                 return false;
             }
-            let Some(sym) = info.symbol(&id.key) else {
+            let Some(sym) = info.symbol(id.key()) else {
                 return false;
             };
             match sym.kind {
@@ -493,7 +493,7 @@ fn reads_parameter(
             {
                 return true;
             }
-            match info.symbol(&name.key) {
+            match info.symbol(name.key()) {
                 Some(sym)
                     if matches!(sym.kind, SymbolKind::Function { .. } | SymbolKind::Table) =>
                 {
@@ -516,7 +516,7 @@ fn follow(stmt: usize, model: &Model, info: &ModelInfo, seen: &mut HashSet<usize
         }
         Some(StmtKind::Table { rhs, .. }) => reads_parameter(rhs, &[], model, info, seen),
         Some(StmtKind::Function { params, rhs, .. }) => {
-            let bound: Vec<&str> = params.iter().map(|p| &*p.key).collect();
+            let bound: Vec<&str> = params.iter().map(|p| p.key()).collect();
             reads_parameter(rhs, &bound, model, info, seen)
         }
         _ => false,

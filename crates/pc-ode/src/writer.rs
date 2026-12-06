@@ -337,7 +337,7 @@ fn raw_assigns(entries: &[RawAssign], sep: &str) -> String {
 
 fn ident(id: &Ident) -> String {
     let mut s = if id.text.is_empty() {
-        id.key.to_string()
+        id.key().to_string()
     } else {
         id.text.to_string()
     };

@@ -230,7 +230,7 @@ fn copies_keep_the_template_spans() {
         // The text keeps the written case; the key is lower case.
         let j = stmt.array_index.unwrap();
         assert_eq!(&*y.text, format!("Y{}", j - 1));
-        assert_eq!(&*y.key, format!("y{}", j - 1));
+        assert_eq!(y.key(), format!("y{}", j - 1));
     }
     // A bare index form takes the span of the brackets.
     let text = "aux v[1..2]=[j+1]";

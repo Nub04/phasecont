@@ -33,19 +33,13 @@ fn canon(src: &str) -> String {
 }
 
 fn ident(text: &str) -> Ident {
-    Ident {
-        text: text.into(),
-        key: text.to_ascii_lowercase().into(),
-        index: None,
-        span: DUMMY_SPAN,
-    }
+    Ident::new(text, &text.to_ascii_lowercase(), None, DUMMY_SPAN)
 }
 
 fn indexed(text: &str, index: Index) -> Ident {
-    Ident {
-        index: Some(Box::new(index)),
-        ..ident(text)
-    }
+    let mut id = ident(text);
+    id.index = Some(Box::new(index));
+    id
 }
 
 fn var(op: IndexOp, n: u32) -> Index {
@@ -277,7 +271,9 @@ fn a_declared_arg_formal_round_trips() {
             .find_map(|s| match &s.kind {
                 StmtKind::Function {
                     name: n, params, ..
-                } if *n.key == *name => Some(params.iter().map(|p| p.key.to_string()).collect()),
+                } if *n.key() == *name => {
+                    Some(params.iter().map(|p| p.key().to_string()).collect())
+                }
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no function {name}"))
@@ -735,12 +731,7 @@ fn names_and_index_forms() {
     );
     assert_eq!(canon("[j]+[j+1]"), "[j] + [j+1]");
     assert_eq!(canon("Foo+BAR"), "Foo + BAR");
-    let e = Expr::Name(Ident {
-        text: "".into(),
-        key: "k".into(),
-        index: None,
-        span: DUMMY_SPAN,
-    });
+    let e = Expr::Name(Ident::new("", "k", None, DUMMY_SPAN));
     assert_eq!(expr_text(e), "k");
 }
 
@@ -1888,7 +1879,8 @@ fn noisy_text(seed: u64, m: &Model) -> String {
 // comment statements are dropped. No keyword spelling is stored in the AST.
 
 fn norm_ident(id: &mut Ident) {
-    id.text = id.key.clone();
+    let key = id.key().to_string();
+    id.set_name(&key, &key);
 }
 
 fn norm_value(v: &mut Value) {

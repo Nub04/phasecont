@@ -442,7 +442,7 @@ impl<'e, 'a> Lw<'e, 'a> {
     }
 
     fn name(&mut self, id: &'a Ident) -> NodeId {
-        let key = &*id.key;
+        let key = id.key();
         if let Some(fr) = self.frames.last() {
             // A declared formal wins, even one named `argK`: in `f(arg2,arg1)` the name
             // `arg1` is the second argument. Only an undeclared `argK` reads position K.
@@ -597,7 +597,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         if self.dag.exceeded() {
             return self.dag.konst(f64::NAN);
         }
-        let key = &*name.key;
+        let key = name.key();
         let env = self.env;
         if let Some((params, body)) = env.funcs.get(key) {
             if params.len() != args.len() {
@@ -866,7 +866,7 @@ fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_del
             _ => {}
         }
         for e in formulas(&s.kind) {
-            each_call(e, &mut |name, span| match &*name.key {
+            each_call(e, &mut |name, span| match name.key() {
                 "delay" if !allow_delays => {
                     let msg = "delay(...) is not supported";
                     errors.push(IrError::new(IrErrorKind::Delay, span, msg));
@@ -1059,13 +1059,13 @@ fn lower_impl(
     for s in &stmts {
         match &s.kind {
             StmtKind::Ode { name, rhs, .. } | StmtKind::Map { name, rhs } => {
-                env.states.insert(&*name.key, state_names.len() as u32);
+                env.states.insert(name.key(), state_names.len() as u32);
                 state_names.push(name.text.to_string());
                 rhs_of_state.push(rhs);
             }
             StmtKind::Par { entries } => {
                 for e in entries {
-                    env.params.insert(&*e.name.key, param_names.len() as u32);
+                    env.params.insert(e.name.key(), param_names.len() as u32);
                     param_names.push(e.name.text.to_string());
                     env.par_values.push(num(&e.value));
                     if matches!(e.value, Some(Value::Index(_) | Value::Error { .. })) {
@@ -1075,25 +1075,25 @@ fn lower_impl(
             }
             StmtKind::Number { entries } => {
                 for e in entries {
-                    env.numbers.insert(&*e.name.key, num(&e.value));
+                    env.numbers.insert(e.name.key(), num(&e.value));
                     if matches!(e.value, Some(Value::Index(_) | Value::Error { .. })) {
                         number_values.push((e, true));
                     }
                 }
             }
             StmtKind::Derived { name, rhs } | StmtKind::Fixed { name, rhs } => {
-                env.named.insert(&*name.key, rhs);
+                env.named.insert(name.key(), rhs);
             }
             StmtKind::Aux { name, rhs } => aux_decl.push((name, rhs)),
             StmtKind::Function { name, params, rhs } => {
-                let keys = params.iter().map(|p| &*p.key).collect();
-                env.funcs.insert(&*name.key, (keys, rhs));
-                if info.recursive.contains(&*name.key) {
-                    env.recursive.insert(&*name.key, &*name.text);
+                let keys = params.iter().map(|p| p.key()).collect();
+                env.funcs.insert(name.key(), (keys, rhs));
+                if info.recursive.contains(name.key()) {
+                    env.recursive.insert(name.key(), &*name.text);
                 }
             }
             StmtKind::Table { name, rhs, .. } => {
-                env.table_ids.insert(&*name.key, tables.len() as u32);
+                env.table_ids.insert(name.key(), tables.len() as u32);
                 tables.push((s, name, rhs));
             }
             StmtKind::InitValue { name, value } => inits.push((name, value, s.span)),
@@ -1135,7 +1135,7 @@ fn lower_impl(
     }
     env.init = vec![0.0; state_names.len()];
     for (name, value, span) in inits {
-        match (value, env.states.get(&*name.key)) {
+        match (value, env.states.get(name.key())) {
             (Value::Num { value, .. }, Some(&i)) => {
                 if let Some(slot) = env.init.get_mut(i as usize) {
                     *slot = *value;

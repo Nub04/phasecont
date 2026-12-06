@@ -140,18 +140,44 @@ impl Index {
     }
 }
 
-/// A name as written, with its lower-case lookup key and an optional index
-/// form. The span covers the name and its index.
+/// A name as written, with its lower-case lookup key ([`Ident::key`]) and an
+/// optional index form. The span covers the name and its index.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
+    /// The name as written. Change it with [`Ident::set_name`], which keeps the key in step.
     pub text: Box<str>,
-    pub key: Box<str>,
+    /// The key when it differs from `text`, and `None` when it is equal, so that a name
+    /// written in lower case holds one string. [`Ident::new`] and [`Ident::set_name`] keep
+    /// it so, which makes the derived equality compare the keys.
+    key: Option<Box<str>>,
     /// Boxed, since few names carry an index form and every name is an [`Expr`] node.
     pub index: Option<Box<Index>>,
     pub span: Span,
 }
 
 impl Ident {
+    /// A name with its text as written and its lower-case lookup key. The key is stored
+    /// only when it differs from the text.
+    pub fn new(text: &str, key: &str, index: Option<Box<Index>>, span: Span) -> Ident {
+        Ident {
+            text: text.into(),
+            key: (key != text).then(|| key.into()),
+            index,
+            span,
+        }
+    }
+
+    /// The lower-case lookup key.
+    pub fn key(&self) -> &str {
+        self.key.as_deref().unwrap_or(&self.text)
+    }
+
+    /// Replaces the text and the key of the name.
+    pub fn set_name(&mut self, text: &str, key: &str) {
+        self.key = (key != text).then(|| key.into());
+        self.text = text.into();
+    }
+
     /// A copy with every span replaced by [`DUMMY_SPAN`].
     pub fn strip_spans(&self) -> Ident {
         Ident {
@@ -731,5 +757,28 @@ impl StmtKind {
             },
             Self::Done => Self::Done,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stores_its_key_only_when_it_differs_from_the_text() {
+        let lower = Ident::new("x1", "x1", None, DUMMY_SPAN);
+        assert_eq!((&*lower.text, lower.key()), ("x1", "x1"));
+        assert!(lower.key.is_none());
+        let mixed = Ident::new("Vm", "vm", None, DUMMY_SPAN);
+        assert_eq!((&*mixed.text, mixed.key()), ("Vm", "vm"));
+        assert!(mixed.key.is_some());
+        // A name renamed to its own key compares equal to one built that way.
+        let mut renamed = mixed.clone();
+        renamed.set_name("vm", "vm");
+        assert_eq!(renamed, Ident::new("vm", "vm", None, DUMMY_SPAN));
+        assert!(renamed.key.is_none());
+        renamed.set_name("Vm2", "vm2");
+        assert_eq!(renamed.key(), "vm2");
+        assert_ne!(renamed, Ident::new("Vm2", "Vm2", None, DUMMY_SPAN));
     }
 }

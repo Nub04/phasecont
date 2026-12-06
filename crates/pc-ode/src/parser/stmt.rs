@@ -567,15 +567,10 @@ impl StmtParser<'_> {
         let TokenKind::Name(key) = self.kind(0) else {
             return None;
         };
-        let key = key.as_str().into();
         let span = self.span_at(0);
+        let ident = Ident::new(self.src(span), key, None, span);
         self.advance();
-        Some(Ident {
-            text: self.src(span).into(),
-            key,
-            index: None,
-            span,
-        })
+        Some(ident)
     }
 
     /// The span of token `k`, or a zero-width span at its start when it is
@@ -1263,12 +1258,8 @@ impl StmtParser<'_> {
             .into_iter()
             .map(|(from, to)| {
                 let word = &text[from..to];
-                Ident {
-                    text: word.into(),
-                    key: word.to_ascii_lowercase().into(),
-                    index: None,
-                    span: self.span(rest.start + from, rest.start + to),
-                }
+                let span = self.span(rest.start + from, rest.start + to);
+                Ident::new(word, &word.to_ascii_lowercase(), None, span)
             })
             .collect();
         if rest.end > rest.start {
@@ -1788,7 +1779,7 @@ impl StmtParser<'_> {
                 };
                 self.report(SPACED_OPTION, gap, message, Some(fix));
             }
-            if !is_known_option(&name.key) {
+            if !is_known_option(name.key()) {
                 let message = format!(
                     "unknown option `{}`; XPPAUT ignores it",
                     self.quote(name.span)
@@ -1963,19 +1954,14 @@ impl StmtParser<'_> {
         }
         let span = self.span_at(0);
         let name_span = self.span(span.start + 1, span.end);
-        Some(Ident {
-            text: self.src(name_span).into(),
-            key: key[1..].into(),
-            index: None,
-            span: name_span,
-        })
+        Some(Ident::new(self.src(name_span), &key[1..], None, name_span))
     }
 
     /// True when `name`, just read, is `dy[2]` of a `dy[2]/dt=` left side,
     /// with the current token at the `/`. Only a constant index is read
     /// here; XPPAUT 8.2.2 was measured on `dy[2]/dt=` alone.
     fn ddt_fixed_index(&self, name: &Ident) -> bool {
-        let mut chars = name.key.chars();
+        let mut chars = name.key().chars();
         let starts_d =
             chars.next() == Some('d') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
         let is_dt = matches!(self.kind(1), TokenKind::Name(k) if k == "dt");
@@ -1987,15 +1973,11 @@ impl StmtParser<'_> {
 
     /// `name` of `dy[2]` without the `d`: the name `y[2]`, with the span
     /// and the text moved past the `d`.
-    fn without_leading_d(&self, name: Ident) -> Ident {
+    fn without_leading_d(&self, mut name: Ident) -> Ident {
         let span = self.span(name.span.start + 1, name.span.end);
         let base = name.text.len();
-        Ident {
-            text: name.text[1..base].into(),
-            key: name.key[1..].into(),
-            index: name.index,
-            span,
-        }
+        let index = name.index.take();
+        Ident::new(&name.text[1..base], &name.key()[1..], index, span)
     }
 
     /// A left side `name(...)`, at the `(`: `x(t+1)`, `x(0)`, `x(t)`

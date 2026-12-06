@@ -663,35 +663,35 @@ impl Interp {
         for s in stmts {
             match &s.kind {
                 StmtKind::Ode { name, rhs, .. } | StmtKind::Map { name, rhs } => {
-                    it.states.insert(name.key.to_string(), it.f.len());
+                    it.states.insert(name.key().to_string(), it.f.len());
                     it.f.push((**rhs).clone());
                 }
                 StmtKind::Par { entries } => {
                     for e in entries {
                         let j = it.params.len();
-                        it.params.insert(e.name.key.to_string(), j);
+                        it.params.insert(e.name.key().to_string(), j);
                     }
                 }
                 StmtKind::Number { entries } => {
                     for e in entries {
-                        it.numbers.insert(e.name.key.to_string(), num(&e.value));
+                        it.numbers.insert(e.name.key().to_string(), num(&e.value));
                     }
                 }
                 StmtKind::Derived { name, rhs } | StmtKind::Fixed { name, rhs } => {
-                    it.named.insert(name.key.to_string(), (**rhs).clone());
+                    it.named.insert(name.key().to_string(), (**rhs).clone());
                 }
                 StmtKind::Aux { rhs, .. } => it.aux.push((**rhs).clone()),
                 StmtKind::Function { name, params, rhs } => {
                     let def = FuncDef {
                         name: name.text.to_string(),
-                        params: params.iter().map(|p| p.key.to_string()).collect(),
+                        params: params.iter().map(|p| p.key().to_string()).collect(),
                         body: (**rhs).clone(),
-                        recursive: info.recursive.contains(&*name.key),
+                        recursive: info.recursive.contains(name.key()),
                     };
-                    it.funcs.insert(name.key.to_string(), def);
+                    it.funcs.insert(name.key().to_string(), def);
                 }
                 StmtKind::Table { name, .. } => {
-                    it.table_ids.insert(name.key.to_string(), n_tables);
+                    it.table_ids.insert(name.key().to_string(), n_tables);
                     n_tables += 1;
                 }
                 _ => {}
@@ -874,7 +874,7 @@ impl<'a, S: Scalar> Ctx<'a, S> {
 
     #[inline(never)]
     fn name(&mut self, id: &'a Ident) -> V<S> {
-        let key = &*id.key;
+        let key = id.key();
         let it = self.it;
         if let Some(fr) = self.frames.last() {
             // The same order as `lower`: a declared formal wins, even one named `argK`.
@@ -940,7 +940,7 @@ impl<'a, S: Scalar> Ctx<'a, S> {
 
     #[inline(never)]
     fn call(&mut self, name: &'a Ident, args: &'a [Expr]) -> V<S> {
-        let key = &*name.key;
+        let key = name.key();
         let it = self.it;
         if let Some(FuncDef { params, body, .. }) = it.funcs.get(key) {
             if params.len() != args.len() {
@@ -1253,7 +1253,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
     }
 
     fn name(&mut self, id: &'a Ident) -> Result<(), EvalError> {
-        let key = &*id.key;
+        let key = id.key();
         let it = self.it;
         if let Some((params, args)) = self.frame_args() {
             // The same order as `Ctx::name`.
@@ -1314,7 +1314,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
     }
 
     fn call(&mut self, name: &'a Ident, args: &'a [Expr]) -> Result<(), EvalError> {
-        let key = &*name.key;
+        let key = name.key();
         let it = self.it;
         if let Some(def) = it.funcs.get(key) {
             if def.params.len() != args.len() {

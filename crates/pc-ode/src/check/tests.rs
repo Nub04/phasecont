@@ -99,7 +99,7 @@ fn clean_model_and_symbols() {
     let kinds: Vec<(&str, SymbolKind)> = info
         .symbols
         .iter()
-        .map(|s| (&*s.name.key, s.kind))
+        .map(|s| (s.name.key(), s.kind))
         .collect();
     assert_eq!(
         kinds,
@@ -315,7 +315,7 @@ fn aux_may_repeat_a_fixed_name() {
         let count = |want: fn(SymbolKind) -> bool| {
             info.symbols
                 .iter()
-                .filter(|s| &*s.name.key == "f" && want(s.kind))
+                .filter(|s| s.name.key() == "f" && want(s.kind))
                 .count()
         };
         assert_eq!(count(|k| k == SymbolKind::Fixed), 1, "{text:?}");
@@ -373,7 +373,7 @@ fn aux_may_repeat_a_parameter_name() {
         let count = |want: SymbolKind| {
             info.symbols
                 .iter()
-                .filter(|s| &*s.name.key == "p" && s.kind == want)
+                .filter(|s| s.name.key() == "p" && s.kind == want)
                 .count()
         };
         assert_eq!(count(SymbolKind::Parameter), 1, "{text:?}");
@@ -1511,7 +1511,7 @@ fn only_is_not_read_as_a_declaration_or_a_use() {
         !info("x'=-x\nonly x")
             .symbols
             .iter()
-            .any(|s| &*s.name.key == "q")
+            .any(|s| s.name.key() == "q")
     );
 }
 

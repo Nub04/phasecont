@@ -519,7 +519,7 @@ impl<'a> Checker<'a> {
         // that name.
         let adding_aux = kind == SymbolKind::Aux;
         !self.symbols.iter().any(|s| {
-            *s.name.key == *key
+            *s.name.key() == *key
                 && if adding_aux {
                     s.kind == SymbolKind::Aux
                 } else {
@@ -534,21 +534,22 @@ impl<'a> Checker<'a> {
         if name.index.is_some() {
             return;
         }
-        if let Some(reason) = reserved_reason(&name.key) {
-            self.reserved_tried.insert(name.key.to_string());
+        if let Some(reason) = reserved_reason(name.key()) {
+            self.reserved_tried.insert(name.key().to_string());
             let message = format!("`{}` {reason} and cannot be declared", name.text);
             self.report(RESERVED_NAME, name.span, message, Vec::new());
             return;
         }
-        if let Some(first) = self.lookup(&name.key) {
-            if self.aux_shares_name(&name.key, kind, first) {
+        if let Some(first) = self.lookup(name.key()) {
+            if self.aux_shares_name(name.key(), kind, first) {
                 // XPPAUT 8.2.2 accepts an aux column named like a fixed
                 // quantity or a parameter, in either order. Formulas read the
                 // fixed quantity or the parameter, so the name index keeps
                 // pointing at it.
                 self.declared.push((self.current, name));
                 if kind != SymbolKind::Aux {
-                    self.index.insert(name.key.to_string(), self.symbols.len());
+                    self.index
+                        .insert(name.key().to_string(), self.symbols.len());
                 }
                 self.symbols.push(Symbol {
                     name: name.clone(),
@@ -588,7 +589,8 @@ impl<'a> Checker<'a> {
             return;
         }
         self.declared.push((self.current, name));
-        self.index.insert(name.key.to_string(), self.symbols.len());
+        self.index
+            .insert(name.key().to_string(), self.symbols.len());
         self.symbols.push(Symbol {
             name: name.clone(),
             kind,
@@ -635,7 +637,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             })
             .flatten()
-            .rfind(|e| !e.spaced && e.name.key.starts_with("meth"));
+            .rfind(|e| !e.spaced && e.name.key().starts_with("meth"));
         let Some(entry) = last else {
             return;
         };
@@ -736,10 +738,10 @@ impl<'a> Checker<'a> {
         }
         let mut group = Vec::new();
         for (k, p) in params.iter().enumerate() {
-            if let Some(reason) = formal_reserved_reason(&p.key) {
+            if let Some(reason) = formal_reserved_reason(p.key()) {
                 let message = format!("`{}` {reason} and cannot be a parameter name", p.text);
                 self.report(RESERVED_NAME, p.span, message, Vec::new());
-            } else if let Some(first) = params[..k].iter().find(|q| q.key == p.key) {
+            } else if let Some(first) = params[..k].iter().find(|q| q.key() == p.key()) {
                 let message = format!("parameter `{}` is declared twice", p.text);
                 let note = (first.span, "the first one is here".to_string());
                 self.report(DUPLICATE_NAME, p.span, message, vec![note]);
@@ -769,7 +771,7 @@ impl<'a> Checker<'a> {
     /// statement would have declared is not reported, since `expand`
     /// already reported why it was dropped.
     fn undefined(&mut self, name: &Ident, function: bool) {
-        if self.suppressed(&name.key) {
+        if self.suppressed(name.key()) {
             return;
         }
         let what = if function { "function " } else { "" };
@@ -804,15 +806,15 @@ impl<'a> Checker<'a> {
                 _ => continue,
             };
             for name in names.into_iter().filter(|n| n.index.is_none()) {
-                match self.lookup(&name.key).map(|s| &self.symbols[s]) {
+                match self.lookup(name.key()).map(|s| &self.symbols[s]) {
                     Some(sym) if matches!(sym.kind, SymbolKind::State(_)) => {
-                        if let Some(&first) = seen.get(&*name.key) {
+                        if let Some(&first) = seen.get(name.key()) {
                             let message =
                                 format!("`{}` is given an initial value more than once", name.text);
                             let note = (first, "the first initial value is here".to_string());
                             self.report(INIT_TWICE, name.span, message, vec![note]);
                         } else {
-                            seen.insert(&name.key, name.span);
+                            seen.insert(name.key(), name.span);
                         }
                     }
                     Some(sym) => {
@@ -828,9 +830,9 @@ impl<'a> Checker<'a> {
                         self.report(INIT_NOT_STATE, name.span, message, vec![note]);
                     }
                     // The declaration was already reported as reserved.
-                    None if self.reserved_tried.contains(&*name.key) => {}
+                    None if self.reserved_tried.contains(name.key()) => {}
                     None => {
-                        if let Some(reason) = reserved_reason(&name.key) {
+                        if let Some(reason) = reserved_reason(name.key()) {
                             let message = format!(
                                 "`{}` {reason}, not a state, so it cannot have an initial value",
                                 name.text
@@ -867,7 +869,7 @@ impl<'a> Checker<'a> {
         {
             for (i, sym) in self.symbols.iter().enumerate() {
                 if matches!(sym.kind, SymbolKind::State(_) | SymbolKind::Aux) {
-                    outputs.entry(sym.name.key.to_string()).or_insert(i);
+                    outputs.entry(sym.name.key().to_string()).or_insert(i);
                 }
             }
         }
@@ -889,7 +891,7 @@ impl<'a> Checker<'a> {
                 } else {
                     ""
                 };
-                let key = &*word.key;
+                let key = word.key();
                 let canonical = if key == "t" {
                     Some("t".to_string())
                 } else {
@@ -938,7 +940,7 @@ impl<'a> Checker<'a> {
     /// The symbol a statement declares, when this statement is the one that
     /// declared it (not a reported duplicate) and it has the given kind.
     fn own_symbol(&self, name: &Ident, stmt: usize, kind: SymbolKind) -> Option<usize> {
-        self.lookup(&name.key)
+        self.lookup(name.key())
             .filter(|&s| self.symbols[s].stmt == stmt && self.symbols[s].kind == kind)
     }
 
@@ -1032,7 +1034,7 @@ impl<'a> Checker<'a> {
     fn is_param(key: &str, owner: Owner<'a>) -> bool {
         match owner {
             Owner::Function(_, params) => {
-                params.iter().any(|p| *p.key == *key)
+                params.iter().any(|p| *p.key() == *key)
                     || arg_number(key).is_some_and(|k| k <= params.len())
             }
             _ => false,
@@ -1073,21 +1075,21 @@ impl<'a> Checker<'a> {
             return;
         }
         const ONLY: &str = "`global` can assign only states and parameters";
-        if let Some(reason) = reserved_reason(&id.key) {
+        if let Some(reason) = reserved_reason(id.key()) {
             let message = format!("`{}` {reason} and cannot be assigned; {ONLY}", id.text);
             self.report(BAD_TARGET, id.span, message, Vec::new());
             return;
         }
-        let Some(s) = self.lookup(&id.key) else {
+        let Some(s) = self.lookup(id.key()) else {
             // XPPAUT 8.2.2 reads these two undeclared names as event actions
             // that stop the run and record a row. A declared parameter or
             // state of that name is an ordinary target (checked above).
             // Every `global` statement already makes the model simulation
             // only, so the IR refuses these models by name.
-            if matches!(&*id.key, "arret" | "out_put") {
+            if matches!(id.key(), "arret" | "out_put") {
                 return;
             }
-            if self.suppressed(&id.key) {
+            if self.suppressed(id.key()) {
                 return;
             }
             if self.declarer.is_some() {
@@ -1115,10 +1117,10 @@ impl<'a> Checker<'a> {
         if id.index.is_some() {
             return;
         }
-        if Self::is_param(&id.key, owner) {
+        if Self::is_param(id.key(), owner) {
             if let Owner::Function(_, params) = owner
-                && !params.iter().any(|p| p.key == id.key)
-                && let Some(k) = arg_number(&id.key)
+                && !params.iter().any(|p| p.key() == id.key())
+                && let Some(k) = arg_number(id.key())
             {
                 let message = format!(
                     "`{}` is not a parameter name of this function, so PhaseCont reads it as \
@@ -1129,12 +1131,12 @@ impl<'a> Checker<'a> {
             }
             return;
         }
-        if let Some(k) = arg_number(&id.key) {
+        if let Some(k) = arg_number(id.key()) {
             let message = bad_arg_message(id, k);
             self.report(BAD_ARG, id.span, message, Vec::new());
             return;
         }
-        match &*id.key {
+        match id.key() {
             "t" => {
                 if matches!(owner, Owner::Derived(_)) {
                     self.derived_misuse(id, "the time variable");
@@ -1145,12 +1147,12 @@ impl<'a> Checker<'a> {
             "pi" => return,
             _ => {}
         }
-        if builtin(&id.key).is_some() {
+        if builtin(id.key()).is_some() {
             let message = format!("`{}` is a function; call it with arguments", id.text);
             self.report(NOT_CALLABLE, id.span, message, Vec::new());
             return;
         }
-        let Some(s) = self.lookup(&id.key) else {
+        let Some(s) = self.lookup(id.key()) else {
             self.undefined(id, false);
             return;
         };
@@ -1215,7 +1217,7 @@ impl<'a> Checker<'a> {
         if name.index.is_some() {
             return;
         }
-        if Self::is_param(&name.key, owner) {
+        if Self::is_param(name.key(), owner) {
             let message = format!(
                 "`{}` is a parameter of this function, not a function",
                 name.text
@@ -1223,12 +1225,12 @@ impl<'a> Checker<'a> {
             self.report(NOT_CALLABLE, name.span, message, Vec::new());
             return;
         }
-        if let Some(k) = arg_number(&name.key) {
+        if let Some(k) = arg_number(name.key()) {
             let message = bad_arg_message(name, k);
             self.report(BAD_ARG, name.span, message, Vec::new());
             return;
         }
-        if let Some(reason) = match &*name.key {
+        if let Some(reason) = match name.key() {
             "t" => Some("the time variable"),
             "pi" => Some("a constant"),
             _ => None,
@@ -1237,7 +1239,7 @@ impl<'a> Checker<'a> {
             self.report(NOT_CALLABLE, name.span, message, Vec::new());
             return;
         }
-        if let Some(b) = builtin(&name.key) {
+        if let Some(b) = builtin(name.key()) {
             self.smooth &= b.smooth;
             self.simulation_only |= b.simulation_only;
             let kept = format!(
@@ -1271,8 +1273,8 @@ impl<'a> Checker<'a> {
             }
             return;
         }
-        let Some(s) = self.lookup(&name.key) else {
-            if &*name.key == "sum" {
+        let Some(s) = self.lookup(name.key()) else {
+            if name.key() == "sum" {
                 let message =
                     "`sum(..)of(..)` is not supported; the call is kept as written".to_string();
                 self.report(UNSUPPORTED_SUM_OF, name.span, message, Vec::new());
@@ -1343,7 +1345,8 @@ impl<'a> Checker<'a> {
             let is_function = g.iter().all(|&s| self.is_function(s));
             if is_function {
                 for &s in &g {
-                    self.recursive.insert(self.symbols[s].name.key.to_string());
+                    self.recursive
+                        .insert(self.symbols[s].name.key().to_string());
                 }
             }
             let message = match (is_function, g.len()) {
@@ -1497,7 +1500,7 @@ impl<'a> Checker<'a> {
     /// `at[i]` is the statement of `names[i]`, for the copy note.
     fn long_names(&mut self, names: &[&Ident], at: &[Option<usize>]) {
         for (i, id) in names.iter().enumerate() {
-            if id.key.chars().count() <= XPP_NAME_LEN {
+            if id.key().chars().count() <= XPP_NAME_LEN {
                 continue;
             }
             let message = format!(

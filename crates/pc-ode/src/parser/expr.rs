@@ -985,16 +985,11 @@ impl Parser<'_, '_> {
     fn name(&mut self) -> (Box<Ident>, bool) {
         let span = self.span_at(0);
         let key = match self.kind(0) {
-            TokenKind::Name(key) => key.clone(),
-            _ => String::new(),
+            TokenKind::Name(key) => key.as_str(),
+            _ => "",
         };
+        let mut ident = Box::new(Ident::new(self.src(span), key, None, span));
         self.advance();
-        let mut ident = Box::new(Ident {
-            text: self.src(span).into(),
-            key: key.into(),
-            index: None,
-            span,
-        });
         let mut recovered = false;
         if *self.kind(0) == TokenKind::LBracket {
             match self.index() {

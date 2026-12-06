@@ -146,10 +146,10 @@ fn option_pairs(model: &pc_ode::Model) -> Vec<(String, String)> {
             if e.spaced {
                 continue;
             }
-            let key = if e.name.key.starts_with("nout") || e.name.key.starts_with("njmp") {
+            let key = if e.name.key().starts_with("nout") || e.name.key().starts_with("njmp") {
                 "njmp"
             } else {
-                &*e.name.key
+                e.name.key()
             };
             match out.iter_mut().find(|(k, _)| k == key) {
                 Some(slot) => slot.1 = e.value.clone(),

@@ -43,12 +43,12 @@ fn n(text: &str) -> Expr {
 }
 
 fn ident(text: &str, index: Option<Index>) -> Ident {
-    Ident {
-        text: text.into(),
-        key: text.to_ascii_lowercase().into(),
-        index: index.map(Box::new),
-        span: DUMMY_SPAN,
-    }
+    Ident::new(
+        text,
+        &text.to_ascii_lowercase(),
+        index.map(Box::new),
+        DUMMY_SPAN,
+    )
 }
 
 fn v(text: &str) -> Expr {
@@ -556,7 +556,7 @@ fn calls_take_any_number_of_arguments() {
     assert_eq!(clean("Max(1,2,3)"), {
         let mut e = call("Max", vec![n("1"), n("2"), n("3")]);
         if let Expr::Call { name, .. } = &mut e {
-            assert_eq!(&*name.key, "max");
+            assert_eq!(name.key(), "max");
         }
         e
     });
