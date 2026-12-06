@@ -326,6 +326,14 @@ impl Lowered {
         self.check_tables().err()
     }
 
+    /// True when a fallback build passes the refusals and the interpreter's work limit,
+    /// which read the lowered model alone, so that a front end parses the tree only for a
+    /// build that walks it. `require_autonomous` is that of the build: true for
+    /// [`Lowered::build_dde`].
+    pub fn fallback_reaches_tree(&self, require_autonomous: bool) -> bool {
+        self.refusal(require_autonomous).is_none() && self.ir.check_interpretable().is_ok()
+    }
+
     /// [`build`] (`require_autonomous`) or [`build_allowing_t`] of the model. `tree` is the
     /// model and its info, needed for `Evaluator::Fallback` only.
     pub fn build(

@@ -390,7 +390,10 @@ impl ModelHandle {
     }
 
     pub fn compile(&self, which: Build) -> Result<()> {
-        if matches!(which, Build::Fallback) {
+        // A refused fallback build fails before it reads the tree, with the same error, so
+        // the text is parsed only for a build that walks the tree. The model thread
+        // builds a delay model with `build_dde`, which requires an autonomous model.
+        if matches!(which, Build::Fallback) && self.lowered.fallback_reaches_tree(self.delay) {
             self.tree()?;
         }
         match self.call(Request::Compile(which))? {
@@ -1304,6 +1307,89 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_fallback_build_parses_no_tree() {
+        // A formula table that reads a parameter is refused for every evaluator, and a
+        // delay model that reads `t` too; neither refusal needs the tree.
+        for text in [
+            "par a=1\ntable h % 3 0 2 t*a\nx'=-x+h(x)\ndone\n",
+            "par tau=1\nx'=-x+delay(x,tau)+t\ninit x=0.1\ndone\n",
+        ] {
+            let h = handle_of(text);
+            h.compile(Build::Fallback).expect_err(text);
+            assert!(h.tree.get().is_none(), "{text}");
+            // The JIT build gives the same refusal, so the two paths stay in step.
+            let jit = h.compile(Build::Jit).expect_err(text).to_string();
+            let fallback = h.compile(Build::Fallback).expect_err(text).to_string();
+            assert_eq!(jit, fallback, "{text}");
+        }
+        // An accepted fallback build, delay or not, parses the tree it walks.
+        for text in [VDP, HUTCH] {
+            let h = handle_of(text);
+            h.compile(Build::Fallback).unwrap();
+            assert!(h.tree.get().is_some(), "{text}");
+            assert!(matches!(h.evaluator(), Some(Evaluator::Fallback)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_fallback_run_through_the_abi_reads_the_parsed_tree() {
+        // `run_start` and `model_equilibrium_many` build the evaluator of the last
+        // successful compile, and a fallback compile parses the tree before it succeeds,
+        // so a fallback run always has the tree.
+        let id = registry::insert(handle_of(VDP));
+        let h = registry::get::<ModelHandle>(id).unwrap();
+        h.compile(Build::Fallback).unwrap();
+        assert!(matches!(h.evaluator(), Some(Evaluator::Fallback)));
+        assert!(h.tree.get().is_some());
+        let problem = std::ffi::CString::new(r#"{"type":"IVP","tspan":[0,1]}"#).unwrap();
+        let (u0, p) = ([2.0, 0.0], [1.5]);
+        let mut run = 0u64;
+        // SAFETY: the pointers and lengths describe the arrays above, and `run` is writable.
+        let rc = unsafe {
+            crate::api::run_start(
+                id,
+                problem.as_ptr(),
+                u0.as_ptr(),
+                2,
+                p.as_ptr(),
+                1,
+                &mut run,
+            )
+        };
+        assert_eq!(rc, 0);
+        let mut status: *mut std::ffi::c_char = std::ptr::null_mut();
+        let state = loop {
+            // SAFETY: `status` is writable; the string it receives is freed below.
+            assert_eq!(unsafe { crate::api::run_poll(run, &mut status) }, 0);
+            // SAFETY: `run_poll` wrote a string made by `into_c_string`.
+            let s = unsafe { std::ffi::CStr::from_ptr(status) }
+                .to_string_lossy()
+                .into_owned();
+            // SAFETY: the string came from `run_poll` and is freed once.
+            unsafe { crate::barrier::free_string(status) };
+            let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+            if v["state"] != "running" {
+                break v["state"].as_str().unwrap().to_string();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(state, "done");
+        assert_eq!(crate::api::free_handle(run), 0);
+        let starts = h
+            .equilibrium_many(vec![0.0, 0.0, 0.1, 0.1], vec![1.5], newton_opts(20), 1, 2)
+            .unwrap();
+        assert_eq!(starts.len(), 2);
+        // Both starts reach the equilibrium at the origin through the fallback.
+        for s in &starts {
+            let Start::Done(eq, _) = s else {
+                panic!("a start failed")
+            };
+            assert!(eq.u.iter().all(|x| x.abs() < 1e-10), "{:?}", eq.u);
+        }
+        assert_eq!(crate::api::free_handle(id), 0);
+    }
+
+    #[test]
     fn the_handle_compiles_once_and_a_recompile_leaves_the_code_alone() {
         let h = handle_of(VDP);
         let first = h.native_rhs(Precision::Double).unwrap();
@@ -1815,6 +1901,10 @@ done\n";
                 .compile(Build::Fallback)
                 .expect_err("the fallback must refuse");
             let dt = t0.elapsed();
+            assert!(
+                h.tree.get().is_none(),
+                "a refused fallback build parses no tree"
+            );
             assert!(matches!(e, Error::Model(_)), "{e:?}");
             let msg = e.to_string();
             assert!(
