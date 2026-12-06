@@ -4,9 +4,10 @@ use crate::aot::AotEval;
 use crate::error::EngineError;
 use pc_ir::{DelaySlot, EntryKind, Fallback, IrError, IrModel, lower, lower_dde};
 use pc_jit::CompiledModel;
-use pc_ode::{Expr, Model, ModelInfo, StmtKind, SymbolKind};
+use pc_ode::{Expr, Model, ModelInfo, ModelKind, StmtKind, SymbolKind};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Evaluates the entries of one model. Inputs and outputs follow the contract in
 /// `pc_ir::entry`: `x` has `n` values, `p` has `n_p + 1` (time last), `v` is empty except
@@ -192,11 +193,16 @@ fn build_checked(
 /// evaluator calls it first, so that such a model fails before the C file exists.
 pub fn check_tables(model: &Model, info: &ModelInfo) -> Result<(), EngineError> {
     match table_reading_a_parameter(model, info) {
-        Some(name) => Err(EngineError::BadProblem(format!(
-            "table {name} reads a parameter; tables are tabulated once from the declared values"
-        ))),
+        Some(name) => Err(table_error(&name)),
         None => Ok(()),
     }
+}
+
+/// The refusal of [`check_tables`] for the table `name`.
+fn table_error(name: &str) -> EngineError {
+    EngineError::BadProblem(format!(
+        "table {name} reads a parameter; tables are tabulated once from the declared values"
+    ))
 }
 
 /// The refusal that `build`, `build_allowing_t` and `build_dde` give for the model itself,
@@ -224,7 +230,19 @@ fn finish(
     ir: IrModel,
     require_autonomous: bool,
 ) -> Result<Box<dyn ModelEval>, EngineError> {
-    if let Some(e) = model_refusal(model, info, &ir, require_autonomous) {
+    let refusal = model_refusal(model, info, &ir, require_autonomous);
+    finish_ir(which, ir, refusal, |ir| Ok(Fallback::new(model, info, ir)))
+}
+
+/// [`finish`] for a lowered model: `refusal` is the refusal of the model itself, checked
+/// first, and `fallback` builds the interpreter for `Evaluator::Fallback`.
+fn finish_ir(
+    which: Evaluator,
+    ir: IrModel,
+    refusal: Option<EngineError>,
+    fallback: impl FnOnce(&IrModel) -> Result<Fallback, EngineError>,
+) -> Result<Box<dyn ModelEval>, EngineError> {
+    if let Some(e) = refusal {
         return Err(e);
     }
     if matches!(which, Evaluator::Aot { .. }) {
@@ -237,7 +255,7 @@ fn finish(
         }
         Evaluator::Fallback => {
             ir.check_interpretable().map_err(EngineError::Model)?;
-            let fb = Fallback::new(model, info, &ir);
+            let fb = fallback(&ir)?;
             Box::new(FallbackEval {
                 fb,
                 n: ir.n(),
@@ -246,6 +264,114 @@ fn finish(
             })
         }
     })
+}
+
+/// A lowered model that builds evaluators without its expanded tree: what the tree adds
+/// to the lowered model for a build is kept here, and every build starts from a clone of
+/// the lowered model, which [`IrModel::entry`] then extends. The tree is needed only for
+/// the f64 interpreter, which walks it, so a fallback build takes it as an argument. A
+/// front end that keeps a model loaded holds this instead of the tree (SPEC 8aj-1).
+pub struct Lowered {
+    /// The lowered model as `lower` (or `lower_dde` for a delay model) returned it. No
+    /// build extends it.
+    ir: Arc<IrModel>,
+    kind: ModelKind,
+    /// The name of the formula table that reads a parameter, for the refusal of
+    /// [`check_tables`].
+    table: Option<String>,
+}
+
+impl std::fmt::Debug for Lowered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lowered")
+            .field("n", &self.ir.n())
+            .field("kind", &self.kind)
+            .field("table", &self.table)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Lowered {
+    /// `ir` is `lower(model, info)`, or `lower_dde(model, info)` for a delay model.
+    pub fn new(model: &Model, info: &ModelInfo, ir: IrModel) -> Lowered {
+        Lowered {
+            ir: Arc::new(ir),
+            kind: info.kind,
+            table: table_reading_a_parameter(model, info),
+        }
+    }
+
+    /// The lowered model, shared. Do not build an evaluator from it: clone it first.
+    pub fn ir(&self) -> &Arc<IrModel> {
+        &self.ir
+    }
+
+    pub fn kind(&self) -> ModelKind {
+        self.kind
+    }
+
+    /// [`check_tables`] of the model.
+    pub fn check_tables(&self) -> Result<(), EngineError> {
+        match &self.table {
+            Some(name) => Err(table_error(name)),
+            None => Ok(()),
+        }
+    }
+
+    /// [`model_refusal`] of the model.
+    pub fn refusal(&self, require_autonomous: bool) -> Option<EngineError> {
+        if require_autonomous && !self.ir.autonomous {
+            return Some(EngineError::NonAutonomous);
+        }
+        self.check_tables().err()
+    }
+
+    /// [`build`] (`require_autonomous`) or [`build_allowing_t`] of the model. `tree` is the
+    /// model and its info, needed for `Evaluator::Fallback` only.
+    pub fn build(
+        &self,
+        tree: Option<(&Model, &ModelInfo)>,
+        which: Evaluator,
+        require_autonomous: bool,
+    ) -> Result<Box<dyn ModelEval>, EngineError> {
+        let refusal = self.refusal(require_autonomous);
+        finish_ir(which, (*self.ir).clone(), refusal, |ir| {
+            fallback_of(tree, ir)
+        })
+    }
+
+    /// [`build_dde`] of a delay model.
+    pub fn build_dde(
+        &self,
+        tree: Option<(&Model, &ModelInfo)>,
+        which: Evaluator,
+    ) -> Result<DdeModel, EngineError> {
+        if matches!(which, Evaluator::Aot { .. }) {
+            return Err(EngineError::BadProblem(
+                "a delay model has no AOT path".into(),
+            ));
+        }
+        let ir = (*self.ir).clone();
+        let delays = ir.delays.clone();
+        let n_user_params = ir.n_user_params;
+        let refusal = self.refusal(true);
+        let eval = finish_ir(which, ir, refusal, |ir| fallback_of(tree, ir))?;
+        Ok(DdeModel {
+            eval,
+            delays,
+            n_user_params,
+        })
+    }
+}
+
+fn fallback_of(tree: Option<(&Model, &ModelInfo)>, ir: &IrModel) -> Result<Fallback, EngineError> {
+    match tree {
+        Some((model, info)) => Ok(Fallback::new(model, info, ir)),
+        None => Err(EngineError::Model(
+            "the fallback evaluator needs the expanded model, which this build was not given"
+                .into(),
+        )),
+    }
 }
 
 /// Refuses with `Model` an IR that calls a recursive function, for the AOT path, which does

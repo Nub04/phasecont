@@ -72,7 +72,11 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
     } else {
         Evaluator::Jit
     };
-    let run = Run::start(problem.into_spec(loaded.expanded, loaded.info, evaluator));
+    let source = pc_engine::ModelSource::Tree {
+        model: loaded.expanded.into(),
+        info: loaded.info.into(),
+    };
+    let run = Run::start(problem.into_spec(source, evaluator));
     // `join` would consume the run and with it the branches, so wait by polling. The worker
     // sets the final state last; dropping `run` after the report joins the thread.
     let state = loop {

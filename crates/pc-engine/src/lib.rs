@@ -86,7 +86,8 @@ pub use mapcurve::{
 pub use mapfix::MapAsRoot;
 pub use mapiter::IteratedMap;
 pub use model::{
-    DdeModel, Evaluator, ModelEval, build, build_allowing_t, build_dde, check_tables, model_refusal,
+    DdeModel, Evaluator, Lowered, ModelEval, build, build_allowing_t, build_dde, check_tables,
+    model_refusal,
 };
 pub use normal::{
     GH_NORMALIZATION, H_NORMALIZATION, LP_NORMALIZATION, first_lyapunov, fold_coefficient,
@@ -99,6 +100,6 @@ pub use refine::{
     BpSystem, DefiningSystem, HopfSystem, LpSystem, MAX_REFINE_ITERS, NewtonResult, NewtonStep,
     Refined, newton, refine_special, refine_specials,
 };
-pub use run::{Run, RunKind, RunSpec, RunState, Status};
+pub use run::{ModelSource, Run, RunKind, RunSpec, RunState, Status};
 pub use switch::{special_index, switch_bp};
 pub use tests_fn::{HopfZero, classify_h_zero};

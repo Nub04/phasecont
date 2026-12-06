@@ -83,7 +83,7 @@ pub unsafe extern "C" fn model_from_ode(
             *slot = into_c_string(&s);
         }
         let parsed = outcome.result?;
-        let handle = ModelHandle::new(parsed.model, parsed.info, parsed.names, parsed.ir)?;
+        let handle = ModelHandle::new(parsed.lowered, parsed.names, parsed.text)?;
         *out_model = registry::insert(handle);
         Ok(())
     })
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn run_start(
         let kind = problem.kind;
         // The aux count of the model, or 0 when the key `aux` is off (round E, SPEC 10).
         let naux = problem.n_aux;
-        let spec = problem.into_spec(Arc::clone(&h.model), Arc::clone(&h.info), evaluator);
+        let spec = problem.into_spec(h.source(), evaluator);
         let run = Run::start(spec);
         *out_run = registry::insert(RunHandle {
             run,

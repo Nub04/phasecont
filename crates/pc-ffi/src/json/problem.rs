@@ -10,14 +10,13 @@ use pc_engine::{
     CYCLE_LABELS, CurveSetup, CycleCurveStart, CycleSetup, CycleStart, EpSetup, Evaluator,
     HOM_CURVE_LABELS, HOPF_CURVE_LABELS, HomStart, HomStartKind, HopfStart, IvpOptions,
     LP_CURVE_LABELS, LPC_CURVE_LABELS, MAP_LP_CURVE_LABELS, MAP_NS_CURVE_LABELS,
-    MAP_PD_CURVE_LABELS, NCOL_RANGE, NS_CURVE_LABELS, Options, PD_CURVE_LABELS, PdStart,
-    RootOptions, RunKind, RunSpec,
+    MAP_PD_CURVE_LABELS, ModelSource, NCOL_RANGE, NS_CURVE_LABELS, Options, PD_CURVE_LABELS,
+    PdStart, RootOptions, RunKind, RunSpec,
 };
 use pc_engine::{DdeFloquetOptions, DdeHopfExtras, DdeMeshAdapt};
 use pc_ir::IrModel;
-use pc_ode::{Model, ModelInfo, ModelKind};
+use pc_ode::ModelKind;
 use serde_json::{Map, Value};
-use std::sync::Arc;
 
 /// What a run follows: an equilibrium branch, the curve of fold (LP) or Hopf points of two
 /// parameters, a branch of periodic orbits (LC), or the curve of LPC, PD or NS points of
@@ -458,17 +457,11 @@ impl Problem {
     }
 
     /// The run to start, with the start taken from `setup` as it is now.
-    pub fn into_spec(
-        self,
-        model: impl Into<Arc<Model>>,
-        info: impl Into<Arc<ModelInfo>>,
-        evaluator: Evaluator,
-    ) -> RunSpec {
-        let (model, info): (Arc<Model>, Arc<ModelInfo>) = (model.into(), info.into());
+    pub fn into_spec(self, source: ModelSource, evaluator: Evaluator) -> RunSpec {
         let kind = self.run_kind();
         match kind {
             RunKind::Ep => {
-                let mut spec = RunSpec::new(model, info, evaluator, self.setup, self.opts);
+                let mut spec = RunSpec::from_source(source, evaluator, self.setup, self.opts);
                 spec.switch_at = self.switch;
                 spec.iterate = self.iterate;
                 spec.pd_start = self.pd_start;
@@ -476,7 +469,7 @@ impl Problem {
             }
             RunKind::DdeCycle { .. } => {
                 // The special point to switch at stays in `switch_at`, as on an EP run.
-                let mut spec = RunSpec::new(model, info, evaluator, self.setup, self.opts);
+                let mut spec = RunSpec::from_source(source, evaluator, self.setup, self.opts);
                 spec.kind = kind;
                 spec.switch_at = self.switch;
                 spec
@@ -485,12 +478,12 @@ impl Problem {
             | RunKind::Iter { .. }
             | RunKind::DdeEq(_)
             | RunKind::DdeHopf { .. } => {
-                let mut spec = RunSpec::new(model, info, evaluator, self.setup, self.opts);
+                let mut spec = RunSpec::from_source(source, evaluator, self.setup, self.opts);
                 spec.kind = kind;
                 spec
             }
             curve => {
-                let mut spec = RunSpec::curve(model, info, evaluator, curve, self.opts);
+                let mut spec = RunSpec::curve_from_source(source, evaluator, curve, self.opts);
                 spec.iterate = self.iterate;
                 spec
             }

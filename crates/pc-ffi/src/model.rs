@@ -8,12 +8,12 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 
 use pc_engine::{
-    EngineError, EpSetup, Evaluator, IteratedMap, MapAsRoot, ModelEval, Options, build_allowing_t,
-    build_dde, check_tables, engine_kinds, entry_symbol, equilibrium, model_refusal,
+    EngineError, EpSetup, Evaluator, IteratedMap, Lowered, MapAsRoot, ModelEval, ModelSource,
+    Options, engine_kinds, entry_symbol, equilibrium,
 };
 use pc_ensemble::Precision;
 use pc_ensemble::job::{NATIVE_FRAME_LIMIT, NativeRhs};
@@ -23,6 +23,7 @@ use pc_ode::{Model, ModelInfo, ModelKind};
 
 use crate::barrier::guarded;
 use crate::error::{Error, MAP_MODEL, Result, bad_arg};
+use crate::parse::reparse;
 use crate::registry::Handle;
 
 /// Stack of the model thread. Cranelift and the lowering recurse deeply.
@@ -198,13 +199,22 @@ pub(crate) fn compile_error(e: EngineError, delay: bool) -> Error {
     }
 }
 
+/// The expanded model and its info, which only the fallback evaluator needs.
+pub(crate) type Tree = (Arc<Model>, Arc<ModelInfo>);
+
 pub(crate) struct ModelHandle {
-    /// The expanded model, cloned for each run. The model thread shares it and `info`, so
-    /// one copy of each stays in memory.
-    pub model: Arc<Model>,
-    pub info: Arc<ModelInfo>,
-    /// The lowered model. A run reads its names and defaults to check a problem.
+    /// The lowered model and what a build needs besides it. The handle keeps no expanded
+    /// tree (SPEC 8aj-1): every evaluator but the fallback one, and every run, starts from
+    /// a clone of the lowered model. The model thread and the runs share it.
+    pub lowered: Arc<Lowered>,
+    /// The lowered model, `lowered.ir()`. A run reads its names and defaults to check a
+    /// problem.
     pub ir: Arc<IrModel>,
+    /// The model text, which the first fallback compile parses again for [`Self::tree`].
+    text: Arc<str>,
+    /// The expanded tree of `text`, set by the first fallback compile and kept from then on,
+    /// since a fallback evaluator walks it. The model thread shares it.
+    tree: Arc<OnceLock<Tree>>,
     pub names: Names,
     /// True for a model with `delay(...)` calls (SPEC 8s). Only an "EP" run takes one.
     pub delay: bool,
@@ -252,27 +262,27 @@ fn gone() -> Error {
 }
 
 impl ModelHandle {
-    /// Starts the model thread. It shares the model with the handle.
-    pub fn new(model: Model, info: ModelInfo, names: Names, ir: IrModel) -> Result<ModelHandle> {
+    /// Starts the model thread. It shares the lowered model with the handle.
+    pub fn new(lowered: Lowered, names: Names, text: String) -> Result<ModelHandle> {
         let (tx, rx) = mpsc::channel();
         let max_frame = Arc::new(AtomicU32::new(0));
         let evaluator = Arc::new(Mutex::new(None));
+        let lowered = Arc::new(lowered);
+        let ir = Arc::clone(lowered.ir());
         let delay = !ir.delays.is_empty();
-        let map = info.kind == ModelKind::Map;
+        let map = lowered.kind() == ModelKind::Map;
         // A delay model is built with `build_dde`, which requires an autonomous model, and
         // any other with `build_allowing_t`; the compile request below makes the same check.
-        let refusal = model_refusal(&model, &info, &ir, delay).map(|e| {
+        let refusal = lowered.refusal(delay).map(|e| {
             let e = compile_error(e, delay);
             (e.code(), e.to_string())
         });
-        let ir = Arc::new(ir);
-        let model = Arc::new(model);
-        let info = Arc::new(info);
+        let tree = Arc::new(OnceLock::new());
         #[cfg(test)]
         let panic_in_native = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ctx = Context {
-            model: Arc::clone(&model),
-            info: Arc::clone(&info),
+            lowered: Arc::clone(&lowered),
+            tree: Arc::clone(&tree),
             ir: Arc::clone(&ir),
             delay,
             warm_x: names.init.clone(),
@@ -289,9 +299,10 @@ impl ModelHandle {
             .spawn(move || serve(ctx, rx))
             .map_err(|e| Error::Internal(format!("cannot start the model thread: {e}")))?;
         Ok(ModelHandle {
-            model,
-            info,
+            lowered,
             ir,
+            text: Arc::from(text),
+            tree,
             names,
             delay,
             map,
@@ -358,7 +369,30 @@ impl ModelHandle {
         Ok(())
     }
 
+    /// The expanded tree, parsed again from the text on the first call (on a thread whose
+    /// stack fits the depth of the tree) and kept.
+    pub fn tree(&self) -> Result<Tree> {
+        if let Some(t) = self.tree.get() {
+            return Ok(t.clone());
+        }
+        let (model, info) = reparse(Arc::clone(&self.text))?;
+        let _ = self.tree.set((Arc::new(model), Arc::new(info)));
+        Ok(self.tree.get().expect("set above").clone())
+    }
+
+    /// What a run builds its evaluator from: the lowered model, and the tree once a
+    /// fallback compile has parsed it.
+    pub fn source(&self) -> ModelSource {
+        ModelSource::Lowered {
+            lowered: Arc::clone(&self.lowered),
+            tree: self.tree.get().cloned(),
+        }
+    }
+
     pub fn compile(&self, which: Build) -> Result<()> {
+        if matches!(which, Build::Fallback) {
+            self.tree()?;
+        }
         match self.call(Request::Compile(which))? {
             Reply::Compiled => Ok(()),
             _ => Err(Error::Internal("unexpected reply to compile".into())),
@@ -485,7 +519,8 @@ impl ModelHandle {
                 let r = guarded(|| {
                     hook.check(j)?;
                     if ev.is_none() {
-                        ev = Some(build_allowing_t(&self.model, &self.info, which.clone())?);
+                        let tree = self.tree.get().map(|(m, i)| (&**m, &**i));
+                        ev = Some(self.lowered.build(tree, which.clone(), false)?);
                     }
                     let ev = ev.as_deref_mut().expect("built above");
                     one_start(ev, self.map, &u0[j * n..(j + 1) * n], &p, &opts, iterate)
@@ -726,8 +761,9 @@ fn one_start(
 
 /// What the model thread owns besides the evaluator.
 struct Context {
-    model: Arc<Model>,
-    info: Arc<ModelInfo>,
+    lowered: Arc<Lowered>,
+    /// The handle's expanded tree, set before a fallback compile reaches this thread.
+    tree: Arc<OnceLock<Tree>>,
     /// A delay model compiles through `build_dde`.
     delay: bool,
     /// The declared start and parameters, used to compile `F` at once.
@@ -809,7 +845,7 @@ impl Context {
         if let Some(t) = self.tag.get() {
             return Ok(t);
         }
-        let t = emit_model(&self.model, &self.info)?.tag;
+        let t = emit_model(&self.ir)?.tag;
         self.tag.set(Some(t));
         Ok(t)
     }
@@ -845,14 +881,18 @@ fn handle(
                     lib,
                 },
             };
+            let tree = ctx.tree.get().map(|(m, i)| (&**m, &**i));
             let mut built = if ctx.delay {
                 // The hidden delay slots follow the declared parameters, then `t`.
-                let dm = build_dde(&ctx.model, &ctx.info, which.clone())
+                let dm = ctx
+                    .lowered
+                    .build_dde(tree, which.clone())
                     .map_err(|e| compile_error(e, true))?;
                 p.resize(p.len() + dm.delays.len(), 0.0);
                 dm.eval
             } else {
-                build_allowing_t(&ctx.model, &ctx.info, which.clone())
+                ctx.lowered
+                    .build(tree, which.clone(), false)
                     .map_err(|e| compile_error(e, false))?
             };
             // The JIT compiles an entry on its first call. Run `F` once so that the
@@ -874,8 +914,8 @@ fn handle(
         }
         Request::EmitC(dir) => {
             // `evaluator: "none"` builds nothing that would make this check.
-            check_tables(&ctx.model, &ctx.info)?;
-            let (path, tag) = write_c(&ctx.model, &ctx.info, &dir)?;
+            ctx.lowered.check_tables()?;
+            let (path, tag) = write_c(&ctx.ir, &dir)?;
             ctx.tag.set(Some(tag));
             Ok(Reply::CFile(path))
         }
@@ -896,7 +936,7 @@ fn handle(
             // fixed point are its multipliers (SPEC 8v and 8y). k = 1 evaluates F itself, and
             // an ODE always has k = 1.
             let mut it = IteratedMap::new(ev, iterate);
-            let u = newton(&mut it, ctx.info.kind == ModelKind::Map, &setup, &opts)?;
+            let u = newton(&mut it, ctx.lowered.kind() == ModelKind::Map, &setup, &opts)?;
             let eig = eigen_at(&mut it, &u, &setup.params)?;
             Ok(Reply::Equilibrium(Equilibrium { u, eig }))
         }
@@ -914,7 +954,7 @@ fn handle(
                     "equilibrium_many: u0 is not whole columns".into(),
                 ));
             }
-            let map = ctx.info.kind == ModelKind::Map;
+            let map = ctx.lowered.kind() == ModelKind::Map;
             let mut out = Vec::with_capacity(u0.len() / n);
             for (j, c) in u0.chunks_exact(n).enumerate() {
                 hook.check(j)?;
@@ -975,10 +1015,10 @@ fn handle(
     }
 }
 
-/// Lowers the model and emits C for every entry in `engine_kinds`, with the load tag.
-fn emit_model(model: &Model, info: &ModelInfo) -> Result<pc_codegen::EmittedC> {
-    let mut ir =
-        pc_ir::lower(model, info).map_err(|errs| Error::Model(pc_ir::join_messages(&errs)))?;
+/// Emits C for every entry in `engine_kinds` of a clone of the lowered model `lowered`, with
+/// the load tag. The handle refuses `emit_c` for a delay model before it gets here.
+fn emit_model(lowered: &IrModel) -> Result<pc_codegen::EmittedC> {
+    let mut ir = lowered.clone();
     let kinds = engine_kinds();
     let mut entries = Vec::with_capacity(kinds.len());
     for k in &kinds {
@@ -997,8 +1037,8 @@ fn emit_model(model: &Model, info: &ModelInfo) -> Result<pc_codegen::EmittedC> {
 /// Writes the C text of the model to `<dir>/pc_model_<hash>.c`, creating `dir` if it is
 /// missing. The file name hashes the text with FNV-1a 64, which must not change between
 /// releases. Returns the path and the load tag.
-fn write_c(model: &Model, info: &ModelInfo, dir: &Path) -> Result<(PathBuf, u64)> {
-    let c = emit_model(model, info)?;
+fn write_c(lowered: &IrModel, dir: &Path) -> Result<(PathBuf, u64)> {
+    let c = emit_model(lowered)?;
     let path = dir.join(format!(
         "pc_model_{:016x}.c",
         pc_codegen::fnv1a64(c.text.as_bytes())
@@ -1029,20 +1069,20 @@ mod tests {
 
     fn handle_of(text: &str) -> ModelHandle {
         let p = parsed(text);
-        ModelHandle::new(p.model, p.info, p.names, p.ir).unwrap()
+        ModelHandle::new(p.lowered, p.names, p.text).unwrap()
     }
 
     fn context_of(text: &str) -> Context {
         let p = parsed(text);
         Context {
-            delay: !p.ir.delays.is_empty(),
+            delay: !p.lowered.ir().delays.is_empty(),
             warm_x: p.names.init.clone(),
             warm_p: p.names.par_values.clone(),
             max_frame: Arc::new(AtomicU32::new(0)),
             evaluator: Arc::new(Mutex::new(None)),
-            ir: Arc::new(p.ir),
-            model: Arc::new(p.model),
-            info: Arc::new(p.info),
+            ir: Arc::clone(p.lowered.ir()),
+            lowered: Arc::new(p.lowered),
+            tree: Arc::new(OnceLock::new()),
             tag: Cell::new(None),
             panic_in_native: Arc::new(AtomicBool::new(false)),
         }
@@ -1151,39 +1191,85 @@ mod tests {
     }
 
     #[test]
-    fn the_handle_and_the_model_thread_share_one_model() {
+    fn the_handle_keeps_no_tree_until_a_fallback_compile() {
         let h = handle_of(VDP);
-        // One reference in the handle and one in the model thread's context: the expanded
-        // model and its info are not copied for the thread.
-        assert_eq!(Arc::strong_count(&h.model), 2);
-        assert_eq!(Arc::strong_count(&h.info), 2);
-        // A compile runs on the model thread from its reference, and leaves both shared.
+        // One reference in the handle and one in the model thread's context: the lowered
+        // model is not copied for the thread, and no expanded tree is kept.
+        assert_eq!(Arc::strong_count(&h.lowered), 2);
+        assert!(h.tree.get().is_none());
+        // A JIT compile builds from a clone of the lowered model and parses nothing.
         h.compile(Build::Jit).unwrap();
-        assert_eq!(Arc::strong_count(&h.model), 2);
-        assert_eq!(Arc::strong_count(&h.info), 2);
+        assert_eq!(Arc::strong_count(&h.lowered), 2);
+        assert!(h.tree.get().is_none());
+        // The fallback evaluator walks the tree: the compile parses the text once and keeps
+        // the tree, also after a later JIT compile.
+        h.compile(Build::Fallback).unwrap();
+        let first = h.tree().unwrap();
+        h.compile(Build::Jit).unwrap();
+        h.compile(Build::Fallback).unwrap();
+        let again = h.tree().unwrap();
+        assert!(Arc::ptr_eq(&first.0, &again.0));
+        assert!(Arc::ptr_eq(&first.1, &again.1));
     }
 
     #[test]
-    fn a_run_spec_shares_the_model_of_its_handle() {
+    fn the_tree_parsed_again_is_the_tree_of_the_load() {
+        for text in [
+            VDP,
+            HUTCH,
+            "par a=1\ntable h % 3 0 2 t^2\nx'=-a*x+h(x)\ndone\n",
+        ] {
+            let mut map = pc_ode::SourceMap::new();
+            let file = map.add("model.ode", text);
+            let loaded = pc_ode::load_expanded(file, &mut map, &mut pc_ode::MapLoader::new());
+            assert!(
+                !loaded
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == pc_ode::Severity::Error),
+                "{text}"
+            );
+            let (model, info) = reparse(Arc::from(text)).unwrap();
+            assert_eq!(model, loaded.expanded, "{text}");
+            assert_eq!(info, loaded.info, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_run_spec_shares_the_lowered_model_of_its_handle() {
         use crate::json::problem::{Mode, parse_problem};
         let h = handle_of(VDP);
         let v = serde_json::json!({"type": "IVP", "tspan": [0, 1]});
-        let problem = parse_problem(&v, &h.ir, Mode::Abi).unwrap();
-        // As `api::run_start` passes them: the run reads the handle's model, with no copy.
-        let spec = problem.into_spec(
-            Arc::clone(&h.model),
-            Arc::clone(&h.info),
-            pc_engine::Evaluator::Fallback,
-        );
-        assert!(Arc::ptr_eq(&spec.model, &h.model));
-        assert!(Arc::ptr_eq(&spec.info, &h.info));
-        assert_eq!(Arc::strong_count(&h.model), 3);
+        let spec_of = |h: &ModelHandle| {
+            let problem = parse_problem(&v, &h.ir, Mode::Abi).unwrap();
+            // As `api::run_start` passes it: the run reads the handle's lowered model, with
+            // no copy, and the tree once a fallback compile has parsed it.
+            problem.into_spec(h.source(), pc_engine::Evaluator::Fallback)
+        };
+        let spec = spec_of(&h);
+        match &spec.source {
+            ModelSource::Lowered { lowered, tree } => {
+                assert!(Arc::ptr_eq(lowered, &h.lowered));
+                assert!(tree.is_none());
+            }
+            ModelSource::Tree { .. } => panic!("the handle has no tree to pass"),
+        }
+        assert_eq!(Arc::strong_count(&h.lowered), 3);
         drop(spec);
-        assert_eq!(Arc::strong_count(&h.model), 2);
+        assert_eq!(Arc::strong_count(&h.lowered), 2);
+        h.compile(Build::Fallback).unwrap();
+        let spec = spec_of(&h);
+        let ModelSource::Lowered {
+            tree: Some(tree), ..
+        } = &spec.source
+        else {
+            panic!("a fallback compile parses the tree");
+        };
+        assert!(Arc::ptr_eq(&tree.0, &h.tree().unwrap().0));
     }
 
     #[test]
-    fn a_run_started_through_the_abi_shares_the_model_of_its_handle() {
+    fn a_run_started_through_the_abi_shares_the_lowered_model_of_its_handle() {
         let id = registry::insert(handle_of(VDP));
         let h = registry::get::<ModelHandle>(id).unwrap();
         h.compile(Build::Jit).unwrap();
@@ -1207,14 +1293,13 @@ mod tests {
             )
         };
         assert_eq!(rc, 0);
-        // The handle, the model thread and the run: one model, three references.
-        assert_eq!(Arc::strong_count(&h.model), 3);
-        assert_eq!(Arc::strong_count(&h.info), 3);
+        // The handle, the model thread and the run: one lowered model, three references.
+        assert_eq!(Arc::strong_count(&h.lowered), 3);
+        assert!(h.tree.get().is_none());
         assert_eq!(crate::api::run_cancel(run), 0);
         // Freeing the run cancels it and waits for its worker, which drops the spec.
         assert_eq!(crate::api::free_handle(run), 0);
-        assert_eq!(Arc::strong_count(&h.model), 2);
-        assert_eq!(Arc::strong_count(&h.info), 2);
+        assert_eq!(Arc::strong_count(&h.lowered), 2);
         assert_eq!(crate::api::free_handle(id), 0);
     }
 

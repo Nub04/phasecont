@@ -100,6 +100,10 @@ pub struct LowerStats {
     pub table_evals: usize,
 }
 
+/// A clone is a separate model: [`IrModel::entry`] and the derivatives add nodes to the
+/// clone only, so a caller that keeps a lowered model to build evaluators from clones it
+/// for each one.
+#[derive(Clone)]
 pub struct IrModel {
     /// Counts taken while lowering.
     pub stats: LowerStats,

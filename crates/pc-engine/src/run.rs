@@ -36,7 +36,7 @@ use crate::lpcurve::continue_lp_curve;
 use crate::mapcurve::{continue_map_lp_curve, continue_map_ns_curve, continue_map_pd_curve};
 use crate::mapfix::MapAsRoot;
 use crate::mapiter::IteratedMap;
-use crate::model::{Evaluator, build, build_allowing_t, build_dde};
+use crate::model::{DdeModel, Evaluator, Lowered, ModelEval, build, build_allowing_t, build_dde};
 use crate::panic::{clear_last_panic, install_hook, mark_worker, payload_message, take_last_panic};
 use crate::rows::Rows;
 use crate::switch::{pd_start, special_index, switch_bp, switch_pd};
@@ -123,12 +123,63 @@ pub enum RunKind {
     MapNsCurve(CurveSetup),
 }
 
-/// What to run. The worker lowers and compiles the model on its own thread. It only reads
-/// the model and its info, so a caller that keeps them shares them through the `Arc`s.
+/// The model a run builds its evaluator from, on the worker thread.
+#[derive(Clone, Debug)]
+pub enum ModelSource {
+    /// The expanded model and its info; the worker lowers it. It only reads them, so a
+    /// caller that keeps them shares them through the `Arc`s.
+    Tree {
+        model: Arc<Model>,
+        info: Arc<ModelInfo>,
+    },
+    /// A lowered model; the worker clones it. `tree` is the expanded model and its info of
+    /// the same text, which only `Evaluator::Fallback` needs.
+    Lowered {
+        lowered: Arc<Lowered>,
+        tree: Option<(Arc<Model>, Arc<ModelInfo>)>,
+    },
+}
+
+impl ModelSource {
+    pub fn kind(&self) -> pc_ode::ModelKind {
+        match self {
+            ModelSource::Tree { info, .. } => info.kind,
+            ModelSource::Lowered { lowered, .. } => lowered.kind(),
+        }
+    }
+
+    /// [`build`] (`require_autonomous`) or [`build_allowing_t`].
+    fn build(
+        &self,
+        which: Evaluator,
+        require_autonomous: bool,
+    ) -> Result<Box<dyn ModelEval>, EngineError> {
+        match self {
+            ModelSource::Tree { model, info } if require_autonomous => build(model, info, which),
+            ModelSource::Tree { model, info } => build_allowing_t(model, info, which),
+            ModelSource::Lowered { lowered, tree } => {
+                let tree = tree.as_ref().map(|(m, i)| (&**m, &**i));
+                lowered.build(tree, which, require_autonomous)
+            }
+        }
+    }
+
+    /// [`build_dde`].
+    fn build_dde(&self, which: Evaluator) -> Result<DdeModel, EngineError> {
+        match self {
+            ModelSource::Tree { model, info } => build_dde(model, info, which),
+            ModelSource::Lowered { lowered, tree } => {
+                let tree = tree.as_ref().map(|(m, i)| (&**m, &**i));
+                lowered.build_dde(tree, which)
+            }
+        }
+    }
+}
+
+/// What to run. The worker builds the evaluator from `source` on its own thread.
 #[derive(Clone, Debug)]
 pub struct RunSpec {
-    pub model: Arc<Model>,
-    pub info: Arc<ModelInfo>,
+    pub source: ModelSource,
     pub evaluator: Evaluator,
     pub kind: RunKind,
     /// Start of an `Ep` run. A curve run ignores it.
@@ -161,9 +212,22 @@ impl RunSpec {
         setup: EpSetup,
         opts: Options,
     ) -> RunSpec {
-        RunSpec {
+        let source = ModelSource::Tree {
             model: model.into(),
             info: info.into(),
+        };
+        RunSpec::from_source(source, evaluator, setup, opts)
+    }
+
+    /// [`RunSpec::new`] for any [`ModelSource`].
+    pub fn from_source(
+        source: ModelSource,
+        evaluator: Evaluator,
+        setup: EpSetup,
+        opts: Options,
+    ) -> RunSpec {
+        RunSpec {
+            source,
             evaluator,
             kind: RunKind::Ep,
             setup,
@@ -185,9 +249,22 @@ impl RunSpec {
         kind: RunKind,
         opts: Options,
     ) -> RunSpec {
-        let mut spec = RunSpec::new(
-            model,
-            info,
+        let source = ModelSource::Tree {
+            model: model.into(),
+            info: info.into(),
+        };
+        RunSpec::curve_from_source(source, evaluator, kind, opts)
+    }
+
+    /// [`RunSpec::curve`] for any [`ModelSource`].
+    pub fn curve_from_source(
+        source: ModelSource,
+        evaluator: Evaluator,
+        kind: RunKind,
+        opts: Options,
+    ) -> RunSpec {
+        let mut spec = RunSpec::from_source(
+            source,
             evaluator,
             EpSetup::new(0, Vec::new(), Vec::new()),
             opts,
@@ -481,7 +558,7 @@ fn body(shared: &Shared, spec: RunSpec) -> RunState {
     // A fixed point problem of a map runs on `G = F - x` (SPEC section 8v) and the curves of
     // fixed points on `F` itself (SPEC section 8w); every other problem would read `F` as a
     // vector field.
-    let map = spec.info.kind == pc_ode::ModelKind::Map;
+    let map = spec.source.kind() == pc_ode::ModelKind::Map;
     let map_curve = matches!(
         spec.kind,
         RunKind::MapLpCurve(_) | RunKind::MapPdCurve(_) | RunKind::MapNsCurve(_)
@@ -556,11 +633,8 @@ fn body(shared: &Shared, spec: RunSpec) -> RunState {
         _ => {}
     }
     // Only an initial value run and an iteration may depend on t.
-    let built = if matches!(spec.kind, RunKind::Ivp { .. } | RunKind::Iter { .. }) {
-        build_allowing_t(&spec.model, &spec.info, spec.evaluator)
-    } else {
-        build(&spec.model, &spec.info, spec.evaluator)
-    };
+    let allow_t = matches!(spec.kind, RunKind::Ivp { .. } | RunKind::Iter { .. });
+    let built = spec.source.build(spec.evaluator, !allow_t);
     let model = match built {
         Ok(m) => m,
         Err(e) => return finish(shared, Err(e)),
@@ -635,7 +709,7 @@ fn body(shared: &Shared, spec: RunSpec) -> RunState {
 /// Follows the equilibrium branch of a delay equation (SPEC 8s). The engine returns the branch in
 /// one piece, so branch 0 stays empty until the end and a cancelled run keeps no points.
 fn body_dde(shared: &Shared, spec: RunSpec, roots: RootOptions) -> RunState {
-    let mut model = match build_dde(&spec.model, &spec.info, spec.evaluator) {
+    let mut model = match spec.source.build_dde(spec.evaluator) {
         Ok(m) => m,
         Err(e) => return finish(shared, Err(e)),
     };
@@ -694,7 +768,7 @@ fn body_dde_cycle(shared: &Shared, spec: RunSpec) -> RunState {
             )),
         );
     }
-    let mut model = match build_dde(&spec.model, &spec.info, spec.evaluator) {
+    let mut model = match spec.source.build_dde(spec.evaluator) {
         Ok(m) => m,
         Err(e) => return finish(shared, Err(e)),
     };
@@ -857,7 +931,7 @@ fn body_dde_hopf(
     omega: f64,
     extras: HopfExtras,
 ) -> RunState {
-    let mut model = match build_dde(&spec.model, &spec.info, spec.evaluator) {
+    let mut model = match spec.source.build_dde(spec.evaluator) {
         Ok(m) => m,
         Err(e) => return finish(shared, Err(e)),
     };

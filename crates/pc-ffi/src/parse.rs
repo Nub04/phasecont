@@ -1,6 +1,8 @@
 //! Parsing a model on its own thread and shaping the diagnostics for the C ABI.
 
 use pc_ode::lexer::{TOO_MANY_LINES, TOO_MANY_TOKENS};
+use std::sync::Arc;
+
 use pc_ode::{MapLoader, SourceMap, load_expanded};
 use serde_json::{Value, json};
 
@@ -23,11 +25,13 @@ const PARSE_STACK: usize = 8 * 1024 * 1024;
 /// The name the model text goes by in diagnostics. MATLAB swaps in the real path.
 const FILE_NAME: &str = "model.ode";
 
+/// A loaded model without its expanded tree, which the parse thread drops (SPEC 8aj-1).
 pub(crate) struct Parsed {
-    pub model: pc_ode::Model,
-    pub info: pc_ode::ModelInfo,
     pub names: Names,
-    pub ir: pc_ir::IrModel,
+    pub lowered: pc_engine::Lowered,
+    /// The model text, for the fallback evaluator, which walks the expanded tree and so
+    /// parses the text again.
+    pub text: String,
 }
 
 /// The diagnostics come back whether or not the model loaded.
@@ -41,7 +45,36 @@ pub(crate) fn parse_model(text: String) -> Result<Outcome> {
     let t = std::thread::Builder::new()
         .name("pckern-parse".into())
         .stack_size(PARSE_STACK)
-        .spawn(move || guarded(|| Ok(parse_inline(&text))))
+        .spawn(move || guarded(|| Ok(parse_inline(text))))
+        .map_err(|e| Error::Internal(format!("cannot start the parse thread: {e}")))?;
+    t.join()
+        .map_err(|_| Error::Internal("the parse thread ended without a result".into()))?
+}
+
+/// Parses `text` again on a thread named `pckern-parse` and returns the expanded model and
+/// its info, for the fallback evaluator. The text loaded before, so the result is the
+/// tree that load saw: the parse reads the text alone.
+pub(crate) fn reparse(text: Arc<str>) -> Result<(pc_ode::Model, pc_ode::ModelInfo)> {
+    let t = std::thread::Builder::new()
+        .name("pckern-parse".into())
+        .stack_size(PARSE_STACK)
+        .spawn(move || {
+            guarded(|| {
+                let mut map = SourceMap::new();
+                let file = map.add(FILE_NAME, &*text);
+                let loaded = load_expanded(file, &mut map, &mut MapLoader::new());
+                if loaded
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == pc_ode::Severity::Error)
+                {
+                    return Err(Error::Internal(
+                        "the model text no longer parses without errors".into(),
+                    ));
+                }
+                Ok((loaded.expanded, loaded.info))
+            })
+        })
         .map_err(|e| Error::Internal(format!("cannot start the parse thread: {e}")))?;
     t.join()
         .map_err(|_| Error::Internal("the parse thread ended without a result".into()))?
@@ -127,9 +160,9 @@ fn option_pairs(model: &pc_ode::Model) -> Vec<(String, String)> {
     out
 }
 
-fn parse_inline(text: &str) -> Outcome {
+fn parse_inline(text: String) -> Outcome {
     let mut map = SourceMap::new();
-    let file = map.add(FILE_NAME, text);
+    let file = map.add(FILE_NAME, text.as_str());
     // The ABI gets text only, so an `#include` cannot be read and is reported as an error.
     let loaded = load_expanded(file, &mut map, &mut MapLoader::new());
     let mut diag = diag::value(FILE_NAME, &map, &loaded);
@@ -142,30 +175,34 @@ fn parse_inline(text: &str) -> Outcome {
             result: Err(Error::Model(msg)),
         };
     }
+    drop(map);
     let result = match lower_either(&loaded.expanded, &loaded.info) {
         Ok(ir) => {
             // A delay model lists its user parameters only. The hidden delay slots come after
             // them in the IR and are not part of any buffer the caller sees (SPEC 8s).
             let n_user = ir.n_user_params;
+            let names = Names {
+                states: ir.state_names.clone(),
+                parameters: ir.param_names[..n_user].to_vec(),
+                aux: ir.aux_names.clone(),
+                only: loaded.info.only.clone(),
+                init: ir.init.clone(),
+                par_values: ir.par_values[..n_user].to_vec(),
+                autonomous: ir.autonomous,
+                source_sha256: sha256_hex(text.as_bytes()),
+                options: option_pairs(&loaded.expanded),
+            };
+            let lowered = pc_engine::Lowered::new(&loaded.expanded, &loaded.info, ir);
             Ok(Parsed {
-                names: Names {
-                    states: ir.state_names.clone(),
-                    parameters: ir.param_names[..n_user].to_vec(),
-                    aux: ir.aux_names.clone(),
-                    only: loaded.info.only.clone(),
-                    init: ir.init.clone(),
-                    par_values: ir.par_values[..n_user].to_vec(),
-                    autonomous: ir.autonomous,
-                    source_sha256: sha256_hex(text.as_bytes()),
-                    options: option_pairs(&loaded.expanded),
-                },
-                ir,
-                model: loaded.expanded,
-                info: loaded.info,
+                names,
+                lowered,
+                text,
             })
         }
         Err(errs) => Err(Error::Model(pc_ir::join_messages(&errs))),
     };
+    // The expanded tree is dropped here, on this thread, whose stack fits its depth.
+    drop(loaded);
     Outcome { diag, result }
 }
 
