@@ -1762,9 +1762,9 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
             let excluded = t.kind == TokenKind::Comment
                 || depth > 0
                 || (matches!(prev.kind, TokenKind::Num(_))
-                    && matches!(t.kind, TokenKind::Name(_) | TokenKind::LParen)
+                    && matches!(t.kind, TokenKind::Name | TokenKind::LParen)
                     && !t.preceded_by_blank)
-                || (matches!(prev.kind, TokenKind::Name(_))
+                || (matches!(prev.kind, TokenKind::Name)
                     && matches!(t.kind, TokenKind::LParen | TokenKind::LBracket))
                 || (matches!(prev.kind, TokenKind::Minus | TokenKind::Bang)
                     && !t.preceded_by_blank);
@@ -1778,7 +1778,7 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
             _ => {}
         }
         let new_text = match &t.kind {
-            TokenKind::Name(_)
+            TokenKind::Name
                 if i == 0 && matches!(class, LineClass::Keyword { abbreviate: true }) =>
             {
                 let mut word = text[..1].to_string();
@@ -1787,7 +1787,7 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
                 }
                 random_case(rng, &word)
             }
-            TokenKind::Name(_) if depth == 0 => random_case(rng, text),
+            TokenKind::Name if depth == 0 => random_case(rng, text),
             TokenKind::Num(_) if rng.chance(50) => text.replace('e', "E"),
             _ => text.to_string(),
         };

@@ -9,6 +9,8 @@
 //! Only ASCII letters, digits and `_` can appear in names and numbers, so
 //! every other character outside the punctuation list is a stray character.
 
+use std::borrow::Cow;
+
 use crate::diag::{Code, Diagnostic, FixIt, Keeper, QuickFix, Severity};
 use crate::parser::expr::clip;
 use crate::span::{FileId, Span};
@@ -57,15 +59,15 @@ pub const MAX_LINES: usize = 100_000;
 /// error included.
 pub const MAX_TOKENS: usize = 2_000_000;
 
-/// What a token is. Text is not stored, except for names: the spelling comes
-/// from the token's span.
+/// What a token is. Text is not stored: the spelling comes from the token's
+/// span, and the lookup key of a name is [`name_key`] of that spelling.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     /// A number literal with its value. A literal too large for `f64` still
     /// gives a token, with value infinity, next to its diagnostic.
     Num(f64),
-    /// A name. The string is the lower-case lookup key.
-    Name(String),
+    /// A name. Its lookup key is its text in lower case ([`name_key`]).
+    Name,
     /// `'`
     Quote,
     LParen,
@@ -114,6 +116,16 @@ pub enum TokenKind {
     Unknown,
     /// End of the text. Always the last token, with an empty span.
     Eof,
+}
+
+/// The lookup key of a name spelled `text`: `text` in ASCII lower case,
+/// borrowed when it has no upper-case letter.
+pub fn name_key(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// One token with its place in the text.
@@ -851,18 +863,98 @@ impl Lexer<'_, '_> {
                 break;
             }
         }
-        let key = self.text[start..i].to_ascii_lowercase();
         self.pos = i;
-        self.push(TokenKind::Name(key), start, i);
+        self.push(TokenKind::Name, start, i);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::TokenKind as Real;
     use super::*;
     use crate::diag::CODES;
 
     const F: FileId = FileId(0);
+
+    /// [`super::TokenKind`] with the key of a name and the value of a number, as the
+    /// parser reads them from the token's text, so that the tests compare names and
+    /// numbers as well as kinds.
+    #[derive(Debug, Clone, PartialEq)]
+    enum TokenKind {
+        Num(f64),
+        Name(String),
+        Quote,
+        LParen,
+        RParen,
+        LBracket,
+        RBracket,
+        LBrace,
+        RBrace,
+        Comma,
+        Eq,
+        Percent,
+        DotDot,
+        Plus,
+        Minus,
+        Star,
+        Slash,
+        Caret,
+        StarStar,
+        Lt,
+        Gt,
+        Le,
+        Ge,
+        EqEq,
+        Amp,
+        Pipe,
+        Bang,
+        Semicolon,
+        At,
+        Comment,
+        Newline,
+        Unknown,
+        Eof,
+    }
+
+    /// What token `t` of `text` is, with its key or value.
+    fn view(text: &str, t: &Token) -> TokenKind {
+        let spelling = &text[t.span.start()..t.span.end()];
+        match t.kind {
+            Real::Num(v) => TokenKind::Num(v),
+            Real::Name => TokenKind::Name(name_key(spelling).into_owned()),
+            Real::Quote => TokenKind::Quote,
+            Real::LParen => TokenKind::LParen,
+            Real::RParen => TokenKind::RParen,
+            Real::LBracket => TokenKind::LBracket,
+            Real::RBracket => TokenKind::RBracket,
+            Real::LBrace => TokenKind::LBrace,
+            Real::RBrace => TokenKind::RBrace,
+            Real::Comma => TokenKind::Comma,
+            Real::Eq => TokenKind::Eq,
+            Real::Percent => TokenKind::Percent,
+            Real::DotDot => TokenKind::DotDot,
+            Real::Plus => TokenKind::Plus,
+            Real::Minus => TokenKind::Minus,
+            Real::Star => TokenKind::Star,
+            Real::Slash => TokenKind::Slash,
+            Real::Caret => TokenKind::Caret,
+            Real::StarStar => TokenKind::StarStar,
+            Real::Lt => TokenKind::Lt,
+            Real::Gt => TokenKind::Gt,
+            Real::Le => TokenKind::Le,
+            Real::Ge => TokenKind::Ge,
+            Real::EqEq => TokenKind::EqEq,
+            Real::Amp => TokenKind::Amp,
+            Real::Pipe => TokenKind::Pipe,
+            Real::Bang => TokenKind::Bang,
+            Real::Semicolon => TokenKind::Semicolon,
+            Real::At => TokenKind::At,
+            Real::Comment => TokenKind::Comment,
+            Real::Newline => TokenKind::Newline,
+            Real::Unknown => TokenKind::Unknown,
+            Real::Eof => TokenKind::Eof,
+        }
+    }
 
     fn n(v: f64) -> TokenKind {
         TokenKind::Num(v)
@@ -879,13 +971,13 @@ mod tests {
             diags.is_empty(),
             "unexpected diagnostics for {text:?}: {diags:?}"
         );
-        kinds_of(&tokens)
+        kinds_of(text, &tokens)
     }
 
-    fn kinds_of(tokens: &[Token]) -> Vec<TokenKind> {
+    fn kinds_of(text: &str, tokens: &[Token]) -> Vec<TokenKind> {
         let (last, rest) = tokens.split_last().unwrap();
-        assert_eq!(last.kind, TokenKind::Eof);
-        rest.iter().map(|t| t.kind.clone()).collect()
+        assert_eq!(last.kind, Real::Eof);
+        rest.iter().map(|t| view(text, t)).collect()
     }
 
     fn slice<'a>(text: &'a str, t: &Token) -> &'a str {
@@ -899,7 +991,7 @@ mod tests {
 
     #[test]
     fn array_range_in_a_subscript() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(
             kinds("x[1..10]"),
             vec![name("x"), LBracket, n(1.0), DotDot, n(10.0), RBracket]
@@ -908,7 +1000,7 @@ mod tests {
 
     #[test]
     fn percent_range() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let expected = vec![Percent, LBracket, n(1.0), DotDot, n(3.0), RBracket];
         assert_eq!(kinds("%[1..3]"), expected);
         assert_eq!(kinds("%[1 .. 3]"), expected);
@@ -942,7 +1034,7 @@ mod tests {
 
     #[test]
     fn dot_dot_ends_a_number() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(kinds("1..10"), vec![n(1.0), DotDot, n(10.0)]);
         assert_eq!(kinds("1.5..10"), vec![n(1.5), DotDot, n(10.0)]);
         assert_eq!(kinds("1e2..3"), vec![n(100.0), DotDot, n(3.0)]);
@@ -950,7 +1042,7 @@ mod tests {
 
     #[test]
     fn e_is_an_exponent_only_before_a_digit() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(
             kinds("2exp(x)"),
             vec![n(2.0), name("exp"), LParen, name("x"), RParen]
@@ -967,8 +1059,8 @@ mod tests {
         let text = "2P.E.";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
-        assert_eq!(tokens[0].kind, n(2.0));
-        assert_eq!(tokens[1].kind, name("p.e."));
+        assert_eq!(view(text, &tokens[0]), n(2.0));
+        assert_eq!(view(text, &tokens[1]), name("p.e."));
         assert_eq!(slice(text, &tokens[1]), "P.E.");
         assert!(!tokens[1].preceded_by_blank);
 
@@ -978,23 +1070,23 @@ mod tests {
 
     #[test]
     fn dot_dot_ends_a_name() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(kinds("a..b"), vec![name("a"), DotDot, name("b")]);
         assert_eq!(kinds("a.b..c"), vec![name("a.b"), DotDot, name("c")]);
     }
 
     #[test]
     fn names_start_with_a_letter_only() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let (tokens, diags) = lex(F, "_x");
         assert_eq!(diags.len(), 1);
-        assert_eq!(tokens[0].kind, Unknown);
-        assert_eq!(tokens[1].kind, name("x"));
+        assert_eq!(view("_x", &tokens[0]), Unknown);
+        assert_eq!(view("_x", &tokens[1]), name("x"));
     }
 
     #[test]
     fn punctuation_and_operators() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(
             kinds("' ( ) [ ] { } , = % + - * / ^ < > & | ! @"),
             vec![
@@ -1010,7 +1102,7 @@ mod tests {
 
     #[test]
     fn two_character_operators_need_no_blank_inside() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(kinds("* *"), vec![Star, Star]);
         assert_eq!(blanks("* *"), vec![false, true, false]);
         assert_eq!(kinds("< ="), vec![Lt, Eq]);
@@ -1018,16 +1110,16 @@ mod tests {
         assert_eq!(kinds("= ="), vec![Eq, Eq]);
         let (tokens, diags) = lex(F, ". .");
         assert_eq!(diags.len(), 2);
-        assert_eq!(kinds_of(&tokens), vec![Unknown, Unknown]);
+        assert_eq!(kinds_of(". .", &tokens), vec![Unknown, Unknown]);
     }
 
     #[test]
     fn semicolon_separates_global_assignments() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let (tokens, diags) = lex(F, "{x=0;y=1}");
         assert!(diags.is_empty(), "{diags:#?}");
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of("{x=0;y=1}", &tokens),
             vec![
                 LBrace,
                 name("x"),
@@ -1045,14 +1137,14 @@ mod tests {
 
     #[test]
     fn bang_equals_is_two_tokens() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(kinds("a!=b"), vec![name("a"), Bang, Eq, name("b")]);
         assert_eq!(kinds("!d=1"), vec![Bang, name("d"), Eq, n(1.0)]);
     }
 
     #[test]
     fn ode_and_option_lines() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(
             kinds("x'=-x*y"),
             vec![name("x"), Quote, Eq, Minus, name("x"), Star, name("y")]
@@ -1074,12 +1166,12 @@ mod tests {
 
     #[test]
     fn newlines_have_one_token_each() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "a\nb\r\n\nc";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![name("a"), Newline, name("b"), Newline, Newline, name("c")]
         );
         assert_eq!(slice(text, &tokens[1]), "\n");
@@ -1099,17 +1191,17 @@ mod tests {
 
     #[test]
     fn continuation_is_a_blank() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "a\\\nb";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
-        assert_eq!(kinds_of(&tokens), vec![name("a"), name("b")]);
+        assert_eq!(kinds_of(text, &tokens), vec![name("a"), name("b")]);
         assert!(!tokens[0].preceded_by_blank);
         assert!(tokens[1].preceded_by_blank);
 
         let (tokens, diags) = lex(F, "a\\\r\nb");
         assert!(diags.is_empty());
-        assert_eq!(kinds_of(&tokens), vec![name("a"), name("b")]);
+        assert_eq!(kinds_of("a\\\r\nb", &tokens), vec![name("a"), name("b")]);
         assert!(tokens[1].preceded_by_blank);
 
         // A continuation then a real newline.
@@ -1162,12 +1254,12 @@ mod tests {
 
     #[test]
     fn comment_runs_to_the_end_of_the_line() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "x=1 # hi there\r\n#include foo.ode\n# last";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![
                 name("x"),
                 Eq,
@@ -1203,7 +1295,7 @@ mod tests {
             let (tokens, diags) = lex(F, text);
             assert!(diags.is_empty(), "{text:?}: {diags:#?}");
             assert_eq!(
-                kinds_of(&tokens),
+                kinds_of(text, &tokens),
                 vec![n(1.0), TokenKind::Plus, n(2.0)],
                 "{text:?}"
             );
@@ -1216,21 +1308,28 @@ mod tests {
         for text in ["1+\\", "1+\\ ", "1+\\\t "] {
             let (tokens, diags) = lex(F, text);
             assert!(diags.is_empty(), "{text:?}: {diags:#?}");
-            assert_eq!(kinds_of(&tokens), vec![n(1.0), TokenKind::Plus], "{text:?}");
+            assert_eq!(
+                kinds_of(text, &tokens),
+                vec![n(1.0), TokenKind::Plus],
+                "{text:?}"
+            );
         }
         // Blanks then a second line end do not continue it twice.
         let (tokens, _) = lex(F, "1\\ \n\n2");
-        assert_eq!(kinds_of(&tokens), vec![n(1.0), TokenKind::Newline, n(2.0)]);
+        assert_eq!(
+            kinds_of("1\\ \n\n2", &tokens),
+            vec![n(1.0), TokenKind::Newline, n(2.0)]
+        );
     }
 
     #[test]
     fn comment_stops_at_a_lone_cr() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "# a\rb\nc";
         let (tokens, _) = lex(F, text);
         assert_eq!(slice(text, &tokens[0]), "# a");
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![Comment, Newline, name("b"), Newline, name("c")]
         );
     }
@@ -1273,7 +1372,7 @@ mod tests {
             ("1+\\ x\n", vec![n(1.0), TokenKind::Plus]),
         ] {
             let (tokens, diags) = lex(F, text);
-            assert_eq!(kinds_of(&tokens), want, "{text:?}");
+            assert_eq!(kinds_of(text, &tokens), want, "{text:?}");
             assert!(!diags.is_empty(), "{text:?}");
             assert!(
                 diags
@@ -1282,10 +1381,7 @@ mod tests {
                 "{text:?}: {diags:#?}"
             );
             // The text and the line end are gone, the next token follows a blank.
-            if let Some(next) = tokens
-                .get(2)
-                .filter(|t| matches!(t.kind, TokenKind::Num(_)))
-            {
+            if let Some(next) = tokens.get(2).filter(|t| matches!(t.kind, Real::Num(_))) {
                 assert!(next.preceded_by_blank, "{text:?}");
             }
         }
@@ -1345,7 +1441,7 @@ mod tests {
         let (tokens, diags) = lex(F, &moved);
         assert!(diags.is_empty(), "{diags:#?}");
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(&moved, &tokens),
             vec![
                 name("x"),
                 TokenKind::Quote,
@@ -1365,7 +1461,7 @@ mod tests {
         let (tokens, diags) = lex(F, &deleted);
         assert!(diags.is_empty(), "{diags:#?}");
         let (want, _) = lex(F, text);
-        assert_eq!(kinds_of(&tokens), kinds_of(&want));
+        assert_eq!(kinds_of(&deleted, &tokens), kinds_of(text, &want));
     }
 
     #[test]
@@ -1417,15 +1513,15 @@ mod tests {
 
     #[test]
     fn a_backslash_in_a_comment_joins_the_next_line_to_it() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         // Line 2, so that the exemption of the first line does not apply.
         let text = "x\n# a \\\nb=1\nc";
         let (tokens, diags) = lex(F, text);
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![name("x"), Newline, Comment, Newline, name("c")]
         );
-        let comment = tokens.iter().find(|t| t.kind == Comment).unwrap();
+        let comment = tokens.iter().find(|t| t.kind == Real::Comment).unwrap();
         // The comment text stops before the backslash.
         assert_eq!(slice(text, comment), "# a ");
         assert_eq!(diags.len(), 1, "{diags:#?}");
@@ -1442,14 +1538,11 @@ mod tests {
     fn a_backslash_in_the_middle_of_a_comment_drops_the_rest_of_it() {
         let text = "x\n# a \\ b c\nd=1\ne";
         let (tokens, diags) = lex(F, text);
-        let comment = tokens
-            .iter()
-            .find(|t| t.kind == TokenKind::Comment)
-            .unwrap();
+        let comment = tokens.iter().find(|t| t.kind == Real::Comment).unwrap();
         assert_eq!(slice(text, comment), "# a ");
         assert_eq!(diags.len(), 1);
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![
                 name("x"),
                 TokenKind::Newline,
@@ -1485,7 +1578,7 @@ mod tests {
         assert_eq!(removed, "x\n# a \nb=1\nc\n");
         let (tokens, again) = lex(F, &removed);
         assert!(again.is_empty(), "{again:#?}");
-        assert!(tokens.iter().any(|t| t.kind == name("b")));
+        assert!(tokens.iter().any(|t| view(&removed, t) == name("b")));
         // Commenting the line out says in the text what XPPAUT reads: no
         // warning, and the same tokens as before the fix.
         let commented = apply(text, &d.fixes[1]);
@@ -1493,13 +1586,13 @@ mod tests {
         let (tokens, again) = lex(F, &commented);
         assert!(again.is_empty(), "{again:#?}");
         let (before, _) = lex(F, text);
-        let names = |ts: &[Token]| -> Vec<TokenKind> {
+        let names = |text: &str, ts: &[Token]| -> Vec<TokenKind> {
             ts.iter()
-                .map(|t| t.kind.clone())
+                .map(|t| view(text, t))
                 .filter(|k| !matches!(k, TokenKind::Comment | TokenKind::Newline))
                 .collect()
         };
-        assert_eq!(names(&tokens), names(&before));
+        assert_eq!(names(&commented, &tokens), names(text, &before));
         // With text after the backslash, that text stays in the comment.
         let text = "x\n# a \\ b\nc=1\n";
         let (_, diags) = lex(F, text);
@@ -1509,13 +1602,13 @@ mod tests {
 
     #[test]
     fn comment_backslashes_chain_and_skip_blank_and_comment_lines() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         // The swallowed line has a backslash of its own, so it takes the
         // line after it too.
         let text = "x\n# a \\\nb \\\nc\nd";
         let (tokens, diags) = lex(F, text);
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![name("x"), Newline, Comment, Newline, name("d")]
         );
         // Both swallowed lines have content, so there are two warnings.
@@ -1530,7 +1623,7 @@ mod tests {
             let (tokens, diags) = lex(F, text);
             assert!(diags.is_empty(), "{text:?}: {diags:#?}");
             assert_eq!(
-                kinds_of(&tokens),
+                kinds_of(text, &tokens),
                 vec![name("x"), Newline, Comment, Newline, name("d")],
                 "{text:?}"
             );
@@ -1539,17 +1632,17 @@ mod tests {
         for text in ["x\n# a \\", "x\n# a \\\n", "x\n# a \\ b"] {
             let (tokens, diags) = lex(F, text);
             assert!(diags.is_empty(), "{text:?}: {diags:#?}");
-            assert_eq!(kinds_of(&tokens)[..3], [name("x"), Newline, Comment]);
+            assert_eq!(kinds_of(text, &tokens)[..3], [name("x"), Newline, Comment]);
         }
     }
 
     #[test]
     fn comment_backslash_with_crlf_and_lone_cr() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         for text in ["x\r\n# a \\\r\nb=1\r\nc", "x\r# a \\\rb=1\rc"] {
             let (tokens, diags) = lex(F, text);
             assert_eq!(
-                kinds_of(&tokens),
+                kinds_of(text, &tokens),
                 vec![name("x"), Newline, Comment, Newline, name("c")],
                 "{text:?}"
             );
@@ -1566,7 +1659,7 @@ mod tests {
         let (tokens, _) = lex(F, text);
         tokens
             .iter()
-            .map(|t| t.kind.clone())
+            .map(|t| view(text, t))
             .filter(|k| !matches!(k, TokenKind::Comment | TokenKind::Newline | TokenKind::Eof))
             .collect()
     }
@@ -1737,7 +1830,7 @@ mod tests {
 
     #[test]
     fn the_first_line_of_a_main_file_keeps_a_backslash_in_a_comment() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         // XPPAUT 8.2.2 does not join after a comment on the first line of the
         // main file (probe backslash-comment-line1), but does in an included
         // file (probe backslash-comment-inc).
@@ -1746,13 +1839,13 @@ mod tests {
         assert!(diags.is_empty(), "{diags:#?}");
         assert_eq!(slice(text, &tokens[0]), "# a \\");
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![Comment, Newline, name("b"), Eq, n(1.0), Newline]
         );
         let (tokens, diags) = lex_file(F, text, false);
         assert_eq!(diags.len(), 1, "{diags:#?}");
         assert_eq!(slice(text, &tokens[0]), "# a ");
-        assert_eq!(kinds_of(&tokens), vec![Comment, Newline]);
+        assert_eq!(kinds_of(text, &tokens), vec![Comment, Newline]);
         // A trailing comment on the first line is exempt as well.
         let (_, diags) = lex_file(F, "a=1 # c \\\nb=2\n", true);
         assert!(diags.is_empty(), "{diags:#?}");
@@ -1763,12 +1856,12 @@ mod tests {
 
     #[test]
     fn an_active_comment_swallows_the_next_line_like_a_comment() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "x\n\"a \\\nb=1\nc";
         let (tokens, diags) = lex(F, text);
         // The swallowed line gives no tokens.
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![name("x"), Newline, Unknown, name("a"), Newline, name("c")]
         );
         let warn: Vec<_> = diags
@@ -1794,7 +1887,7 @@ mod tests {
 
     #[test]
     fn an_active_comment_on_the_first_line_keeps_the_next_line() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let text = "\"a \\\nb=1\n";
         let (tokens, diags) = lex_file(F, text, true);
         assert!(
@@ -1802,7 +1895,7 @@ mod tests {
             "{diags:#?}"
         );
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of(text, &tokens),
             vec![Unknown, name("a"), Newline, name("b"), Eq, n(1.0), Newline]
         );
     }
@@ -1811,10 +1904,10 @@ mod tests {
     fn eof_token_is_empty_and_last() {
         for text in ["", "a", "a\n", "  ", "a \\\n"] {
             let (tokens, _) = lex(F, text);
-            let eofs = tokens.iter().filter(|t| t.kind == TokenKind::Eof).count();
+            let eofs = tokens.iter().filter(|t| t.kind == Real::Eof).count();
             assert_eq!(eofs, 1, "{text:?}");
             let last = tokens.last().unwrap();
-            assert_eq!(last.kind, TokenKind::Eof);
+            assert_eq!(last.kind, Real::Eof);
             assert_eq!(last.span, Span::new(F, text.len(), text.len()));
         }
         assert!(blanks("a ")[1]);
@@ -1846,7 +1939,7 @@ mod tests {
             assert_eq!(&wrapped[d.span.start()..d.span.end()], run, "{text}");
             // The run is a single Unknown token between `+` and `+`.
             assert_eq!(
-                kinds_of(&tokens),
+                kinds_of(&wrapped, &tokens),
                 vec![
                     name("a"),
                     TokenKind::Plus,
@@ -1868,20 +1961,20 @@ mod tests {
             let (tokens, d) = one_error(text);
             assert_eq!(d.code, MALFORMED_NUMBER, "{text}");
             assert_eq!(d.span, Span::new(F, 0, text.len()), "{text}");
-            assert_eq!(kinds_of(&tokens), vec![TokenKind::Unknown], "{text}");
+            assert_eq!(kinds_of(text, &tokens), vec![TokenKind::Unknown], "{text}");
             assert_eq!(tokens[0].span, d.span, "{text}");
         }
         // A sign that is not followed by a digit stays outside the run.
         let (tokens, d) = one_error("1_0e+x");
         assert_eq!(d.span, Span::new(F, 0, 4));
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of("1_0e+x", &tokens),
             vec![TokenKind::Unknown, TokenKind::Plus, name("x")]
         );
         // A sign after something other than e or E stays outside the run.
         let (tokens, _) = lex(F, "1_0x+5");
         assert_eq!(
-            kinds_of(&tokens),
+            kinds_of("1_0x+5", &tokens),
             vec![TokenKind::Unknown, TokenKind::Plus, n(5.0)]
         );
     }
@@ -1891,14 +1984,14 @@ mod tests {
         for text in ["1e2.", "00x10", "0x10", "1.2.3"] {
             let (tokens, d) = one_error(text);
             assert_eq!(d.code, MALFORMED_NUMBER, "{text}");
-            assert_eq!(kinds_of(&tokens), vec![TokenKind::Unknown], "{text}");
+            assert_eq!(kinds_of(text, &tokens), vec![TokenKind::Unknown], "{text}");
             assert_eq!(d.span, Span::new(F, 0, text.len()), "{text}");
         }
     }
 
     #[test]
     fn near_misses_are_not_malformed() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         assert_eq!(kinds("0xy"), vec![n(0.0), name("xy")]);
         assert_eq!(kinds("10x"), vec![n(10.0), name("x")]);
         assert_eq!(kinds("5.x"), vec![n(5.0), name("x")]);
@@ -1915,7 +2008,7 @@ mod tests {
         assert_eq!(d.code, NUMBER_TOO_LARGE);
         assert_eq!(d.severity, Severity::Error);
         assert_eq!(d.span, Span::new(F, 0, 5));
-        assert_eq!(tokens[0].kind, n(f64::INFINITY));
+        assert_eq!(view("1e999", &tokens[0]), n(f64::INFINITY));
         assert_eq!(tokens[0].span, d.span);
         // Underflow is not an error.
         assert_eq!(kinds("1e-999"), vec![n(0.0)]);
@@ -1939,10 +2032,7 @@ mod tests {
             assert_eq!(d.code, STRAY_CHARACTER, "{text:?}");
             assert_eq!(d.severity, Severity::Error);
             assert_eq!(&text[d.span.start()..d.span.end()], bad, "{text:?}");
-            let unknown: Vec<_> = tokens
-                .iter()
-                .filter(|t| t.kind == TokenKind::Unknown)
-                .collect();
+            let unknown: Vec<_> = tokens.iter().filter(|t| t.kind == Real::Unknown).collect();
             assert_eq!(unknown.len(), 1, "{text:?}");
             assert_eq!(unknown[0].span, d.span);
         }
@@ -1953,7 +2043,10 @@ mod tests {
         let text = "\u{feff}x=1";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
-        assert_eq!(kinds_of(&tokens), vec![name("x"), TokenKind::Eq, n(1.0)]);
+        assert_eq!(
+            kinds_of(text, &tokens),
+            vec![name("x"), TokenKind::Eq, n(1.0)]
+        );
         assert_eq!(tokens[0].span, Span::new(F, 3, 4));
         assert!(!tokens[0].preceded_by_blank);
         let (tokens, diags) = lex(F, "\u{feff}");
@@ -1967,29 +2060,35 @@ mod tests {
         let (tokens, d) = one_error("x\u{feff}");
         assert_eq!(d.code, STRAY_CHARACTER);
         assert_eq!(d.span, Span::new(F, 1, 4));
-        assert_eq!(kinds_of(&tokens), vec![name("x"), TokenKind::Unknown]);
+        assert_eq!(
+            kinds_of("x\u{feff}", &tokens),
+            vec![name("x"), TokenKind::Unknown]
+        );
         // Only the first one at offset 0 is skipped.
         let (tokens, d) = one_error("\u{feff}\u{feff}x");
         assert_eq!(d.span, Span::new(F, 3, 6));
-        assert_eq!(kinds_of(&tokens), vec![TokenKind::Unknown, name("x")]);
+        assert_eq!(
+            kinds_of("\u{feff}\u{feff}x", &tokens),
+            vec![TokenKind::Unknown, name("x")]
+        );
         let (_, d) = one_error("\nx\n\u{feff}");
         assert_eq!(d.code, STRAY_CHARACTER);
     }
 
     #[test]
     fn non_ascii_letters_are_not_name_characters() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let (tokens, diags) = lex(F, "aé1");
         assert_eq!(diags.len(), 1);
-        assert_eq!(kinds_of(&tokens), vec![name("a"), Unknown, n(1.0)]);
+        assert_eq!(kinds_of("aé1", &tokens), vec![name("a"), Unknown, n(1.0)]);
     }
 
     #[test]
     fn lone_dot_versus_dot_dot() {
-        use TokenKind::*;
+        use self::TokenKind::*;
         let (tokens, diags) = lex(F, "...");
         assert_eq!(diags.len(), 1);
-        assert_eq!(kinds_of(&tokens), vec![DotDot, Unknown]);
+        assert_eq!(kinds_of("...", &tokens), vec![DotDot, Unknown]);
         assert_eq!(kinds(".."), vec![DotDot]);
         assert_eq!(kinds("....")[..], [DotDot, DotDot]);
     }
@@ -2018,8 +2117,8 @@ mod tests {
     fn check_spans(text: &str) {
         let (tokens, diags) = lex(F, text);
         assert!(!tokens.is_empty(), "{text:?}");
-        assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof, "{text:?}");
-        let eofs = tokens.iter().filter(|t| t.kind == TokenKind::Eof).count();
+        assert_eq!(tokens.last().unwrap().kind, Real::Eof, "{text:?}");
+        let eofs = tokens.iter().filter(|t| t.kind == Real::Eof).count();
         assert_eq!(eofs, 1, "{text:?}");
         let spans = tokens
             .iter()

@@ -17,8 +17,11 @@ use crate::ast::{
     Stmt, StmtKind, Unsupported, Value,
 };
 use crate::diag::{Code, Diagnostic, FixIt, keep_first};
+use std::borrow::Cow;
+
 use crate::lexer::{
     MAX_TOKENS, Token, TokenKind, Unwanted, counts_toward_budget, is_cap_error, lex_bounded,
+    name_key,
 };
 use crate::options::is_known_option;
 use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
@@ -411,7 +414,7 @@ fn ends_line(kind: &TokenKind) -> bool {
 }
 
 /// Helpers for moving over tokens and reporting.
-impl StmtParser<'_> {
+impl<'a> StmtParser<'a> {
     fn tok(&self, k: usize) -> Option<&Token> {
         self.tokens.get(self.pos + k)
     }
@@ -453,8 +456,20 @@ impl StmtParser<'_> {
             .map_or(floor, |t| t.span.end().max(floor))
     }
 
-    fn src(&self, span: Span) -> &str {
+    fn src(&self, span: Span) -> &'a str {
         self.text.get(span.start()..span.end()).unwrap_or("")
+    }
+
+    /// The key of the name at token `k`, or `None` when it is not a name.
+    fn key_at(&self, k: usize) -> Option<Cow<'a, str>> {
+        matches!(self.kind(k), TokenKind::Name).then(|| name_key(self.src(self.span_at(k))))
+    }
+
+    /// True when token `k` is the name `word`, which is in lower case.
+    fn name_is(&self, k: usize, word: &str) -> bool {
+        debug_assert!(!word.bytes().any(|b| b.is_ascii_uppercase()));
+        matches!(self.kind(k), TokenKind::Name)
+            && self.src(self.span_at(k)).eq_ignore_ascii_case(word)
     }
 
     fn quote(&self, span: Span) -> String {
@@ -564,11 +579,9 @@ impl StmtParser<'_> {
 
     /// A plain name at the current token, without an index.
     fn plain_name(&mut self) -> Option<Ident> {
-        let TokenKind::Name(key) = self.kind(0) else {
-            return None;
-        };
+        let key = self.key_at(0)?;
         let span = self.span_at(0);
-        let ident = Ident::new(self.src(span), key, None, span);
+        let ident = Ident::new(self.src(span), &key, None, span);
         self.advance();
         Some(ident)
     }
@@ -937,8 +950,8 @@ impl StmtParser<'_> {
             TokenKind::Unknown if self.text[self.span_at(0).start()..].starts_with('"') => {
                 return Some(self.unsupported(Unsupported::ActiveComment));
             }
-            TokenKind::Name(key) if self.keyword_position() => {
-                if let Some(keyword) = keyword_of(key) {
+            TokenKind::Name if self.keyword_position() => {
+                if let Some(keyword) = self.key_at(0).and_then(|key| keyword_of(&key)) {
                     return self.keyword_statement(keyword);
                 }
             }
@@ -1139,7 +1152,7 @@ impl StmtParser<'_> {
             };
             let span = self.span(name.span.start(), self.prev_end(name.span.end()));
             entries.push(Entry { name, value, span });
-            let next_is_entry = matches!(self.kind(0), TokenKind::Name(_)) && self.blank_at(0);
+            let next_is_entry = matches!(self.kind(0), TokenKind::Name) && self.blank_at(0);
             if !(ends_line(self.kind(0)) || *self.kind(0) == TokenKind::Comma || next_is_entry) {
                 self.malformed(0, "expected `,` or another entry");
                 break;
@@ -1834,7 +1847,7 @@ impl StmtParser<'_> {
                 self.skip_line();
                 return None;
             }
-            TokenKind::Bang if matches!(self.kind(1), TokenKind::Name(_)) => {
+            TokenKind::Bang if matches!(self.kind(1), TokenKind::Name) => {
                 self.advance();
                 let name = self.name()?;
                 if !self.expect_eq(&format!("!{}", name.text)) {
@@ -1851,7 +1864,7 @@ impl StmtParser<'_> {
                     false,
                 ));
             }
-            TokenKind::Name(_) => {}
+            TokenKind::Name => {}
             _ => return self.unrecognized(),
         }
         if let Some(name) = self.ddt_name() {
@@ -1944,14 +1957,12 @@ impl StmtParser<'_> {
 
     /// The name of a `dx/dt=` left side at the current token, if it is one.
     fn ddt_name(&self) -> Option<Ident> {
-        let TokenKind::Name(key) = self.kind(0) else {
-            return None;
-        };
+        let key = self.key_at(0)?;
         let mut chars = key.chars();
         if chars.next() != Some('d') || !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
             return None;
         }
-        let is_dt = matches!(self.kind(2), TokenKind::Name(k) if k == "dt");
+        let is_dt = self.name_is(2, "dt");
         if !(*self.kind(1) == TokenKind::Slash && is_dt && *self.kind(3) == TokenKind::Eq) {
             return None;
         }
@@ -1967,7 +1978,7 @@ impl StmtParser<'_> {
         let mut chars = name.key().chars();
         let starts_d =
             chars.next() == Some('d') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
-        let is_dt = matches!(self.kind(1), TokenKind::Name(k) if k == "dt");
+        let is_dt = self.name_is(1, "dt");
         starts_d
             && matches!(name.index.as_deref(), Some(Index::Fixed { .. }))
             && is_dt
@@ -1987,7 +1998,7 @@ impl StmtParser<'_> {
     /// (Volterra) or `f(a,b)`.
     fn paren_left(&mut self, start: usize, name: Ident) -> Option<Stmt> {
         let src_at = |p: &Self, k: usize| p.src(p.span_at(k)).to_string();
-        let is_t = |p: &Self, k: usize| matches!(p.kind(k), TokenKind::Name(n) if n == "t");
+        let is_t = |p: &Self, k: usize| p.name_is(k, "t");
         let close = |p: &Self, k: usize| *p.kind(k) == TokenKind::RParen;
         // `x(t+1)`
         if is_t(self, 1)
@@ -2107,18 +2118,20 @@ impl StmtParser<'_> {
         {
             return Some(Unsupported::Dae);
         }
-        let name_is = |k: &TokenKind, word: &str| matches!(k, TokenKind::Name(n) if n == word);
+        // `line[i]` is token `i` from the current one, and the token after the line is a
+        // line end, never a name.
         let mut sum_open = false;
         for (i, kind) in line.iter().enumerate() {
             let next = line.get(i + 1).copied();
-            if name_is(kind, "int") && matches!(next, Some(TokenKind::LBrace | TokenKind::LBracket))
+            if self.name_is(i, "int")
+                && matches!(next, Some(TokenKind::LBrace | TokenKind::LBracket))
             {
                 return Some(Unsupported::Volterra);
             }
-            if name_is(kind, "sum") && matches!(next, Some(TokenKind::LParen)) {
+            if self.name_is(i, "sum") && matches!(next, Some(TokenKind::LParen)) {
                 sum_open = true;
             }
-            if sum_open && **kind == TokenKind::RParen && next.is_some_and(|n| name_is(n, "of")) {
+            if sum_open && **kind == TokenKind::RParen && self.name_is(i + 1, "of") {
                 return Some(Unsupported::SumOf);
             }
         }

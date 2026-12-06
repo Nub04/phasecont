@@ -27,12 +27,13 @@ fn a_statement_stays_small() {
     for (name, size) in sizes {
         println!("size_of {name:9} {size:4} B");
     }
-    // Ceilings at the sizes of 2026-12-06 (u32 spans, boxed index forms and call names).
+    // Ceilings at the sizes of 2026-12-06 (u32 spans, boxed index forms and call names, name
+    // tokens without their key).
     for (name, size, ceiling) in [
         ("Stmt", size_of::<Stmt>(), 176),
         ("Expr", size_of::<Expr>(), 64),
         ("Ident", size_of::<Ident>(), 56),
-        ("Token", size_of::<Token>(), 40),
+        ("Token", size_of::<Token>(), 32),
     ] {
         assert!(size <= ceiling, "{name} is {size} bytes, over {ceiling}");
     }

@@ -25,7 +25,9 @@
 
 use crate::ast::{BinaryOp, Expr, Ident, Index, IndexOp, UnaryOp};
 use crate::diag::{Code, Diagnostic, FixIt};
-use crate::lexer::{Token, TokenKind, lex};
+use std::borrow::Cow;
+
+use crate::lexer::{Token, TokenKind, lex, name_key};
 use crate::span::{FileId, Span};
 
 /// An operand is missing (`2*`, `*3`, `()`).
@@ -191,10 +193,7 @@ pub fn parse_expr_text(file: FileId, text: &str) -> (Expr, Vec<Diagnostic>) {
 /// the current token is not a name. The flag is true when a bad index form
 /// was reported and skipped; the name is still returned without it.
 pub(crate) fn parse_name(c: &mut ExprCursor) -> Option<(Ident, bool)> {
-    if !matches!(
-        c.tokens.get(c.pos).map(|t| &t.kind),
-        Some(TokenKind::Name(_))
-    ) {
+    if !matches!(c.tokens.get(c.pos).map(|t| &t.kind), Some(TokenKind::Name)) {
         return None;
     }
     let (ident, recovered) = Parser::new(c).name();
@@ -272,7 +271,7 @@ fn ends_at_any_depth(kind: &TokenKind) -> bool {
 /// Tokens that can start an operand, for the juxtaposition rules.
 fn starts_operand(kind: &TokenKind) -> bool {
     use TokenKind::*;
-    matches!(kind, Num(_) | Name(_) | LParen | LBracket | Unknown)
+    matches!(kind, Num(_) | Name | LParen | LBracket | Unknown)
 }
 
 /// Tokens that can come right after a complete operand: a binary operator
@@ -299,10 +298,6 @@ fn can_follow_operand(kind: &TokenKind) -> bool {
         )
 }
 
-fn is_name(kind: &TokenKind, key: &str) -> bool {
-    matches!(kind, TokenKind::Name(k) if k == key)
-}
-
 impl<'p, 'a> Parser<'p, 'a> {
     fn new(c: &'p mut ExprCursor<'a>) -> Self {
         Parser {
@@ -314,7 +309,7 @@ impl<'p, 'a> Parser<'p, 'a> {
     }
 }
 
-impl Parser<'_, '_> {
+impl<'a> Parser<'_, 'a> {
     fn tok(&self, k: usize) -> Option<&Token> {
         self.c.tokens.get(self.c.pos + k)
     }
@@ -376,8 +371,20 @@ impl Parser<'_, '_> {
         }
     }
 
-    fn src(&self, span: Span) -> &str {
+    fn src(&self, span: Span) -> &'a str {
         self.c.text.get(span.start()..span.end()).unwrap_or("")
+    }
+
+    /// The key of the name at token `k`, or `None` when it is not a name.
+    fn key_at(&self, k: usize) -> Option<Cow<'a, str>> {
+        matches!(self.kind(k), TokenKind::Name).then(|| name_key(self.src(self.span_at(k))))
+    }
+
+    /// True when token `k` is the name `word`, which is in lower case.
+    fn name_is(&self, k: usize, word: &str) -> bool {
+        debug_assert!(!word.bytes().any(|b| b.is_ascii_uppercase()));
+        matches!(self.kind(k), TokenKind::Name)
+            && self.src(self.span_at(k)).eq_ignore_ascii_case(word)
     }
 
     /// The text of `span`, shortened for a message with [`clip`].
@@ -579,16 +586,21 @@ impl Parser<'_, '_> {
         let numeric_left = matches!(left_kind, Some(TokenKind::Num(_)));
         let word_left = match left_kind {
             Some(TokenKind::Num(_)) => true,
-            Some(TokenKind::Name(k)) => !matches!(k.as_str(), "not" | "if" | "then" | "else"),
+            Some(TokenKind::Name) => {
+                let word = left_tok.map_or("", |t| self.src(t.span));
+                !["not", "if", "then", "else"]
+                    .iter()
+                    .any(|w| word.eq_ignore_ascii_case(w))
+            }
             _ => false,
         };
-        let word_right = matches!(right, TokenKind::Num(_) | TokenKind::Name(_));
+        let word_right = matches!(right, TokenKind::Num(_) | TokenKind::Name);
         let insert_star = FixIt {
             span: right_point,
             replacement: "*".to_string(),
         };
         let left_span = left_tok.map_or(gap, |t| t.span);
-        if numeric_left && !blank && matches!(right, TokenKind::Name(_) | TokenKind::LParen) {
+        if numeric_left && !blank && matches!(right, TokenKind::Name | TokenKind::LParen) {
             let l = self.quote(left_span);
             let r = self.quote(rhs.outer);
             let mut message =
@@ -625,7 +637,7 @@ impl Parser<'_, '_> {
         self.skip_unary_plus();
         match self.kind(0) {
             TokenKind::Minus => self.prefix(UnaryOp::Neg, allowed),
-            kind if is_name(kind, "not") => self.prefix(UnaryOp::Not, allowed),
+            TokenKind::Name if self.name_is(0, "not") => self.prefix(UnaryOp::Not, allowed),
             _ => self.level4(),
         }
     }
@@ -882,9 +894,9 @@ impl Parser<'_, '_> {
                 let value = *value;
                 self.number(value)
             }
-            TokenKind::Name(key) if key == "not" => self.prefix(UnaryOp::Not, false),
-            TokenKind::Name(key) if key == "if" => self.if_form(),
-            TokenKind::Name(_) => self.name_or_call(),
+            TokenKind::Name if self.name_is(0, "not") => self.prefix(UnaryOp::Not, false),
+            TokenKind::Name if self.name_is(0, "if") => self.if_form(),
+            TokenKind::Name => self.name_or_call(),
             TokenKind::LParen => self.parens(),
             TokenKind::LBracket => self.bracket_atom(),
             TokenKind::Minus => self.prefix(UnaryOp::Neg, false),
@@ -989,11 +1001,8 @@ impl Parser<'_, '_> {
     /// whether a bad index form was skipped after it.
     fn name(&mut self) -> (Box<Ident>, bool) {
         let span = self.span_at(0);
-        let key = match self.kind(0) {
-            TokenKind::Name(key) => key.as_str(),
-            _ => "",
-        };
-        let mut ident = Box::new(Ident::new(self.src(span), key, None, span));
+        let key = self.key_at(0).unwrap_or(Cow::Borrowed(""));
+        let mut ident = Box::new(Ident::new(self.src(span), &key, None, span));
         self.advance();
         let mut recovered = false;
         if *self.kind(0) == TokenKind::LBracket {
@@ -1111,7 +1120,7 @@ impl Parser<'_, '_> {
         let mut parts: Vec<Parsed> = Vec::new();
         for word in ["if", "then", "else"] {
             if word != "if" {
-                if is_name(self.kind(0), word) {
+                if self.name_is(0, word) {
                     self.advance();
                 } else {
                     return self.bad_if(start, parts, &format!("expected `{word}(...)`"));
@@ -1247,7 +1256,7 @@ impl Parser<'_, '_> {
             let span = close(4)?;
             return Some((Index::Range { start, end, span }, 5));
         }
-        if !is_name(self.kind(1), "j") {
+        if !self.name_is(1, "j") {
             return None;
         }
         if let Some(span) = close(2) {
