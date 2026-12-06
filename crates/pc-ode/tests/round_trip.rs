@@ -132,10 +132,10 @@ fn expr_text(e: Expr) -> String {
 fn assert_spans_in(text: &str, diags: &[pc_ode::Diagnostic]) {
     let ok = |s: pc_ode::Span| {
         s.file == FILE
-            && s.start <= s.end
-            && s.end <= text.len()
-            && text.is_char_boundary(s.start)
-            && text.is_char_boundary(s.end)
+            && s.start() <= s.end()
+            && s.end() <= text.len()
+            && text.is_char_boundary(s.start())
+            && text.is_char_boundary(s.end())
     };
     for d in diags {
         assert!(
@@ -1752,10 +1752,10 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
     }
     let mut depth = 0i32;
     for (i, t) in tokens.iter().enumerate() {
-        let text = &line[t.span.start..t.span.end];
+        let text = &line[t.span.start()..t.span.end()];
         if i > 0 {
             let prev = &tokens[i - 1];
-            let gap = &line[prev.span.end..t.span.start];
+            let gap = &line[prev.span.end()..t.span.start()];
             out.push_str(gap);
             let blank_ok =
                 t.preceded_by_blank || Some(i) == first_eq || first_eq.is_some_and(|q| i > q);
@@ -1795,7 +1795,7 @@ fn noise_line(rng: &mut Rng, line: &str, class: LineClass) -> String {
     }
     // Keep whatever followed the last token (nothing, for writer output).
     if let Some(last) = tokens.last() {
-        out.push_str(&line[last.span.end..]);
+        out.push_str(&line[last.span.end()..]);
     }
     out
 }
@@ -2100,7 +2100,7 @@ fn check_round_trip(m: &Model) -> Result<(), TestCaseError> {
         let i = back
             .statements
             .iter()
-            .position(|s| s.span.start <= d.span.start && d.span.start < s.span.end);
+            .position(|s| s.span.start() <= d.span.start() && d.span.start() < s.span.end());
         let exempt = i.is_some_and(|i| {
             let mut exprs = Vec::new();
             stmt_exprs(std::slice::from_ref(&m.statements[i]), &mut exprs);

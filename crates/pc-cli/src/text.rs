@@ -70,7 +70,7 @@ fn at(map: &SourceMap, span: Span) -> String {
 fn snippet(map: &SourceMap, span: Span) -> Option<String> {
     let (line, col) = map.line_col(span);
     let text = map.line_text(span.file, line)?;
-    let (end_line, end_col) = map.line_col(Span::new(span.file, span.end, span.end));
+    let (end_line, end_col) = map.line_col(Span::new(span.file, span.end(), span.end()));
     let width = map.line_width(span.file, line)?;
     let end_col = if end_line == line {
         end_col.min(width + 1)
@@ -137,7 +137,7 @@ fn diagnostic(out: &mut String, map: &SourceMap, d: &Diagnostic) {
     }
     if let Some(fix) = &d.fix_it {
         let (l1, c1) = map.line_col(fix.span);
-        let (l2, c2) = map.line_col(Span::new(fix.span.file, fix.span.end, fix.span.end));
+        let (l2, c2) = map.line_col(Span::new(fix.span.file, fix.span.end(), fix.span.end()));
         let _ = writeln!(
             out,
             "  fix-it: replace {l1}:{c1}-{l2}:{c2} with {}",

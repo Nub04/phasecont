@@ -134,7 +134,7 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
         return None;
     }
     let text = a.map.text(span.file);
-    Some(LineIndex::new(text).range(span.start, span.end))
+    Some(LineIndex::new(text).range(span.start(), span.end()))
 }
 
 /// Hover text for the name at `pos`: what a declared name is, or the

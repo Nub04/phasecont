@@ -155,7 +155,7 @@ pub(crate) fn parse_expr(c: &mut ExprCursor) -> Expr {
     }
     let before = c.diags.len();
     let expr = *Parser::new(c).full().expr;
-    c.diags[before..].sort_by_key(|d| d.span.start);
+    c.diags[before..].sort_by_key(|d| d.span.start());
     expr
 }
 
@@ -182,7 +182,7 @@ pub fn parse_expr_text(file: FileId, text: &str) -> (Expr, Vec<Diagnostic>) {
         let message = format!("unexpected {} after the expression", p.describe(0));
         p.report(UNEXPECTED_TOKEN, span, message, None);
     }
-    diags.sort_by_key(|d| d.span.start);
+    diags.sort_by_key(|d| d.span.start());
     (e, diags)
 }
 
@@ -334,7 +334,7 @@ impl Parser<'_, '_> {
             Some(t) => t.span,
             None => {
                 let last = self.c.tokens[self.c.tokens.len() - 1].span;
-                Span::new(last.file, last.end, last.end)
+                Span::new(last.file, last.end(), last.end())
             }
         }
     }
@@ -346,13 +346,15 @@ impl Parser<'_, '_> {
     /// An empty span at the start of token `k`.
     fn point_at(&self, k: usize) -> Span {
         let s = self.span_at(k);
-        Span::new(s.file, s.start, s.start)
+        Span::new(s.file, s.start(), s.start())
     }
 
     /// The end of the last consumed token, as an empty span.
     fn prev_end(&self) -> Span {
         match self.prev() {
-            Some(t) if self.c.pos > self.start => Span::new(t.span.file, t.span.end, t.span.end),
+            Some(t) if self.c.pos > self.start => {
+                Span::new(t.span.file, t.span.end(), t.span.end())
+            }
             _ => self.point_at(0),
         }
     }
@@ -364,8 +366,8 @@ impl Parser<'_, '_> {
         let left_end = (self.c.pos + k)
             .checked_sub(1)
             .and_then(|i| self.c.tokens.get(i))
-            .map_or(right.start, |t| t.span.end.min(right.start));
-        Span::new(right.file, left_end, right.start)
+            .map_or(right.start(), |t| t.span.end().min(right.start()));
+        Span::new(right.file, left_end, right.start())
     }
 
     fn advance(&mut self) {
@@ -375,7 +377,7 @@ impl Parser<'_, '_> {
     }
 
     fn src(&self, span: Span) -> &str {
-        self.c.text.get(span.start..span.end).unwrap_or("")
+        self.c.text.get(span.start()..span.end()).unwrap_or("")
     }
 
     /// The text of `span`, shortened for a message with [`clip`].
@@ -560,12 +562,12 @@ impl Parser<'_, '_> {
         let left_kind = left_tok.map(|t| &t.kind);
         let right = &right_tok.kind;
         let right_span = right_tok.span;
-        let right_point = Span::new(right_span.file, right_span.start, right_span.start);
+        let right_point = Span::new(right_span.file, right_span.start(), right_span.start());
         let blank = right_tok.preceded_by_blank;
         let gap = Span::new(
             right_span.file,
-            left_tok.map_or(right_span.start, |t| t.span.end.min(right_span.start)),
-            right_span.start,
+            left_tok.map_or(right_span.start(), |t| t.span.end().min(right_span.start())),
+            right_span.start(),
         );
         let silent = lhs.expr.is_error()
             || rhs.expr.is_error()
@@ -772,10 +774,13 @@ impl Parser<'_, '_> {
         let mut inner = "(".repeat(n - 2);
         inner.push_str(self.src(operands[0]));
         for i in 1..n - 1 {
-            inner.push_str(text(operands[i - 1].end, operands[i].end));
+            inner.push_str(text(operands[i - 1].end(), operands[i].end()));
             inner.push(')');
         }
-        let rewritten = format!("{inner}{}", text(operands[n - 2].end, operands[n - 1].end));
+        let rewritten = format!(
+            "{inner}{}",
+            text(operands[n - 2].end(), operands[n - 1].end())
+        );
         let message = format!(
             "`^` and `**` group to the left, so this reads as `{}`; add parentheses to \
              say so",
@@ -842,9 +847,9 @@ impl Parser<'_, '_> {
         let inner = child.outer;
         let message = format!(
             "this reads as `{}({}){}`, unlike C; add parentheses to say so",
-            self.quote_range(whole.start, inner.start),
+            self.quote_range(whole.start(), inner.start()),
             self.quote(inner),
-            self.quote_range(inner.end, whole.end)
+            self.quote_range(inner.end(), whole.end())
         );
         let fix = self.wrap_fix(inner);
         self.report(PRECEDENCE, whole, message, Some(fix));

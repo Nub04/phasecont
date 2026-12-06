@@ -37,7 +37,7 @@ pub fn to_lsp(
         .collect();
     let range = |span: Span| {
         let index = indexes.get(span.file.0 as usize)?;
-        Some(index.range(span.start, span.end))
+        Some(index.range(span.start(), span.end()))
     };
     let mut out = Vec::with_capacity(analysis.loaded.diagnostics.len());
     for d in &analysis.loaded.diagnostics {

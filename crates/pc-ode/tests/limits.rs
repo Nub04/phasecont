@@ -64,7 +64,7 @@ fn small_file_included_many_times_stops_at_the_statement_cap() {
     assert_eq!(loaded.expanded.statements.len(), MAX_INCLUDED_STATEMENTS);
     // It points at the first include past the cap.
     let line = "#include leaf.ode\n".len() * (MAX_INCLUDED_STATEMENTS / 50);
-    assert_eq!(too_much[0].span.start, line);
+    assert_eq!(too_much[0].span.start(), line);
     assert!(too_much[0].message.contains("100000"));
 }
 
@@ -195,13 +195,13 @@ fn a_lone_cr_ends_a_line_in_diagnostic_positions() {
     let d = loaded
         .diagnostics
         .iter()
-        .find(|d| d.span.start == 9)
+        .find(|d| d.span.start() == 9)
         .unwrap_or_else(|| panic!("{:#?}", loaded.diagnostics));
     assert_eq!(map.line_col(d.span), (2, 4));
     assert_eq!(map.line_text(id, 3), Some("# c"));
     assert_eq!(map.line_text(id, 4), Some("done"));
     // The comment is a comment of its own: nothing is reported there.
-    assert!(loaded.diagnostics.iter().all(|d| d.span.start < 11));
+    assert!(loaded.diagnostics.iter().all(|d| d.span.start() < 11));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_file_past_the_line_cap_is_refused_and_read_no_further() {
     assert_eq!(errors.len(), 1, "{:#?}", loaded.diagnostics);
     assert_eq!(errors[0].code, TOO_MANY_LINES);
     // It sits on the first token past the cap, the ODE line.
-    assert_eq!(errors[0].span.start, "# c\n".len() * MAX_LINES);
+    assert_eq!(errors[0].span.start(), "# c\n".len() * MAX_LINES);
     // A refused file builds no statement.
     assert!(loaded.template.statements.is_empty());
     assert!(loaded.expanded.statements.is_empty());
@@ -379,7 +379,7 @@ fn one_token_past_the_budget_is_refused_and_read_no_further() {
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].code, TOO_MANY_TOKENS);
     // It sits on the first token past the budget, the ODE line.
-    assert_eq!(errs[0].span.start, head.len());
+    assert_eq!(errs[0].span.start(), head.len());
     assert!(errs[0].message.contains("2000000"), "{}", errs[0].message);
     assert!(loaded.template.statements.is_empty());
     assert!(loaded.expanded.statements.is_empty());
@@ -395,7 +395,7 @@ fn a_stop_inside_text_kept_as_written_still_refuses() {
     let errs = errors(&loaded.diagnostics);
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].code, TOO_MANY_TOKENS);
-    assert_eq!(errs[0].span.start, head.len() + special_token_at(501));
+    assert_eq!(errs[0].span.start(), head.len() + special_token_at(501));
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn a_stray_character_past_the_budget_gives_its_own_error_and_the_cap() {
     let loaded = load_text(&text, &[]);
     let errs: Vec<_> = errors(&loaded.diagnostics)
         .iter()
-        .map(|d| (d.code, d.span.start))
+        .map(|d| (d.code, d.span.start()))
         .collect();
     assert_eq!(
         errs,
@@ -424,7 +424,7 @@ fn blank_lines_do_not_count_and_a_comment_counts_one_token() {
     let errs = errors(&loaded.diagnostics);
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(
-        (errs[0].code, errs[0].span.start),
+        (errs[0].code, errs[0].span.start()),
         (TOO_MANY_TOKENS, at.len())
     );
 }
@@ -503,7 +503,7 @@ fn a_refused_file_reads_no_include_and_runs_no_check() {
         let loaded = load_text(&text, &files);
         let errs = errors(&loaded.diagnostics);
         assert_eq!(errs.len(), 2, "{errs:#?}");
-        assert!(errs[0].span.start >= syntax_at, "{errs:#?}");
+        assert!(errs[0].span.start() >= syntax_at, "{errs:#?}");
         assert_eq!(errs[0].span.file, pc_ode::FileId(0));
         assert_eq!(errs[1].code, code);
         assert!(loaded.template.statements.is_empty());
@@ -540,7 +540,7 @@ fn a_main_file_and_its_includes_share_the_budget() {
     assert_eq!(errs[0].code, TOO_MANY_TOKENS);
     // The error is in the included file, where the total passes the budget.
     assert_ne!(errs[0].span.file, pc_ode::FileId(0));
-    assert_eq!(errs[0].span.start, special_token_at(100));
+    assert_eq!(errs[0].span.start(), special_token_at(100));
     // The included file keeps its statements up to the stop.
     let from_include = loaded
         .expanded

@@ -1075,7 +1075,7 @@ fn lexer_diagnostics_inside_raw_text_are_dropped() {
 fn sorted_diagnostics_from_lexer_and_parser() {
     let text = "par a=x\nx'=1$\n+";
     let (_, diags) = parse_all(text);
-    let starts: Vec<usize> = diags.iter().map(|d| d.span.start).collect();
+    let starts: Vec<usize> = diags.iter().map(|d| d.span.start()).collect();
     let mut sorted = starts.clone();
     sorted.sort();
     assert_eq!(starts, sorted);
@@ -1400,7 +1400,7 @@ fn missing_at_line_end_is_zero_width() {
     for text in ["markov z", "markov z\n", "markov z\r\n", "markov z  \n"] {
         let d = one(text);
         assert_eq!(d.code, MALFORMED_STATEMENT, "{text:?}");
-        assert_eq!(d.span.start, d.span.end, "{text:?}: {d:#?}");
+        assert_eq!(d.span.start(), d.span.end(), "{text:?}: {d:#?}");
     }
     check_one("markov z\r\n", MALFORMED_STATEMENT, (8, 8), None);
     check_one("aux x\n", MALFORMED_STATEMENT, (5, 5), None);
@@ -1440,7 +1440,7 @@ fn markov_lines_keep_source_order() {
     assert_eq!(model.statements.len(), 3);
     let spans: Vec<Span> = model.statements.iter().map(|s| s.span).collect();
     for pair in spans.windows(2) {
-        assert!(pair[0].end <= pair[1].start, "{spans:?}");
+        assert!(pair[0].end() <= pair[1].start(), "{spans:?}");
     }
     // An `#include` line ends the rows and is parsed as a statement.
     let text = "markov z 2\n{0} {1}\n#include a.ode\n{1} {0}";

@@ -307,8 +307,8 @@ fn added_by(statements: &[Stmt]) -> (usize, usize) {
         let end = s
             .comment
             .as_ref()
-            .map_or(s.span.end, |c| c.span.end.max(s.span.end));
-        bytes += end.saturating_sub(s.span.start);
+            .map_or(s.span.end(), |c| c.span.end().max(s.span.end()));
+        bytes += end.saturating_sub(s.span.start());
     }
     (count, bytes)
 }

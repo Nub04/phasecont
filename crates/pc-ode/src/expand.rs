@@ -66,8 +66,8 @@ fn weight(stmt: &Stmt, nodes: u128) -> u128 {
     let end = stmt
         .comment
         .as_ref()
-        .map_or(stmt.span.end, |c| c.span.end.max(stmt.span.end));
-    let bytes = end.saturating_sub(stmt.span.start) as u128;
+        .map_or(stmt.span.end(), |c| c.span.end().max(stmt.span.end()));
+    let bytes = end.saturating_sub(stmt.span.start()) as u128;
     nodes + bytes.div_ceil(LENGTH_UNIT)
 }
 

@@ -22,7 +22,7 @@ fn expected(text: &str) -> Vec<Diagnostic> {
     let dropped = all.len().saturating_sub(MAX_DIAGNOSTICS);
     all.truncate(MAX_DIAGNOSTICS);
     if dropped > 0 {
-        let at = all.last().map_or(0, |d| d.span.end);
+        let at = all.last().map_or(0, |d| d.span.end());
         all.push(Diagnostic::new(
             TOO_MANY_DIAGNOSTICS,
             pc_ode::Span::new(id, at, at),

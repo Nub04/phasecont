@@ -135,7 +135,7 @@ impl Sink {
 /// Sorts `diags` stably by start offset, keeps the first `cap` and
 /// adds the rest to `dropped` (see [`cut`]).
 pub(crate) fn keep_first(diags: &mut Vec<Diagnostic>, cap: usize, dropped: &mut usize) {
-    diags.sort_by_key(|d| d.span.start);
+    diags.sort_by_key(|d| d.span.start());
     cut(diags, cap, dropped);
 }
 
@@ -214,7 +214,7 @@ pub(crate) fn with_summary(
     file: crate::span::FileId,
 ) -> Vec<Diagnostic> {
     if dropped > 0 {
-        let at = diags.last().map_or(0, |d| d.span.end);
+        let at = diags.last().map_or(0, |d| d.span.end());
         let file = diags.last().map_or(file, |d| d.span.file);
         let message = format!(
             "{dropped} more diagnostics not shown; the limit is {MAX_DIAGNOSTICS} per pass"

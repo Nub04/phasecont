@@ -18,11 +18,11 @@ fn sane(diags: &[Diagnostic], map: &SourceMap) {
     for d in diags {
         let severity = CODES.iter().find(|(c, _, _)| *c == d.code).unwrap().1;
         assert_eq!(d.severity, severity, "{d:#?}");
-        assert!(d.span.end <= map.text(d.span.file).len(), "{d:#?}");
+        assert!(d.span.end() <= map.text(d.span.file).len(), "{d:#?}");
         assert!(!d.message.chars().any(char::is_control), "{d:#?}");
         assert!(d.message.len() <= 340, "{}", d.message);
         for (span, _) in &d.notes {
-            assert!(span.end <= map.text(span.file).len(), "{d:#?}");
+            assert!(span.end() <= map.text(span.file).len(), "{d:#?}");
         }
     }
 }
@@ -113,7 +113,7 @@ fn load_text(top: &str, files: &[(&str, &str)]) -> (Loaded, SourceMap) {
     let keys: Vec<(u32, usize)> = loaded
         .diagnostics
         .iter()
-        .map(|d| (d.span.file.0, d.span.start))
+        .map(|d| (d.span.file.0, d.span.start()))
         .collect();
     let mut sorted = keys.clone();
     sorted.sort();
@@ -971,9 +971,9 @@ fn load_keeps_the_pass_order_at_one_start() {
     let got: Vec<(usize, Code)> = loaded
         .diagnostics
         .iter()
-        .map(|d| (d.span.start, d.code))
+        .map(|d| (d.span.start(), d.code))
         .collect();
-    let at = nth(top, "q", 0).start;
+    let at = nth(top, "q", 0).start();
     assert_eq!(got, vec![(at, PRECEDENCE), (at, UNDEFINED_NAME)]);
 }
 
@@ -989,11 +989,11 @@ fn load_keeps_the_pass_order_at_many_equal_starts() {
     let got: Vec<(usize, Code)> = loaded
         .diagnostics
         .iter()
-        .map(|d| (d.span.start, d.code))
+        .map(|d| (d.span.start(), d.code))
         .collect();
     assert_eq!(got.len(), 400);
     for (i, pair) in got.chunks(2).enumerate() {
-        let at = nth(&top, &format!("u{i}^"), 0).start;
+        let at = nth(&top, &format!("u{i}^"), 0).start();
         assert_eq!(pair, [(at, PRECEDENCE), (at, UNDEFINED_NAME)], "line {i}");
     }
 }

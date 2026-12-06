@@ -293,7 +293,7 @@ pub(crate) fn parse_bounded_with(
     }
     dropped += p.dropped;
     diags.extend(p_diags);
-    diags.sort_by_key(|d| d.span.start);
+    diags.sort_by_key(|d| d.span.start());
     // The text after `done` (or the whole of an old-style file) is a dead
     // range that runs past the end of the text.
     let tail = dead
@@ -302,7 +302,7 @@ pub(crate) fn parse_bounded_with(
         .map_or(src.len() + 1, |&(start, _)| start);
     let used = tokens
         .iter()
-        .take_while(|t| t.span.start < tail)
+        .take_while(|t| t.span.start() < tail)
         .filter(|t| counts_toward_budget(&t.kind))
         .count();
     (model, diags, dropped, used)
@@ -450,11 +450,11 @@ impl StmtParser<'_> {
         self.pos
             .checked_sub(1)
             .and_then(|i| self.tokens.get(i))
-            .map_or(floor, |t| t.span.end.max(floor))
+            .map_or(floor, |t| t.span.end().max(floor))
     }
 
     fn src(&self, span: Span) -> &str {
-        self.text.get(span.start..span.end).unwrap_or("")
+        self.text.get(span.start()..span.end()).unwrap_or("")
     }
 
     fn quote(&self, span: Span) -> String {
@@ -494,10 +494,10 @@ impl StmtParser<'_> {
     /// The span from the current token to the last token before the line
     /// end, comments included.
     fn rest_of_line(&self) -> Span {
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         let end_idx = self.line_end(self.pos);
         let end = if end_idx > self.pos {
-            self.tokens[end_idx - 1].span.end
+            self.tokens[end_idx - 1].span.end()
         } else {
             start
         };
@@ -579,7 +579,7 @@ impl StmtParser<'_> {
     fn point_at(&self, k: usize) -> Span {
         let span = self.span_at(k);
         if is_line_end(self.kind(k)) || *self.kind(k) == TokenKind::Comment {
-            self.span(span.start, span.start)
+            self.span(span.start(), span.start())
         } else {
             span
         }
@@ -619,7 +619,7 @@ impl StmtParser<'_> {
             let first = self.span_at(0);
             let first_text = self.describe(0);
             self.skip_to_comment();
-            let span = self.span(first.start, self.prev_end(first.end));
+            let span = self.span(first.start(), self.prev_end(first.end()));
             let message = format!(
                 "unexpected {first_text} after the statement; `{}` is not part of it",
                 self.quote(span)
@@ -635,7 +635,7 @@ impl StmtParser<'_> {
                                on a line of its own"
                     .to_string();
                 let fix = FixIt {
-                    span: self.span(before, span.end),
+                    span: self.span(before, span.end()),
                     replacement: String::new(),
                 };
                 self.report(TRAILING_COMMENT, span, message, Some(fix));
@@ -663,7 +663,7 @@ impl StmtParser<'_> {
         let span = self.rest_of_line();
         let (code, message) = unsupported_info(family);
         self.report(code, span, message.to_string(), None);
-        self.raw.push((span.start, span.end));
+        self.raw.push((span.start(), span.end()));
         self.skip_line();
         Stmt {
             kind: StmtKind::Unsupported {
@@ -763,7 +763,7 @@ impl StmtParser<'_> {
             None => StmtKind::BadBlock { body: b.body },
         };
         Stmt {
-            span: self.span(b.open.start, end),
+            span: self.span(b.open.start(), end),
             array_index: None,
             array_template: None,
             kind,
@@ -783,7 +783,7 @@ impl StmtParser<'_> {
         if let Some(range) = b.range {
             self.report(BAD_BLOCK, range.2, message, None);
         }
-        let end = b.body.last().map_or(b.head.end, |s| s.span.end);
+        let end = b.body.last().map_or(b.head.end(), |s| s.span.end());
         let stmt = self.block_stmt(b, end);
         self.keep_stmt(top, stmt);
     }
@@ -811,12 +811,12 @@ impl StmtParser<'_> {
                 self.malformed_block(percent);
                 return;
             }
-            self.block_tail(percent.start);
+            self.block_tail(percent.start());
             match block {
                 Some(b) if b.ignored > 0 => b.ignored -= 1,
                 Some(_) => {
                     if let Some(b) = block.take() {
-                        let stmt = self.block_stmt(b, percent.end);
+                        let stmt = self.block_stmt(b, percent.end());
                         self.keep_stmt(top, stmt);
                     }
                 }
@@ -829,8 +829,8 @@ impl StmtParser<'_> {
         }
         let range = self.block_range().filter(|_| ends_line(self.kind(0)));
         let head = if range.is_some() {
-            let head = self.span(percent.start, self.prev_end(percent.end));
-            self.block_tail(percent.start);
+            let head = self.span(percent.start(), self.prev_end(percent.end()));
+            self.block_tail(percent.start());
             head
         } else {
             self.malformed_block(percent)
@@ -894,7 +894,10 @@ impl StmtParser<'_> {
     /// Reports a malformed block line from `percent` to the line end and
     /// returns the span it reported.
     fn malformed_block(&mut self, percent: Span) -> Span {
-        let span = self.span(percent.start, self.rest_of_line().end.max(percent.end));
+        let span = self.span(
+            percent.start(),
+            self.rest_of_line().end().max(percent.end()),
+        );
         let message = format!(
             "expected `%[i1..i2]` or `%` alone on a line, found `{}`",
             self.quote(span)
@@ -913,7 +916,7 @@ impl StmtParser<'_> {
                            line of its own"
                 .to_string();
             let fix = FixIt {
-                span: self.span(before, span.end),
+                span: self.span(before, span.end()),
                 replacement: String::new(),
             };
             self.report(TRAILING_COMMENT, span, message, Some(fix));
@@ -931,7 +934,7 @@ impl StmtParser<'_> {
         match self.kind(0) {
             TokenKind::Comment => return self.comment_line(),
             TokenKind::At => return Some(self.options_line()),
-            TokenKind::Unknown if self.text[self.span_at(0).start..].starts_with('"') => {
+            TokenKind::Unknown if self.text[self.span_at(0).start()..].starts_with('"') => {
                 return Some(self.unsupported(Unsupported::ActiveComment));
             }
             TokenKind::Name(key) if self.keyword_position() => {
@@ -952,7 +955,7 @@ impl StmtParser<'_> {
     }
 
     fn keyword_statement(&mut self, keyword: Keyword) -> Option<Stmt> {
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         match keyword {
             Keyword::Unsupported(family) => Some(self.unsupported(family)),
             Keyword::Done => {
@@ -967,7 +970,7 @@ impl StmtParser<'_> {
                                    comment on a line of its own"
                         .to_string();
                     let fix = FixIt {
-                        span: self.span(word.end, at.end),
+                        span: self.span(word.end(), at.end()),
                         replacement: String::new(),
                     };
                     self.report(TRAILING_COMMENT, at, message, Some(fix));
@@ -977,8 +980,8 @@ impl StmtParser<'_> {
                     });
                     span = word.to(at);
                 }
-                self.raw.push((span.end, self.text.len() + 1));
-                self.dead.push((span.end, self.text.len() + 1));
+                self.raw.push((span.end(), self.text.len() + 1));
+                self.dead.push((span.end(), self.text.len() + 1));
                 self.pos = self.tokens.len().saturating_sub(1);
                 Some(Stmt {
                     kind: StmtKind::Done,
@@ -1055,7 +1058,7 @@ impl StmtParser<'_> {
                 span,
             });
         };
-        let rest_start = span.start + "#include".len();
+        let rest_start = span.start() + "#include".len();
         // A blank followed by `#` starts a trailing comment.
         let hash = rest.char_indices().find_map(|(i, c)| {
             let after = &rest[i..];
@@ -1073,12 +1076,12 @@ impl StmtParser<'_> {
             rest_start + (path_part.len() - path_part.trim_start_matches([' ', '\t']).len());
         let path_span = self.span(offset, offset + path.len());
         let comment = hash.map(|h| {
-            let at = self.span(rest_start + h, span.end);
+            let at = self.span(rest_start + h, span.end());
             let message = "XPPAUT does not load the file when a comment follows the name; put \
                            the comment on a line of its own"
                 .to_string();
             let fix = FixIt {
-                span: self.span(path_span.end, at.end),
+                span: self.span(path_span.end(), at.end()),
                 replacement: String::new(),
             };
             self.report(TRAILING_COMMENT, at, message, Some(fix));
@@ -1126,7 +1129,7 @@ impl StmtParser<'_> {
             } else if bare_ok {
                 None
             } else {
-                let point = self.span(name.span.end, name.span.end);
+                let point = self.span(name.span.end(), name.span.end());
                 let message = format!(
                     "expected `=` and a value after `{}` in the `{word}` list",
                     name.text
@@ -1134,7 +1137,7 @@ impl StmtParser<'_> {
                 self.report(MALFORMED_STATEMENT, name.span, message, None);
                 Some(Value::Error { span: point })
             };
-            let span = self.span(name.span.start, self.prev_end(name.span.end));
+            let span = self.span(name.span.start(), self.prev_end(name.span.end()));
             entries.push(Entry { name, value, span });
             let next_is_entry = matches!(self.kind(0), TokenKind::Name(_)) && self.blank_at(0);
             if !(ends_line(self.kind(0)) || *self.kind(0) == TokenKind::Comma || next_is_entry) {
@@ -1162,7 +1165,7 @@ impl StmtParser<'_> {
             return Value::Error { span: point };
         }
         let first = self.pos;
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         let mut value = None;
         if *self.kind(0) == TokenKind::LBracket {
             let before = self.diags.len();
@@ -1206,7 +1209,7 @@ impl StmtParser<'_> {
                     value = Some(Value::Num {
                         value: if negative { -v } else { v },
                         text: text.into(),
-                        span: self.span(start, num_span.end),
+                        span: self.span(start, num_span.end()),
                     });
                     self.pos += num_at + 1;
                 } else {
@@ -1258,12 +1261,12 @@ impl StmtParser<'_> {
             .into_iter()
             .map(|(from, to)| {
                 let word = &text[from..to];
-                let span = self.span(rest.start + from, rest.start + to);
+                let span = self.span(rest.start() + from, rest.start() + to);
                 Ident::new(word, &word.to_ascii_lowercase(), None, span)
             })
             .collect();
-        if rest.end > rest.start {
-            self.raw.push((rest.start, rest.end));
+        if rest.end() > rest.start() {
+            self.raw.push((rest.start(), rest.end()));
         }
         self.skip_line();
         let end = self.prev_end(start);
@@ -1481,7 +1484,7 @@ impl StmtParser<'_> {
                 return;
             }
             let rhs = self.expr();
-            let span = self.span(name.span.start, self.prev_end(name.span.end));
+            let span = self.span(name.span.start(), self.prev_end(name.span.end()));
             assigns.push(Assign { name, rhs, span });
             match self.kind(0) {
                 TokenKind::Semicolon => self.advance(),
@@ -1571,13 +1574,13 @@ impl StmtParser<'_> {
         if stops(self.kind(0)) {
             return None;
         }
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         self.advance();
         while !stops(self.kind(0)) && !self.blank_at(0) {
             self.advance();
         }
         let span = self.span(start, self.prev_end(start));
-        self.raw.push((span.start, span.end));
+        self.raw.push((span.start(), span.end()));
         Some((self.src(span).to_string(), span))
     }
 
@@ -1610,11 +1613,11 @@ impl StmtParser<'_> {
             self.skip_line();
             return None;
         };
-        let header_end = self.span_at(0).end;
+        let header_end = self.span_at(0).end();
         self.advance();
         self.skip_unknown();
         if !ends_line(self.kind(0)) {
-            let first = self.span_at(0).start;
+            let first = self.span_at(0).start();
             self.skip_to_comment();
             let span = self.span(first, self.prev_end(first));
             let message = format!(
@@ -1622,7 +1625,7 @@ impl StmtParser<'_> {
                 self.quote(span)
             );
             let fix = FixIt {
-                span: self.span(header_end, span.end),
+                span: self.span(header_end, span.end()),
                 replacement: String::new(),
             };
             self.report(MALFORMED_STATEMENT, span, message, Some(fix));
@@ -1639,11 +1642,11 @@ impl StmtParser<'_> {
         );
         let lines = self.markov_lines(states, name_span);
         let end = lines.iter().map(|line| match line {
-            MarkovLine::Row(r) => r.comment.as_ref().map_or(r.span.end, |c| c.span.end),
-            MarkovLine::Comment(c) => c.span.end,
+            MarkovLine::Row(r) => r.comment.as_ref().map_or(r.span.end(), |c| c.span.end()),
+            MarkovLine::Comment(c) => c.span.end(),
         });
         if let Some(end) = end.max() {
-            stmt.span = self.span(stmt.span.start, end.max(stmt.span.end));
+            stmt.span = self.span(stmt.span.start(), end.max(stmt.span.end()));
         }
         if let StmtKind::Markov { lines: slot, .. } = &mut stmt.kind {
             *slot = lines;
@@ -1694,7 +1697,7 @@ impl StmtParser<'_> {
 
     /// One row of `{expr}` groups, at the current `{`.
     fn markov_row(&mut self, states: u32) -> MarkovRow {
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         let mut entries = Vec::new();
         while *self.kind(0) == TokenKind::LBrace {
             let open = self.span_at(0);
@@ -1728,8 +1731,8 @@ impl StmtParser<'_> {
 
     /// `@ name=value ...`, entries split by commas or blanks.
     fn options_line(&mut self) -> Stmt {
-        let start = self.span_at(0).start;
-        let at_end = self.span_at(0).end;
+        let start = self.span_at(0).start();
+        let at_end = self.span_at(0).end();
         let mut bad = false;
         self.advance();
         let mut entries = Vec::new();
@@ -1763,9 +1766,9 @@ impl StmtParser<'_> {
             // sets `preceded_by_blank`, and XPPAUT 8.0 applies `dt=\<newline>.5`
             // (measured).
             let blank = |s: usize, e: usize| self.src(self.span(s, e)).contains([' ', '\t']);
-            let spaced = blank(name.span.end, eq.start) || blank(eq.end, value_span.start);
+            let spaced = blank(name.span.end(), eq.start()) || blank(eq.end(), value_span.start());
             if spaced {
-                let gap = self.span(name.span.end, value_span.start);
+                let gap = self.span(name.span.end(), value_span.start());
                 let message = format!(
                     "XPPAUT 8.0 ignores option `{}` because of the blanks around `=`; write \
                      `{}={}`",
@@ -1824,7 +1827,7 @@ impl StmtParser<'_> {
         if let Some(family) = self.formula_family() {
             return Some(self.unsupported(family));
         }
-        let start = self.span_at(0).start;
+        let start = self.span_at(0).start();
         match self.kind(0) {
             TokenKind::Unknown => {
                 // The lexer has reported the character already.
@@ -1953,7 +1956,7 @@ impl StmtParser<'_> {
             return None;
         }
         let span = self.span_at(0);
-        let name_span = self.span(span.start + 1, span.end);
+        let name_span = self.span(span.start() + 1, span.end());
         Some(Ident::new(self.src(name_span), &key[1..], None, name_span))
     }
 
@@ -1974,7 +1977,7 @@ impl StmtParser<'_> {
     /// `name` of `dy[2]` without the `d`: the name `y[2]`, with the span
     /// and the text moved past the `d`.
     fn without_leading_d(&self, mut name: Ident) -> Ident {
-        let span = self.span(name.span.start + 1, name.span.end);
+        let span = self.span(name.span.start() + 1, name.span.end());
         let base = name.text.len();
         let index = name.index.take();
         Ident::new(&name.text[1..base], &name.key()[1..], index, span)

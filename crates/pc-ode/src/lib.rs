@@ -142,7 +142,7 @@ fn load_with(
     let (info, check_diags, n) = check::check_counted(&expanded);
     diagnostics.extend(check_diags);
     dropped += n;
-    diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start));
+    diagnostics.sort_by_key(|d| (d.span.file.0, d.span.start()));
     diag::cut(&mut diagnostics, MAX_DIAGNOSTICS, &mut dropped);
     let diagnostics = diag::with_summary(diagnostics, dropped, file);
     (

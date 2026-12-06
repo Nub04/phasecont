@@ -390,7 +390,7 @@ fn render(map: &SourceMap, loaded: &Loaded, root: &Path) -> String {
             writeln!(out, "  note: {}: {text}", at(*span)).unwrap();
         }
         if let Some(fix) = &d.fix_it {
-            let old = &map.text(fix.span.file)[fix.span.start..fix.span.end];
+            let old = &map.text(fix.span.file)[fix.span.start()..fix.span.end()];
             writeln!(
                 out,
                 "  fix-it: {}: replace {old:?} with {:?}",

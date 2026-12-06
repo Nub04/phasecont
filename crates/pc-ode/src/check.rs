@@ -264,7 +264,7 @@ pub(crate) fn check_counted(model: &Model) -> (ModelInfo, Vec<Diagnostic>, usize
     c.report_long_names();
     c.add_collapse_notes();
     let (mut diags, dropped) = c.diags.finish();
-    diags.sort_by_key(|d| d.span.start);
+    diags.sort_by_key(|d| d.span.start());
     let info = ModelInfo {
         kind: c.kind.map_or(ModelKind::None, |k| k.0),
         smooth: c.smooth,
@@ -446,7 +446,7 @@ impl<'a> Checker<'a> {
                     .push((stmt.span, format!("{COPY_NOTE}{j} of this array line")));
                 let template = stmt.array_template;
                 let line = stmt.span;
-                let at = (d.span.file.0, d.span.start, d.span.end);
+                let at = (d.span.file.0, d.span.start(), d.span.end());
                 if d.code == PORTABILITY {
                     if let Some((_, others, _)) = self.long.get_mut(&(template, at)) {
                         *others += 1;
@@ -1329,7 +1329,7 @@ impl<'a> Checker<'a> {
         let mut groups: Vec<Vec<usize>> =
             members.iter().filter(|m| cyclic[m[0]]).cloned().collect();
         for g in &mut groups {
-            g.sort_by_key(|&s| (self.symbols[s].stmt, self.symbols[s].name.span.start));
+            g.sort_by_key(|&s| (self.symbols[s].stmt, self.symbols[s].name.span.start()));
         }
         groups.sort_by_key(|g| g[0]);
         for g in groups {
@@ -1404,7 +1404,7 @@ impl<'a> Checker<'a> {
             let mut use_: Option<BadUse> = None;
             for &f in members[c].iter().filter(|&&f| self.is_function(f)) {
                 if let Some(b) = self.fn_bad.get(&f)
-                    && use_.as_ref().is_none_or(|u| b.2.start < u.2.start)
+                    && use_.as_ref().is_none_or(|u| b.2.start() < u.2.start())
                 {
                     use_ = Some(b.clone());
                 }

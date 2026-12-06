@@ -11,11 +11,7 @@ use crate::span::{FileId, Span};
 
 /// The span that [`Expr::strip_spans`] puts on every node, so that trees
 /// parsed from different text can be compared.
-pub const DUMMY_SPAN: Span = Span {
-    file: FileId(0),
-    start: 0,
-    end: 0,
-};
+pub const DUMMY_SPAN: Span = Span::new(FileId(0), 0, 0);
 
 /// A prefix operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

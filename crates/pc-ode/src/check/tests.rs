@@ -18,12 +18,12 @@ fn run(text: &str) -> (ModelInfo, Vec<Diagnostic>) {
     );
     let (info, diags) = check(&model);
     for d in &diags {
-        assert!(d.span.end <= text.len(), "{text:?}: {d:#?}");
+        assert!(d.span.end() <= text.len(), "{text:?}: {d:#?}");
         let severity = CODES.iter().find(|(c, _, _)| *c == d.code).unwrap().1;
         assert_eq!(d.severity, severity, "{text:?}: {d:#?}");
         assert!(d.message.len() <= 340, "{text:?}: {}", d.message);
     }
-    let starts: Vec<usize> = diags.iter().map(|d| d.span.start).collect();
+    let starts: Vec<usize> = diags.iter().map(|d| d.span.start()).collect();
     let mut sorted = starts.clone();
     sorted.sort();
     assert_eq!(starts, sorted, "{text:?}: not sorted");
@@ -461,7 +461,7 @@ fn derived_parameters() {
         let (_, diags) = run(text);
         assert_eq!(diags.len(), 1, "{text:?}: {diags:#?}");
         assert_eq!(diags[0].code, DERIVED_NON_PARAMETER, "{text:?}");
-        assert_eq!(diags[0].span.end, text.len(), "{text:?}");
+        assert_eq!(diags[0].span.end(), text.len(), "{text:?}");
         assert!(diags[0].message.contains(&format!("`{name}`")), "{text:?}");
     }
 }
@@ -1444,7 +1444,7 @@ fn only_drops_a_repeat_and_points_at_the_first_use() {
         assert_eq!(d.code, ONLY_DROPPED, "{text:?}");
         assert!(d.message.contains("already"), "{text:?}: {}", d.message);
         assert_eq!(d.notes.len(), 1, "{text:?}: {d:#?}");
-        assert!(d.notes[0].0.start < d.span.start, "{text:?}: {d:#?}");
+        assert!(d.notes[0].0.start() < d.span.start(), "{text:?}: {d:#?}");
     }
 }
 

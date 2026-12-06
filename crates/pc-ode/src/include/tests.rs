@@ -21,7 +21,7 @@ fn resolve(top: &str, files: &[(&str, &str)]) -> (Model, Model, Vec<Diagnostic>,
     for d in &diags {
         let severity = CODES.iter().find(|(c, _, _)| *c == d.code).unwrap().1;
         assert_eq!(d.severity, severity, "{d:#?}");
-        assert!(d.span.end <= map.text(d.span.file).len(), "{d:#?}");
+        assert!(d.span.end() <= map.text(d.span.file).len(), "{d:#?}");
         assert!(!d.message.chars().any(char::is_control), "{d:#?}");
     }
     (model, resolved, diags, map)

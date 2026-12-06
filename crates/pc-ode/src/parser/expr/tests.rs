@@ -899,13 +899,15 @@ fn check_spans(text: &str) {
     let (e, diags) = parse(text);
     let inside = |s: Span| {
         s.file == F
-            && s.start <= s.end
-            && s.end <= text.len()
-            && text.is_char_boundary(s.start)
-            && text.is_char_boundary(s.end)
+            && s.start() <= s.end()
+            && s.end() <= text.len()
+            && text.is_char_boundary(s.start())
+            && text.is_char_boundary(s.end())
     };
     assert!(
-        diags.windows(2).all(|w| w[0].span.start <= w[1].span.start),
+        diags
+            .windows(2)
+            .all(|w| w[0].span.start() <= w[1].span.start()),
         "{text:?}: diagnostics out of source order: {diags:#?}"
     );
     for d in &diags {
@@ -1266,9 +1268,9 @@ fn applying_a_fix_it_removes_the_diagnostic() {
         let fix = d.fix_it.unwrap();
         let fixed = format!(
             "{}{}{}",
-            &text[..fix.span.start],
+            &text[..fix.span.start()],
             fix.replacement,
-            &text[fix.span.end..]
+            &text[fix.span.end()..]
         );
         let (e, after) = parse(&fixed);
         assert!(

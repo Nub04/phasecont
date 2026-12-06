@@ -60,7 +60,7 @@ fn refuses_simulation_only() {
     let e = errs(src);
     assert_eq!(e.len(), 1);
     assert_eq!(e[0].kind, K::SimulationOnly);
-    assert_eq!(&src[e[0].span.start..e[0].span.end], "ran(1)");
+    assert_eq!(&src[e[0].span.start()..e[0].span.end()], "ran(1)");
     assert!(e[0].to_string().contains("SimulationOnly"));
 }
 
@@ -80,7 +80,7 @@ fn refuses_delay_with_call_span() {
     let e = errs(src);
     assert_eq!(e.len(), 1);
     assert_eq!(e[0].kind, K::Delay);
-    assert_eq!(&src[e[0].span.start..e[0].span.end], "delay(x,1)");
+    assert_eq!(&src[e[0].span.start()..e[0].span.end()], "delay(x,1)");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn refuses_shift_and_del_shft_by_name() {
         let e = errs(src);
         assert_eq!(e.len(), 1, "{e:?}");
         assert_eq!(e[0].kind, K::Unsupported);
-        assert_eq!(&src[e[0].span.start..e[0].span.end], call);
+        assert_eq!(&src[e[0].span.start()..e[0].span.end()], call);
         assert!(e[0].to_string().contains(msg), "{}", e[0]);
     }
 }
@@ -887,7 +887,7 @@ fn tables_past_the_evaluation_limit_give_one_error() {
     assert_eq!(e[0].kind, K::TooLarge, "{e:?}");
     assert!(e[0].message.ends_with("stopped at table 1"), "{e:?}");
     let line_of_b = five.lines().position(|l| l.starts_with("table b")).unwrap();
-    let start = e[0].span.start;
+    let start = e[0].span.start();
     assert_eq!(five[..start].matches('\n').count(), line_of_b, "{e:?}");
 }
 

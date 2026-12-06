@@ -171,7 +171,7 @@ pub(crate) struct Unwanted<'a> {
 
 impl Unwanted<'_> {
     pub(crate) fn contains(&self, d: &Diagnostic) -> bool {
-        let start = d.span.start;
+        let start = d.span.start();
         if matches!(d.code, BACKSLASH_TEXT | BACKSLASH_COMMENT) || is_cap_error(d) {
             in_ranges(self.dead, start)
         } else {
@@ -889,7 +889,7 @@ mod tests {
     }
 
     fn slice<'a>(text: &'a str, t: &Token) -> &'a str {
-        &text[t.span.start..t.span.end]
+        &text[t.span.start()..t.span.end()]
     }
 
     fn blanks(text: &str) -> Vec<bool> {
@@ -1138,8 +1138,10 @@ mod tests {
         let text = "a\rb\r\nc\r\r\nd";
         let (tokens, diags) = lex(F, text);
         assert!(diags.is_empty());
-        let spans: Vec<(usize, usize)> =
-            tokens.iter().map(|t| (t.span.start, t.span.end)).collect();
+        let spans: Vec<(usize, usize)> = tokens
+            .iter()
+            .map(|t| (t.span.start(), t.span.end()))
+            .collect();
         assert_eq!(
             spans,
             vec![
@@ -1238,9 +1240,9 @@ mod tests {
         let s = &fix.edit.span;
         format!(
             "{}{}{}",
-            &text[..s.start],
+            &text[..s.start()],
             fix.edit.replacement,
-            &text[s.end..]
+            &text[s.end()..]
         )
     }
 
@@ -1297,7 +1299,7 @@ mod tests {
         let (_, diags) = lex(F, text);
         assert_eq!(diags.len(), 1);
         let d = &diags[0];
-        assert_eq!(&text[d.span.start..d.span.end], "\\ 2*y");
+        assert_eq!(&text[d.span.start()..d.span.end()], "\\ 2*y");
         assert!(d.message.contains("`2*y`"), "{}", d.message);
         assert!(d.message.contains("next line"), "{}", d.message);
         assert!(d.message.contains("does not contain"), "{}", d.message);
@@ -1431,7 +1433,7 @@ mod tests {
         assert_eq!(d.code, BACKSLASH_COMMENT);
         assert_eq!(d.severity, Severity::Warning);
         // The warning starts at the backslash and covers the swallowed line.
-        assert_eq!(&text[d.span.start..d.span.end], "\\\nb=1");
+        assert_eq!(&text[d.span.start()..d.span.end()], "\\\nb=1");
         assert!(d.message.contains("`b=1`"), "{}", d.message);
         assert!(d.message.contains("does not contain"), "{}", d.message);
     }
@@ -1775,7 +1777,7 @@ mod tests {
             .collect();
         assert_eq!(warn.len(), 1, "{diags:#?}");
         let d = warn[0];
-        assert_eq!(&text[d.span.start..d.span.end], "\\\nb=1");
+        assert_eq!(&text[d.span.start()..d.span.end()], "\\\nb=1");
         assert_eq!(
             titles(d),
             vec![
@@ -1841,7 +1843,7 @@ mod tests {
             let (tokens, d) = one_error(&wrapped);
             assert_eq!(d.code, MALFORMED_NUMBER, "{text}");
             assert_eq!(d.severity, Severity::Error);
-            assert_eq!(&wrapped[d.span.start..d.span.end], run, "{text}");
+            assert_eq!(&wrapped[d.span.start()..d.span.end()], run, "{text}");
             // The run is a single Unknown token between `+` and `+`.
             assert_eq!(
                 kinds_of(&tokens),
@@ -1936,7 +1938,7 @@ mod tests {
             let (tokens, d) = one_error(text);
             assert_eq!(d.code, STRAY_CHARACTER, "{text:?}");
             assert_eq!(d.severity, Severity::Error);
-            assert_eq!(&text[d.span.start..d.span.end], bad, "{text:?}");
+            assert_eq!(&text[d.span.start()..d.span.end()], bad, "{text:?}");
             let unknown: Vec<_> = tokens
                 .iter()
                 .filter(|t| t.kind == TokenKind::Unknown)
@@ -2025,13 +2027,13 @@ mod tests {
             .chain(diags.iter().map(|d| d.span));
         for s in spans {
             assert_eq!(s.file, F);
-            assert!(s.start <= s.end, "{text:?}: {s:?}");
-            assert!(s.end <= text.len(), "{text:?}: {s:?}");
-            assert!(text.is_char_boundary(s.start), "{text:?}: {s:?}");
-            assert!(text.is_char_boundary(s.end), "{text:?}: {s:?}");
+            assert!(s.start() <= s.end(), "{text:?}: {s:?}");
+            assert!(s.end() <= text.len(), "{text:?}: {s:?}");
+            assert!(text.is_char_boundary(s.start()), "{text:?}: {s:?}");
+            assert!(text.is_char_boundary(s.end()), "{text:?}: {s:?}");
         }
         for pair in tokens.windows(2) {
-            assert!(pair[0].span.end <= pair[1].span.start, "{text:?}");
+            assert!(pair[0].span.end() <= pair[1].span.start(), "{text:?}");
         }
     }
 

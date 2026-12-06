@@ -170,7 +170,8 @@ fn refusals_name_the_call() {
         let e = dde_errs(src);
         assert!(e.iter().all(|e| e.kind == K::Delay), "{src:?}: {e:?}");
         assert!(
-            e.iter().any(|e| &src[e.span.start..e.span.end] == *call),
+            e.iter()
+                .any(|e| &src[e.span.start()..e.span.end()] == *call),
             "{src:?}: no error at {call:?} in {e:?}"
         );
         // The default entry refuses the same model as it refuses any delay.
@@ -190,7 +191,7 @@ fn meth_discrete_makes_a_delay_model_a_map() {
     let e = dde_errs(src);
     assert_eq!(e.len(), 1, "{e:?}");
     assert_eq!(e[0].kind, K::Delay);
-    assert_eq!(&src[e[0].span.start..e[0].span.end], "delay(x,tau)");
+    assert_eq!(&src[e[0].span.start()..e[0].span.end()], "delay(x,tau)");
     assert!(e[0].message.contains("not allowed in a map"), "{e:?}");
 }
 
@@ -208,7 +209,7 @@ fn lower_still_refuses_every_delay() {
     let e = lower(&l.expanded, &l.info).err().expect("refused");
     assert_eq!(e.len(), 1);
     assert_eq!(e[0].kind, K::Delay);
-    assert_eq!(&src[e[0].span.start..e[0].span.end], "delay(x,tau)");
+    assert_eq!(&src[e[0].span.start()..e[0].span.end()], "delay(x,tau)");
 }
 
 #[test]
@@ -256,7 +257,7 @@ fn a_declared_arg_formal_is_not_a_delay_time() {
         let e = dde_errs(src);
         assert!(e.iter().all(|e| e.kind == K::Delay), "{src:?}: {e:?}");
         assert!(
-            e.iter().any(|e| &src[e.span.start..e.span.end] == call),
+            e.iter().any(|e| &src[e.span.start()..e.span.end()] == call),
             "{src:?}: no error at {call:?} in {e:?}"
         );
     }

@@ -7,24 +7,41 @@ pub struct FileId(pub u32);
 /// A half-open byte range `start..end` inside one source file.
 ///
 /// Build spans with [`Span::new`] or [`Span::to`], which assert
-/// `start <= end`, rather than with a struct literal.
+/// `start <= end`. The offsets are kept as `u32`, since every node of a syntax
+/// tree holds a span and every reader caps a file far below 4 GiB (16 MiB in
+/// `pc-ffi`, `pc-cli` and includes, 4 MiB in `pc-lsp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub file: FileId,
-    pub start: usize,
-    pub end: usize,
+    start: u32,
+    end: u32,
 }
 
 impl Span {
-    /// Creates a span. Panics if `start > end`.
-    pub fn new(file: FileId, start: usize, end: usize) -> Span {
+    /// Creates a span. Panics if `start > end` or if `end` does not fit in a `u32`.
+    pub const fn new(file: FileId, start: usize, end: usize) -> Span {
         assert!(start <= end, "span start must not exceed end");
-        Span { file, start, end }
+        assert!(end <= u32::MAX as usize, "span offsets must fit in a u32");
+        Span {
+            file,
+            start: start as u32,
+            end: end as u32,
+        }
+    }
+
+    /// The byte offset of the first byte.
+    pub const fn start(&self) -> usize {
+        self.start as usize
+    }
+
+    /// The byte offset just past the last byte.
+    pub const fn end(&self) -> usize {
+        self.end as usize
     }
 
     /// Length in bytes. A reversed span has length 0.
     pub fn len(&self) -> usize {
-        self.end.saturating_sub(self.start)
+        self.end().saturating_sub(self.start())
     }
 
     /// True when the span covers no bytes.
@@ -45,7 +62,7 @@ impl Span {
     /// files differ or `other` ends before `self` starts.
     pub fn to(self, other: Span) -> Span {
         assert!(self.file == other.file, "spans must be in the same file");
-        Span::new(self.file, self.start, other.end)
+        Span::new(self.file, self.start(), other.end())
     }
 }
 
@@ -178,7 +195,7 @@ impl SourceMap {
     /// not on a char boundary.
     pub fn line_col(&self, span: Span) -> (usize, usize) {
         let file = self.file(span.file);
-        let offset = span.start;
+        let offset = span.start();
         // Invariant: spans come from the lexer, which cuts at char boundaries inside
         // the file text; a violation is a caller bug that pc-ffi catches.
         assert!(
@@ -433,6 +450,18 @@ mod tests {
             end: 4,
         };
         assert!(!outer.contains(reversed));
+    }
+
+    #[test]
+    #[should_panic(expected = "span offsets must fit in a u32")]
+    fn an_offset_past_u32_is_refused() {
+        let _ = Span::new(FileId(0), 0, u32::MAX as usize + 1);
+    }
+
+    #[test]
+    fn offsets_up_to_u32_max_round_trip() {
+        let s = Span::new(FileId(0), 7, u32::MAX as usize);
+        assert_eq!((s.start(), s.end()), (7, u32::MAX as usize));
     }
 
     #[test]

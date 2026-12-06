@@ -81,8 +81,8 @@ fn check_file(path: &Path, text: String) -> usize {
         // quadratic on a line with thousands of them (ODE0073). The first
         // 200, every 97th after that and the last one are enough.
         if i < 200 || i % 97 == 0 || i + 1 == count {
-            let (sl, sc) = expected(&a, d.span.file, d.span.start);
-            let (el, ec) = expected(&a, d.span.file, d.span.end);
+            let (sl, sc) = expected(&a, d.span.file, d.span.start());
+            let (el, ec) = expected(&a, d.span.file, d.span.end());
             assert_eq!(
                 (l.range.start.line, l.range.start.character),
                 (sl, sc),
@@ -145,11 +145,11 @@ fn columns_count_utf16_units_after_astral_characters() {
         .diagnostics
         .iter()
         .filter(|d| a.map.line_col(d.span).0 == 2)
-        .max_by_key(|d| d.span.start)
+        .max_by_key(|d| d.span.start())
         .expect("a diagnostic on line 2");
     // The cross-check below fails if the conversion counted scalars or bytes.
     check_file(&path, text);
-    let (_, units) = expected(&a, first_on_line_2.span.file, first_on_line_2.span.start);
+    let (_, units) = expected(&a, first_on_line_2.span.file, first_on_line_2.span.start());
     let (_, scalars) = a.map.line_col(first_on_line_2.span);
     assert!(
         units as usize > scalars - 1,

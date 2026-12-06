@@ -108,16 +108,20 @@ fn inside(map: &SourceMap, span: Span) -> Result<(), String> {
         return Err(format!("file {} of {}", span.file.0, map.file_count()));
     }
     let text = map.text(span.file);
-    if span.start > span.end || span.end > text.len() {
+    if span.start() > span.end() || span.end() > text.len() {
         return Err(format!(
             "{}..{} in {} bytes",
-            span.start,
-            span.end,
+            span.start(),
+            span.end(),
             text.len()
         ));
     }
-    if !text.is_char_boundary(span.start) || !text.is_char_boundary(span.end) {
-        return Err(format!("{}..{} splits a character", span.start, span.end));
+    if !text.is_char_boundary(span.start()) || !text.is_char_boundary(span.end()) {
+        return Err(format!(
+            "{}..{} splits a character",
+            span.start(),
+            span.end()
+        ));
     }
     Ok(())
 }

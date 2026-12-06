@@ -18,7 +18,7 @@ pub fn severity_name(s: Severity) -> &'static str {
 /// `line`, `col`, `end_line`, `end_col` of `span`, 1-based, end exclusive.
 fn range(map: &SourceMap, span: Span) -> (usize, usize, usize, usize) {
     let (line, col) = map.line_col(span);
-    let (end_line, end_col) = map.line_col(Span::new(span.file, span.end, span.end));
+    let (end_line, end_col) = map.line_col(Span::new(span.file, span.end(), span.end()));
     (line, col, end_line, end_col)
 }
 
