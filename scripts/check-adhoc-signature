@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fail when a macOS binary has no valid ad hoc code signature. Apple silicon
-# runs only signed code, and the linker signs the PhaseCont library and MEX
-# file ad hoc, so a missing or broken signature means the file will not load.
+# runs only signed code. The arm64 linker signs the PhaseCont library and MEX
+# file ad hoc; the x86_64 build signs them with codesign -s - in the workflow.
+# A missing or broken signature means the file will not load.
 #
 # Usage:
 #   scripts/check-adhoc-signature FILE...
