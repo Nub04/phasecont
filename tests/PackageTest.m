@@ -19,7 +19,8 @@ classdef PackageTest < matlab.unittest.TestCase
         Binaries = struct( ...
             win64 = {{"pckern.mexw64", uint8(1:200); "pckern.dll", uint8(255:-1:100)}}, ...
             glnxa64 = {{"pckern.mexa64", uint8(3:90); "libpckern.so", uint8(7:150)}}, ...
-            maca64 = {{"pckern.mexmaca64", uint8(11:60); "libpckern.dylib", uint8(20:240)}})
+            maca64 = {{"pckern.mexmaca64", uint8(11:60); "libpckern.dylib", uint8(20:240)}}, ...
+            maci64 = {{"pckern.mexmaci64", uint8(5:70); "libpckern.dylib", uint8(30:250)}})
     end
 
     methods (TestClassSetup)
@@ -91,6 +92,40 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.verifyEqual(attribute(req, "mac"), "true");
             testCase.verifyEqual(attribute(req, "MATLABOnline"), "false");
             testCase.verifyEqual(attribute(req, "start"), "R2026b");
+        end
+
+        function maci64PackageStartsAtR2025bAndHoldsIntelBinaries(testCase)
+            % R2025b is the last release for Intel Macs, so the maci64
+            % package alone starts there; the others start at R2026b.
+            bin = fullfile(testCase.Temp, "bin-maci64");
+            mkdir(bin);
+            copyfile(fullfile(testCase.BinFolder, "maci64"), fullfile(bin, "maci64"));
+            testCase.Platforms = "maci64";
+            testCase.build(strings(1, 0), struct(BinFolder = bin));
+            [names, folder] = testCase.unpack();
+            testCase.verifyTrue(any(names == "bin/maci64/pckern.mexmaci64"));
+            testCase.verifyTrue(any(names == "bin/maci64/libpckern.dylib"));
+            testCase.verifyFalse(any(startsWith(names, ["bin/win64", "bin/glnxa64", "bin/maca64"])));
+            req = readMetadata(folder, "systemRequirements.xml");
+            testCase.verifyEqual([attribute(req, "win"), attribute(req, "linux"), ...
+                attribute(req, "mac")], ["false", "false", "true"]);
+            testCase.verifyEqual(attribute(req, "start"), "R2025b");
+            addon = readMetadata(folder, "addonProperties.xml");
+            testCase.verifyEqual(tagText(addon, "identifier"), testCase.Identifier);
+            testCase.verifyTrue(endsWith(tagText(addon, "description"), ...
+                "This package runs on macOS on Intel."));
+        end
+
+        function maci64WithAnotherPlatformIsRefused(testCase)
+            work = testCase.prepareStage();
+            mixes = {["win64", "maci64"], ["maci64", "maca64"], ...
+                ["win64", "glnxa64", "maca64", "maci64"]};
+            for k = 1:numel(mixes)
+                testCase.verifyError(@() testCase.build(strings(1, 0), ...
+                    struct(Platforms = {mixes{k}})), "phasecont:package:platformMix", ...
+                    "mix " + k);
+            end
+            testCase.verifyIntact(work);
         end
 
         function putsRootExamplesAndBinOnThePath(testCase)
@@ -183,6 +218,7 @@ classdef PackageTest < matlab.unittest.TestCase
                     attribute(req, "mac")], flags.(p), p);
                 addon = readMetadata(folder, "addonProperties.xml");
                 testCase.verifyEqual(tagText(addon, "identifier"), testCase.Identifier, p);
+                testCase.verifyEqual(attribute(req, "start"), "R2026b", p);
                 testCase.verifyTrue(endsWith(tagText(addon, "description"), ...
                     "This package runs on " + words.(p) + "."), p);
             end
@@ -199,9 +235,19 @@ classdef PackageTest < matlab.unittest.TestCase
                 "PhaseCont-10.0.11.mltbx");
         end
 
+        function packageFileNameNamesMaci64AloneOnly(testCase)
+            testCase.verifyEqual(packageFileName("1.2.3", "maci64"), ...
+                "PhaseCont-1.2.3-maci64.mltbx");
+            % The no-suffix name stays the three platforms, in any order.
+            testCase.verifyEqual(packageFileName("1.2.3", ["maca64", "glnxa64", "win64"]), ...
+                "PhaseCont-1.2.3.mltbx");
+        end
+
         function packageFileNameRejectsOtherPlatformLists(testCase)
-            values = {"maci64", "WIN64", ["win64", "glnxa64"], ["win64", "win64"], ...
-                strings(1, 0), ["win64", "glnxa64", "maca64", "win64"], ""};
+            values = {"maci32", "WIN64", ["win64", "glnxa64"], ["win64", "win64"], ...
+                strings(1, 0), ["win64", "glnxa64", "maca64", "win64"], "", ...
+                ["win64", "maci64"], ["maca64", "maci64"], ...
+                ["win64", "glnxa64", "maca64", "maci64"]};
             for k = 1:numel(values)
                 testCase.verifyError(@() packageFileName("1.2.3", values{k}), ...
                     "phasecont:package:platforms", "platforms value " + k);
@@ -222,6 +268,19 @@ classdef PackageTest < matlab.unittest.TestCase
             end
         end
 
+        function checkPackageFileNameHandlesMaci64(testCase)
+            testCase.verifyEqual(checkPackageFileName( ...
+                "PhaseCont-1.2.3-maci64.mltbx", "1.2.3", "maci64"), "maci64");
+            for arch = ["win64", "glnxa64", "maca64"]
+                testCase.verifyError(@() checkPackageFileName( ...
+                    "PhaseCont-1.2.3-maci64.mltbx", "1.2.3", arch), ...
+                    "phasecont:install:platform", arch);
+            end
+            testCase.verifyError(@() checkPackageFileName( ...
+                "PhaseCont-1.2.3-maca64.mltbx", "1.2.3", "maci64"), ...
+                "phasecont:install:platform");
+        end
+
         function checkPackageFileNameRejectsMismatches(testCase)
             testCase.verifyError(@() checkPackageFileName( ...
                 "PhaseCont-1.2.3-win64.mltbx", "1.2.3", "glnxa64"), ...
@@ -235,7 +294,7 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.verifyError(@() checkPackageFileName( ...
                 "PhaseCont-1.2.4.mltbx", "1.2.3", "win64"), ...
                 "phasecont:install:version");
-            for name = ["PhaseCont-1.2.3-maci64.mltbx", "PhaseCont.mltbx", ...
+            for name = ["PhaseCont-1.2.3-maci32.mltbx", "PhaseCont.mltbx", ...
                     "Other-1.2.3.mltbx", "PhaseCont-1.2.3-win64.zip", ...
                     "PhaseCont-1.2.3-win64-glnxa64.mltbx", "PhaseCont-1.2.3 (1).mltbx", ...
                     "PhaseCont-1.2.3-WIN64.mltbx", "phasecont-1.2.3.mltbx"]
@@ -255,7 +314,7 @@ classdef PackageTest < matlab.unittest.TestCase
 
         function badPlatformsRaiseErrorAndKeepStage(testCase)
             work = testCase.prepareStage();
-            values = {"maci64", ["win64", "win64"], strings(1, 0), ["win64", "x"], ...
+            values = {"maci32", ["win64", "win64"], strings(1, 0), ["win64", "x"], ...
                 "WIN64", string(missing), 5, ["win64"; "glnxa64"; "maca64"; "win64"]};
             for k = 1:numel(values)
                 testCase.verifyError(@() testCase.build(strings(1, 0), ...

@@ -107,14 +107,17 @@ end
 function packageTask(context)
 % Package the toolbox as build/<name>, where scripts/packageFileName.m gives
 % the name: PhaseCont-<version>-<platform>.mltbx for one platform and
-% PhaseCont-<version>.mltbx for all three.
+% PhaseCont-<version>.mltbx for win64, glnxa64 and maca64 together. Intel Mac
+% (maci64) is a package of its own, never part of the three.
 % scripts/packageToolbox.m does the staging and packaging; this task gathers
 % the inputs: the binaries and a THIRD_PARTY_LICENSES.txt (made by pc-cli
 % licenses, or with PHASECONT_PREBUILT set, the file PHASECONT_LICENSES names).
-%   PHASECONT_BINROOT set:  a folder holding win64/, glnxa64/ and maca64/,
-%       each with the MEX file and the library (the release job sets it).
-%       PHASECONT_PLATFORMS picks the platforms: one of win64, glnxa64 and
-%       maca64, or all three separated by commas. Unset, it means all three.
+%   PHASECONT_BINROOT set:  a folder holding win64/, glnxa64/, maca64/ and
+%       maci64/, each with the MEX file and the library (the release job
+%       sets it). PHASECONT_PLATFORMS picks the platforms: one of win64,
+%       glnxa64, maca64 and maci64, or the first three separated by commas.
+%       Unset, it means win64, glnxa64 and maca64; maci64 is never in that
+%       default and is packaged alone (scripts/packageToolbox.m refuses a mix).
 %   Otherwise:  the package covers this platform only and takes the outputs
 %       of the cargo and mex tasks. PHASECONT_PLATFORMS must then be unset or
 %       name this platform.
@@ -133,9 +136,9 @@ if strlength(binRoot) > 0
     end
 else
     platforms = string(computer("arch"));
-    if ~any(platforms == ["win64", "glnxa64", "maca64"])
+    if ~any(platforms == ["win64", "glnxa64", "maca64", "maci64"])
         error("phasecont:package:platform", ...
-            "PhaseCont packages win64, glnxa64 and maca64; this MATLAB is %s.", platforms);
+            "PhaseCont packages win64, glnxa64, maca64 and maci64; this MATLAB is %s.", platforms);
     end
     if ~isempty(asked) && ~isequal(asked, platforms)
         error("phasecont:package:platform", ...
@@ -199,8 +202,9 @@ file = fullfile(outDir, "THIRD_PARTY_LICENSES.txt");
 if isfile(file)
     delete(file);
 end
-triples = dictionary(["win64", "glnxa64", "maca64"], ...
-    ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]);
+triples = dictionary(["win64", "glnxa64", "maca64", "maci64"], ...
+    ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", ...
+    "x86_64-apple-darwin"]);
 args = "cargo run -q --locked -p pc-cli -- licenses" + ...
     join(" --target " + triples(platforms), "") + ...
     " --out build/THIRD_PARTY_LICENSES.txt --overrides licenses/overrides";

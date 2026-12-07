@@ -19,9 +19,15 @@ function outputFile = packageToolbox(opts)
 %                   win64/pckern.mexw64      win64/pckern.dll
 %                   glnxa64/pckern.mexa64    glnxa64/libpckern.so
 %                   maca64/pckern.mexmaca64  maca64/libpckern.dylib
+%                   maci64/pckern.mexmaci64  maci64/libpckern.dylib
 %   Platforms     the platforms to ship, a non-empty string array drawn from
-%                 "win64", "glnxa64" and "maca64". A release ships all three;
-%                 a local build ships the one it can make.
+%                 "win64", "glnxa64", "maca64" and "maci64". A release ships
+%                 the first three together; a local build ships the one it
+%                 can make. maci64 (Intel Mac, MATLAB R2025b at most) is
+%                 always a package of its own: it needs MinimumMatlabRelease
+%                 R2025b, the others R2026b, and a package has one value.
+%                 Asking for maci64 with another platform raises
+%                 phasecont:package:platformMix.
 %   LicensesFile  text file written into the package as THIRD_PARTY_LICENSES.txt
 %
 % Each platform goes to bin/<platform> in the package and on the toolbox
@@ -59,6 +65,11 @@ if ~isempty(absent)
         strjoin(absent, ", "));
 end
 platforms = orderedPlatforms(string(opts.Platforms));
+if any(platforms == "maci64") && ~isscalar(platforms)
+    error("phasecont:package:platformMix", ...
+        "maci64 must be packaged alone (it needs MATLAB R2025b, the other platforms R2026b); got [%s].", ...
+        strjoin(platforms, ", "));
+end
 
 if isempty(regexp(opts.Version, ...
         '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$', "once"))
@@ -205,9 +216,15 @@ o.ToolboxMatlabPath = [string(stage), ...
     string(fullfile(stage, "examples")), binStages];
 o.SupportedPlatforms.Win64 = any(platforms == "win64");
 o.SupportedPlatforms.Glnxa64 = any(platforms == "glnxa64");
-o.SupportedPlatforms.Mac = any(platforms == "maca64");
+o.SupportedPlatforms.Mac = any(platforms == "maca64" | platforms == "maci64");
 o.SupportedPlatforms.MatlabOnline = false;
-o.MinimumMatlabRelease = "R2026b";
+% R2025b is the last MATLAB release for Intel Macs, so the maci64 package
+% alone starts there; every other package starts at R2026b.
+if isequal(platforms, "maci64")
+    o.MinimumMatlabRelease = "R2025b";
+else
+    o.MinimumMatlabRelease = "R2026b";
+end
 o.OutputFile = outPath;
 
 matlab.addons.toolbox.packageToolbox(o);
@@ -242,6 +259,8 @@ for p = platforms
             names = ["pckern.mexa64", "libpckern.so"];
         case "maca64"
             names = ["pckern.mexmaca64", "libpckern.dylib"];
+        case "maci64"
+            names = ["pckern.mexmaci64", "libpckern.dylib"];
     end
     files = [files, string(fullfile(binFolder, p, names))]; %#ok<AGROW>
 end
@@ -249,7 +268,7 @@ end
 
 function tf = isPlatformList(v)
 % True for a non-empty list of distinct known platform names.
-known = ["win64", "glnxa64", "maca64"];
+known = ["win64", "glnxa64", "maca64", "maci64"];
 if iscellstr(v) || ischar(v)
     v = string(v);
 end
@@ -259,14 +278,14 @@ end
 
 function p = orderedPlatforms(v)
 % Platforms in a fixed order, so the package does not depend on input order.
-known = ["win64", "glnxa64", "maca64"];
+known = ["win64", "glnxa64", "maca64", "maci64"];
 p = known(ismember(known, v));
 end
 
 function text = platformText(platforms)
 % "Windows, Linux and macOS (Apple silicon)" for the platforms given.
-names = dictionary(["win64", "glnxa64", "maca64"], ...
-    ["Windows", "Linux", "macOS on Apple silicon"]);
+names = dictionary(["win64", "glnxa64", "maca64", "maci64"], ...
+    ["Windows", "Linux", "macOS on Apple silicon", "macOS on Intel"]);
 words = names(platforms);
 if isscalar(words)
     text = words;
