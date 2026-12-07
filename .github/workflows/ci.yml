@@ -28,12 +28,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # macos-15-intel is the last Intel Mac runner. It carries the Intel Mac build
+  # (x86_64-apple-darwin) for as long as GitHub offers it, and fail-fast: false
+  # keeps a failure there from cancelling the other platforms.
   rust:
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -524,6 +527,8 @@ jobs:
   # MATLAB and uninstall it in a third. Windows takes the DLL from pckern-win; Linux and
   # macOS build the library from source. setup-matlab licenses MATLAB for a
   # public repository without a secret.
+  # The Intel Mac entry (macos-15-intel) uses MATLAB R2025b, the last release for
+  # Intel Macs, and builds the separate maci64 package (R2025b or later).
   matlab:
     if: github.event_name != 'schedule'
     needs: pckern-win
@@ -531,6 +536,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
+        release: [R2026b]
+        include:
+          - os: macos-15-intel
+            release: R2025b
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -562,13 +571,16 @@ jobs:
           echo "PHASECONT_LICENSES=$GITHUB_WORKSPACE\\licenses-out\\THIRD_PARTY_LICENSES.txt" >> "$GITHUB_ENV"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:
-          release: R2026b
+          release: ${{ matrix.release }}
+      - name: Set the deployment target of the Intel Mac library
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
       - name: Run buildtool cargo mex test package
         uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
         env:
           # On macOS, a missing Metal device fails the Metal cases of
           # EnsembleTest instead of filtering them.
-          PC_REQUIRE_GPU: ${{ runner.os == 'macOS' && 'metal' || '' }}
+          PC_REQUIRE_GPU: ${{ runner.os == 'macOS' && runner.arch == 'ARM64' && 'metal' || '' }}
         with:
           tasks: cargo mex test package
       - name: List the symbols that the AOT libraries export
@@ -584,7 +596,7 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/check-glibc toolbox/bin/glnxa64/pckern.mexa64
       - name: Check the ad hoc signatures of the macOS binaries
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: scripts/check-adhoc-signature toolbox/bin/maca64/libpckern.dylib toolbox/bin/maca64/pckern.mexmaca64
       - name: Find the package
         shell: bash

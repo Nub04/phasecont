@@ -1,5 +1,6 @@
-# SPEC section 4: the JIT on macOS arm64. The probe runs once without signing changes
-# and then under the hardened runtime with each entitlement that allows JIT code.
+# SPEC section 4: the JIT on macOS arm64 and on Intel (macos-15-intel). The probe
+# runs once without signing changes and then under the hardened runtime with each
+# entitlement that allows JIT code.
 # GitHub's macOS runners have SIP disabled and do not enforce the hardened runtime
 # (the dyld column of the summary shows this), so the matrix only shows that the
 # JIT runs. The MATLAB job checks how MATLAB itself is signed.
@@ -15,7 +16,11 @@ permissions:
 
 jobs:
   rust:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +41,11 @@ jobs:
       - run: cargo deny check
 
   hardened-runtime:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
