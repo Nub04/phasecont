@@ -216,7 +216,13 @@ o.ToolboxMatlabPath = [string(stage), ...
     string(fullfile(stage, "examples")), binStages];
 o.SupportedPlatforms.Win64 = any(platforms == "win64");
 o.SupportedPlatforms.Glnxa64 = any(platforms == "glnxa64");
-o.SupportedPlatforms.Mac = any(platforms == "maca64" | platforms == "maci64");
+% R2026b names the Mac flag Mac; R2025b and earlier name it Maci64. Neither
+% tells Intel from Apple silicon.
+if isfield(o.SupportedPlatforms, "Mac")
+    o.SupportedPlatforms.Mac = any(platforms == "maca64" | platforms == "maci64");
+else
+    o.SupportedPlatforms.Maci64 = any(platforms == "maca64" | platforms == "maci64");
+end
 o.SupportedPlatforms.MatlabOnline = false;
 % R2025b is the last MATLAB release for Intel Macs, so the maci64 package
 % alone starts there; every other package starts at R2026b.
