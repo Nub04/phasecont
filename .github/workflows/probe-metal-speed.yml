@@ -1,0 +1,47 @@
+# Temporary probe: Metal speed before and after the rounded products (branch
+# probe-metal-speed only; never merged).
+name: probe-metal-speed
+
+on:
+  push:
+    branches: [probe-metal-speed]
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Build both commits
+        run: |
+          git worktree add ../before fe1df6303f70f08bb0904bb98896c886a83b7949
+          git worktree add ../after d105a50e7205efc0d4da957102c55dce3ccefbbb
+          for w in before after; do
+            (cd ../$w && cargo build --locked --release -p pc-cli)
+          done
+      - name: Bench, alternating
+        run: |
+          for round in 1 2 3; do
+            for w in before after; do
+              echo "== $w round $round"
+              ../$w/target/release/pc-cli ensemble --bench --members 10000,100000 --case vdp-rk4,l96-8,l96-40
+            done
+          done 2>&1 | tee bench-${{ matrix.os }}.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-metal-speed-${{ matrix.os }}
+          path: bench-${{ matrix.os }}.txt
