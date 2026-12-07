@@ -103,7 +103,11 @@ classdef PackageTest < matlab.unittest.TestCase
                 paths(k) = string(getTextContent(item(nodes, k - 1)));
             end
             % The empty entry is the stage root itself, as packageToolbox
-            % writes it.
+            % writes it. The R2026b on this laptop writes the root as "",
+            % the R2026b that CI installed on 2026-12-07 writes it as "/";
+            % both name the root. CI then installs the package and runs an
+            % example from it, which checks that the root is on the path.
+            paths(paths == "/") = "";
             testCase.verifyEqual(sort(paths), sort(["", "/bin/win64", ...
                 "/bin/glnxa64", "/bin/maca64", "/examples"]));
         end
