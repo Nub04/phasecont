@@ -177,7 +177,28 @@ proptest! {
                 (Ok(()), Ok(())) => {}
                 // Both found a NaN or an infinity: `out` need not hold the same values.
                 (Err(EngineError::NotFinite(_)), Err(EngineError::NotFinite(_))) => continue,
-                (Err(EngineError::NotFinite(_)), Ok(())) | (Ok(()), Err(EngineError::NotFinite(_))) => {
+                // The DAG folds a zero factor to +0 and drops the NaN or infinity it
+                // multiplied (SPEC section 2), which the interpreter keeps: in `f(1)*f(ln(w))`
+                // with `f(u)=u*u-1`, the JIT gives 0 and the interpreter NaN. So an output
+                // that is not finite in the interpreter may hold any value in the JIT, and
+                // every output that is finite there is compared below. Folding never makes
+                // a value non-finite, so a JIT that is not finite where the interpreter is
+                // still fails.
+                (Ok(()), Err(EngineError::NotFinite(_))) => {
+                    for (i, (u, w)) in a.iter().zip(&b).enumerate() {
+                        prop_assert!(
+                            !w.is_finite() || u == w || ulp_dist(*u, *w) <= 4,
+                            "{:?}[{}]: jit {:e}, fallback {:e}, for {:?}",
+                            kind,
+                            i,
+                            u,
+                            w,
+                            top
+                        );
+                    }
+                    continue;
+                }
+                (Err(EngineError::NotFinite(_)), Ok(())) => {
                     prop_assert!(false, "{:?}: one evaluator is finite: jit {:?}, fallback {:?}, for {:?}", kind, a, b, top);
                 }
                 // The interpreter may refuse work that the JIT runs.

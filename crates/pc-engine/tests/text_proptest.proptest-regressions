@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 95159c876cac7dcf912c317fcbb2739eacf72ba8600ce6c0a9c31930cee4bb5c # shrinks to top = "par p=1.5, q=-0.25\nf(u)=u*u-1\nw=ln(x)\nx'=(x+x)\ny'=(f(1)*f(ln(w)))\ndone\n"
