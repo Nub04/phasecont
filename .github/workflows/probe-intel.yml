@@ -21,47 +21,23 @@ jobs:
           toolchain: 1.99.1
       - name: Build the tests
         run: cargo test --locked --no-run -p pc-engine -p pc-ensemble
-      - name: HH probe and retry
+      - name: HH retry trace
         run: |
-          {
-            echo "== probe, trace"
-            PC_PROBE_HH_TRACE=1 cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture || true
-            echo "== floor test, as is"
-            cargo test --locked -q -p pc-engine --lib the_hh_floor_is_above -- --nocapture || true
-            echo "== floor test, retry"
-            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --lib the_hh_floor_is_above -- --nocapture || true
-            echo "== probe, retry"
-            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture || true
-            echo "== pc-engine, retry"
-            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --no-fail-fast || true
-          } 2>&1 | tee hh.txt
-      - name: Metal compile options
+          PC_PROBE_HH_TRACE=1 PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture 2>&1 | tee hh.txt || true
+      - name: Metal barrier
         run: |
-          for v in "" safe "safe,precise" "lang32,safe,precise" "lang32,safe,precise,invariance"; do
-            echo "== PC_PROBE_METAL=[$v]"
-            PC_PROBE_METAL="$v" cargo test --locked -q -p pc-ensemble --test recursion_metal -- --nocapture 2>&1 | grep -E "PROBE metal options|panicked|left:|right:|test result" | sort | uniq -c | head -12 || true
-            PC_PROBE_METAL="$v" cargo test --locked -q -p pc-ensemble --test device_selftest -- the_metal_device --include-ignored --nocapture 2>&1 | grep -iE "metal|bit_exact|panicked|test result" | grep -v "PROBE metal options" | head -12 || true
+          for b in none final all; do
+            if [ "$b" = none ]; then unset PC_PROBE_METAL_BARRIER; else export PC_PROBE_METAL_BARRIER=$b; fi
+            echo "== barrier $b"
+            cargo test --locked -q -p pc-ensemble --test metal_probe -- --ignored --nocapture 2>&1 | grep -E "PROBE|panicked" || true
+            PC_PROBE_COLLECT=1 cargo test --locked -q -p pc-ensemble --test recursion_metal -- --nocapture 2>&1 | grep -E "PROBE|panicked|test result" || true
+            cargo test --locked -q -p pc-ensemble --test device_selftest -- the_metal_device --include-ignored --nocapture 2>&1 | grep -E "bit_exact|panicked|test result" || true
           done 2>&1 | tee metal.txt
-      - name: OpenCL knobs
-        run: |
-          run() {
-            echo "== $*"
-            env "$@" cargo test --locked -q -p pc-ensemble --test opencl_global --test recursion_opencl -- --nocapture 2>&1 | grep -E "PROBE launch|panicked|determinism|max_error: [1-9]|left:|right:|test result" | sort | uniq -c | head -20 || true
-          }
-          {
-            run PC_OPENCL_TRACE=1
-            run PC_OPENCL_TRACE=1 PC_OPENCL_LOCAL=1
-            run PC_OPENCL_LOCAL=4
-            run PC_OPENCL_BUILD_EXTRA=-cl-opt-disable
-            run PC_PROBE_CERR_GUARD=1
-            run PC_PROBE_CERR_GUARD=1 PC_OPENCL_LOCAL=1
-          } 2>&1 | tee opencl.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: probe-intel-2
+          name: probe-intel-3
           path: |
             hh.txt
             metal.txt
-            opencl.txt
           if-no-files-found: warn

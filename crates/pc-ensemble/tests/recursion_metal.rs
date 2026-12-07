@@ -27,6 +27,9 @@ type Case<'a> = (&'a str, &'a str, &'a [f64], &'a [f64], &'a [Status]);
 /// The frames of the GPU stack, which the CPU tape takes as its cap here.
 const FRAMES: usize = 4096;
 
+/// PROBE: cases whose states differ, when `PC_PROBE_COLLECT` is set.
+static MISSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Puts the layout and batch switches back, also when a test panics.
 struct Reset;
 
@@ -56,6 +59,20 @@ fn same(device: &DeviceInfo, what: &str, j: &Job, l: Layout) -> EnsembleResult {
                 Precision::Double => 1e-6,
             };
             close(&want.states, &got.states, rel, what);
+        }
+        _ if std::env::var_os("PC_PROBE_COLLECT").is_some() => {
+            let (w, g) = (bits(&want.states), bits(&got.states));
+            let bad: Vec<usize> = (0..w.len()).filter(|&i| w[i] != g[i]).collect();
+            if !bad.is_empty() {
+                MISSES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                eprintln!(
+                    "PROBE MISS {what}: states {bad:?} cpu {:?} dev {:?}",
+                    bad.iter().map(|&i| want.states[i]).collect::<Vec<_>>(),
+                    bad.iter().map(|&i| got.states[i]).collect::<Vec<_>>()
+                );
+            } else {
+                eprintln!("PROBE SAME {what}");
+            }
         }
         _ => {
             assert_eq!(bits(&want.states), bits(&got.states), "{what}: states");
@@ -124,6 +141,9 @@ fn recursive_models_run_on_every_metal_device() {
         );
         on_device(device);
     }
+    let misses = MISSES.load(std::sync::atomic::Ordering::SeqCst);
+    eprintln!("PROBE misses {misses}");
+    assert_eq!(misses, 0, "cases with different states");
 }
 
 fn on_device(device: &DeviceInfo) {

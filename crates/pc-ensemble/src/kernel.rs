@@ -164,6 +164,45 @@ pub fn kernel_source_with(
         }
         Integrator::Iter => ITER.replace(ARRAYS, arrays(integrator, layout)),
     };
+    // PROBE (branch probe-intel only): round the RK4 products before their adds on Metal.
+    let body = match (dialect, integrator, std::env::var("PC_PROBE_METAL_BARRIER")) {
+        (Dialect::Msl, Integrator::Rk4, Ok(level)) => {
+            s.push_str(
+                "PC_FN pc_real pc_mul(pc_real a, pc_real b, pc_uint z) {\n    return as_type<pc_real>(as_type<pc_uint>(a * b) | z);\n}\n",
+            );
+            let mut b = body.replacen(
+                "    pc_uint i;\n",
+                "    pc_uint i;\n    const pc_uint pz = ns >> 31;\n",
+                1,
+            );
+            b = b.replace(
+                "y1[i] = y[i] + h6 * sum;",
+                "y1[i] = y[i] + pc_mul(h6, sum, pz);",
+            );
+            if level == "all" {
+                for (from, to) in [
+                    ("hh * k[i]", "pc_mul(hh, k[i], pz)"),
+                    ("hh * k[PC_N + i]", "pc_mul(hh, k[PC_N + i], pz)"),
+                    ("h * k[2u * PC_N + i]", "pc_mul(h, k[2u * PC_N + i], pz)"),
+                    ("PC_TWO * k[PC_N + i]", "pc_mul(PC_TWO, k[PC_N + i], pz)"),
+                    (
+                        "PC_TWO * k[2u * PC_N + i]",
+                        "pc_mul(PC_TWO, k[2u * PC_N + i], pz)",
+                    ),
+                    ("sa + (pc_real)ii * h", "sa + pc_mul((pc_real)ii, h, pz)"),
+                    (
+                        "sa + (pc_real)(ii + 1u) * h",
+                        "sa + pc_mul((pc_real)(ii + 1u), h, pz)",
+                    ),
+                ] {
+                    assert!(b.contains(from), "{from}");
+                    b = b.replace(from, to);
+                }
+            }
+            b
+        }
+        _ => body,
+    };
     if tape.units.is_empty() {
         s.push_str(&emit_rhs(
             &tape.ops,

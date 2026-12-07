@@ -28,6 +28,7 @@ const MAP_VARIANTS: [Integrator; 1] = [Integrator::Iter];
 /// What `<metal_stdlib>` provides to this kernel, in C++.
 const SHIM: &str = r#"
 #include <cmath>
+#include <cstring>
 #include <math.h>
 typedef unsigned int uint;
 typedef unsigned long ulong;
@@ -40,6 +41,12 @@ using std::exp; using std::log; using std::log10;
 using std::atan2; using std::pow; using std::fmod; using std::sqrt;
 }
 using std::fabs; using std::floor; using std::ceil; using std::isfinite;
+template <typename T, typename F> T as_type(F f) {
+    static_assert(sizeof(T) == sizeof(F), "as_type keeps the size");
+    T t;
+    std::memcpy(&t, &f, sizeof t);
+    return t;
+}
 }
 #define device
 #define thread
