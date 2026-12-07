@@ -313,6 +313,7 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
     let c: Vec<C> = v.iter().map(|z| z.scale(1.0 / vhv)).collect();
     let mut lam = start;
     let k = d + 1;
+    let mut converged = false;
     for _ in 0..NEWTON_STEPS {
         let (dl, dp) = delta(p, lam);
         let dv = mat_vec(&dl, &v, d);
@@ -349,11 +350,34 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
             return None;
         }
         if step.abs() <= STEP_TOL * (1.0 + lam.abs()) {
+            converged = true;
             break;
         }
     }
     let (dl, _) = delta(p, lam);
     let rho = norm2(&mat_vec(&dl, &v, d)) / (norm2(&v) * scale(p, norms, lam));
+    if std::env::var_os("PC_PROBE_HH_TRACE").is_some() && start.abs() < 1e-3 {
+        eprintln!(
+            "PROBE refine start ({:e}, {:e}) real {real} converged {converged} -> ({:e}, {:e}) rho {rho:e}",
+            start.re, start.im, lam.re, lam.im
+        );
+    }
+    // PROBE (branch probe-intel only): a real start whose Newton run on the real axis did
+    // not converge may be a complex pair the eigensolver split; retry it off the axis.
+    if real && !converged && std::env::var_os("PC_PROBE_HH_RETRY").is_some() {
+        let off = start
+            .re
+            .abs()
+            .max(f64::EPSILON.sqrt() * (1.0 + start.abs()));
+        if let Some((l2, r2)) = refine(p, norms, C::new(start.re, off)) {
+            if std::env::var_os("PC_PROBE_HH_TRACE").is_some() {
+                eprintln!("PROBE   retry -> ({:e}, {:e}) rho {r2:e}", l2.re, l2.im);
+            }
+            if r2 < rho || !rho.is_finite() {
+                return Some((l2, r2));
+            }
+        }
+    }
     rho.is_finite().then_some((lam, rho))
 }
 

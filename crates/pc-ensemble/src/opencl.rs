@@ -262,6 +262,11 @@ fn build_options(correct_div: bool) -> String {
     if correct_div {
         o.push_str(" -cl-fp32-correctly-rounded-divide-sqrt");
     }
+    // PROBE (branch probe-intel only).
+    if let Ok(x) = std::env::var("PC_OPENCL_BUILD_EXTRA") {
+        o.push(' ');
+        o.push_str(&x);
+    }
     o
 }
 
@@ -667,8 +672,19 @@ fn launch_all<T: Real>(
         set(kernel, 12, &stk.get(), "set the call stack")?;
     }
 
+    // PROBE (branch probe-intel only): local size from the environment.
+    let group: usize = std::env::var("PC_OPENCL_LOCAL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(group);
     let global = [global_size(packed.members, group)];
     let local = [group];
+    if std::env::var_os("PC_OPENCL_TRACE").is_some() {
+        eprintln!(
+            "PROBE launch: members {} global {global:?} local {local:?}",
+            packed.members
+        );
+    }
     // With the test feature, a work group far above the device limit is invalid and the
     // driver reports it.
     #[cfg(feature = "fault-injection")]

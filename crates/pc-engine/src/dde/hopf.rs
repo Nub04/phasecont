@@ -1082,6 +1082,20 @@ mod tests {
             n: 30,
             re_min: -3.0,
         };
+        #[cfg(target_arch = "x86_64")]
+        for (f, on) in [
+            ("sse4.2", std::arch::is_x86_feature_detected!("sse4.2")),
+            ("popcnt", std::arch::is_x86_feature_detected!("popcnt")),
+            ("avx", std::arch::is_x86_feature_detected!("avx")),
+            ("avx2", std::arch::is_x86_feature_detected!("avx2")),
+            ("bmi1", std::arch::is_x86_feature_detected!("bmi1")),
+            ("bmi2", std::arch::is_x86_feature_detected!("bmi2")),
+            ("fma", std::arch::is_x86_feature_detected!("fma")),
+            ("lzcnt", std::arch::is_x86_feature_detected!("lzcnt")),
+            ("avx512f", std::arch::is_x86_feature_detected!("avx512f")),
+        ] {
+            println!("PROBE detect {f} {on}");
+        }
         let floor = hh_omega_floor(&pair_with_rounding(1.0, 1.0, 0.0));
         println!("PROBE floor {floor:e} ({:016x})", floor.to_bits());
         for f in [1.0001, 1.26, 1.59, 2.0, 2.5] {

@@ -12,7 +12,8 @@ use objc2_foundation::{NSError, NSProcessInfo, NSString};
 use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
     MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState, MTLCopyAllDevices,
-    MTLDevice, MTLLibrary, MTLResourceOptions, MTLSize,
+    MTLDevice, MTLLanguageVersion, MTLLibrary, MTLMathFloatingPointFunctions, MTLMathMode,
+    MTLResourceOptions, MTLSize,
 };
 use pc_codegen::kernel::{Dialect, Scalar};
 
@@ -220,6 +221,29 @@ fn compile(dev: &Dev, src: &str) -> Result<Retained<Pipeline>, EnsembleError> {
     // the pragmas in the kernel text say the same where the compiler reads them.
     #[allow(deprecated)]
     options.setFastMathEnabled(false);
+    // PROBE (branch probe-intel only): extra compile options from the environment.
+    if let Ok(v) = std::env::var("PC_PROBE_METAL") {
+        for w in v.split(',') {
+            match w {
+                "lang32" => options.setLanguageVersion(MTLLanguageVersion::Version3_2),
+                "safe" => options.setMathMode(MTLMathMode::Safe),
+                "precise" => {
+                    options.setMathFloatingPointFunctions(MTLMathFloatingPointFunctions::Precise)
+                }
+                "invariance" => options.setPreserveInvariance(true),
+                _ => {}
+            }
+        }
+        #[allow(deprecated)]
+        let fast = options.fastMathEnabled();
+        eprintln!(
+            "PROBE metal options [{v}]: language {:#x} mathMode {} fpFunctions {} fastMath {fast} invariance {}",
+            options.languageVersion().0,
+            options.mathMode().0,
+            options.mathFloatingPointFunctions().0,
+            options.preserveInvariance()
+        );
+    }
     let library = dev
         .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&options))
         .map_err(|e| EnsembleError::GpuCompile(error_text(&e)))?;

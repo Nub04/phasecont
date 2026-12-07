@@ -11,7 +11,7 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,33 +19,49 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: 1.99.1
-      - name: Machine
+      - name: Build the tests
+        run: cargo test --locked --no-run -p pc-engine -p pc-ensemble
+      - name: HH probe and retry
         run: |
-          sysctl -n machdep.cpu.brand_string machdep.cpu.features machdep.cpu.leaf7_features || true
-          sw_vers
-          system_profiler SPDisplaysDataType || true
-      - name: Devices
-        run: cargo run --locked -q -p pc-cli -- gpu list
-      - name: HH probe
-        run: cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture 2>&1 | tee hh-probe.txt
-      - name: Failing tests with output
+          {
+            echo "== probe, trace"
+            PC_PROBE_HH_TRACE=1 cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture || true
+            echo "== floor test, as is"
+            cargo test --locked -q -p pc-engine --lib the_hh_floor_is_above -- --nocapture || true
+            echo "== floor test, retry"
+            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --lib the_hh_floor_is_above -- --nocapture || true
+            echo "== probe, retry"
+            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --lib probe_hh_roots_near_the_floor -- --ignored --nocapture || true
+            echo "== pc-engine, retry"
+            PC_PROBE_HH_RETRY=1 cargo test --locked -q -p pc-engine --no-fail-fast || true
+          } 2>&1 | tee hh.txt
+      - name: Metal compile options
         run: |
-          cargo test --locked --no-fail-fast -p pc-ensemble --test opencl_global --test recursion_opencl --test recursion_metal -- --nocapture 2>&1 | tee gpu-tests.txt || true
-      - name: Command-line self-tests
+          for v in "" safe "safe,precise" "lang32,safe,precise" "lang32,safe,precise,invariance"; do
+            echo "== PC_PROBE_METAL=[$v]"
+            PC_PROBE_METAL="$v" cargo test --locked -q -p pc-ensemble --test recursion_metal -- --nocapture 2>&1 | grep -E "PROBE metal options|panicked|left:|right:|test result" | sort | uniq -c | head -12 || true
+            PC_PROBE_METAL="$v" cargo test --locked -q -p pc-ensemble --test device_selftest -- the_metal_device --include-ignored --nocapture 2>&1 | grep -iE "metal|bit_exact|panicked|test result" | grep -v "PROBE metal options" | head -12 || true
+          done 2>&1 | tee metal.txt
+      - name: OpenCL knobs
         run: |
-          for b in opencl metal; do for p in single double; do
-            echo "== $b $p"
-            cargo run --locked -q -p pc-cli -- gpu selftest --backend $b --precision $p || true
-          done; done 2>&1 | tee selftest.txt
-      - name: Write the Metal kernels
-        run: PC_DUMP_MSL="$RUNNER_TEMP/msl" cargo test --locked -q -p pc-ensemble --test msl_syntax || true
+          run() {
+            echo "== $*"
+            env "$@" cargo test --locked -q -p pc-ensemble --test opencl_global --test recursion_opencl -- --nocapture 2>&1 | grep -E "PROBE launch|panicked|determinism|max_error: [1-9]|left:|right:|test result" | sort | uniq -c | head -20 || true
+          }
+          {
+            run PC_OPENCL_TRACE=1
+            run PC_OPENCL_TRACE=1 PC_OPENCL_LOCAL=1
+            run PC_OPENCL_LOCAL=4
+            run PC_OPENCL_BUILD_EXTRA=-cl-opt-disable
+            run PC_PROBE_CERR_GUARD=1
+            run PC_PROBE_CERR_GUARD=1 PC_OPENCL_LOCAL=1
+          } 2>&1 | tee opencl.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: probe-intel
+          name: probe-intel-2
           path: |
-            hh-probe.txt
-            gpu-tests.txt
-            selftest.txt
-            ${{ runner.temp }}/msl
+            hh.txt
+            metal.txt
+            opencl.txt
           if-no-files-found: warn

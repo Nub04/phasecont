@@ -2200,10 +2200,18 @@ fn emit_calls(
         }
         b.push_str("        }\n");
     }
-    b.push_str(
+    // PROBE (branch probe-intel only): set the error in `default:` only for a live pc.
+    if std::env::var_os("PC_PROBE_CERR_GUARD").is_some() {
+        b.push_str(
+            "        /* fallthrough */\n        default:\n            if (pc >= 0) {\n                *cerr = 1u;\n            }\n            pc = -1;\n\
+             \x20           continue;\n        }\n    }\n",
+        );
+    } else {
+        b.push_str(
         "        /* fallthrough */\n        default:\n            *cerr = 1u;\n            pc = -1;\n\
          \x20           continue;\n        }\n    }\n",
     );
+    }
     if auto {
         b.push_str("    cerr[1] = peak;\n    cerr[2] = calls;\n");
     }
