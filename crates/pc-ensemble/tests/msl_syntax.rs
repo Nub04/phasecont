@@ -13,7 +13,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::*;
@@ -309,4 +309,112 @@ fn a_product_outside_pc_mul_is_rejected_so_the_check_means_something() {
             Err(log) => assert!(log.contains("pc_bad"), "{bad}: {log}"),
         }
     }
+}
+
+/// The `.ode` files of the corpus folders that `tests/recursion_baseline.rs` pins, in a
+/// fixed order.
+fn corpus() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut v = Vec::new();
+    for dir in [
+        "pc-ode/tests/corpus",
+        "pc-ir/tests/models",
+        "pc-engine/tests/models",
+        "pc-ensemble/tests/models",
+    ] {
+        let d = root.join(dir);
+        let mut here: Vec<PathBuf> = std::fs::read_dir(&d)
+            .unwrap_or_else(|e| panic!("{}: {e}", d.display()))
+            .map(|e| e.expect("dir entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "ode"))
+            .collect();
+        here.sort();
+        v.extend(here);
+    }
+    v
+}
+
+/// The tape of the model at `path`, or `None` when it does not load, lower or build.
+fn corpus_tape(path: &Path) -> Option<Tape> {
+    use pc_ode::{FsLoader, Severity, SourceMap, load};
+    let mut map = SourceMap::new();
+    let top = FsLoader::new().load_top(&mut map, path).ok()?;
+    let l = load(top, &mut map, &mut FsLoader::new());
+    if l.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        return None;
+    }
+    let m = pc_ir::lower(&l.expanded, &l.info).ok()?;
+    Tape::build(&m).ok()
+}
+
+/// The structural check of `no_product_of_reals_is_left_outside_pc_mul` on every model of
+/// the corpus whose tape builds, call tapes included: every integrator whose Metal text
+/// builds, in both layouts. The models run on all threads, since each check is one clang++.
+#[test]
+fn no_corpus_model_has_a_product_outside_pc_mul() {
+    let mut jobs: Vec<(String, String)> = Vec::new();
+    let mut models = 0;
+    for path in corpus() {
+        let Some(tape) = corpus_tape(&path) else {
+            continue;
+        };
+        models += 1;
+        let stem = path
+            .file_stem()
+            .expect("stem")
+            .to_string_lossy()
+            .into_owned();
+        for i in [Integrator::Rk4, Integrator::Dp5, Integrator::Iter] {
+            for layout in [Layout::Private, Layout::Global] {
+                if let Ok(src) = kernel_source_in(&tape, i, Scalar::F32, Dialect::Msl, layout) {
+                    jobs.push((format!("c{}-{stem}-{i:?}-{layout:?}", jobs.len()), src));
+                }
+            }
+        }
+    }
+    // The corpus has well over a hundred models; a sudden drop means the loader broke and
+    // the check would pass on nothing.
+    assert!(models >= 100, "only {models} corpus models built a tape");
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8);
+    let chunk = jobs.len().div_ceil(threads);
+    let failures: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = jobs
+            .chunks(chunk)
+            .map(|part| {
+                s.spawn(move || {
+                    let mut bad = Vec::new();
+                    for (name, src) in part {
+                        match check(&without_real_products(src), name) {
+                            Ok(Some(())) => {}
+                            Ok(None) => return Err(()),
+                            Err(log) => bad.push(format!("{name}:\n{log}")),
+                        }
+                    }
+                    Ok(bad)
+                })
+            })
+            .collect();
+        let mut all = Vec::new();
+        for h in handles {
+            match h.join().expect("check thread") {
+                Ok(bad) => all.extend(bad),
+                Err(()) => return None,
+            }
+        }
+        Some(all)
+    })
+    .unwrap_or_else(|| {
+        skip_gpu("clang-msl", "clang++ is not installed (set PC_CLANGXX)");
+        Vec::new()
+    });
+    assert!(
+        failures.is_empty(),
+        "{} of {} kernels have a product outside pc_mul:\n{}",
+        failures.len(),
+        jobs.len(),
+        failures.join("\n")
+    );
+    eprintln!("checked {} kernels of {models} corpus models", jobs.len());
 }
