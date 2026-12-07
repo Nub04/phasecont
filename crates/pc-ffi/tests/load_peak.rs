@@ -122,10 +122,14 @@ fn heap_peak_of_each_load_step() {
             std::mem::size_of::<pc_ode::Token>(),
             std::mem::size_of::<pc_ode::ast::Ident>()
         );
-        step("lower (Rust)", || {
-            pc_ir::lower(&loaded.expanded, &loaded.info).map(|ir| ir.state_names.len())
-        })
-        .ok();
+        let ir = step("lower (Rust)", || {
+            pc_ir::lower(&loaded.expanded, &loaded.info)
+        });
+        if let Ok(ir) = ir {
+            // What `Lowered::build` copies for every evaluator it builds.
+            let copy = step("clone ir (Rust)", || ir.clone());
+            step("drop ir and clone (Rust)", || drop((ir, copy)));
+        }
         step("check_tables (Rust)", || {
             pc_engine::check_tables(&loaded.expanded, &loaded.info).is_ok()
         });
@@ -160,6 +164,81 @@ fn heap_peak_of_each_load_step() {
             if rc == 0 { String::new() } else { last_error() }
         );
         info("model_info (second)");
+        // `PC_LOAD_PEAK_EQ` limits the many-start steps to paths that contain it.
+        let eq = std::env::var("PC_LOAD_PEAK_EQ").unwrap_or_default();
+        if rc == 0 && path.contains(&eq) {
+            equilibrium_many(id, "jit");
+        }
+        let fb = CString::new(r#"{"evaluator":"fallback"}"#).unwrap();
+        let rc = step("model_compile fallback", || unsafe {
+            (api().model_compile)(id, fb.as_ptr())
+        });
+        println!(
+            "    rc {rc} {}",
+            if rc == 0 { String::new() } else { last_error() }
+        );
+        if rc == 0 && path.contains(&eq) {
+            equilibrium_many(id, "fallback");
+        }
         step("free_handle", || (api().free_handle)(id));
+    }
+}
+
+/// `model_equilibrium_many` from zero columns at the declared parameter values, once for
+/// each count in `PC_LOAD_PEAK_STARTS` (separated by `,`; default 8000). A call starts one
+/// worker per 500 starts up to the CPU threads, each with its own evaluator.
+fn equilibrium_many(id: u64, evaluator: &str) {
+    let counts = std::env::var("PC_LOAD_PEAK_STARTS").unwrap_or_else(|_| "8000".into());
+    let mut out: *mut c_char = ptr::null_mut();
+    assert_eq!(unsafe { (api().model_info)(id, &mut out) }, 0);
+    let json = unsafe { CStr::from_ptr(out) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { (api().free_string)(out) };
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    drop(json);
+    let n = v["n"].as_u64().unwrap() as usize;
+    let p: Vec<f64> = v["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    drop(v);
+    for k in counts
+        .split(',')
+        .filter_map(|s| s.trim().parse::<usize>().ok())
+    {
+        let workers = pc_ensemble::cpu_threads().min(k.div_ceil(500)).max(1);
+        let u0 = vec![0.0; n * k];
+        let mut u = vec![0.0; n * k];
+        let mut eig = vec![0.0; 2 * n * k];
+        let mut res = vec![0.0; k];
+        let mut status = vec![-1i32; k];
+        let rc = step(&format!("eq_many {evaluator} {k}"), || unsafe {
+            (api().model_equilibrium_many)(
+                id,
+                u0.as_ptr(),
+                n,
+                k,
+                p.as_ptr(),
+                p.len(),
+                ptr::null(),
+                u.as_mut_ptr(),
+                n,
+                eig.as_mut_ptr(),
+                2 * n,
+                res.as_mut_ptr(),
+                1,
+                status.as_mut_ptr(),
+                1,
+            )
+        });
+        if rc == 0 {
+            let ok = status.iter().filter(|s| **s == 0).count();
+            println!("    rc 0, {workers} workers, n {n}, {ok} of {k} converged");
+        } else {
+            println!("    rc {rc} {}", last_error());
+        }
     }
 }
