@@ -1073,6 +1073,53 @@ mod tests {
         }
     }
 
+    /// Probe for the Intel Mac runner: prints the roots near 0, the unrefined eigenvalues and
+    /// the critical count for the omegas where the pair is lost there.
+    #[test]
+    #[ignore]
+    fn probe_hh_roots_near_the_floor() {
+        let ro = RootOptions {
+            n: 30,
+            re_min: -3.0,
+        };
+        let floor = hh_omega_floor(&pair_with_rounding(1.0, 1.0, 0.0));
+        println!("PROBE floor {floor:e} ({:016x})", floor.to_bits());
+        for f in [1.0001, 1.26, 1.59, 2.0, 2.5] {
+            for k in [-4.0, 0.0, 4.0] {
+                let w = floor * f;
+                let lin = pair_with_rounding(1.0, w, k);
+                println!(
+                    "PROBE f {f} k {k} omega {w:e} a0[2] {:016x}",
+                    lin.a0[2].to_bits()
+                );
+                match characteristic_roots(&lin, &ro) {
+                    Ok(set) => {
+                        for r in set.roots.iter().filter(|r| r.re.hypot(r.im) < 1e-3) {
+                            println!(
+                                "PROBE   root re {:e} im {:e} res {:e} ({:016x} {:016x})",
+                                r.re,
+                                r.im,
+                                r.residual,
+                                r.re.to_bits(),
+                                r.im.to_bits()
+                            );
+                        }
+                        for (re, im) in &set.unrefined {
+                            println!("PROBE   unrefined re {re:e} im {im:e}");
+                        }
+                        println!(
+                            "PROBE   roots {} unrefined {} critical {}",
+                            set.roots.len(),
+                            set.unrefined.len(),
+                            hopf_pairs(&set, w).critical
+                        );
+                    }
+                    Err(e) => println!("PROBE   error {e}"),
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_hh_floor_is_above_the_sizes_where_the_pair_is_lost() {
         let ro = RootOptions {
