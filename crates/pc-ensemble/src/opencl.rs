@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use opencl3::command_queue::CommandQueue;
 use opencl3::context::Context;
-use opencl3::device::{CL_DEVICE_TYPE_ALL, Device};
+use opencl3::device::{CL_DEVICE_TYPE_ALL, CL_DEVICE_TYPE_CPU, Device};
 use opencl3::error_codes::{
     CL_DEVICE_NOT_FOUND, CL_OUT_OF_RESOURCES, CL_PLATFORM_NOT_FOUND_KHR, ClError,
     DLOPEN_RUNTIME_LOAD_FAILED,
@@ -35,7 +35,7 @@ use opencl3::kernel::Kernel;
 use opencl3::memory::{Buffer, CL_MEM_READ_WRITE, ClMem};
 use opencl3::platform::get_platforms;
 use opencl3::program::Program;
-use opencl3::types::{CL_BLOCKING, cl_device_id, cl_mem, cl_uint, cl_ulong};
+use opencl3::types::{CL_BLOCKING, cl_device_id, cl_device_type, cl_mem, cl_uint, cl_ulong};
 use pc_codegen::kernel::{Dialect, Scalar};
 
 use crate::abi::{Packed, integrator_of, pack_in};
@@ -95,8 +95,43 @@ struct Handle {
     id: usize,
     /// Largest single buffer, in bytes.
     max_alloc: u64,
-    /// Single precision divide and square root can be correctly rounded.
-    correct_div: bool,
+    /// [`CORRECT_DIV`] and [`ONE_PER_GROUP`].
+    flags: u8,
+}
+
+/// Flag of [`Handle`]: single precision divide and square root can be correctly rounded.
+const CORRECT_DIV: u8 = 1 << 0;
+/// Flag of [`Handle`]: launch one work-item per work-group.
+const ONE_PER_GROUP: u8 = 1 << 1;
+
+/// The [`Handle`] flags of a device of platform `platform` and type `kind` whose
+/// `CL_DEVICE_SINGLE_FP_CONFIG` is `fp_config`.
+///
+/// Apple's CPU device is launched with one work-item per work-group. With more, its
+/// results depended on the other work-items of the group on the Intel macOS runner (an
+/// Intel i7-8700B, OpenCL 1.2): a member gave different bits next to other members than
+/// alone, and recursion stopped members that the CPU finishes. The kernel has no barrier,
+/// local memory or shared state between work-items, so the group size does not change the
+/// result on a correct driver. One work-item per group gave the CPU's results there.
+fn launch_flags(platform: &str, kind: cl_device_type, fp_config: cl_ulong) -> u8 {
+    let mut flags = 0;
+    if fp_config & FP_CORRECTLY_ROUNDED_DIVIDE_SQRT != 0 {
+        flags |= CORRECT_DIV;
+    }
+    if platform.trim() == "Apple" && kind & CL_DEVICE_TYPE_CPU != 0 {
+        flags |= ONE_PER_GROUP;
+    }
+    flags
+}
+
+/// Work-items per work-group: 1 with [`ONE_PER_GROUP`], else the kernel's limit
+/// `kernel_max` capped at [`GROUP`].
+fn group_size(kernel_max: usize, flags: u8) -> usize {
+    if flags & ONE_PER_GROUP != 0 {
+        1
+    } else {
+        kernel_max.clamp(1, GROUP)
+    }
 }
 
 struct Probe {
@@ -144,7 +179,11 @@ fn describe(dev: &Device, platform: &str, index: usize) -> Result<(DeviceInfo, H
     let extensions = dev.extensions().unwrap_or_default();
     let fp64 = dev.double_fp_config().unwrap_or(0) != 0
         && extensions.split_whitespace().any(|e| e == "cl_khr_fp64");
-    let correct_div = dev.single_fp_config().unwrap_or(0) & FP_CORRECTLY_ROUNDED_DIVIDE_SQRT != 0;
+    let flags = launch_flags(
+        platform,
+        dev.dev_type().unwrap_or(0),
+        dev.single_fp_config().unwrap_or(0),
+    );
     let memory = dev.global_mem_size().ok();
     let max_alloc = dev.max_mem_alloc_size().unwrap_or(0);
     let info = DeviceInfo {
@@ -164,7 +203,7 @@ fn describe(dev: &Device, platform: &str, index: usize) -> Result<(DeviceInfo, H
     let handle = Handle {
         id: dev.id() as usize,
         max_alloc,
-        correct_div,
+        flags,
     };
     Ok((info, handle))
 }
@@ -450,7 +489,7 @@ fn session(
 ) -> Result<EnsembleResult, EnsembleError> {
     let id = handle.id as cl_device_id;
     let (ctx, queue) = (&shared.ctx, &shared.queue);
-    let options = build_options(handle.correct_div);
+    let options = build_options(handle.flags & CORRECT_DIV != 0);
     let program =
         shared
             .programs
@@ -463,10 +502,12 @@ fn session(
     let kernel = Kernel::create(&program, ENTRY)
         .map(Quiet::new)
         .map_err(|e| EnsembleError::GpuCompile(cl_text("create kernel", &e)))?;
-    let group = kernel
-        .get_work_group_size(id)
-        .map_err(cl("kernel work group size"))?
-        .clamp(1, GROUP);
+    let group = group_size(
+        kernel
+            .get_work_group_size(id)
+            .map_err(cl("kernel work group size"))?,
+        handle.flags,
+    );
     let memory = info.memory_bytes;
     // OpenCL has no free-memory query, so the budget is a fraction of the device memory.
     // `max_alloc` limits each buffer of a batch.
@@ -719,6 +760,7 @@ fn launch_all<T: Real>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencl3::device::CL_DEVICE_TYPE_GPU;
 
     #[test]
     fn the_build_options_have_no_fast_math() {
@@ -744,6 +786,39 @@ mod tests {
         // Another error code stays a launch error however long it took.
         let other = launch_error("launch", &ClError(-30), Duration::from_secs(10));
         assert!(matches!(other, EnsembleError::GpuLaunch(_)));
+    }
+
+    // Apple's CPU device gave results that depend on the neighbours in a work-group on the
+    // Intel macOS runner (determinism tier 2.0, three recursion members stopped). One
+    // work-item per group gave the CPU's results there.
+    #[test]
+    fn apples_cpu_device_runs_one_member_per_group() {
+        let apple_cpu = launch_flags("Apple", CL_DEVICE_TYPE_CPU, 0);
+        assert_ne!(apple_cpu & ONE_PER_GROUP, 0);
+        assert_eq!(group_size(64, apple_cpu), 1);
+        assert_eq!(group_size(256, apple_cpu), 1);
+        for (platform, kind) in [
+            ("Apple", CL_DEVICE_TYPE_GPU),
+            ("Portable Computing Language", CL_DEVICE_TYPE_CPU),
+            ("NVIDIA CUDA", CL_DEVICE_TYPE_GPU),
+            ("Intel(R) OpenCL Graphics", CL_DEVICE_TYPE_GPU),
+        ] {
+            let f = launch_flags(platform, kind, 0);
+            assert_eq!(f & ONE_PER_GROUP, 0, "{platform}");
+            assert_eq!(group_size(256, f), GROUP, "{platform}");
+            assert_eq!(group_size(32, f), 32, "{platform}");
+            assert_eq!(group_size(0, f), 1, "{platform}");
+        }
+        let exact = launch_flags(
+            "Apple",
+            CL_DEVICE_TYPE_CPU,
+            FP_CORRECTLY_ROUNDED_DIVIDE_SQRT,
+        );
+        assert_ne!(exact & CORRECT_DIV, 0);
+        assert_eq!(
+            launch_flags(" Apple ", CL_DEVICE_TYPE_GPU, 0) & CORRECT_DIV,
+            0
+        );
     }
 
     #[test]
