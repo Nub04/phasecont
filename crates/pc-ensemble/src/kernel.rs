@@ -20,7 +20,9 @@
 //! the models whose arrays do not fit in the local memory of a CUDA thread. Only the
 //! declarations differ, so both layouts run the same operations in the same order.
 
-use pc_codegen::kernel::{Dialect, KernelError, Scalar, emit_rhs, float_literal, prelude};
+use pc_codegen::kernel::{
+    Dialect, KernelError, ProductForm, Scalar, emit_rhs_with, float_literal, prelude,
+};
 
 use crate::job::StackLayout;
 use crate::real::Real;
@@ -129,6 +131,7 @@ pub fn kernel_source_with(
 ) -> Result<String, KernelError> {
     // The prelude comes first so that a dialect without the scalar reports that first.
     let mut s = prelude(dialect, scalar)?;
+    let pf = ProductForm::of(dialect);
     let entry = match dialect {
         Dialect::C => ENTRY_C,
         Dialect::Cuda => ENTRY_CUDA,
@@ -164,27 +167,194 @@ pub fn kernel_source_with(
         }
         Integrator::Iter => ITER.replace(ARRAYS, arrays(integrator, layout)),
     };
+    let body = match pf {
+        ProductForm::Plain => body,
+        ProductForm::Rounded => rounded_products(&body, integrator),
+    };
     if tape.units.is_empty() {
-        s.push_str(&emit_rhs(
+        s.push_str(&emit_rhs_with(
             &tape.ops,
             &tape.outputs,
             tape.n_p,
             scalar,
             "pc_rhs",
+            pf,
         )?);
         s.push_str(BAD_STATE);
         s.push_str(&body);
         s.push_str(entry);
     } else {
         // A tape with calls runs its functions on a stack of `PC_STK` reals per member.
-        let (rhs, stride) = emit_calls_rhs(tape, scalar, stack)?;
+        let (rhs, stride) = emit_calls_rhs(tape, scalar, stack, pf)?;
         s.push_str("#define PC_RECURSION_DEPTH 6u\n");
         s.push_str(&format!("#define PC_STK {}u\n", KERNEL_FRAMES * stride));
         s.push_str(&rhs);
         s.push_str(BAD_STATE);
         s.push_str(&with_calls(integrator, &body, entry, stack));
     }
-    Ok(s)
+    Ok(match pf {
+        ProductForm::Plain => s,
+        ProductForm::Rounded => thread_zero(&s),
+    })
+}
+
+/// The integrator text `body` of `integrator` with every product of reals written as
+/// `pc_mul(a, b, pc_z)` (`ProductForm::Rounded`). The products of the right-hand side are
+/// written that way when it is emitted; the integer products of the indices stay as they are.
+fn rounded_products(body: &str, integrator: Integrator) -> String {
+    let sites: &[(&str, &str, usize)] = match integrator {
+        Integrator::Rk4 => &[
+            ("hh = h * PC_HALF;", "hh = pc_mul(h, PC_HALF, pc_z);", 1),
+            (
+                "sa + (pc_real)ii * h",
+                "sa + pc_mul((pc_real)ii, h, pc_z)",
+                1,
+            ),
+            (
+                "sa + (pc_real)(ii + 1u) * h",
+                "sa + pc_mul((pc_real)(ii + 1u), h, pc_z)",
+                1,
+            ),
+            ("y[i] + hh * k[i]", "y[i] + pc_mul(hh, k[i], pc_z)", 1),
+            (
+                "y[i] + hh * k[PC_N + i]",
+                "y[i] + pc_mul(hh, k[PC_N + i], pc_z)",
+                1,
+            ),
+            (
+                "y[i] + h * k[2u * PC_N + i]",
+                "y[i] + pc_mul(h, k[2u * PC_N + i], pc_z)",
+                1,
+            ),
+            (
+                "k[i] + PC_TWO * k[PC_N + i]",
+                "k[i] + pc_mul(PC_TWO, k[PC_N + i], pc_z)",
+                1,
+            ),
+            (
+                "sum + PC_TWO * k[2u * PC_N + i]",
+                "sum + pc_mul(PC_TWO, k[2u * PC_N + i], pc_z)",
+                1,
+            ),
+            ("y[i] + h6 * sum", "y[i] + pc_mul(h6, sum, pc_z)", 1),
+        ],
+        Integrator::Dp5 => &[
+            (
+                "atol + rtol * pc_fabs(y[i])",
+                "atol + pc_mul(rtol, pc_fabs(y[i]), pc_z)",
+                2,
+            ),
+            ("dnf + a * a", "dnf + pc_mul(a, a, pc_z)", 1),
+            ("dny + b * b", "dny + pc_mul(b, b, pc_z)", 1),
+            (
+                "pc_sqrt(dny / dnf) * PC_C001",
+                "pc_mul(pc_sqrt(dny / dnf), PC_C001, pc_z)",
+                1,
+            ),
+            ("y[i] + h * k[i]", "y[i] + pc_mul(h, k[i], pc_z)", 1),
+            ("s2 + d * d", "s2 + pc_mul(d, d, pc_z)", 1),
+            (
+                "pc_fabs(h) * PC_C1E3",
+                "pc_mul(pc_fabs(h), PC_C1E3, pc_z)",
+                1,
+            ),
+            (
+                "PC_C100 * pc_fabs(h)",
+                "pc_mul(PC_C100, pc_fabs(h), pc_z)",
+                1,
+            ),
+            (
+                "acc + pc_am[(s - 1u) * 6u + j] * k[j * PC_N + i]",
+                "acc + pc_mul(pc_am[(s - 1u) * 6u + j], k[j * PC_N + i], pc_z)",
+                1,
+            ),
+            ("y[i] + h * acc", "y[i] + pc_mul(h, acc, pc_z)", 2),
+            (
+                "t + pc_cn[s - 1u] * h",
+                "t + pc_mul(pc_cn[s - 1u], h, pc_z)",
+                1,
+            ),
+            (
+                "acc + pc_am[30u + j] * k[j * PC_N + i]",
+                "acc + pc_mul(pc_am[30u + j], k[j * PC_N + i], pc_z)",
+                1,
+            ),
+            (
+                "e + pc_em[j] * k[j * PC_N + i]",
+                "e + pc_mul(pc_em[j], k[j * PC_N + i], pc_z)",
+                1,
+            ),
+            (
+                "atol + rtol * pc_fmax2(pc_fabs(y[i]), pc_fabs(y1[i]))",
+                "atol + pc_mul(rtol, pc_fmax2(pc_fabs(y[i]), pc_fabs(y1[i])), pc_z)",
+                1,
+            ),
+            ("r = h * e / sk;", "r = pc_mul(h, e, pc_z) / sk;", 1),
+            ("sum + r * r", "sum + pc_mul(r, r, pc_z)", 1),
+            (
+                "PC_TENTH * pc_fabs(h) > pc_fabs(t) * PC_UROUND",
+                "pc_mul(PC_TENTH, pc_fabs(h), pc_z) > pc_mul(pc_fabs(t), PC_UROUND, pc_z)",
+                1,
+            ),
+            ("t + PC_C101 * h", "t + pc_mul(PC_C101, h, pc_z)", 1),
+        ],
+        // The map step has no product of its own.
+        Integrator::Iter => &[],
+    };
+    let mut b = body.to_string();
+    for &(from, to, count) in sites {
+        b = swap(&b, from, to, count);
+    }
+    b
+}
+
+/// The functions of a kernel that compute products of reals.
+const ROUNDING_FNS: [&str; 4] = ["pc_rhs(", "pc_hinit(", "pc_dp5_step(", "pc_member("];
+
+/// `s` with the run-time zero of `ProductForm::Rounded` passed down from the entry: every
+/// definition of a function of [`ROUNDING_FNS`] gets the last parameter `pc_uint pc_z` and
+/// every call of one the last argument `pc_z`. A definition is a name on a line that starts
+/// with `PC_FN`; the kernel entry declares `pc_z` itself.
+fn thread_zero(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut at: Vec<(usize, &str)> = Vec::new();
+    for f in ROUNDING_FNS {
+        let mut from = 0;
+        while let Some(k) = s[from..].find(f) {
+            let start = from + k;
+            from = start + f.len();
+            if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+                continue;
+            }
+            let mut depth = 1usize;
+            let mut j = from;
+            while depth > 0 {
+                match bytes[j] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            let line = &s[s[..start].rfind('\n').map_or(0, |n| n + 1)..start];
+            let extra = if line.trim_start().starts_with("PC_FN") {
+                ", pc_uint pc_z"
+            } else {
+                ", pc_z"
+            };
+            at.push((j - 1, extra));
+        }
+    }
+    at.sort_unstable();
+    let mut out = String::with_capacity(s.len() + 16 * at.len());
+    let mut last = 0;
+    for (k, extra) in at {
+        out.push_str(&s[last..k]);
+        out.push_str(extra);
+        last = k;
+    }
+    out.push_str(&s[last..]);
+    out
 }
 
 /// Reals of the per-member stack that the kernel of `tape` needs: [`KERNEL_FRAMES`] frames
@@ -1046,6 +1216,7 @@ kernel void pc_ens(PC_IN pc_real *PC_RESTRICT rc [[buffer(0)]],
                    constant pc_uint &max_steps [[buffer(9)]],
                    constant pc_uint &ns [[buffer(10)]],
                    constant pc_ulong &pstride [[buffer(11)]],
+                   constant pc_uint &pc_z [[buffer(14)]],
                    uint gid [[thread_position_in_grid]])
 {
     pc_ulong m = (pc_ulong)gid;

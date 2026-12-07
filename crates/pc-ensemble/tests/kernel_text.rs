@@ -361,7 +361,9 @@ fn the_msl_buffers_sit_at_the_indices_the_host_binds() {
         let want = format!("{name} [[buffer({k})]]");
         assert!(text.contains(&want), "missing {want}");
     }
-    assert_eq!(text.matches("[[buffer(").count(), 12);
+    // The zero of the rounded products; 12 and 13 hold the call stack when there is one.
+    assert!(text.contains("constant pc_uint &pc_z [[buffer(14)]]"));
+    assert_eq!(text.matches("[[buffer(").count(), 13);
 }
 
 #[test]
@@ -661,7 +663,12 @@ fn the_iter_kernel_evaluates_the_map_once_per_iterate() {
             let text = source(map, Integrator::Iter, s, d);
             let body = step_loop(&text);
             assert_eq!(body.matches("pc_rhs(").count(), 1, "{s:?} {d:?}");
-            assert!(body.contains("pc_rhs(ts, y, par, y1);"), "{s:?} {d:?}");
+            // Metal passes the zero of the rounded products down (`ProductForm::Rounded`).
+            let call = match d {
+                Dialect::Msl => "pc_rhs(ts, y, par, y1, pc_z);",
+                _ => "pc_rhs(ts, y, par, y1);",
+            };
+            assert!(body.contains(call), "{s:?} {d:?}");
             assert_eq!(text.matches("pc_rhs(ts").count(), 1, "{s:?} {d:?}");
             for absent in [
                 "pc_real yt[",

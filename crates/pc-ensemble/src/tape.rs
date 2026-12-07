@@ -19,7 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::fmt::Write as _;
 
-use pc_codegen::kernel::{KernelError, Scalar, float_literal, op_expr, unsupported_op};
+use pc_codegen::kernel::{
+    KernelError, ProductForm, Scalar, float_literal, op_expr_with, unsupported_op,
+};
 use pc_ir::IrModel;
 use pc_ir::dag::{Cmp, Fn1, Fn2, NodeId, Op};
 use pc_ir::eval::live_set;
@@ -1915,12 +1917,13 @@ fn unproven(prog: &Prog) -> Vec<Vec<u32>> {
 /// The kernel function `pc_rhs` of a tape with calls, and the reals per frame of its stack.
 /// It takes the arguments of [`emit_rhs`](pc_codegen::kernel::emit_rhs), then the member's
 /// stack and its error word: a call past [`KERNEL_FRAMES`] sets the word, and every
-/// right-hand side is NaN from then on.
+/// right-hand side is NaN from then on. Products are written in the form `pf`.
 #[doc(hidden)]
 pub fn emit_calls_rhs(
     tape: &Tape,
     scalar: Scalar,
     stack: StackLayout,
+    pf: ProductForm,
 ) -> Result<(String, usize), KernelError> {
     let mut names: Vec<&'static str> = Vec::new();
     for op in &tape.ops {
@@ -1936,7 +1939,7 @@ pub fn emit_calls_rhs(
     if !names.is_empty() {
         return Err(KernelError::Unsupported(names.join(", ")));
     }
-    emit_calls(tape, &CpuTape::<f64>::new_calls(tape), scalar, stack)
+    emit_calls(tape, &CpuTape::<f64>::new_calls(tape), scalar, stack, pf)
 }
 
 /// The kernel text of the call program of `cpu`, the call tape of `tape`.
@@ -1945,6 +1948,7 @@ fn emit_calls(
     cpu: &CpuTape<f64>,
     scalar: Scalar,
     stack: StackLayout,
+    pf: ProductForm,
 ) -> Result<(String, usize), KernelError> {
     let prog = cpu.prog.as_deref().expect("a call program");
     let stride = stride_of(prog);
@@ -2024,13 +2028,14 @@ fn emit_calls(
     }
     for (k, &ins) in cpu.ins.iter().enumerate() {
         let id = format!("g{}", tb + k);
-        let expr = op_expr(
+        let expr = op_expr_with(
             &ins_op(ins),
             &mut |a| name(a.0),
             n_p,
             scalar,
             &format!("q{k}"),
             &mut b,
+            pf,
         );
         let _ = writeln!(b, "    const pc_real {id} = {expr};\n    (void){id};");
     }
@@ -2078,13 +2083,14 @@ fn emit_calls(
         match *step {
             Step::Op(d, ins) => {
                 let mut pre = String::new();
-                let expr = op_expr(
+                let expr = op_expr_with(
                     &ins_op(ins),
                     &mut |a| name(a.0),
                     n_p,
                     scalar,
                     &format!("m{s}"),
                     &mut pre,
+                    pf,
                 );
                 for l in pre.lines() {
                     let _ = writeln!(b, "        {l}");
@@ -2820,7 +2826,14 @@ mod tests {
         let ir = call_model("fact(k)+sm(k)");
         let tape = Tape::build(&ir).expect("tape");
         let mut cpu = CpuTape::<f64>::new_calls(&tape);
-        let (text, _) = emit_calls(&tape, &cpu, Scalar::F64, StackLayout::Member).expect("text");
+        let (text, _) = emit_calls(
+            &tape,
+            &cpu,
+            Scalar::F64,
+            StackLayout::Member,
+            ProductForm::Plain,
+        )
+        .expect("text");
         // A unit whose return reads one more frame value than it writes.
         let prog = cpu.prog.as_deref_mut().expect("a call program");
         let unit = &mut prog.units[0];
@@ -2836,9 +2849,23 @@ mod tests {
         assert!(want[1..].iter().all(Vec::is_empty));
         let line = format!("stk[nfb + {}u] = PC_ZERO;", 1 + old);
         assert!(!text.contains(&line));
-        let (text, _) = emit_calls(&tape, &cpu, Scalar::F64, StackLayout::Member).expect("text");
+        let (text, _) = emit_calls(
+            &tape,
+            &cpu,
+            Scalar::F64,
+            StackLayout::Member,
+            ProductForm::Plain,
+        )
+        .expect("text");
         assert!(text.contains(&line));
-        let (text, _) = emit_calls(&tape, &cpu, Scalar::F32, StackLayout::Warp).expect("text");
+        let (text, _) = emit_calls(
+            &tape,
+            &cpu,
+            Scalar::F32,
+            StackLayout::Warp,
+            ProductForm::Plain,
+        )
+        .expect("text");
         let line = format!("stk[(nfb + {}u) * 32u] = PC_ZERO;", 1 + old);
         assert!(text.contains(&line));
         // On the CPU that read sees the fill, so the fill hook of the bits tests is live.

@@ -35,6 +35,38 @@ impl Dialect {
     }
 }
 
+/// How a kernel text writes the product of two reals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProductForm {
+    /// `a * b`. The OpenCL and CUDA texts turn contraction off through the compiler, and C
+    /// is compiled without it.
+    Plain,
+    /// `pc_mul(a, b, pc_z)`, which rounds the product to a real before any add can use it.
+    /// Metal's text uses it, because a Metal device can fuse a multiply and an add into one
+    /// rounding even in safe math mode with contraction off: the paravirtual GPU of GitHub's
+    /// Intel macOS runner did. `pc_z` is a zero the kernel receives at run time (Metal
+    /// buffer 14), so no compiler can see through the integer OR in `pc_mul`.
+    Rounded,
+}
+
+impl ProductForm {
+    /// The form of `d`: rounded for Metal, plain for the others.
+    pub fn of(d: Dialect) -> ProductForm {
+        match d {
+            Dialect::Msl => ProductForm::Rounded,
+            Dialect::C | Dialect::OpenCl | Dialect::Cuda => ProductForm::Plain,
+        }
+    }
+
+    /// The product of the operands `a` and `b`, written as one expression.
+    pub fn product(self, a: &str, b: &str) -> String {
+        match self {
+            ProductForm::Plain => format!("{a} * {b}"),
+            ProductForm::Rounded => format!("pc_mul({a}, {b}, pc_z)"),
+        }
+    }
+}
+
 /// The scalar type of a kernel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -251,6 +283,12 @@ pub fn prelude(d: Dialect, s: Scalar) -> Result<String, KernelError> {
                 "#define PC_ZERO 0.0f\n#define PC_ONE 1.0f\n#define pc_isfinite(x) isfinite(x)\n",
             );
             math_names(&mut t, "", true);
+            // Every product of reals goes through `pc_mul` (see `ProductForm::Rounded`). The
+            // OR with the run-time zero `z` keeps the bits and sits between the product and
+            // its use, so the product is rounded before any add, whatever the compiler does.
+            t.push_str(
+                "PC_FN pc_real pc_mul(pc_real a, pc_real b, pc_uint z) {\n    return as_type<pc_real>(as_type<pc_uint>(a * b) | z);\n}\n",
+            );
         }
     }
     // The qualifier of the scratch arrays that a function receives. It starts as the private
@@ -330,6 +368,19 @@ pub fn emit_rhs(
     scalar: Scalar,
     name: &str,
 ) -> Result<String, KernelError> {
+    emit_rhs_with(ops, outputs, n_p, scalar, name, ProductForm::Plain)
+}
+
+/// [`emit_rhs`] with the products written in the form `pf`. A rounded product reads the
+/// zero `pc_z`, which the caller adds to the function's parameters.
+pub fn emit_rhs_with(
+    ops: &[Op],
+    outputs: &[u32],
+    n_p: usize,
+    scalar: Scalar,
+    name: &str,
+    pf: ProductForm,
+) -> Result<String, KernelError> {
     let mut names: Vec<&'static str> = Vec::new();
     for op in ops {
         if let Some(n) = unsupported_op(op)
@@ -351,10 +402,10 @@ pub fn emit_rhs(
         let i = i as u32;
         let id = v(i);
         if let Op::PowI(a, n) = *op {
-            emit_powi(&mut b, i, &v(a.0), n);
+            emit_powi(&mut b, i, &v(a.0), n, pf);
             continue;
         }
-        let expr = op_expr(op, &mut |a| v(a.0), n_p, scalar, &id, &mut b);
+        let expr = op_expr_with(op, &mut |a| v(a.0), n_p, scalar, &id, &mut b, pf);
         let _ = writeln!(b, "    const pc_real {id} = {expr};");
     }
     for (k, &o) in outputs.iter().enumerate() {
@@ -375,6 +426,19 @@ pub fn op_expr(
     id: &str,
     pre: &mut String,
 ) -> String {
+    op_expr_with(op, o, n_p, scalar, id, pre, ProductForm::Plain)
+}
+
+/// [`op_expr`] with a product written in the form `pf`.
+pub fn op_expr_with(
+    op: &Op,
+    o: &mut dyn FnMut(NodeId) -> String,
+    n_p: usize,
+    scalar: Scalar,
+    id: &str,
+    pre: &mut String,
+    pf: ProductForm,
+) -> String {
     match *op {
         Op::Const(bits) => float_literal(f64::from_bits(bits), scalar),
         Op::Var(k) => format!("x[{k}]"),
@@ -388,9 +452,13 @@ pub fn op_expr(
         Op::Neg(a) => format!("-{}", o(a)),
         Op::Add(a, c) => format!("{} + {}", o(a), o(c)),
         Op::Sub(a, c) => format!("{} - {}", o(a), o(c)),
-        Op::Mul(a, c) => format!("{} * {}", o(a), o(c)),
+        Op::Mul(a, c) => pf.product(&o(a), &o(c)),
         // `t == 0` gives +0 whatever `p` is; see `Op::ZMul`.
-        Op::ZMul(t, p) => format!("({0} == PC_ZERO) ? PC_ZERO : {0} * {1}", o(t), o(p)),
+        Op::ZMul(t, p) => {
+            let t = o(t);
+            let tp = pf.product(&t, &o(p));
+            format!("({t} == PC_ZERO) ? PC_ZERO : {tp}")
+        }
         Op::Div(a, c) => format!("{} / {}", o(a), o(c)),
         // `n == 0` gives +0 whatever `d` is; see `Op::ZDiv`.
         Op::ZDiv(n, d) => format!("({0} == PC_ZERO) ? PC_ZERO : {0} / {1}", o(n), o(d)),
@@ -452,7 +520,7 @@ pub fn op_expr(
 }
 
 /// `v{i} = base^n` in the order documented on `Op::PowI`.
-fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32) {
+fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32, pf: ProductForm) {
     let mut m = n.unsigned_abs();
     let mut base = base0.to_string();
     let mut acc: Option<String> = None;
@@ -468,7 +536,7 @@ fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32) {
                 Some(a) => {
                     let nm = format!("v{i}_{k}");
                     k += 1;
-                    let _ = writeln!(b, "    const pc_real {nm} = {a} * {base};");
+                    let _ = writeln!(b, "    const pc_real {nm} = {};", pf.product(&a, &base));
                     nm
                 }
             });
@@ -479,7 +547,7 @@ fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32) {
         }
         let nb = format!("v{i}_{k}");
         k += 1;
-        let _ = writeln!(b, "    const pc_real {nb} = {base} * {base};");
+        let _ = writeln!(b, "    const pc_real {nb} = {};", pf.product(&base, &base));
         base = nb;
     }
     let r = acc.unwrap_or_else(|| "PC_ONE".into());

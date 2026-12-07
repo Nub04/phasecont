@@ -28,6 +28,7 @@ const MAP_VARIANTS: [Integrator; 1] = [Integrator::Iter];
 /// What `<metal_stdlib>` provides to this kernel, in C++.
 const SHIM: &str = r#"
 #include <cmath>
+#include <cstring>
 #include <math.h>
 typedef unsigned int uint;
 typedef unsigned long ulong;
@@ -40,6 +41,12 @@ using std::exp; using std::log; using std::log10;
 using std::atan2; using std::pow; using std::fmod; using std::sqrt;
 }
 using std::fabs; using std::floor; using std::ceil; using std::isfinite;
+template <typename T, typename F> T as_type(F f) {
+    static_assert(sizeof(T) == sizeof(F), "as_type keeps the size");
+    T t;
+    std::memcpy(&t, &f, sizeof t);
+    return t;
+}
 }
 #define device
 #define thread
@@ -138,20 +145,23 @@ fn a_broken_kernel_is_rejected_so_the_check_means_something() {
     }
 }
 
+/// Models with recursive calls (SPEC 8af-5, stage 4d).
+const RECURSIVE_ODES: [&str; 3] = [
+    "par k=5\nfib(n)=if(n<2)then(n)else(fib(n-1)+fib(n-2))\nx'=-x*fib(k)/8\ndone\n",
+    "par k=3\nev(n,a)=if(n<1)then(a)else(od(n-1))\n\
+     od(n)=if(n<1)then(0)else(ev(n-1,x))\nx'=-x*(1+ev(k,0.5))\ndone\n",
+    "s(n)=if(n<1)then(0)else(1+s(n-1))\nx'=1\ny'=s(x*6000)*0\ndone\n",
+];
+const RECURSIVE_MAPS: [&str; 1] =
+    ["par k=3\ns(n)=if(n<1)then(0)else(1+s(n-1))\nx(t+1)=s(k)*x/k/2\ndone\n"];
+
 /// The kernels of models with recursive calls (SPEC 8af-5, stage 4d), which take the call
 /// stack at buffer 12. They are dumped too, so the hosted macOS job compiles the trampoline
 /// with Metal itself.
 #[test]
 fn every_recursive_model_and_integrator_parses_as_cpp_with_the_shim() {
-    let odes = [
-        "par k=5\nfib(n)=if(n<2)then(n)else(fib(n-1)+fib(n-2))\nx'=-x*fib(k)/8\ndone\n",
-        "par k=3\nev(n,a)=if(n<1)then(a)else(od(n-1))\n\
-         od(n)=if(n<1)then(0)else(ev(n-1,x))\nx'=-x*(1+ev(k,0.5))\ndone\n",
-        "s(n)=if(n<1)then(0)else(1+s(n-1))\nx'=1\ny'=s(x*6000)*0\ndone\n",
-    ]
-    .map(|m| (m, &VARIANTS[..]));
-    let maps = ["par k=3\ns(n)=if(n<1)then(0)else(1+s(n-1))\nx(t+1)=s(k)*x/k/2\ndone\n"]
-        .map(|m| (m, &MAP_VARIANTS[..]));
+    let odes = RECURSIVE_ODES.map(|m| (m, &VARIANTS[..]));
+    let maps = RECURSIVE_MAPS.map(|m| (m, &MAP_VARIANTS[..]));
     for (n, (model, variants)) in odes.into_iter().chain(maps).enumerate() {
         for &i in variants {
             for layout in [Layout::Private, Layout::Global] {
@@ -171,6 +181,132 @@ fn every_recursive_model_and_integrator_parses_as_cpp_with_the_shim() {
                     ),
                 }
             }
+        }
+    }
+}
+
+/// A `pc_real` with sums, differences and quotients but no product, in C++. A product of
+/// two reals, or of a real and a float, calls a deleted operator and does not compile.
+const REAL_WITHOUT_PRODUCT: &str = r#"struct pc_real {
+    float v;
+    pc_real() = default;
+    pc_real(float x) : v(x) {}
+    operator float() const { return v; }
+};
+inline pc_real operator-(pc_real a) { return -a.v; }
+#define PC_ARITH(op) \
+    inline pc_real operator op(pc_real a, pc_real b) { return a.v op b.v; } \
+    inline pc_real operator op(pc_real a, float b) { return a.v op b; } \
+    inline pc_real operator op(float a, pc_real b) { return a op b.v; }
+PC_ARITH(+)
+PC_ARITH(-)
+PC_ARITH(/)
+#undef PC_ARITH
+pc_real operator*(pc_real, pc_real) = delete;
+pc_real operator*(pc_real, float) = delete;
+pc_real operator*(float, pc_real) = delete;
+"#;
+
+/// `src` with `pc_real` replaced by [`REAL_WITHOUT_PRODUCT`]: the real constants of the
+/// prelude and the results of its math functions become `pc_real` too, so that no product
+/// of reals escapes as a product of floats, and `pc_mul` multiplies the floats inside.
+fn without_real_products(src: &str) -> String {
+    let mut out = String::with_capacity(src.len() + 4096);
+    let (mut typedefs, mut muls) = (0, 0);
+    for line in src.lines() {
+        if line == "typedef float pc_real;" {
+            out.push_str(REAL_WITHOUT_PRODUCT);
+            typedefs += 1;
+            continue;
+        }
+        if line == "    return as_type<pc_real>(as_type<pc_uint>(a * b) | z);" {
+            out.push_str("    return as_type<pc_real>(as_type<pc_uint>(a.v * b.v) | z);\n");
+            muls += 1;
+            continue;
+        }
+        if let Some((name, value)) = line
+            .strip_prefix("#define ")
+            .and_then(|r| r.split_once(' '))
+        {
+            let path = |v: &str| {
+                v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
+            };
+            let real = |v: &str| {
+                matches!(v, "INFINITY" | "NAN")
+                    || (v.ends_with('f') && v.starts_with(|c: char| c.is_ascii_digit() || c == '-'))
+            };
+            if name.starts_with("pc_") && !name.contains('(') && path(value) {
+                out.push_str(&format!(
+                    "#define {name}(...) pc_real({value}(__VA_ARGS__))\n"
+                ));
+                continue;
+            }
+            if name.starts_with("PC_") && real(value) {
+                out.push_str(&format!("#define {name} pc_real({value})\n"));
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    assert_eq!((typedefs, muls), (1, 1), "the prelude changed:\n{src}");
+    out
+}
+
+/// Every product of reals in a Metal kernel goes through `pc_mul`, so that Metal cannot fuse
+/// it into the add after it (SPEC 13, products in Metal). Integer products of indices stay.
+#[test]
+fn no_product_of_reals_is_left_outside_pc_mul() {
+    let odes = [DECAY, VDP, OSC, MIXED]
+        .into_iter()
+        .chain(RECURSIVE_ODES)
+        .map(|m| (m, &VARIANTS[..]));
+    let maps = [LOGISTIC_MAP, HENON_MAP]
+        .into_iter()
+        .chain(RECURSIVE_MAPS)
+        .map(|m| (m, &MAP_VARIANTS[..]));
+    for (n, (model, variants)) in odes.chain(maps).enumerate() {
+        for &i in variants {
+            for layout in [Layout::Private, Layout::Global] {
+                let src = without_real_products(&kernel_in(model, i, layout));
+                let name = format!("p{n}-{i:?}-{layout:?}");
+                match check(&src, &name) {
+                    Ok(Some(())) => {}
+                    Ok(None) => {
+                        skip_gpu("clang-msl", "clang++ is not installed (set PC_CLANGXX)");
+                        return;
+                    }
+                    Err(log) => panic!(
+                        "model {n} {i:?} {layout:?} has a product outside pc_mul:\n{log}\n\
+                         --- source ---\n{src}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_product_outside_pc_mul_is_rejected_so_the_check_means_something() {
+    let src = without_real_products(&kernel(VDP, Integrator::Rk4));
+    for (n, bad) in [
+        "(a + b) * (a - b)",
+        "pc_sqrt(a) * pc_fabs(b)",
+        "a * PC_HALF",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src =
+            format!("{src}\nPC_FN pc_real pc_bad(pc_real a, pc_real b) {{ return {bad}; }}\n");
+        match check(&src, &format!("bad{n}")) {
+            Ok(Some(())) => panic!("clang++ accepted the product {bad}"),
+            Ok(None) => {
+                skip_gpu("clang-msl", "clang++ is not installed (set PC_CLANGXX)");
+                return;
+            }
+            Err(log) => assert!(log.contains("pc_bad"), "{bad}: {log}"),
         }
     }
 }

@@ -433,6 +433,9 @@ fn launch_all(
                 set_value(&enc, &max_steps, 9);
                 set_value(&enc, &ns, 10);
                 set_value(&enc, &pstride, 11);
+                // The zero of the rounded products (`ProductForm::Rounded`): a value the
+                // compiler cannot know, so it cannot fuse a product into the add after it.
+                set_value(&enc, &0u32, 14);
                 if let Some(stk) = &stk {
                     // SAFETY: the stack holds `stack_len` reals per member and the kernel of a
                     // tape with calls declares it at index 12.
