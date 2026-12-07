@@ -34,12 +34,12 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
 
 ## Requirements
 
-- MATLAB R2026b or later, on Windows (win64), Linux (glnxa64, glibc 2.28 or later) or macOS on Apple silicon (maca64, macOS 15 or later). Intel Macs are not supported.
+- MATLAB R2026b or later, on Windows (win64), Linux (glnxa64, glibc 2.28 or later) or macOS on Apple silicon (maca64, macOS 15 or later). On an Intel Mac (maci64, macOS 14 or later) PhaseCont needs MATLAB R2025b, the last MATLAB release for Intel Macs.
 - Base MATLAB only. No add-on toolbox is needed.
 
 ## Install
 
-1. Download the package for your platform from the [Releases page](https://github.com/Nub04/phasecont/releases): `PhaseCont-<version>-win64.mltbx` for Windows, `PhaseCont-<version>-glnxa64.mltbx` for Linux or `PhaseCont-<version>-maca64.mltbx` for macOS on Apple silicon. `PhaseCont-<version>.mltbx` holds all three platforms and installs on any of them. `SHA256SUMS` next to the packages lists their checksums.
+1. Download the package for your platform from the [Releases page](https://github.com/Nub04/phasecont/releases): `PhaseCont-<version>-win64.mltbx` for Windows, `PhaseCont-<version>-glnxa64.mltbx` for Linux, `PhaseCont-<version>-maca64.mltbx` for macOS on Apple silicon or `PhaseCont-<version>-maci64.mltbx` for an Intel Mac. `PhaseCont-<version>.mltbx` holds win64, glnxa64 and maca64 and installs on any of them; it does not hold the Intel Mac build. Install the maci64 package only on an Intel Mac: MATLAB cannot tell an Intel Mac from an Apple silicon Mac when it installs a package, and the Intel binaries do not load on Apple silicon. `SHA256SUMS` next to the packages lists their checksums.
 2. Open the `.mltbx` file in MATLAB, or run `matlab.addons.install("PhaseCont-<version>-<platform>.mltbx")` with the name of the file you downloaded.
 3. Check the install:
 
@@ -47,7 +47,7 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
    which phasecont.Model
    ```
 
-The macOS binaries carry an ad hoc signature and are not signed or notarized by Apple. If macOS refuses to load `pckern.mexmaca64` or `libpckern.dylib`, for example with a dialog saying it cannot verify the file, remove the quarantine attribute from the toolbox binaries and start a new MATLAB:
+The macOS binaries carry an ad hoc signature and are not signed or notarized by Apple. If macOS refuses to load `pckern.mexmaca64` (`pckern.mexmaci64` on an Intel Mac) or `libpckern.dylib`, for example with a dialog saying it cannot verify the file, remove the quarantine attribute from the toolbox binaries and start a new MATLAB:
 
 ```matlab
 d = fileparts(which("pckern"));
@@ -269,7 +269,7 @@ r = phasecont.ensemble(m, linspace(0.1, 0.9, 1000), 3.7, [0 100 200], ...
         Backend="auto", Precision="single");
 ```
 
-The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), for OpenCL (NVIDIA, AMD and Intel) and for Metal (Apple GPUs, single precision only). The CUDA and OpenCL backends have run on an NVIDIA RTX 5060 (2026-11-07), and the OpenCL backend on an Intel Arc 140T (2026-11-08, again on 2026-11-10 through MATLAB and the command line tool). The self-test below passed on both in single and double precision. No AMD device has run. The Metal backend has run only on the virtual GPU of GitHub's hosted macOS runners, never on Apple hardware, so a run on an AMD card or a Mac is the first real check. Run these in order:
+The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), for OpenCL (NVIDIA, AMD and Intel) and for Metal (Apple GPUs, single precision only). The CUDA and OpenCL backends have run on an NVIDIA RTX 5060 (2026-11-07), and the OpenCL backend on an Intel Arc 140T (2026-11-08, again on 2026-11-10 through MATLAB and the command line tool). The self-test below passed on both in single and double precision. No AMD device has run. The Metal backend has run only on the virtual GPU of GitHub's hosted macOS runners (Apple silicon and Intel), never on Apple hardware, so a run on an AMD card or a Mac is the first real check. Run these in order:
 
 1. List what the engine finds:
 
