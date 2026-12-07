@@ -845,7 +845,19 @@ classdef PackageTest < matlab.unittest.TestCase
             end
             args = rmfield(args, omit);
             nv = namedargs2cell(args);
-            file = packageToolbox(nv{:});
+            try
+                file = packageToolbox(nv{:});
+            catch err
+                % R2025b (the Intel Mac CI leg) refuses a minimum release
+                % later than itself, so it cannot write the R2026b packages;
+                % those cases run on R2026b, and the maci64 ones run here.
+                if isMATLABReleaseOlderThan("R2026b") && ...
+                        any(contains(string({err.stack.name}), "MinimumMatlabRelease"))
+                    testCase.assumeFail("MATLAB R" + version("-release") + ...
+                        " cannot write a package that needs R2026b.");
+                end
+                rethrow(err);
+            end
         end
 
         function [names, folder] = unpack(testCase)
