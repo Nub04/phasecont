@@ -24,6 +24,8 @@ jobs:
         run: cargo test --locked --no-run -p pc-ensemble
       - name: Metal on Intel
         run: |
+          # Keep going after a failing case, so every case reports.
+          set +e
           {
             echo "== device list"
             cargo run --locked -q -p pc-cli -- gpu list
