@@ -5,6 +5,7 @@ use crate::error::EngineError;
 use pc_ir::{DelaySlot, EntryKind, Fallback, Interp, IrError, IrModel, lower, lower_dde};
 use pc_jit::CompiledModel;
 use pc_ode::{Expr, Model, ModelInfo, ModelKind, StmtKind, SymbolKind};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -231,14 +232,18 @@ fn finish(
     require_autonomous: bool,
 ) -> Result<Box<dyn ModelEval>, EngineError> {
     let refusal = model_refusal(model, info, &ir, require_autonomous);
-    finish_ir(which, ir, refusal, |ir| Ok(Fallback::new(model, info, ir)))
+    finish_ir(which, Cow::Owned(ir), refusal, |ir| {
+        Ok(Fallback::new(model, info, ir))
+    })
 }
 
 /// [`finish`] for a lowered model: `refusal` is the refusal of the model itself, checked
-/// first, and `fallback` builds the interpreter for `Evaluator::Fallback`.
+/// first, and `fallback` builds the interpreter for `Evaluator::Fallback`. Only the JIT
+/// extends the lowered model (each entry adds its nodes to the DAG), so only the JIT takes
+/// an owned copy of a borrowed `ir`; the AOT library and the interpreter read it.
 fn finish_ir(
     which: Evaluator,
-    ir: IrModel,
+    ir: Cow<'_, IrModel>,
     refusal: Option<EngineError>,
     fallback: impl FnOnce(&IrModel) -> Result<Fallback, EngineError>,
 ) -> Result<Box<dyn ModelEval>, EngineError> {
@@ -249,7 +254,7 @@ fn finish_ir(
         refuse_calls(&ir)?;
     }
     Ok(match which {
-        Evaluator::Jit => Box::new(CompiledModel::new(ir)),
+        Evaluator::Jit => Box::new(CompiledModel::new(ir.into_owned())),
         Evaluator::Aot { lib, tag } => {
             Box::new(AotEval::open(&lib, ir.n(), ir.n_p(), ir.aux.len(), tag)?)
         }
@@ -267,15 +272,16 @@ fn finish_ir(
 }
 
 /// A lowered model that builds evaluators without its expanded tree: what the tree adds
-/// to the lowered model for a build is kept here, and every build starts from a clone of
-/// the lowered model, which [`IrModel::entry`] then extends. The tree is needed only for
+/// to the lowered model for a build is kept here. A JIT build starts from a clone of the
+/// lowered model, which [`IrModel::entry`] then extends; an AOT or fallback build reads
+/// the shared one and copies nothing. The tree is needed only for
 /// the f64 interpreter, which walks its formulas, so a fallback build takes that
 /// interpreter ([`Interp::from_tree`] of the same text, lowered as here) as an argument and
 /// shares it. A front end that keeps a model loaded holds this instead of the tree (SPEC
 /// 8aj-1).
 pub struct Lowered {
     /// The lowered model as `lower` (or `lower_dde` for a delay model) returned it. No
-    /// build extends it.
+    /// build extends it: the JIT extends a clone.
     ir: Arc<IrModel>,
     kind: ModelKind,
     /// The name of the formula table that reads a parameter, for the refusal of
@@ -303,7 +309,7 @@ impl Lowered {
         }
     }
 
-    /// The lowered model, shared. Do not build an evaluator from it: clone it first.
+    /// The lowered model, shared. Do not build a JIT evaluator from it: clone it first.
     pub fn ir(&self) -> &Arc<IrModel> {
         &self.ir
     }
@@ -346,7 +352,7 @@ impl Lowered {
         require_autonomous: bool,
     ) -> Result<Box<dyn ModelEval>, EngineError> {
         let refusal = self.refusal(require_autonomous);
-        finish_ir(which, (*self.ir).clone(), refusal, |ir| {
+        finish_ir(which, Cow::Borrowed(&*self.ir), refusal, |ir| {
             fallback_of(interp, ir)
         })
     }
@@ -362,11 +368,12 @@ impl Lowered {
                 "a delay model has no AOT path".into(),
             ));
         }
-        let ir = (*self.ir).clone();
-        let delays = ir.delays.clone();
-        let n_user_params = ir.n_user_params;
+        let delays = self.ir.delays.clone();
+        let n_user_params = self.ir.n_user_params;
         let refusal = self.refusal(true);
-        let eval = finish_ir(which, ir, refusal, |ir| fallback_of(interp, ir))?;
+        let eval = finish_ir(which, Cow::Borrowed(&*self.ir), refusal, |ir| {
+            fallback_of(interp, ir)
+        })?;
         Ok(DdeModel {
             eval,
             delays,
