@@ -1084,17 +1084,27 @@ mod tests {
             assert!(floor > OMEGA_MIN, "s = {s}: floor {floor:e}");
             // Above the floor, up to a factor 10, a rounding error of up to 4 units in one
             // entry neither merges the pair nor stops the root finder from refining it.
+            // Every miss is listed, so a failure shows how far above the floor the pair is
+            // still lost.
+            let mut misses = Vec::new();
             for e in 0..20 {
                 let w = floor * 1.000_1 * 10f64.powf(e as f64 * 0.05);
                 for k in [-4.0, -1.0, 1.0, 4.0] {
                     let set = characteristic_roots(&pair_with_rounding(s, w, k), &ro).unwrap();
-                    assert_eq!(
-                        hopf_pairs(&set, w).critical,
-                        1,
-                        "s = {s}, omega = {w:e}, k = {k}"
-                    );
+                    let critical = hopf_pairs(&set, w).critical;
+                    if critical != 1 {
+                        misses.push(format!(
+                            "omega = {w:e} ({:.4} x floor), k = {k}: {critical} pairs",
+                            w / floor
+                        ));
+                    }
                 }
             }
+            assert!(
+                misses.is_empty(),
+                "s = {s}, floor {floor:e}: {}",
+                misses.join("; ")
+            );
             // Below it the pair is lost for some omega, so the floor is not vacuous.
             let lost = (0..120).any(|e| {
                 let w = floor * 10f64.powf(-(e as f64) * 0.1);
