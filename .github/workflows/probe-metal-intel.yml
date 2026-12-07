@@ -1,0 +1,43 @@
+# Temporary probe: the Metal self-test and recursion cases on the Intel Mac runner
+# at the rounded products (branch probe-metal-intel only; never merged).
+name: probe-metal-intel
+
+on:
+  push:
+    branches: [probe-metal-intel]
+
+permissions:
+  contents: read
+
+jobs:
+  metal:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Build the tests
+        run: cargo test --locked --no-run -p pc-ensemble
+      - name: Metal on Intel
+        run: |
+          {
+            echo "== device list"
+            cargo run --locked -q -p pc-cli -- gpu list
+            echo "== device_selftest (Metal, ignored included)"
+            cargo test --locked -p pc-ensemble --test device_selftest -- the_metal_device --include-ignored --nocapture
+            echo "== recursion_metal"
+            cargo test --locked -p pc-ensemble --test recursion_metal -- --nocapture
+            echo "== metal_probe"
+            cargo test --locked -p pc-ensemble --test metal_probe -- --ignored --nocapture
+            echo "== pc-cli gpu selftest metal single"
+            cargo run --locked -q -p pc-cli -- gpu selftest --backend metal --precision single
+          } 2>&1 | tee metal-intel.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-metal-intel
+          path: metal-intel.txt
