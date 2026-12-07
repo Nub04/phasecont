@@ -299,8 +299,14 @@ fn every_dialect_passes_the_stack_to_every_right_hand_side() {
                         .filter(|t| t.ends_with(");"))
                         .collect::<Vec<_>>();
                     assert!(!calls.is_empty(), "{what}");
+                    // Metal passes the zero of the rounded products last
+                    // (`ProductForm::Rounded`, SPEC 13, products in Metal).
+                    let tail = match d {
+                        Dialect::Msl => ", stk, cerr, pc_z);",
+                        _ => ", stk, cerr);",
+                    };
                     for c in calls {
-                        assert!(c.ends_with(", stk, cerr);"), "{what}: {c}");
+                        assert!(c.ends_with(tail), "{what}: {c}");
                     }
                     assert!(k.contains("stk + m * PC_STK"), "{what}");
                     if d == Dialect::Msl {
