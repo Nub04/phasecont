@@ -286,7 +286,32 @@ fn mat_vec(m: &[C], v: &[C], d: usize) -> Vec<C> {
 
 /// Newton's method from the start `start`. Returns the root and its scaled residual, or
 /// `None` when a factorization is singular or an iterate is not finite.
+///
+/// A real start stays on the real axis. When that run does not settle, the start can be a
+/// complex pair that the eigensolver returned as two real values, which happens for a pair
+/// `+-i omega` with omega near the square root of the eigensolver's rounding. The last real
+/// iterate then has a residual near omega^2, which can be below the acceptance bound, so the
+/// start is run again from `start.re + i max(|start.re|, sqrt(eps)(1 + |start|))` and the
+/// result with the smaller residual is kept.
 fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> {
+    let (lam, rho, settled) = newton(p, norms, start)?;
+    if start.im == 0.0 && !settled {
+        let off = start
+            .re
+            .abs()
+            .max(f64::EPSILON.sqrt() * (1.0 + start.abs()));
+        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off))
+            && (r < rho || !rho.is_finite())
+        {
+            return Some((other, r));
+        }
+    }
+    rho.is_finite().then_some((lam, rho))
+}
+
+/// One Newton run of [`refine`]: the last iterate, its scaled residual and whether a step
+/// met the step tolerance.
+fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
@@ -313,6 +338,7 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
     let c: Vec<C> = v.iter().map(|z| z.scale(1.0 / vhv)).collect();
     let mut lam = start;
     let k = d + 1;
+    let mut settled = false;
     for _ in 0..NEWTON_STEPS {
         let (dl, dp) = delta(p, lam);
         let dv = mat_vec(&dl, &v, d);
@@ -349,12 +375,13 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
             return None;
         }
         if step.abs() <= STEP_TOL * (1.0 + lam.abs()) {
+            settled = true;
             break;
         }
     }
     let (dl, _) = delta(p, lam);
     let rho = norm2(&mat_vec(&dl, &v, d)) / (norm2(&v) * scale(p, norms, lam));
-    rho.is_finite().then_some((lam, rho))
+    Some((lam, rho, settled))
 }
 
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
@@ -430,4 +457,58 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         roots,
         unrefined,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `x' = A_0 x` with the pair `+-i omega`, written as in the HH floor test.
+    fn pair(omega: f64) -> LinearDde {
+        LinearDde {
+            dim: 2,
+            a0: vec![0.0, 1.0, -(omega * omega), 0.0],
+            delays: vec![(1.0, vec![0.0; 4])],
+        }
+    }
+
+    fn norms(p: &LinearDde) -> (f64, Vec<f64>) {
+        (
+            frobenius(&p.a0),
+            p.delays.iter().map(|(_, a)| frobenius(a)).collect(),
+        )
+    }
+
+    // The eigensolver can return a pair `+-i omega` with omega near 1e-7 as two real values
+    // (seen on the Intel macOS runner). Newton on the real axis then has no root to settle
+    // on, and its last iterate has a residual near omega^2, below the acceptance bound.
+    // These are the starts that runner gave at omega = 1.0001 x the HH floor at s = 1.
+    #[test]
+    fn a_real_start_that_does_not_settle_finds_the_complex_pair() {
+        let omega = 2.220_668_093_855_238e-7;
+        let p = pair(omega);
+        for re in [7.325_032_541_691_764e-8, -7.325_039_123_268_355e-8] {
+            let (lam, rho) = refine(&p, &norms(&p), C::new(re, 0.0)).expect("a root");
+            assert!(rho <= RESIDUAL_BOUND, "start {re:e}: rho {rho:e}");
+            assert!(lam.re.abs() <= 1e-15, "start {re:e}: {lam:?}");
+            assert!(
+                (lam.im.abs() - omega).abs() <= 1e-12 * omega,
+                "start {re:e}: {lam:?}"
+            );
+        }
+    }
+
+    // A real root that Newton reaches keeps its exact zero imaginary part.
+    #[test]
+    fn a_real_start_at_a_real_root_stays_real() {
+        let p = LinearDde {
+            dim: 2,
+            a0: vec![0.0, 1.0, 1e-14, 0.0],
+            delays: vec![(1.0, vec![0.0; 4])],
+        };
+        let (lam, rho) = refine(&p, &norms(&p), C::new(1.1e-7, 0.0)).expect("a root");
+        assert!(rho <= RESIDUAL_BOUND, "rho {rho:e}");
+        assert_eq!(lam.im, 0.0, "{lam:?}");
+        assert!((lam.re - 1e-7).abs() <= 1e-12 * 1e-7, "{lam:?}");
+    }
 }
