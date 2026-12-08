@@ -23,7 +23,7 @@ use crate::branch::{Branch, Options, Point};
 use crate::codim2::{
     BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, without_zero,
 };
-use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent};
+use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::normal::{store_zero_hopf, zero_hopf_at};
@@ -41,6 +41,8 @@ pub struct LpCurveProblem<'a> {
     m: Model2<'a>,
     v_b: Vec<f64>,
     w_b: Vec<f64>,
+    /// `A` and the bordered LU at the x of the last `residual`, for the next `jacobian`.
+    cache: Option<BorderedCache>,
 }
 
 impl<'a> LpCurveProblem<'a> {
@@ -56,7 +58,12 @@ impl<'a> LpCurveProblem<'a> {
         let a = m.jac_u(&x[..n])?;
         let v_b = null_right(&a, n, n, 1)?.swap_remove(0);
         let w_b = null_left(&a, n, n, 1)?.swap_remove(0);
-        Ok(LpCurveProblem { m, v_b, w_b })
+        Ok(LpCurveProblem {
+            m,
+            v_b,
+            w_b,
+            cache: None,
+        })
     }
 
     /// The bordered matrix `[[A, w_b], [v_bᵀ, 0]]`, (n + 1) square.
@@ -119,8 +126,13 @@ impl<'a> LpCurveProblem<'a> {
 
     /// `(q, g)` and `(w, h)` of the bordered systems at `a`.
     fn solves(&self, a: &[f64]) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
+        let lu = Lu::new(&self.bordered(a), self.m.n + 1)?;
+        self.solves_lu(&lu)
+    }
+
+    /// The same solves with the bordered LU already factored.
+    fn solves_lu(&self, lu: &Lu) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
         let s = self.m.n + 1;
-        let lu = Lu::new(&self.bordered(a), s)?;
         let mut qg = vec![0.0; s];
         qg[s - 1] = 1.0;
         lu.solve(&mut qg)?;
@@ -140,6 +152,7 @@ impl Problem for LpCurveProblem<'_> {
         let n = self.m.n;
         self.m.set(x);
         self.m.f(&x[..n], &mut out[..n])?;
+        self.cache = None;
         let a = self.m.jac_u(&x[..n])?;
         let s = n + 1;
         let lu = Lu::new(&self.bordered(&a), s)?;
@@ -147,6 +160,7 @@ impl Problem for LpCurveProblem<'_> {
         qg[n] = 1.0;
         lu.solve(&mut qg)?;
         out[n] = qg[n];
+        self.cache = Some(BorderedCache::new(x, a, lu));
         Ok(())
     }
 
@@ -155,9 +169,18 @@ impl Problem for LpCurveProblem<'_> {
         let rows = n + 1;
         self.m.set(x);
         let u = &x[..n];
-        let a = self.m.jac_u(u)?;
+        let (a, qg, wh) = match self.cache.take() {
+            Some(c) if c.is_at(x) => {
+                let (qg, wh) = self.solves_lu(&c.lu)?;
+                (c.a, qg, wh)
+            }
+            _ => {
+                let a = self.m.jac_u(u)?;
+                let (qg, wh) = self.solves(&a)?;
+                (a, qg, wh)
+            }
+        };
         let fa = self.m.f_a(u)?;
-        let (qg, wh) = self.solves(&a)?;
         let (q, w) = (&qg[..n], &wh[..n]);
         for j in 0..n {
             out[rows * j..rows * j + n].copy_from_slice(&a[n * j..n * (j + 1)]);
@@ -214,6 +237,7 @@ impl Problem for LpCurveProblem<'_> {
         } else {
             psi_h(&without_zero(eigs))
         };
+        self.cache = None;
         self.v_b = q;
         self.w_b = p;
         Ok(vec![cp, bt, zh])

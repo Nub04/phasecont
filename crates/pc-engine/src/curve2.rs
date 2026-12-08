@@ -11,7 +11,7 @@ use crate::model::ModelEval;
 use crate::normal::At;
 use crate::problem::Problem;
 use pc_ir::{EntryKind, Slot};
-use pc_linalg::{null_right, singular_values};
+use pc_linalg::{Lu, null_right, singular_values};
 
 /// Relative size of the smallest singular value of the curve Jacobian below which the start
 /// counts as singular for the curve.
@@ -196,6 +196,36 @@ impl<'a> Model2<'a> {
 /// Euclidean norm.
 pub(crate) fn norm(v: &[f64]) -> f64 {
     v.iter().map(|a| a * a).sum::<f64>().sqrt()
+}
+
+/// The state Jacobian and the bordered LU of a curve problem at one x, kept from `residual`
+/// for the `jacobian` call at the same x. The key is the bit pattern of x, so a cache hit
+/// returns exactly the values a recomputation would give. The LU depends on the borders, so
+/// the problem drops the cache whenever it replaces them.
+pub(crate) struct BorderedCache {
+    at: Vec<f64>,
+    pub(crate) a: Vec<f64>,
+    pub(crate) lu: Lu,
+}
+
+impl BorderedCache {
+    pub(crate) fn new(x: &[f64], a: Vec<f64>, lu: Lu) -> Self {
+        BorderedCache {
+            at: x.to_vec(),
+            a,
+            lu,
+        }
+    }
+
+    /// Whether the cache was built at exactly this x.
+    pub(crate) fn is_at(&self, x: &[f64]) -> bool {
+        self.at.len() == x.len()
+            && self
+                .at
+                .iter()
+                .zip(x)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    }
 }
 
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {

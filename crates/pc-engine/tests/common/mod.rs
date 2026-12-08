@@ -209,8 +209,15 @@ pub fn shoot(
 /// Loads `tests/models/<name>.ode`. Panics with the diagnostics when the file does not
 /// read or has an error.
 pub fn load(name: &str) -> (Model, ModelInfo) {
+    load_in("tests/models", name)
+}
+
+/// Loads `<dir>/<name>.ode`, with `dir` relative to the crate. Models outside
+/// `tests/models` stay out of the kernel and lowering baselines of pc-ensemble, which
+/// list every file in that folder.
+pub fn load_in(dir: &str, name: &str) -> (Model, ModelInfo) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/models")
+        .join(dir)
         .join(format!("{name}.ode"));
     let mut map = SourceMap::new();
     let mut loader = FsLoader::new();

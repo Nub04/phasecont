@@ -37,7 +37,7 @@
 
 use crate::branch::{Branch, Options, Point};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients};
-use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent};
+use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::normal::{
@@ -197,6 +197,8 @@ pub struct HopfCurveProblem<'a> {
     w_b: Vec<f64>,
     /// The starting unknown `(u, a1, kappa, a2)`.
     x0: Vec<f64>,
+    /// `A` and the bordered LU at the x of the last `residual`, for the next `jacobian`.
+    cache: Option<BorderedCache>,
 }
 
 impl<'a> HopfCurveProblem<'a> {
@@ -235,7 +237,13 @@ impl<'a> HopfCurveProblem<'a> {
         let mut x0 = s[..n + 1].to_vec();
         x0.push(kappa);
         x0.push(s[n + 1]);
-        Ok(HopfCurveProblem { m, v_b, w_b, x0 })
+        Ok(HopfCurveProblem {
+            m,
+            v_b,
+            w_b,
+            x0,
+            cache: None,
+        })
     }
 
     /// The starting unknown `(u, a1, kappa, a2)`.
@@ -262,9 +270,14 @@ impl<'a> HopfCurveProblem<'a> {
 
     /// The columns of `X` (n by 2) and of `Y` (n by 2) of the bordered solves at `mm`.
     fn solves(&self, mm: &[f64]) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
+        let lu = Lu::new(&self.bordered(mm), self.m.n + 2)?;
+        self.solves_lu(&lu)
+    }
+
+    /// The same solves with the bordered LU already factored.
+    fn solves_lu(&self, lu: &Lu) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
         let n = self.m.n;
         let s = n + 2;
-        let lu = Lu::new(&self.bordered(mm), s)?;
         let (mut xs, mut ys) = (Vec::with_capacity(2 * n), Vec::with_capacity(2 * n));
         for k in 0..2 {
             let mut x = vec![0.0; s];
@@ -352,6 +365,7 @@ impl Problem for HopfCurveProblem<'_> {
         self.m.set_pair(x[n], x[n + 2]);
         let u = &x[..n];
         self.m.f(u, &mut out[..n])?;
+        self.cache = None;
         let a = self.m.jac_u(u)?;
         let mm = m_matrix(&a, n, x[n + 1]);
         let s = n + 2;
@@ -361,6 +375,7 @@ impl Problem for HopfCurveProblem<'_> {
         lu.solve(&mut xg)?;
         out[n] = xg[n];
         out[n + 1] = xg[n + 1];
+        self.cache = Some(BorderedCache::new(x, a, lu));
         Ok(())
     }
 
@@ -369,10 +384,18 @@ impl Problem for HopfCurveProblem<'_> {
         let rows = n + 2;
         self.m.set_pair(x[n], x[n + 2]);
         let u = &x[..n];
-        let a = self.m.jac_u(u)?;
+        let (a, xs, ys) = match self.cache.take() {
+            Some(c) if c.is_at(x) => {
+                let (xs, ys) = self.solves_lu(&c.lu)?;
+                (c.a, xs, ys)
+            }
+            _ => {
+                let a = self.m.jac_u(u)?;
+                let (xs, ys) = self.solves(&m_matrix(&a, n, x[n + 1]))?;
+                (a, xs, ys)
+            }
+        };
         let fa = self.m.f_a(u)?;
-        let mm = m_matrix(&a, n, x[n + 1]);
-        let (xs, ys) = self.solves(&mm)?;
         let x0 = &xs[..n];
         let y = [&ys[..n], &ys[n..]];
         let ax0 = matvec(&a, n, x0);
@@ -436,6 +459,7 @@ impl Problem for HopfCurveProblem<'_> {
         // New borders from the solution of the bordered systems at this point.
         let a = self.m.jac_u(u)?;
         let (xs, ys) = self.solves(&m_matrix(&a, n, kappa))?;
+        self.cache = None;
         self.v_b = orthonormalize(&xs, n, "Hopf")?;
         self.w_b = orthonormalize(&ys, n, "Hopf")?;
         Ok(vec![gh, kappa, zh, hh])
