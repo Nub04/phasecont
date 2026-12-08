@@ -92,11 +92,15 @@ fn launch_groups<T: Real, const W: usize>(
         .for_each_init(
             || {
                 let slabs = std::array::from_fn::<_, W, _>(|_| ctx.rhs.slab());
-                (slabs, vec![T::ZERO; 7 * W * ctx.n])
+                (
+                    slabs,
+                    vec![T::ZERO; 7 * W * ctx.n],
+                    vec![T::ZERO; W * ctx.scratch_len()],
+                )
             },
-            |(slabs, g), ((trs, w), o)| {
+            |(slabs, g, s), ((trs, w), o)| {
                 if !cancel.load(Ordering::Relaxed) {
-                    Traj::advance_group(trs, ctx, w, o, slabs, g, steps_per_launch);
+                    Traj::advance_group(trs, ctx, w, o, slabs, g, s, steps_per_launch);
                 }
             },
         );
@@ -134,10 +138,10 @@ fn run_as<T: Real>(
                 .zip(w.par_chunks_mut(work_len))
                 .zip(o.par_chunks_mut(out_len))
                 .for_each_init(
-                    || ctx.rhs.slab(),
-                    |vals, ((tr, w), o)| {
+                    || (ctx.rhs.slab(), vec![T::ZERO; ctx.scratch_len()]),
+                    |(vals, sc), ((tr, w), o)| {
                         if !cancel.load(Ordering::Relaxed) {
-                            tr.advance(&ctx, w, o, vals, s);
+                            tr.advance(&ctx, w, sc, o, vals, s);
                         }
                     },
                 ),
@@ -184,4 +188,50 @@ fn run_as<T: Real>(
             sorted: false,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::{Method, Output, Params};
+
+    /// A member keeps only what a launch hands on: the state, the first stage and the
+    /// parameters. The trial state and the stages of a step live in per-thread scratch.
+    #[test]
+    fn a_member_keeps_only_state_first_stage_and_parameters() {
+        let mut map = pc_ode::SourceMap::new();
+        let top = map.add(
+            "t.ode",
+            "par a=1,b=2\nx'=y-a*x\ny'=-x+b*sin(y)\nz'=x*z\ndone\n",
+        );
+        let l = pc_ode::load(top, &mut map, &mut pc_ode::MapLoader::new());
+        let ir = pc_ir::lower(&l.expanded, &l.info).expect("lowers");
+        let (x0, par) = ([0.1; 3], [1.0, 2.0]);
+        let job = Job {
+            model: &ir,
+            members: 1,
+            x0: &x0,
+            params: Params::Shared(&par),
+            t0: 0.0,
+            t1: 1.0,
+            output: Output::Final,
+            method: Method::Dp5 {
+                rtol: 1e-6,
+                atol: 1e-9,
+                hmax: f64::INFINITY,
+            },
+            bounds: f64::INFINITY,
+            max_steps: 1000,
+            precision: Precision::Double,
+            math: crate::job::Math::Exact,
+            native: None,
+            stack: crate::job::StackLayout::Member,
+        };
+        let checked = validate(&job).expect("valid");
+        let tape = Tape::build(job.model).expect("tape");
+        let ctx = Ctx::<f64>::new(&job, &checked, &tape);
+        let (n, n_p) = (3, 2);
+        assert_eq!(ctx.work_len(), 2 * n + n_p + 1);
+        assert_eq!(ctx.scratch_len(), 9 * n);
+    }
 }

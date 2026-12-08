@@ -12,8 +12,10 @@
 //! ways: it works in `f32` as well as `f64`, and it shortens a step to land on each output
 //! time.
 //!
-//! Workspace of a member, `10 n + n_p + 1` values in this order: `y`, `y1`, `yt`, the seven
-//! stages `k0` to `k6`, and the parameters followed by the time.
+//! Workspace of a member, `2 n + n_p + 1` values in this order: `y`, the first stage `k0`
+//! (carried from one launch to the next), and the parameters followed by the time. The trial
+//! states `y1` and `yt` and the seven stages `k0` to `k6` of a step are scratch of `9 n`
+//! values that each thread keeps once and reuses for every member it advances.
 
 use std::sync::atomic::AtomicBool;
 
@@ -266,9 +268,19 @@ impl<'a, T: Real> Ctx<'a, T> {
         }
     }
 
-    /// Workspace length of one member.
+    /// Length of the part of a member's workspace that a launch hands to the next one: the
+    /// state `y`, the first stage `k0` (the FSAL stage of DP5) and the parameters `p`, which
+    /// take `n_p + 1` values.
     pub fn work_len(&self) -> usize {
-        10 * self.n + self.n_p + 1
+        2 * self.n + self.n_p + 1
+    }
+
+    /// Length of the scratch of one step: the trial state `y1`, the stage input `yt` and the
+    /// seven stages `k`. A thread keeps one scratch and runs its members on it one after the
+    /// other, so a step never reads what an earlier member or launch left there. DP5 copies
+    /// the first stage in from the member's workspace and back after a run.
+    pub fn scratch_len(&self) -> usize {
+        9 * self.n
     }
 
     /// Output length of one member.
@@ -277,9 +289,13 @@ impl<'a, T: Real> Ctx<'a, T> {
     }
 }
 
-/// The slices a member works on.
+/// The slices a member works on. `y`, `k0` and `p` are the member's own workspace and last
+/// from one launch to the next; `y1`, `yt` and `k` are scratch that belongs to the thread.
+/// `k[..n]` is the first stage during a step: DP5 copies `k0` into it before the first step
+/// of a launch and back after the last.
 pub struct Work<'a, T: Real> {
     y: &'a mut [T],
+    k0: &'a mut [T],
     y1: &'a mut [T],
     yt: &'a mut [T],
     k: &'a mut [T],
@@ -289,14 +305,22 @@ pub struct Work<'a, T: Real> {
 }
 
 impl<'a, T: Real> Work<'a, T> {
-    /// Splits a member's workspace `w` of `Ctx::work_len` values for `n` states.
-    fn new(n: usize, w: &'a mut [T], out: &'a mut [T], vals: &'a mut Slab<T>) -> Self {
+    /// Splits a member's workspace `w` of `Ctx::work_len` values and a scratch `s` of
+    /// `Ctx::scratch_len` values for `n` states.
+    fn new(
+        n: usize,
+        w: &'a mut [T],
+        s: &'a mut [T],
+        out: &'a mut [T],
+        vals: &'a mut Slab<T>,
+    ) -> Self {
         let (y, rest) = w.split_at_mut(n);
-        let (y1, rest) = rest.split_at_mut(n);
-        let (yt, rest) = rest.split_at_mut(n);
-        let (k, p) = rest.split_at_mut(7 * n);
+        let (k0, p) = rest.split_at_mut(n);
+        let (y1, rest) = s.split_at_mut(n);
+        let (yt, k) = rest.split_at_mut(n);
         Work {
             y,
+            k0,
             y1,
             yt,
             k,
@@ -365,12 +389,15 @@ impl<T: Real> Traj<T> {
     }
 
     /// Runs up to `budget` step attempts and returns true when the member is finished.
-    /// `vals` is scratch from `ctx.rhs.slab()`; `w` is the member's workspace and `out` its
-    /// output slice, `times.len() * n` values that start as NaN.
+    /// `vals` is scratch from `ctx.rhs.slab()`; `w` is the member's workspace
+    /// (`ctx.work_len()` values), `s` the thread's step scratch (`ctx.scratch_len()` values,
+    /// any content) and `out` the member's output slice, `times.len() * n` values that start
+    /// as NaN.
     pub fn advance(
         &mut self,
         ctx: &Ctx<T>,
         w: &mut [T],
+        s: &mut [T],
         out: &mut [T],
         vals: &mut Slab<T>,
         budget: u64,
@@ -378,7 +405,7 @@ impl<T: Real> Traj<T> {
         if self.status != Status::Running {
             return true;
         }
-        let mut wk = Work::new(ctx.n, w, out, vals);
+        let mut wk = Work::new(ctx.n, w, s, out, vals);
         self.load(ctx, &mut wk);
         if self.status == Status::Running {
             match &ctx.kind {
@@ -387,13 +414,21 @@ impl<T: Real> Traj<T> {
                 Kind::Iter(segs) => self.iter(ctx, segs, &mut wk, budget),
             }
         }
+        if matches!(ctx.kind, Kind::Dp5(_)) {
+            // The first stage is the only scratch value that outlives a launch.
+            wk.k0.copy_from_slice(&wk.k[..ctx.n]);
+        }
         self.status != Status::Running
     }
 
     /// Binds the member's parameters to `wk.vals`, or starts the member on its first call.
+    /// A DP5 member that has started gets its first stage back from `wk.k0`.
     fn load(&mut self, ctx: &Ctx<T>, wk: &mut Work<T>) {
         if self.started {
             ctx.rhs.bind(wk.p, wk.vals);
+            if matches!(ctx.kind, Kind::Dp5(_)) {
+                wk.k[..ctx.n].copy_from_slice(wk.k0);
+            }
         } else {
             self.start(ctx, wk);
         }
@@ -402,10 +437,12 @@ impl<T: Real> Traj<T> {
     /// Runs up to `budget` step attempts for each member of `trs`, a group of `W`
     /// consecutive members or fewer at the end of the run (SPEC section 13, `cpu`). `w` and
     /// `out` hold the workspaces and output slices of the group in member order, and
-    /// `slabs` gives each lane its own slab. A full RK4 group whose members are all running
-    /// and at the same step runs stage by stage across the lanes; every other case runs one
+    /// `slabs` gives each lane its own slab and `scratch` its own step scratch (`W` times
+    /// `ctx.scratch_len()` values). A full RK4 group whose members are all running and at the
+    /// same step runs stage by stage across the lanes; every other case runs one
     /// member at a time. Either way a member does the same operations in the same order on
     /// its own data as it would alone, so its bits do not depend on the group.
+    #[allow(clippy::too_many_arguments)]
     pub fn advance_group<const W: usize>(
         trs: &mut [Traj<T>],
         ctx: &Ctx<T>,
@@ -413,18 +450,21 @@ impl<T: Real> Traj<T> {
         out: &mut [T],
         slabs: &mut [Slab<T>; W],
         g: &mut [T],
+        scratch: &mut [T],
         budget: u64,
     ) {
-        let (wl, ol) = (ctx.work_len(), ctx.out_len());
+        let (wl, sl_len, ol) = (ctx.work_len(), ctx.scratch_len(), ctx.out_len());
         let mut ws = w.chunks_exact_mut(wl);
         let mut os = out.chunks_exact_mut(ol);
-        let one_by_one = |trs: &mut [Traj<T>],
-                          ws: &mut std::slice::ChunksExactMut<'_, T>,
-                          os: &mut std::slice::ChunksExactMut<'_, T>,
-                          slabs: &mut [Slab<T>; W],
-                          budget: u64| {
+        let mut one_by_one = |trs: &mut [Traj<T>],
+                              ws: &mut std::slice::ChunksExactMut<'_, T>,
+                              os: &mut std::slice::ChunksExactMut<'_, T>,
+                              slabs: &mut [Slab<T>; W],
+                              budget: u64| {
+            // A member runs alone on the first scratch of the group; the members of a
+            // group run one after the other.
             for ((tr, (w, o)), vals) in trs.iter_mut().zip(ws.zip(os)).zip(slabs.iter_mut()) {
-                tr.advance(ctx, w, o, vals, budget);
+                tr.advance(ctx, w, &mut scratch[..sl_len], o, vals, budget);
             }
         };
         let Kind::Rk4(segs) = &ctx.kind else {
@@ -437,12 +477,15 @@ impl<T: Real> Traj<T> {
         if group.iter().any(|t| t.status != Status::Running) {
             return one_by_one(trs, &mut ws, &mut os, slabs, budget);
         }
+        let mut ss = scratch.chunks_exact_mut(sl_len);
         let mut sl = slabs.iter_mut();
         let mut wks: [Work<T>; W] = std::array::from_fn(|_| {
-            let (Some(w), Some(o), Some(vals)) = (ws.next(), os.next(), sl.next()) else {
-                unreachable!("a full group has W workspaces, outputs and slabs");
+            let (Some(w), Some(s), Some(o), Some(vals)) =
+                (ws.next(), ss.next(), os.next(), sl.next())
+            else {
+                unreachable!("a full group has W workspaces, scratches, outputs and slabs");
             };
-            Work::new(ctx.n, w, o, vals)
+            Work::new(ctx.n, w, s, o, vals)
         });
         for (tr, wk) in group.iter_mut().zip(wks.iter_mut()) {
             tr.load(ctx, wk);
