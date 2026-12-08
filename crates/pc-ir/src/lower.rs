@@ -1298,16 +1298,26 @@ struct FixedOrders<'d> {
     memo: Option<Memo>,
 }
 
+/// Bit of `Memo::state`: the node reads `t` (`Var(0)`), a call frame or a direction, so its
+/// value changes from point to point. This must stay conservative: a node that reads time
+/// and is not marked would be evaluated at the first point and weighed too low. A new `Op`
+/// that reads `t` other than through `Var(0)` or an operand must be added to the test in
+/// `FixedOrders::value`.
+const MEMO_DEP: u8 = 1;
+/// Bit of `Memo::state`: `vals[i]` holds the node's value.
+const MEMO_DONE: u8 = 2;
+
 struct Memo {
-    /// `dep[i]` is true when node `i` reads `t` (`Var(0)`), a call frame or a direction, so
-    /// its value changes from point to point. This must stay conservative: a node that
-    /// reads time and is not marked would be evaluated at the first point and weighed too
-    /// low. A new `Op` that reads `t` other than through `Var(0)` or an operand must be
-    /// added to the test in `FixedOrders::value`.
-    dep: Vec<bool>,
-    /// Value of node `i`, valid where `done[i]`.
+    /// `MEMO_DEP` and `MEMO_DONE` of node `i`. A node past the end counts as both.
+    state: Vec<u8>,
+    /// Value of node `i`, valid where `state[i]` has `MEMO_DONE`.
     vals: Vec<f64>,
-    done: Vec<bool>,
+}
+
+impl Memo {
+    fn has(&self, i: usize, bit: u8) -> bool {
+        self.state.get(i).is_none_or(|s| s & bit != 0)
+    }
 }
 
 impl<'d> FixedOrders<'d> {
@@ -1324,23 +1334,24 @@ impl<'d> FixedOrders<'d> {
     fn value(&mut self, n: NodeId) -> Option<f64> {
         let dag = self.dag;
         let memo = self.memo.get_or_insert_with(|| {
-            let mut d = vec![false; dag.len()];
+            let mut state = vec![0u8; dag.len()];
             for i in 0..dag.len() {
                 let id = NodeId(i as u32);
                 let mut v =
                     matches!(dag.op(id), Op::Var(0) | Op::Arg(_) | Op::Dir(_)) || dag.has_call(id);
                 dag.operands(dag.op(id), &mut |c| {
-                    v |= d.get(c.0 as usize).copied().unwrap_or(true);
+                    v |= state.get(c.0 as usize).is_none_or(|s| s & MEMO_DEP != 0);
                 });
-                d[i] = v;
+                if v {
+                    state[i] |= MEMO_DEP;
+                }
             }
             Memo {
-                dep: d,
+                state,
                 vals: vec![f64::NAN; dag.len()],
-                done: vec![false; dag.len()],
             }
         });
-        if memo.dep.get(n.0 as usize).copied().unwrap_or(true) {
+        if memo.has(n.0 as usize, MEMO_DEP) {
             return None;
         }
         // The operands of a node that does not read `t` do not read it either. Visit the
@@ -1348,13 +1359,13 @@ impl<'d> FixedOrders<'d> {
         let mut stack = vec![n];
         while let Some(&top) = stack.last() {
             let i = top.0 as usize;
-            if memo.done[i] {
+            if memo.state[i] & MEMO_DONE != 0 {
                 stack.pop();
                 continue;
             }
             let before = stack.len();
             dag.operands(dag.op(top), &mut |c| {
-                if !memo.done.get(c.0 as usize).copied().unwrap_or(true) {
+                if !memo.has(c.0 as usize, MEMO_DONE) {
                     stack.push(c);
                 }
             });
@@ -1365,7 +1376,7 @@ impl<'d> FixedOrders<'d> {
                     eval_op(dag.op(top), &dag.tables, &get, self.x, self.p, &[])
                 };
                 memo.vals[i] = r;
-                memo.done[i] = true;
+                memo.state[i] |= MEMO_DONE;
                 stack.pop();
             }
         }
