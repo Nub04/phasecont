@@ -1,10 +1,11 @@
-function complete = stopProcessTree(proc, program, options)
+function [complete, reason] = stopProcessTree(proc, program, options)
 %STOPPROCESSTREE Stop a program that Java started, and every process it started.
-%   COMPLETE = phasecont.internal.stopProcessTree(PROC, PROGRAM) stops the
+%   [COMPLETE, REASON] = phasecont.internal.stopProcessTree(PROC, PROGRAM) stops the
 %   java.lang.Process PROC and its descendants. PROGRAM is the full path that
 %   was the first argument of the java.lang.ProcessBuilder that started PROC.
 %   COMPLETE is false when the descendants could not be found, so that only
-%   PROC itself was stopped. A PROC that has already ended returns true.
+%   PROC itself was stopped, and REASON then says why in a few words (it is
+%   "" otherwise). A PROC that has already ended returns true.
 %
 %   With Java 9 or later the descendants come from Process.toHandle. The JVM
 %   of MATLAB R2025b is Java 8, which has no such call, so the tree is taken
@@ -18,9 +19,10 @@ function complete = stopProcessTree(proc, program, options)
 %       come from ps -A -o pid= -o ppid=, and kill -KILL stops the root and
 %       then each descendant.
 %   Each of these helper programs runs through ProcessBuilder, with no shell,
-%   for at most 10 seconds. On Windows they run by their full path in the
-%   system folder, since Windows would otherwise look in the current folder
-%   first.
+%   for at most 10 seconds, except PowerShell, which gets 30 seconds since
+%   its first start in a session can take several. On Windows they run by
+%   their full path in the system folder, since Windows would otherwise look
+%   in the current folder first.
 %
 %   COMPLETE = phasecont.internal.stopProcessTree(..., Route="fallback")
 %   skips Process.toHandle and takes the operating-system route on any JVM,
@@ -32,6 +34,7 @@ arguments
 end
 
 complete = true;
+reason = "";
 if ~isAlive(proc)
     return
 end
@@ -48,9 +51,9 @@ if options.Route == "auto"
     end
 end
 if ispc
-    complete = stopOnWindows(program);
+    [complete, reason] = stopOnWindows(program);
 else
-    complete = stopOnUnix(proc);
+    [complete, reason] = stopOnUnix(proc);
 end
 destroy(proc);     % in case the tree route left the root running
 end
@@ -69,21 +72,25 @@ catch
 end
 end
 
-function ok = stopOnWindows(program)
+function [ok, reason] = stopOnWindows(program)
 ok = false;
-root = windowsRoot(program);
+[root, reason] = windowsRoot(program);
 if isnan(root)
     return
 end
 % taskkill exits with 128 when the root has ended since it was listed.
-status = runHelper([systemFile("taskkill.exe"), "/PID", string(root), "/T", "/F"]);
+status = runHelper([systemFile("taskkill.exe"), "/PID", string(root), "/T", "/F"], 10);
 ok = status == 0 || status == 128;
+if ~ok
+    reason = describe("taskkill", status, 10);
+end
 end
 
-function root = windowsRoot(program)
+function [root, reason] = windowsRoot(program)
 % The newest child of this MATLAB whose command line holds PROGRAM. Only a
 % process id goes into the PowerShell text, and the match is made here.
 root = NaN;
+reason = "";
 script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + ...
     "Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + ...
     string(feature("getpid")) + "' | ForEach-Object { [string]$_.ProcessId + " + ...
@@ -91,8 +98,9 @@ script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + ...
 encoded = matlab.net.base64encode(unicode2native(char(script), "UTF-16LE"));
 powershell = systemFile(fullfile("WindowsPowerShell", "v1.0", "powershell.exe"));
 [status, out] = runHelper([powershell, "-NoProfile", "-NonInteractive", ...
-    "-EncodedCommand", string(encoded)]);
+    "-EncodedCommand", string(encoded)], 30);
 if status ~= 0
+    reason = describe("PowerShell", status, 30);
     return
 end
 lines = splitlines(out);
@@ -125,20 +133,24 @@ for needle = {[program, canonical], "\" + name + ext}
         return
     end
 end
+reason = "no process started by this MATLAB runs " + name + ext;
 end
 
-function ok = stopOnUnix(proc)
+function [ok, reason] = stopOnUnix(proc)
 ok = false;
 pid = unixPid(proc);
 if isnan(pid)
+    reason = "the process id is not readable";
     return
 end
-[status, out] = runHelper(["ps", "-A", "-o", "pid=", "-o", "ppid="]);
+[status, out] = runHelper(["ps", "-A", "-o", "pid=", "-o", "ppid="], 10);
 if status ~= 0
+    reason = describe("ps", status, 10);
     return
 end
 table = sscanf(char(out), "%d");
 if mod(numel(table), 2) ~= 0
+    reason = "ps printed something other than pairs of process ids";
     return
 end
 table = reshape(table, 2, []);
@@ -150,8 +162,12 @@ while ~isempty(frontier)
     frontier = next;
 end
 % kill exits with 1 when one of the processes has ended since ps ran.
-status = runHelper(["kill", "-KILL", string(tree)]);
+status = runHelper(["kill", "-KILL", string(tree)], 10);
 ok = status == 0 || status == 1;
+reason = "";
+if ~ok
+    reason = describe("kill", status, 10);
+end
 end
 
 function pid = unixPid(proc)
@@ -169,9 +185,9 @@ catch
 end
 end
 
-function [status, out] = runHelper(argv)
-% Exit code and output of a short helper program, or -1 and "" when it could
-% not start or ran past 10 seconds.
+function [status, out] = runHelper(argv, limit)
+% Exit code and output of a short helper program, -1 and "" when it could not
+% start, and -2 and "" when it ran past LIMIT seconds.
 status = -1;
 out = "";
 file = string(tempname(tempdir)) + ".txt";
@@ -186,16 +202,30 @@ try
     builder.redirectOutput(java.io.File(char(file)));
     helper = builder.start();
     helper.getOutputStream().close();
-    if helper.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+    if helper.waitFor(limit, java.util.concurrent.TimeUnit.SECONDS)
         status = double(helper.exitValue());
     else
+        status = -2;
         helper.destroyForcibly();
         helper.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
         return
     end
     out = string(fileread(file, Encoding = "UTF-8"));
 catch
-    status = -1;
+    if status ~= -2
+        status = -1;
+    end
+end
+end
+
+function reason = describe(name, status, limit)
+switch status
+    case -1
+        reason = name + " could not start";
+    case -2
+        reason = name + " did not finish within " + limit + " s";
+    otherwise
+        reason = name + " exited with " + status;
 end
 end
 

@@ -187,9 +187,9 @@ classdef RunBoundedTest < matlab.unittest.TestCase
                 testCase.addTeardown(@() RunBoundedTest.waitUntilDeleted(out, 25));
             end
             RunBoundedTest.waitForChild(proc, pidFile);
-            complete = phasecont.internal.stopProcessTree(proc, program, ...
+            [complete, reason] = phasecont.internal.stopProcessTree(proc, program, ...
                 Route = "fallback");
-            testCase.verifyTrue(complete);
+            testCase.verifyTrue(complete, reason);
             testCase.verifyTrue(proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
             if ispc
                 % ping holds the output file while it runs.
@@ -212,9 +212,10 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             proc = RunBoundedTest.startJava(program, folder, out);
             testCase.addTeardown(@() RunBoundedTest.waitUntilDeleted(out, 15));
             pause(1.5);
-            complete = phasecont.internal.stopProcessTree(proc, ...
+            [complete, reason] = phasecont.internal.stopProcessTree(proc, ...
                 program + "-not-this-one", Route = "fallback");
             testCase.verifyFalse(complete);
+            testCase.verifySubstring(reason, "no process started by this MATLAB runs");
             testCase.verifyTrue(proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
         end
 

@@ -134,10 +134,11 @@ end
 
 function stopTree(proc, program)
 % Stop the program and what it started.
-if ~phasecont.internal.stopProcessTree(proc, program)
+[complete, reason] = phasecont.internal.stopProcessTree(proc, program);
+if ~complete
     warning("phasecont:latex:killIncomplete", ...
-        "The processes that ""%s"" started could not be found, so only the main program was stopped.", ...
-        program);
+        "Only ""%s"" was stopped, not the processes it started (%s).", ...
+        program, reason);
 end
 end
 
