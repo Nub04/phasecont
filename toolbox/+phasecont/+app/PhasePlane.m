@@ -1135,10 +1135,14 @@ classdef PhasePlane < handle
 
         function guard(app, action)
             % Run a callback body. A failure goes to the status line and
-            % the controls go back to the state of the app.
+            % the controls go back to the state of the app. A window that was
+            % closed during the callback leaves nothing to report to.
             try
                 action();
             catch err
+                if ~isvalid(app)
+                    return
+                end
                 app.refreshControls();
                 app.report(err);
             end

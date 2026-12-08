@@ -145,6 +145,28 @@ classdef AppTest < matlab.unittest.TestCase
             testCase.verifyEqual(numel(app.Items), 1);
         end
 
+        function closingTheWindowDuringAClickIsQuiet(testCase)
+            % The window is closed while the click integrates. The run goes
+            % on to its end and then finds the app deleted; the click
+            % callback must return without an error.
+            app = testCase.makeApp("@ total=2" + newline + testCase.Rotation);
+            click = app.Axes.ButtonDownFcn;
+            ax = app.Axes;
+            closed = false;
+            phasecont.internal.pollHook(@closeOnce);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            click(ax, []);
+            testCase.verifyTrue(closed);
+            testCase.verifyFalse(isvalid(app));
+
+            function closeOnce(~, ~)
+                if ~closed
+                    closed = true;
+                    delete(app);
+                end
+            end
+        end
+
         function rotationClosesAfterOnePeriod(testCase)
             T = 2 * pi;
             text = sprintf("@ total=%.17g", T) + newline + testCase.Rotation;
