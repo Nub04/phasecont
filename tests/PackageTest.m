@@ -11,7 +11,9 @@ classdef PackageTest < matlab.unittest.TestCase
         Output
         Identifier = "5b1f7c2e-9d34-4a6b-8e0f-123456789abc"
         Version = "9.8.7"
-        Platforms = ["win64", "glnxa64", "maca64"]
+        % The all-platform set: what PHASECONT_BINROOT without
+        % PHASECONT_PLATFORMS packages.
+        Platforms = ["win64", "glnxa64", "maca64", "maci64"]
     end
 
     properties (Constant)
@@ -60,7 +62,8 @@ classdef PackageTest < matlab.unittest.TestCase
             required = ["+phasecont/Model.m", "bin/win64/pckern.mexw64", ...
                 "bin/win64/pckern.dll", "bin/glnxa64/pckern.mexa64", ...
                 "bin/glnxa64/libpckern.so", "bin/maca64/pckern.mexmaca64", ...
-                "bin/maca64/libpckern.dylib", "examples/fitzhugh_nagumo_example.m", ...
+                "bin/maca64/libpckern.dylib", "bin/maci64/pckern.mexmaci64", ...
+                "bin/maci64/libpckern.dylib", "examples/fitzhugh_nagumo_example.m", ...
                 "examples/fitzhugh_nagumo.ode", "LICENSE", ...
                 "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt"];
             for r = required
@@ -91,12 +94,12 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.verifyEqual(attribute(req, "linux"), "true");
             testCase.verifyEqual(attribute(req, "mac"), "true");
             testCase.verifyEqual(attribute(req, "MATLABOnline"), "false");
-            testCase.verifyEqual(attribute(req, "start"), "R2026b");
+            % Every package starts at R2025b, the last release for Intel
+            % Macs, so the one package installs on every platform.
+            testCase.verifyEqual(attribute(req, "start"), "R2025b");
         end
 
-        function maci64PackageStartsAtR2025bAndHoldsIntelBinaries(testCase)
-            % R2025b is the last release for Intel Macs, so the maci64
-            % package alone starts there; the others start at R2026b.
+        function maci64PackageHoldsIntelBinaries(testCase)
             bin = fullfile(testCase.Temp, "bin-maci64");
             mkdir(bin);
             copyfile(fullfile(testCase.BinFolder, "maci64"), fullfile(bin, "maci64"));
@@ -116,16 +119,30 @@ classdef PackageTest < matlab.unittest.TestCase
                 "This package runs on macOS on Intel."));
         end
 
-        function maci64WithAnotherPlatformIsRefused(testCase)
-            work = testCase.prepareStage();
+        function maci64CanBePackagedWithOtherPlatforms(testCase)
+            % The platformMix refusal is gone: every package starts at
+            % R2025b, so maci64 can sit next to any other platform.
             mixes = {["win64", "maci64"], ["maci64", "maca64"], ...
-                ["win64", "glnxa64", "maca64", "maci64"]};
+                ["glnxa64", "maca64", "maci64"]};
             for k = 1:numel(mixes)
-                testCase.verifyError(@() testCase.build(strings(1, 0), ...
-                    struct(Platforms = {mixes{k}})), "phasecont:package:platformMix", ...
-                    "mix " + k);
+                mix = mixes{k};
+                testCase.Platforms = mix;
+                testCase.build();
+                [names, folder] = testCase.unpack();
+                for p = ["win64", "glnxa64", "maca64", "maci64"]
+                    held = any(startsWith(names, "bin/" + p + "/"));
+                    testCase.verifyEqual(held, any(mix == p), "mix " + k + ", " + p);
+                end
+                req = readMetadata(folder, "systemRequirements.xml");
+                testCase.verifyEqual(attribute(req, "start"), "R2025b", "mix " + k);
+                testCase.verifyEqual(attribute(req, "mac"), "true", "mix " + k);
             end
-            testCase.verifyIntact(work);
+            testCase.Platforms = ["maci64", "maca64"];
+            testCase.build();
+            [~, folder] = testCase.unpack();
+            addon = readMetadata(folder, "addonProperties.xml");
+            testCase.verifyTrue(endsWith(tagText(addon, "description"), ...
+                "This package runs on macOS on Apple silicon and macOS on Intel."));
         end
 
         function putsRootExamplesAndBinOnThePath(testCase)
@@ -144,7 +161,7 @@ classdef PackageTest < matlab.unittest.TestCase
             % example from it, which checks that the root is on the path.
             paths(paths == "/") = "";
             testCase.verifyEqual(sort(paths), sort(["", "/bin/win64", ...
-                "/bin/glnxa64", "/bin/maca64", "/examples"]));
+                "/bin/glnxa64", "/bin/maca64", "/bin/maci64", "/examples"]));
         end
 
         function copiesBinariesByteForByte(testCase)
@@ -194,9 +211,10 @@ classdef PackageTest < matlab.unittest.TestCase
             % in its metadata and keeps the identifier of the all-platform
             % package, so it installs over it.
             flags = struct(win64 = ["true", "false", "false"], ...
-                glnxa64 = ["false", "true", "false"], maca64 = ["false", "false", "true"]);
+                glnxa64 = ["false", "true", "false"], maca64 = ["false", "false", "true"], ...
+                maci64 = ["false", "false", "true"]);
             words = struct(win64 = "Windows", glnxa64 = "Linux", ...
-                maca64 = "macOS on Apple silicon");
+                maca64 = "macOS on Apple silicon", maci64 = "macOS on Intel");
             every = testCase.Platforms;
             for p = every
                 % A bin folder with this platform only, so packaging cannot
@@ -218,36 +236,36 @@ classdef PackageTest < matlab.unittest.TestCase
                     attribute(req, "mac")], flags.(p), p);
                 addon = readMetadata(folder, "addonProperties.xml");
                 testCase.verifyEqual(tagText(addon, "identifier"), testCase.Identifier, p);
-                testCase.verifyEqual(attribute(req, "start"), "R2026b", p);
+                testCase.verifyEqual(attribute(req, "start"), "R2025b", p);
                 testCase.verifyTrue(endsWith(tagText(addon, "description"), ...
                     "This package runs on " + words.(p) + "."), p);
             end
         end
 
         function packageFileNameNamesEachPlatform(testCase)
-            for p = ["win64", "glnxa64", "maca64"]
+            for p = ["win64", "glnxa64", "maca64", "maci64"]
                 testCase.verifyEqual(packageFileName("1.2.3", p), ...
                     "PhaseCont-1.2.3-" + p + ".mltbx");
             end
-            testCase.verifyEqual(packageFileName("1.2.3", ["win64", "glnxa64", "maca64"]), ...
+            testCase.verifyEqual(packageFileName("1.2.3", ["win64", "glnxa64", "maca64", "maci64"]), ...
                 "PhaseCont-1.2.3.mltbx");
-            testCase.verifyEqual(packageFileName("10.0.11", ["maca64", "win64", "glnxa64"]), ...
+            testCase.verifyEqual(packageFileName("10.0.11", ["maci64", "maca64", "win64", "glnxa64"]), ...
                 "PhaseCont-10.0.11.mltbx");
         end
 
-        function packageFileNameNamesMaci64AloneOnly(testCase)
+        function packageFileNameNamesTheFourPlatformsInAnyOrder(testCase)
             testCase.verifyEqual(packageFileName("1.2.3", "maci64"), ...
                 "PhaseCont-1.2.3-maci64.mltbx");
-            % The no-suffix name stays the three platforms, in any order.
-            testCase.verifyEqual(packageFileName("1.2.3", ["maca64", "glnxa64", "win64"]), ...
+            % The no-suffix name is the four platforms, in any order.
+            testCase.verifyEqual(packageFileName("1.2.3", ["maca64", "maci64", "glnxa64", "win64"]), ...
                 "PhaseCont-1.2.3.mltbx");
         end
 
         function packageFileNameRejectsOtherPlatformLists(testCase)
             values = {"maci32", "WIN64", ["win64", "glnxa64"], ["win64", "win64"], ...
-                strings(1, 0), ["win64", "glnxa64", "maca64", "win64"], "", ...
+                strings(1, 0), ["win64", "glnxa64", "maca64", "maci64", "win64"], "", ...
                 ["win64", "maci64"], ["maca64", "maci64"], ...
-                ["win64", "glnxa64", "maca64", "maci64"]};
+                ["win64", "glnxa64", "maca64"]};
             for k = 1:numel(values)
                 testCase.verifyError(@() packageFileName("1.2.3", values{k}), ...
                     "phasecont:package:platforms", "platforms value " + k);
@@ -259,7 +277,7 @@ classdef PackageTest < matlab.unittest.TestCase
         end
 
         function checkPackageFileNameAcceptsMatchingFiles(testCase)
-            every = ["win64", "glnxa64", "maca64"];
+            every = ["win64", "glnxa64", "maca64", "maci64"];
             for arch = every
                 testCase.verifyEqual(checkPackageFileName( ...
                     packageFileName("1.2.3", arch), "1.2.3", arch), arch);
@@ -304,12 +322,12 @@ classdef PackageTest < matlab.unittest.TestCase
         end
 
         function platformOrderDoesNotMatter(testCase)
-            testCase.Platforms = ["maca64", "win64", "glnxa64"];
+            testCase.Platforms = ["maci64", "maca64", "win64", "glnxa64"];
             testCase.build();
             [~, folder] = testCase.unpack();
             addon = readMetadata(folder, "addonProperties.xml");
             testCase.verifySubstring(tagText(addon, "description"), ...
-                "This package runs on Windows, Linux and macOS on Apple silicon.");
+                "This package runs on Windows, Linux, macOS on Apple silicon and macOS on Intel.");
         end
 
         function badPlatformsRaiseErrorAndKeepStage(testCase)
@@ -735,7 +753,7 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.verifyEqual(summary, ...
                 "Phase planes, continuation and bifurcation analysis of XPP .ode models.");
             testCase.verifySubstring(description, ...
-                "This package runs on Windows, Linux and macOS on Apple silicon.");
+                "This package runs on Windows, Linux, macOS on Apple silicon and macOS on Intel.");
             testCase.verifySubstring(description, ...
                 "For maps it iterates the model, follows fixed points and period-k " + ...
                 "points in one parameter, detects their fold, period-doubling and " + ...
@@ -744,7 +762,7 @@ classdef PackageTest < matlab.unittest.TestCase
             for text = [summary, description]
                 testCase.verifyNotEmpty(char(text));
                 testCase.verifyEmpty(regexpi(text, ...
-                    'maci64|intel|matcont', "once"));
+                    'maci64|matcont', "once"));
                 testCase.verifyTrue(all(double(char(text)) < 128), ...
                     "text must be ASCII (no em dashes): " + text);
             end
@@ -756,14 +774,18 @@ classdef PackageTest < matlab.unittest.TestCase
             leafs = regexp(names, '[^/]*$', "match", "once");
             testCase.verifyFalse(any(startsWith(leafs, ".")), ...
                 "package contains a dotfile");
-            ext = ["dll", "mexw64", "so", "mexa64", "dylib", "mexmaca64"];
-            dirs = ["win64", "win64", "glnxa64", "glnxa64", "maca64", "maca64"];
+            % Each platform folder holds its own two binaries and nothing else;
+            % both Mac folders hold a .dylib.
+            ext = ["dll", "mexw64", "so", "mexa64", "mexmaca64", "mexmaci64"];
+            dirs = ["win64", "win64", "glnxa64", "glnxa64", "maca64", "maci64"];
             for k = 1:numel(ext)
                 hits = names(endsWith(names, "." + ext(k)));
                 testCase.verifyEqual(numel(hits), 1, "." + ext(k));
                 testCase.verifyTrue(all(startsWith(hits, "bin/" + dirs(k) + "/")), ...
                     "." + ext(k) + " outside bin/" + dirs(k));
             end
+            hits = sort(names(endsWith(names, ".dylib")));
+            testCase.verifyEqual(hits, ["bin/maca64/libpckern.dylib"; "bin/maci64/libpckern.dylib"]);
         end
 
         function licenseFilesMatchTheirSources(testCase)
@@ -845,19 +867,7 @@ classdef PackageTest < matlab.unittest.TestCase
             end
             args = rmfield(args, omit);
             nv = namedargs2cell(args);
-            try
-                file = packageToolbox(nv{:});
-            catch err
-                % R2025b (the Intel Mac CI leg) refuses a minimum release
-                % later than itself, so it cannot write the R2026b packages;
-                % those cases run on R2026b, and the maci64 ones run here.
-                if isMATLABReleaseOlderThan("R2026b") && ...
-                        any(contains(string({err.stack.name}), "MinimumMatlabRelease"))
-                    testCase.assumeFail("MATLAB R" + version("-release") + ...
-                        " cannot write a package that needs R2026b.");
-                end
-                rethrow(err);
-            end
+            file = packageToolbox(nv{:});
         end
 
         function [names, folder] = unpack(testCase)

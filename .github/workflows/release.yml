@@ -1,23 +1,39 @@
-# Builds the PhaseCont packages, one .mltbx for each of win64, glnxa64,
-# maca64 and maci64 and one that holds the first three, installs each on its
-# platforms and, for a v* tag, publishes them as a GitHub Release.
+# Builds the PhaseCont packages and, for a v* tag, publishes them as a GitHub
+# Release. Every package has MinimumMatlabRelease R2025b, the last MATLAB
+# release for Intel Macs, so one .mltbx installs on every platform:
+#   PhaseCont-<version>.mltbx             win64, glnxa64, maca64 and maci64
+#   PhaseCont-<version>-<arch>.mltbx      one platform each (per-platform
+#                                         packages, see below)
+# Every MEX gateway is built on MATLAB R2025b, and the install jobs install the
+# all-platform package on R2025b and on R2026b, which shows that an R2025b MEX
+# file loads in R2026b. The maci64 package installs on R2025b only, the last
+# release for Intel Macs.
 #
 # A manual run (workflow_dispatch) is a dry run: it builds, tests and installs
 # the packages and uploads them as a workflow artifact, but creates no release.
 #
 # Jobs:
-#   lib-win, lib-linux, lib-mac  build the pckern library of each platform
+#   lib-win, lib-linux, lib-mac  build the pckern library of each platform;
+#                                lib-mac builds Apple silicon and Intel
 #   licenses                     third-party license texts of the four targets
-#   lib-mac-intel, mex-maci64, package-maci64, install-maci64
-#                                the Intel Mac chain on R2025b, apart from the rest
-#                                so that it cannot cancel the other platforms
-#   mex                          MEX gateway and test suites on each platform
+#   mex                          MEX gateway on MATLAB R2025b and test suites on
+#                                each of the four platforms
 #   load-el8                     load the glnxa64 binaries on Rocky Linux 8
-#   package                      a .mltbx per platform and one with all three
-#   install                      install, run an example, uninstall, for the
-#                                platform package and the all-platform one
+#   package                      the all-platform package, and the per-platform
+#                                packages next to it
+#   install                      install, run an example, uninstall, on R2025b
+#                                and R2026b; the maci64 leg runs on R2025b only
 #   release                      tag check, SHA256SUMS, gh release create; waits
-#                                for install and install-maci64
+#                                for install
+#
+# Per-platform packages. The release keeps a package for each platform next to
+# the all-platform one. Whether it keeps them is an open owner question. To
+# drop them, delete every region that starts at a comment line reading
+# "--- begin per-platform packages ---" and ends at the comment line reading
+# "--- end per-platform packages ---". There are three regions: in the package
+# job, in the install matrix and in the release check. Nothing else refers to
+# them. This command does it:
+#   sed -i '/^ *# --- begin per-platform packages ---$/,/^ *# --- end per-platform packages ---$/d' .github/workflows/release.yml
 name: release
 
 on:
@@ -78,8 +94,9 @@ jobs:
           path: target/x86_64-pc-windows-gnu/release/pckern.dll
           if-no-files-found: error
 
-  # Linked against glibc 2.28 (RHEL 8, the oldest Linux that R2026b supports)
-  # with cargo-zigbuild, so the library loads on every supported distro.
+  # Linked against glibc 2.28 (RHEL 8, the oldest Linux that R2025b supports:
+  # MathWorks lists RHEL 8.6 and later) with cargo-zigbuild, so the library loads
+  # on every supported distro.
   lib-linux:
     runs-on: ubuntu-latest
     steps:
@@ -110,11 +127,23 @@ jobs:
           path: target/x86_64-unknown-linux-gnu/release/libpckern.so
           if-no-files-found: error
 
-  # R2026b runs on macOS 15 and later, on Apple silicon only.
+  # R2025b runs on macOS 14, 15 and 26, on Apple silicon and on Intel (R2025b is
+  # the last MATLAB for Intel Macs), so both libraries target macOS 14.0. The
+  # Intel leg runs on macos-15-intel, the last Intel runner. The x86_64 linker
+  # does not sign, so the Intel library is signed ad hoc here, after the install
+  # name is set. fail-fast is off, so an Intel failure does not cancel the
+  # other legs of this job, but the job then fails, and every leg of `mex`
+  # (which needs this job) is skipped, the other platforms included.
   lib-mac:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: maca64, lipo: arm64 }
+          - { os: macos-15-intel, arch: maci64, lipo: x86_64 }
+    runs-on: ${{ matrix.os }}
     env:
-      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,50 +160,20 @@ jobs:
           # at link time keeps the linker's ad hoc signature valid.
           cargo rustc --release --locked -p pc-ffi --lib --crate-type cdylib \
             -- -C link-arg=-Wl,-install_name,@rpath/libpckern.dylib
-      - name: Check the deployment target and host paths
-        run: |
-          otool -D target/release/libpckern.dylib
-          otool -l target/release/libpckern.dylib | grep -A3 LC_BUILD_VERSION
-          scripts/check-host-paths target/release/libpckern.dylib
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: lib-maca64
-          path: target/release/libpckern.dylib
-          if-no-files-found: error
-
-  # R2025b is the last MATLAB for Intel Macs (macOS 14, 15 and 26). The Intel
-  # jobs are separate from the Apple silicon ones so that an Intel failure
-  # does not cancel them. The x86_64 linker does not sign, so the library is
-  # signed ad hoc here, after the install name is set.
-  lib-mac-intel:
-    runs-on: macos-15-intel
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - name: Build libpckern.dylib
-        run: |
-          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-          # Same relative install name as the Apple silicon library.
-          cargo rustc --release --locked -p pc-ffi --lib --crate-type cdylib \
-            -- -C link-arg=-Wl,-install_name,@rpath/libpckern.dylib
-      - name: Sign the library ad hoc
+      - name: Sign the Intel library ad hoc
+        if: matrix.arch == 'maci64'
         run: codesign --force -s - target/release/libpckern.dylib
       - name: Check the architecture, deployment target, signature and host paths
         run: |
-          lipo -archs target/release/libpckern.dylib | grep -qx x86_64
+          lipo -archs target/release/libpckern.dylib | grep -qx ${{ matrix.lipo }}
           otool -D target/release/libpckern.dylib
-          otool -l target/release/libpckern.dylib | grep -A3 LC_BUILD_VERSION
+          otool -l target/release/libpckern.dylib | grep -A4 LC_BUILD_VERSION
+          otool -l target/release/libpckern.dylib | grep -A4 LC_BUILD_VERSION | grep -q 'minos 14\.0'
           scripts/check-adhoc-signature target/release/libpckern.dylib
           scripts/check-host-paths target/release/libpckern.dylib
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lib-maci64
+          name: lib-${{ matrix.arch }}
           path: target/release/libpckern.dylib
           if-no-files-found: error
 
@@ -203,8 +202,11 @@ jobs:
           path: THIRD_PARTY_LICENSES.txt
           if-no-files-found: error
 
-  # Builds the MEX gateway against the release library and runs the test
-  # suites with it, then uploads bin/<arch> (MEX file and library).
+  # Builds the MEX gateway on MATLAB R2025b against the release library and runs
+  # the test suites with it, then uploads bin/<arch> (MEX file and library). A
+  # MEX file built on R2025b is meant to load in later releases; the install job
+  # checks that on R2026b. fail-fast is off, so a failure on one platform does
+  # not cancel the others.
   mex:
     needs: [lib-win, lib-linux, lib-mac]
     strategy:
@@ -214,10 +216,11 @@ jobs:
           - { os: windows-latest, arch: win64, mexext: mexw64 }
           - { os: ubuntu-latest, arch: glnxa64, mexext: mexa64 }
           - { os: macos-latest, arch: maca64, mexext: mexmaca64 }
+          - { os: macos-15-intel, arch: maci64, mexext: mexmaci64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
-      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,7 +234,7 @@ jobs:
         run: echo "PHASECONT_PREBUILT=$GITHUB_WORKSPACE/prebuilt" >> "$GITHUB_ENV"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:
-          release: R2026b
+          release: R2025b
       - name: Run buildtool cargo mex test
         uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
         with:
@@ -242,9 +245,14 @@ jobs:
       - name: Check the MEX file for host paths
         shell: bash
         run: scripts/check-host-paths toolbox/bin/${{ matrix.arch }}/pckern.${{ matrix.mexext }}
+      # The x86_64 linker and mex do not sign, so both Intel files are signed
+      # here, after the tests. Apple silicon files carry the linker's signature.
+      - name: Sign the Intel files ad hoc
+        if: matrix.arch == 'maci64'
+        run: codesign --force -s - toolbox/bin/maci64/libpckern.dylib toolbox/bin/maci64/pckern.mexmaci64
       - name: Check the ad hoc signatures
         if: runner.os == 'macOS'
-        run: scripts/check-adhoc-signature toolbox/bin/maca64/libpckern.dylib toolbox/bin/maca64/pckern.mexmaca64
+        run: scripts/check-adhoc-signature toolbox/bin/${{ matrix.arch }}/libpckern.dylib toolbox/bin/${{ matrix.arch }}/pckern.${{ matrix.mexext }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bin-${{ matrix.arch }}
@@ -257,54 +265,9 @@ jobs:
           path: build/test-results/junit.xml
           if-no-files-found: warn
 
-  # The Intel Mac counterpart of the mex job, on MATLAB R2025b. It is a
-  # separate job so that an Intel failure does not cancel the other platforms.
-  mex-maci64:
-    needs: lib-mac-intel
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lib-maci64
-          path: prebuilt
-      - name: Point the cargo task at the release library
-        run: echo "PHASECONT_PREBUILT=$GITHUB_WORKSPACE/prebuilt" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
-        with:
-          release: R2025b
-      - name: Run buildtool cargo mex test
-        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
-        with:
-          tasks: cargo mex test
-      - name: Check the MEX file for host paths
-        run: scripts/check-host-paths toolbox/bin/maci64/pckern.mexmaci64
-      # The x86_64 linker and mex do not sign, so both files are signed here,
-      # after the tests, and checked.
-      - name: Sign both files ad hoc and check the signatures
-        run: |
-          codesign --force -s - toolbox/bin/maci64/libpckern.dylib toolbox/bin/maci64/pckern.mexmaci64
-          scripts/check-adhoc-signature toolbox/bin/maci64/libpckern.dylib toolbox/bin/maci64/pckern.mexmaci64
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bin-maci64
-          path: toolbox/bin/maci64/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: junit-maci64
-          path: build/test-results/junit.xml
-          if-no-files-found: warn
-
   load-el8:
     # Load the glnxa64 binaries in Rocky Linux 8 (glibc 2.28, the oldest Linux
-    # that R2026b supports), the way the gateway's dlopen(RTLD_NOW) does.
+    # that R2025b supports), the way the gateway's dlopen(RTLD_NOW) does.
     needs: mex
     runs-on: ubuntu-latest
     container: rockylinux/rockylinux:8@sha256:f5529992e67440c1a4ae7788244d4381c6909159a88eacd95b7523ae47ced82e
@@ -324,6 +287,8 @@ jobs:
           bash scripts/check-ldd --allow libmx.so --allow libmex.so --allow libmat.so \
             --allow libMatlabDataArray.so binroot/glnxa64/pckern.mexa64
 
+  # One package for every platform: all four bin/<arch> folders, written by
+  # MATLAB R2026b with MinimumMatlabRelease R2025b (scripts/packageToolbox.m).
   package:
     needs: [mex, licenses, load-el8]
     runs-on: ubuntu-latest
@@ -345,6 +310,10 @@ jobs:
           path: binroot/maca64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: bin-maci64
+          path: binroot/maci64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: third-party-licenses
           path: licenses-out
       - name: Point the package task at the binaries and the licenses
@@ -355,8 +324,9 @@ jobs:
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:
           release: R2026b
+      # --- begin per-platform packages ---
       # Each run replaces the stage and writes its own file name
-      # (scripts/packageFileName.m), so the four packages sit side by side.
+      # (scripts/packageFileName.m), so the packages sit side by side.
       - name: Package win64
         uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
         env:
@@ -378,47 +348,6 @@ jobs:
         with:
           tasks: package
           build-options: -skip cargo -skip mex -skip test
-      - name: Package all three platforms
-        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
-        with:
-          tasks: package
-          build-options: -skip cargo -skip mex -skip test
-      - name: Check that there are exactly four packages
-        run: |
-          ls -l build/PhaseCont-*.mltbx
-          test "$(ls build/PhaseCont-*.mltbx | wc -l)" -eq 4
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: PhaseCont-mltbx
-          path: build/PhaseCont-*.mltbx
-          if-no-files-found: error
-
-  # The Intel Mac package is built apart from the other four: it has its own
-  # minimum release (R2025b, set by scripts/packageToolbox.m when the platform
-  # is maci64 alone). R2026b writes it, as it writes the others.
-  package-maci64:
-    needs: [mex-maci64, licenses]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bin-maci64
-          path: binroot/maci64
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: third-party-licenses
-          path: licenses-out
-      - name: Point the package task at the binaries and the licenses
-        run: |
-          ls -lR binroot
-          echo "PHASECONT_BINROOT=$GITHUB_WORKSPACE/binroot" >> "$GITHUB_ENV"
-          echo "PHASECONT_LICENSES=$GITHUB_WORKSPACE/licenses-out/THIRD_PARTY_LICENSES.txt" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
-        with:
-          release: R2026b
       - name: Package maci64
         uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
         env:
@@ -426,28 +355,70 @@ jobs:
         with:
           tasks: package
           build-options: -skip cargo -skip mex -skip test
-      - name: Check that there is exactly one package
+      # --- end per-platform packages ---
+      - name: Package all four platforms
+        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
+        with:
+          tasks: package
+          build-options: -skip cargo -skip mex -skip test
+      - name: Check the packages
         run: |
           ls -l build/PhaseCont-*.mltbx
-          test "$(ls build/PhaseCont-*.mltbx | wc -l)" -eq 1
-          test -f "$(ls build/PhaseCont-*-maci64.mltbx)"
+          # The all-platform package has no platform suffix and there is one.
+          test "$(ls build/PhaseCont-*.mltbx | grep -Evc -- '-(win64|glnxa64|maca64|maci64)\.mltbx$')" -eq 1
+          expected=1
+          # --- begin per-platform packages ---
+          for arch in win64 glnxa64 maca64 maci64; do
+            test -f "$(ls build/PhaseCont-*-$arch.mltbx)"
+          done
+          expected=5
+          # --- end per-platform packages ---
+          test "$(ls build/PhaseCont-*.mltbx | wc -l)" -eq "$expected"
+      - name: Check the package metadata
+        run: |
+          # The minimum release and the four platform folders of the
+          # all-platform package. A .mltbx is a zip file.
+          mkdir unpacked
+          all=$(ls build/PhaseCont-*.mltbx | grep -Ev -- '-(win64|glnxa64|maca64|maci64)\.mltbx$')
+          cp "$all" unpacked/all.zip
+          cd unpacked
+          unzip -q all.zip
+          grep 'start=' metadata/systemRequirements.xml
+          grep -q 'start=.R2025b.' metadata/systemRequirements.xml
+          for arch in win64 glnxa64 maca64 maci64; do
+            test -d "fsroot/bin/$arch"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: PhaseCont-mltbx-maci64
-          path: build/PhaseCont-*-maci64.mltbx
+          name: PhaseCont-mltbx
+          path: build/PhaseCont-*.mltbx
           if-no-files-found: error
 
+  # Installs the all-platform package on R2025b and on R2026b, so an R2025b MEX
+  # file is loaded in R2026b too, and on R2025b only for maci64 (R2025b is the
+  # last release for Intel Macs). The matrix lists its legs one by one.
   install:
     needs: package
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-        package: [platform, all]
         include:
-          - { os: windows-latest, arch: win64 }
-          - { os: ubuntu-latest, arch: glnxa64 }
-          - { os: macos-latest, arch: maca64 }
+          - { os: windows-latest, arch: win64, release: R2025b, package: all }
+          - { os: windows-latest, arch: win64, release: R2026b, package: all }
+          - { os: ubuntu-latest, arch: glnxa64, release: R2025b, package: all }
+          - { os: ubuntu-latest, arch: glnxa64, release: R2026b, package: all }
+          - { os: macos-latest, arch: maca64, release: R2025b, package: all }
+          - { os: macos-latest, arch: maca64, release: R2026b, package: all }
+          - { os: macos-15-intel, arch: maci64, release: R2025b, package: all }
+          # --- begin per-platform packages ---
+          - { os: windows-latest, arch: win64, release: R2025b, package: platform }
+          - { os: windows-latest, arch: win64, release: R2026b, package: platform }
+          - { os: ubuntu-latest, arch: glnxa64, release: R2025b, package: platform }
+          - { os: ubuntu-latest, arch: glnxa64, release: R2026b, package: platform }
+          - { os: macos-latest, arch: maca64, release: R2025b, package: platform }
+          - { os: macos-latest, arch: maca64, release: R2026b, package: platform }
+          - { os: macos-15-intel, arch: maci64, release: R2025b, package: platform }
+          # --- end per-platform packages ---
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -483,58 +454,10 @@ jobs:
           echo "PHASECONT_MLTBX=${files[0]}" >> "$GITHUB_ENV"
       - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
         with:
-          release: R2026b
+          release: ${{ matrix.release }}
       # Each step runs in its own MATLAB, since only the MATLAB that the action
-      # starts is licensed. The example runs in a MATLAB that did not install
-      # the toolbox, so the uninstall can delete pckern on Windows.
-      - name: Install the package from a folder outside the checkout
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: install
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-      - name: Run the example from the installed package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: example
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-      - name: Uninstall the package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: remove
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-
-  # Installs the Intel Mac package on MATLAB R2025b and runs the same checks.
-  install-maci64:
-    needs: package-maci64
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: PhaseCont-mltbx-maci64
-          path: dist
-      - name: Find the package
-        run: |
-          files=()
-          for f in "$GITHUB_WORKSPACE"/dist/PhaseCont-*-maci64.mltbx; do
-            [[ -f "$f" ]] && files+=("$f")
-          done
-          if [[ ${#files[@]} -ne 1 ]]; then
-            echo "::error::Expected one maci64 package in dist, found ${#files[@]}"
-            ls -l "$GITHUB_WORKSPACE"/dist
-            exit 1
-          fi
-          echo "Installing ${files[0]##*/}"
-          echo "PHASECONT_MLTBX=${files[0]}" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
-        with:
-          release: R2025b
+      # starts is licensed. The example runs in a MATLAB that did not install the
+      # toolbox, so the uninstall can delete pckern on Windows.
       - name: Install the package from a folder outside the checkout
         uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
         env:
@@ -556,7 +479,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [install, install-maci64]
+    needs: install
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -579,10 +502,15 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match buildfile.m version $version"
             exit 1
           fi
-          for suffix in "" -win64 -glnxa64 -maca64 -maci64; do
+          test -f "dist/PhaseCont-$version.mltbx"
+          expected=1
+          # --- begin per-platform packages ---
+          for suffix in -win64 -glnxa64 -maca64 -maci64; do
             test -f "dist/PhaseCont-$version$suffix.mltbx"
           done
-          test "$(ls dist/PhaseCont-*.mltbx | wc -l)" -eq 5
+          expected=5
+          # --- end per-platform packages ---
+          test "$(ls dist/PhaseCont-*.mltbx | wc -l)" -eq "$expected"
       - name: Attest the build provenance of the packages
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

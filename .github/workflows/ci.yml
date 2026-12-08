@@ -371,7 +371,7 @@ jobs:
           name: pc-cli-win64
           path: target/x86_64-pc-windows-gnu/release/pc-cli.exe
           if-no-files-found: error
-      - name: Collect the third-party license texts of the three platforms
+      - name: Collect the third-party license texts of the three platforms this job uses
         run: >-
           target/release/pc-cli licenses
           --target x86_64-pc-windows-gnu
@@ -521,14 +521,15 @@ jobs:
       - name: Run the command-line self-test on Metal
         run: cargo run --locked -q -p pc-cli -- gpu selftest --backend metal --precision single
 
-  # MATLAB R2026b on each platform: build the library and the MEX gateway, run
-  # the test suites, package the toolbox for that platform, then install the
-  # package from a folder outside the checkout, run an example in a second
-  # MATLAB and uninstall it in a third. Windows takes the DLL from pckern-win; Linux and
-  # macOS build the library from source. setup-matlab licenses MATLAB for a
-  # public repository without a secret.
-  # The Intel Mac entry (macos-15-intel) uses MATLAB R2025b, the last release for
-  # Intel Macs, and builds the separate maci64 package (R2025b or later).
+  # MATLAB R2025b and R2026b on each platform: build the library and the MEX
+  # gateway, run the test suites, package the toolbox for that platform, then
+  # install the package from a folder outside the checkout, run an example in a
+  # second MATLAB and uninstall it in a third. Windows takes the DLL from
+  # pckern-win; Linux and macOS build the library from source. setup-matlab
+  # licenses MATLAB for a public repository without a secret.
+  # Every package starts at R2025b, so R2025b runs on all three runners next to
+  # R2026b. The Intel Mac entry (macos-15-intel) runs R2025b only, the last
+  # release for Intel Macs; its package holds the maci64 binaries.
   matlab:
     if: github.event_name != 'schedule'
     needs: pckern-win
@@ -536,7 +537,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-        release: [R2026b]
+        release: [R2025b, R2026b]
         include:
           - os: macos-15-intel
             release: R2025b
@@ -625,7 +626,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: matlab-${{ matrix.os }}-junit
+          name: matlab-${{ matrix.os }}-${{ matrix.release }}-junit
           path: build/test-results/junit.xml
           if-no-files-found: warn
 

@@ -3,7 +3,7 @@ function outputFile = packageToolbox(opts)
 %
 %   outputFile = packageToolbox(Root = r, StageFolder = s, OutputFile = o, ...
 %       Version = "1.0.0", Identifier = uuid, BinFolder = b, ...
-%       Platforms = ["win64" "glnxa64" "maca64"], LicensesFile = l)
+%       Platforms = ["win64" "glnxa64" "maca64" "maci64"], LicensesFile = l)
 %
 % Every input is required. buildfile.m calls this from the package task, and
 % tests/PackageTest.m calls it with temporary folders.
@@ -22,12 +22,11 @@ function outputFile = packageToolbox(opts)
 %                   maci64/pckern.mexmaci64  maci64/libpckern.dylib
 %   Platforms     the platforms to ship, a non-empty string array drawn from
 %                 "win64", "glnxa64", "maca64" and "maci64". A release ships
-%                 the first three together; a local build ships the one it
-%                 can make. maci64 (Intel Mac, MATLAB R2025b at most) is
-%                 always a package of its own: it needs MinimumMatlabRelease
-%                 R2025b, the others R2026b, and a package has one value.
-%                 Asking for maci64 with another platform raises
-%                 phasecont:package:platformMix.
+%                 all four in one package and each alone in a package of its
+%                 own; a local build ships the one it can make. Every
+%                 package has MinimumMatlabRelease R2025b, the last MATLAB
+%                 release for Intel Macs, so maci64 can be packaged with any
+%                 other platform and one package installs everywhere.
 %   LicensesFile  text file written into the package as THIRD_PARTY_LICENSES.txt
 %
 % Each platform goes to bin/<platform> in the package and on the toolbox
@@ -65,11 +64,6 @@ if ~isempty(absent)
         strjoin(absent, ", "));
 end
 platforms = orderedPlatforms(string(opts.Platforms));
-if any(platforms == "maci64") && ~isscalar(platforms)
-    error("phasecont:package:platformMix", ...
-        "maci64 must be packaged alone (it needs MATLAB R2025b, the other platforms R2026b); got [%s].", ...
-        strjoin(platforms, ", "));
-end
 
 if isempty(regexp(opts.Version, ...
         '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$', "once"))
@@ -224,13 +218,10 @@ else
     o.SupportedPlatforms.Maci64 = any(platforms == "maca64" | platforms == "maci64");
 end
 o.SupportedPlatforms.MatlabOnline = false;
-% R2025b is the last MATLAB release for Intel Macs, so the maci64 package
-% alone starts there; every other package starts at R2026b.
-if isequal(platforms, "maci64")
-    o.MinimumMatlabRelease = "R2025b";
-else
-    o.MinimumMatlabRelease = "R2026b";
-end
+% R2025b is the last MATLAB release for Intel Macs, and a package has one
+% minimum release, so every package starts there. The release workflow builds
+% the MEX files on R2025b and installs the package on R2026b as well.
+o.MinimumMatlabRelease = "R2025b";
 o.OutputFile = outPath;
 
 matlab.addons.toolbox.packageToolbox(o);

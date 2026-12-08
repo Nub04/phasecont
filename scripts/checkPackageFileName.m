@@ -1,7 +1,7 @@
 function platform = checkPackageFileName(name, version, arch)
 % Check that a package file name, as packageFileName writes it, has this
 % version and can install on the platform arch. Returns the platform in the
-% name, or "" for the package that holds all three platforms.
+% name, or "" for the package that holds all four platforms.
 %
 % Raises phasecont:install:fileName for a name packageFileName does not
 % write, phasecont:install:version for another version and
