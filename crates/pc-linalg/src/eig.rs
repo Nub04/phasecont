@@ -17,9 +17,12 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
         check(a, n, n)?;
         return Ok(Vec::new());
     }
-    let evd = decompose(a, n)?;
-    let s = evd.S().column_vector();
-    let mut ev: Vec<(f64, f64)> = (0..n).map(|i| (s[i].re, s[i].im)).collect();
+    check(a, n, n)?;
+    // The eigenvalues only: no Schur vectors and no eigenvectors are formed.
+    let s = MatRef::from_column_major_slice(a, n, n)
+        .eigenvalues()
+        .map_err(|_| LinalgError::NoConvergence)?;
+    let mut ev: Vec<(f64, f64)> = s.iter().map(|z| (z.re, z.im)).collect();
     if ev.iter().any(|(r, i)| !r.is_finite() || !i.is_finite()) {
         return Err(LinalgError::NotFinite);
     }
@@ -183,6 +186,26 @@ mod tests {
                 .max_by(|&i, &j| vr[i].hypot(vi[i]).total_cmp(&vr[j].hypot(vi[j])))
                 .unwrap();
             assert!(vr[p] > 0.0 && vi[p] == 0.0);
+        }
+    }
+
+    #[test]
+    fn eigenvalues_match_the_full_decomposition() {
+        // The values come from the Schur form without eigenvectors; they agree with the
+        // eigenvalues of the full decomposition to rounding.
+        for (seed, n) in [(3, 9), (5, 60), (13, 150)] {
+            let mut rng = Rng(seed);
+            let a: Vec<f64> = (0..n * n).map(|_| rng.unit()).collect();
+            let ev = eigenvalues(&a, n).unwrap();
+            let s = decompose(&a, n).unwrap();
+            let s = s.S().column_vector();
+            let scale = ev.iter().map(|e| e.0.hypot(e.1)).fold(1.0_f64, f64::max);
+            for &(r, i) in &ev {
+                let d = (0..n)
+                    .map(|k| (s[k].re - r).hypot(s[k].im - i))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(d <= 1e-12 * scale, "n={n} lam=({r}, {i}) d={d}");
+            }
         }
     }
 
