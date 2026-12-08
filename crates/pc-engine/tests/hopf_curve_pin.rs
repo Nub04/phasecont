@@ -22,7 +22,10 @@
 //! after slice 3, at bcbcea6 (column scaling in `start_tangent`, shared by every curve): 2 of
 //! the 520 numbers of its curve change by 4.4e-16 in the point and 42 tangent entries change by
 //! at most 3.3e-16. Before that commit the hash was 3147689500935688442. The golden below is
-//! the value after bcbcea6, so a later change shows up as a failure.
+//! the value after bcbcea6, so a later change shows up as a failure. The double-Hopf hash moved
+//! once, on 2026-12-07, when the ZH test became the bounded form of SPEC section 8 (owner
+//! decision): it was 15915677381896240780. Hashed without the ZH test value, the curve is the
+//! same before and after (6678180262164969869 on the machine above), so only that value changed.
 
 mod common;
 
@@ -258,4 +261,4 @@ fn the_double_hopf_curve_with_its_hh_point_is_unchanged_bit_for_bit() {
 // hold. BRUSSELATOR was taken after bcbcea6, see the header.
 const BRUSSELATOR: (usize, usize, u64) = (52, 0, 12_734_820_752_016_515_302);
 const BAUTIN: (usize, usize, u64) = (17, 1, 13_246_036_168_963_318_012);
-const HH: (usize, usize, u64) = (16, 1, 15_915_677_381_896_240_780);
+const HH: (usize, usize, u64) = (16, 1, 6_512_547_606_557_744_957);

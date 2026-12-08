@@ -159,13 +159,24 @@ fn nearest_axis_is_real(rest: &[(f64, f64)]) -> bool {
         .is_some_and(|e| e.1.abs() <= REAL_TOL * 1.0_f64.max(e.0.hypot(e.1)))
 }
 
-/// `ZH` test: the product of the real parts of `rest`; NaN if `rest` is empty.
+/// `ZH` test: the sign of the product of the real parts of `rest` times the smallest
+/// `|Re l| / max(1, |l|)` over `rest`, the construction of `psi_h`. It has the zeros and the
+/// sign of the plain product but stays within [-1, 1], so a large model can neither overflow
+/// it to inf nor underflow it to a false zero. NaN if `rest` is empty or not finite.
 fn zh_test(rest: &[(f64, f64)]) -> f64 {
-    if rest.is_empty() {
-        f64::NAN
-    } else {
-        rest.iter().map(|e| e.0).product()
+    if rest.is_empty() || rest.iter().any(|&(r, i)| !r.is_finite() || !i.is_finite()) {
+        return f64::NAN;
     }
+    let mut negative = false;
+    let mut smin = f64::INFINITY;
+    for &(r, i) in rest {
+        if r == 0.0 {
+            return 0.0;
+        }
+        negative ^= r < 0.0;
+        smin = smin.min(r.abs() / 1.0_f64.max(r.hypot(i)));
+    }
+    if negative { -smin } else { smin }
 }
 
 /// The label of codim-2 test `i` at a zero, or `None` for a zero that is no bifurcation.
@@ -516,6 +527,37 @@ mod tests {
         // A stable real eigenvalue next to the pair gives a nonzero product, so no zero is found.
         let none = [(0.0, 2.0), (0.0, -2.0), (-1.0, 0.0)];
         assert!(zh_test(&outside_pair(&none)) < 0.0);
+    }
+
+    #[test]
+    fn zh_test_has_the_sign_and_zeros_of_the_product_and_stays_bounded() {
+        // Sign of the product of the real parts, size of the scaled real part nearest zero.
+        assert_eq!(zh_test(&[(-3.0, 0.0), (0.5, 0.0)]), -0.5);
+        assert_eq!(zh_test(&[(-3.0, 0.0), (-0.5, 0.0)]), 0.5);
+        // A real part above 1 in modulus is scaled by the modulus: -4 / 4 = -1.
+        assert_eq!(zh_test(&[(-4.0, 0.0)]), -1.0);
+        // A pair counts twice, so it never flips the sign; its scale is the modulus 5.
+        assert_eq!(zh_test(&[(-3.0, 4.0), (-3.0, -4.0), (2.0, 0.0)]), 0.6);
+        // An exact zero real part is an exact zero of the test, as for the product.
+        assert_eq!(zh_test(&[(-1.0, 0.0), (0.0, 0.0)]), 0.0);
+        assert!(zh_test(&[(-1.0, 0.0), (f64::NAN, 0.0)]).is_nan());
+        assert!(zh_test(&[]).is_nan());
+    }
+
+    #[test]
+    fn zh_test_is_finite_where_the_plain_product_overflows_or_underflows() {
+        // 198 real parts near -1e6 (a large diffusion model): the plain product is inf.
+        let big: Vec<(f64, f64)> = (0..198).map(|k| (-1.0e6 - f64::from(k), 0.0)).collect();
+        assert!(big.iter().map(|e| e.0).product::<f64>().is_infinite());
+        assert_eq!(zh_test(&big), 1.0);
+        let mut one_unstable = big.clone();
+        one_unstable[0].0 = 1.0e6;
+        assert_eq!(zh_test(&one_unstable), -1.0);
+        // 120 real parts near -1e-6: the plain product is an exact zero, which the locator
+        // would read as a ZH point. The bounded test keeps the sign and the size 1e-6.
+        let small: Vec<(f64, f64)> = (0..120).map(|_| (-1.0e-6, 0.0)).collect();
+        assert_eq!(small.iter().map(|e| e.0).product::<f64>(), 0.0);
+        assert_eq!(zh_test(&small), 1.0e-6);
     }
 
     #[test]
