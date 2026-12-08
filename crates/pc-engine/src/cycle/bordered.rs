@@ -15,6 +15,9 @@ pub(super) struct Bordered {
     /// The x at which N is factored and the forward solve done, when `factored`.
     at: Vec<f64>,
     factored: bool,
+    /// Factorizations done, for tests.
+    #[cfg(test)]
+    pub(super) factors: usize,
 }
 
 impl Bordered {
@@ -33,6 +36,8 @@ impl Bordered {
             rhs: vec![0.0; len],
             at: Vec::new(),
             factored: false,
+            #[cfg(test)]
+            factors: 0,
         })
     }
 
@@ -73,6 +78,10 @@ impl Bordered {
             border: &self.border,
         };
         self.condenser.factor(&sys, parallel)?;
+        #[cfg(test)]
+        {
+            self.factors += 1;
+        }
         self.rhs.fill(0.0);
         self.rhs[i] = 1.0;
         self.condenser.solve_factored(&self.rhs, out, parallel)?;

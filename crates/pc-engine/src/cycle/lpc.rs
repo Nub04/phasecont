@@ -79,6 +79,8 @@ impl<'a> LpcProblem<'a> {
         };
         let x = p.x0.clone();
         for _ in 0..2 {
+            // N holds the borders, so each step builds and factors it again.
+            p.inner.forget();
             p.factor(&x)?;
             p.transpose_solve()?;
             p.take_borders();
@@ -318,16 +320,17 @@ mod tests {
     use pc_ode::{FsLoader, SourceMap, load};
     use std::path::Path;
 
-    /// On the Bautin form at a generic point, the transposed solve gives the same G as the
-    /// forward one, h = G.
-    #[test]
-    fn transposed_bordered_solve_gives_the_same_g() {
+    fn bautin() -> Box<dyn ModelEval> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models/bautin_lpc.ode");
         let mut map = SourceMap::new();
         let mut loader = FsLoader::new();
         let top = loader.load_top(&mut map, &path).unwrap();
         let loaded = load(top, &mut map, &mut loader);
-        let mut m = build(&loaded.expanded, &loaded.info, Evaluator::Jit).unwrap();
+        build(&loaded.expanded, &loaded.info, Evaluator::Jit).unwrap()
+    }
+
+    /// A circle of radius 0.6 on the Bautin form at a generic point.
+    fn circle_start() -> CycleCurveStart {
         let (ntst, ncol) = (4, 3);
         let pts = ntst * ncol + 1;
         let r = 0.6_f64;
@@ -337,7 +340,7 @@ mod tests {
                 [r * t.cos(), r * t.sin()]
             })
             .collect();
-        let start = CycleCurveStart {
+        CycleCurveStart {
             free: [0, 1],
             params: vec![-0.2, 1.0, 0.5],
             orbit,
@@ -345,7 +348,28 @@ mod tests {
             mesh: (0..=ntst).map(|j| j as f64 / ntst as f64).collect(),
             ntst,
             ncol,
-        };
+        }
+    }
+
+    /// The start borders come from two real steps of inverse iteration (SPEC section 8):
+    /// the second step factors N again with the borders of the first.
+    #[test]
+    fn the_start_takes_two_inverse_iteration_steps() {
+        let start = circle_start();
+        let mut m = bautin();
+        let p = LpcProblem::new(m.as_mut(), &start).unwrap();
+        assert_eq!(p.inner.factors, 2, "LPC");
+        drop(p);
+        let p = crate::cycle::pd::PdProblem::new(m.as_mut(), &start).unwrap();
+        assert_eq!(p.factors(), 2, "PD");
+    }
+
+    /// On the Bautin form at a generic point, the transposed solve gives the same G as the
+    /// forward one, h = G.
+    #[test]
+    fn transposed_bordered_solve_gives_the_same_g() {
+        let mut m = bautin();
+        let start = circle_start();
         let mut p = LpcProblem::new(m.as_mut(), &start).unwrap();
         let x = p.start().to_vec();
         p.factor(&x).unwrap();

@@ -114,6 +114,8 @@ impl<'a> NsProblem<'a> {
         };
         let x = p.x0.clone();
         for _ in 0..2 {
+            // N holds the borders, so each step builds and factors it again.
+            p.inner.forget();
             p.factor(&x)?;
             p.transpose_solve()?;
             p.take_borders()?;

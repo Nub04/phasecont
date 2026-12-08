@@ -79,6 +79,8 @@ impl<'a> PdProblem<'a> {
         };
         let x = p.x0.clone();
         for _ in 0..2 {
+            // N holds the borders, so each step builds and factors it again.
+            p.inner.forget();
             p.factor(&x)?;
             p.transpose_solve()?;
             p.take_borders();
@@ -90,6 +92,12 @@ impl<'a> PdProblem<'a> {
     /// The start x = (u, T, a1, a2) on the mesh of the problem.
     pub fn start(&self) -> &[f64] {
         &self.x0
+    }
+
+    /// Factorizations of N so far, for tests.
+    #[cfg(test)]
+    pub(super) fn factors(&self) -> usize {
+        self.inner.factors
     }
 
     /// Assembles the cycle Jacobian at x, factors N and solves N w = e, unless that is
