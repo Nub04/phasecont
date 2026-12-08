@@ -9,9 +9,136 @@ mod common;
 
 use common::ulp_dist;
 use pc_engine::{EngineError, Evaluator, build_allowing_t};
-use pc_ir::EntryKind;
-use pc_ode::{MapLoader, Severity, SourceMap, load_expanded};
+use pc_ir::{EntryKind, Interp, Scalar};
+use pc_ode::{MapLoader, Model, ModelInfo, Severity, SourceMap, load_expanded};
 use proptest::prelude::*;
+use std::cell::Cell;
+use std::ops::{Add, Div, Mul, Neg, Sub};
+
+thread_local! {
+    /// Set when a value of [`Seen`] that is not finite is made.
+    static SAW_NONFINITE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// An `f64` for the interpreter that notes every value it makes that is not finite, so the
+/// test can tell whether the literal walk met a NaN or an infinity on the way to its
+/// outputs. Every operation is the `f64` one of `pc_ir::Scalar`, so the values are the
+/// values of the f64 fallback.
+#[derive(Clone, Copy, Debug)]
+struct Seen(f64);
+
+fn seen(v: f64) -> Seen {
+    if !v.is_finite() {
+        SAW_NONFINITE.with(|c| c.set(true));
+    }
+    Seen(v)
+}
+
+impl Add for Seen {
+    type Output = Seen;
+    fn add(self, o: Seen) -> Seen {
+        seen(self.0 + o.0)
+    }
+}
+
+impl Sub for Seen {
+    type Output = Seen;
+    fn sub(self, o: Seen) -> Seen {
+        seen(self.0 - o.0)
+    }
+}
+
+impl Mul for Seen {
+    type Output = Seen;
+    fn mul(self, o: Seen) -> Seen {
+        seen(self.0 * o.0)
+    }
+}
+
+impl Div for Seen {
+    type Output = Seen;
+    fn div(self, o: Seen) -> Seen {
+        seen(self.0 / o.0)
+    }
+}
+
+impl Neg for Seen {
+    type Output = Seen;
+    fn neg(self) -> Seen {
+        seen(-self.0)
+    }
+}
+
+/// Forwards unary methods of `Scalar` to the `f64` implementation.
+macro_rules! unary {
+    ($($f:ident),*) => {
+        $(fn $f(self) -> Self { seen(<f64 as Scalar>::$f(self.0)) })*
+    };
+}
+
+/// Forwards binary methods of `Scalar` to the `f64` implementation.
+macro_rules! binary {
+    ($($f:ident),*) => {
+        $(fn $f(self, o: Self) -> Self { seen(<f64 as Scalar>::$f(self.0, o.0)) })*
+    };
+}
+
+impl Scalar for Seen {
+    fn from_f64(v: f64) -> Self {
+        seen(v)
+    }
+    // Not noted: the walk calls `nan()` for the default of every `unwrap_or`, which Rust
+    // evaluates even when the value is there. A NaN that reaches an operation is noted
+    // there.
+    fn nan() -> Self {
+        Seen(f64::NAN)
+    }
+    fn value(self) -> f64 {
+        self.0
+    }
+    fn is_zero(self) -> bool {
+        <f64 as Scalar>::is_zero(self.0)
+    }
+    unary!(
+        sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log10, sqrt, abs, erf, erfc,
+        lgamma, floor, ceil, heav, sign
+    );
+    binary!(atan2, pow, modulo, besselj, bessely, min, max);
+    fn polygamma(self, m: u32) -> Self {
+        seen(<f64 as Scalar>::polygamma(self.0, m))
+    }
+    fn powi(self, n: i32) -> Self {
+        seen(<f64 as Scalar>::powi(self.0, n))
+    }
+    fn table(self, data: &[f64]) -> Self {
+        seen(<f64 as Scalar>::table(self.0, data))
+    }
+    fn table_slope(self, data: &[f64]) -> Self {
+        seen(<f64 as Scalar>::table_slope(self.0, data))
+    }
+}
+
+/// Whether the literal walk of the interpreter makes a value that is not finite when it
+/// evaluates the right sides and aux quantities at `x` and `p` (`p` ends with `t`). The
+/// DAG folds a zero factor and `a - a` to +0 and so drops such a value (SPEC section 2;
+/// `pc_ir::interp` says the two may then differ "on dead inf or NaN terms"). Behind a
+/// comparison, `if`, `heav` or `max` the dropped NaN can turn into two finite values that
+/// differ: in `if(f(1)*ln(w))then(x)else(y)` with `f(u)=u*u-1` and `w < 0` the DAG takes
+/// the else branch and the interpreter the then branch. An error of the walk counts as
+/// not seen, so the comparison stays strict.
+fn walk_meets_nonfinite(model: &Model, info: &ModelInfo, x: &[f64], p: &[f64]) -> bool {
+    let Ok(ir) = pc_ir::lower(model, info) else {
+        return false;
+    };
+    let interp = Interp::new(model, info, &ir);
+    let xs: Vec<Seen> = x.iter().map(|&v| Seen(v)).collect();
+    let ps: Vec<Seen> = p.iter().map(|&v| Seen(v)).collect();
+    let mut f = vec![Seen(0.0); interp.n()];
+    let mut aux = vec![Seen(0.0); interp.n_aux()];
+    SAW_NONFINITE.with(|c| c.set(false));
+    let ok = interp.try_eval(&xs, &ps, &mut f, &mut aux).is_ok();
+    ok && SAW_NONFINITE.with(Cell::get)
+}
 
 /// Heads of statements, as in the line generator of `pc-ode/tests/robust.rs`.
 const HEADS: &[&str] = &[
@@ -165,6 +292,9 @@ proptest! {
         let x: Vec<f64> = (0..n).map(|i| 0.5 + 0.1 * i as f64).collect();
         let mut p: Vec<f64> = (0..n_p).map(|i| 0.7 + 0.1 * i as f64).collect();
         p.push(0.3);
+        // A dead NaN or infinity on the walk lets finite outputs differ (see
+        // `walk_meets_nonfinite`); without one they must agree to 4 ulp.
+        let dead = walk_meets_nonfinite(&loaded.expanded, &loaded.info, &x, &p);
         for (kind, len) in [
             (EntryKind::F, n),
             (EntryKind::JacU, n * n),
@@ -206,7 +336,7 @@ proptest! {
             }
             for (i, (u, w)) in a.iter().zip(&b).enumerate() {
                 prop_assert!(
-                    u == w || ulp_dist(*u, *w) <= 4,
+                    u == w || ulp_dist(*u, *w) <= 4 || dead,
                     "{:?}[{}]: jit {:e}, fallback {:e}, for {:?}",
                     kind,
                     i,
@@ -217,4 +347,55 @@ proptest! {
             }
         }
     }
+}
+
+/// Loads `text` as `main.ode`, which must load without errors.
+fn load_clean(text: &str) -> (Model, ModelInfo) {
+    let mut map = SourceMap::new();
+    let id = map.add("main.ode", text.to_owned());
+    let loaded = load_expanded(id, &mut map, &mut MapLoader::new());
+    assert!(
+        !loaded
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "{text:?} has errors"
+    );
+    (loaded.expanded, loaded.info)
+}
+
+/// The case the proptest can draw: `f(1)` folds to 0 in the DAG, so the condition
+/// `f(1)*ln(w)` is 0 there and the else branch gives y, while the interpreter computes
+/// `0 * NaN` (w = ln(0.5) < 0), a NaN that is not 0, and takes the then branch. Both
+/// outputs are finite and differ, and the walk check reports the NaN that explains it.
+#[test]
+fn a_nan_folded_away_under_an_if_is_seen_by_the_walk() {
+    let text = "par p=1.5, q=-0.25\nf(u)=u*u-1\nw=ln(x)\nx'=x\n\
+                y'=if(f(1)*ln(w))then(x)else(y)\ndone\n";
+    let (model, info) = load_clean(text);
+    let x = [0.5, 0.6];
+    let p = [0.7, 0.8, 0.3];
+    let mut jit = build_allowing_t(&model, &info, Evaluator::Jit).unwrap();
+    let mut fb = build_allowing_t(&model, &info, Evaluator::Fallback).unwrap();
+    let (mut a, mut b) = ([0.0; 2], [0.0; 2]);
+    jit.eval(&EntryKind::F, &x, &p, &[], &mut a).unwrap();
+    fb.eval(&EntryKind::F, &x, &p, &[], &mut b).unwrap();
+    assert_eq!(a[1], 0.6, "the DAG takes the else branch");
+    assert_eq!(b[1], 0.5, "the interpreter takes the then branch");
+    assert!(walk_meets_nonfinite(&model, &info, &x, &p));
+}
+
+/// A model with no NaN or infinity on its walk is not excused: the check is false, so the
+/// proptest still compares its outputs to 4 ulp.
+#[test]
+fn a_model_with_finite_values_only_is_compared_strictly() {
+    let text = "par p=1.5, q=-0.25\nf(u)=u*u-1\nw=ln(x)\nx'=x*y-f(w)\n\
+                y'=if(x<y)then(sin(x)-p)else(q)\ndone\n";
+    let (model, info) = load_clean(text);
+    assert!(!walk_meets_nonfinite(
+        &model,
+        &info,
+        &[0.5, 0.6],
+        &[0.7, 0.8, 0.3]
+    ));
 }
