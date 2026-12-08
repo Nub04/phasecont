@@ -771,8 +771,9 @@ br = finish(out);
             one.attachRecord(record, b);
             res(1, b) = one;
         end
-        if options.Plot
-            % Replace the live lines with the styled plot.
+        if options.Plot && isgraphics(ax)
+            % Replace the live lines with the styled plot. A closed figure
+            % ends the drawing and not the run.
             delete(lines(isgraphics(lines)));
             ax.ColorOrderIndex = liveIndex;
             for b = 1:nb
@@ -787,7 +788,11 @@ br = finish(out);
     end
 
     function drawLive(pts, ~)
-        % Draws the rows copied so far, one line per branch.
+        % Draws the rows copied so far, one line per branch. The run goes on
+        % when the figure has been closed.
+        if ~isgraphics(ax)
+            return
+        end
         for k = 1:numel(pts)
             if k > numel(lines)
                 lines(k) = line(ax, NaN, NaN);
@@ -1248,7 +1253,9 @@ else
             "length of the orbit.", t(k) - t(1));
     end
     period = double(period);
-    tc = t(k) - period;
+    % Rounding can put t(k) - period a few ulps below t(1) when Period is
+    % the whole orbit, so tc stops at the first time.
+    tc = max(t(k) - period, t(1));
     i = min(k - 1, max(1, find(t <= tc, 1, "last")));
 end
 u0 = [resampleOrbit(t, x, i, tc, period, grid); period];

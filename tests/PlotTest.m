@@ -251,6 +251,24 @@ classdef PlotTest < matlab.unittest.TestCase
                 "phasecont:model:unknownVariable");
         end
 
+        function test6dClosingTheFigureDoesNotStopTheRun(testCase, Evaluator)
+            % The figure is closed while the run polls. The drawing stops,
+            % the run finishes and the Branch comes back.
+            m = testCase.model(testCase.Fold, Evaluator);
+            eq = phasecont.equilibrium(m, -1);
+            fig = figure(Visible = "off");
+            testCase.addTeardown(@() delete(fig(isvalid(fig))));
+            ref = phasecont.continuation(m, eq, Free = "a", Direction = 1, ...
+                MaxSteps = 100, Bounds = [-5 5]);
+            phasecont.internal.pollHook(@(~, ~) delete(fig(isvalid(fig))));
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            br = phasecont.continuation(m, eq, Free = "a", Direction = 1, ...
+                MaxSteps = 100, Bounds = [-5 5], Plot = true);
+            testCase.verifyFalse(isvalid(fig));
+            testCase.verifyClass(br, "phasecont.Branch");
+            testCase.verifyEqual(br.Alpha, ref.Alpha);
+        end
+
         function test7EmptyBranch(testCase)
             ax = testCase.newAxes();
             h = plot(phasecont.Branch(), Parent = ax);

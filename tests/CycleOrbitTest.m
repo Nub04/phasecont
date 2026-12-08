@@ -145,6 +145,21 @@ classdef CycleOrbitTest < matlab.unittest.TestCase
             testCase.verifyEqual(b.Period(1), a.Period(1), AbsTol = 1e-12);
         end
 
+        function aPeriodOfTheWholeOrbitWorksWhenTheOrbitStartsLate(testCase)
+            % The orbit covers one period from t = 0.1, so Period is the
+            % length of the orbit. In doubles t(end) - Period is a few ulps
+            % below t(1) here, which used to leave the start index empty and
+            % raise an interp1 error.
+            m = testCase.model(testCase.Normal);
+            t0 = 0.1;
+            t = linspace(t0, t0 + 2*pi, 400).';
+            period = t(end) - t(1);
+            testCase.assertLessThan(t(end) - period, t(1));
+            s = struct("t", t, "x", [cos(t) sin(t)], "p", struct("mu", 1));
+            lc = testCase.runLC(m, s, Period = period);
+            testCase.verifyEqual(lc.Period(1), 2*pi, AbsTol = 1e-6);
+        end
+
         function paramsApplyAfterTheDetection(testCase)
             [m, tr] = testCase.settled();
             w = warning("off", "phasecont:continuation:detectedPeriod");
