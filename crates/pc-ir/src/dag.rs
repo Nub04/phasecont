@@ -221,19 +221,23 @@ impl Checkpoint {
 /// 1 MiB. Owner-confirmed 2026-12-05.
 pub(crate) const MIN_FOLDS_KEPT: usize = 1 << 16;
 
+/// Bit of [`Dag::may_be_nonfinite`] in a node's flag byte.
+const F_NONFINITE: u8 = 1;
+/// Bit of [`Dag::has_call`] in a node's flag byte.
+const F_HAS_CALL: u8 = 1 << 1;
+/// Bit of [`Dag::arg_dep`] in a node's flag byte.
+const F_ARG_DEP: u8 = 1 << 2;
+
 #[derive(Clone)]
 pub struct Dag {
     nodes: Vec<Op>,
-    /// `nonfinite[i]` is [`Dag::may_be_nonfinite`] of node `i`, set when the node is added.
-    nonfinite: Vec<bool>,
+    /// `flags[i]` holds the bits [`F_NONFINITE`], [`F_HAS_CALL`] and [`F_ARG_DEP`] of node `i`,
+    /// set when the node is added.
+    flags: Vec<u8>,
     map: HashMap<Op, NodeId>,
     pub tables: Vec<Vec<f64>>,
     cap: usize,
     exceeded: bool,
-    /// `has_call[i]`: node `i` is a `Call` or `Out` or has an operand that has one.
-    has_call: Vec<bool>,
-    /// `arg_dep[i]`: node `i` is an `Arg` or has an operand that depends on one.
-    arg_dep: Vec<bool>,
     arglists: Vec<Vec<NodeId>>,
     arg_map: HashMap<Vec<NodeId>, u32>,
     units: Vec<Unit>,
@@ -285,13 +289,11 @@ impl Dag {
     pub fn new(cap: usize) -> Self {
         Dag {
             nodes: Vec::new(),
-            nonfinite: Vec::new(),
+            flags: Vec::new(),
             map: HashMap::new(),
             tables: Vec::new(),
             cap,
             exceeded: false,
-            has_call: Vec::new(),
-            arg_dep: Vec::new(),
             arglists: Vec::new(),
             arg_map: HashMap::new(),
             units: Vec::new(),
@@ -331,9 +333,7 @@ impl Dag {
             for op in self.nodes.drain(cp.nodes..) {
                 self.map.remove(&op);
             }
-            self.nonfinite.truncate(cp.nodes);
-            self.has_call.truncate(cp.nodes);
-            self.arg_dep.truncate(cp.nodes);
+            self.flags.truncate(cp.nodes);
         }
         if cp.arglists < self.arglists.len() {
             for l in self.arglists.drain(cp.arglists..) {
@@ -414,20 +414,19 @@ impl Dag {
             self.exceeded = true;
         }
         let id = NodeId(self.nodes.len() as u32);
-        let nonfinite = self.value_may_be_nonfinite(&op);
-        let (mut has_call, mut arg_dep) = match op {
-            Op::Call(..) | Op::Out(..) => (true, false),
-            Op::Arg(_) => (false, true),
-            _ => (false, false),
+        let mut bits = match op {
+            Op::Call(..) | Op::Out(..) => F_HAS_CALL,
+            Op::Arg(_) => F_ARG_DEP,
+            _ => 0,
         };
+        if self.value_may_be_nonfinite(&op) {
+            bits |= F_NONFINITE;
+        }
         self.operands(&op, &mut |c| {
-            has_call |= self.has_call.get(c.0 as usize).copied().unwrap_or(false);
-            arg_dep |= self.arg_dep.get(c.0 as usize).copied().unwrap_or(false);
+            bits |= self.flags.get(c.0 as usize).copied().unwrap_or(0) & (F_HAS_CALL | F_ARG_DEP);
         });
         self.nodes.push(op);
-        self.nonfinite.push(nonfinite);
-        self.has_call.push(has_call);
-        self.arg_dep.push(arg_dep);
+        self.flags.push(bits);
         self.map.insert(op, id);
         id
     }
@@ -449,13 +448,17 @@ impl Dag {
     /// True when node `id` is a [`Op::Call`] or [`Op::Out`] or reaches one through its
     /// operands. An id from another DAG gives false.
     pub fn has_call(&self, id: NodeId) -> bool {
-        self.has_call.get(id.0 as usize).copied().unwrap_or(false)
+        self.flags
+            .get(id.0 as usize)
+            .is_some_and(|&f| f & F_HAS_CALL != 0)
     }
 
     /// True when node `id` is an [`Op::Arg`] or reaches one through its operands, so its
     /// value differs from one call frame to the next.
     pub fn arg_dep(&self, id: NodeId) -> bool {
-        self.arg_dep.get(id.0 as usize).copied().unwrap_or(false)
+        self.flags
+            .get(id.0 as usize)
+            .is_some_and(|&f| f & F_ARG_DEP != 0)
     }
 
     /// The argument list `l`, or an empty list for an unknown index.
@@ -668,7 +671,9 @@ impl Dag {
     ///
     /// An id from another DAG is out of range and is flagged.
     pub fn may_be_nonfinite(&self, id: NodeId) -> bool {
-        self.nonfinite.get(id.0 as usize).copied().unwrap_or(true)
+        self.flags
+            .get(id.0 as usize)
+            .is_none_or(|&f| f & F_NONFINITE != 0)
     }
 
     fn value_may_be_nonfinite(&self, op: &Op) -> bool {
