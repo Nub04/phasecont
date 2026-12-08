@@ -129,11 +129,10 @@ pub struct CycleProblem<'a> {
     /// Whether the condenser runs the intervals on the current rayon pool
     /// ([`CondenseShape::parallel_pays`]).
     parallel: bool,
-    /// The orbit at one collocation point, and F, F_u and F_p there.
+    /// The orbit at one collocation point.
     uz: Vec<f64>,
-    f: Vec<f64>,
-    jac_u: Vec<f64>,
-    jac_p: Vec<f64>,
+    /// F, F_u and F_p at every collocation point of one x.
+    evals: PointEvals,
     /// The x and mesh that `blocks` were assembled at, when the last assembly finished.
     /// `assemble` returns at once for the same bits.
     assembled: Option<(Vec<f64>, Vec<f64>)>,
@@ -153,6 +152,35 @@ pub struct CycleProblem<'a> {
     adapted_here: bool,
     /// Whether the mesh monitor treats the orbit as periodic (false on a HOM curve).
     periodic: bool,
+}
+
+/// `PointEvals::have` bit: F is stored for every collocation point.
+const HAVE_F: u8 = 1;
+/// `PointEvals::have` bit: F_u and F_p are stored for every collocation point.
+const HAVE_J: u8 = 2;
+
+/// F, F_u and F_p at the ntst m collocation points of one x, the mesh and the parameters.
+///
+/// The residual, the assembly and the gradient of the collocation form all need them at
+/// the same x, and a Newton step asks for them in that order. Each one fills the parts the
+/// others have not stored yet, so the model runs once per point and entry. The key is the
+/// exact bits of x, the mesh and the parameters, and a failed evaluation drops the store.
+struct PointEvals {
+    x: Vec<f64>,
+    mesh: Vec<f64>,
+    p: Vec<f64>,
+    /// Bit set of `HAVE_F` and `HAVE_J`.
+    have: u8,
+    /// n values per point.
+    f: Vec<f64>,
+    /// n n values per point, as the model writes F_u.
+    jac_u: Vec<f64>,
+    /// n n_p values per point, as the model writes F_p.
+    jac_p: Vec<f64>,
+}
+
+fn same_bits(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(u, v)| u.to_bits() == v.to_bits())
 }
 
 /// The phase row against the reference profile `uref` (n (N m + 1) values) and the offset
@@ -322,9 +350,15 @@ impl<'a> CycleProblem<'a> {
             condenser: Condenser::new(shape)?,
             parallel: shape.parallel_pays(),
             uz: vec![0.0; n],
-            f: vec![0.0; n],
-            jac_u: vec![0.0; n * n],
-            jac_p: vec![0.0; n * n_p],
+            evals: PointEvals {
+                x: Vec::new(),
+                mesh: Vec::new(),
+                p: Vec::new(),
+                have: 0,
+                f: Vec::new(),
+                jac_u: Vec::new(),
+                jac_p: Vec::new(),
+            },
             assembled: None,
             condensed: false,
             #[cfg(test)]
@@ -430,6 +464,75 @@ impl<'a> CycleProblem<'a> {
         }
     }
 
+    /// Makes sure `evals` holds the parts in `want` (`HAVE_F`, `HAVE_J`) at x, the mesh and
+    /// the parameters, and runs the model only for the parts it lacks. The parameters of
+    /// the `Extra::Param`s must already be read from x.
+    fn fill_evals(&mut self, x: &[f64], want: u8) -> Result<(), EngineError> {
+        let (n, m, n_p) = (self.model.n(), self.basis.m(), self.model.n_p());
+        let ev = &mut self.evals;
+        if !(same_bits(&ev.x, x) && same_bits(&ev.mesh, &self.mesh) && same_bits(&ev.p, &self.p)) {
+            ev.have = 0;
+            ev.x.clear();
+            ev.x.extend_from_slice(x);
+            ev.mesh.clear();
+            ev.mesh.extend_from_slice(&self.mesh);
+            ev.p.clear();
+            ev.p.extend_from_slice(&self.p);
+        }
+        let need = want & !ev.have;
+        if need == 0 {
+            return Ok(());
+        }
+        let pts = self.ntst * m;
+        if need & HAVE_F != 0 {
+            ev.f.resize(pts * n, 0.0);
+        }
+        if need & HAVE_J != 0 {
+            ev.jac_u.resize(pts * n * n, 0.0);
+            ev.jac_p.resize(pts * n * n_p, 0.0);
+        }
+        let nm = n * m;
+        let tcol = n * (m + 1);
+        for j in 0..self.ntst {
+            for i in 0..m {
+                self.interpolate(&x[j * nm..j * nm + tcol], i);
+                let k = j * m + i;
+                let (u, p, ev) = (&self.uz, &self.p, &mut self.evals);
+                let run = if need & HAVE_F != 0 {
+                    self.model
+                        .eval(&EntryKind::F, u, p, &[], &mut ev.f[k * n..(k + 1) * n])
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| {
+                    if need & HAVE_J == 0 {
+                        return Ok(());
+                    }
+                    self.model.eval(
+                        &EntryKind::JacU,
+                        u,
+                        p,
+                        &[],
+                        &mut ev.jac_u[k * n * n..(k + 1) * n * n],
+                    )?;
+                    self.model.eval(
+                        &EntryKind::JacP,
+                        u,
+                        p,
+                        &[],
+                        &mut ev.jac_p[k * n * n_p..(k + 1) * n * n_p],
+                    )
+                });
+                if let Err(e) = run {
+                    self.evals.have = 0;
+                    return Err(e);
+                }
+            }
+        }
+        self.evals.have |= need;
+        Ok(())
+    }
+
     /// Assembles the collocation blocks at x.
     ///
     /// The blocks depend on x and the mesh only, so a second call with the same bits of
@@ -441,9 +544,6 @@ impl<'a> CycleProblem<'a> {
         let tcol = n * (m + 1);
         let size = nm * (tcol + self.k());
         let period = self.read_extras(x);
-        let same_bits = |a: &[f64], b: &[f64]| {
-            a.len() == b.len() && a.iter().zip(b).all(|(u, v)| u.to_bits() == v.to_bits())
-        };
         if let Some((ax, am)) = &self.assembled
             && same_bits(ax, x)
             && same_bits(am, &self.mesh)
@@ -453,17 +553,14 @@ impl<'a> CycleProblem<'a> {
         // A failed assembly leaves the blocks half written.
         self.condensed = false;
         let mut keep = self.assembled.take().unwrap_or_default();
+        self.fill_evals(x, HAVE_F | HAVE_J)?;
         for j in 0..self.ntst {
             let h = self.mesh[j + 1] - self.mesh[j];
-            let base = &x[j * nm..j * nm + tcol];
             for i in 0..m {
-                self.interpolate(base, i);
-                let (u, p) = (&self.uz, &self.p);
-                self.model.eval(&EntryKind::F, u, p, &[], &mut self.f)?;
-                self.model
-                    .eval(&EntryKind::JacU, u, p, &[], &mut self.jac_u)?;
-                self.model
-                    .eval(&EntryKind::JacP, u, p, &[], &mut self.jac_p)?;
+                let k = j * m + i;
+                let f = &self.evals.f[k * n..(k + 1) * n];
+                let jac_u = &self.evals.jac_u[k * n * n..(k + 1) * n * n];
+                let jac_p = &self.evals.jac_p[k * n * self.model.n_p()..][..n * self.model.n_p()];
                 let blk = &mut self.blocks[j * size..(j + 1) * size];
                 for c in 0..n {
                     let row = i * n + c;
@@ -471,14 +568,14 @@ impl<'a> CycleProblem<'a> {
                         let d = self.basis.derivative_at_node(i, l);
                         let v = h * period * self.basis.value_at_node(i, l);
                         for c2 in 0..n {
-                            let e = -v * self.jac_u[c + n * c2];
+                            let e = -v * jac_u[c + n * c2];
                             blk[row + nm * (l * n + c2)] = if c2 == c { e + d } else { e };
                         }
                     }
-                    blk[row + nm * tcol] = -h * self.f[c];
+                    blk[row + nm * tcol] = -h * f[c];
                     for (e, extra) in self.extras.iter().enumerate() {
                         blk[row + nm * (tcol + 1 + e)] = match extra {
-                            Extra::Param(a) => -h * period * self.jac_p[a * n + c],
+                            Extra::Param(a) => -h * period * jac_p[a * n + c],
                             Extra::Other => 0.0,
                         };
                     }
@@ -571,6 +668,7 @@ impl<'a> CycleProblem<'a> {
         let (n, m, n_p) = (self.model.n(), self.basis.m(), self.model.n_p());
         let (nm, tcol, ext) = (n * m, n * (m + 1), self.profile_len());
         let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_J)?;
         let (uu, up) = (
             EntryKind::Dir(vec![Slot::U, Slot::U]),
             EntryKind::Dir(vec![Slot::U, Slot::P]),
@@ -590,11 +688,11 @@ impl<'a> CycleProblem<'a> {
                         .sum();
                 }
                 let wi = &w[j * nm + i * n..j * nm + (i + 1) * n];
-                let (u, p) = (&self.uz, &self.p);
-                self.model
-                    .eval(&EntryKind::JacU, u, p, &[], &mut self.jac_u)?;
-                self.model
-                    .eval(&EntryKind::JacP, u, p, &[], &mut self.jac_p)?;
+                let u = &self.uz;
+                let p = &self.p;
+                let k = j * m + i;
+                let jac_u = &self.evals.jac_u[k * n * n..(k + 1) * n * n];
+                let jac_p = &self.evals.jac_p[k * n * n_p..(k + 1) * n * n_p];
                 // The derivative with respect to the orbit at this node, then spread over
                 // the base points of the interval.
                 v[..n].copy_from_slice(&qi);
@@ -603,7 +701,7 @@ impl<'a> CycleProblem<'a> {
                     v[n + c2] = 1.0;
                     self.model.eval(&uu, u, p, &v, &mut d2)?;
                     grad[c2] = (0..n)
-                        .map(|c| wi[c] * (period * d2[c] + q_t * self.jac_u[c + n * c2]))
+                        .map(|c| wi[c] * (period * d2[c] + q_t * jac_u[c + n * c2]))
                         .sum::<f64>()
                         * -h;
                 }
@@ -614,11 +712,7 @@ impl<'a> CycleProblem<'a> {
                         *o += lv * g;
                     }
                 }
-                let aq = |c: usize| {
-                    (0..n)
-                        .map(|c2| self.jac_u[c + n * c2] * qi[c2])
-                        .sum::<f64>()
-                };
+                let aq = |c: usize| (0..n).map(|c2| jac_u[c + n * c2] * qi[c2]).sum::<f64>();
                 out[ext] -= h * (0..n).map(|c| wi[c] * aq(c)).sum::<f64>();
                 for (e, extra) in self.extras.iter().enumerate() {
                     let Extra::Param(a) = *extra else { continue };
@@ -628,7 +722,7 @@ impl<'a> CycleProblem<'a> {
                     self.model.eval(&up, u, p, &vp, &mut d2)?;
                     out[ext + 1 + e] -= h
                         * (0..n)
-                            .map(|c| wi[c] * (period * d2[c] + q_t * self.jac_p[a * n + c]))
+                            .map(|c| wi[c] * (period * d2[c] + q_t * jac_p[a * n + c]))
                             .sum::<f64>();
                 }
             }
@@ -764,18 +858,18 @@ impl Problem for CycleProblem<'_> {
         let (n, m) = (self.model.n(), self.basis.m());
         let nm = n * m;
         let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_F)?;
         for j in 0..self.ntst {
             let h = self.mesh[j + 1] - self.mesh[j];
             let base = &x[j * nm..j * nm + n * (m + 1)];
             for i in 0..m {
-                self.interpolate(base, i);
-                self.model
-                    .eval(&EntryKind::F, &self.uz, &self.p, &[], &mut self.f)?;
+                let k = j * m + i;
+                let f = &self.evals.f[k * n..(k + 1) * n];
                 for c in 0..n {
                     let du: f64 = (0..=m)
                         .map(|l| self.basis.derivative_at_node(i, l) * base[l * n + c])
                         .sum();
-                    out[j * nm + i * n + c] = du - h * period * self.f[c];
+                    out[j * nm + i * n + c] = du - h * period * f[c];
                 }
             }
         }
