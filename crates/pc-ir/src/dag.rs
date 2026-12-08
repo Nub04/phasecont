@@ -306,6 +306,32 @@ impl Dag {
         }
     }
 
+    /// A copy that a frame machine can run units on: the nodes, flags, argument lists, units
+    /// and tables, with the lookup maps (`map`, `arg_map`, `derived`, `derived_log`,
+    /// `activity`, `folded`) left empty. The machine only reads, so the copy cannot add nodes
+    /// or find an existing one by its op; use it for running, never for building.
+    pub fn eval_snapshot(&self) -> Self {
+        Dag {
+            nodes: self.nodes.clone(),
+            nonfinite: self.nonfinite.clone(),
+            map: HashMap::new(),
+            tables: self.tables.clone(),
+            cap: self.cap,
+            exceeded: self.exceeded,
+            has_call: self.has_call.clone(),
+            arg_dep: self.arg_dep.clone(),
+            arglists: self.arglists.clone(),
+            arg_map: HashMap::new(),
+            units: self.units.clone(),
+            derived: HashMap::new(),
+            derived_log: Vec::new(),
+            activity: HashMap::new(),
+            folded: HashMap::new(),
+            refused_hits: self.refused_hits,
+            refused_last: self.refused_last,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.nodes.len()
     }

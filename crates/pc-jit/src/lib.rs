@@ -214,8 +214,8 @@ fn compile_as(
         imports.insert(name, id);
     }
 
-    // One snapshot of the DAG serves every entry of this compile.
-    let snapshot: Option<Arc<Dag>> = with_calls.then(|| Arc::new(dag.clone()));
+    // One read-only snapshot of the DAG (no lookup maps) serves every entry of this compile.
+    let snapshot: Option<Arc<Dag>> = with_calls.then(|| Arc::new(dag.eval_snapshot()));
     let helper_id = if with_calls {
         let mut sig = module.make_signature();
         // image, unit, args, x, p, v, out

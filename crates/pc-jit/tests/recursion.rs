@@ -435,3 +435,72 @@ fn error_bounds_are_not_needed_but_the_dag_error_entry_agrees() {
     let got = pr.jit(&EntryKind::F, &[1.5], &[3.0], &[]).unwrap();
     assert_eq!(got[0].to_bits(), a[0].to_bits());
 }
+
+/// A model of `n` states, each with its own recursive call and a few extra nodes.
+fn many_states(n: usize) -> String {
+    let mut s = String::from("par k=6\npw(x,n)=if(n<1)then(1)else(x*pw(x,n-1))\n");
+    for i in 0..n {
+        let j = (i + 1) % n;
+        s += &format!("x{i}'=pw(x{i},k)*sin(x{j})-x{i}*x{j}+{i}*cos(x{i})\n");
+    }
+    s + "done\n"
+}
+
+/// FNV-1a over the bits of every output of F, JacU, JacP and a direction entry at fixed
+/// points, with the DAG evaluator checked against the JIT on the way.
+fn output_hash(src: &str) -> u64 {
+    let m = ir(src);
+    let nx = m.state_names.len();
+    let kinds = [EntryKind::F, EntryKind::JacU, EntryKind::JacP, dir2()];
+    let mut pr = Pair::of(m, &kinds);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (case, k) in [0.0f64, 1.0, 3.0, 6.0].into_iter().enumerate() {
+        let x: Vec<f64> = (0..nx)
+            .map(|i| 0.3 + 0.1 * (i as f64) + 0.07 * case as f64)
+            .collect();
+        let v: Vec<f64> = (0..2 * nx).map(|i| 1.0 - 0.05 * i as f64).collect();
+        for kind in &kinds {
+            let vv: &[f64] = if matches!(kind, EntryKind::Dir(_)) {
+                &v
+            } else {
+                &[]
+            };
+            for o in pr.both(kind, &x, &[k], vv) {
+                for b in o.to_bits().to_le_bytes() {
+                    h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+    }
+    h
+}
+
+const PIN_PW: u64 = 11295696060046801420;
+const PIN_MANY3: u64 = 12210110192879105844;
+
+/// Pins the outputs of every entry kind of recursive models, so a change to the call image
+/// cannot move a bit. The values were taken at commit 9e74bcc.
+#[test]
+fn call_image_outputs_are_pinned() {
+    assert_eq!(output_hash(PW), PIN_PW);
+    assert_eq!(output_hash(&many_states(3)), PIN_MANY3);
+}
+
+/// Peak memory of compiling every kind of a large recursive model. Run with
+/// `cargo test --release -p pc-jit --test recursion -- --ignored --nocapture call_image_memory`
+/// under `/usr/bin/time -v`.
+#[test]
+#[ignore = "memory"]
+fn call_image_memory() {
+    let m = ir(&many_states(1500));
+    let kinds = [EntryKind::F, EntryKind::JacU, EntryKind::JacP, dir2()];
+    let mut pr = Pair::of(m, &kinds);
+    let t = std::time::Instant::now();
+    let x = vec![0.4; 1500];
+    for k in &kinds {
+        pr.cm.entry(k).unwrap();
+    }
+    println!("compile {:?}", t.elapsed());
+    println!("hash {:#x}", output_hash(&many_states(1500)));
+    let _ = x;
+}
