@@ -37,16 +37,28 @@ pub(crate) struct Outcome {
     pub failure: Option<String>,
 }
 
-/// Runs the import for `format` on a thread named `pckern-import` and waits for it.
-pub(crate) fn run(format: u32, bytes: &[u8], opts: Option<&str>) -> Result<Outcome> {
-    if bytes.len() > MAX_INPUT {
-        return Err(bad_arg("import input is over 17 MiB"));
+/// Refuses an input over [`MAX_INPUT`], so the caller can check before it copies.
+pub(crate) fn check_size(len: usize) -> Result<()> {
+    if len > MAX_INPUT {
+        Err(bad_arg("import input is over 17 MiB"))
+    } else {
+        Ok(())
     }
+}
+
+/// Runs the import for `format` on a thread named `pckern-import` and waits for it.
+///
+/// The input is owned, so the caller copies it on its own thread first: the worker never
+/// reads memory that MATLAB owns (CLAUDE.md rule 7), as `parse_model` does for model text.
+pub(crate) fn run(format: u32, bytes: Vec<u8>, opts: Option<String>) -> Result<Outcome> {
+    check_size(bytes.len())?;
     std::thread::scope(|s| {
         let handle = std::thread::Builder::new()
             .name("pckern-import".into())
             .stack_size(IMPORT_STACK)
-            .spawn_scoped(s, || guarded(|| import(format, bytes, opts)))
+            .spawn_scoped(s, move || {
+                guarded(|| import(format, &bytes, opts.as_deref()))
+            })
             .map_err(|e| Error::Internal(format!("cannot start the import thread: {e}")))?;
         handle
             .join()

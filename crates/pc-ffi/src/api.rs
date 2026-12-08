@@ -869,12 +869,14 @@ pub unsafe extern "C" fn import(
         let slot = unsafe { out_ptr(out_json, "result_json") }?;
         *slot = std::ptr::null_mut();
         let input = unsafe { bytes_arg(bytes, len, "bytes") }?;
+        import::check_size(input.len())?;
         let opts = if opts.is_null() {
             None
         } else {
             Some(unsafe { str_arg(opts, "options") }?)
         };
-        let outcome = import::run(format, input, opts)?;
+        // Copied here, on the calling thread: the import thread gets owned text only.
+        let outcome = import::run(format, input.to_vec(), opts.map(str::to_owned))?;
         *slot = into_c_string(&outcome.json);
         match outcome.failure {
             None => Ok(()),
