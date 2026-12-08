@@ -176,9 +176,16 @@ classdef RunBoundedTest < matlab.unittest.TestCase
         function theFallbackRouteStopsTheChildToo(testCase)
             % Route="fallback" takes the operating-system route of Java 8 on
             % any JVM: Win32_Process and taskkill /T, or ps and kill.
-            [folder, pidFile, program] = RunBoundedTest.treeScript(testCase, "pctree");
+            % The child runs for 20 s, so a failed stop leaves nothing behind
+            % for long: the teardown waits for it to end before the folder
+            % is removed (on Linux and macOS treeScript kills it).
+            [folder, pidFile, program] = RunBoundedTest.treeScript(testCase, "pctree", 20);
             out = fullfile(folder, "out.txt");
             proc = RunBoundedTest.startJava(program, folder, out);
+            testCase.addTeardown(@() proc.destroyForcibly());
+            if ispc
+                testCase.addTeardown(@() RunBoundedTest.waitUntilDeleted(out, 25));
+            end
             RunBoundedTest.waitForChild(proc, pidFile);
             complete = phasecont.internal.stopProcessTree(proc, program, ...
                 Route = "fallback");
