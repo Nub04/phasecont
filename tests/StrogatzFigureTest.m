@@ -169,8 +169,6 @@ classdef StrogatzFigureTest < matlab.unittest.TestCase
         function plotTrueDraws(testCase, Row)
             testCase.assumeNotEqual(string(Row.state), "none", "The manifest has no done row");
             testCase.assumeTrue(testCase.HasEngine, "pckern is not built");
-            testCase.assumeFalse(any(contains(string(Row.api), "PhasePlane")), ...
-                "An app row with Plot = true opens a visible window");
             old = get(groot, "DefaultFigureVisible");
             testCase.addTeardown(@() set(groot, "DefaultFigureVisible", old));
             set(groot, "DefaultFigureVisible", "off");
