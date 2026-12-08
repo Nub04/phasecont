@@ -1101,6 +1101,10 @@ enum Halt {
 /// `sum` frames in release, so a branching recursion such as `fib(60)` stops soon after a
 /// cancel. A tape without calls never reads it.
 const CANCEL_POLL: u64 = 1 << 16;
+/// Bit of `Emit::kind`: the op has a call below it (runs only when reached).
+const LAZY: u8 = 1;
+/// Bit of `Emit::kind`: the op reads a formal (runs once per frame).
+const ARGDEP: u8 = 2;
 
 /// The emitter's view of one function body, or of the global code when `local` is false.
 struct Cx {
@@ -1133,10 +1137,9 @@ impl Cx {
 
 struct Emit<'a> {
     tape: &'a Tape,
-    /// Ops with a call below them, which run only when reached.
-    lazy: Vec<bool>,
-    /// Ops that read a formal, which run once per frame.
-    argdep: Vec<bool>,
+    /// Per op, a bit set: `LAZY` for ops with a call below them, which run only when
+    /// reached, and `ARGDEP` for ops that read a formal, which run once per frame.
+    kind: Vec<u8>,
     gslot: Vec<u32>,
     gflag: Vec<u32>,
     glabel: Vec<u32>,
@@ -1212,14 +1215,14 @@ impl Emit<'_> {
     /// The slot that holds op `c` once the steps emitted here have run.
     fn use_(&mut self, cx: &mut Cx, c: u32) -> u32 {
         let i = c as usize;
-        if !self.lazy[i] {
+        if self.kind[i] & LAZY == 0 {
             return match self.tape.ops[i] {
                 Op::Arg(k) => LOCAL | k,
-                _ if self.argdep[i] => cx.slot[i],
+                _ if self.kind[i] & ARGDEP != 0 => cx.slot[i],
                 _ => self.gslot[i],
             };
         }
-        if !self.argdep[i] {
+        if self.kind[i] & ARGDEP == 0 {
             if self.glabel[i] == NONE {
                 self.gslot[i] = self.glen;
                 self.glen += 1;
@@ -1326,13 +1329,13 @@ impl Emit<'_> {
             nflag: 0,
             queue: Vec::new(),
         };
-        for i in (0..len).filter(|&i| mark[i] && self.lazy[i] && self.argdep[i]) {
+        for i in (0..len).filter(|&i| mark[i] && self.kind[i] == LAZY | ARGDEP) {
             tape.operands(&tape.ops[i], &mut |o| cx.refs[o as usize] += 1);
         }
         cx.refs[unit.out as usize] += 1;
         let entry = self.steps.len() as u32;
         for (i, &reached) in mark.iter().enumerate().take(len) {
-            if !reached || self.lazy[i] || !self.argdep[i] {
+            if !reached || self.kind[i] != ARGDEP {
                 continue;
             }
             let op = tape.ops[i];
@@ -1366,20 +1369,21 @@ impl<T: Real> CpuTape<T> {
     fn new_calls(tape: &Tape) -> Self {
         let (n, np1) = (tape.n, tape.n_p + 1);
         let len = tape.ops.len();
-        let mut lazy = vec![false; len];
-        let mut argdep = vec![false; len];
+        let mut kind = vec![0u8; len];
         for (i, op) in tape.ops.iter().enumerate() {
-            let (mut l, mut a) = (matches!(op, Op::Call(..)), matches!(op, Op::Arg(_)));
+            let mut k = match op {
+                Op::Call(..) => LAZY,
+                Op::Arg(_) => ARGDEP,
+                _ => 0,
+            };
             tape.operands(op, &mut |c| {
                 assert!(
                     (c as usize) < i,
                     "op {i} reads slot {c} before it is computed"
                 );
-                l |= lazy[c as usize];
-                a |= argdep[c as usize];
+                k |= kind[c as usize] & (LAZY | ARGDEP);
             });
-            lazy[i] = l;
-            argdep[i] = a;
+            kind[i] = k;
         }
         let mut consts = Consts::default();
         consts.add(ONE_BITS);
@@ -1395,7 +1399,7 @@ impl<T: Real> CpuTape<T> {
         };
         let mut gslot = vec![NONE; len];
         for (i, op) in tape.ops.iter().enumerate() {
-            if lazy[i] || argdep[i] {
+            if kind[i] != 0 {
                 continue;
             }
             let c = |id: NodeId| gslot[id.0 as usize];
@@ -1420,8 +1424,7 @@ impl<T: Real> CpuTape<T> {
         let glen = lo.tb + lo.ins.len() as u32;
         let mut e = Emit {
             tape,
-            lazy,
-            argdep,
+            kind,
             gslot,
             gflag: vec![NONE; len],
             glabel: vec![NONE; len],
