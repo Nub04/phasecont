@@ -73,18 +73,21 @@ K = size(X0, 2);
 conv = status == 0;
 group = zeros(1, K);
 reps = zeros(1, 0);
+% R holds the point of each group and lim its merge distance, so one start
+% is compared with every group in one vector operation. The first group
+% within lim wins, as in a loop over the groups in order.
+R = zeros(n, 0);
+lim = zeros(1, 0);
 for j = find(conv)
     u = U(:, j);
-    for g = 1:numel(reps)
-        v = U(:, reps(g));
-        if max(abs(u - v)) <= mt * max(1, max(abs(v)))
-            group(j) = g;
-            break
-        end
-    end
-    if group(j) == 0
+    g = find(max(abs(R - u), [], 1) <= lim, 1);
+    if isempty(g)
         reps(end + 1) = j; %#ok<AGROW>
+        R(:, end + 1) = u; %#ok<AGROW>
+        lim(end + 1) = mt * max(1, max(abs(u))); %#ok<AGROW>
         group(j) = numel(reps);
+    else
+        group(j) = g;
     end
 end
 if isempty(reps)
