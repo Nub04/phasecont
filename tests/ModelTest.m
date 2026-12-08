@@ -380,6 +380,22 @@ classdef ModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(mComment.rhs(2, struct(a = 1)), -2, AbsTol = 4*eps);
         end
 
+        function anEmptyParameterVectorMeansTheDefaults(testCase, Evaluator)
+            % [] holds the p slot of rhs(x, p, t), so a model that uses t
+            % can be called with the default parameters.
+            f = testCase.write("na.ode", "par a=2" + newline + "init x=1" + ...
+                newline + "x'=-a*x+sin(t)" + newline + "done" + newline);
+            m = phasecont.Model(f, Evaluator = Evaluator);
+            testCase.verifyEqual(m.rhs(0.5, [], 1.3), m.rhs(0.5, 2, 1.3), AbsTol = 0);
+            testCase.verifyEqual(m.rhs(0.5, [], 1.3), -1 + sin(1.3), AbsTol = 4*eps);
+            % Autonomous models take it too, and a wrong count still fails.
+            g = testCase.write("lorenz.ode", testCase.Lorenz);
+            ml = phasecont.Model(g, Evaluator = Evaluator);
+            testCase.verifyEqual(ml.rhs([1 2 3], []), ml.rhs([1 2 3]), AbsTol = 0);
+            testCase.verifyError(@() ml.rhs([1 2 3], [1 2]), ...
+                "phasecont:model:badParameter");
+        end
+
         function nonAutonomousModel(testCase, Evaluator)
             f = testCase.write("na.ode", "par a=1" + newline + "init x=1" + ...
                 newline + "x'=-a*x+sin(t)" + newline + "done" + newline);

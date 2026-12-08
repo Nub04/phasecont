@@ -127,7 +127,7 @@ classdef Model < handle
             % F = M.RHS(X), M.RHS(X, P) or M.RHS(X, P, T): the right-hand side
             % at X. A model that uses t (Autonomous is false) needs T; a model
             % that does not use t ignores it. P defaults to ParameterValues
-            % when it is omitted.
+            % when it is omitted or [].
             %
             % A vector X with one entry per variable is one point and F is a
             % column. A matrix X with one row per variable is k points, one per
@@ -153,7 +153,8 @@ classdef Model < handle
                 error("phasecont:model:missingTime", ...
                     "%s uses t; call rhs(x, p, t)", name);
             end
-            if nargin < 3
+            if nargin < 3 || (isnumeric(p) && isempty(p))
+                % An empty P, the usual placeholder, means ParameterValues.
                 p = obj.ParameterValues;
             else
                 p = obj.paramVector(p);
