@@ -94,7 +94,8 @@ struct Builder<'a> {
 struct Faa {
     args: Vec<NodeId>,
     comps: Vec<Vec<NodeId>>,
-    active: Vec<bool>,
+    /// Bit `j` is set when argument `j` has a nonzero derivative component.
+    active: u8,
     g: NodeId,
     raw: HashMap<(usize, usize), NodeId>,
     done: HashMap<(usize, usize), NodeId>,
@@ -252,14 +253,14 @@ impl<'a> Builder<'a> {
             return;
         }
         let closure = self.closure(&masks, cover);
-        let t = self.jet_unit(g, &masks, cover, &closure);
+        let t = self.jet_unit(g, &masks, cover, closure);
         let mut v = args;
         v.extend(extra);
         let jc = self.dag.call(t, &v);
         self.prim.insert(id, jc);
         let mut c = self.leaf(jc);
         for (s, x) in c.iter_mut().enumerate().skip(1) {
-            if closure[s] {
+            if (closure >> s) & 1 != 0 {
                 *x = self.dag.out(jc, s as u32);
             }
         }
@@ -283,24 +284,30 @@ impl<'a> Builder<'a> {
         cover
     }
 
-    /// `closure[S]` when the output component `S` of a jet call can be nonzero: `S` is a
-    /// disjoint union of atoms, the subsets in some formal mask (bit `S - 1` of `masks[i]`)
-    /// and the single slots in `cover`. Every rule builds a nonzero component only from
-    /// nonzero components on disjoint subsets, so any other output is 0.
-    fn closure(&self, masks: &[u32], cover: u32) -> Vec<bool> {
-        let mut atom = vec![false; self.size];
+    /// Bit `S` of the result is set when the output component `S` of a jet call can be
+    /// nonzero: `S` is a disjoint union of atoms, the subsets in some formal mask (bit
+    /// `S - 1` of `masks[i]`) and the single slots in `cover`. Every rule builds a nonzero
+    /// component only from nonzero components on disjoint subsets, so any other output is 0.
+    /// A directional entry has at most 5 slots, so the 32 subsets fit in a `u32`.
+    fn closure(&self, masks: &[u32], cover: u32) -> u32 {
+        debug_assert!(self.size <= 32, "a directional entry takes at most 5 slots");
+        let full = if self.size == 32 {
+            u32::MAX
+        } else {
+            (1u32 << self.size) - 1
+        };
+        // Bit `S` of `atom` is bit `S - 1` of a mask.
+        let mut atom = 0u32;
         for &m in masks {
-            for (s, x) in atom.iter_mut().enumerate().skip(1) {
-                *x |= m & (1 << (s - 1)) != 0;
-            }
+            atom |= m << 1;
         }
+        atom &= full & !1;
         for s in 0..self.slots.len() {
             if cover & (1 << s) != 0 {
-                atom[1 << s] = true;
+                atom |= 1 << (1 << s);
             }
         }
-        let mut reach = vec![false; self.size];
-        reach[0] = true;
+        let mut reach = 1u32;
         for s in 1..self.size {
             let low = s.isolate_lowest_one();
             // Subsets of s that hold its lowest bit.
@@ -308,8 +315,8 @@ impl<'a> Builder<'a> {
             let mut t = rest;
             loop {
                 let block = low | t;
-                if atom[block] && reach[s ^ block] {
-                    reach[s] = true;
+                if (atom >> block) & 1 != 0 && (reach >> (s ^ block)) & 1 != 0 {
+                    reach |= 1 << s;
                     break;
                 }
                 if t == 0 {
@@ -325,7 +332,7 @@ impl<'a> Builder<'a> {
     /// The key holds `g`, the order, whether a slot covers a read (and then the kind of
     /// every slot, since the body reads the directions) and the masks. The unit is
     /// registered before its body is built, so a recursive call inside the body finds it.
-    fn jet_unit(&mut self, g: u32, masks: &[u32], cover: u32, closure: &[bool]) -> u32 {
+    fn jet_unit(&mut self, g: u32, masks: &[u32], cover: u32, closure: u32) -> u32 {
         let k = self.slots.len() as u32;
         let mut key = vec![JET_TAG, g, k, u32::from(cover != 0)];
         if cover != 0 {
@@ -381,7 +388,13 @@ impl<'a> Builder<'a> {
         let outs: Vec<NodeId> = c
             .iter()
             .enumerate()
-            .map(|(s, &x)| if s == 0 || closure[s] { x } else { body.zero })
+            .map(|(s, &x)| {
+                if s == 0 || (closure >> s) & 1 != 0 {
+                    x
+                } else {
+                    body.zero
+                }
+            })
             .collect();
         let ok = body.dag.set_body(t, &outs);
         debug_assert!(ok, "a jet body has 2^k outputs and in-range formals");
@@ -603,14 +616,20 @@ impl<'a> Builder<'a> {
     /// Faa di Bruno for the call `op` (node `id`) with argument nodes `args`.
     fn faa(&mut self, id: NodeId, op: Op, args: &[NodeId], c: &mut [NodeId]) {
         let comps: Vec<Vec<NodeId>> = args.iter().map(|&a| self.get(a)).collect();
-        let active: Vec<bool> = comps.iter().map(|x| !self.inert(x)).collect();
-        if !active.iter().any(|&x| x) {
+        debug_assert!(args.len() <= 2, "faa runs on calls of one or two arguments");
+        let mut active = 0u8;
+        for (j, x) in comps.iter().enumerate() {
+            if !self.inert(x) {
+                active |= 1 << j;
+            }
+        }
+        if active == 0 {
             return;
         }
         let place = |dag: &mut Dag, j: usize| dag.var(if j == 0 { PA } else { PB });
         let ga: Vec<NodeId> = (0..args.len())
             .map(|j| {
-                if active[j] {
+                if (active >> j) & 1 != 0 {
                     place(self.dag, j)
                 } else {
                     self.p(args[j])
@@ -626,7 +645,7 @@ impl<'a> Builder<'a> {
         };
         let mut sub = HashMap::new();
         for (j, &a) in args.iter().enumerate() {
-            if active[j] {
+            if (active >> j) & 1 != 0 {
                 let pa = self.p(a);
                 sub.insert(place(self.dag, j), pa);
             }
@@ -707,7 +726,7 @@ impl<'a> Builder<'a> {
         loop {
             let block = (low | t) as usize;
             for arg in 0..ctx.args.len() {
-                if !ctx.active[arg] {
+                if (ctx.active >> arg) & 1 == 0 {
                     continue;
                 }
                 let comp = ctx.comps[arg][block];
