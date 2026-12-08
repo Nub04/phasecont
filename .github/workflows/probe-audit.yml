@@ -5,6 +5,7 @@ name: probe-audit
 on:
   push:
     branches: [probe-r2025b-audit]
+    paths: [probe/probeExist.m]
   workflow_dispatch:
 
 permissions:
