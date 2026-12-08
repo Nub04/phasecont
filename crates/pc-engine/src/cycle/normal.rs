@@ -19,6 +19,7 @@ use pc_ir::EntryKind;
 use pc_linalg::{
     BlockSystem, CondenseShape, Condenser, eigenvalues, eigvec, null_left, null_right,
 };
+use std::cell::RefCell;
 use std::f64::consts::PI;
 
 /// A bifurcation of a limit cycle that has a normal form coefficient.
@@ -177,6 +178,7 @@ pub(crate) fn normal_form(
         basis: CollocationBasis::new(ncol)?,
         mesh: mesh.to_vec(),
         period,
+        condensers: RefCell::new(Vec::new()),
     };
     let orb = grid.orbit(model, p, orbit)?;
     match kind {
@@ -192,6 +194,9 @@ struct Grid {
     basis: CollocationBasis,
     mesh: Vec<f64>,
     period: f64,
+    /// One condenser per system size nn, made on first use and kept for the later solves
+    /// of the same size, so the symbolic analysis of the reduced system runs once per size.
+    condensers: RefCell<Vec<(usize, Condenser)>>,
 }
 
 /// F and F_u of the cycle at the Gauss nodes, node q = j m + i for interval j.
@@ -381,9 +386,28 @@ impl Grid {
             bc: &bc,
             border: &border,
         };
-        let mut cond = Condenser::new(shape)?;
-        cond.condense_intervals(&sys, shape.parallel_pays())?;
-        Ok(cond.monodromy()?)
+        self.with_condenser(nn, shape, |cond| {
+            cond.condense_intervals(&sys, shape.parallel_pays())?;
+            Ok(cond.monodromy()?)
+        })
+    }
+
+    /// Runs `f` with the kept condenser for systems of size nn, making it on first use.
+    fn with_condenser<T>(
+        &self,
+        nn: usize,
+        shape: CondenseShape,
+        f: impl FnOnce(&mut Condenser) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let mut kept = self.condensers.borrow_mut();
+        let at = match kept.iter().position(|(k, _)| *k == nn) {
+            Some(at) => at,
+            None => {
+                kept.push((nn, Condenser::new(shape)?));
+                kept.len() - 1
+            }
+        };
+        f(&mut kept[at].1)
     }
 
     /// Solves `lin` for the profile of nn values per base point and the scalar s.
@@ -411,9 +435,10 @@ impl Grid {
             bc: &bc,
             border: &border,
         };
-        let mut cond = Condenser::new(shape)?;
         let mut sol = vec![0.0; shape.dim()];
-        cond.solve(&sys, &rhs, &mut sol, shape.parallel_pays())?;
+        self.with_condenser(nn, shape, |cond| {
+            Ok(cond.solve(&sys, &rhs, &mut sol, shape.parallel_pays())?)
+        })?;
         let s = sol[ext];
         sol.truncate(ext);
         Ok((sol, s))
