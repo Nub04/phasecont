@@ -320,6 +320,16 @@ impl Shared {
     }
 }
 
+/// What [`Run::read_points`] found for a branch.
+#[derive(Debug)]
+pub enum BranchRead {
+    /// A flat branch (an IVP or ITER run) with rows of this many values; read it with
+    /// [`Run::copy_rows`].
+    Rows(usize),
+    /// The points of any other branch, as [`Run::points`] returns them.
+    Points(Vec<Point>),
+}
+
 /// A running or finished continuation.
 pub struct Run {
     shared: Arc<Shared>,
@@ -1207,6 +1217,24 @@ impl Run {
         }
     }
 
+    /// [`Run::points`] or [`Run::row_stride`] for `branch`, decided under one hold of the lock.
+    ///
+    /// The worker adds a branch as a placeholder and turns it flat in a later hold, so a
+    /// caller that asks [`Run::row_stride`] and then [`Run::points`] can see the branch change
+    /// between the two calls and hit the panic of [`Run::points`]. This never panics: a flat
+    /// branch gives [`BranchRead::Rows`] and any other branch (or a missing one) gives
+    /// [`BranchRead::Points`], the same points [`Run::points`] returns.
+    pub fn read_points(&self, branch: usize, start: usize, count: usize) -> BranchRead {
+        let g = self.shared.lock();
+        if let Some(Some(r)) = g.rows.get(branch) {
+            return BranchRead::Rows(r.stride());
+        }
+        BranchRead::Points(match g.branches.get(branch) {
+            Some(b) => b.points.iter().skip(start).take(count).cloned().collect(),
+            None => Vec::new(),
+        })
+    }
+
     /// The width of the rows of `branch` when it is a flat branch (an IVP or ITER run,
     /// SPEC section 8af-1): 1 + n + the number of aux values. `None` for any other branch
     /// and a missing one.
@@ -1523,6 +1551,48 @@ mod tests {
                 pending: Vec::new(),
             }),
             cancel: AtomicBool::new(false),
+        }
+    }
+
+    /// A run whose shared state is `sh` and that has no worker.
+    fn run_over(sh: Shared) -> Run {
+        Run {
+            shared: Arc::new(sh),
+            handle: None,
+        }
+    }
+
+    #[test]
+    fn read_points_survives_a_branch_that_turns_flat() {
+        let sh = empty_shared();
+        sh.lock().branches.push(placeholder());
+        let run = run_over(sh);
+        // Before the worker sets the rows, the branch reads as points.
+        assert!(matches!(run.read_points(0, 0, 4), BranchRead::Points(p) if p.is_empty()));
+        assert_eq!(run.row_stride(0), None);
+        // The worker turns the branch flat in a later hold of the lock.
+        run.shared.lock().rows = vec![Some(Rows::new(3))];
+        // The old two-step read (stride, then points) would panic here.
+        assert!(matches!(run.read_points(0, 0, 4), BranchRead::Rows(3)));
+        // A missing branch is empty points, as with `points`.
+        assert!(matches!(run.read_points(7, 0, 4), BranchRead::Points(p) if p.is_empty()));
+    }
+
+    #[test]
+    fn read_points_matches_points_on_a_points_branch() {
+        let sh = empty_shared();
+        let mut b = placeholder();
+        b.points = (0..5).map(|k| bare_point(f64::from(k))).collect();
+        sh.lock().branches.push(b);
+        let run = run_over(sh);
+        let BranchRead::Points(got) = run.read_points(0, 1, 3) else {
+            panic!("expected points");
+        };
+        let want = run.points(0, 1, 3);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got.len(), want.len());
+        for (a, b) in got.iter().zip(&want) {
+            assert_eq!(a.alpha.to_bits(), b.alpha.to_bits());
         }
     }
 
