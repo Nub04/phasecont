@@ -260,16 +260,21 @@ fn nan_const() -> String {
 }
 
 /// The nodes this entry emits: those reachable from `outputs`, except that a table node
-/// whose table is unusable becomes a NaN constant and keeps its argument dead.
-fn live_set(dag: &Dag, outputs: &[NodeId]) -> Vec<bool> {
-    let mut live = vec![false; dag.len()];
-    for o in outputs {
-        if let Some(l) = live.get_mut(o.0 as usize) {
-            *l = true;
+/// whose table is unusable becomes a NaN constant and keeps its argument dead. The set is a
+/// bitset: node `i` is bit `i & 63` of word `i >> 6`.
+fn live_set(dag: &Dag, outputs: &[NodeId]) -> Vec<u64> {
+    let len = dag.len();
+    let mut live = vec![0u64; len.div_ceil(64)];
+    let mark = |live: &mut [u64], i: usize| {
+        if i < len {
+            live[i >> 6] |= 1u64 << (i & 63);
         }
+    };
+    for o in outputs {
+        mark(&mut live, o.0 as usize);
     }
-    for i in (0..dag.len()).rev() {
-        if !live[i] {
+    for i in (0..len).rev() {
+        if (live[i >> 6] >> (i & 63)) & 1 == 0 {
             continue;
         }
         let op = dag.op(NodeId(i as u32));
@@ -278,13 +283,20 @@ fn live_set(dag: &Dag, outputs: &[NodeId]) -> Vec<bool> {
         {
             continue;
         }
-        children(op, &mut |c| {
-            if let Some(l) = live.get_mut(c.0 as usize) {
-                *l = true;
-            }
-        });
+        children(op, &mut |c| mark(&mut live, c.0 as usize));
     }
     live
+}
+
+/// Calls `f` with the index of every set bit of `live`, in increasing order.
+fn for_each_live(live: &[u64], mut f: impl FnMut(usize)) {
+    for (w, &word) in live.iter().enumerate() {
+        let mut bits = word;
+        while bits != 0 {
+            f((w << 6) | bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+    }
 }
 
 fn math1(f: Fn1) -> &'static str {
@@ -510,7 +522,7 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         return Err(CNameError::Recursive { name: name.clone() });
     }
     let (n, n_p) = (ir.n(), ir.n_p());
-    let lives: Vec<Vec<bool>> = entries
+    let lives: Vec<Vec<u64>> = entries
         .iter()
         .map(|(_, e)| live_set(dag, &e.outputs))
         .collect();
@@ -518,17 +530,14 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
     // Tables that some emitted node reads.
     let mut used = vec![false; dag.tables.len()];
     for live in &lives {
-        for (i, l) in live.iter().enumerate() {
-            if !*l {
-                continue;
-            }
+        for_each_live(live, |i| {
             if let Op::Table(t, _) | Op::TableSlope(t, _) = *dag.op(NodeId(i as u32))
                 && usable(t)
                 && let Some(u) = used.get_mut(t as usize)
             {
                 *u = true;
             }
-        }
+        });
     }
 
     let mut s = String::from(PRELUDE);
@@ -582,11 +591,9 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
             s.push_str("    (void)v;\n");
         }
         s.push_str("    (void)out;\n");
-        for (i, l) in live.iter().enumerate() {
-            if *l {
-                node(&mut s, dag, NodeId(i as u32), &lens, &usable);
-            }
-        }
+        for_each_live(live, |i| {
+            node(&mut s, dag, NodeId(i as u32), &lens, &usable)
+        });
         // A derivative entry stores `out + 0.0`, so a zero derivative is +0, as in the JIT and
         // `pc_ir::eval::eval_entry`. The build flags keep signed zeros (no fast math).
         let plus_zero = if e.kind.is_derivative() { " + 0.0" } else { "" };
