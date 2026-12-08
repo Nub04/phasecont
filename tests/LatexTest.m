@@ -157,6 +157,15 @@ classdef LatexTest < matlab.unittest.TestCase
             testCase.verifyEqual(spec.Rows(3).Type, "XYZ");
         end
 
+        function tableNamesTheStatesAfterTheModelIsDeleted(testCase)
+            % A deleted Model leaves the Branch with its numbers, so the
+            % columns are u1, u2 as for a Branch with no Model.
+            br = testCase.branchWithDeletedModel();
+            spec = phasecont.internal.latexTable(br);
+            testCase.verifyEqual(spec.Columns, ["a" "u1" "u2"]);
+            testCase.verifyEqual(spec.Rows(1).Values, [5 1 2]);
+        end
+
         function tableRepeatedLabelsCountUp(testCase)
             p = @(l, a) phasecont.Point(U = 1, P = [0; a], Label = l);
             br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 2, ...
@@ -214,6 +223,14 @@ classdef LatexTest < matlab.unittest.TestCase
             testCase.verifyEqual(fig.Marks(1).Label, "LP");
             testCase.verifyEqual(fig.Marks(1).X, 2);
             testCase.verifyEqual(fig.Marks(1).Y, 3);
+        end
+
+        function figureNamesTheStateAfterTheModelIsDeleted(testCase)
+            br = testCase.branchWithDeletedModel();
+            fig = phasecont.latex.figureFromBranch(br, Var = 2);
+            testCase.verifyEqual(fig.XLabel, "a");
+            testCase.verifyEqual(fig.YLabel, "u2");
+            testCase.verifyEqual(fig.Series(1).Y, [2; 4; 6]);
         end
 
         function figureTakesColorTitleAndVariable(testCase)
@@ -563,6 +580,25 @@ classdef LatexTest < matlab.unittest.TestCase
         function spec = tableSpec(~)
             spec = struct("Columns", ["a" "b"], "Rows", struct("Label", "EP1", ...
                 "Type", "Equilibrium", "Values", [1 2]));
+        end
+
+        function br = branchWithDeletedModel(testCase)
+            % The branch of epBranch with a two-variable Model that has
+            % been deleted.
+            testCase.assumeGateway();
+            dir = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(dir.Folder, "m.ode");
+            fid = fopen(file, "w", "n", "UTF-8");
+            fprintf(fid, "init x=1,y=1\nx'=-x\ny'=-y\ndone\n");
+            fclose(fid);
+            m = phasecont.Model(file);
+            p = @(label, a, u) phasecont.Point(U = u, P = [0; a], Label = label);
+            sp = [p("LP", 5, [1; 2]); p("H", 6, [3; 4]); p("XYZ", 7, [5; 6])];
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 2, ...
+                "Alpha", [5; 6; 7], "U", [1 2; 3 4; 5 6], ...
+                "Stable", [true; true; true], "Specials", sp, "Model", m));
+            delete(m);
         end
 
         function br = epBranch(~)

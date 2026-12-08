@@ -21,7 +21,7 @@ withStates = any(br.Type == ["EP" "LP" "H"]) ...
     || (any(br.Type == ["PD" "NS"]) && isnan(br.NTST));
 columns = br.Free;
 if withStates
-    if isempty(br.Model)
+    if isempty(br.Model) || ~isvalid(br.Model)
         columns = [columns, "u" + (1:n)];
     else
         columns = [columns, br.Model.Variables(:).'];

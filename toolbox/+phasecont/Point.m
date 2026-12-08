@@ -72,9 +72,11 @@ classdef Point
 
         function s = get.Stable(obj)
             % The rules of Branch.Stable for an equilibrium or a fixed point.
+            % A Point with no Model, or a deleted one, has no Stable value.
             ev = obj.Eigenvalues;
             m = obj.Model;
-            if obj.Label ~= "EP" || isempty(m) || isempty(ev) || m.IsDelay
+            if obj.Label ~= "EP" || isempty(m) || ~isvalid(m) || isempty(ev) ...
+                    || m.IsDelay
                 s = false(0, 1);
             elseif m.IsMap
                 s = all(abs(ev) < 1);

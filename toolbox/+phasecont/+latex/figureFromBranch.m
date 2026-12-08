@@ -66,7 +66,7 @@ if isCycle
 else
     n = size(br.U, 2);
 end
-if isempty(br.Model)
+if isempty(br.Model) || ~isvalid(br.Model)
     names = "u" + (1:n);
 else
     names = br.Model.Variables(:).';

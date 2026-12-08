@@ -43,6 +43,28 @@ classdef PointTest < matlab.unittest.TestCase
             end
         end
 
+        function stableIsEmptyAfterTheModelIsDeleted(testCase)
+            % A deleted Model leaves the Point with its numbers and no
+            % Stable value, as it leaves it with no Jacobian.
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            dir = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(dir.Folder, "m.ode");
+            fid = fopen(file, "w");
+            fprintf(fid, "init x=1\nx'=-x\ndone\n");
+            fclose(fid);
+            m = phasecont.Model(file);
+            p = phasecont.Point(U = 0, P = zeros(0, 1), Eigenvalues = -1, ...
+                Label = "EP", Model = m);
+            testCase.verifyEqual(p.Stable, true);
+            delete(m);
+            testCase.verifyEqual(p.Stable, false(0, 1));
+            testCase.verifyEmpty(p.Jacobian);
+        end
+
         function modelPropertyAcceptsModelOnly(testCase)
             f = testCase.applyFixture(fixtures.BinFixture);
             testCase.assumeTrue( ...
