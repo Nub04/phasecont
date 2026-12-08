@@ -1,0 +1,36 @@
+# Throwaway probe, never merged: what R2025b's JVM offers for stopping a
+# process tree (Java version, pid, reflection, CIM, ps, taskkill, kill).
+name: probe-java
+
+on:
+  push:
+    branches: [probe-r2025b-java]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, release: R2025b }
+          - { os: ubuntu-latest, release: R2025b }
+          - { os: macos-latest, release: R2025b }
+          - { os: macos-15-intel, release: R2025b }
+          - { os: windows-latest, release: R2026b }
+          - { os: ubuntu-latest, release: R2026b }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
+        with:
+          release: ${{ matrix.release }}
+      - uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
+        with:
+          command: addpath(fullfile(getenv("GITHUB_WORKSPACE"), "probe")); probeJava
