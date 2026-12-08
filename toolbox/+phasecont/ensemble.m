@@ -298,7 +298,11 @@ r = phasecont.EnsembleResult(struct( ...
     "Accepted", accepted, "Rejected", rejected, ...
     "Label", label, "Job", jobInfo));
 
-failed = ismember(r.Status, ["stepTooSmall" "maxSteps" "notFinite" "recursionDepth"]);
+% Bit c of stopMask is set when status code c means the member stopped early,
+% so one bitget per member replaces a string match over every member.
+stopMask = uint8(sum(bitshift(1, find(ismember(names, ...
+    ["stepTooSmall" "maxSteps" "notFinite" "recursionDepth"])) - 1)));
+failed = bitget(stopMask, r.StatusCode + 1) == 1;
 if any(failed)
     why = strjoin(unique(r.Status(failed), "stable"), ", ");
     if isMap
