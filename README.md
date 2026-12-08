@@ -39,8 +39,8 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
 
 ## Install
 
-1. Download `PhaseCont-<version>.mltbx` from the [Releases page](https://github.com/Nub04/phasecont/releases). It holds the binaries of all four platforms (win64, glnxa64, maca64 and maci64), installs on every one of them and has MATLAB R2025b as its minimum release; MATLAB loads the binaries of its own platform. The release also lists one smaller package for each platform, `PhaseCont-<version>-win64.mltbx`, `PhaseCont-<version>-glnxa64.mltbx`, `PhaseCont-<version>-maca64.mltbx` and `PhaseCont-<version>-maci64.mltbx`; use the one for your platform if you prefer the smaller download. Install a platform package only on that platform: MATLAB cannot tell an Intel Mac from an Apple silicon Mac when it installs a package, and the Intel binaries do not load on Apple silicon. `SHA256SUMS` next to the packages lists their checksums.
-2. Open the `.mltbx` file in MATLAB, or run `matlab.addons.install("PhaseCont-<version>.mltbx")` with the name of the file you downloaded.
+1. Download `PhaseCont-<version>.mltbx` from the [Releases page](https://github.com/Nub04/phasecont/releases). It holds the binaries of all four platforms (win64, glnxa64, maca64 and maci64), installs on every one of them and has MATLAB R2025b as its minimum release; MATLAB loads the binaries of its own platform. Intel Macs and Apple silicon Macs install the same file. `SHA256SUMS` next to the package lists its checksum.
+2. Open the `.mltbx` file in MATLAB, or run `matlab.addons.install("PhaseCont-<version>.mltbx")` with the version in the file name.
 3. Check the install:
 
    ```matlab
