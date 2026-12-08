@@ -27,7 +27,9 @@ classdef ModelEditor < handle
     % Diagnostics is a struct array with the fields Line, Column, Message
     % and Id. Line and Column are NaN when the message has no position. On
     % the Equations tab a line number is a line of the equation box. On the
-    % Table tab it counts the States rows, then the Aux rows.
+    % Table tab it counts the kept States rows, then the Aux rows, then the
+    % par lines (8 parameters each) and the init line; the list names the
+    % table row instead.
     %
     % Methods
     %   setEquations, setParameters, setInitial, setTable, setSource,
@@ -53,8 +55,10 @@ classdef ModelEditor < handle
         Ui (1,1) struct = struct()
         % Name used in diagnostics for the Source tab.
         SourceName (1,1) string = "source.ode"
-        % Row counts of the States and Aux tables at the last build.
-        TableRows (1,2) double = [0 0]
+        % The uitable row of each row that the last build kept (a blank row
+        % is dropped), for States and Aux, and the number of Params rows kept.
+        TableMap (1,1) struct = struct("States", zeros(0, 1), ...
+            "Aux", zeros(0, 1), "Params", 0)
         Selected (1,1) struct = struct("States", [], "Params", [], "Aux", [])
     end
 
@@ -283,12 +287,14 @@ classdef ModelEditor < handle
                     m = phasecont.Model.fromEquations(eq, Params = par, ...
                         Init = ini, Name = "equations.ode");
                 case "Table"
-                    states = tableFrom(app.Ui.States.Data, ...
+                    [states, sRows] = tableFrom(app.Ui.States.Data, ...
                         ["Name" "Rhs" "Init"], [false false true]);
                     params = tableFrom(app.Ui.Params.Data, ...
                         ["Name" "Value"], [false true]);
-                    aux = tableFrom(app.Ui.Aux.Data, ["Name" "Expr"], [false false]);
-                    app.TableRows = [height(states) height(aux)];
+                    [aux, aRows] = tableFrom(app.Ui.Aux.Data, ["Name" "Expr"], ...
+                        [false false]);
+                    app.TableMap = struct("States", sRows, "Aux", aRows, ...
+                        "Params", height(params));
                     if height(states) == 0
                         error("phasecont:app:empty", ...
                             "Nothing to check. Add a row to States first.");
@@ -361,11 +367,21 @@ classdef ModelEditor < handle
                 return
             end
             if app.Tab == "Table"
-                nStates = app.TableRows(1);
+                % The engine counts the rows that were kept: the states, then
+                % the aux lines, then the par lines (eight entries each) and
+                % the init line. The row shown is the one in the uitable.
+                map = app.TableMap;
+                nStates = numel(map.States);
+                nAux = numel(map.Aux);
+                nPar = ceil(map.Params / 8);
                 if d.Line <= nStates
-                    text = sprintf("States row %d: ", d.Line);
+                    text = sprintf("States row %d: ", map.States(d.Line));
+                elseif d.Line <= nStates + nAux
+                    text = sprintf("Aux row %d: ", map.Aux(d.Line - nStates));
+                elseif d.Line <= nStates + nAux + nPar
+                    text = "Params: ";
                 else
-                    text = sprintf("Aux row %d: ", d.Line - nStates);
+                    text = "Initial values: ";
                 end
             elseif isnan(d.Column)
                 text = sprintf("line %d: ", d.Line);
@@ -647,9 +663,10 @@ for k = 1:numel(lines)
 end
 end
 
-function t = tableFrom(data, vars, numeric)
+function [t, rows] = tableFrom(data, vars, numeric)
 % A table of the rows of a uitable. A row with every cell empty is dropped.
-% An empty text cell is "" and an empty number is NaN.
+% An empty text cell is "" and an empty number is NaN. ROWS holds the uitable
+% row of each row that was kept.
 if isempty(data)
     data = cell(0, numel(vars));
 end
@@ -657,6 +674,7 @@ keep = true(size(data, 1), 1);
 for r = 1:size(data, 1)
     keep(r) = ~all(cellfun(@isBlank, data(r, :)));
 end
+rows = find(keep);
 data = data(keep, :);
 cols = cell(1, numel(vars));
 for k = 1:numel(vars)

@@ -265,6 +265,36 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifyTrue(startsWith(testCase.listItems(app), "States row 2"));
         end
 
+        function aBlankRowDoesNotShiftTheRowInADiagnostic(testCase)
+            % The engine counts the rows that were kept, so the blank first
+            % row must not make "States row 2" out of the third row.
+            app = testCase.makeApp();
+            app.selectTab("Table");
+            states = table(["", "x", "y"].', ["", "y", "-q*x"].', [NaN; 1; 0], ...
+                VariableNames = ["Name" "Rhs" "Init"]);
+            app.setTable(States = states, ...
+                Params = table(strings(0, 1), zeros(0, 1), ...
+                VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Line, 2);
+            testCase.verifyTrue(startsWith(testCase.listItems(app), "States row 3"));
+        end
+
+        function aDiagnosticOnTheParLineIsNotAnAuxRow(testCase)
+            % arg1 is a reserved name, so the engine refuses it where the
+            % par line declares it, after the two state lines.
+            app = testCase.makeApp();
+            app.selectTab("Table");
+            states = table(["x"; "y"], ["y"; "-x"], [1; 0], ...
+                VariableNames = ["Name" "Rhs" "Init"]);
+            app.setTable(States = states, ...
+                Params = table("arg1", 1, VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:engine:model");
+            testCase.verifyEqual(app.Diagnostics(1).Line, 3);
+            testCase.verifyTrue(startsWith(testCase.listItems(app), "Params: "));
+        end
+
         function setTableChecksItsColumns(testCase)
             app = testCase.makeApp();
             bad = table("x", VariableNames = "Name");
