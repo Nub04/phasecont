@@ -32,9 +32,10 @@ function r = runBounded(argv, folder, timeout)
 %   there, so the call warns with phasecont:latex:noTimeout. TIMEOUT of Inf
 %   asks for no limit, so it falls back without a warning.
 %
-%   When the JVM cannot list child processes (it needs Java 9), only the
-%   main program is stopped and the call warns with
-%   phasecont:latex:killIncomplete.
+%   phasecont.internal.stopProcessTree stops the program and what it
+%   started. On Java 8, the JVM of MATLAB R2025b, it finds those processes
+%   from the operating system. When it cannot, only the main program is
+%   stopped and the call warns with phasecont:latex:killIncomplete.
 arguments
     argv (1,:) string {mustBeNonempty, mustBeNonmissing}
     folder (1,1) string {mustBeNonmissing}
@@ -84,7 +85,7 @@ catch err
 end
 % One handler, so that after Ctrl-C the program stops before its output file
 % is deleted. Two handlers ran in the other order and left the file behind.
-release = onCleanup(@() releaseRun(proc, outFile));
+release = onCleanup(@() releaseRun(proc, argv(1), outFile));
 try
     proc.getOutputStream().close();     % no input is coming
 catch
@@ -95,7 +96,7 @@ clock = tic;
 while proc.isAlive()
     if toc(clock) >= timeout
         r.TimedOut = true;
-        stopTree(proc);
+        stopTree(proc, argv(1));
         break
     end
     pause(0.05);
@@ -131,37 +132,12 @@ r.Status = status;
 r.Output = string(out);
 end
 
-function stopTree(proc)
-% Stop the program and what it started. Descendants are listed first,
-% because a program that has died no longer has any.
-try
-    if ~proc.isAlive()
-        return
-    end
-catch
-    return
-end
-descendants = {};
-try
-    it = proc.toHandle().descendants().iterator();
-    while it.hasNext()
-        descendants{end+1} = it.next(); %#ok<AGROW>
-    end
-catch
+function stopTree(proc, program)
+% Stop the program and what it started.
+if ~phasecont.internal.stopProcessTree(proc, program)
     warning("phasecont:latex:killIncomplete", ...
-        "This JVM cannot list child processes, so only the main program was stopped.");
-end
-try
-    proc.destroyForcibly();
-catch
-    % Already gone.
-end
-for k = 1:numel(descendants)
-    try
-        descendants{k}.destroyForcibly();
-    catch
-        % Already gone.
-    end
+        "The processes that ""%s"" started could not be found, so only the main program was stopped.", ...
+        program);
 end
 end
 
@@ -176,8 +152,8 @@ if isfile(file)
 end
 end
 
-function releaseRun(proc, file)
-stopTree(proc);
+function releaseRun(proc, program, file)
+stopTree(proc, program);
 try
     proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
 catch

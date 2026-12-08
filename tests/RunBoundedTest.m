@@ -154,9 +154,166 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             after = string({dir(fullfile(tempdir, "tp*.txt")).name});
             testCase.verifyEmpty(setdiff(after, before));
         end
+
+        function aTimeoutStopsTheChildOfAShellScript(testCase)
+            % sh runs the script and sleep runs as its child. On Java 8 (the
+            % JVM of R2025b) the child is found from ps; on later JVMs from
+            % Process.toHandle.
+            testCase.assumeFalse(ispc, "The Windows test above covers cmd");
+            [folder, pidFile] = RunBoundedTest.treeScript(testCase, "pcshsleeper");
+            oldPath = getenv("PATH");
+            setenv("PATH", folder + ":" + oldPath);
+            testCase.addTeardown(@() setenv("PATH", oldPath));
+            clock = tic;
+            r = testCase.verifyWarningFree(@() phasecont.internal.runBounded( ...
+                ["pcshsleeper"], folder, 1));
+            testCase.verifyLessThan(toc(clock), 30);
+            testCase.verifyTrue(r.TimedOut);
+            testCase.verifyEqual(r.Status, -1);
+            testCase.verifyFalse(RunBoundedTest.childAlive(pidFile));
+        end
+
+        function theFallbackRouteStopsTheChildToo(testCase)
+            % Route="fallback" takes the operating-system route of Java 8 on
+            % any JVM: Win32_Process and taskkill /T, or ps and kill.
+            [folder, pidFile, program] = RunBoundedTest.treeScript(testCase, "pctree");
+            out = fullfile(folder, "out.txt");
+            proc = RunBoundedTest.startJava(program, folder, out);
+            RunBoundedTest.waitForChild(proc, pidFile);
+            complete = phasecont.internal.stopProcessTree(proc, program, ...
+                Route = "fallback");
+            testCase.verifyTrue(complete);
+            testCase.verifyTrue(proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
+            if ispc
+                % ping holds the output file while it runs.
+                RunBoundedTest.waitUntilDeleted(out, 5);
+                testCase.verifyFalse(isfile(out));
+            else
+                testCase.verifyFalse(RunBoundedTest.childAlive(pidFile));
+            end
+        end
+
+        function theFallbackRouteSaysSoWhenItFindsNoTree(testCase)
+            % On Windows the root is the child of MATLAB whose command line
+            % holds the program. A program name that matches none stops only
+            % the main program and returns false.
+            testCase.assumeTrue(ispc, "Only Windows matches by command line");
+            % ping runs for 5 s here, so the child it leaves ends by itself
+            % before the folder is removed.
+            [folder, ~, program] = RunBoundedTest.treeScript(testCase, "pclost", 5);
+            out = fullfile(folder, "out.txt");
+            proc = RunBoundedTest.startJava(program, folder, out);
+            testCase.addTeardown(@() RunBoundedTest.waitUntilDeleted(out, 15));
+            pause(1.5);
+            complete = phasecont.internal.stopProcessTree(proc, ...
+                program + "-not-this-one", Route = "fallback");
+            testCase.verifyFalse(complete);
+            testCase.verifyTrue(proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS));
+        end
+
+        function anEndedProgramNeedsNoStopping(testCase)
+            folder = string(tempname(tempdir));
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, "s"));
+            program = phasecont.internal.findProgram("whoami");
+            proc = RunBoundedTest.startJava(program, folder, fullfile(folder, "out.txt"));
+            testCase.assertTrue(proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+            for route = ["auto", "fallback"]
+                testCase.verifyTrue(phasecont.internal.stopProcessTree(proc, ...
+                    program, Route = route));
+            end
+        end
     end
 
     methods (Static, Access = private)
+        function [folder, pidFile, program] = treeScript(testCase, name, seconds)
+            % A script that starts a child that runs for SECONDS (default 60).
+            % On Linux and macOS the script writes the child's process id to
+            % pidFile.
+            arguments
+                testCase
+                name (1,1) string
+                seconds (1,1) double = 60
+            end
+            folder = string(tempname(tempdir));
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, "s"));
+            pidFile = fullfile(folder, "child.pid");
+            if ispc
+                program = fullfile(folder, name + ".cmd");
+                body = "@ping -n " + (seconds + 1) + " 127.0.0.1" + sprintf("\r\n");
+            else
+                program = fullfile(folder, name);
+                body = "#!/bin/sh" + newline + "sleep " + seconds + " &" + newline + ...
+                    "echo $! > '" + pidFile + "'" + newline + "wait" + newline;
+            end
+            fid = fopen(program, "w");
+            fprintf(fid, "%s", body);
+            fclose(fid);
+            if ~ispc
+                fileattrib(char(program), "+x");
+                testCase.addTeardown(@() RunBoundedTest.killChild(pidFile));
+            end
+        end
+
+        function proc = startJava(program, folder, out)
+            list = java.util.ArrayList();
+            list.add(char(program));
+            builder = java.lang.ProcessBuilder(list);
+            builder.directory(java.io.File(char(folder)));
+            builder.redirectErrorStream(true);
+            builder.redirectOutput(java.io.File(char(out)));
+            proc = builder.start();
+        end
+
+        function waitForChild(proc, pidFile)
+            % Until the child runs: ping needs no file, so Windows waits a
+            % fixed time.
+            if ispc
+                pause(1.5);
+                return
+            end
+            clock = tic;
+            while ~(isfile(pidFile) && strtrim(fileread(pidFile)) ~= "") && toc(clock) < 10
+                pause(0.05);
+            end
+            assert(proc.isAlive(), "The script ended early.");
+        end
+
+        function alive = childAlive(pidFile)
+            % True when the process in pidFile still runs 5 s after the stop.
+            pid = str2double(strtrim(fileread(pidFile)));
+            clock = tic;
+            alive = true;
+            while toc(clock) < 5
+                if system(sprintf("kill -0 %d 2>/dev/null", pid)) ~= 0
+                    alive = false;
+                    return
+                end
+                pause(0.1);
+            end
+        end
+
+        function killChild(pidFile)
+            if isfile(pidFile)
+                pid = str2double(strtrim(fileread(pidFile)));
+                if ~isnan(pid)
+                    system(sprintf("kill -9 %d 2>/dev/null", pid));
+                end
+            end
+        end
+
+        function waitUntilDeleted(file, seconds)
+            % Delete FILE, trying for up to SECONDS while a process holds it.
+            clock = tic;
+            state = warning("off", "MATLAB:DELETE:Permission");
+            restore = onCleanup(@() warning(state));
+            while isfile(file) && toc(clock) < seconds
+                delete(file);
+                pause(0.1);
+            end
+        end
+
         function argv = sleeper(seconds)
             % A program that ends only after SECONDS, on every platform.
             if ispc
