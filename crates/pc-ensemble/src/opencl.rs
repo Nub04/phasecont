@@ -20,7 +20,7 @@
 //! wait is reported as a timeout. That guess is unverified on real drivers.
 
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -609,6 +609,55 @@ fn zeroed<T: Real>(
     Ok(buf)
 }
 
+/// The byte every new call stack is filled with: `0x100 | byte`, or 0 for none. A debug build
+/// fills with 0xFF, a NaN in both precisions; a release build does not fill.
+static STACK_FILL: AtomicU16 = AtomicU16::new(if cfg!(debug_assertions) { 0x1FF } else { 0 });
+
+/// Fills every OpenCL call stack made after the call with `byte`, or leaves new stacks unset
+/// with `None`. The stack tests use it to run each model on stacks that hold different
+/// values. It is not part of the API.
+#[doc(hidden)]
+pub fn set_stack_fill(byte: Option<u8>) {
+    STACK_FILL.store(byte.map_or(0, |b| 0x100 | u16::from(b)), Ordering::SeqCst);
+}
+
+/// A call stack of `len` reals on the device, left as the allocator gives it, so it holds
+/// what an earlier launch left there. Clearing it ran a fill over the largest buffer of a
+/// recursive run (4,096 frames per member) before every batch. The kernel matches the CPU,
+/// which fills each new frame with zeros, because every frame value is written before it is
+/// read: `tape::emit_calls` writes the arguments, the flags, the resume label and every value
+/// that `tape::unproven` cannot show written, at each call, before the frame runs. The stack
+/// tests fill new stacks with several bytes ([`set_stack_fill`]) and compare the bits.
+fn stack_buffer<T: Real>(
+    ctx: &Context,
+    queue: &CommandQueue,
+    len: usize,
+    step: &'static str,
+) -> Result<Quiet<Buffer<T>>, EnsembleError> {
+    if len == 0 {
+        return Err(EnsembleError::BadJob(format!("{step}: no stack")));
+    }
+    // SAFETY: no host pointer and no host-pointer flag, so the driver allocates `len`
+    // elements, unset. Any bit pattern is a valid `f32` or `f64`, the host never reads the
+    // buffer, and the kernel's results do not depend on what it holds (see above).
+    let mut buf = unsafe { Buffer::<T>::create(ctx, CL_MEM_READ_WRITE, len, ptr::null_mut()) }
+        .map(Quiet::new)
+        .map_err(cl(step))?;
+    let fill = STACK_FILL.load(Ordering::SeqCst);
+    if fill != 0 {
+        let bytes = [(fill & 0xFF) as u8; 8];
+        // SAFETY: `T` is `f32` or `f64`, so at most 8 bytes, and any bit pattern is valid.
+        let pattern: T = unsafe { std::mem::transmute_copy(&bytes) };
+        let n = len * std::mem::size_of::<T>();
+        // SAFETY: the pattern is one element and `n` is a whole number of elements that the
+        // buffer holds. The queue is in order, so the kernel sees the fill.
+        let event = unsafe { queue.enqueue_fill_buffer(&mut buf, &[pattern], 0, n, &[]) }
+            .map_err(cl("fill the call stack on the device"))?;
+        drop(Quiet::new(event));
+    }
+    Ok(buf)
+}
+
 /// Reads all of `buf` into `out` and waits for the copy.
 fn download<T>(
     queue: &CommandQueue,
@@ -672,11 +721,11 @@ fn launch_all<T: Real>(
     let work = zeroed::<T>(ctx, queue, packed.work.len(), "clear work on device")?;
     let out = upload(ctx, queue, &packed.out, "copy out to device")?;
     let ctl_d = upload(ctx, queue, &packed.ctl, "copy ctl to device")?;
-    // The kernel writes a frame before it reads it; the clear runs on the device. A kernel
+    // The kernel writes a frame before it reads it, so the stack is not cleared. A kernel
     // without calls takes no stack argument.
     let stk = match stack_len {
         0 => None,
-        len => Some(zeroed::<T>(
+        len => Some(stack_buffer::<T>(
             ctx,
             queue,
             stack.buffer_reals(packed.members, len),
