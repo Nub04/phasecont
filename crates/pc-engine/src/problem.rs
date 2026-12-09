@@ -138,12 +138,13 @@ pub(crate) fn dense_bordered_lu(n: usize, jac: &[f64], border: &[f64]) -> Result
             "bordered_solve: wrong lengths".into(),
         ));
     }
-    let mut a = vec![0.0; n * n];
-    for j in 0..n {
-        a[n * j..n * j + n - 1].copy_from_slice(&jac[(n - 1) * j..(n - 1) * (j + 1)]);
-        a[n * j + n - 1] = border[j];
-    }
-    Ok(Lu::new(&a, n)?)
+    Ok(Lu::from_fn(n, |i, j| {
+        if i + 1 < n {
+            jac[(n - 1) * j + i]
+        } else {
+            border[j]
+        }
+    })?)
 }
 
 #[cfg(test)]
@@ -193,5 +194,56 @@ mod tests {
                 other => panic!("n = {n}: {:?}", other.map(|_| ())),
             }
         }
+    }
+
+    fn splitmix(state: &mut u64) -> f64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    }
+
+    fn fnv_bits(h: &mut u64, x: f64) {
+        for b in x.to_bits().to_le_bytes() {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+
+    /// Hashes of the bordered LU solution, determinant and smallest pivot, captured at the
+    /// commit before the packed-storage change.
+    const BORDERED_SIZES: [usize; 7] = [2, 3, 10, 64, 129, 200, 330];
+    const BORDERED_PINS: [u64; 7] = [
+        0x7914123fd2108ccc,
+        0x26b0dd4f8faedcc5,
+        0x1ec6886135dfd856,
+        0x004ad9b469ba2542,
+        0xbe2627f078c8425f,
+        0xc9ac85ab61b2522c,
+        0x803a20edd3937d99,
+    ];
+
+    #[test]
+    fn dense_bordered_lu_bits_match_base() {
+        let mut got = Vec::new();
+        for &n in &BORDERED_SIZES {
+            let mut s = 0xABCD_0000 + n as u64;
+            let jac: Vec<f64> = (0..(n - 1) * n).map(|_| splitmix(&mut s)).collect();
+            let border: Vec<f64> = (0..n).map(|_| splitmix(&mut s)).collect();
+            let mut x: Vec<f64> = (0..n).map(|_| splitmix(&mut s)).collect();
+            let lu = dense_bordered_lu(n, &jac, &border).unwrap();
+            lu.solve(&mut x).unwrap();
+            let mut h = 0xCBF2_9CE4_8422_2325u64;
+            x.iter().for_each(|&v| fnv_bits(&mut h, v));
+            fnv_bits(&mut h, lu.det());
+            fnv_bits(&mut h, lu.min_pivot());
+            got.push(h);
+        }
+        if std::env::var("PIN_PRINT").is_ok() {
+            println!("BORDERED_PINS = {got:#018x?}");
+        }
+        assert_eq!(got, BORDERED_PINS.to_vec());
     }
 }
