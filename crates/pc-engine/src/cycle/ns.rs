@@ -299,8 +299,14 @@ impl Problem for NsProblem<'_> {
     }
 
     /// The monodromy matrix, from a new assembly of the cycle blocks.
+    ///
+    /// N copies the outer blocks at its own x. Assembling them at another x makes N stale,
+    /// so it is dropped then; at the same x the assembly changes nothing and N stays. This
+    /// relies on N being factored at x only while the outer blocks are assembled at x.
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
-        self.inner.forget();
+        if !self.inner.is_at(x) {
+            self.inner.forget();
+        }
         self.outer.state_jacobian(x)
     }
 
@@ -332,10 +338,10 @@ impl Problem for NsProblem<'_> {
         ns_curve_label(i)
     }
 
-    /// Moves the phase reference to x and refreshes the borders there. When N cannot be
-    /// solved at x the old borders stay.
+    /// Moves the phase reference to x and refreshes the borders there, with the
+    /// factorization at x when there is one. N does not read the phase reference. When N
+    /// cannot be solved at x the old borders stay.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
-        self.inner.forget();
         self.outer.accept(x)?;
         let r = keep_call_limit(
             self.factor(x)
@@ -496,5 +502,106 @@ mod tests {
             b.warnings[0]
         );
         assert!(b.warnings[0].contains("1.400e0"), "{}", b.warnings[0]);
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::*;
+    use crate::cycle::bordered::FACTOR_COUNT;
+    use crate::cycle::test_support::{bits, model, ns_start};
+
+    impl NsProblem<'_> {
+        /// Factorizations of N so far, for tests.
+        fn factors(&self) -> usize {
+            self.inner.factors
+        }
+    }
+
+    fn dense(p: &mut NsProblem, x: &[f64]) -> Vec<u64> {
+        let dim = p.dim();
+        let mut out = vec![0.0; (dim - 1) * dim];
+        p.jacobian(x, &mut out).unwrap();
+        bits(&out)
+    }
+
+    fn settled(p: &mut NsProblem, x: &[f64]) -> Vec<u64> {
+        let mut r = vec![0.0; p.dim()];
+        p.residual(x, &mut r).unwrap();
+        dense(p, x)
+    }
+
+    fn borders(p: &NsProblem) -> Vec<u64> {
+        p.v_b.iter().chain(&p.w_b).flat_map(|v| bits(v)).collect()
+    }
+
+    /// A state Jacobian at another x reassembles the outer blocks there, so N must not
+    /// count as factored at x afterwards.
+    #[test]
+    fn state_jacobian_at_another_x_leaves_no_stale_n() {
+        let start = ns_start(0.2, -0.1, 8, 3);
+        let (mut m1, mut m2) = (model("ns4"), model("ns4"));
+        let mut p = NsProblem::new(m1.as_mut(), &start).unwrap();
+        let mut q = NsProblem::new(m2.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        let mut xe = x.clone();
+        xe[p.outer.profile_len()] *= 1.01;
+        settled(&mut p, &x);
+        settled(&mut q, &x);
+        p.state_jacobian(&xe).unwrap();
+        assert_eq!(dense(&mut p, &x), dense(&mut q, &x));
+    }
+
+    #[test]
+    fn state_jacobian_at_the_same_x_keeps_the_factorization() {
+        let start = ns_start(0.2, -0.1, 8, 3);
+        let mut m = model("ns4");
+        let mut p = NsProblem::new(m.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        settled(&mut p, &x);
+        let n = p.factors();
+        p.state_jacobian(&x).unwrap();
+        assert!(p.inner.is_at(&x));
+        assert_eq!(p.factors(), n);
+    }
+
+    #[test]
+    fn accept_reuses_the_factorization_at_x() {
+        let start = ns_start(0.2, -0.1, 8, 3);
+        let (mut m1, mut m2) = (model("ns4"), model("ns4"));
+        let mut p = NsProblem::new(m1.as_mut(), &start).unwrap();
+        let mut q = NsProblem::new(m2.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        settled(&mut p, &x);
+        settled(&mut q, &x);
+        let (fp, fq) = (p.factors(), q.factors());
+        p.accept(&x).unwrap();
+        q.inner.forget();
+        q.accept(&x).unwrap();
+        assert_eq!(borders(&p), borders(&q));
+        assert_eq!(p.factors() - fp + 1, q.factors() - fq);
+        assert_eq!(settled(&mut p, &x), settled(&mut q, &x));
+    }
+
+    #[test]
+    fn a_curve_run_counts_its_factorizations() {
+        let mut m = model("ns4");
+        let o = Options {
+            max_newton: 15,
+            hmax: 0.05,
+            bounds: (0.12, 0.5),
+            ..Options::default()
+        };
+        let before = FACTOR_COUNT.with(|c| c.get());
+        let b = continue_ns_curve(
+            m.as_mut(),
+            &ns_start(0.2, -0.1, 40, 4),
+            &o,
+            &AtomicBool::new(false),
+            &mut |_| (),
+        )
+        .unwrap();
+        let n = FACTOR_COUNT.with(|c| c.get()) - before;
+        println!("FACT ns: {n} factorizations over {} points", b.points.len());
     }
 }

@@ -14,6 +14,8 @@ mod normal;
 mod ns;
 mod pd;
 mod problem;
+#[cfg(test)]
+mod test_support;
 
 pub use basis::{CollocationBasis, NCOL_RANGE};
 pub use codim2::{LPC_CURVE_LABELS, NS_CURVE_LABELS, PD_CURVE_LABELS};

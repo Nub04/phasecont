@@ -199,8 +199,14 @@ impl Problem for PdProblem<'_> {
     }
 
     /// The monodromy matrix, from a new assembly of the cycle blocks.
+    ///
+    /// N copies the outer blocks at its own x. Assembling them at another x makes N stale,
+    /// so it is dropped then; at the same x the assembly changes nothing and N stays. This
+    /// relies on N being factored at x only while the outer blocks are assembled at x.
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
-        self.inner.forget();
+        if !self.inner.is_at(x) {
+            self.inner.forget();
+        }
         self.outer.state_jacobian(x)
     }
 
@@ -230,10 +236,10 @@ impl Problem for PdProblem<'_> {
         pd_curve_label(i, eigs)
     }
 
-    /// Moves the phase reference to x and refreshes the borders there. When N cannot be
-    /// solved at x the old borders stay.
+    /// Moves the phase reference to x and refreshes the borders there, with the
+    /// factorization at x when there is one. N does not read the phase reference. When N
+    /// cannot be solved at x the old borders stay.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
-        self.inner.forget();
         self.outer.accept(x)?;
         let r = keep_call_limit(
             self.factor(x)
@@ -303,4 +309,101 @@ pub fn continue_pd_curve(
         cancel,
         on_point,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cycle::bordered::FACTOR_COUNT;
+    use crate::cycle::test_support::{bits, model, pd_start};
+
+    fn dense(p: &mut PdProblem, x: &[f64]) -> Vec<u64> {
+        let dim = p.dim();
+        let mut out = vec![0.0; (dim - 1) * dim];
+        p.jacobian(x, &mut out).unwrap();
+        bits(&out)
+    }
+
+    /// A residual and Jacobian at the start, leaving N factored there.
+    fn settled(p: &mut PdProblem, x: &[f64]) -> Vec<u64> {
+        let mut r = vec![0.0; p.dim()];
+        p.residual(x, &mut r).unwrap();
+        dense(p, x)
+    }
+
+    /// A state Jacobian at another x reassembles the outer blocks there, so N must not
+    /// count as factored at x afterwards: the Jacobian at x is the one of a fresh problem.
+    #[test]
+    fn state_jacobian_at_another_x_leaves_no_stale_n() {
+        let start = pd_start(0.04, 0.2, 8, 3);
+        let (mut m1, mut m2) = (model("pd_twist"), model("pd_twist"));
+        let mut p = PdProblem::new(m1.as_mut(), &start).unwrap();
+        let mut q = PdProblem::new(m2.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        let mut xe = x.clone();
+        xe[p.outer.profile_len()] *= 1.01;
+        settled(&mut p, &x);
+        settled(&mut q, &x);
+        p.state_jacobian(&xe).unwrap();
+        assert_eq!(dense(&mut p, &x), dense(&mut q, &x));
+    }
+
+    /// A state Jacobian at the x where N is factored keeps the factorization.
+    #[test]
+    fn state_jacobian_at_the_same_x_keeps_the_factorization() {
+        let start = pd_start(0.04, 0.2, 8, 3);
+        let mut m = model("pd_twist");
+        let mut p = PdProblem::new(m.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        settled(&mut p, &x);
+        let n = p.factors();
+        p.state_jacobian(&x).unwrap();
+        assert!(p.inner.is_at(&x));
+        assert_eq!(p.factors(), n);
+    }
+
+    /// Accepting at the x of the last factorization takes the same borders as accepting
+    /// after a forced refactorization, with one factorization less.
+    #[test]
+    fn accept_reuses_the_factorization_at_x() {
+        let start = pd_start(0.04, 0.2, 8, 3);
+        let (mut m1, mut m2) = (model("pd_twist"), model("pd_twist"));
+        let mut p = PdProblem::new(m1.as_mut(), &start).unwrap();
+        let mut q = PdProblem::new(m2.as_mut(), &start).unwrap();
+        let x = p.start().to_vec();
+        settled(&mut p, &x);
+        settled(&mut q, &x);
+        let (fp, fq) = (p.factors(), q.factors());
+        p.accept(&x).unwrap();
+        q.inner.forget();
+        q.accept(&x).unwrap();
+        assert_eq!(bits(&p.v_b), bits(&q.v_b));
+        assert_eq!(bits(&p.w_b), bits(&q.w_b));
+        assert_eq!(p.factors() - fp + 1, q.factors() - fq);
+        assert_eq!(settled(&mut p, &x), settled(&mut q, &x));
+    }
+
+    /// Factorizations of N per accepted point on a whole curve, with the pre-change count
+    /// printed for comparison (`--nocapture`).
+    #[test]
+    fn a_curve_run_counts_its_factorizations() {
+        let mut m = model("pd_twist");
+        let o = Options {
+            max_newton: 15,
+            hmax: 0.05,
+            bounds: (0.1, 0.5),
+            ..Options::default()
+        };
+        let before = FACTOR_COUNT.with(|c| c.get());
+        let b = continue_pd_curve(
+            m.as_mut(),
+            &pd_start(0.04, 0.2, 40, 4),
+            &o,
+            &AtomicBool::new(false),
+            &mut |_| (),
+        )
+        .unwrap();
+        let n = FACTOR_COUNT.with(|c| c.get()) - before;
+        println!("FACT pd: {n} factorizations over {} points", b.points.len());
+    }
 }

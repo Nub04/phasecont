@@ -20,6 +20,13 @@ pub(super) struct Bordered {
     pub(super) factors: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Factorizations of N done on this thread by every `Bordered`, for tests that run a
+    /// whole curve.
+    pub(super) static FACTOR_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Bordered {
     pub(super) fn new(shape: CondenseShape) -> Result<Bordered, EngineError> {
         let len = shape.dim();
@@ -81,6 +88,7 @@ impl Bordered {
         #[cfg(test)]
         {
             self.factors += 1;
+            FACTOR_COUNT.with(|c| c.set(c.get() + 1));
         }
         self.rhs.fill(0.0);
         self.rhs[i] = 1.0;
