@@ -313,13 +313,11 @@ impl Dag {
     pub fn eval_snapshot(&self) -> Self {
         Dag {
             nodes: self.nodes.clone(),
-            nonfinite: self.nonfinite.clone(),
+            flags: self.flags.clone(),
             map: HashMap::new(),
             tables: self.tables.clone(),
             cap: self.cap,
             exceeded: self.exceeded,
-            has_call: self.has_call.clone(),
-            arg_dep: self.arg_dep.clone(),
             arglists: self.arglists.clone(),
             arg_map: HashMap::new(),
             units: self.units.clone(),
