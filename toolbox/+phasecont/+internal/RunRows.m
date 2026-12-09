@@ -55,20 +55,38 @@ classdef RunRows < handle
         function out = collect(obj, run, st)
             % The result of a run that has stopped, after its last pull: a
             % struct with Status, Json, Points, Specials and Stride (see
-            % runLoop).
+            % runLoop). The engine handle is freed here, once the special
+            % points and the last status are copied, so the engine's rows
+            % are gone before the chunks are joined. Callers that delete
+            % the run afterwards are safe: delete does nothing twice.
             nb = numel(st.branches);
-            pts = obj.Pts;
-            if ~obj.Live
-                for b = 1:nb
-                    pts{b} = [zeros(st.stride, 0), obj.Chunks{b}{:}];
-                end
-            end
             sp = cell(1, nb);
             for b = 1:nb
                 nsp = numel(st.branches(b).specials);
                 sp{b} = run.copy(b, 1, 1, nsp, st.stride);
             end
-            out = struct("Status", st, "Json", run.LastStatus, ...
+            json = run.LastStatus;
+            delete(run);
+            pts = obj.Pts;
+            if ~obj.Live
+                for b = 1:nb
+                    % Fill a preallocated matrix and drop each chunk after
+                    % it is copied, so the peak is the joined matrix plus
+                    % one chunk instead of both in full.
+                    chunks = obj.Chunks{b};
+                    obj.Chunks{b} = {};
+                    joined = zeros(st.stride, obj.Have(b));
+                    col = 0;
+                    for j = 1:numel(chunks)
+                        k = size(chunks{j}, 2);
+                        joined(:, col+1:col+k) = chunks{j};
+                        chunks{j} = [];
+                        col = col + k;
+                    end
+                    pts{b} = joined;
+                end
+            end
+            out = struct("Status", st, "Json", json, ...
                 "Points", {pts}, "Specials", {sp}, "Stride", st.stride);
         end
     end
