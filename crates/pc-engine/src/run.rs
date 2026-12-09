@@ -8,7 +8,8 @@
 //!
 //! Points reach the shared state as they are accepted. When a branch finishes, the
 //! `Branch` that the continuation returns (refined specials, stop reason) replaces the
-//! streamed one, so specials are visible only after that. While a branch is running its
+//! streamed one, so specials are visible only after that. The streamed points have an empty
+//! `tangent`; the finished branch keeps it. While a branch is running its
 //! stored `stop` is a placeholder and is not meaningful.
 
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
@@ -398,7 +399,9 @@ fn follow(
 ) -> Result<Branch, EngineError> {
     shared.lock().branches.push(placeholder());
     let on_point = &mut |p: &Point| {
-        shared.lock().branches[idx].points.push(p.clone());
+        // Copy before the guard exists, so the lock covers only the push.
+        let streamed = p.without_tangent();
+        shared.lock().branches[idx].points.push(streamed);
     };
     let b = match kind {
         RunKind::Ep => continue_ep(model, setup, opts, &shared.cancel, on_point),
@@ -1201,6 +1204,9 @@ impl Run {
 
     /// Up to `count` points of `branch` from index `start`; empty when out of range.
     ///
+    /// While a branch runs, and after a branch that failed, the points have an empty
+    /// `tangent`; a branch that finished keeps it.
+    ///
     /// # Panics
     ///
     /// On a flat branch (an IVP or ITER run), which keeps rows, not points: read it with
@@ -1280,6 +1286,30 @@ impl Run {
         g.branches
             .get(branch)
             .map(|b| b.specials.clone())
+            .unwrap_or_default()
+    }
+
+    /// The label, index and extras of each special point of `branch`, in order, without
+    /// cloning the points; empty until the branch has finished.
+    pub fn special_infos(&self, branch: usize) -> Vec<(String, usize, Extras)> {
+        let g = self.shared.lock();
+        g.branches
+            .get(branch)
+            .map(|b| {
+                b.specials
+                    .iter()
+                    .map(|s| (s.label.clone(), s.index, s.extras.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Up to `count` special points of `branch` from index `start`; empty when out of range.
+    pub fn specials_range(&self, branch: usize, start: usize, count: usize) -> Vec<SpecialPoint> {
+        let g = self.shared.lock();
+        g.branches
+            .get(branch)
+            .map(|b| b.specials.iter().skip(start).take(count).cloned().collect())
             .unwrap_or_default()
     }
 
@@ -1710,6 +1740,54 @@ mod tests {
         assert!(streamed > 0, "no point streamed before the panic");
         assert_eq!(run.points(0, 0, 10).len(), streamed.min(10));
         assert!(run.specials(0).is_empty());
+    }
+
+    #[test]
+    fn streamed_points_have_no_tangent_and_a_finished_branch_keeps_it() {
+        let run = Run::start(lorenz_spec());
+        let t0 = std::time::Instant::now();
+        while run.poll().state == RunState::Running {
+            assert!(t0.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let pts = run.points(0, 0, usize::MAX);
+        assert!(!pts.is_empty());
+        assert!(pts.iter().all(|p| !p.tangent.is_empty()));
+
+        let mut spec = lorenz_spec();
+        spec.panic_after = Some(40);
+        let run = Run::start(spec);
+        let t0 = std::time::Instant::now();
+        while run.poll().state == RunState::Running {
+            assert!(t0.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let pts = run.points(0, 0, usize::MAX);
+        assert!(!pts.is_empty());
+        assert!(pts.iter().all(|p| p.tangent.is_empty()));
+    }
+
+    #[test]
+    fn special_infos_and_specials_range_match_specials() {
+        let run = Run::start(lorenz_spec());
+        let t0 = std::time::Instant::now();
+        while run.poll().state == RunState::Running {
+            assert!(t0.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let all = run.specials(0);
+        let infos = run.special_infos(0);
+        assert_eq!(infos.len(), all.len());
+        for (i, s) in infos.iter().zip(&all) {
+            assert_eq!((&i.0, i.1, &i.2), (&s.label, s.index, &s.extras));
+        }
+        for (start, count) in [(0, 1), (1, 2), (0, usize::MAX), (5, 3)] {
+            let got = run.specials_range(0, start, count);
+            let want: Vec<_> = all.iter().skip(start).take(count).cloned().collect();
+            assert_eq!(got, want);
+        }
+        assert!(run.special_infos(9).is_empty());
+        assert!(run.specials_range(9, 0, 1).is_empty());
     }
 
     #[test]

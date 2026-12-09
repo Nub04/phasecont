@@ -259,24 +259,23 @@ pub(crate) fn poll_json(h: &RunHandle, st: &Status) -> Result<Value> {
             };
             let specials: Vec<Value> = h
                 .run
-                .specials(b)
+                .special_infos(b)
                 .iter()
-                .map(|s| {
-                    let values: Map<String, Value> = s
-                        .extras
+                .map(|(label, index, extras)| {
+                    let values: Map<String, Value> = extras
                         .values
                         .iter()
                         .map(|(name, v)| (name.clone(), json!(v)))
                         .collect();
                     json!({
-                        "label": s.label,
-                        "index": s.index,
-                        "coefficient": opt(s.extras.coefficient),
-                        "coefficient2": opt(s.extras.coefficient2),
+                        "label": label,
+                        "index": index,
+                        "coefficient": opt(extras.coefficient),
+                        "coefficient2": opt(extras.coefficient2),
                         "coefficients": values,
-                        "omega": opt(s.extras.omega),
-                        "normalization": s.extras.normalization,
-                        "refined": s.extras.refined,
+                        "omega": opt(extras.omega),
+                        "normalization": extras.normalization,
+                        "refined": extras.refined,
                     })
                 })
                 .collect();

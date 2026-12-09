@@ -464,10 +464,8 @@ pub unsafe extern "C" fn run_copy(
             }
         } else {
             h.run
-                .specials(branch as usize)
+                .specials_range(branch as usize, start, count)
                 .into_iter()
-                .skip(start)
-                .take(count)
                 .map(|s| s.point)
                 .collect()
         };

@@ -1598,3 +1598,153 @@ fn the_aux_key_is_refused_on_every_other_type_and_must_be_a_boolean() {
         assert_eq!(last_error(), "aux: expected true or false", "{json}");
     }
 }
+
+// ---- Pins: poll JSON and run_copy output of whole runs, recorded at the base commit ----
+
+fn fnv(h: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *h ^= u64::from(*b);
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+fn fnv_f64(h: &mut u64, v: &[f64]) {
+    for x in v {
+        fnv(h, &x.to_bits().to_le_bytes());
+    }
+}
+
+/// Hashes the final poll JSON, then run_copy what 0 and what 1 of every branch.
+fn pin_run(run: &Id, st: &Value) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    fnv(&mut h, st.to_string().as_bytes());
+    let stride = st["stride"].as_u64().unwrap() as usize;
+    for (b, br) in st["branches"].as_array().unwrap().iter().enumerate() {
+        for (what, key) in [(0u32, "points"), (1u32, "specials")] {
+            let count = if what == 0 {
+                br[key].as_u64().unwrap() as usize
+            } else {
+                br[key].as_array().unwrap().len()
+            };
+            let (rc, rows, v) = copy(run.0, b as u32, what, 0, count, stride);
+            assert_eq!((rc, rows), (0, count), "{}", last_error());
+            fnv(&mut h, &(rows as u64).to_le_bytes());
+            fnv_f64(&mut h, &v);
+            // A window into the rows, as the MATLAB poller reads them.
+            if count > 2 {
+                let (rc, rows, v) = copy(run.0, b as u32, what, 1, count - 2, stride);
+                assert_eq!((rc, rows), (0, count - 2));
+                fnv_f64(&mut h, &v);
+            }
+        }
+    }
+    h
+}
+
+/// Polls a run until it ends. Returns the final poll, the hash of rows copied while it ran
+/// (the first rows of branch 0, and the branch 0 object of every poll that already shows two
+/// branches) and whether such an in-flight poll was seen.
+fn pin_wait(run: &Id) -> (Value, u64, bool) {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut seen_two = false;
+    let mut first_rows: Option<Vec<f64>> = None;
+    let t0 = Instant::now();
+    let st = loop {
+        let (rc, v) = poll_raw(run.0);
+        assert_eq!(rc, 0, "{}", last_error());
+        let v = v.unwrap();
+        let stride = v["stride"].as_u64().unwrap() as usize;
+        if first_rows.is_none() && v["branches"][0]["points"].as_u64().unwrap_or(0) >= 3 {
+            let (rc, rows, r) = copy(run.0, 0, 0, 0, 3, stride);
+            assert_eq!((rc, rows), (0, 3));
+            first_rows = Some(r);
+        }
+        if v["branches"].as_array().map_or(0, Vec::len) == 2 && !seen_two {
+            seen_two = true;
+            fnv(&mut h, v["branches"][0].to_string().as_bytes());
+        }
+        if v["state"] != "running" {
+            break v;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(60), "run did not finish");
+        std::thread::sleep(Duration::from_micros(300));
+    };
+    let stride = st["stride"].as_u64().unwrap() as usize;
+    let (_, _, r) = copy(run.0, 0, 0, 0, 3, stride);
+    if let Some(f) = first_rows {
+        assert!(same_bits(&f, &r), "rows read in flight differ from the end");
+    }
+    fnv_f64(&mut h, &r);
+    (st, h, seen_two)
+}
+
+fn check_pin(name: &str, got: u64, want: u64) {
+    eprintln!("PIN {name} {got:#018x}");
+    assert_eq!(got, want, "{name}");
+}
+
+#[test]
+fn pin_lorenz_switch_run() {
+    let m = lorenz("jit");
+    let run = start(&m, &problem(r#","switch":"BP1""#));
+    let (st, inflight, _) = pin_wait(&run);
+    assert_eq!(st["state"], "done", "{st}");
+    check_pin("lorenz", pin_run(&run, &st), 0x72fd3ec18a3c8dd2);
+    check_pin("lorenz-inflight", inflight, 0x13835887b153aa34);
+}
+
+#[test]
+fn pin_cycle_run() {
+    let m = compiled(BRUSS);
+    let (b, u) = bruss_hopf(&m);
+    let json =
+        format!(r#"{{"type":"LC","free":"b","ntst":10,"ncol":3,"start":"hopf",{LC_OPTIONS}}}"#);
+    let (rc, run) = start_with(&m, &json, &u, &[1.0, b]);
+    assert_eq!(rc, 0, "{}", last_error());
+    let run = Id(run);
+    let (st, inflight, _) = pin_wait(&run);
+    assert_eq!(st["state"], "done", "{st}");
+    check_pin("cycle", pin_run(&run, &st), 0xae46562b3a4d138b);
+    check_pin("cycle-inflight", inflight, 0xb792730f2437aae0);
+}
+
+#[test]
+fn pin_hopf_curve_run() {
+    let m = compiled(BRUSS);
+    let (b, u) = ep_special(&m, "b", &[1.0, 1.2], &[1.0, 1.2], "[0.5,4]", "H");
+    let json = r#"{"type":"H","free":["a","b"],"options":{"bounds":[1.5,5]}}"#;
+    let (rc, run) = start_with(&m, json, &u, &[1.0, b]);
+    assert_eq!(rc, 0, "{}", last_error());
+    let run = Id(run);
+    let (st, inflight, _) = pin_wait(&run);
+    assert_eq!(st["state"], "done", "{st}");
+    check_pin("hopf", pin_run(&run, &st), 0xd3aa8c1b97f3f5a7);
+    check_pin("hopf-inflight", inflight, 0xb8b155a0906ecddf);
+}
+
+#[test]
+fn pin_lpc_curve_run() {
+    let m = compiled(BAUTIN);
+    let (ntst, ncol) = (8, 3);
+    let (b1, b2, r) = (-0.25, 1.0, 0.5_f64.sqrt());
+    let pts = ntst * ncol + 1;
+    let mut u0: Vec<f64> = (0..pts)
+        .flat_map(|k| {
+            let t = 2.0 * std::f64::consts::PI * k as f64 / (pts - 1) as f64;
+            [r * t.cos(), r * t.sin()]
+        })
+        .collect();
+    u0.push(2.0 * std::f64::consts::PI / (1.0 + 0.5 * r * r));
+    let mesh: Vec<f64> = (0..=ntst).map(|j| j as f64 / ntst as f64).collect();
+    let json = format!(
+        r#"{{"type":"LPC","free":["b1","b2"],"ntst":{ntst},"ncol":{ncol},"mesh":{},"options":{{"hmax":0.05,"max_steps":8,"bounds":[0.5,1.5]}}}}"#,
+        serde_json::to_string(&mesh).unwrap()
+    );
+    let (rc, run) = start_with(&m, &json, &u0, &[b1, b2, 0.5]);
+    assert_eq!(rc, 0, "{}", last_error());
+    let run = Id(run);
+    let (st, inflight, _) = pin_wait(&run);
+    assert_eq!(st["state"], "done", "{st}");
+    check_pin("lpc", pin_run(&run, &st), 0x4a165c8234803b81);
+    check_pin("lpc-inflight", inflight, 0x5e63ebfce8c0b322);
+}

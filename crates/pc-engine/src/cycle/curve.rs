@@ -208,7 +208,7 @@ pub(super) fn run_curve<P: Problem>(
     }
     let (k, s) = (p.k, p.s);
     let mut seen = |pt: &Point| {
-        let mut q = pt.clone();
+        let mut q = pt.without_tangent();
         unscale_point(&mut q, k, s);
         on_point(&q);
     };

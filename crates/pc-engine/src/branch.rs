@@ -10,6 +10,8 @@ pub struct Point {
     /// The continuation parameter.
     pub alpha: f64,
     /// Unit tangent, `u.len() + 1` values.
+    /// Streamed copies read through `Run::points` have an empty tangent; a finished branch
+    /// keeps it.
     pub tangent: Vec<f64>,
     /// Eigenvalues (or multipliers) of A = F_u as (re, im); empty for problems without a
     /// state block.
@@ -27,6 +29,24 @@ pub struct Point {
     /// The N + 1 mesh points of a cycle branch, from 0 to 1, on which `u` lives; empty on
     /// other branches.
     pub mesh: Vec<f64>,
+}
+
+impl Point {
+    /// The copy a run streams to its readers: every field of `self` except `tangent`,
+    /// which is empty.
+    pub(crate) fn without_tangent(&self) -> Point {
+        Point {
+            u: self.u.clone(),
+            alpha: self.alpha,
+            tangent: Vec::new(),
+            eigenvalues: self.eigenvalues.clone(),
+            tests: self.tests,
+            codim2: self.codim2.clone(),
+            h: self.h,
+            newton_iters: self.newton_iters,
+            mesh: self.mesh.clone(),
+        }
+    }
 }
 
 /// Extra data stored with a special point.
@@ -211,5 +231,40 @@ mod end_with_error_tests {
         end_with_error(&mut stop, &mut warnings, cap());
         assert_eq!(stop, StopReason::Error(first));
         assert_eq!(warnings.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod without_tangent_tests {
+    use super::*;
+
+    #[test]
+    fn without_tangent_keeps_every_other_field() {
+        let p = Point {
+            u: vec![1.0, -2.0],
+            alpha: 0.5,
+            tangent: vec![0.1, 0.2, 0.3],
+            eigenvalues: vec![(1.0, -1.0)],
+            tests: [1.0, f64::NAN, 3.0],
+            codim2: vec![4.0],
+            h: 0.25,
+            newton_iters: 3,
+            mesh: vec![0.0, 1.0],
+        };
+        let q = p.without_tangent();
+        assert!(q.tangent.is_empty());
+        let mut full = p.clone();
+        full.tangent = Vec::new();
+        // NaN is not equal to itself, so compare the test values by bits.
+        assert_eq!(q.u, full.u);
+        assert_eq!(q.alpha.to_bits(), full.alpha.to_bits());
+        assert_eq!(q.eigenvalues, full.eigenvalues);
+        for (a, b) in q.tests.iter().zip(&full.tests) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert_eq!(q.codim2, full.codim2);
+        assert_eq!(q.h.to_bits(), full.h.to_bits());
+        assert_eq!(q.newton_iters, full.newton_iters);
+        assert_eq!(q.mesh, full.mesh);
     }
 }
