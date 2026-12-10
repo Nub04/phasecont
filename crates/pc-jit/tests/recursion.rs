@@ -486,6 +486,25 @@ fn call_image_outputs_are_pinned() {
     assert_eq!(output_hash(&many_states(3)), PIN_MANY3);
 }
 
+/// Bodies whose outputs or `if` arms are leaves: a bare constant, and a parameter and a
+/// constant as the arm of an `if`, called at whole parameters and at non-integer states.
+const LEAVES: &str = "par k=4\n\
+    z(n)=2.5\n\
+    c(n)=if(n<1)then(k)else(c(n-1))\n\
+    q(n)=if(n<1)then(0.25)else(q(n-1)*0.5)\n\
+    x'=z(k)*c(k)-q(k)*x\n\
+    y'=c(x)+z(y)*y-q(y)\n\
+    done\n";
+
+const PIN_LEAVES: u64 = 6493116463752389308;
+
+/// Pins the outputs of bodies that return leaves, taken on the evaluator that stores every
+/// leaf (commit 3a3cea6), so a change to how leaves are read cannot move a bit.
+#[test]
+fn leaf_bodies_are_pinned() {
+    assert_eq!(output_hash(LEAVES), PIN_LEAVES);
+}
+
 /// Peak memory of compiling every kind of a large recursive model. Run with
 /// `cargo test --release -p pc-jit --test recursion -- --ignored --nocapture call_image_memory`
 /// under `/usr/bin/time -v`.
