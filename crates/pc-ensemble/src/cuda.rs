@@ -1424,12 +1424,12 @@ fn session(
         let (packed, ran) = match job.precision {
             Precision::Single => {
                 let packed = pack_in::<f32>(sub, checked, tape, layout);
-                launch_all(ctx, kernels, packed, shape, cancel)
+                launch_all(ctx, kernels, packed, shape, cancel, device)
                     .and_then(|(packed, ran)| Ok((packed.finish(label.clone())?, ran)))?
             }
             Precision::Double => {
                 let packed = pack_in::<f64>(sub, checked, tape, layout);
-                launch_all(ctx, kernels, packed, shape, cancel)
+                launch_all(ctx, kernels, packed, shape, cancel, device)
                     .and_then(|(packed, ran)| Ok((packed.finish(label.clone())?, ran)))?
             }
         };
@@ -1488,7 +1488,11 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
     mut packed: Packed<T>,
     (layout, stack_len, precision): Shape,
     cancel: &AtomicBool,
+    device: &DeviceInfo,
 ) -> Result<(Packed<T>, StackRan), EnsembleError> {
+    // Only the fault hooks of the test feature name the device.
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = device;
     let stream = ctx.default_stream();
     let rc = stream
         .clone_htod(packed.rc.as_slice())
@@ -1546,7 +1550,7 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
     })?;
     // With the test feature, a launch of 0 blocks is invalid and the driver reports it.
     #[cfg(feature = "fault-injection")]
-    let blocks = if crate::fault::take_launch_fault() {
+    let blocks = if crate::fault::take_launch_fault_for(device.backend, device.index) {
         0
     } else {
         blocks
@@ -1572,7 +1576,7 @@ fn launch_all<T: Real + DeviceRepr + ValidAsZeroBits>(
      -> Result<Duration, EnsembleError> {
         let started = Instant::now();
         #[cfg(feature = "fault-injection")]
-        if crate::fault::take_panic_fault() {
+        if crate::fault::take_panic_fault_for(device.backend, device.index) {
             panic!("injected panic in launch");
         }
         {

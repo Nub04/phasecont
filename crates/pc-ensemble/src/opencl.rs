@@ -538,6 +538,7 @@ fn session(
             (group, handle.max_alloc, memory, stack_len, job.stack),
             pack_in::<f32>(sub, checked, tape, layout),
             cancel,
+            info,
         )
         .and_then(|packed| packed.finish(label.clone())),
         Precision::Double => launch_all(
@@ -547,6 +548,7 @@ fn session(
             (group, handle.max_alloc, memory, stack_len, job.stack),
             pack_in::<f64>(sub, checked, tape, layout),
             cancel,
+            info,
         )
         .and_then(|packed| packed.finish(label.clone())),
     })
@@ -694,7 +696,11 @@ fn launch_all<T: Real>(
     (group, max_alloc, memory, stack_len, stack): (usize, u64, Option<u64>, usize, StackLayout),
     mut packed: Packed<T>,
     cancel: &AtomicBool,
+    device: &DeviceInfo,
 ) -> Result<Packed<T>, EnsembleError> {
+    // Only the fault hooks of the test feature name the device.
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = device;
     let size = |len: usize, each: usize| (len * each) as u64;
     let t = std::mem::size_of::<T>();
     check_alloc(
@@ -762,7 +768,7 @@ fn launch_all<T: Real>(
     // With the test feature, a work group far above the device limit is invalid and the
     // driver reports it.
     #[cfg(feature = "fault-injection")]
-    let (global, local) = if crate::fault::take_launch_fault() {
+    let (global, local) = if crate::fault::take_launch_fault_for(device.backend, device.index) {
         ([group << 24], [group << 24])
     } else {
         (global, local)
@@ -770,7 +776,7 @@ fn launch_all<T: Real>(
     drive(&mut packed.ctl, packed.members, cancel, |steps, ctl| {
         let started = Instant::now();
         #[cfg(feature = "fault-injection")]
-        if crate::fault::take_panic_fault() {
+        if crate::fault::take_panic_fault_for(device.backend, device.index) {
             panic!("injected panic in launch");
         }
         let steps: cl_ulong = steps;
