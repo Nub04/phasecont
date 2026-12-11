@@ -34,16 +34,66 @@ fn serial() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Counts the allocations of one exact size, for test 12.
+/// Counts the allocations of two exact sizes and follows the buffers of the parts, for test 12.
 struct Counting;
 
 static WATCH: AtomicUsize = AtomicUsize::new(0);
 static EXACT: AtomicUsize = AtomicUsize::new(0);
+static WATCH_2: AtomicUsize = AtomicUsize::new(0);
+static EXACT_2: AtomicUsize = AtomicUsize::new(0);
 
 fn note(size: usize) {
     let watch = WATCH.load(Ordering::Relaxed);
     if watch != 0 && size == watch {
         EXACT.fetch_add(1, Ordering::Relaxed);
+    }
+    let watch = WATCH_2.load(Ordering::Relaxed);
+    if watch != 0 && size == watch {
+        EXACT_2.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// The parts that are alive, from the moment a runner builds one to the moment its state
+/// buffer is freed. The allocator tells when that is, so the coordinator needs no counter of
+/// its own. A part is known by the address of its `states` buffer.
+const PART_SLOTS: usize = 16;
+static PART_TRACKING: AtomicBool = AtomicBool::new(false);
+static PART_ADDRS: [AtomicUsize; PART_SLOTS] = [const { AtomicUsize::new(0) }; PART_SLOTS];
+static PARTS_ALIVE: AtomicUsize = AtomicUsize::new(0);
+static PARTS_PEAK: AtomicUsize = AtomicUsize::new(0);
+static PARTS_UNTRACKED: AtomicUsize = AtomicUsize::new(0);
+
+/// Called by a fake runner when it has built `part`.
+fn part_built(part: &EnsembleResult) {
+    if !PART_TRACKING.load(Ordering::SeqCst) {
+        return;
+    }
+    let addr = part.states.as_ptr() as usize;
+    let slot = PART_ADDRS.iter().find(|s| {
+        s.compare_exchange(0, addr, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    });
+    if slot.is_none() {
+        PARTS_UNTRACKED.fetch_add(1, Ordering::SeqCst);
+        return;
+    }
+    let alive = PARTS_ALIVE.fetch_add(1, Ordering::SeqCst) + 1;
+    PARTS_PEAK.fetch_max(alive, Ordering::SeqCst);
+}
+
+/// Called by the allocator on every free. A scan of a few atomics, and only while a test
+/// follows the parts.
+fn buffer_freed(addr: usize) {
+    if PART_TRACKING.load(Ordering::Relaxed) {
+        for slot in &PART_ADDRS {
+            if slot
+                .compare_exchange(addr, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                PARTS_ALIVE.fetch_sub(1, Ordering::SeqCst);
+                break;
+            }
+        }
     }
 }
 
@@ -58,6 +108,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        buffer_freed(ptr as usize);
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -84,9 +135,48 @@ fn dev(backend: Backend, index: usize) -> DeviceInfo {
     }
 }
 
+/// How many fake lane closures (prepare or run) are executing right now, over all lanes. A
+/// drop guard counts a closure from its entry to its exit, also when it panics, so a lane
+/// thread that is still inside one after the call returned shows here on every OS.
+static IN_LANE: AtomicUsize = AtomicUsize::new(0);
+
+struct InLane;
+
+impl InLane {
+    fn enter() -> InLane {
+        IN_LANE.fetch_add(1, Ordering::SeqCst);
+        InLane
+    }
+}
+
+impl Drop for InLane {
+    fn drop(&mut self) {
+        IN_LANE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `Lane::new` with the closures counted in `IN_LANE`. Every lane of these tests is built here.
+fn fake_lane<'a>(
+    device: DeviceInfo,
+    prepare: impl Fn(&Job<'_>, &AtomicBool) -> Result<(), EnsembleError> + Send + Sync + 'a,
+    run: impl Fn(&Job<'_>, &AtomicBool) -> Result<EnsembleResult, EnsembleError> + Send + Sync + 'a,
+) -> Lane<'a> {
+    Lane::new(
+        device,
+        move |probe, stop| {
+            let _in = InLane::enter();
+            prepare(probe, stop)
+        },
+        move |sub, stop| {
+            let _in = InLane::enter();
+            run(sub, stop)
+        },
+    )
+}
+
 /// A lane that runs the CPU backend with its own launch length and group size.
 fn cpu_lane<'a>(index: usize, steps_per_launch: u64, lanes: usize) -> Lane<'a> {
-    Lane::new(
+    fake_lane(
         dev(Backend::Cpu, index),
         |_, _| Ok(()),
         move |job, cancel| run_cpu_lanes(job, steps_per_launch, cancel, lanes),
@@ -98,7 +188,7 @@ fn lane_of<'a>(
     index: usize,
     run: impl Fn(&Job<'_>, &AtomicBool) -> Result<EnsembleResult, EnsembleError> + Send + Sync + 'a,
 ) -> Lane<'a> {
-    Lane::new(dev(Backend::Cpu, index), |_, _| Ok(()), run)
+    fake_lane(dev(Backend::Cpu, index), |_, _| Ok(()), run)
 }
 
 fn plain(job: &Job<'_>, cancel: &AtomicBool) -> Result<EnsembleResult, EnsembleError> {
@@ -154,38 +244,52 @@ fn same(a: &EnsembleResult, b: &EnsembleResult, what: &str) {
     assert_eq!(a.rejected, b.rejected, "{what}: rejected");
 }
 
-/// The threads named `pc-lane-*` that are alive. A joined thread can show in `/proc` for a
-/// moment after its `join` returns, so this waits up to 2 s for the count to reach 0; a thread
-/// that outlives the call stays in the count. Only Linux has the list; elsewhere it is 0.
+/// The lane closures still running (`IN_LANE`, on every OS), plus on Linux the threads named
+/// `pc-lane-*` that are alive. The count is 0 when no lane thread outlives the call.
+///
+/// The `/proc` part is an extra check that only Linux has, and it also sees a lane thread that
+/// is past its last closure. A joined thread can show in `/proc` for a moment after its `join`
+/// returns, so it waits up to 2 s for that count to reach 0; a thread that outlives the call
+/// stays in the count.
 fn live_lane_threads() -> usize {
-    #[cfg(target_os = "linux")]
-    {
-        let count = || {
-            let names = std::fs::read_dir("/proc/self/task")
-                .expect("read /proc/self/task")
-                .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("comm")).ok());
-            names.filter(|n| n.starts_with("pc-lane-")).count()
-        };
-        let end = Instant::now() + Duration::from_secs(2);
-        loop {
-            let n = count();
-            if n == 0 || Instant::now() > end {
-                return n;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+    IN_LANE.load(Ordering::SeqCst) + proc_lane_threads()
+}
+
+#[cfg(target_os = "linux")]
+fn proc_lane_threads() -> usize {
+    let count = || {
+        let names = std::fs::read_dir("/proc/self/task")
+            .expect("read /proc/self/task")
+            .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("comm")).ok());
+        names.filter(|n| n.starts_with("pc-lane-")).count()
+    };
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        let n = count();
+        if n == 0 || Instant::now() > end {
+            return n;
         }
+        std::thread::sleep(Duration::from_millis(5));
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        0
-    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn proc_lane_threads() -> usize {
+    0
 }
 
 /// What a prepare saw: members, per-member parameter values, precision, math and step limit.
 type Probe = (usize, usize, Precision, Math, u32);
 
 fn run_ok(job: &Job<'_>, lanes: &[Lane<'_>], schedule: &Schedule, chunk_min: usize) -> MultiRun {
-    run_lanes_with(job, lanes, schedule, chunk_min, &AtomicBool::new(false)).expect("multi run")
+    let r = run_lanes_with(job, lanes, schedule, chunk_min, &AtomicBool::new(false))
+        .expect("multi run");
+    assert_eq!(
+        IN_LANE.load(Ordering::SeqCst),
+        0,
+        "a lane closure was still running when the call returned"
+    );
+    r
 }
 
 // ---------------------------------------------------------------------------------------
@@ -482,6 +586,21 @@ fn the_static_split_refuses_shares_it_cannot_cut() {
 }
 
 #[test]
+fn the_static_split_cuts_finite_shares_whose_sum_overflows() {
+    let _g = serial();
+    // Each share is finite, but their sum is past `f64::MAX`.
+    assert_eq!(static_split(10, &[1e308, 1e308]).unwrap(), [5, 5]);
+    assert_eq!(static_split(11, &[1e308, 1e308]).unwrap(), [6, 5]);
+    assert_eq!(
+        static_split(9, &[f64::MAX, f64::MAX, f64::MAX]).unwrap(),
+        [3, 3, 3]
+    );
+    // The proportion survives the rescale: 1:3 of 8 members.
+    assert_eq!(static_split(8, &[0.5e308, 1.5e308]).unwrap(), [2, 6]);
+    assert_eq!(static_split(8, &[f64::MAX, 0.0]).unwrap(), [8, 0]);
+}
+
+#[test]
 fn the_chunk_rule_matches_its_formula() {
     let _g = serial();
     // clamp(ceil(R w / (2 sum w)), floor, R) while more than floor * D members are left.
@@ -704,7 +823,7 @@ fn a_failing_prepare_is_handled_like_a_failing_chunk() {
     let j = small_job(&m, &x0, 50);
     // Lane 0 waits in prepare until the run stops; lane 1 fails to compile.
     let lanes = [
-        Lane::new(
+        fake_lane(
             dev(Backend::Cpu, 0),
             |_, stop| {
                 hold_until(stop);
@@ -712,7 +831,7 @@ fn a_failing_prepare_is_handled_like_a_failing_chunk() {
             },
             plain,
         ),
-        Lane::new(
+        fake_lane(
             dev(Backend::Cpu, 1),
             |_, _| Err(EnsembleError::GpuCompile("bad kernel".into())),
             plain,
@@ -731,7 +850,7 @@ fn a_failing_prepare_is_handled_like_a_failing_chunk() {
     for _ in 0..50 {
         let both = Barrier::new(2);
         let lanes = [
-            Lane::new(
+            fake_lane(
                 dev(Backend::Cpu, 0),
                 |_, _| {
                     both.wait();
@@ -739,7 +858,7 @@ fn a_failing_prepare_is_handled_like_a_failing_chunk() {
                 },
                 plain,
             ),
-            Lane::new(
+            fake_lane(
                 dev(Backend::Cpu, 1),
                 |_, _| {
                     both.wait();
@@ -797,7 +916,7 @@ fn a_panic_in_a_lane_is_a_launch_error_and_the_next_call_runs() {
     // A panic in prepare is the same error.
     let lanes = [
         cpu_lane(0, u64::MAX, 1),
-        Lane::new(
+        fake_lane(
             dev(Backend::Cpu, 1),
             |_, _| panic!("boom in prepare"),
             plain,
@@ -875,7 +994,7 @@ fn a_flag_set_before_the_call_runs_nothing_not_even_prepare() {
     let j = small_job(&m, &x0, 100);
     let ran = AtomicUsize::new(0);
     let lanes = [0, 1].map(|i| {
-        Lane::new(
+        fake_lane(
             dev(Backend::Cpu, i),
             |_, _| {
                 ran.fetch_add(1, Ordering::SeqCst);
@@ -1073,7 +1192,7 @@ fn every_lane_takes_a_chunk_whatever_its_speed() {
     // Per member delays of 1, 10 and 100 microseconds, and a prepare of 40 ms on the slowest,
     // so the others could empty the queue before it is ready.
     let lane = |i: usize, per_member: u64, prepare_ms: u64| {
-        Lane::new(
+        fake_lane(
             dev(Backend::Cpu, i),
             move |_, _| {
                 std::thread::sleep(Duration::from_millis(prepare_ms));
@@ -1164,11 +1283,25 @@ fn a_fault_armed_for_one_device_does_not_fail_a_launch_on_another() {
 // ---------------------------------------------------------------------------------------
 // 12. Host memory
 
+/// A CPU lane whose runner reports every part it builds to `part_built`.
+fn tracked_lane<'a>(index: usize, steps_per_launch: u64, lanes: usize) -> Lane<'a> {
+    fake_lane(
+        dev(Backend::Cpu, index),
+        |_, _| Ok(()),
+        move |job, cancel| {
+            let part = run_cpu_lanes(job, steps_per_launch, cancel, lanes)?;
+            part_built(&part);
+            Ok(part)
+        },
+    )
+}
+
 #[test]
 fn the_merge_is_allocated_once_and_at_most_one_part_per_lane_is_alive() {
     let _g = serial();
     let m = build_model(VDP);
-    // 40,009 members of 2 states, one output time: a merged state column of 640,144 bytes.
+    // 40,009 members of 2 states, one output time: a merged state column of 640,144 bytes and
+    // a merged `t_reached` column of 320,072 bytes. No part has either size.
     let members = 40_009;
     let x0 = x0s(members);
     let j = job(
@@ -1181,20 +1314,32 @@ fn the_merge_is_allocated_once_and_at_most_one_part_per_lane_is_alive() {
         Precision::Double,
     );
     let lanes = [
-        cpu_lane(0, u64::MAX, 4),
-        cpu_lane(1, 16, 2),
-        cpu_lane(2, 65_536, 1),
+        tracked_lane(0, u64::MAX, 4),
+        tracked_lane(1, 16, 2),
+        tracked_lane(2, 65_536, 1),
     ];
-    let states_bytes = members * 2 * 8;
     EXACT.store(0, Ordering::SeqCst);
-    WATCH.store(states_bytes, Ordering::SeqCst);
+    EXACT_2.store(0, Ordering::SeqCst);
+    PARTS_ALIVE.store(0, Ordering::SeqCst);
+    PARTS_PEAK.store(0, Ordering::SeqCst);
+    PARTS_UNTRACKED.store(0, Ordering::SeqCst);
+    WATCH.store(members * 2 * 8, Ordering::SeqCst);
+    WATCH_2.store(members * 8, Ordering::SeqCst);
+    PART_TRACKING.store(true, Ordering::SeqCst);
     let r = run_lanes_with(&j, &lanes, &Schedule::Dynamic, 1000, &NO_CANCEL());
+    PART_TRACKING.store(false, Ordering::SeqCst);
     WATCH.store(0, Ordering::SeqCst);
+    WATCH_2.store(0, Ordering::SeqCst);
     let r = r.expect("multi run");
     assert_eq!(
         EXACT.load(Ordering::SeqCst),
         1,
-        "the merged column was allocated more than once"
+        "the merged state column was allocated more than once"
+    );
+    assert_eq!(
+        EXACT_2.load(Ordering::SeqCst),
+        1,
+        "the merged t_reached column was allocated more than once"
     );
     assert_eq!(r.result.states.len(), members * 2);
     assert_eq!(
@@ -1202,10 +1347,32 @@ fn the_merge_is_allocated_once_and_at_most_one_part_per_lane_is_alive() {
         members * 2,
         "the column was grown after it was allocated"
     );
+    assert_eq!(
+        r.result.t_reached.capacity(),
+        members,
+        "the t_reached column was grown after it was allocated"
+    );
+    // A part counts from the moment its runner built it until its buffer was freed, so a
+    // coordinator that kept the parts and merged at the end would show more than one per lane.
+    let peak = PARTS_PEAK.load(Ordering::SeqCst);
+    assert_eq!(
+        PARTS_UNTRACKED.load(Ordering::SeqCst),
+        0,
+        "more parts than slots"
+    );
     assert!(
-        r.peak_parts >= 1 && r.peak_parts <= lanes.len(),
-        "{} parts at once",
-        r.peak_parts
+        r.lanes.iter().map(|l| l.chunks).sum::<usize>() > lanes.len(),
+        "the run must have more chunks than lanes for the count to mean anything"
+    );
+    assert!(
+        (1..=lanes.len()).contains(&peak),
+        "{peak} parts alive at once, for {} lanes",
+        lanes.len()
+    );
+    assert_eq!(
+        PARTS_ALIVE.load(Ordering::SeqCst),
+        0,
+        "a part was still alive after the call"
     );
     same(&r.result, &plain(&j, &NO_CANCEL()).unwrap(), "memory");
 }
@@ -1306,7 +1473,7 @@ fn prepare_gets_a_job_of_one_member_and_one_step() {
     j.params = Params::PerMember(&mu);
     j.output = Output::Samples(vec![0.25, 0.5]);
     let seen: Mutex<Vec<Probe>> = Mutex::new(Vec::new());
-    let lanes = [Lane::new(
+    let lanes = [fake_lane(
         dev(Backend::Cpu, 0),
         |p, _| {
             let params = match p.params {

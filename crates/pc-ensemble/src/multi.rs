@@ -28,7 +28,7 @@
 //! failover and no retry.
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -151,8 +151,6 @@ pub struct MultiRun {
     /// The lane index (position in the lane list) of every member.
     pub ran_on: Vec<u8>,
     pub lanes: Vec<LaneStats>,
-    /// The most parts that were alive at once: returned by a lane and not yet placed.
-    pub peak_parts: usize,
 }
 
 /// The first guess of the smallest chunk: `max(4096, members / (8 * lanes))`. MG7 decides the
@@ -213,11 +211,21 @@ pub fn static_split(members: usize, shares: &[f64]) -> Result<Vec<usize>, Ensemb
             "a share must be finite and not negative, got {s}"
         )));
     }
+    // Finite shares can still sum past `f64::MAX`. Then every share is divided by the largest
+    // one first, which leaves a sum of at most the share count. Otherwise the divisor is 1.
+    let sum: f64 = shares.iter().sum();
+    let scale = if sum.is_finite() {
+        1.0
+    } else {
+        shares.iter().copied().fold(0.0, f64::max)
+    };
+    let shares: Vec<f64> = shares.iter().map(|s| s / scale).collect();
     let total: f64 = shares.iter().sum();
     if !(total.is_finite() && total > 0.0) {
         return Err(bad("the shares must sum to a positive finite number".into()));
     }
-    let quota: Vec<f64> = shares.iter().map(|s| members as f64 * s / total).collect();
+    // Divide first: `s / total` is at most 1, so a quota cannot overflow.
+    let quota: Vec<f64> = shares.iter().map(|s| s / total * members as f64).collect();
     let mut size: Vec<usize> = quota
         .iter()
         .map(|q| (q.floor() as usize).min(members))
@@ -470,8 +478,6 @@ struct Shared<'a, 'j> {
     /// The block of each lane of a static run.
     blocks: Option<Vec<Range<usize>>>,
     merge: Mutex<Merge>,
-    alive: AtomicUsize,
-    peak: AtomicUsize,
 }
 
 /// The merged result, filled by the lanes.
@@ -564,11 +570,8 @@ impl Shared<'_, '_> {
         let started = Instant::now();
         let part = (lane.run)(&sub, &self.stop).map_err(|e| lane.named(e))?;
         let seconds = started.elapsed().as_secs_f64();
-        let alive = self.alive.fetch_add(1, Ordering::SeqCst) + 1;
-        self.peak.fetch_max(alive, Ordering::SeqCst);
-        let placed = self.place(i, range.clone(), part);
-        self.alive.fetch_sub(1, Ordering::SeqCst);
-        placed.map_err(|e| lane.named(e))?;
+        self.place(i, range.clone(), part)
+            .map_err(|e| lane.named(e))?;
         stats.members += range.len();
         stats.chunks += 1;
         stats.busy_seconds += seconds;
@@ -720,8 +723,6 @@ pub fn run_lanes_with(
             ran_on: vec![0; job.members],
             labels: vec![None; lanes.len()],
         }),
-        alive: AtomicUsize::new(0),
-        peak: AtomicUsize::new(0),
     };
     let outcomes = run_threads(&shared);
     finish(shared, outcomes)
@@ -827,7 +828,6 @@ fn run_threads(shared: &Shared<'_, '_>) -> Vec<Outcome> {
 /// Picks the error of the run or builds its result.
 fn finish(shared: Shared<'_, '_>, outcomes: Vec<Outcome>) -> Result<MultiRun, EnsembleError> {
     let caller_set = shared.caller.load(Ordering::SeqCst);
-    let peak_parts = shared.peak.load(Ordering::SeqCst);
     let merge = shared
         .merge
         .into_inner()
@@ -866,6 +866,5 @@ fn finish(shared: Shared<'_, '_>, outcomes: Vec<Outcome>) -> Result<MultiRun, En
         result,
         ran_on: merge.ran_on,
         lanes,
-        peak_parts,
     })
 }
