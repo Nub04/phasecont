@@ -1,107 +1,32 @@
-# Checks for every push and pull request. macos-jit.yml stays as the separate
-# hardened-runtime probe, and release.yml builds the release package.
-#
-# Every job runs on a GitHub-hosted runner, so a pull request from a fork never
-# runs on a machine of ours. Every third-party action is pinned by commit SHA,
-# and no checkout keeps the token in .git/config.
+# Probe branch only, never merged: build 9e74bcc (with the pin tests of the
+# 1.0.0 fixes copied in) and this commit on the same runner, run the same pin
+# tests in both and diff every printed hash. Equal output means the fixes keep
+# the bits of 9e74bcc on that machine, whatever the pinned constants say.
 name: ci
 
 on:
-  push:
-    branches: [main, "phase*"]
-  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "17 3 * * *"
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run of its older commit. Every other
-# run (push, schedule, manual) gets a group of its own, since a group holds at
-# most one pending run and a newer pending run would replace an older one.
-concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
 
 jobs:
-  # macos-15-intel is the last Intel Mac runner. It carries the Intel Mac build
-  # (x86_64-apple-darwin) for as long as GitHub offers it, and fail-fast: false
-  # keeps a failure there from cancelling the other platforms.
-  rust:
-    if: github.event_name != 'schedule'
+  probe:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+        include:
+          - { os: ubuntu-latest, toolchain: "1.99.1" }
+          - { os: ubuntu-24.04-arm, toolchain: "1.99.1" }
+          - { os: macos-latest, toolchain: "1.99.1" }
+          - { os: macos-15-intel, toolchain: "1.99.1" }
+          - { os: windows-latest, toolchain: "1.99.1" }
+          - { os: windows-11-arm, toolchain: "1.99.1" }
+          - { os: windows-latest, toolchain: "1.99.1-x86_64-pc-windows-gnu", gnu: true }
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-          components: rustfmt, clippy
-      - run: rustc -vV
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast
-      - name: Install cargo-deny
-        if: matrix.os == 'ubuntu-latest'
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
-        with:
-          tool: cargo-deny
-      - name: Check licenses and advisories
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo deny check
-
-  # arm64 Linux (the CPU of DGX Spark) and Windows on Arm. continue-on-error keeps
-  # the job from blocking a merge while it is new. The bench must give the same bit
-  # hashes as on x86_64, since the CPU path rounds every operation the same way.
-  rust-arm:
-    if: github.event_name != 'schedule'
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-          components: clippy
-      - run: rustc -vV
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --no-fail-fast
-      - name: Check the bench bit hashes
-        shell: bash
-        run: |
-          cargo run --release --locked -p pc-cli -- ensemble --bench --members 100000 --case vdp-rk4 > bench.json
-          scripts/check-bench-bits bench.json
-
-  # The release pckern.dll and pc-cli.exe are built for x86_64-pc-windows-gnu, and
-  # code under cfg(target_env = "gnu") (the libm powers of the solo DP5 in
-  # pc-engine) builds on that target only, so the msvc leg of the rust job never
-  # compiles it. This job runs clippy and the tests with the gnu host toolchain.
-  # GitHub sets CI on every runner, so the hashes pinned to the dev machine
-  # compare their counts only, as on the other legs. continue-on-error keeps the
-  # job from blocking a merge until it has been green for a week of pushes on
-  # the pinned MinGW (see "x87 precision on windows-gnu" in docs/STATUS.md).
-  # The job links with MinGW-Builds 16.2.0 (mingw-w64 v14, msvcrt), pinned by
-  # SHA256, because Rust's windows-gnu std links msvcrt and the MinGW of the
-  # runner image (15.2.0 ucrt on 2026-11-25) changes with the image.
-  rust-windows-gnu:
-    if: github.event_name != 'schedule'
-    continue-on-error: true
-    runs-on: windows-latest
     defaults:
       run:
         shell: bash
@@ -109,19 +34,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.99.1-x86_64-pc-windows-gnu
-          components: clippy
-      - name: Check that the gnu host toolchain is the one in use
-        id: host
-        run: |
-          set -eu
-          rustc -vV
-          rustc -vV | grep -qx 'host: x86_64-pc-windows-gnu'
-          cargo -vV | grep -qx 'host: x86_64-pc-windows-gnu'
-      # The archive and the extracted tree each get a new directory.
+          toolchain: ${{ matrix.toolchain }}
       - name: Install the pinned MinGW
+        if: matrix.gnu
         env:
           MINGW_URL: https://github.com/niXman/mingw-builds-binaries/releases/download/16.2.0-rt_v14-rev1/x86_64-16.2.0-release-posix-seh-msvcrt-rt_v14-rev1.7z
           MINGW_SHA256: a3cfb25037981ea1cd2f4e5452fa45c700b20fffc311e5d78de90dedd142b73a
@@ -139,520 +57,32 @@ jobs:
           cygpath -w "$bin" >> "$GITHUB_PATH"
           echo "MINGW_BIN=$bin" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(cygpath -w "$bin/gcc.exe")" >> "$GITHUB_ENV"
-      # rustc links with the gcc that the linker variable names, and the AOT C
-      # tests run the gcc on PATH, so both must be the pinned one, and a
-      # program it links must import msvcrt.dll and no part of the ucrt.
-      - name: Check that the pinned msvcrt MinGW is the one in use
-        id: pin
+      - name: Machine
         run: |
-          set -euo pipefail
-          lc() { cygpath -m "$1" | tr '[:upper:]' '[:lower:]'; }
-          for tool in gcc objdump; do
-            got="$(type -P "$tool" || true)"
-            if [[ "$(lc "${got%.exe}")" != "$(lc "$MINGW_BIN/$tool")" ]]; then
-              echo "$tool on PATH is '$got', expected the one in $MINGW_BIN" >&2
-              exit 1
-            fi
-          done
-          if [[ "$(lc "$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER")" != "$(lc "$MINGW_BIN/gcc.exe")" ]]; then
-            echo "linker is '$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER', expected $MINGW_BIN/gcc.exe" >&2
-            exit 1
-          fi
-          gcc --version | head -n1
-          test "$(gcc -dumpfullversion)" = 16.2.0
-          macros="$(echo '#include <stdio.h>' | gcc -dM -E -x c -)"
-          grep -E '__MSVCRT_VERSION__' <<<"$macros"
-          if grep -qE '^#define _UCRT\b' <<<"$macros"; then
-            echo "gcc defines _UCRT, expected an msvcrt toolchain" >&2
-            exit 1
-          fi
-          t="$(cygpath -u "$RUNNER_TEMP")/crt-check"
-          mkdir "$t"
-          printf '#include <stdio.h>\nint main(void) { puts("crt-check: ok"); return 0; }\n' > "$t/crt.c"
-          gcc -O1 -o "$t/crt.exe" "$t/crt.c"
-          imports="$(objdump -p "$t/crt.exe" | grep 'DLL Name')"
-          echo "$imports"
-          grep -qi 'msvcrt\.dll' <<<"$imports"
-          if grep -qiE 'ucrtbase|api-ms-win-crt' <<<"$imports"; then
-            echo "crt.exe imports the ucrt" >&2
-            exit 1
-          fi
-          "$t/crt.exe"
-      - name: Report the x87 path in std
-        if: ${{ steps.host.outcome == 'success' }}
-        continue-on-error: true
-        run: cargo test --locked -p pc-ir --test x87_control_word -- --nocapture
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      # Runs when clippy fails, but not on a wrong host or a wrong MinGW.
-      - run: cargo test --locked --no-fail-fast
-        if: ${{ !cancelled() && steps.host.outcome == 'success' && steps.pin.outcome == 'success' }}
-
-  # The nightly run checks the lock file against the RustSec advisory database, so an
-  # advisory published after the last push still shows up within a day.
-  advisories:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
-        with:
-          tool: cargo-deny
-      - run: cargo deny check advisories
-
-  # The VS Code extension and the pc-lsp server it starts. This job builds one .vsix
-  # per platform with vsce, a dev-only build tool (docs/STATUS.md lists its licence
-  # exception). It does not publish to the Marketplace. The darwin-x64 server is
-  # cross built on the Apple silicon runner and is packaged without being started.
-  vscode:
-    if: github.event_name != 'schedule'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - id: linux-x64
-            os: ubuntu-latest
-            exe: pc-lsp
-            run_server: true
-          - id: win32-x64
-            os: windows-latest
-            exe: pc-lsp.exe
-            run_server: true
-          - id: darwin-arm64
-            os: macos-latest
-            exe: pc-lsp
-            run_server: true
-          - id: darwin-x64
-            os: macos-latest
-            exe: pc-lsp
-            rust_target: x86_64-apple-darwin
-            run_server: false
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-          targets: ${{ matrix.rust_target }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-      - name: Build pc-lsp
-        env:
-          RUST_TARGET: ${{ matrix.rust_target }}
+          rustc -vV
+          uname -a
+          case "$RUNNER_OS" in
+            Linux) grep -m1 'model name' /proc/cpuinfo || true
+                   tr ' ' '\n' < /proc/cpuinfo | grep -xE 'avx2|fma|avx512f|asimd|sve' | sort -u | tr '\n' ' '; echo
+                   ldd --version 2>&1 | sed -n 1p ;;
+            macOS) sysctl -n machdep.cpu.brand_string; sysctl hw.optional 2>/dev/null | grep -iE 'avx2|avx512f|fma|neon' || true; sw_vers ;;
+            Windows) powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name; [Environment]::OSVersion.VersionString" ;;
+          esac
+      - name: Base tree with the pin tests of the fixes
         run: |
-          set -eu
-          if [ -n "$RUST_TARGET" ]; then
-            cargo build --release -p pc-lsp --target "$RUST_TARGET"
+          git worktree add --detach ../base 9e74bcc
+          cp -r probe/overlay/. ../base/
+          git -C ../base status --short
+      - name: Pins at this commit
+        run: bash probe/run.sh "$PWD" "$RUNNER_TEMP/head.txt"
+      - name: Pins at 9e74bcc
+        run: bash probe/run.sh "$PWD/../base" "$RUNNER_TEMP/base.txt"
+      - name: Compare
+        run: |
+          cat "$RUNNER_TEMP/head.txt"
+          if diff "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt"; then
+            echo "PROBE OUTPUTS IDENTICAL"
           else
-            cargo build --release -p pc-lsp
-          fi
-      - name: Place the server and check that it starts
-        env:
-          ID: ${{ matrix.id }}
-          EXE: ${{ matrix.exe }}
-          RUST_TARGET: ${{ matrix.rust_target }}
-          RUN_SERVER: ${{ matrix.run_server }}
-        run: |
-          set -eu
-          if [ -n "$RUST_TARGET" ]; then
-            built="target/$RUST_TARGET/release/$EXE"
-          else
-            built="target/release/$EXE"
-          fi
-          mkdir -p "editors/vscode/server/$ID"
-          cp "$built" "editors/vscode/server/$ID/$EXE"
-          if [ "$RUN_SERVER" = "true" ]; then
-            "editors/vscode/server/$ID/$EXE" --version
-          fi
-      - name: Install the npm packages without running install scripts
-        working-directory: editors/vscode
-        run: npm ci --ignore-scripts
-      - name: Typecheck and run the tests
-        working-directory: editors/vscode
-        run: npm test
-      - name: Build the .vsix
-        working-directory: editors/vscode
-        env:
-          ID: ${{ matrix.id }}
-        run: |
-          set -eu
-          mkdir -p ../../build
-          npx --no-install vsce package --no-dependencies --target "$ID" --out ../../build/
-      - name: Check what the .vsix holds
-        working-directory: editors/vscode
-        env:
-          ID: ${{ matrix.id }}
-          EXE: ${{ matrix.exe }}
-        run: |
-          # vsce ls prints the files that go into the package, one per line, and runs the
-          # same ignore rules as vsce package. It needs no unzip, which Windows runners lack.
-          set -eu
-          ls ../../build/*.vsix
-          list=$(npx --no-install vsce ls --no-dependencies)
-          echo "$list"
-          if grep -q node_modules <<<"$list"; then
-            echo "node_modules is inside the .vsix" >&2
+            echo "PROBE OUTPUTS DIFFER"
             exit 1
           fi
-          grep -qx "server/$ID/$EXE" <<<"$list"
-          grep -qx 'dist/extension.js' <<<"$list"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vscode-extension-${{ matrix.id }}
-          path: build/*.vsix
-          if-no-files-found: error
-
-  # The cross build runs in a digest-pinned Fedora 45 container with the MinGW
-  # versions that scripts/mingw-fedora pins (msvcrt), the same set as the dev
-  # machine, so CI, the release and local builds link the same CRT and libgcc.
-  pckern-win:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Install the host tools
-        run: |
-          pkgs=(gcc git-core tar gzip findutils gawk diffutils)
-          command -v curl >/dev/null || pkgs+=(curl)
-          dnf install -y --setopt=install_weak_deps=False "${pkgs[@]}"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-          targets: x86_64-pc-windows-gnu
-      - name: Install the pinned MinGW
-        run: scripts/mingw-fedora install
-      - name: Cross build pckern.dll
-        run: |
-          # Replace the checkout and cargo home paths, so the DLL holds no
-          # path of the runner. The flags apply to the Windows target only.
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-          cargo build --release --locked --target x86_64-pc-windows-gnu -p pc-ffi
-      - name: Build pc-cli for the host
-        run: cargo build --release --locked -p pc-cli
-      - name: Check the DLL imports and host paths
-        run: |
-          target/release/pc-cli dll-imports target/x86_64-pc-windows-gnu/release/pckern.dll
-          scripts/check-host-paths target/x86_64-pc-windows-gnu/release/pckern.dll
-      - name: Check that the DLL links no x87 math functions
-        run: scripts/check-x87-math target/x86_64-pc-windows-gnu/release/pckern.dll
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pckern-win64
-          path: target/x86_64-pc-windows-gnu/release/pckern.dll
-          if-no-files-found: error
-      - name: Cross build pc-cli.exe for the Prism job
-        run: |
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-          cargo build --release --locked --target x86_64-pc-windows-gnu -p pc-cli
-      - name: Check that pc-cli.exe links no x87 math functions
-        run: scripts/check-x87-math target/x86_64-pc-windows-gnu/release/pc-cli.exe
-      - name: Check that pc-cli.exe sets the main thread x87 control word
-        run: scripts/check-fpreset target/x86_64-pc-windows-gnu/release/pc-cli.exe
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pc-cli-win64
-          path: target/x86_64-pc-windows-gnu/release/pc-cli.exe
-          if-no-files-found: error
-      - name: Collect the third-party license texts of the three platforms this job uses
-        run: >-
-          target/release/pc-cli licenses
-          --target x86_64-pc-windows-gnu
-          --target x86_64-unknown-linux-gnu
-          --target aarch64-apple-darwin
-          --package pc-ffi
-          --out licenses/THIRD_PARTY_LICENSES.txt
-          --overrides licenses/overrides
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: third-party-licenses
-          path: licenses/THIRD_PARTY_LICENSES.txt
-          if-no-files-found: error
-
-  # MATLAB on a Windows on Arm laptop (Snapdragon) is the win64 build run under
-  # Prism emulation, so this job runs the shipped x86_64 pc-cli.exe on an arm64
-  # runner and checks that the bench gives the x86_64 bit hashes there too.
-  prism:
-    if: github.event_name != 'schedule'
-    needs: pckern-win
-    continue-on-error: true
-    runs-on: windows-11-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pc-cli-win64
-          path: prism
-      - name: Check the bench bit hashes under emulation
-        shell: bash
-        run: |
-          prism/pc-cli.exe ensemble --bench --members 100000 --case vdp-rk4 > bench.json
-          scripts/check-bench-bits bench.json
-
-  # Hosted runners have no GPU, and a self-hosted runner on a public repository
-  # is unsafe, so there is none. The three jobs below run what a machine without
-  # a GPU can run. PC_REQUIRE_GPU turns a skipped GPU test into a failure, so a
-  # green job shows that the test ran.
-
-  # The OpenCL host code on PoCL, which runs OpenCL kernels on the CPU. This
-  # covers device listing, compiling, launching, reading back and the self-test.
-  # clang checks the OpenCL C text and, through a shim, the Metal text.
-  gpu-pocl:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      PC_REQUIRE_GPU: opencl,clang-opencl,clang-msl
-      PC_REQUIRE_FP64: opencl
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - name: Install PoCL, clinfo and clang
-        run: sudo apt-get update && sudo apt-get install -y pocl-opencl-icd clinfo clang
-      - name: List the OpenCL devices
-        run: clinfo -l
-      - name: Run the OpenCL host path and the kernel text checks
-        run: cargo test --locked --no-fail-fast -p pc-ensemble --features fault-injection --test device_selftest --test dispatch --test opencl_compile --test msl_syntax --test kernel_cache
-      - name: Run the command-line self-test on the PoCL device
-        run: |
-          set -eu
-          for p in single double; do
-            cargo run --locked -q -p pc-cli -- gpu selftest --backend opencl --precision "$p"
-          done
-
-  # NVRTC without a driver or a device: compile the CUDA kernel to PTX for the
-  # oldest and the newest architecture. NVRTC is NVIDIA's binary and is not part
-  # of PhaseCont. The job downloads it from NVIDIA's redistributable archive,
-  # checks the SHA-256 and uses it for this run only.
-  gpu-nvrtc:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      PC_REQUIRE_GPU: nvrtc
-      NVRTC_ARCHIVE: cuda_nvrtc-linux-x86_64-13.5.37-archive
-      NVRTC_SHA256: aa4df05e6d97304a1443af87690f20a7a38b0fef4169d34cf30c860ba5ee28fa
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - name: Download NVRTC
-        run: |
-          set -eu
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o nvrtc.tar.xz "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/$NVRTC_ARCHIVE.tar.xz"
-          echo "$NVRTC_SHA256  nvrtc.tar.xz" | sha256sum -c -
-          mkdir cuda
-          tar xJf nvrtc.tar.xz -C cuda --strip-components=1
-          # The engine looks for NVRTC in $CUDA_PATH/lib64.
-          mv cuda/lib cuda/lib64
-          echo "CUDA_PATH=$RUNNER_TEMP/cuda" >> "$GITHUB_ENV"
-      - name: Compile the CUDA kernel to PTX
-        run: cargo test --locked --no-fail-fast -p pc-ensemble --test cuda_compile
-
-  # The Metal host code on a hosted Mac. Both images (macos-15 and macos-26)
-  # show one Metal device, "Apple Paravirtual device", and the self-test passed
-  # on it on 2026-11-08 (single precision, bit-exact). Apple's OpenCL lists no
-  # device on these runners, so the OpenCL case prints SKIPPED. The job compiles
-  # the Metal text with Apple's `metal` tool, then runs the self-test.
-  # PC_REQUIRE_GPU=metal turns a missing Metal device into a failure. The job
-  # stays non-blocking because GitHub picks the runner hardware.
-  gpu-macos:
-    if: github.event_name != 'schedule'
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - name: List the devices
-        run: |
-          system_profiler SPDisplaysDataType || true
-          cargo run --locked -q -p pc-cli -- gpu list
-      - name: Write the Metal kernels
-        run: PC_DUMP_MSL="$RUNNER_TEMP/msl" cargo test --locked -p pc-ensemble --test msl_syntax
-      - name: Compile the Metal kernels with Apple's metal tool
-        run: |
-          set -eu
-          # Xcode 26 ships the Metal compiler as a separate component.
-          xcodebuild -downloadComponent MetalToolchain || true
-          for f in "$RUNNER_TEMP"/msl/*.metal; do
-            echo "== $f"
-            xcrun -sdk macosx metal -c "$f" -o /dev/null
-          done
-      - name: Run the self-test and the recursion cases on the Metal and OpenCL devices
-        env:
-          PC_REQUIRE_GPU: metal
-        run: cargo test --locked --no-fail-fast -p pc-ensemble --test device_selftest --test recursion_metal -- --include-ignored --nocapture
-      - name: Run the command-line self-test on Metal
-        run: cargo run --locked -q -p pc-cli -- gpu selftest --backend metal --precision single
-
-  # MATLAB R2025b and R2026b on each platform: build the library and the MEX
-  # gateway, run the test suites, package the toolbox for that platform, then
-  # install the package from a folder outside the checkout, run an example in a
-  # second MATLAB and uninstall it in a third. Windows takes the DLL from
-  # pckern-win; Linux and macOS build the library from source. setup-matlab
-  # licenses MATLAB for a public repository without a secret.
-  # Every package starts at R2025b, so R2025b runs on all three runners next to
-  # R2026b. The Intel Mac entry (macos-15-intel) runs R2025b only, the last
-  # release for Intel Macs; its package holds the maci64 binaries.
-  matlab:
-    if: github.event_name != 'schedule'
-    needs: pckern-win
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-        release: [R2025b, R2026b]
-        include:
-          - os: macos-15-intel
-            release: R2025b
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        if: runner.os != 'Windows'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - name: Download the Windows DLL
-        if: runner.os == 'Windows'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pckern-win64
-          path: prebuilt
-      - name: Download the license texts
-        if: runner.os == 'Windows'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: third-party-licenses
-          path: licenses-out
-      - name: Point the cargo and package tasks at the downloads
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          echo "PHASECONT_PREBUILT=$GITHUB_WORKSPACE\\prebuilt" >> "$GITHUB_ENV"
-          echo "PHASECONT_LICENSES=$GITHUB_WORKSPACE\\licenses-out\\THIRD_PARTY_LICENSES.txt" >> "$GITHUB_ENV"
-      - uses: matlab-actions/setup-matlab@f9e43010f1ae678f7cfa0542fe2a4f60f7d1ad8d # v3.1.0
-        with:
-          release: ${{ matrix.release }}
-      - name: Set the deployment target of the Intel Mac library
-        if: runner.os == 'macOS' && runner.arch == 'X64'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
-      - name: Run buildtool cargo mex test package
-        uses: matlab-actions/run-build@cf54c2229a74d57eb4e6ba1bbebd45793d37797e # v3.4.0
-        env:
-          # On macOS, a missing Metal device fails the Metal cases of
-          # EnsembleTest instead of filtering them.
-          PC_REQUIRE_GPU: ${{ runner.os == 'macOS' && runner.arch == 'ARM64' && 'metal' || '' }}
-        with:
-          tasks: cargo mex test package
-      - name: List the symbols that the AOT libraries export
-        if: failure() && runner.os != 'Windows'
-        shell: bash
-        run: |
-          find "$RUNNER_TEMP" /tmp "${TMPDIR:-/tmp}" -name 'pcaot_*.mex*' 2>/dev/null | sort -u |
-            while read -r lib; do
-              echo "== $lib"
-              if [ "$RUNNER_OS" = macOS ]; then nm -gU "$lib"; else nm -D --defined-only "$lib"; fi
-            done
-      - name: Check the glibc versions the Linux binaries need
-        if: runner.os == 'Linux'
-        run: scripts/check-glibc toolbox/bin/glnxa64/pckern.mexa64
-      - name: Check the ad hoc signatures of the macOS binaries
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
-        run: scripts/check-adhoc-signature toolbox/bin/maca64/libpckern.dylib toolbox/bin/maca64/pckern.mexmaca64
-      - name: Find the package
-        shell: bash
-        run: echo "PHASECONT_MLTBX=$(ls "$GITHUB_WORKSPACE"/build/PhaseCont-*.mltbx)" >> "$GITHUB_ENV"
-      # Each step runs in its own MATLAB, since only the MATLAB that the action
-      # starts is licensed. The example runs in a MATLAB that did not install
-      # the toolbox, so the uninstall can delete pckern on Windows.
-      - name: Install the package from a folder outside the checkout
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: install
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-      - name: Run the example from the installed package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: example
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-      - name: Uninstall the package
-        uses: matlab-actions/run-command@bfa857648f4895aa98a446fe41c85e0788421ed5 # v3.3.0
-        env:
-          PHASECONT_INSTALL_STEP: remove
-        with:
-          command: cd(getenv("RUNNER_TEMP")); run(fullfile(getenv("GITHUB_WORKSPACE"), "scripts", "cleanInstallCheck.m"))
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: matlab-${{ matrix.os }}-${{ matrix.release }}-junit
-          path: build/test-results/junit.xml
-          if-no-files-found: warn
-
-  asan:
-    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: -Zsanitizer=address
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: nightly
-          components: rust-src
-          targets: x86_64-unknown-linux-gnu
-      - name: Test pc-ffi under AddressSanitizer
-        run: cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-ffi
-      - name: Build pc-cli under AddressSanitizer
-        run: cargo +nightly build -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-cli
-      - name: Run pc-cli cont on the fold and Lorenz models
-        run: |
-          set -eu
-          cli=target/x86_64-unknown-linux-gnu/debug/pc-cli
-          t=crates/pc-engine/tests
-          for m in fold lorenz; do
-            "$cli" cont "$t/models/$m.ode" "$t/problems/$m.json" > "$m.out.json"
-          done
