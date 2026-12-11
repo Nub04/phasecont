@@ -907,12 +907,20 @@ fn a_part_that_breaks_the_lane_contract_is_a_bad_job_that_names_the_lane() {
     let x0 = x0s(members);
     let j = small_job(&m, &x0, members);
     type Break = fn(&mut EnsembleResult);
-    let breaks: [(&str, Break); 6] = [
+    let breaks: [(&str, Break); 7] = [
         ("members", |r| r.members += 1),
         ("states", |r| r.n += 1),
         ("times", |r| r.times[0] += 1.0),
         ("math", |r| r.label.math = Math::Fma),
         ("precision", |r| r.label.precision = Precision::Single),
+        ("empty", |r| {
+            r.members = 0;
+            r.states.clear();
+            r.status.clear();
+            r.t_reached.clear();
+            r.accepted.clear();
+            r.rejected.clear();
+        }),
         ("columns", |r| {
             r.accepted.pop();
         }),

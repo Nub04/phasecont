@@ -80,15 +80,18 @@ impl<'a> Lane<'a> {
         }
     }
 
-    /// The lane of a real device: `prepare` runs the probe job on a GPU and does nothing on
-    /// the CPU, and `run` is [`run_on`].
+    /// The lane of a real device: `prepare` runs the probe job on CUDA and OpenCL, which keep a
+    /// context and a kernel between runs, and does nothing on the CPU and Metal. `run` is
+    /// [`run_on`].
     pub fn of_device(device: DeviceInfo) -> Lane<'static> {
         let (for_prepare, for_run) = (device.clone(), device.clone());
         Lane::new(
             device,
             move |probe, stop| match for_prepare.backend {
-                Backend::Cpu => Ok(()),
-                _ => run_on(&for_prepare, probe, stop).map(drop),
+                // The CPU has nothing to build, and Metal keeps no context or pipeline between
+                // runs, so a probe run there would only compile a pipeline that is thrown away.
+                Backend::Cpu | Backend::Metal => Ok(()),
+                Backend::Cuda | Backend::OpenCl => run_on(&for_prepare, probe, stop).map(drop),
             },
             move |sub, stop| run_on(&for_run, sub, stop),
         )
