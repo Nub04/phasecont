@@ -12,6 +12,7 @@ pub mod job;
 pub mod kept;
 pub mod kernel;
 pub mod metal;
+pub mod multi;
 pub mod opencl;
 pub mod order;
 pub mod real;
