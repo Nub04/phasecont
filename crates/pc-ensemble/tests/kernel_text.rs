@@ -7,9 +7,11 @@ mod common;
 
 use common::*;
 use pc_codegen::kernel::{Dialect, KernelError, Scalar};
+use pc_ensemble::StackLayout;
 use pc_ensemble::Tape;
 use pc_ensemble::kernel::{
-    Integrator, Layout, kernel_source, kernel_source_in, private_reals, work_len,
+    Integrator, Layout, kernel_source, kernel_source_in, kernel_source_with, private_reals,
+    work_len,
 };
 
 fn source(src: &str, integrator: Integrator, scalar: Scalar, dialect: Dialect) -> String {
@@ -704,4 +706,61 @@ fn the_iter_kernel_keeps_no_dp5_constants() {
             assert!(!text.contains(table), "{d:?}: {table}");
         }
     }
+}
+
+#[test]
+fn the_three_flags_share_control_word_one() {
+    for d in [Dialect::C, Dialect::Cuda, Dialect::OpenCl, Dialect::Msl] {
+        let s = if d == Dialect::Msl {
+            Scalar::F32
+        } else {
+            Scalar::F64
+        };
+        for i in [Integrator::Rk4, Integrator::Iter, Integrator::Dp5] {
+            let text = source(VDP, i, s, d);
+            assert!(text.contains("pc_uint fl = c[1];"), "{d:?} {i:?}");
+            assert!(text.contains("(fl & 1u)"), "{d:?} {i:?}");
+            // Words 6 and 7 are gone.
+            assert!(
+                !text.contains("c[6]") && !text.contains("c[7]"),
+                "{d:?} {i:?}"
+            );
+        }
+        let dp5 = source(VDP, Integrator::Dp5, s, d);
+        assert!(dp5.contains("(fl >> 1) & 1u"), "{d:?}");
+        assert!(dp5.contains("(fl >> 2) & 1u"), "{d:?}");
+        assert!(
+            dp5.contains("c[1] = 1u | (reject << 1) | (nan_err << 2);"),
+            "{d:?}"
+        );
+    }
+}
+
+const SUM: &str = "par n=0\ns(m)=if(m<1)then(0)else(1+s(m-1))\nx'=-x*(1+s(n))/(1+n)\ndone\n";
+
+#[test]
+fn the_key_kernel_takes_its_scratch_from_a_buffer_only_under_the_global_layout() {
+    let tape = Tape::build(&build_model(SUM)).expect("tape");
+    let text = |layout| {
+        kernel_source_with(
+            &tape,
+            Integrator::Rk4,
+            Scalar::F64,
+            Dialect::Cuda,
+            layout,
+            StackLayout::Auto,
+        )
+        .expect("kernel source")
+    };
+    let private = text(Layout::Private);
+    assert!(private.contains("pc_real y[PC_N];\n    pc_real k[PC_N];\n"));
+    assert!(private.contains("pc_ulong pstride, pc_real t0)\n"));
+    assert!(!private.contains("*PC_RESTRICT yk"));
+    let global = text(Layout::Global);
+    let keys = &global[global.find("void pc_keys(").expect("key kernel")..];
+    assert!(keys.contains("pc_ulong pstride, pc_real t0,\n"));
+    assert!(keys.contains("PC_GLOBAL pc_real *PC_RESTRICT yk)"));
+    assert!(keys.contains("PC_GLOBAL pc_real *y = yk + i * (2u * PC_N);"));
+    assert!(keys.contains("PC_GLOBAL pc_real *k = y + PC_N;"));
+    assert!(!keys.contains("pc_real y[PC_N]") && !keys.contains("pc_real k[PC_N]"));
 }

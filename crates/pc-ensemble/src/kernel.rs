@@ -191,7 +191,7 @@ pub fn kernel_source_with(
         s.push_str(&format!("#define PC_STK {}u\n", KERNEL_FRAMES * stride));
         s.push_str(&rhs);
         s.push_str(BAD_STATE);
-        s.push_str(&with_calls(integrator, &body, entry, stack));
+        s.push_str(&with_calls(integrator, &body, entry, stack, layout));
     }
     Ok(match pf {
         ProductForm::Plain => s,
@@ -400,7 +400,13 @@ fn swap(s: &str, from: &str, to: &str, count: usize) -> String {
 /// member's stack and error word, and a set word ends the member with `PC_RECURSION_DEPTH`
 /// where the CPU backend tests its slab, before the state checks and before a DP5 step is
 /// judged, so a failed stage is never a rejected step.
-fn with_calls(integrator: Integrator, body: &str, entry: &str, stack: StackLayout) -> String {
+fn with_calls(
+    integrator: Integrator,
+    body: &str,
+    entry: &str,
+    stack: StackLayout,
+    layout: Layout,
+) -> String {
     let mut b = String::new();
     for line in body.split_inclusive('\n') {
         let call = ["pc_rhs(", "pc_hinit(", "pc_dp5_step("]
@@ -525,7 +531,7 @@ fn with_calls(integrator: Integrator, body: &str, entry: &str, stack: StackLayou
     };
     b.push_str(&e);
     if auto && e.contains("__global__") {
-        b.push_str(KEYS_CUDA);
+        b.push_str(&keys_cuda(layout));
     }
     b
 }
@@ -559,6 +565,29 @@ extern "C" __global__ void pc_keys(PC_IN pc_real *PC_RESTRICT x0, PC_IN pc_real 
     dep[2u * i + 1u] = cerr_w[2];
 }
 "#;
+
+/// The key kernel for the scratch `layout` of the module it joins. Under the private layout the
+/// state and the stage vector of a thread are private arrays. Under the global layout the
+/// member kernels keep their scratch out of local memory, and the key kernel does the same: the
+/// host passes a buffer of `2 * PC_N` reals for each of the `count` threads as a last argument,
+/// and thread `i` takes `y` and `k` from it at `i * 2 * PC_N`. Without that, the driver would
+/// reserve local memory for the key kernel's threads that no batch budget counts.
+fn keys_cuda(layout: Layout) -> String {
+    match layout {
+        Layout::Private => KEYS_CUDA.to_string(),
+        Layout::Global => swap(
+            &swap(
+                KEYS_CUDA,
+                "pc_ulong pstride, pc_real t0)\n",
+                "pc_ulong pstride, pc_real t0,\n                                   PC_GLOBAL pc_real *PC_RESTRICT yk)\n",
+                1,
+            ),
+            "    pc_real y[PC_N];\n    pc_real k[PC_N];\n",
+            "    PC_GLOBAL pc_real *y = yk + i * (2u * PC_N);\n    PC_GLOBAL pc_real *k = y + PC_N;\n",
+            1,
+        ),
+    }
+}
 
 /// The line of a template that the declarations of the scratch replace.
 const ARRAYS: &str = "    /*PC_ARRAYS*/\n";

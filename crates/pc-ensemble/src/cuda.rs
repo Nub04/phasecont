@@ -860,12 +860,12 @@ pub fn run_cuda(
                             batch_size(job, &checked, &tape, layout, &capacity)?,
                         );
                         let plan = match job.precision {
-                            Precision::Single => {
-                                plan_on_gpu::<f32>(&entry.ctx, keys, &tape, job, chunk, cancel)?
-                            }
-                            Precision::Double => {
-                                plan_on_gpu::<f64>(&entry.ctx, keys, &tape, job, chunk, cancel)?
-                            }
+                            Precision::Single => plan_on_gpu::<f32>(
+                                &entry.ctx, keys, &tape, job, layout, chunk, cancel,
+                            )?,
+                            Precision::Double => plan_on_gpu::<f64>(
+                                &entry.ctx, keys, &tape, job, layout, chunk, cancel,
+                            )?,
                         };
                         warp_probe = Some(wp);
                         plan
@@ -1133,10 +1133,14 @@ pub fn device_keys(
         let cancel = AtomicBool::new(false);
         match job.precision {
             Precision::Single => {
-                with_device_keys::<f32, _>(&entry.ctx, f, &tape, job, chunk, &cancel, |k| k(&all))
+                with_device_keys::<f32, _>(&entry.ctx, f, &tape, job, layout, chunk, &cancel, |k| {
+                    k(&all)
+                })
             }
             Precision::Double => {
-                with_device_keys::<f64, _>(&entry.ctx, f, &tape, job, chunk, &cancel, |k| k(&all))
+                with_device_keys::<f64, _>(&entry.ctx, f, &tape, job, layout, chunk, &cancel, |k| {
+                    k(&all)
+                })
             }
         }
         .map(Some)
@@ -1212,16 +1216,18 @@ fn batch_size(
 }
 
 /// The plan of an `auto` run past its compile gate, with the depth keys from the key kernel
-/// `keys` of the counting module (SPEC section 8af-5).
+/// `keys` of the counting module (SPEC section 8af-5). `layout` is the one that built the
+/// module's text.
 fn plan_on_gpu<T: Real + DeviceRepr + ValidAsZeroBits>(
     ctx: &Arc<CudaContext>,
     keys: &CudaFunction,
     tape: &Tape,
     job: &Job,
+    layout: Layout,
     chunk: usize,
     cancel: &AtomicBool,
 ) -> Result<AutoPlan, EnsembleError> {
-    with_device_keys::<T, _>(ctx, keys, tape, job, chunk, cancel, |k| {
+    with_device_keys::<T, _>(ctx, keys, tape, job, layout, chunk, cancel, |k| {
         order::plan_with(tape, job, k)
     })
 }
@@ -1230,13 +1236,17 @@ fn plan_on_gpu<T: Real + DeviceRepr + ValidAsZeroBits>(
 /// that order, from the key kernel `keys`. The key kernel runs the right-hand side of the
 /// run's kernels once per member at `(x0, t0)`, in chunks of at most `chunk` members that
 /// share one stack buffer, so a key is the depth the probe reports for that member's first
-/// right-hand side. The cancel flag is read before each chunk.
-#[allow(clippy::type_complexity)]
+/// right-hand side. The cancel flag is read before each chunk. Under `Layout::Global` the key
+/// kernel takes its state and stage vector from a buffer of `2 * tape.n` reals for each of the
+/// `chunk` threads, allocated once here, and `layout` must be the one that built the text of
+/// `keys`: the kernel has the extra argument exactly then.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn with_device_keys<T: Real + DeviceRepr + ValidAsZeroBits, R>(
     ctx: &Arc<CudaContext>,
     keys: &CudaFunction,
     tape: &Tape,
     job: &Job,
+    layout: Layout,
     chunk: usize,
     cancel: &AtomicBool,
     body: impl FnOnce(
@@ -1259,6 +1269,21 @@ fn with_device_keys<T: Real + DeviceRepr + ValidAsZeroBits, R>(
     let chunk = chunk.clamp(1, job.members.max(1));
     let stack_len = stack_of(tape).as_ref().map_or(0, Stack::reals);
     let mut stk = stack_buffer::<T>(&stream, StackLayout::Warp.buffer_reals(chunk, stack_len))?;
+    // The scratch of the key kernel's threads, `y` then `k` for each thread, indexed by the
+    // thread. The kernel writes every value before it reads it.
+    let mut yk = match layout {
+        Layout::Global => {
+            let len = chunk.checked_mul(2 * tape.n).ok_or_else(|| {
+                EnsembleError::BadJob("the key kernel's scratch does not fit in memory".into())
+            })?;
+            Some(
+                stream
+                    .alloc_zeros::<T>(len)
+                    .map_err(drv("allocate the key kernel's scratch on the device"))?,
+            )
+        }
+        Layout::Private => None,
+    };
     let t0 = T::from_f64(job.t0);
     body(&mut |which: &[usize]| {
         let mut out = Vec::with_capacity(which.len());
@@ -1295,12 +1320,19 @@ fn with_device_keys<T: Real + DeviceRepr + ValidAsZeroBits, R>(
                     .arg(&count)
                     .arg(&pstride)
                     .arg(&t0);
+                if let Some(yk) = yk.as_mut() {
+                    b.arg(yk);
+                }
                 // SAFETY: the arguments follow the signature of `pc_keys` in order and type,
+                // with the scratch buffer as the last argument exactly when the text was built
+                // for `Layout::Global`,
                 // `idx` holds `count` members below `job.members`, `x0` holds `PC_N` reals and
                 // `par` `pstride` reals per member (one shared row when `pstride` is 0), the
                 // stack holds `PC_STK` reals for each of the `chunk` threads in whole groups of
-                // 32, `dep` holds two words per thread, and the kernel returns early for a
-                // thread past `count`.
+                // 32, `dep` holds two words per thread, the scratch buffer holds `2 * PC_N`
+                // reals for each of the `chunk` threads (thread `i` below `count <= chunk`
+                // indexes it at `i * 2 * PC_N`), and the kernel returns early for a thread past
+                // `count`.
                 unsafe { b.launch(cfg) }.map_err(drv("launch the key kernel"))?;
             }
             let mut host = vec![0u32; 2 * part.len()];
