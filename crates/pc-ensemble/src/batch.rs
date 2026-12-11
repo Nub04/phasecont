@@ -5,8 +5,10 @@
 //! `work` buffer is the large one: with the global scratch layout it takes `12 n + 3` reals
 //! per member for Dormand-Prince. [`plan_batches`] turns a memory budget into the most members
 //! one batch can hold, [`run_batched`] runs the job in that many members at a time through the
-//! backend's single-run code and joins the results in member order. A member does not depend
-//! on the other members, so the joined result has the bits of one run.
+//! backend's single-run code and joins the results in member order with
+//! [`EnsembleResult::place`]. A member does not depend on the other members, so the joined
+//! result has the bits of one run. The coordinator of several devices ([`crate::multi`]) joins
+//! its chunks with the same routine.
 //!
 //! A kernel with calls also takes a stack of 4,096 frames per member (SPEC section 8af-5). It
 //! is a member buffer like the others, outside the 256 KiB rule of the scratch layout, so a
@@ -16,7 +18,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::job::{EnsembleError, EnsembleResult, Job, Params};
+use crate::job::{EnsembleError, EnsembleResult, Job, Params, Status};
 use crate::kernel::{CTL, Stack};
 
 /// The bytes a run takes on the device: [`Costs::per_member`] for each member and
@@ -327,52 +329,98 @@ pub fn run_batched(
                 part.n
             )));
         }
-        match &mut joined {
-            None => {
-                let whole = |len: usize| job.members.saturating_mul(len);
-                let mut all = EnsembleResult {
-                    members: job.members,
-                    states: Vec::with_capacity(whole(part.times.len() * n)),
-                    status: Vec::with_capacity(job.members),
-                    t_reached: Vec::with_capacity(job.members),
-                    accepted: Vec::with_capacity(job.members),
-                    rejected: Vec::with_capacity(job.members),
-                    ..part.clone_head()
-                };
-                all.append(part);
-                joined = Some(all);
-            }
-            Some(all) => all.append(part),
-        }
+        joined
+            .get_or_insert_with(|| EnsembleResult::with_members_like(&part, job.members))
+            .place(r, part)?;
     }
     joined.ok_or_else(|| bad("the job has no members".into()))
 }
 
 impl EnsembleResult {
-    /// A copy with no member data, for the first batch of a join.
-    fn clone_head(&self) -> EnsembleResult {
+    /// A result for `members` members with the label, the output times and the state count
+    /// of `part`, allocated once at its full size. Its member data is zero and the status of
+    /// every member is [`Status::Running`] until [`EnsembleResult::place`] writes it. The label
+    /// is the one of `part`; `place` joins the others into it.
+    pub fn with_members_like(part: &EnsembleResult, members: usize) -> EnsembleResult {
         EnsembleResult {
-            n: self.n,
-            members: 0,
-            times: self.times.clone(),
-            states: Vec::new(),
-            status: Vec::new(),
-            t_reached: Vec::new(),
-            accepted: Vec::new(),
-            rejected: Vec::new(),
-            label: self.label.clone(),
+            n: part.n,
+            members,
+            times: part.times.clone(),
+            states: vec![0.0; members.saturating_mul(part.times.len().saturating_mul(part.n))],
+            status: vec![Status::Running; members],
+            t_reached: vec![0.0; members],
+            accepted: vec![0; members],
+            rejected: vec![0; members],
+            label: part.label.clone(),
         }
     }
 
-    /// Adds the members of `part` after the members already here.
-    fn append(&mut self, part: EnsembleResult) {
+    /// Writes the members of `part` at `range` of this result, the one join of every run that
+    /// is cut into pieces: the batches of one device and the chunks of several.
+    ///
+    /// The part must have `range.len()` members of the same state count and the same output
+    /// times (bit for bit) as this result, and the same precision and math tier. Anything else
+    /// is a [`EnsembleError::BadJob`] that starts with "multi-device merge". The labels join
+    /// as the batches of one device do: `sorted` is the OR over the parts, and `stack_ran` is
+    /// joined with [`StackRan::join`](crate::job::StackRan::join). The backend, device and
+    /// driver of the label stay those of the result.
+    pub fn place(
+        &mut self,
+        range: Range<usize>,
+        part: EnsembleResult,
+    ) -> Result<(), EnsembleError> {
+        let merge = |what: String| Err(bad(format!("multi-device merge: {what}")));
+        if range.start > range.end || range.end > self.members {
+            return merge(format!(
+                "the range {}..{} is outside the {} members of the result",
+                range.start, range.end, self.members
+            ));
+        }
+        let len = range.len();
+        if part.members != len || part.n != self.n {
+            return merge(format!(
+                "a part of {} members of {} states for a range of {len} members of {} states",
+                part.members, part.n, self.n
+            ));
+        }
+        let same_times = part.times.len() == self.times.len()
+            && part
+                .times
+                .iter()
+                .zip(&self.times)
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+        if !same_times {
+            return merge("a part has other output times than the result".into());
+        }
+        if part.label.precision != self.label.precision || part.label.math != self.label.math {
+            return merge(format!(
+                "a part ran in {} precision with math {} and the result is {} with math {}",
+                part.label.precision.name(),
+                part.label.math.name(),
+                self.label.precision.name(),
+                self.label.math.name()
+            ));
+        }
+        let per = self.times.len() * self.n;
+        if part.states.len() != len * per
+            || part.status.len() != len
+            || part.t_reached.len() != len
+            || part.accepted.len() != len
+            || part.rejected.len() != len
+        {
+            return merge(format!(
+                "a part of {len} members has columns of the wrong length"
+            ));
+        }
         // `auto` chooses the layout per batch, so the layouts that ran add up.
         self.label.stack_ran = self.label.stack_ran.join(part.label.stack_ran);
-        self.states.extend(part.states);
-        self.status.extend(part.status);
-        self.t_reached.extend(part.t_reached);
-        self.accepted.extend(part.accepted);
-        self.rejected.extend(part.rejected);
+        self.label.sorted |= part.label.sorted;
+        self.states[range.start * per..range.end * per].copy_from_slice(&part.states);
+        self.status[range.clone()].copy_from_slice(&part.status);
+        self.t_reached[range.clone()].copy_from_slice(&part.t_reached);
+        self.accepted[range.clone()].copy_from_slice(&part.accepted);
+        self.rejected[range].copy_from_slice(&part.rejected);
+        Ok(())
     }
 }
 
