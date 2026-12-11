@@ -50,8 +50,10 @@ for f in "$@"; do
     status=1
     continue
   fi
-  # Keep the body of _fpreset up to its first ret.
-  body="$(printf '%s\n' "$asm" | awk '/<_fpreset>:$/{p=1; next} p{print} p&&/\tret/{exit}')"
+  # Keep the body of _fpreset up to its first ret. awk reads to the end:
+  # an early exit kills printf with SIGPIPE under pipefail once objdump
+  # prints more than a pipe buffer (CI run 48873250434, exit 141).
+  body="$(printf '%s\n' "$asm" | awk '!d&&/<_fpreset>:$/{p=1; next} p{print} p&&/\tret/{p=0; d=1}')"
   missing=""
   for want in 'fninit' 'fldcw' '\$0x27f,'; do
     grep -qE "$want" <<<"$body" || missing+=" ${want//\\/}"
