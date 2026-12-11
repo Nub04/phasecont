@@ -18,8 +18,11 @@
 //!   layout, see below), `out`, `ns * n` values per member
 //!   that start as NaN, and `ctl`, [`CTL`] words per member.
 //!
-//! Control words of a member: status, started, accepted, rejected, next sample, step in the
-//! segment, reject flag and NaN-error flag.
+//! Control words of a member, in this order: status, flags, accepted, rejected, next sample and
+//! step in the segment. The flags word holds three bits: bit 0 is set once the member has
+//! started, bit 1 is the reject flag of the previous step and bit 2 is the NaN-error flag
+//! (the Dormand-Prince kernel keeps the last two, RK4 and the iteration of a map only the
+//! first).
 //!
 //! `work` holds only what a launch hands to the next one. The scratch of a step (the trial
 //! state and the stage vectors) is private to the thread and does not appear in it, except

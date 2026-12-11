@@ -73,7 +73,7 @@ fn the_model_sizes_are_macros() {
     assert!(text.contains("#define PC_N 2u"));
     // RK4 keeps `t` and `y` between launches, so n + 1 values.
     assert!(text.contains("#define PC_WL 3u"));
-    assert!(text.contains("#define PC_CTL 8u"));
+    assert!(text.contains("#define PC_CTL 6u"));
     // DP5 also keeps `h`, `facold` and the first stage, so 2n + 3.
     let text = source(OSC, Integrator::Dp5, Scalar::F64, Dialect::Cuda);
     assert!(text.contains("#define PC_WL 7u"));

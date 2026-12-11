@@ -29,8 +29,9 @@ use crate::real::Real;
 use crate::tape::{KERNEL_FRAMES, Tape, emit_calls_rhs, kernel_frame, kernel_stride};
 use crate::traj::Coef;
 
-/// Control words per member, see [`crate::abi`].
-pub const CTL: usize = 8;
+/// Control words per member, see [`crate::abi`]. Word 1 holds the started, reject and NaN-error
+/// flags as bits 0, 1 and 2.
+pub const CTL: usize = 6;
 
 /// The integrator a kernel runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -712,6 +713,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
     pc_uint accepted = c[2];
     pc_uint si = c[4];
     pc_uint ii = c[5];
+    pc_uint fl = c[1];
     pc_ulong m = 0u;
     pc_real sa = PC_ZERO;
     pc_real sb = PC_ZERO;
@@ -725,7 +727,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
         return;
     }
     PC_SEG_LOAD(si);
-    if (c[1] == 0u) {
+    if ((fl & 1u) == 0u) {
         c[1] = 1u;
         t = rc[0];
         for (i = 0u; i < PC_N; i++) {
@@ -826,6 +828,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
     pc_uint accepted = c[2];
     pc_uint si = c[4];
     pc_uint ii = c[5];
+    pc_uint fl = c[1];
     pc_ulong m = 0u;
     pc_real sa = PC_ZERO;
     pc_real sb = PC_ZERO;
@@ -836,7 +839,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
         return;
     }
     PC_SEG_LOAD(si);
-    if (c[1] == 0u) {
+    if ((fl & 1u) == 0u) {
         c[1] = 1u;
         t = rc[0];
         for (i = 0u; i < PC_N; i++) {
@@ -1012,8 +1015,9 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
     pc_uint accepted = c[2];
     pc_uint rejected = c[3];
     pc_uint si = c[4];
-    pc_uint reject = c[6];
-    pc_uint nan_err = c[7];
+    pc_uint fl = c[1];
+    pc_uint reject = (fl >> 1) & 1u;
+    pc_uint nan_err = (fl >> 2) & 1u;
     pc_real t;
     pc_real h;
     pc_real facold;
@@ -1023,7 +1027,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
     if (st != PC_RUNNING) {
         return;
     }
-    if (c[1] != 0u) {
+    if ((fl & 1u) != 0u) {
         t = w[0];
         h = w[1];
         facold = w[2];
@@ -1034,7 +1038,6 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
             k[i] = w[3u + PC_N + i];
         }
     } else {
-        c[1] = 1u;
         t = rc[0];
         h = PC_ZERO;
         facold = PC_ZERO;
@@ -1141,8 +1144,7 @@ PC_FN void pc_member(PC_IN pc_real *PC_RESTRICT rc, PC_IN pc_ulong *PC_RESTRICT 
     c[2] = accepted;
     c[3] = rejected;
     c[4] = si;
-    c[6] = reject;
-    c[7] = nan_err;
+    c[1] = 1u | (reject << 1) | (nan_err << 2);
 }
 
 "#;
