@@ -1,5 +1,8 @@
 //! Bit pins for the dense LU: det, min pivot, solve and transpose solve hashed per size.
-//! The constants were captured before the packed-storage change.
+//! The constants were captured before the packed-storage change on the development
+//! machine. As in `pc-engine/tests/hopf_curve_pin.rs`, they are not compared when `CI` is
+//! set: faer picks its matrix product kernels by CPU, so other runners give other last bits.
+//! The `bits` job of ci.yml compares these hashes with the last release on each runner.
 
 use pc_linalg::{LinalgError, Lu};
 
@@ -83,6 +86,10 @@ fn lu_bits_match_base() {
     let got: Vec<u64> = SIZES.iter().map(|&n| hash_for(n)).collect();
     if std::env::var("PIN_PRINT").is_ok() {
         println!("PINS = {got:#018x?}");
+    }
+    if std::env::var_os("CI").is_some() {
+        eprintln!("PINS {got:#018x?} not compared on CI");
+        return;
     }
     assert_eq!(got, PINS.to_vec());
 }
