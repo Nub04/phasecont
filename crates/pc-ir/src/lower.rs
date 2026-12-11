@@ -140,8 +140,8 @@ impl IrModel {
     /// interpreter walks the expanded tree, and call reuse (SPEC 8aj-1) lets a small DAG
     /// stand for a tree of any size. The model is refused when its expanded work is over
     /// [`MAX_INLINE_WORK`], the budget the tree had before reuse. The JIT, the C emitters and
-    /// the ensemble kernels cost the DAG and do not call this. The limit is not
-    /// owner-confirmed.
+    /// the ensemble kernels cost the DAG and do not call this. The owner
+    /// approved the refusal with this limit on 2026-12-11.
     pub fn check_interpretable(&self) -> Result<(), String> {
         if self.stats.expanded_work <= MAX_INLINE_WORK {
             return Ok(());

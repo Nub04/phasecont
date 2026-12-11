@@ -1112,8 +1112,8 @@ fn sin_chain_model(levels: usize) -> String {
 
 const IVP_ONE_STEP: &str = r#"{"type":"IVP","tspan":[0,1e-9],"options":{"max_steps":1}}"#;
 
-/// The interpreter refuses a model whose expanded work is over the limit (SPEC 8aj-1, not
-/// owner-confirmed), at once and with the limit named; the JIT runs the same model.
+/// The interpreter refuses a model whose expanded work is over the limit (SPEC 8aj-1,
+/// owner-approved 2026-12-11), at once and with the limit named; the JIT runs the same model.
 #[test]
 fn the_interpreter_refuses_an_exponential_tree_and_the_jit_runs_it() {
     let ode = scratch().join("chain22.ode");

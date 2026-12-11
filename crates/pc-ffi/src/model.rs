@@ -1899,7 +1899,7 @@ done\n";
 
     #[test]
     fn the_fallback_evaluator_refuses_a_model_whose_expanded_tree_is_over_the_work_limit() {
-        // The expanded-work refusal (SPEC 8aj-1, not owner-confirmed): the interpreter
+        // The expanded-work refusal (SPEC 8aj-1, owner-approved 2026-12-11): the interpreter
         // walks the tree, so the build is refused at once; the JIT runs the same model.
         for (delay, tail) in [(false, "x'=-x+f22(x)\n"), (true, "x'=-x+f22(x(t-1))\n")] {
             let text = format!("{}par tau=1\n{tail}init x=0.1\ndone\n", sin_chain(22));

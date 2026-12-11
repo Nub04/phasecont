@@ -1502,7 +1502,7 @@ fn call2<S: Scalar>(key: &str, x: S, y: S) -> Option<S> {
 /// 8aj-1), so a model whose tree has 2^40 leaves can lower to a few hundred nodes; the JIT
 /// and the C emitter cost the DAG, this evaluator costs the tree. The callers that build it
 /// for a user model refuse the model first when `IrModel::check_interpretable` fails, that
-/// is when its expanded work is over `MAX_INLINE_WORK` (not owner-confirmed); `Fallback::new`
+/// is when its expanded work is over `MAX_INLINE_WORK` (owner-approved 2026-12-11); `Fallback::new`
 /// itself does not check.
 pub struct Fallback {
     interp: Arc<Interp>,
