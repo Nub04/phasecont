@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Compare the bit pins of this tree with those of a base commit on the same
+# machine. The pinned constants in the tests were taken on the development
+# machine and only print on CI; this builds the base in a worktree, runs the
+# same pin tests in both trees and diffs every printed hash, so a change in
+# the last bit of a result shows on any runner.
+#
+# Usage:
+#   scripts/bit-diff BASE-REF [WORK-DIR]
+#
+# Each tree runs its own copy of the tests, so a change to a pin test since
+# BASE-REF shows in the diff too. Exit 0 when the outputs are equal, 1 when
+# they differ, 2 on a usage or setup error.
+set -uo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo "usage: scripts/bit-diff BASE-REF [WORK-DIR]" >&2
+  exit 2
+fi
+base_ref=$1
+work=${2:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/bit-diff}
+head=$(git rev-parse --show-toplevel) || exit 2
+base_sha=$(git rev-parse --verify "$base_ref^{commit}") || exit 2
+
+mkdir -p "$work" || exit 2
+rm -rf "${work:?}/base"
+git worktree add --detach "$work/base" "$base_sha" >/dev/null || exit 2
+trap 'git -C "$head" worktree remove --force "$work/base" >/dev/null 2>&1' EXIT
+
+# Runs the pin tests in tree $1 and writes the printed lines, with what
+# changes between runs removed, to $2. CI=true makes the pins print instead of
+# compare, PIN_PRINT=1 makes them print every hash.
+pins() {
+  local tree=$1 out=$2
+  (
+    cd "$tree" || exit 2
+    export CI=true PIN_PRINT=1
+    t() { cargo test --locked -q "$@" 2>&1; echo "[exit $? for: $*]"; }
+    t -p pc-linalg --test lu_bits -- --nocapture --test-threads=1
+    t -p pc-engine --lib -- --nocapture --test-threads=1 dense_bordered_lu_bits_match_base
+    t -p pc-engine --test curve_cache_pin -- --nocapture --test-threads=1
+    t -p pc-engine --test hopf_curve_pin -- --nocapture --test-threads=1
+    t -p pc-engine --test aux_columns -- --nocapture --test-threads=1
+    t -p pc-engine --test cycle_curve_bits -- --nocapture --test-threads=1
+    t -p pc-engine --test cycle_normal_bits -- --nocapture --test-threads=1
+    t -p pc-engine --test cycle_eval_reuse -- --nocapture --test-threads=1 outputs_are_bit_identical
+    t -p pc-ffi --test run -- --nocapture --test-threads=1 pin_
+  ) > "$out.raw"
+  sed -E -e 's/ \([0-9]+\) panicked/ panicked/' -e 's/finished in [0-9.]+s//' \
+    -e 's/\\/\//g' -e 's/ in [0-9.]+(m?s)$//' -e 's/[0-9]+ filtered out/N filtered out/' \
+    -e 's/(panicked at [^:]+):[0-9]+:[0-9]+:/\1:/' "$out.raw" |
+    grep -v '^\s*$' |
+    grep -vE '^\s*(Compiling|Finished|Running|Blocking|Downloaded|Downloading|Updating|Locking|warning|note:|-->|\||[0-9]+ \||= )' > "$out"
+  echo "bit-diff: $(grep -cE '0x[0-9a-f]{8,}|[0-9]{12,}' "$out") hash lines in $tree"
+}
+
+pins "$head" "$work/head.txt"
+CARGO_TARGET_DIR="$work/base-target" pins "$work/base" "$work/base.txt"
+cat "$work/head.txt"
+if diff "$work/base.txt" "$work/head.txt"; then
+  echo "bit-diff: the pins of $(git rev-parse --short HEAD) equal those of $base_ref ($(git rev-parse --short "$base_sha"))"
+  exit 0
+fi
+echo "bit-diff: the pins of $(git rev-parse --short HEAD) differ from those of $base_ref ($(git rev-parse --short "$base_sha"))" >&2
+exit 1
