@@ -10,7 +10,9 @@
 #
 # Each tree runs its own copy of the tests, so a change to a pin test since
 # BASE-REF shows in the diff too. Exit 0 when the outputs are equal, 1 when
-# they differ, 2 on a usage or setup error.
+# they differ, 2 on a usage or setup error, or when a pin test does not build
+# or run in either tree, or a tree prints no hash, since then nothing was
+# compared.
 set -uo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -24,6 +26,7 @@ base_sha=$(git rev-parse --verify "$base_ref^{commit}") || exit 2
 
 mkdir -p "$work" || exit 2
 rm -rf "${work:?}/base"
+git worktree prune
 git worktree add --detach "$work/base" "$base_sha" >/dev/null || exit 2
 trap 'git -C "$head" worktree remove --force "$work/base" >/dev/null 2>&1' EXIT
 
@@ -45,17 +48,27 @@ pins() {
     t -p pc-engine --test cycle_normal_bits -- --nocapture --test-threads=1
     t -p pc-engine --test cycle_eval_reuse -- --nocapture --test-threads=1 outputs_are_bit_identical
     t -p pc-ffi --test run -- --nocapture --test-threads=1 pin_
-  ) > "$out.raw"
+  ) > "$out.raw" || return 2
   sed -E -e 's/ \([0-9]+\) panicked/ panicked/' -e 's/finished in [0-9.]+s//' \
     -e 's/\\/\//g' -e 's/ in [0-9.]+(m?s)$//' -e 's/[0-9]+ filtered out/N filtered out/' \
     -e 's/(panicked at [^:]+):[0-9]+:[0-9]+:/\1:/' "$out.raw" |
     grep -v '^\s*$' |
     grep -vE '^\s*(Compiling|Finished|Running|Blocking|Downloaded|Downloading|Updating|Locking|warning|note:|-->|\||[0-9]+ \||= )' > "$out"
-  echo "bit-diff: $(grep -cE '0x[0-9a-f]{8,}|[0-9]{12,}' "$out") hash lines in $tree"
+  local n
+  n=$(grep -cE '0x[0-9a-f]{8,}|[0-9]{12,}' "$out")
+  echo "bit-diff: $n hash lines in $tree"
+  if grep -E '^\[exit [1-9]' "$out" >&2; then
+    echo "bit-diff: a pin test failed to build or run in $tree, nothing compared" >&2
+    return 2
+  fi
+  if [[ $n -eq 0 ]]; then
+    echo "bit-diff: no hash printed in $tree, nothing compared" >&2
+    return 2
+  fi
 }
 
-pins "$head" "$work/head.txt"
-CARGO_TARGET_DIR="$work/base-target" pins "$work/base" "$work/base.txt"
+pins "$head" "$work/head.txt" || exit 2
+CARGO_TARGET_DIR="$work/base-target" pins "$work/base" "$work/base.txt" || exit 2
 cat "$work/head.txt"
 if diff "$work/base.txt" "$work/head.txt"; then
   echo "bit-diff: the pins of $(git rev-parse --short HEAD) equal those of $base_ref ($(git rev-parse --short "$base_sha"))"
