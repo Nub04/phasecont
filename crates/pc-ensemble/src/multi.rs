@@ -767,7 +767,7 @@ fn run_threads(shared: &Shared<'_, '_>) -> Vec<Outcome> {
     thread::scope(|scope| {
         let mut started: Vec<(usize, thread::ScopedJoinHandle<'_, Outcome>)> = Vec::new();
         let mut outcomes: Vec<Option<Outcome>> = (0..shared.lanes.len()).map(|_| None).collect();
-        for i in 0..shared.lanes.len() {
+        for (i, slot) in outcomes.iter_mut().enumerate() {
             let spawned = thread::Builder::new()
                 .name(format!("pc-lane-{i}"))
                 .stack_size(LANE_STACK_BYTES)
@@ -782,7 +782,7 @@ fn run_threads(shared: &Shared<'_, '_>) -> Vec<Outcome> {
                 Ok(handle) => started.push((i, handle)),
                 Err(e) => {
                     shared.stop.store(true, Ordering::SeqCst);
-                    outcomes[i] = Some(Outcome {
+                    *slot = Some(Outcome {
                         stats: LaneStats {
                             members: 0,
                             chunks: 0,
