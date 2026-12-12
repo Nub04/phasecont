@@ -659,7 +659,8 @@ jobs:
 
   # The pinned hashes of the tests were taken on the development machine and
   # only print on CI. This job builds the last release (the newest v* tag in
-  # the history) next to this commit on each runner, runs the same pin tests in
+  # the history that is not a pre-release such as v1.0.0-preview) next to
+  # this commit on each runner, runs the same pin tests in
   # both and diffs every printed hash (scripts/bit-diff), so a change in the
   # last bit of a result fails on any CPU and OS. Before the first release tag
   # it has nothing to compare and says so.
@@ -689,7 +690,7 @@ jobs:
         id: base
         run: |
           set -euo pipefail
-          if tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)"; then
+          if tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null)"; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
             echo "comparing with $tag ($(git rev-parse --short "$tag^{commit}"))"
           else
