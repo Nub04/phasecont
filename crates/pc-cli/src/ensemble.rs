@@ -6,7 +6,6 @@
 //! is the first device of the backend when it is left out and the result names the device
 //! that ran. Unknown keys are errors.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -28,13 +27,10 @@ use crate::args::BENCH_CASES;
 use crate::gpu::NO_DEVICE;
 use crate::ircmd::{Prepared, prepare};
 use crate::out;
+use crate::text::to_stderr;
 
 /// Exit code for a bad job file.
 const BAD_JOB: u8 = 2;
-
-fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
 
 fn to_text(v: &Value) -> String {
     let mut text =

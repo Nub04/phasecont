@@ -304,7 +304,16 @@ classdef sessionCodec
                 sessionCodec.fail("%s.kind: ""%s"" is not continuation, simulate or equilibrium.", ...
                     ctx, kind);
             end
-            f = struct("Kind", kind, "Problem", sessionCodec.str(r, "problem", ctx), ...
+            problem = sessionCodec.str(r, "problem", ctx);
+            if ~phasecont.internal.plainProblem(problem)
+                % The text is sent to the engine again by replay and by a
+                % run from a thinned Trajectory, and the engine's refusal
+                % quotes it, so the message here quotes nothing of it.
+                sessionCodec.fail("%s.problem: expected the text of a problem, " + ...
+                    "which has only letters, digits, spaces and the " + ...
+                    "characters _ . , : "" [ ] { } + -.", ctx);
+            end
+            f = struct("Kind", kind, "Problem", problem, ...
                 "Type", sessionCodec.str(r, "type", ctx), ...
                 "Free", sessionCodec.strings(r, "free", ctx), ...
                 "Grid", sessionCodec.counts(r, "grid", ctx), ...
@@ -338,6 +347,9 @@ classdef sessionCodec
             if ~all(isfield(st, need)) || ~isnumeric(st.stride) || ~isscalar(st.stride) ...
                     || (~isempty(st.branches) && ~all(isfield(st.branches, ["points" "specials"])))
                 sessionCodec.fail("%s.status: missing stride, kind, n, state or branch fields.", ctx);
+            end
+            for b = 1:numel(st.branches)
+                sessionCodec.checkLabels(st.branches(b).specials, ctx, b);
             end
             rows = sessionCodec.blocks(r, "rows", ctx, version);
             sp = sessionCodec.blocks(r, "specials", ctx, version);
@@ -495,6 +507,36 @@ classdef sessionCodec
 
         function tf = isText(v)
             tf = ischar(v) || (isstring(v) && isscalar(v));
+        end
+
+        function checkLabels(sp, ctx, b)
+            % Every special point SP of branch B of a stored status must
+            % have a label of ASCII letters and digits, the only labels
+            % the engine writes. The label becomes Point.Label, which
+            % error messages print, and markup there (an <a href> link to
+            % a matlab: command) would run code when clicked. The error
+            % does not repeat the label.
+            if isempty(sp)
+                return
+            end
+            if ~(isstruct(sp) && isfield(sp, "label"))
+                phasecont.internal.sessionCodec.fail( ...
+                    "%s.status: the special points of branch %d have no labels.", ctx, b);
+            end
+            for k = 1:numel(sp)
+                v = sp(k).label;
+                ok = phasecont.internal.sessionCodec.isText(v);
+                if ok
+                    c = char(v);
+                    ok = ~isempty(c) && isrow(c) && all(('A' <= c & c <= 'Z') ...
+                        | ('a' <= c & c <= 'z') | ('0' <= c & c <= '9'));
+                end
+                if ~ok
+                    phasecont.internal.sessionCodec.fail( ...
+                        "%s.status: special point %d of branch %d has a label that is not ASCII letters and digits.", ...
+                        ctx, k, b);
+                end
+            end
         end
 
         function v = pick(s, key)

@@ -4,7 +4,6 @@
 //! name the key that is wrong. Unknown keys are errors, and `n` and `re_min` have no
 //! default. The roots go to stdout as one JSON object.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -12,14 +11,11 @@ use pc_engine::{EngineError, LinearDde, RootOptions, characteristic_roots};
 use serde_json::{Map, Value, json};
 
 use crate::out;
+use crate::text::to_stderr;
 
 /// Exit code for an unreadable or invalid problem file, and for a problem the engine
 /// refuses as `BadProblem`.
 const BAD_PROBLEM: u8 = 2;
-
-fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
 
 /// `dde-roots`: reads the problem, computes the roots and prints them. See
 /// `DDE_ROOTS_HELP` for the exit codes.

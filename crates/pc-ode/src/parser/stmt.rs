@@ -260,6 +260,7 @@ pub(crate) fn parse_bounded_with(
         dead: Vec::new(),
         keep,
         done: false,
+        unmatched: Vec::new(),
     };
     let mut p = parser(!(stopped && build == Build::UnlessRefused));
     let mut model = p.run();
@@ -394,6 +395,9 @@ struct StmtParser<'a> {
     keep: bool,
     /// True once a `done` statement has been read.
     done: bool,
+    /// The `[` tokens that the expression parser has found to have no `]` on
+    /// their line, kept between its calls (see `ExprCursor::unmatched`).
+    unmatched: Vec<usize>,
 }
 
 static EOF: TokenKind = TokenKind::Eof;
@@ -545,6 +549,7 @@ impl<'a> StmtParser<'a> {
             pos: self.pos,
             text: self.text,
             diags: &mut self.diags,
+            unmatched: &mut self.unmatched,
         };
         let e = parse_expr(&mut c);
         self.pos = c.pos;
@@ -558,6 +563,7 @@ impl<'a> StmtParser<'a> {
             pos: self.pos,
             text: self.text,
             diags: &mut self.diags,
+            unmatched: &mut self.unmatched,
         };
         let parsed = parse_name(&mut c);
         self.pos = c.pos;
@@ -571,6 +577,7 @@ impl<'a> StmtParser<'a> {
             pos: self.pos,
             text: self.text,
             diags: &mut self.diags,
+            unmatched: &mut self.unmatched,
         };
         let parsed = parse_index(&mut c);
         self.pos = c.pos;

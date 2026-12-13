@@ -192,7 +192,8 @@ fn emit_c_writes_the_text_that_emit_c_gives() {
         .strip_prefix("pc_model_")
         .and_then(|s| s.strip_suffix(".c"))
         .expect("pc_model_<hex>.c");
-    assert_eq!(hex.len(), 16);
+    // The SHA-256 of the text, which `internal.aotBuild` keys its library cache with.
+    assert_eq!(hex.len(), 64);
     assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
 
     let mut map = SourceMap::new();

@@ -17,13 +17,10 @@ use serde_json::{Value, json};
 
 use crate::ircmd::{Prepared, prepare};
 use crate::out;
+use crate::text::{escaped, to_stderr, to_stderr_lines};
 
 /// Exit code for a bad problem file.
 const BAD_PROBLEM: u8 = 2;
-
-fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
 
 /// `cont`: runs the problem and prints the result. See `CONT_HELP` for the exit codes.
 pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
@@ -128,7 +125,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         if let Some(StopReason::Error(e)) = &stop
             && *e != EngineError::Cancelled
         {
-            let _ = writeln!(err, "branch {b} stopped: {e}");
+            let _ = writeln!(err, "branch {b} stopped: {}", escaped(&e.to_string()));
         }
         // A panic leaves the placeholder stop on the branch it cut short.
         let cut_short =
@@ -149,7 +146,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
     let code = match state {
         RunState::Done => 0,
         RunState::Failed(e) => {
-            let _ = writeln!(err, "pc-cli: run failed: {e}");
+            let _ = writeln!(err, "pc-cli: run failed: {}", escaped(&e.to_string()));
             1
         }
         RunState::Cancelled => {
@@ -157,7 +154,12 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
             1
         }
         RunState::Panicked { message, location } => {
-            let _ = writeln!(err, "pc-cli: engine panic at {location}: {message}");
+            let _ = writeln!(
+                err,
+                "pc-cli: engine panic at {}: {}",
+                escaped(location),
+                escaped(message)
+            );
             1
         }
         RunState::Running => {
@@ -165,7 +167,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
             1
         }
     };
-    to_stderr(&err);
+    to_stderr_lines(&err);
     out(&String::from_utf8_lossy(&text), code)
 }
 

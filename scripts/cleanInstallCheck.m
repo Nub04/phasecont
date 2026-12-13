@@ -20,12 +20,15 @@
 %          resolves into the add-on folder and not the repo, that
 %          THIRD_PARTY_LICENSES.txt is there, and that the root,
 %          bin/<arch> and examples folders are on the path. It writes
-%          those folders to a state file in tempdir for the later steps.
-%          It does not load pckern.
+%          those folders to a state file in the private state folder (see
+%          below) for the later steps. It does not load pckern.
 % example  reports whether this MATLAB lists the install and found
 %          phasecont.Model on its path when it started, adds the installed
 %          folders with addpath either way, and runs the FitzHugh-Nagumo
-%          example, which must find 2 Hopf points.
+%          example, which must find 2 Hopf points. It reads the state file
+%          first and stops with phasecont:install:state unless the install
+%          root is in the add-on folder and every folder is the root or lies
+%          under it.
 % remove   uninstalls the toolbox by Guid and checks that it is gone from the
 %          list of installed toolboxes and from disk. An install made by a
 %          MATLAB started with -batch is not registered for later MATLAB
@@ -38,7 +41,19 @@
 % Windows a MATLAB that has loaded it keeps the file locked and the uninstall
 % could not delete it.
 %
-% Run it from a folder outside the repo (for example tempdir) under
+% The state file is not kept in tempdir itself. On Linux tempdir is a /tmp that
+% other users can write to, and the example step adds the folders in the state
+% file to the path and runs code from them. The state file is therefore in
+% <tempdir>/phasecont-install-check-<uid> (see stateFolder), a real folder
+% that this user owns, made with mode 700 and checked with find on every step.
+% The example step and the new MATLAB of the all-steps mode also use that folder
+% as their current folder, because MATLAB looks in the current folder before
+% the path and a file that another user left in /tmp would run in place of
+% fitzhugh_nagumo_example or of a MATLAB function. On Windows tempdir belongs
+% to the user, so it is used as it is.
+%
+% Run it from a folder outside the repo that only you can write to (not a
+% shared /tmp, for the same reason) under
 % matlab -batch, so the repo toolbox is not on the path. Any error makes the
 % exit code non-zero. A failure in the install step, or in the example while
 % all steps run, uninstalls the toolbox again, but only a copy this script
@@ -58,7 +73,8 @@ cfg.ScriptFile = fullfile(scriptsFolder, "cleanInstallCheck.m");
 buildfile = fullfile(cfg.RepoRoot, "buildfile.m");
 cfg.Version = buildfileValue("toolboxVersion", buildfile);
 cfg.Guid = buildfileValue("toolboxUuid", buildfile);
-cfg.StateFile = string(fullfile(tempdir, "phasecont-install-check.txt"));
+cfg.StateFolder = stateFolder();
+cfg.StateFile = string(fullfile(cfg.StateFolder, "phasecont-install-check.txt"));
 clear restore
 
 switch step
@@ -130,7 +146,7 @@ try
     fprintf("phasecont.Model: %s\nLicenses: %s\n", model, lic);
 
     dirs = string(strsplit(path, pathsep));
-    dirs = dirs(startsWith(dirs, root));
+    dirs = dirs(underRoot(dirs, root));   % only what readState accepts
     archBin = fullfile(root, "bin", computer("arch"));
     if numel(dirs) < 3 || ~any(strcmpi(dirs, archBin))
         error("phasecont:install:path", ...
@@ -152,7 +168,7 @@ function exampleStep(cfg)
 [root, dirs] = readState(cfg);
 fprintf("This MATLAB lists PhaseCont (%s) as installed: %s\n", cfg.Guid, ...
     string(~isempty(listed(cfg.Guid))));
-cd(tempdir);   % keep the repo scripts folder out of the current folder
+cd(cfg.StateFolder);   % keep the repo scripts folder and the shared tempdir out of the current folder
 model = string(which("phasecont.Model"));
 if strlength(model) > 0
     fprintf("This MATLAB had phasecont.Model on its path at startup: %s\n", model);
@@ -184,7 +200,9 @@ end
 
 function exampleInNewMatlab(cfg)
 % Run the example step in a new MATLAB process, which has not loaded pckern.
-cd(tempdir);   % cmd.exe cannot start in a \\wsl.localhost\ folder
+% The new MATLAB starts in the current folder, so it must not be a shared
+% tempdir. cmd.exe cannot start in a \\wsl.localhost\ folder either.
+cd(cfg.StateFolder);
 statement = sprintf("setenv('PHASECONT_INSTALL_STEP', 'example'); run('%s')", ...
     strrep(cfg.ScriptFile, "'", "''"));
 exe = string(getenv("PHASECONT_CHILD_MATLAB"));
@@ -249,7 +267,11 @@ catch err
     fprintf("Could not read the add-on folder setting (%s); only the repo check applies.\n", ...
         err.message);
 end
-if strlength(addonFolder) > 0 && ~startsWith(lower(root), lower(addonFolder))
+addonFolder = regexprep(addonFolder, "[\\/]+$", "");   % so that addonFolder + filesep is one separator
+% The root is the add-on folder or lies under it: a sibling such as
+% <addonFolder>-other has the add-on folder only as a text prefix.
+if strlength(addonFolder) > 0 && ~strcmp(lower(root), lower(addonFolder)) ...
+        && ~startsWith(lower(root), lower(addonFolder) + filesep)
     error("phasecont:install:notAddon", ...
         "phasecont.Model resolves to %s, outside the add-on folder %s", root, addonFolder);
 end
@@ -279,6 +301,67 @@ if numel(lines) < 4
 end
 root = lines(1);
 dirs = lines(2:end)';
+% The example step puts these folders on the path and runs code from them, so
+% the file is not trusted even in the private folder. The root must be in the
+% add-on folder setting (not just consistent with the file), and every folder
+% must be the root or lie under it.
+try
+    checkAddonRoot(root, cfg.RepoRoot);
+catch err
+    error("phasecont:install:state", "The install root in %s is not acceptable: %s", ...
+        cfg.StateFile, err.message);
+end
+ok = underRoot([root, dirs], root);
+if ~all(ok)
+    entries = [root, dirs];
+    error("phasecont:install:state", ...
+        "%s lists %s, which is not the install root %s or a folder under it, or has a path separator or a '..' segment.", ...
+        cfg.StateFile, entries(find(~ok, 1)), root);
+end
+end
+
+function ok = underRoot(dirs, root)
+% True for each folder that is root or lies under it, with no path separator
+% and no ".." segment (a backslash counts as a separator on every system).
+segments = "/" + replace(dirs, "\", "/") + "/";
+ok = (strcmp(dirs, root) | startsWith(dirs, root + filesep)) ...
+    & ~contains(dirs, pathsep) & ~contains(segments, "/../");
+end
+
+function folder = stateFolder()
+% The folder for the state file and the current folder of the example step.
+% Windows gives every user a private tempdir, so it is used as it is. Elsewhere
+% tempdir may be a /tmp that other users can write to, so the folder is
+% <tempdir>/phasecont-install-check-<uid>, made with one mkdir -m 700 call and
+% checked with find on every step: a real folder (not a symbolic link), owned
+% by this user, with mode exactly 700. Anything else raises
+% phasecont:install:state, and no state file is read or written there.
+if ispc
+    folder = string(tempdir);
+    return
+end
+[status, uidText] = system("id -u");
+uid = strtrim(string(uidText));
+if status ~= 0 || isempty(regexp(uid, "^\d+$", "once"))
+    error("phasecont:install:state", "Cannot read the user id from id -u: %s", uidText);
+end
+folder = string(fullfile(tempdir, "phasecont-install-check-" + uid));
+% Plain sh syntax. A single quote in the path is closed, written as \' and
+% opened again; MATLAB reads no backslash escapes in a double-quoted string.
+quoted = "'" + replace(folder, "'", "'\''") + "'";
+made = "";
+if ~isfolder(folder)
+    [~, made] = system("mkdir -m 700 " + quoted);
+end
+% find does not follow a symbolic link, so -type d fails for one. It prints the
+% folder when every test passes and prints nothing, with status 0, when one
+% fails, so the output is compared too.
+[status, out] = system("find " + quoted + " -maxdepth 0 -type d -user " + uid + " -perm 700");
+if status ~= 0 || strtrim(string(out)) ~= folder
+    error("phasecont:install:state", ...
+        "%s is not a real folder owned by user %s with mode 700. Remove it, or set TMPDIR to a folder of your own. %s", ...
+        folder, uid, strtrim(string(made)));
+end
 end
 
 function t = listed(guid)

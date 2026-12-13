@@ -216,5 +216,33 @@ classdef ThinTest < matlab.unittest.TestCase
                 testCase.verifySubstring(err.message, "Thin");
             end
         end
+
+        function aRecordWithMarkupInItsProblemIsRefusedBeforeTheEngine(testCase)
+            % A Trajectory from a MAT file can hold any text as the problem
+            % of its run. The engine quotes a key it does not know when it
+            % refuses, so the text must not reach it, and the refusal here
+            % quotes nothing of the record.
+            m = testCase.model(testCase.Normal);
+            tr = phasecont.simulate(m, [0.5 0], [0 20], Thin = 1e-3);
+            rec = tr.Record;
+            f = struct();
+            for name = string(properties(rec)).'
+                f.(name) = rec.(name);
+            end
+            key = phasecont.internal.thinKey(tr.Thin);
+            f.Problem = replace(rec.Problem, key, ...
+                ",""<a href=matlab:disp(1)>x</a>"":1" + key);
+            tr.attachRecord(phasecont.internal.RunRecord(f));
+            try
+                phasecont.continuation(m, tr, "Type", "LC", "Free", "mu", ...
+                    "NTST", 20, "NCOL", 4, "Period", 2*pi);
+                testCase.verifyFail("the run was not refused");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:badStart");
+                testCase.verifySubstring(err.message, "characters");
+                testCase.verifyFalse(contains(err.message, "matlab:") ...
+                    || contains(err.message, "<a "));
+            end
+        end
     end
 end

@@ -1489,3 +1489,137 @@ fn a_reuse_after_the_first_read_of_a_fixed_quantity_counts_what_a_second_expansi
         assert_memo_equal(&src);
     }
 }
+
+fn with_error_limit(src: &str, errors: usize) -> Vec<IrError> {
+    let l = loaded(src);
+    let limits = Limits {
+        errors,
+        ..DEFAULT_LIMITS
+    };
+    match lower_impl(&l.expanded, &l.info, MAX_NODES, false, limits) {
+        Ok(_) => panic!("expected lowering errors"),
+        Err(e) => e,
+    }
+}
+
+/// Bytes that a list of errors holds: the structs and the text of their messages.
+fn error_bytes(errs: &[IrError]) -> usize {
+    errs.iter()
+        .map(|e| std::mem::size_of::<IrError>() + e.message.len())
+        .sum()
+}
+
+/// A table formula that reaches the failing function `leaf` through `levels` helpers that
+/// each call the one below twice: 2^levels failing calls, none of them reused since each
+/// pushes an error. `leaf` is defined as `leaf_body`, which a test makes a failing call.
+fn failing_doubling_model(leaf: &str, leaf_body: &str, levels: usize) -> String {
+    let mut s = format!("{leaf}(x)={leaf_body}\ng1(x)={leaf}(x)+{leaf}(x)\n");
+    for k in 2..=levels {
+        s.push_str(&format!("g{k}(x)=g{}(x)+g{}(x)\n", k - 1, k - 1));
+    }
+    s.push_str(&format!("table tb % 2 0 1 g{levels}(t)\nx'=tb(x)\ndone\n"));
+    s
+}
+
+/// The most bytes that the errors of the models of the two tests below may hold. They hold
+/// about 1.7 MB; a million errors that each repeat a 16 KB name would hold 16 GB.
+const ERROR_BYTE_BUDGET: usize = 3 << 20;
+
+#[test]
+fn a_recursive_call_that_fails_a_million_times_keeps_a_bounded_error_list() {
+    // The model is 16 KB of name and a few lines. Each of the 2^20 calls that the table
+    // formula reaches fails, and a failed expansion is not reused.
+    let name = "r".repeat(16 * 1024);
+    let src = failing_doubling_model(&name, &format!("{name}(x)"), 20);
+    let e = errs(&src);
+    assert_eq!(e.len(), MAX_LOWER_ERRORS + 1);
+    assert!(error_bytes(&e) < ERROR_BYTE_BUDGET, "{}", error_bytes(&e));
+    let want = format!(
+        "a table formula cannot call the recursive function `{}`",
+        pc_ode::parser::expr::clip(&name)
+    );
+    for m in &e[..MAX_LOWER_ERRORS] {
+        assert_eq!(m.kind, K::BadTable);
+        assert_eq!(m.message, want);
+    }
+    let last = &e[MAX_LOWER_ERRORS];
+    assert_eq!(last.kind, K::TooLarge);
+    assert_eq!(
+        last.message,
+        "lowering stopped after 10000 errors; later errors are not listed"
+    );
+}
+
+#[test]
+fn a_table_used_before_it_is_built_a_million_times_keeps_a_bounded_error_list() {
+    // The same shape through a table that the formula reaches while it is being built, which
+    // is the table itself here. The long name is the table's.
+    let name = "q".repeat(16 * 1024);
+    let mut src = format!("g0(x)={name}(x)\ng1(x)=g0(x)+g0(x)\n");
+    for k in 2..=20 {
+        src.push_str(&format!("g{k}(x)=g{}(x)+g{}(x)\n", k - 1, k - 1));
+    }
+    src.push_str(&format!(
+        "table {name} % 2 0 1 g20(t)\nx'={name}(x)\ndone\n"
+    ));
+    let e = errs(&src);
+    assert_eq!(e.len(), MAX_LOWER_ERRORS + 1);
+    assert!(error_bytes(&e) < ERROR_BYTE_BUDGET, "{}", error_bytes(&e));
+    let want = format!(
+        "table `{}` is used before it is built",
+        pc_ode::parser::expr::clip(&name)
+    );
+    assert!(e[..MAX_LOWER_ERRORS].iter().all(|m| m.message == want));
+    assert_eq!(e[MAX_LOWER_ERRORS].kind, K::TooLarge);
+}
+
+#[test]
+fn a_name_that_fits_is_quoted_whole_in_a_lowering_error() {
+    // Names up to the checker's quote length are not cut, so the errors of an ordinary
+    // model that is wrong are the ones they were.
+    let name = "n".repeat(60);
+    let e = errs(&format!("x'=-x+{name}(x)\ndone\n"));
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].message, format!("`{name}` is not a function"));
+}
+
+#[test]
+fn lowering_errors_under_the_limit_are_all_kept_and_at_the_limit_a_note_follows() {
+    let src = "x'=-x\naux a=f1(x)\naux b=f2(x)\naux c=f3(x)\ndone\n";
+    let all = errs(src);
+    assert_eq!(all.len(), 3, "{all:?}");
+    // Under the limit the errors are the ones that the default limit gives.
+    assert_eq!(with_error_limit(src, 4), all);
+    // At the limit a note follows the last error that was kept: it says that later errors
+    // are not listed, whether or not there were any.
+    let at = with_error_limit(src, 3);
+    assert_eq!(at.len(), 4);
+    assert_eq!(at[..3], all[..]);
+    assert_eq!(at[3].kind, K::TooLarge);
+    assert_eq!(at[3].span, all[2].span);
+    // Over the limit the later errors are dropped.
+    let over = with_error_limit(src, 2);
+    assert_eq!(over.len(), 3);
+    assert_eq!(over[..2], all[..2]);
+    assert_eq!(
+        over[2].message,
+        "lowering stopped after 2 errors; later errors are not listed"
+    );
+}
+
+#[test]
+fn the_error_limit_is_shared_by_the_tables_and_the_rest_of_the_model() {
+    let src = "table a % 2 0 1 f1(t)\ntable b % 2 0 1 f2(t)\nx'=f3(x)\ndone\n";
+    let all = errs(src);
+    assert_eq!(all.len(), 3, "{all:?}");
+    // The first table reaches the limit: the second table and the right side add nothing.
+    let one = with_error_limit(src, 1);
+    assert_eq!(one.len(), 2, "{one:?}");
+    assert_eq!(one[0], all[0]);
+    assert_eq!(one[1].kind, K::TooLarge);
+    // The second table reaches it: the right side adds nothing.
+    let two = with_error_limit(src, 2);
+    assert_eq!(two.len(), 3, "{two:?}");
+    assert_eq!(two[..2], all[..2]);
+    assert_eq!(two[2].kind, K::TooLarge);
+}

@@ -7,7 +7,6 @@
 //! accepts the delay calls that `lower` refuses. The result goes to stdout as one JSON
 //! object.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -19,15 +18,14 @@ use pc_ir::{IrModel, lower_dde};
 use pc_ode::{Expanded, Severity};
 use serde_json::{Map, Value, json};
 
+use crate::text::to_stderr_lines;
 use crate::{load_file, out, text};
 
 /// Exit code for an unreadable or invalid problem file, and for a problem the engine
 /// refuses as `BadProblem`.
 pub(crate) const BAD_PROBLEM: u8 = 2;
 
-pub(crate) fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
+pub(crate) use crate::text::to_stderr;
 
 /// What the problem file says.
 #[derive(Debug)]
@@ -138,7 +136,7 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
         None => Path::new(model).to_path_buf(),
     };
     let (map, loaded) = load_file(&model_path)?;
-    to_stderr(&text::diagnostics(&map, &loaded));
+    to_stderr_lines(&text::diagnostics(&map, &loaded));
     if loaded
         .diagnostics
         .iter()
@@ -149,7 +147,7 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
     match lower_dde(&loaded.expanded, &loaded.info) {
         Ok(ir) => Ok((loaded, ir)),
         Err(errors) => {
-            to_stderr(&text::ir_errors(
+            to_stderr_lines(&text::ir_errors(
                 &map,
                 &model_path.to_string_lossy(),
                 &errors,

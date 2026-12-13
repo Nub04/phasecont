@@ -38,7 +38,7 @@ pub use diag::{
 pub use expand::{MAX_ARRAY_COPIES, MAX_ARRAY_WORK, MAX_INDEX, expand};
 pub use include::{
     FsLoader, MAX_FILE_BYTES, MAX_INCLUDE_DEPTH, MAX_INCLUDED_BYTES, MAX_INCLUDED_STATEMENTS,
-    MAX_INCLUDES, MapLoader, SourceLoader, resolve_includes,
+    MAX_INCLUDES, MAX_LOADED_BYTES, MapLoader, SourceLoader, resolve_includes,
 };
 pub use lexer::{MAX_LINES, MAX_TOKENS, Token, TokenKind, lex};
 pub use parser::parse;

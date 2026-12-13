@@ -3,6 +3,7 @@ use crate::ast::{BinaryOp as B, DUMMY_SPAN, Expr, IndexOp};
 use crate::diag::CODES;
 use crate::diag::Severity;
 use crate::lexer::{BACKSLASH_COMMENT, BACKSLASH_TEXT, STRAY_CHARACTER};
+use crate::parser::expr::UNCLOSED_DELIMITER;
 
 const F: FileId = FileId(0);
 
@@ -1871,4 +1872,61 @@ fn a_refused_main_file_builds_nothing_but_an_included_one_does() {
     let (model, diags, _, _) = parse_bounded(text, F, true, usize::MAX, 9);
     assert!(diags.is_empty(), "{diags:#?}");
     assert_eq!(model.statements.len(), 2);
+}
+
+#[test]
+fn a_closed_index_after_an_unclosed_one_is_still_read() {
+    // The first `[` has no `]` on the line; the second one has, and gives
+    // an unsupported index form and not a second unclosed one.
+    let text = "par a[,b[x]=1";
+    let got: Vec<(Code, Span)> = parse_all(text).1.iter().map(|d| (d.code, d.span)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (UNCLOSED_DELIMITER, sp(5, 6)),
+            (UNSUPPORTED_INDEX, sp(8, 11))
+        ]
+    );
+    let text = "wiener a[,b[x]";
+    let got: Vec<(Code, Span)> = parse_all(text).1.iter().map(|d| (d.code, d.span)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (UNCLOSED_DELIMITER, sp(8, 9)),
+            (UNSUPPORTED_INDEX, sp(11, 14))
+        ]
+    );
+}
+
+#[test]
+fn many_unclosed_brackets_on_one_line_take_linear_time() {
+    // Each `[` used to look ahead to the end of the line for a `]`, so a
+    // line of n of them took time in proportion to n squared (about
+    // 1.5 * n^2 token reads). Here n is 10^5.
+    let n: usize = 100_000;
+    let list = "a[,".repeat(n);
+    let args = "[,".repeat(n);
+    let cases = [
+        (format!("par {list}a"), n),
+        (format!("par {list}a[x]"), n),
+        (format!("par {}", "a[,b[x],".repeat(n / 2)), n / 2),
+        (format!("wiener {list}a"), n),
+        (format!("x=f({args}[)"), n + 1),
+        (format!("x=f({args}[x])"), n),
+    ];
+    for (text, unclosed) in cases {
+        let start = std::time::Instant::now();
+        let (_, diags) = parse_all(&text);
+        let elapsed = start.elapsed();
+        let got = diags
+            .iter()
+            .filter(|d| d.code == UNCLOSED_DELIMITER)
+            .count();
+        assert_eq!(got, unclosed, "{:?}", &text[..24]);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "{:?} took {elapsed:?}",
+            &text[..24]
+        );
+    }
 }

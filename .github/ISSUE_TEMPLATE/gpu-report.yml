@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Run `scripts/gpu-report` from a checkout (see "Test your GPU" in the README) and attach or paste the file it writes.
-        The report holds device names, driver strings, the OS name and the self-test output. It does not hold your user name, host name or file paths.
+        The report holds device names, driver strings, the OS name and the self-test output. In the error text of the self-tests, the script replaces the home and temp folders, other file paths and the user and host names that it recognises. That is a best effort and it can miss some. Read the file before you post it.
   - type: dropdown
     id: vendor
     attributes:

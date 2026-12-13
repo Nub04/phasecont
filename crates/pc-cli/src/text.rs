@@ -5,6 +5,7 @@
 //! `kind:`.
 
 use std::fmt::Write as _;
+use std::io::Write as _;
 
 use pc_ir::{IrError, IrErrorKind};
 use pc_ode::{DUMMY_SPAN, Diagnostic, Expanded, SourceMap, Span};
@@ -40,6 +41,55 @@ fn plain(s: &str) -> String {
             }
         })
         .collect()
+}
+
+/// `s` with each control character other than a tab (C0, DEL and C1, so a line
+/// break and ESC too) and each bidirectional control written as an escape such
+/// as `\u{1b}` or `\n`, the way the include loader shows a path. Other text is
+/// unchanged. The terminal sees no escape code and no line break, so a name
+/// that came from a file cannot redraw the screen or start a line of its own.
+/// `keep_newline` leaves `\n` alone, for text that is lines by design.
+fn escape(s: &str, keep_newline: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let kept = c == '\t' || (keep_newline && c == '\n');
+        if !kept && (c.is_control() || is_bidi_control(c)) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `s` as part of one line of text: see [`escape`]. Use it on an error text that
+/// can hold a string from a file before it goes into a larger message.
+pub fn escaped(s: &str) -> String {
+    escape(s, false)
+}
+
+/// The text `to_stderr` writes for `text`.
+fn message_text(text: &str) -> String {
+    match text.strip_suffix('\n') {
+        Some(body) => escaped(body) + "\n",
+        None => escaped(text),
+    }
+}
+
+/// Writes one message to stderr. `text` is a `pc-cli: ...` line, with or
+/// without its final line break. It can hold strings from a problem, job,
+/// session or LaTeX file, so each control character other than a tab, a line
+/// break included, is written as an escape (see [`escape`]) and the message
+/// stays one line that starts with `pc-cli:`.
+pub fn to_stderr(text: &str) {
+    let _ = std::io::stderr().write_all(message_text(text).as_bytes());
+}
+
+/// Writes lines that are lines by design to stderr, such as the diagnostics of
+/// a model, which `plain` has already cleaned. A control character other than
+/// a line break or a tab is written as an escape, as a second guard.
+pub fn to_stderr_lines(text: &str) {
+    let _ = std::io::stderr().write_all(escape(text, true).as_bytes());
 }
 
 /// `s` as a JSON string, with each bidirectional control written as a `\u`
@@ -412,5 +462,53 @@ mod tests {
             "a.ode:1:1: error[ODE0012]: msg\nx\n^\n\
              \x20 fix-it: replace 1:1-1:2 with \"a\\u202eb\\u061c\\u2069\u{202f}\"\n"
         );
+    }
+
+    #[test]
+    fn controls_and_bidi_controls_are_escaped_in_a_message() {
+        // ESC, BEL, DEL, a C1 control, NEL, line breaks and the bidirectional
+        // controls each become a visible escape; a tab stays.
+        assert_eq!(
+            escaped("a\u{1b}[2J\u{7}\u{7f}\u{9b}\u{85}\n\r\tb\u{202e}\u{61c}\u{2066}"),
+            "a\\u{1b}[2J\\u{7}\\u{7f}\\u{9b}\\u{85}\\n\\r\tb\\u{202e}\\u{61c}\\u{2066}"
+        );
+    }
+
+    #[test]
+    fn ordinary_text_is_not_changed_by_escaped() {
+        for s in [
+            "",
+            "unknown key \"r\" in problem.params",
+            "caf\u{e9} \\ `k` \u{4e2d}\u{6587} \u{1f600} \u{202f}\u{2065}",
+            "a\tb",
+        ] {
+            assert_eq!(escaped(s), s);
+        }
+    }
+
+    #[test]
+    fn escaping_twice_is_the_same_as_once() {
+        let once = escaped("x\u{1b}[31m\ny\u{202e}");
+        assert_eq!(escaped(&once), once);
+    }
+
+    #[test]
+    fn a_message_stays_one_line_that_ends_with_its_break() {
+        assert_eq!(
+            message_text("pc-cli: k \"a\nb\": bad\n"),
+            "pc-cli: k \"a\\nb\": bad\n"
+        );
+        // A final break is kept; a text without one gets none.
+        assert_eq!(message_text("pc-cli: ok\n"), "pc-cli: ok\n");
+        assert_eq!(message_text("pc-cli: ok"), "pc-cli: ok");
+        // Only the last break is the end of the line.
+        assert_eq!(message_text("a\n\n"), "a\\n\n");
+    }
+
+    #[test]
+    fn lines_keep_their_breaks_and_lose_other_controls() {
+        let text = "a.ode:1:1: error[ODE0012]: m\tn\nx\n^\n";
+        assert_eq!(escape(text, true), text);
+        assert_eq!(escape("a\u{1b}b\nc\u{202e}", true), "a\\u{1b}b\nc\\u{202e}");
     }
 }

@@ -84,8 +84,10 @@ pub(crate) const QUOTE_MAX: usize = 60;
 /// `s` as it should appear in a message: unchanged when it is at most
 /// [`QUOTE_MAX`] bytes, otherwise its start and end joined by `...`. A
 /// control character (a line break inside a continued line, say) is
-/// written as an escape, so a message never holds a line break.
-pub(crate) fn clip(s: &str) -> String {
+/// written as an escape, so a message never holds a line break. Public for
+/// the lowering, which quotes names in its messages the same way.
+#[doc(hidden)]
+pub fn clip(s: &str) -> String {
     let cut = clip_len(s);
     if !cut.chars().any(char::is_control) {
         return cut;
@@ -127,6 +129,11 @@ pub(crate) struct ExprCursor<'a> {
     pub(crate) pos: usize,
     pub(crate) text: &'a str,
     pub(crate) diags: &'a mut Vec<Diagnostic>,
+    /// Token indices, in increasing order, of `[` tokens that a look-ahead
+    /// for a `]` has shown to have none on their line. It belongs to the
+    /// owner of `tokens` and outlives the cursor, so that a list of unclosed
+    /// `[` on one line is searched once and not once per entry.
+    pub(crate) unmatched: &'a mut Vec<usize>,
 }
 
 /// Parses one expression starting at `c.pos` and leaves `c.pos` on the token
@@ -168,11 +175,13 @@ pub(crate) fn parse_expr(c: &mut ExprCursor) -> Expr {
 #[doc(hidden)]
 pub fn parse_expr_text(file: FileId, text: &str) -> (Expr, Vec<Diagnostic>) {
     let (tokens, mut diags) = lex(file, text);
+    let mut unmatched = Vec::new();
     let mut c = ExprCursor {
         tokens: &tokens,
         pos: 0,
         text,
         diags: &mut diags,
+        unmatched: &mut unmatched,
     };
     let e = parse_expr(&mut c);
     let mut p = Parser::new(&mut c);
@@ -1189,18 +1198,28 @@ impl Parser<'_, '_> {
             }
             return Some(index);
         }
-        // Look for the matching `]` on this line.
-        let mut depth = 0usize;
-        let mut k = 1;
-        let close = loop {
-            match self.kind(k) {
-                kind if ends_at_any_depth(kind) => break None,
-                TokenKind::LBracket => depth += 1,
-                TokenKind::RBracket if depth == 0 => break Some(k),
-                TokenKind::RBracket => depth -= 1,
-                _ => {}
+        // Look for the matching `]` on this line, unless an earlier look-ahead
+        // has shown that this `[` has none.
+        let known = self.c.unmatched.binary_search(&self.c.pos).is_ok();
+        let close = if known {
+            None
+        } else {
+            let mut depth = 0usize;
+            let mut k = 1;
+            let close = loop {
+                match self.kind(k) {
+                    kind if ends_at_any_depth(kind) => break None,
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket if depth == 0 => break Some(k),
+                    TokenKind::RBracket => depth -= 1,
+                    _ => {}
+                }
+                k += 1;
+            };
+            if close.is_none() {
+                self.remember_unmatched(k);
             }
-            k += 1;
+            close
         };
         match close {
             Some(k) => {
@@ -1222,6 +1241,30 @@ impl Parser<'_, '_> {
             }
         }
         None
+    }
+
+    /// Called after the look-ahead from the current `[` ran to the line end
+    /// at offset `end` without finding a `]` for it. Whether a `[` has a `]`
+    /// depends only on the tokens after it, so the `[` that stay open at the
+    /// line end here are exactly the ones whose own look-ahead would fail.
+    /// They replace the contents of `unmatched`: an entry on this line is
+    /// among them, and the other entries are on lines the parser has left,
+    /// where they only save time and are found again by a new look-ahead.
+    fn remember_unmatched(&mut self, end: usize) {
+        let at = self.c.pos;
+        let mut open = vec![at];
+        for k in 1..end {
+            match self.kind(k) {
+                TokenKind::LBracket => open.push(at + k),
+                // The look-ahead found no `]` at nesting depth 0, so this
+                // one closes a `[` after `at`, never `at` itself.
+                TokenKind::RBracket => {
+                    open.pop();
+                }
+                _ => {}
+            }
+        }
+        *self.c.unmatched = open;
     }
 
     /// Matches a supported index form at the current `[` and returns it with

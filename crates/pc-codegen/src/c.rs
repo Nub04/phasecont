@@ -485,8 +485,8 @@ pub struct EmittedC {
     pub tag: u64,
 }
 
-/// FNV-1a, 64 bit. It names the emitted file and tags the library, so it must not change
-/// between releases.
+/// FNV-1a, 64 bit. It tags the library, so it must not change between releases. It is not
+/// collision resistant, so the emitted C file is named and cached by its SHA-256 instead.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
