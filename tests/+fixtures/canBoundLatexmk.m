@@ -12,7 +12,7 @@ if ~usejava("jvm")
 end
 lastwarn("");
 try
-    r = phasecont.internal.runBounded(["latexmk", "-v"], string(tempdir), 60);
+    r = phasecont.internal.runBounded(["latexmk", "-norc", "-v"], string(tempdir), 60);
 catch
     return
 end

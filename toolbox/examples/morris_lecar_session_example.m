@@ -11,7 +11,7 @@ function r = morris_lecar_session_example(options)
 %
 %   Name-value options
 %     File       session file to write (default: morris_lecar.pcsession.json
-%                in the temporary folder)
+%                in a new private temporary folder)
 %     Open       true opens the saved file in the phase-plane app after the
 %                replay (default false)
 %     Evaluator  "jit", "fallback" or "aot" (default "jit")
@@ -19,7 +19,7 @@ function r = morris_lecar_session_example(options)
 %   The toolbox and the folder with the pckern binary must be on the path.
 %   Reference: Morris and Lecar, Biophysical Journal 35 (1981) 193-213.
 arguments
-    options.File (1,1) string = fullfile(tempdir, "morris_lecar.pcsession.json")
+    options.File (1,1) string = fullfile(phasecont.internal.privateTempFolder(), "morris_lecar.pcsession.json")
     options.Open (1,1) logical = false
     options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["jit" "fallback" "aot"])} = "jit"
 end

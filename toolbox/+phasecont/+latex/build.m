@@ -66,7 +66,7 @@ found = phasecont.internal.findProgram(exe);
 status = -1;
 if found ~= "" && ~contains(found, ["""", "%"])
     exe = found;    % " and % would break the quoting of cmd.exe
-    [status, ~] = system(quote(exe) + " -v");
+    [status, ~] = system(quote(exe) + " -norc -v");
 end
 if status ~= 0
     error("phasecont:latex:engineNotFound", ...
@@ -74,7 +74,7 @@ if status ~= 0
         exe, status);
 end
 
-folder = makeBuildFolder();
+folder = phasecont.internal.privateTempFolder();
 phasecont.internal.latexWrite(folder, "main", tex, options.Files);
 
 argv = [exe, "-pdf", "-norc", "-no-shell-escape", "-interaction=nonstopmode", ...
@@ -96,34 +96,12 @@ result = struct("Ok", job.Status == 0 && pdf ~= "", "Pdf", pdf, "Folder", folder
     "TimedOut", job.TimedOut);
 end
 
-function folder = makeBuildFolder()
-% A new folder name under tempdir. Windows gives every user a private tempdir,
-% and latexWrite creates the folder there. On Linux and macOS tempdir may be a
-% folder that all users share, so the folder is created here with mode 700 by
-% one mkdir call, as aotCacheRoot does. That call has no -p and fails when the
-% name exists, so a folder or link that another user made first is never used.
-% A single quote in the path is escaped for the shell, so every tempdir keeps
-% working.
-folder = string(tempname(tempdir));
-if ~isunix
-    return
-end
-attempts = 3;
-for k = 1:attempts
-    [status, msg] = system("mkdir -m 700 -- '" + replace(folder, "'", "'\''") + "' 2>&1");
-    if status == 0
-        return
-    end
-    if k < attempts
-        folder = string(tempname(tempdir));    % a fresh name, never the taken one
-    end
-end
-error("phasecont:latex:writeFailed", ...
-    "Cannot create the folder ""%s"": %s", folder, strtrim(string(msg)));
-end
-
 function s = quote(path)
-s = """" + path + """";
+if isunix
+    s = "'" + replace(path, "'", "'\''") + "'";
+else
+    s = """" + path + """";
+end
 end
 
 function errors = parseErrors(log)

@@ -60,6 +60,13 @@ classdef ScanModelTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function displayTextKeepsComparisonAndBreaksAnchor(testCase)
+            text = ["x<a/2", "<A href='section'>details</A>"];
+            shown = phasecont.internal.displayText(text);
+            testCase.verifyEqual(shown(1), text(1));
+            testCase.verifyFalse(contains(shown(2), "<A"));
+        end
+
         function aCleanModelIsOkWithItsCounts(testCase)
             f = testCase.write("lorenz.ode", testCase.Lorenz);
             R = phasecont.scanModel(f);

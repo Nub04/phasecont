@@ -106,6 +106,7 @@ impl SourceLoader for OverlayLoader<'_> {
         if let Some(text) = self.overlay.buffers.get(&name) {
             return Ok((name, text.clone()));
         }
+        pc_ode::include::check_referenced_path(std::path::Path::new(&name))?;
         let canonical = std::fs::canonicalize(&name).map_err(|e| format!("{name}: {e}"))?;
         if !self.allowed_on_disk(&canonical) {
             return Err(format!(
@@ -128,6 +129,9 @@ impl SourceLoader for OverlayLoader<'_> {
     }
 
     fn identity(&mut self, name: &str) -> String {
+        if pc_ode::include::check_referenced_path(std::path::Path::new(name)).is_err() {
+            return name.to_string();
+        }
         match std::fs::canonicalize(name) {
             Ok(path) => path.display().to_string(),
             Err(_) => name.to_string(),

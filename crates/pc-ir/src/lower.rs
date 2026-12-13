@@ -372,7 +372,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         if self.dag.exceeded() || self.errors_full() {
             return self.dag.konst(f64::NAN);
         }
-        if (!self.frames.is_empty() || self.table_mode) && !self.count_work(e.span()) {
+        if (!self.frames.is_empty() || self.table_mode) && !self.count_work(e) {
             return self.dag.konst(f64::NAN);
         }
         self.peak_depth = self.peak_depth.max(self.depth);
@@ -392,11 +392,18 @@ impl<'e, 'a> Lw<'e, 'a> {
     /// Counts one step of lowering work against the model's budget: an expression visit
     /// inside an inlined user-function frame or inside a table formula. Returns false once the
     /// budget is spent; the first step past it records the error.
-    fn count_work(&mut self, span: Span) -> bool {
+    fn count_work(&mut self, expr: &Expr) -> bool {
+        // Name lookups hash bytes, not just nodes. Include this cost in memoized
+        // expanded work as well, since the fallback interpreter repeats it.
+        let cost = match expr {
+            Expr::Name(id) => 1 + id.key().len() / 256,
+            Expr::Call { name: id, .. } => 1 + id.key().len() / 256,
+            _ => 1,
+        };
         let env = self.env;
-        let n = env.work.get().saturating_add(1);
+        let n = env.work.get().saturating_add(cost);
         env.work.set(n);
-        env.expanded.set(env.expanded.get().saturating_add(1));
+        env.expanded.set(env.expanded.get().saturating_add(cost));
         if n <= env.work_limit {
             return true;
         }
@@ -406,7 +413,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 env.work_limit
             );
             self.errors
-                .push(IrError::new(IrErrorKind::TooLarge, span, msg));
+                .push(IrError::new(IrErrorKind::TooLarge, expr.span(), msg));
         }
         false
     }

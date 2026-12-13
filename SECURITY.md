@@ -24,3 +24,10 @@ when opening such a file, or running PhaseCont from a folder someone else
 prepared, can run code, write files outside the folders PhaseCont documents, or
 send data off the machine. A crash or a wrong result from a hostile file is a
 normal bug unless it corrupts memory.
+
+## MATLAB current folder
+
+Keep MATLAB in a folder you control when inspecting files from elsewhere.
+Pass their paths to PhaseCont instead of making their folder current or adding
+it to the MATLAB path. MATLAB can resolve functions, including toolbox and MEX
+entry points, from the current folder before reaching the installed toolbox.

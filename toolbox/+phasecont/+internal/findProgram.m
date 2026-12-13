@@ -45,7 +45,10 @@ end
 if contains(name, ["/", "\"])
     for n = reshape(names, 1, [])
         if runnable(n)
-            path = n;
+            [ok, info] = fileattrib(char(n));
+            if ok
+                path = string(info.Name);
+            end
             return
         end
     end

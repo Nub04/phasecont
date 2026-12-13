@@ -42,10 +42,8 @@ else
 end
 
 root = phasecont.internal.aotCacheRoot();
-emitDir = fullfile(root, "emit");
-if ~isfolder(emitDir)
-    mkdir(emitDir);
-end
+emitDir = phasecont.internal.privateTempFolder(root);
+cleanStage = onCleanup(@() rmdir(emitDir, "s"));
 % "none" writes the C file and builds no evaluator, so no JIT is compiled
 % for a library that is about to replace it.
 pckern("model_compile", id, jsonencode(struct("emit_c", emitDir, "evaluator", "none")));
@@ -81,20 +79,41 @@ if isfile(lib)
     return
 end
 
-if ~isfolder(dest)
-    mkdir(dest);
-end
-src = fullfile(dest, output + ".c");
-stub = fullfile(dest, output + "_stub.c");
+
+src = fullfile(emitDir, output + ".c");
+stub = fullfile(emitDir, output + "_stub.c");
 writeText(src, text);
 writeText(stub, "void mexFunction(int nlhs, void **plhs, int nrhs, " + ...
     "const void **prhs) { (void)nlhs; (void)plhs; (void)nrhs; (void)prhs; }" + newline);
-args = [{"-R2018a", "-silent"}, flagArgs, {"-outdir", char(dest), ...
-    "-output", char(output), char(src), char(stub)}];
+driver = fullfile(matlabroot, "bin", "mex");
+if ispc
+    driver = fullfile(matlabroot, "bin", "win64", "mex.exe");
+end
+args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
+    output + ".c", output + "_stub.c"];
+job = phasecont.internal.runBounded(args, emitDir, 120, true);
+if job.TimedOut || job.Status ~= 0
+    error("phasecont:aot:compile", "mex failed or exceeded 120 seconds: %s", job.Output);
+end
+% Publish only a complete library, never compiler intermediates.
+if ~isfolder(dest)
+    mkdir(dest);
+end
+built = fullfile(emitDir, output + "." + mexext);
+cached = dir(fullfile(root, "*", "pcaot_*." + mexext));
+candidate = dir(built);
+if isempty(candidate) || sum([cached.bytes]) + candidate.bytes > 512 * 1024^2
+    error("phasecont:aot:compile", "Compiled library missing or cache exceeds 512 MiB.");
+end
+% Both paths are on the same volume. Publish the finished file without
+% overwriting a library another MATLAB process may already have loaded.
 try
-    log = evalc("mex(args{:})"); %#ok<NASGU>
+    java.nio.file.Files.createLink(java.io.File(char(lib)).toPath(), ...
+        java.io.File(char(built)).toPath());
 catch err
-    error("phasecont:aot:compile", "mex failed: %s", err.message);
+    if ~isfile(lib)
+        rethrow(err);
+    end
 end
 if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);

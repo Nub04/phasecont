@@ -20,15 +20,16 @@ if [[ $# -lt 1 ]]; then
   exit 2
 fi
 base_ref=$1
-work=${2:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/bit-diff}
 head=$(git rev-parse --show-toplevel) || exit 2
 base_sha=$(git rev-parse --verify "$base_ref^{commit}") || exit 2
 
-mkdir -p "$work" || exit 2
-rm -rf "${work:?}/base"
-git worktree prune
+# Cargo reads ancestor configuration: default to the trusted checkout.
+parent=${2:-$head/target}
+mkdir -p -- "$parent" || exit 2
+work=$(mktemp -d -- "$parent/bit-diff.XXXXXXXX") || exit 2
+work=$(cd -- "$work" && pwd -P) || exit 2
 git worktree add --detach "$work/base" "$base_sha" >/dev/null || exit 2
-trap 'git -C "$head" worktree remove --force "$work/base" >/dev/null 2>&1' EXIT
+trap 'git -C "$head" worktree remove --force "$work/base" >/dev/null 2>&1; rm -rf -- "$work"' EXIT
 
 # Runs the pin tests in tree $1 and writes the printed lines, with what
 # changes between runs removed, to $2. CI=true makes the pins print instead of

@@ -97,14 +97,14 @@ classdef Model < handle
                 options.Source (1,1) string = string(missing)
             end
             if exist("pckern", "file") ~= 3
-                error("phasecont:engine:load", ...
+                phasecont.internal.displayError("phasecont:engine:load", ...
                     "pckern.%s is not on the MATLAB path. Add the folder " + ...
                     "that holds the PhaseCont binaries to the path.", mexext);
             end
             if ismissing(options.Source)
                 full = phasecont.Model.fullPath(file);
                 if ~isfile(full)
-                    error("phasecont:model:fileNotFound", "%s", ...
+                    phasecont.internal.displayError("phasecont:model:fileNotFound", "%s", ...
                         "The model file """ + full + """ does not exist.");
                 end
                 text = string(fileread(full, Encoding = "UTF-8"));
@@ -142,7 +142,7 @@ classdef Model < handle
             haveT = nargin > 3;
             if haveT
                 if ~(isnumeric(t) && isreal(t) && isscalar(t) && isfinite(t))
-                    error("phasecont:model:badTime", ...
+                    phasecont.internal.displayError("phasecont:model:badTime", ...
                         "t must be a finite real numeric scalar.");
                 end
             elseif ~obj.Autonomous
@@ -150,7 +150,7 @@ classdef Model < handle
                 if name == ""
                     name = "model";
                 end
-                error("phasecont:model:missingTime", ...
+                phasecont.internal.displayError("phasecont:model:missingTime", ...
                     "%s uses t; call rhs(x, p, t)", name);
             end
             if nargin < 3 || (isnumeric(p) && isempty(p))
@@ -161,7 +161,7 @@ classdef Model < handle
             end
             n = numel(obj.Variables);
             if ~ismatrix(x)
-                error("phasecont:model:badState", ...
+                phasecont.internal.displayError("phasecont:model:badState", ...
                     "x must be a vector or a matrix, not an array with %d dimensions.", ...
                     ndims(x));
             end
@@ -180,7 +180,7 @@ classdef Model < handle
                 return
             end
             if size(x, 1) ~= n
-                error("phasecont:model:badState", ...
+                phasecont.internal.displayError("phasecont:model:badState", ...
                     "x must have %d rows, one per variable, but has %d.", ...
                     n, size(x, 1));
             end
@@ -199,7 +199,7 @@ classdef Model < handle
                 pckern("free", obj.Id);
             catch err
                 if err.identifier ~= "phasecont:engine:badHandle"
-                    warning("phasecont:model:freeFailed", "%s", err.message);
+                    phasecont.internal.displayWarning("phasecont:model:freeFailed", "%s", err.message);
                 end
             end
             obj.Id = uint64(0);
@@ -211,7 +211,7 @@ classdef Model < handle
             % Parameter vector from a numeric vector or a scalar struct.
             if isstruct(p)
                 if ~isscalar(p)
-                    error("phasecont:model:badParameter", ...
+                    phasecont.internal.displayError("phasecont:model:badParameter", ...
                         "Parameters given as a struct must be a scalar struct.");
                 end
                 v = obj.ParameterValues;
@@ -219,13 +219,13 @@ classdef Model < handle
                 for k = 1:numel(names)
                     idx = find(obj.Parameters == names(k), 1);
                     if isempty(idx)
-                        error("phasecont:model:unknownParameter", ...
+                        phasecont.internal.displayError("phasecont:model:unknownParameter", ...
                             "The model has no parameter named ""%s"".", names(k));
                     end
                     val = p.(names(k));
                     if ~(isnumeric(val) && isreal(val) && isscalar(val) ...
                             && isfinite(val))
-                        error("phasecont:model:badParameter", ...
+                        phasecont.internal.displayError("phasecont:model:badParameter", ...
                             "Parameter ""%s"" must be a finite real numeric scalar.", ...
                             names(k));
                     end
@@ -236,7 +236,7 @@ classdef Model < handle
                     && all(isfinite(p), "all") && numel(p) == numel(obj.Parameters)
                 p = double(p(:));
             else
-                error("phasecont:model:badParameter", ...
+                phasecont.internal.displayError("phasecont:model:badParameter", ...
                     "Parameters must be a struct or a finite real numeric " + ...
                     "vector with %d values.", numel(obj.Parameters));
             end
@@ -302,7 +302,7 @@ classdef Model < handle
             lines = splitlines(text);
             if any(~cellfun(@isempty, regexp(cellstr(lines), ...
                     '^\s*(i|ic|init)\s+[A-Za-z_]', 'once', 'ignorecase')))
-                error("phasecont:model:initInText", ...
+                phasecont.internal.displayError("phasecont:model:initInText", ...
                     "The equation text has an init line. Remove it and " + ...
                     "pass Init, or use Model.fromSource for a complete " + ...
                     ".ode text.");
@@ -329,7 +329,7 @@ classdef Model < handle
                     end
                 end
                 if ~isempty(extra)
-                    error("phasecont:model:unknownInit", ...
+                    phasecont.internal.displayError("phasecont:model:unknownInit", ...
                         "Init has names that are not states of the model: %s.", ...
                         join(extra, ", "));
                 end
@@ -337,13 +337,13 @@ classdef Model < handle
             end
             missing = setdiff(obj.Variables, given, "stable");
             if ~isempty(missing)
-                error("phasecont:model:missingInit", ...
+                phasecont.internal.displayError("phasecont:model:missingInit", ...
                     "No initial value for %s. Give one in Init.", ...
                     join(missing, ", "));
             end
             extra = setdiff(given, obj.Variables, "stable");
             if ~isempty(extra)
-                error("phasecont:model:unknownInit", ...
+                phasecont.internal.displayError("phasecont:model:unknownInit", ...
                     "Init has names that are not states of the model: %s.", ...
                     join(extra, ", "));
             end
@@ -372,7 +372,7 @@ classdef Model < handle
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
             if isnumeric(options.States) && isempty(options.States)
-                error("phasecont:model:badTable", ...
+                phasecont.internal.displayError("phasecont:model:badTable", ...
                     "States is required: a table with Name and Rhs columns " + ...
                     "or a struct of right-hand sides.");
             end
@@ -442,7 +442,7 @@ classdef Model < handle
                 ode = phasecont.internal.importText("matlab", text, opts, skipped);
             elseif any(ext == [".ode" ".xml" ".sbml"])
                 if given
-                    error("phasecont:model:badOption", ...
+                    phasecont.internal.displayError("phasecont:model:badOption", ...
                         "Init, Params and StateNames apply to .m files only. " + ...
                         "A %s file holds its own values.", ext);
                 end
@@ -453,7 +453,7 @@ classdef Model < handle
                 text = phasecont.internal.readSbml(file);
                 ode = phasecont.internal.importText("sbml", text);
             else
-                error("phasecont:model:badOption", ...
+                phasecont.internal.displayError("phasecont:model:badOption", ...
                     "Cannot read a %s file. The extensions are .ode, .xml, " + ...
                     ".sbml and .m.", ext);
             end
@@ -509,7 +509,7 @@ classdef Model < handle
                 if text == ""
                     text = file + ": " + string(msg);
                 end
-                error("phasecont:engine:model", "%s", text);
+                phasecont.internal.displayError("phasecont:engine:model", "%s", text);
             end
             aot = phasecont.Model.emptyAotInfo();
             try
@@ -563,12 +563,12 @@ classdef Model < handle
                     if isDelay && string(e.code) == "ODE0054"
                         continue
                     end
-                    warning("phasecont:model:parseWarning", "%s", ...
+                    phasecont.internal.displayWarning("phasecont:model:parseWarning", "%s", ...
                         sprintf("%s:%d:%d: %s", file, e.line, e.col, e.message));
                 end
             end
             if noteRecursive && obj.firstNotice("aotRecursive")
-                warning("phasecont:aot:recursive", ...
+                phasecont.internal.displayWarning("phasecont:aot:recursive", ...
                     "Compiled C does not run recursive functions (%s), using the JIT.", ...
                     strjoin(recursive, ", "));
             end
@@ -610,7 +610,7 @@ classdef Model < handle
                 try
                     [lib, built] = phasecont.internal.aotBuild(id);
                 catch err
-                    warning("phasecont:aot:compile", ...
+                    phasecont.internal.displayWarning("phasecont:aot:compile", ...
                         "AOT compile failed, using the JIT: %s", err.message);
                     return
                 end
@@ -629,7 +629,7 @@ classdef Model < handle
                     end
                 end
             end
-            warning("phasecont:aot:load", ...
+            phasecont.internal.displayWarning("phasecont:aot:load", ...
                 "AOT library could not be loaded, using the JIT: %s", ...
                 err.message);
         end

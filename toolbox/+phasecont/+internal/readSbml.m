@@ -13,7 +13,7 @@ end
 
 fid = fopen(file, "r");
 if fid < 0
-    error("phasecont:import:file", "Cannot open the file %s.", file);
+    phasecont.internal.displayError("phasecont:import:file", "Cannot open the file %s.", file);
 end
 closer = onCleanup(@() fclose(fid));
 bytes = fread(fid, Inf, "*uint8").';
@@ -35,7 +35,7 @@ else
         try
             text = string(native2unicode(bytes, tok{1}));
         catch
-            error("phasecont:import:xml", ...
+            phasecont.internal.displayError("phasecont:import:xml", ...
                 "%s declares the encoding %s, which this MATLAB cannot read.", ...
                 file, tok{1});
         end
@@ -53,7 +53,7 @@ catch
     same = false;
 end
 if ~same
-    error("phasecont:import:xml", ...
+    phasecont.internal.displayError("phasecont:import:xml", ...
         "%s is not valid UTF-8 and declares no other encoding.", file);
 end
 text = string(chars);
@@ -61,7 +61,7 @@ end
 
 function text = utf16(bytes, order, file)
 if mod(numel(bytes), 2) ~= 0
-    error("phasecont:import:xml", ...
+    phasecont.internal.displayError("phasecont:import:xml", ...
         "%s is UTF-16 text with an odd number of bytes.", file);
 end
 units = typecast(bytes, "uint16");

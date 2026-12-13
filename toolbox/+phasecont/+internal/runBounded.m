@@ -1,4 +1,4 @@
-function r = runBounded(argv, folder, timeout)
+function r = runBounded(argv, folder, timeout, requireLimit)
 %RUNBOUNDED Run a program in a folder and stop it after a time limit.
 %   R = phasecont.internal.runBounded(ARGV, FOLDER, TIMEOUT) runs the
 %   program ARGV(1) with the arguments ARGV(2:end) in FOLDER. It waits at
@@ -42,6 +42,7 @@ arguments
     argv (1,:) string {mustBeNonempty, mustBeNonmissing}
     folder (1,1) string {mustBeNonmissing}
     timeout (1,1) double {mustBePositive}
+    requireLimit (1,1) logical = false
 end
 
 % Both routes get the absolute path. A bare name given to SYSTEM after the cd
@@ -55,6 +56,9 @@ command = quote(argv(1)) + strjoin(" " + argv(2:end), "");
 r = struct("Status", -1, "Output", "", "TimedOut", false, "Command", command);
 
 if ~usejava("jvm")
+    if requireLimit
+        error("phasecont:internal:noTimeout", "Cannot enforce the process time limit without Java.");
+    end
     if ~isinf(timeout)
         warning("phasecont:latex:noTimeout", ...
             "MATLAB runs without a JVM, so the time limit cannot be enforced.");
@@ -78,6 +82,10 @@ try
     builder.redirectOutput(java.io.File(char(outFile)));
     proc = builder.start();
 catch err
+    if requireLimit
+        deleteFile(outFile);
+        rethrow(err);
+    end
     if ~isinf(timeout)
         warning("phasecont:latex:noTimeout", ...
             "Java could not start ""%s"" (%s), so the time limit cannot be enforced.", ...
@@ -130,7 +138,11 @@ end
 here = pwd;
 back = onCleanup(@() cd(here));
 cd(folder);
-[status, out] = system(r.Command);
+command = r.Command;
+if isunix
+    command = "'" + replace(argv(1), "'", "'\''") + "'" + strjoin(" " + argv(2:end), "");
+end
+[status, out] = system(command);
 clear back
 r.Status = status;
 r.Output = string(out);

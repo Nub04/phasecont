@@ -58,25 +58,25 @@ classdef sessionCodec
                 version (1,1) double = phasecont.internal.sessionCodec.Version
             end
             if ~(isstruct(s) && isscalar(s) && isfield(s, "shape"))
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "An array block needs ""shape"" and ""f64le"" or ""xor1"".");
             end
             if isfield(s, "xor1")
                 if isfield(s, "f64le")
-                    error("phasecont:session:badFile", ...
+                    phasecont.internal.displayError("phasecont:session:badFile", ...
                         "An array block holds ""f64le"" or ""xor1"", not both.");
                 end
                 a = phasecont.internal.sessionCodec.decodeXor1(s, version);
                 return
             end
             if ~isfield(s, "f64le")
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "An array block needs ""shape"" and ""f64le"" or ""xor1"".");
             end
             shape = phasecont.internal.sessionCodec.shapeOf(s);
             bytes = phasecont.internal.sessionCodec.base64(s.f64le, "f64le");
             if numel(bytes) ~= 8*prod(shape)
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "An array block of shape [%d,%d] needs %d bytes, not %d.", ...
                     shape(1), shape(2), 8*prod(shape), numel(bytes));
             end
@@ -97,7 +97,7 @@ classdef sessionCodec
             elseif isstruct(v)
                 c = num2cell(v(:).');
             else
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Expected a list of objects in the session file.");
             end
         end
@@ -190,7 +190,7 @@ classdef sessionCodec
             bytes = unicode2native(char(text), "UTF-8");
             fid = fopen(file, "w");
             if fid < 0
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot open ""%s"" for writing.", file);
             end
             closer = onCleanup(@() fclose(fid));
@@ -204,19 +204,19 @@ classdef sessionCodec
             % and Items (k-by-2). Every error is phasecont:session:badFile.
             file = string(file);
             if ~isfile(file)
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": no such file.", file);
             end
             try
                 text = fileread(file, Encoding = "UTF-8");
             catch err
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": %s", file, err.message);
             end
             try
                 v = jsondecode(text);
             catch err
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Not valid JSON: %s", err.message);
             end
             S = phasecont.internal.sessionCodec.parse(v);
@@ -493,7 +493,7 @@ classdef sessionCodec
             m = phasecont.Model.fromSource(S.Model.Source, Name = S.Model.Name, ...
                 Evaluator = ev);
             if m.SourceSha256 ~= S.Model.Sha256
-                error("phasecont:session:hashMismatch", ...
+                phasecont.internal.displayError("phasecont:session:hashMismatch", ...
                     "The model source in the file hashes to %s but the file records %s.", ...
                     m.SourceSha256, S.Model.Sha256);
             end
@@ -502,7 +502,7 @@ classdef sessionCodec
 
     methods (Static, Access = private)
         function fail(fmt, varargin)
-            error("phasecont:session:badFile", fmt, varargin{:});
+            phasecont.internal.displayError("phasecont:session:badFile", fmt, varargin{:});
         end
 
         function tf = isText(v)
@@ -655,7 +655,7 @@ classdef sessionCodec
             shape = double(s.shape(:)).';
             if ~isnumeric(s.shape) || numel(shape) ~= 2 || ~all(isfinite(shape)) ...
                     || any(shape < 0) || any(shape ~= fix(shape))
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "An array block needs a shape of two counts, [rows,cols].");
             end
         end
@@ -663,7 +663,7 @@ classdef sessionCodec
         function bytes = base64(t, key)
             % The bytes of the base64 text T of the field KEY of a block.
             if ~(ischar(t) || (isstring(t) && isscalar(t)))
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""%s"" of an array block must be a string.", key);
             end
             text = char(t);
@@ -681,7 +681,7 @@ classdef sessionCodec
                 canonical = false;
             end
             if ~canonical
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""%s"" of an array block is not valid base64.", key);
             end
             bytes = reshape(bytes, 1, []);
@@ -690,7 +690,7 @@ classdef sessionCodec
         function a = decodeXor1(s, version)
             % The matrix of an xor1 block (SPEC 8af-4).
             if version < 2
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "an ""xor1"" block needs version 2, and this file is version %g", version);
             end
             shape = phasecont.internal.sessionCodec.shapeOf(s);
@@ -698,7 +698,7 @@ classdef sessionCodec
             n = prod(shape);
             % Each value takes 1 to 9 bytes; check before the engine allocates.
             if numel(bytes) < n || numel(bytes) > 9*n
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "An xor1 block of shape [%d,%d] needs %d to %d bytes, not %d.", ...
                     shape(1), shape(2), n, 9*n, numel(bytes));
             end
@@ -708,7 +708,7 @@ classdef sessionCodec
                 if err.identifier == "phasecont:engine:load"
                     rethrow(err);
                 end
-                error("phasecont:session:badFile", ...
+                phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""xor1"" of an array block is not valid: %s", err.message);
             end
         end

@@ -442,11 +442,14 @@ impl<'a> Parser<'_, 'a> {
     }
 
     /// A fix-it that replaces `span` with its own text in parentheses.
-    fn wrap_fix(&self, span: Span) -> FixIt {
-        FixIt {
+    fn wrap_fix(&self, span: Span) -> Option<FixIt> {
+        if self.src(span).len() > 4096 {
+            return None;
+        }
+        Some(FixIt {
             span,
             replacement: format!("({})", self.src(span)),
-        }
+        })
     }
 
     /// A fix-it that deletes `span`.
@@ -679,7 +682,7 @@ impl Parser<'_, '_> {
                 self.quote(span)
             );
             let fix = self.wrap_fix(span);
-            self.report(MISPLACED_PREFIX, span, message, Some(fix));
+            self.report(MISPLACED_PREFIX, span, message, fix);
         }
         if op == UnaryOp::Neg && allowed && !operand.recovered {
             self.warn_precedence(span, |o| o.is_comparison(), &operand);
@@ -791,6 +794,16 @@ impl Parser<'_, '_> {
     /// `a^b^c^d` becomes `((a^b)^c)^d`.
     fn warn_power_chain(&mut self, operands: &[Span]) {
         let n = operands.len();
+        let whole = operands[0].to(operands[n - 1]);
+        if self.src(whole).len() > 4096 {
+            self.report(
+                PRECEDENCE,
+                whole,
+                "powers group to the left; add parentheses to say so".into(),
+                None,
+            );
+            return;
+        }
         let text = |a: usize, b: usize| self.c.text.get(a..b).unwrap_or("");
         let mut inner = "(".repeat(n - 2);
         inner.push_str(self.src(operands[0]));
@@ -807,7 +820,6 @@ impl Parser<'_, '_> {
              say so",
             clip(&rewritten)
         );
-        let whole = operands[0].to(operands[n - 1]);
         let fix = FixIt {
             span: operands[0].to(operands[n - 2]),
             replacement: inner,
@@ -873,7 +885,7 @@ impl Parser<'_, '_> {
             self.quote_range(inner.end(), whole.end())
         );
         let fix = self.wrap_fix(inner);
-        self.report(PRECEDENCE, whole, message, Some(fix));
+        self.report(PRECEDENCE, whole, message, fix);
     }
 }
 

@@ -24,7 +24,7 @@ classdef LatexTest < matlab.unittest.TestCase
                     matlab.unittest.fixtures.PathFixture(char(bin)));
                 testCase.HasGateway = true;
             end
-            [status, ~] = system("latexmk -v");
+            [status, ~] = system("latexmk -norc -v");
             testCase.HasLatexmk = status == 0;
         end
     end

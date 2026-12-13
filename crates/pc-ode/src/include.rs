@@ -207,6 +207,7 @@ impl SourceLoader for FsLoader {
         let from = self.real_path(from_name);
         let dir = from.parent().unwrap_or(Path::new(""));
         let full = dir.join(path);
+        check_referenced_path(&full)?;
         regular(&full)?;
         let text = read(&full)?;
         Ok((self.remember(display_name(&full)), text))
@@ -221,6 +222,56 @@ impl SourceLoader for FsLoader {
             Err(_) => normalize(&real).display().to_string(),
         }
     }
+}
+
+/// Check a file-supplied path before metadata or canonicalization can contact
+/// a network server. Explicit top-level paths are the caller's choice.
+pub fn check_referenced_path(path: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    let _ = path;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use std::path::Prefix;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetDriveTypeW(root: *const u16) -> u32;
+        }
+        if let Some(message) = drive_relative(path) {
+            return Err(message);
+        }
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let mut current = PathBuf::new();
+        for part in path.components() {
+            current.push(part);
+            match part {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                        let root = [u16::from(letter), 58, 92, 0];
+                        // SAFETY: root is a live, NUL-terminated drive-root string.
+                        if unsafe { GetDriveTypeW(root.as_ptr()) } == 4 {
+                            return Err("referenced files cannot use mapped network drives".into());
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "network and device paths are not allowed in referenced files".into(),
+                        );
+                    }
+                },
+                Component::Normal(_) => {
+                    let meta = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
+                    if meta.file_attributes() & 0x400 != 0 {
+                        return Err(
+                            "referenced paths cannot traverse Windows reparse points".into()
+                        );
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An error message when `path` names a drive but no root (`C:foo.ode` on

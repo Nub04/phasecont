@@ -654,6 +654,7 @@ impl Lexer<'_, '_> {
     /// backslash too. Leaves `pos` at the terminator of the last line
     /// swallowed, or at the end of the text.
     fn join_comment_lines(&mut self, mut bs: usize, mut eol: usize) {
+        let mut chain_edits_left: usize = 4;
         loop {
             let term = self.terminator_len(eol);
             let next = eol + term;
@@ -664,7 +665,8 @@ impl Lexer<'_, '_> {
             }
             let next_end = self.line_end(next);
             if self.line_has_content(next, next_end) {
-                self.warn_swallowed(bs, eol, next, next_end);
+                self.warn_swallowed(bs, eol, next, next_end, chain_edits_left > 0);
+                chain_edits_left = chain_edits_left.saturating_sub(1);
             }
             eol = next_end;
             match self.bytes[next..next_end].iter().position(|&b| b == b'\\') {
@@ -698,7 +700,14 @@ impl Lexer<'_, '_> {
 
     /// [`BACKSLASH_COMMENT`] for the backslash at `bs` in a comment line that
     /// ends at `eol`, with the line `next..next_end` swallowed.
-    fn warn_swallowed(&mut self, bs: usize, eol: usize, next: usize, next_end: usize) {
+    fn warn_swallowed(
+        &mut self,
+        bs: usize,
+        eol: usize,
+        next: usize,
+        next_end: usize,
+        offer_chain_edit: bool,
+    ) {
         let line = self.text[next..next_end].trim_matches([' ', '\t']);
         let message = format!(
             "XPPAUT reads the next line, `{}`, as part of this comment, \
@@ -724,6 +733,11 @@ impl Lexer<'_, '_> {
                 replacement: self.text[bs..=last].replace('\\', ""),
             },
         };
+        // Keep the alternatives for short chains without copying every suffix of long ones.
+        if !offer_chain_edit {
+            self.warn(BACKSLASH_COMMENT, bs, next_end, message, vec![remove]);
+            return;
+        }
         let (span_end, replacement, count) = self.comment_out_swallowed(bs, eol);
         let comment_out = QuickFix {
             title: if count == 1 {
@@ -1678,6 +1692,14 @@ mod tests {
 
     fn warnings(text: &str) -> usize {
         lex(F, text).1.len()
+    }
+
+    #[test]
+    fn long_comment_chains_keep_warnings_but_bound_suffix_copies() {
+        let text = format!("x\n# \\\n{}end\n", "line \\\n".repeat(10));
+        let (_, diags) = lex(F, &text);
+        assert_eq!(diags.len(), 11);
+        assert_eq!(diags.iter().filter(|d| d.fixes.len() == 2).count(), 4);
     }
 
     #[test]

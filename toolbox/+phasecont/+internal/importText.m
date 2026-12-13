@@ -34,7 +34,7 @@ if ~r.ok
         msg = msg + "; these captured variables could not be translated " + ...
             "because they are not numeric vectors: " + join(skipped, ", ");
     end
-    error(string(e.id), "%s", msg);
+    phasecont.internal.displayError(string(e.id), "%s", msg);
 end
 ode = string(r.ode);
 if isempty(r.warnings)
@@ -43,6 +43,6 @@ else
     warnings = string(r.warnings(:));
 end
 for k = 1:numel(warnings)
-    warning("phasecont:import:warning", "%s", warnings(k));
+    phasecont.internal.displayWarning("phasecont:import:warning", "%s", warnings(k));
 end
 end

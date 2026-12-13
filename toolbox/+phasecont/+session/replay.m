@@ -53,7 +53,7 @@ for k = 1:numel(S.Records)
         % pc-cli. It stays at Pass = false and the reason is a warning.
         r(k).Kind = rec.Kind;
         r(k).Type = rec.Type;
-        warning("phasecont:session:runFailed", ...
+        phasecont.internal.displayWarning("phasecont:session:runFailed", ...
             "Run %d (%s) could not be rerun: %s", k, rec.Kind, err.message);
     end
 end

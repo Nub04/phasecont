@@ -137,6 +137,8 @@ pub fn c_ident(name: &str) -> String {
 /// A name that [`emit_c`] cannot use for an entry function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CNameError {
+    /// Emitted C would exceed the output budget.
+    TooLarge,
     /// Two names have the same C identifier.
     Duplicate {
         first: String,
@@ -153,6 +155,7 @@ pub enum CNameError {
 impl fmt::Display for CNameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            CNameError::TooLarge => write!(f, "emitted C exceeds the 16 MiB limit"),
             CNameError::Duplicate {
                 first,
                 second,
@@ -550,6 +553,7 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         });
     }
 
+    const MAX_C_BYTES: usize = 16 << 20;
     let mut s = String::from(PRELUDE);
     s.push_str("typedef struct pc_math_t {\n");
     for (name, args) in FIELDS {
@@ -565,6 +569,9 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
     for (id, data) in dag.tables.iter().enumerate() {
         if !used.get(id).copied().unwrap_or(false) {
             continue;
+        }
+        if data.len().saturating_mul(24) > MAX_C_BYTES.saturating_sub(s.len()) {
+            return Err(CNameError::TooLarge);
         }
         let words: Vec<String> = data
             .iter()
@@ -602,12 +609,17 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         }
         s.push_str("    (void)out;\n");
         for_each_live(live, |i| {
-            node(&mut s, dag, NodeId(i as u32), &lens, &usable)
+            if s.len() <= MAX_C_BYTES {
+                node(&mut s, dag, NodeId(i as u32), &lens, &usable);
+            }
         });
         // A derivative entry stores `out + 0.0`, so a zero derivative is +0, as in the JIT and
         // `pc_ir::eval::eval_entry`. The build flags keep signed zeros (no fast math).
         let plus_zero = if e.kind.is_derivative() { " + 0.0" } else { "" };
         for (k, o) in e.outputs.iter().enumerate() {
+            if s.len() > MAX_C_BYTES {
+                return Err(CNameError::TooLarge);
+            }
             if (o.0 as usize) < dag.len() {
                 let _ = writeln!(s, "    out[{k}] = {}{plus_zero};", var(*o));
             } else {
@@ -634,6 +646,9 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         s,
         "PC_EXPORT unsigned long long pc_aot_tag(void) {{\n    return 0x{tag:016x}ULL;\n}}\n"
     );
+    if s.len() > MAX_C_BYTES {
+        return Err(CNameError::TooLarge);
+    }
     Ok(EmittedC {
         text: s,
         tag,

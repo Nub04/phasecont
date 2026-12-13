@@ -135,6 +135,10 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
         Some(dir) => dir.join(model),
         None => Path::new(model).to_path_buf(),
     };
+    if let Err(message) = pc_ode::include::check_referenced_path(&model_path) {
+        eprintln!("{message}");
+        return Err(ExitCode::from(1));
+    }
     let (map, loaded) = load_file(&model_path)?;
     to_stderr_lines(&text::diagnostics(&map, &loaded));
     if loaded
