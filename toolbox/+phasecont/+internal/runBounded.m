@@ -15,7 +15,9 @@ function r = runBounded(argv, folder, timeout)
 %   the JVM of MATLAB, for a finite TIMEOUT and for Inf alike. The wait loop
 %   pauses between checks, so Ctrl-C still works, and it stops the program
 %   and what it started when it unwinds. TIMEOUT of Inf only turns the
-%   clock off. No text goes through a shell on that route.
+%   clock off. No text goes through a shell on that route. What the program
+%   prints goes to a temporary file in FOLDER, which is deleted when the
+%   program has stopped.
 %
 %   On Windows, Java adds ".exe" to a bare program name and nothing else, so
 %   a program that is a .cmd or .bat wrapper is not found. The name is
@@ -61,7 +63,9 @@ if ~usejava("jvm")
     return
 end
 
-outFile = string(tempname(tempdir)) + ".txt";
+% The output goes to a file in FOLDER and not in tempdir, which on Linux is a
+% folder that all users share. A build folder is private to its user.
+outFile = string(tempname(char(folder))) + ".txt";
 try
     list = java.util.ArrayList();
     list.add(char(argv(1)));

@@ -14,6 +14,7 @@ use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::error::{IrError, IrErrorKind};
 use crate::eval::{eval, eval_op, live_set};
 use pc_ode::builtins::{Status, builtin};
+use pc_ode::parser::expr::clip;
 use pc_ode::{
     BinaryOp, DUMMY_SPAN, Entry, Expr, Ident, Model, ModelInfo, ModelKind, Span, Stmt, StmtKind,
     UnaryOp, Unsupported, Value,
@@ -61,6 +62,16 @@ pub const MAX_INLINE_WORK: usize = 5_000_000;
 /// evaluations took 33 s before this limit.
 pub const MAX_TABLE_EVALS: usize = 750_000_000;
 
+/// Most errors that the expansion of function calls and table formulas keeps, over a whole
+/// lowering. A call that fails inside a function body fails again at every expansion, and an
+/// expansion that failed is not reused, so a small model can repeat one failing call about a
+/// million times inside the work budget. At this count lowering records one more error that
+/// says so and stops, since the model is refused whatever is lowered next. The same number as
+/// `pc_ode::MAX_DIAGNOSTICS`, the cap of the checker's diagnostic list. Not owner-confirmed.
+/// The names in these errors are cut as the checker cuts them (`pc_ode::parser::expr::clip`),
+/// so the errors of a lowering hold under 2 MB, whatever the length of a name.
+pub const MAX_LOWER_ERRORS: usize = 10_000;
+
 /// The limits `lower_impl` checks. The public entry points use the constants; the test
 /// hooks pass small ones.
 #[derive(Clone, Copy)]
@@ -69,6 +80,7 @@ struct Limits {
     points: usize,
     work: usize,
     evals: usize,
+    errors: usize,
 }
 
 const DEFAULT_LIMITS: Limits = Limits {
@@ -76,6 +88,7 @@ const DEFAULT_LIMITS: Limits = Limits {
     points: MAX_TABLE_POINTS,
     work: MAX_INLINE_WORK,
     evals: MAX_TABLE_EVALS,
+    errors: MAX_LOWER_ERRORS,
 };
 
 /// What lowering counted in a model. The corpus test reads it to keep the limits at least
@@ -217,6 +230,10 @@ struct Env<'a> {
     /// Table node evaluations so far, against `evals_limit`.
     evals: Cell<usize>,
     evals_limit: usize,
+    /// Errors recorded by `Lw::fail` so far, over the main lowering and every table's scratch
+    /// lowering, against `errors_limit` (at least 1).
+    errors: Cell<usize>,
+    errors_limit: usize,
 }
 
 struct Frame {
@@ -322,14 +339,37 @@ impl<'e, 'a> Lw<'e, 'a> {
         }
     }
 
+    /// Records an error, up to `MAX_LOWER_ERRORS` of them in all. The error that reaches the
+    /// limit is followed by one that says lowering stopped (`expr` and `call` return at once
+    /// from then on), so an expansion that reaches the limit still grows `self.errors` and is
+    /// not stored in the call memo. Later errors are dropped.
     fn fail(&mut self, kind: IrErrorKind, span: Span, msg: impl Into<String>) -> NodeId {
-        self.errors.push(IrError::new(kind, span, msg));
+        let env = self.env;
+        let n = env.errors.get();
+        if n < env.errors_limit {
+            env.errors.set(n + 1);
+            self.errors.push(IrError::new(kind, span, msg));
+            if n + 1 == env.errors_limit {
+                let note = format!(
+                    "lowering stopped after {} errors; later errors are not listed",
+                    env.errors_limit
+                );
+                self.errors
+                    .push(IrError::new(IrErrorKind::TooLarge, span, note));
+            }
+        }
         self.dag.konst(f64::NAN)
     }
 
+    /// True once `fail` has recorded `MAX_LOWER_ERRORS` errors.
+    fn errors_full(&self) -> bool {
+        self.env.errors.get() >= self.env.errors_limit
+    }
+
     fn expr(&mut self, e: &'a Expr) -> NodeId {
-        // Past the node cap the model is refused whatever is lowered next, so stop now.
-        if self.dag.exceeded() {
+        // Past the node cap or the error cap the model is refused whatever is lowered next,
+        // so stop now.
+        if self.dag.exceeded() || self.errors_full() {
             return self.dag.konst(f64::NAN);
         }
         if (!self.frames.is_empty() || self.table_mode) && !self.count_work(e.span()) {
@@ -480,7 +520,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         self.fail(
             IrErrorKind::Unsupported,
             id.span,
-            format!("`{}` cannot be read in a formula", id.text),
+            format!("`{}` cannot be read in a formula", clip(&id.text)),
         )
     }
 
@@ -493,7 +533,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             return self.fail(
                 IrErrorKind::Unsupported,
                 span,
-                format!("`{key}` is defined in terms of itself"),
+                format!("`{}` is defined in terms of itself", clip(key)),
             );
         }
         let saved = std::mem::take(&mut self.frames);
@@ -550,7 +590,10 @@ impl<'e, 'a> Lw<'e, 'a> {
             return self.fail(
                 IrErrorKind::BadTable,
                 span,
-                format!("a table formula cannot call the recursive function `{text}`"),
+                format!(
+                    "a table formula cannot call the recursive function `{}`",
+                    clip(text)
+                ),
             );
         }
         let u = match self.units.get(key) {
@@ -587,14 +630,14 @@ impl<'e, 'a> Lw<'e, 'a> {
                 self.fail(
                     IrErrorKind::TooLarge,
                     body.span(),
-                    format!("the body of `{name}` cannot be built"),
+                    format!("the body of `{}` cannot be built", clip(name)),
                 );
             }
         }
     }
 
     fn call(&mut self, name: &'a Ident, args: &'a [Expr], span: Span) -> NodeId {
-        if self.dag.exceeded() {
+        if self.dag.exceeded() || self.errors_full() {
             return self.dag.konst(f64::NAN);
         }
         let key = name.key();
@@ -604,7 +647,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 return self.fail(
                     IrErrorKind::Unsupported,
                     span,
-                    format!("`{}` takes {} arguments", name.text, params.len()),
+                    format!("`{}` takes {} arguments", clip(&name.text), params.len()),
                 );
             }
             let nodes: Vec<NodeId> = args.iter().map(|a| self.expr(a)).collect();
@@ -689,7 +732,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 return self.fail(
                     IrErrorKind::Unsupported,
                     span,
-                    format!("table `{}` takes one argument", name.text),
+                    format!("table `{}` takes one argument", clip(&name.text)),
                 );
             };
             let x = self.expr(a);
@@ -697,7 +740,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 return self.fail(
                     IrErrorKind::BadTable,
                     span,
-                    format!("table `{}` is used before it is built", name.text),
+                    format!("table `{}` is used before it is built", clip(&name.text)),
                 );
             }
             return self.dag.table(id, x);
@@ -706,7 +749,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             return self.fail(
                 IrErrorKind::Unsupported,
                 span,
-                format!("`{}` is not a function", name.text),
+                format!("`{}` is not a function", clip(&name.text)),
             );
         };
         if key == "delay" {
@@ -721,14 +764,14 @@ impl<'e, 'a> Lw<'e, 'a> {
             return self.fail(
                 IrErrorKind::Unsupported,
                 span,
-                format!("`{}` is not supported", name.text),
+                format!("`{}` is not supported", clip(&name.text)),
             );
         }
         if b.arity != Some(args.len()) {
             return self.fail(
                 IrErrorKind::Unsupported,
                 span,
-                format!("wrong number of arguments for `{}`", name.text),
+                format!("wrong number of arguments for `{}`", clip(&name.text)),
             );
         }
         let nodes: Vec<NodeId> = args.iter().map(|a| self.expr(a)).collect();
@@ -747,7 +790,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                     return self.fail(
                         IrErrorKind::Unsupported,
                         span,
-                        format!("`{}` is not supported", name.text),
+                        format!("`{}` is not supported", clip(&name.text)),
                     );
                 }
             };
@@ -779,7 +822,7 @@ impl<'e, 'a> Lw<'e, 'a> {
                 return self.fail(
                     IrErrorKind::Unsupported,
                     span,
-                    format!("`{}` is not supported", name.text),
+                    format!("`{}` is not supported", clip(&name.text)),
                 );
             }
         };
@@ -922,6 +965,7 @@ pub(crate) fn lower_with_limits(
         points: max_points,
         work,
         evals: MAX_TABLE_EVALS,
+        errors: MAX_LOWER_ERRORS,
     };
     lower_impl(model, info, MAX_NODES, false, limits)
 }
@@ -949,6 +993,7 @@ pub(crate) fn lower_with_table_limits(
         points: max_points,
         work: MAX_INLINE_WORK,
         evals: MAX_TABLE_EVALS,
+        errors: MAX_LOWER_ERRORS,
     };
     lower_impl(model, info, MAX_NODES, false, limits)
 }
@@ -1048,6 +1093,8 @@ fn lower_impl(
         work_over: Cell::new(false),
         evals: Cell::new(0),
         evals_limit: limits.evals,
+        errors: Cell::new(0),
+        errors_limit: limits.errors.max(1),
     };
     let mut state_names = Vec::new();
     let mut param_names = Vec::new();
@@ -1420,6 +1467,10 @@ fn tabulate_in<'a>(
     if env.evals.get() > env.evals_limit {
         // An earlier table went over the budget and carries the one error that names it:
         // skip this formula without another.
+        return Err(Vec::new());
+    }
+    if lw.errors_full() {
+        // The error limit was reached and its error is recorded: skip this formula.
         return Err(Vec::new());
     }
     let root = lw.expr(rhs);

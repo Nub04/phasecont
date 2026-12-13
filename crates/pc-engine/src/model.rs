@@ -142,11 +142,16 @@ pub enum Evaluator {
     /// The f64 interpreter in `pc_ir`.
     Fallback,
     /// A C library from `pc_codegen::emit_c`, built by the host, at this path. The entries
-    /// are named by [`crate::entry_symbol`]. `tag` is the `pc_codegen::EmittedC::tag` of
-    /// the text the library was built from; [`build`] refuses a library that returns
-    /// another value from `pc_aot_tag`. A delay model never reaches the tag, since
-    /// [`build_dde`] refuses an AOT library first.
-    Aot { lib: PathBuf, tag: u64 },
+    /// are named by [`crate::entry_symbol`]. `tag` and `digest` are the
+    /// `pc_codegen::EmittedC::tag` and `digest` of the text the library was built from;
+    /// [`build`] refuses a library that returns another value from `pc_aot_tag` or
+    /// `pc_aot_digest`, and one whose `pc_aot_shape` is not the sizes of the model. A delay
+    /// model never reaches the tag, since [`build_dde`] refuses an AOT library first.
+    Aot {
+        lib: PathBuf,
+        tag: u64,
+        digest: [u8; 32],
+    },
 }
 
 /// Lowers `model` and returns an evaluator for it.
@@ -255,9 +260,14 @@ fn finish_ir(
     }
     Ok(match which {
         Evaluator::Jit => Box::new(CompiledModel::new(ir.into_owned())),
-        Evaluator::Aot { lib, tag } => {
-            Box::new(AotEval::open(&lib, ir.n(), ir.n_p(), ir.aux.len(), tag)?)
-        }
+        Evaluator::Aot { lib, tag, digest } => Box::new(AotEval::open(
+            &lib,
+            ir.n(),
+            ir.n_p(),
+            ir.aux.len(),
+            tag,
+            &digest,
+        )?),
         Evaluator::Fallback => {
             ir.check_interpretable().map_err(EngineError::Model)?;
             let fb = fallback(&ir)?;

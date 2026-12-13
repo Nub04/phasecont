@@ -289,6 +289,7 @@ impl ModelHandle {
             max_frame: Arc::clone(&max_frame),
             evaluator: Arc::clone(&evaluator),
             tag: Cell::new(None),
+            digest: Cell::new(None),
             #[cfg(test)]
             panic_in_native: Arc::clone(&panic_in_native),
         };
@@ -781,6 +782,9 @@ struct Context {
     ir: Arc<IrModel>,
     /// The `pc_aot_tag` of this model's C text, once `emit_c` or an AOT compile has made it.
     tag: Cell<Option<u64>>,
+    /// The SHA-256 that `pc_aot_digest` returns, once an AOT compile has made it. `emit_c`
+    /// sets only the tag.
+    digest: Cell<Option<[u8; 32]>>,
     #[cfg(test)]
     panic_in_native: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -846,14 +850,15 @@ fn compile_native(
 }
 
 impl Context {
-    /// The tag a library built from this model's C text reports.
-    fn aot_tag(&self) -> Result<u64> {
-        if let Some(t) = self.tag.get() {
-            return Ok(t);
+    /// The tag and the SHA-256 digest that a library built from this model's C text reports.
+    fn aot_ids(&self) -> Result<(u64, [u8; 32])> {
+        if let (Some(t), Some(d)) = (self.tag.get(), self.digest.get()) {
+            return Ok((t, d));
         }
-        let t = emit_model(&self.ir)?.tag;
-        self.tag.set(Some(t));
-        Ok(t)
+        let c = emit_model(&self.ir)?;
+        self.tag.set(Some(c.tag));
+        self.digest.set(Some(c.digest));
+        Ok((c.tag, c.digest))
     }
 }
 
@@ -882,10 +887,14 @@ fn handle(
                 Build::Jit => Evaluator::Jit,
                 Build::Fallback => Evaluator::Fallback,
                 // `build_dde` refuses an AOT evaluator before it reads the tag.
-                Build::Aot(lib) => Evaluator::Aot {
-                    tag: if ctx.delay { 0 } else { ctx.aot_tag()? },
-                    lib,
-                },
+                Build::Aot(lib) => {
+                    let (tag, digest) = if ctx.delay {
+                        (0, [0; 32])
+                    } else {
+                        ctx.aot_ids()?
+                    };
+                    Evaluator::Aot { lib, tag, digest }
+                }
             };
             let interp = ctx.interp.get();
             let mut built = if ctx.delay {
@@ -1040,15 +1049,20 @@ fn emit_model(lowered: &IrModel) -> Result<pc_codegen::EmittedC> {
     pc_codegen::emit_c_tagged(&ir, &named).map_err(|e| Error::Model(format!("emit_c: {e}")))
 }
 
-/// Writes the C text of the model to `<dir>/pc_model_<hash>.c`, creating `dir` if it is
-/// missing. The file name hashes the text with FNV-1a 64, which must not change between
-/// releases. Returns the path and the load tag.
+/// The name of the C file of `text`: `pc_model_<hash>.c`, where the hash is the SHA-256 of
+/// the text in hex. `internal.aotBuild` keys its library cache with this hash and reuses a
+/// cached library without another check, so it must be collision resistant: two texts with
+/// one name would share a library, and one built for more states writes past the buffers of
+/// the other model.
+fn c_file_name(text: &str) -> String {
+    format!("pc_model_{}.c", crate::sha256::sha256_hex(text.as_bytes()))
+}
+
+/// Writes the C text of the model to `<dir>/<c_file_name>`, creating `dir` if it is missing.
+/// Returns the path and the load tag.
 fn write_c(lowered: &IrModel, dir: &Path) -> Result<(PathBuf, u64)> {
     let c = emit_model(lowered)?;
-    let path = dir.join(format!(
-        "pc_model_{:016x}.c",
-        pc_codegen::fnv1a64(c.text.as_bytes())
-    ));
+    let path = dir.join(c_file_name(&c.text));
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&path, &c.text))
         .map_err(|e| bad_arg(format!("emit_c: cannot write {}: {e}", path.display())))?;
@@ -1090,6 +1104,7 @@ mod tests {
             lowered: Arc::new(p.lowered),
             interp: Arc::new(OnceLock::new()),
             tag: Cell::new(None),
+            digest: Cell::new(None),
             panic_in_native: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -2087,6 +2102,19 @@ done\n";
         assert_eq!(equilibrium_workers(m + 1, 16), 2);
         assert_eq!(equilibrium_workers(1000 * m, 16), 16);
         assert_eq!(equilibrium_workers(1000 * m, 0), 1);
+    }
+
+    #[test]
+    fn the_c_file_name_carries_the_sha256_of_the_text() {
+        // `internal.aotBuild` keys the library cache with this hash, so it is the whole
+        // SHA-256 digest (the FIPS 180-2 example "abc"), not a 64-bit hash that a crafted
+        // pair of models can make equal.
+        assert_eq!(
+            c_file_name("abc"),
+            "pc_model_ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad.c"
+        );
+        let c = emit_model(&context_of(VDP).ir).unwrap();
+        assert_ne!(c_file_name(&c.text), c_file_name(&format!("{}\n", c.text)));
     }
 
     /// Timing for SPEC 8ai-1b: K = 40401 single calls against one many-column call.

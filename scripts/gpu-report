@@ -5,8 +5,10 @@
 #
 # The CLI is taken from --cli, then $PC_CLI, then target/release/pc-cli, then target/debug/pc-cli,
 # then pc-cli on PATH. The report is plain text with fenced blocks, ready to paste into an issue.
-# It holds the device names, driver strings, the OS name and the self-test output. It does not
-# hold your user name, host name or file paths.
+# It holds the device names, driver strings, the OS name and the self-test output. In the error
+# text of the self-tests, the script replaces the home and temp folders, other file paths and
+# the user and host names that it recognises. That is a best effort and it can miss some, and
+# the JSON blocks are not filtered. Read the file before you post it.
 #
 # Exit status: 0 when every self-test that ran passed (devices with no driver are listed, not
 # counted), 1 when a self-test failed, 2 when the CLI is missing or cannot list devices.
@@ -20,7 +22,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --cli) cli="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "gpu-report: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -62,6 +64,259 @@ awk '
   }
 ' "$tmp/list.json" > "$tmp/devices.txt"
 
+# The stderr of a self-test is Rust panic text and GPU driver build logs. It can hold file paths
+# (a panic names the source file, a build log names a temp or cache file), the user name and the
+# host name, so it goes through redact_stderr before it enters the report.
+#
+# redact_stderr FILE PATHS USERS HOSTS prints FILE with the paths and names replaced by <path>,
+# <home>, <user> and <host>. PATHS, USERS and HOSTS are the known folders, user names and host
+# names, one per line. The values go in through the environment (ENVIRON), so that the awk
+# program is one fixed string. It exits with 10 when it replaced something, with 0 when it did
+# not (the caller then copies the original file, so clean text stays byte for byte the same),
+# and with another status when awk failed.
+#
+# It is a best effort, and it does not catch everything:
+#  - A folder name after a space in a path stays, also below a known folder (HOME, TMPDIR, the
+#    checkout), of which only the folder itself is matched whole, as written.
+#    /home/alice/My Docs/client-x/y.rs becomes <path> Docs/client-x/y.rs.
+#  - A path is found when it starts the line or follows a space, a quote, a bracket, = , ; | or
+#    a : (error:/data/x/y.rs, error:C:\work\x.rs), after file://, or as the value of a one-letter
+#    switch (-I/data/x). An absolute path glued to a letter or a digit (error/data/x/y.rs) is not
+#    found, a relative path (src/driver/y.rs, ../x/y.rs) never is, and a lone /data is not found
+#    either. A web address (https://host/home/alice/x) is not searched for paths, only file: is.
+#  - A user or host name is replaced as a whole word, in any letter case, but not when it has
+#    fewer than 3 characters, only digits or a generic word (root, user, localhost, gpu and
+#    distro names), and not inside a longer word. A name that is an ordinary word is replaced
+#    wherever that word stands.
+#  - The file name at the end of a path is kept, with its :line:column, so that a panic still
+#    says where it came from.
+#  - The "gpu list" and "gpu selftest" JSON blocks are not filtered.
+redact_stderr() {
+  LC_ALL=C PCR_PATHS="$2" PCR_USERS="$3" PCR_HOSTS="$4" awk '
+    function sortlen(a, n,    i, j, v) {
+      for (i = 2; i <= n; i++) {
+        v = a[i]
+        for (j = i - 1; j >= 1 && length(a[j]) < length(v); j--) a[j + 1] = a[j]
+        a[j + 1] = v
+      }
+    }
+    function okname(v,    k, w) {
+      if (length(v) < 3 || v ~ /^[0-9.]+$/) return 0
+      w = tolower(v)
+      for (k in generic) if (generic[k] == w) return 0
+      return 1
+    }
+    function addname(a, n, v,    k) {
+      if (!okname(v)) return n
+      for (k = 1; k <= n; k++) if (a[k] == v) return n
+      a[n + 1] = v
+      return n + 1
+    }
+    # Text with every URL but a file: one cut out, so that /users/ in a web address is not an account.
+    function nourl(s,    out, t) {
+      out = ""
+      while (match(s, urlre)) {
+        t = substr(s, RSTART, RLENGTH)
+        out = out substr(s, 1, RSTART - 1) (tolower(substr(t, 1, 5)) == "file:" ? t : " ")
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out s
+    }
+    function homes1(s) { changed += gsub(anchor, "<home>", s); return s }
+    # <home> for each /home/NAME or X:\Users\NAME left in the text, except inside a web address.
+    function homes(s,    out, t) {
+      out = ""
+      while (match(s, urlre)) {
+        t = substr(s, RSTART, RLENGTH)
+        out = out homes1(substr(s, 1, RSTART - 1)) (tolower(substr(t, 1, 5)) == "file:" ? homes1(t) : t)
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out homes1(s)
+    }
+    function learn(s,    m, c, nm) {
+      s = nourl(s)
+      while (match(s, anchor)) {
+        m = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        for (c = length(m); c > 1; c--) if (index("/\\", substr(m, c, 1)) > 0) break
+        nm = substr(m, c + 1)
+        while (length(nm) > 0 && index(".,;:)]}", substr(nm, length(nm), 1)) > 0) nm = substr(nm, 1, length(nm) - 1)
+        nv = addname(V, nv, nm)
+      }
+    }
+    function addpath(v,    k, c) {
+      while (length(v) > 0) {
+        c = substr(v, length(v), 1)
+        if (c != "/" && c != "\\") break
+        v = substr(v, 1, length(v) - 1)
+      }
+      if (length(v) < 4 || !(v ~ /^\// || v ~ /^[A-Za-z]:/)) return
+      for (k = 1; k <= np; k++) if (P[k] == v) return
+      P[++np] = v
+    }
+    # The replacement for one path token: <path>, a file name with an extension, :line:col.
+    # The first prot characters of the token are a known path, whose last part is never kept.
+    function fmt(tok, prot,    tail, loc, k, ch, name) {
+      tail = ""
+      while (length(tok) > 1 && index(".,;:)]}", substr(tok, length(tok), 1)) > 0) {
+        tail = substr(tok, length(tok), 1) tail
+        tok = substr(tok, 1, length(tok) - 1)
+      }
+      loc = ""
+      if (match(tok, /(:[0-9]+)+$/)) {
+        loc = substr(tok, RSTART)
+        tok = substr(tok, 1, RSTART - 1)
+      }
+      k = 0
+      for (ch = length(tok); ch >= 1; ch--) {
+        if (substr(tok, ch, 1) == "/" || substr(tok, ch, 1) == "\\") { k = ch; break }
+      }
+      name = substr(tok, k + 1)
+      if (name !~ /^[A-Za-z0-9_+-]+(\.[A-Za-z0-9_+-]+)+$/ || k < prot || tok ~ acctend) name = ""
+      return "<path>" (name == "" ? "" : "/" name) loc tail
+    }
+    # A known path, wherever it stands, with the rest of its token.
+    function litpath(s, lit,    out, i, n, rest, tl) {
+      n = length(lit)
+      out = ""
+      while ((i = index(s, lit)) > 0) {
+        rest = substr(s, i + n)
+        if (substr(rest, 1, 1) ~ /[A-Za-z0-9_-]/) {
+          out = out substr(s, 1, i + n - 1)
+          s = rest
+          continue
+        }
+        match(rest, body)
+        tl = RLENGTH
+        out = out substr(s, 1, i - 1) fmt(lit substr(rest, 1, tl), n)
+        s = substr(rest, tl + 1)
+        changed++
+      }
+      return out s
+    }
+    # A name as a whole word.
+    function word(s, name, repl,    out, i, n, a, b, ln) {
+      n = length(name)
+      ln = tolower(name)
+      out = ""
+      while ((i = index(tolower(s), ln)) > 0) {
+        a = (i > 1) ? substr(s, i - 1, 1) : substr(out, length(out), 1)
+        b = substr(s, i + n, 1)
+        if (a !~ /[A-Za-z0-9_]/ && b !~ /[A-Za-z0-9_]/) {
+          out = out substr(s, 1, i - 1) repl
+          changed++
+        } else {
+          out = out substr(s, 1, i + n - 1)
+        }
+        s = substr(s, i + n)
+      }
+      return out s
+    }
+    # Any other absolute path. It starts at the start of the line, after white space, a quote,
+    # a bracket, = , ; or file://, or as the value of a one-letter switch such as -I/x/y.
+    function paths(s,    out, done, pos, i, prev, rest, tl, tok, ok) {
+      out = ""
+      done = 0
+      pos = 1
+      while (pos <= length(s) && match(substr(s, pos), start)) {
+        i = pos + RSTART - 1
+        prev = (i > 1) ? substr(s, i - 1, 1) : ""
+        ok = (prev == "" || index(ctx, prev) > 0)
+        if (!ok && prev == ":" && substr(s, i, 2) != "//") ok = 1
+        if (!ok && i > 7 && substr(s, i - 7, 7) == "file://") ok = 1
+        if (!ok && i > 2 && prev ~ /[A-Za-z]/ && substr(s, i - 2, 1) == "-" &&
+            (i == 3 || index(" \t", substr(s, i - 3, 1)) > 0)) ok = 1
+        if (ok) {
+          rest = substr(s, i)
+          match(rest, body)
+          tl = RLENGTH
+          if (match(rest, acct) && RLENGTH > tl) tl = RLENGTH
+          tok = substr(rest, 1, tl)
+          if (tok ~ drive || tok ~ unc || tok ~ tilde || tok ~ posix) {
+            out = out substr(s, done + 1, i - done - 1) fmt(tok, 0)
+            done = i + tl - 1
+            pos = i + tl
+            changed++
+            continue
+          }
+        }
+        pos = i + 1
+      }
+      return out substr(s, done + 1)
+    }
+    BEGIN {
+      q = "\047"
+      ctx = " \t\r\"" q "`([{<=,;|"
+      body = "^[^[:space:]\"" q "`|]*"
+      start = "[A-Za-z]:[\\\\/]|\\\\\\\\|/|~[A-Za-z0-9._-]*/"
+      drive = "^[A-Za-z]:[\\\\/]."
+      unc = "^\\\\\\\\[^\\\\]+\\\\."
+      tilde = "^~[A-Za-z0-9._-]*/."
+      posix = "^/+[^/*][^/]*/"
+      acct = "^(([A-Za-z]:[\\\\/]+|/mnt/[A-Za-z]/|/[A-Za-z]/)[Uu][Ss][Ee][Rr][Ss]|/Users|/home)"
+      acct = acct "[\\\\/]+[^\\\\/:\"<>|*?]+[\\\\/][^[:space:]\"" q "`|]*"
+      anchor = "[\\\\/]+([Hh]ome|[Uu][Ss][Ee][Rr][Ss])[\\\\/]+[^\\\\/[:space:]\"" q "]+"
+      acctend = "([Uu][Ss][Ee][Rr][Ss]|/home)[\\\\/]+[^\\\\/]+$"
+      urlre = "[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]\"" q "`)>]*"
+      split("root user admin administrator localhost host amd intel nvidia apple cuda opencl metal gpu test default guest public shared fedora ubuntu debian archlinux", generic, " ")
+      P[0] = ""; U[0] = ""; H[0] = ""; V[0] = ""
+      n = split(ENVIRON["PCR_PATHS"], raw, "\n")
+      for (k = 1; k <= n; k++) addpath(raw[k])
+      sortlen(P, np)
+      n = split(ENVIRON["PCR_USERS"], raw, "\n")
+      for (k = 1; k <= n; k++) nu = addname(U, nu, raw[k])
+      sortlen(U, nu)
+      n = split(ENVIRON["PCR_HOSTS"], raw, "\n")
+      for (k = 1; k <= n; k++) {
+        nh = addname(H, nh, raw[k])
+        if (index(raw[k], ".") > 1) nh = addname(H, nh, substr(raw[k], 1, index(raw[k], ".") - 1))
+      }
+      sortlen(H, nh)
+    }
+    { text[NR] = $0 }
+    END {
+      # The account names in /home/NAME, /Users/NAME and X:\Users\NAME are user names too,
+      # also when they stand alone in another line (the Windows account of a WSL shell).
+      for (r = 1; r <= NR; r++) learn(text[r])
+      sortlen(V, nv)
+      for (r = 1; r <= NR; r++) {
+        line = text[r]
+        for (k = 1; k <= np; k++) line = litpath(line, P[k])
+        for (k = 1; k <= nu; k++) line = word(line, U[k], "<user>")
+        for (k = 1; k <= nh; k++) line = word(line, H[k], "<host>")
+        line = paths(line)
+        line = homes(line)
+        for (k = 1; k <= nv; k++) line = word(line, V[k], "<user>")
+        print line
+      }
+      exit(changed > 0 ? 10 : 0)
+    }
+  ' "$1"
+}
+
+# The folders and names of this machine. The ones that are unset or empty do no harm.
+nl='
+'
+pcr_paths="${HOME:-}${nl}${USERPROFILE:-}${nl}${TMPDIR:-}${nl}${TMP:-}${nl}${TEMP:-}${nl}${root}${nl}${PWD:-}"
+pcr_users="$(id -un 2>/dev/null)${nl}${USER:-}${nl}${LOGNAME:-}${nl}${USERNAME:-}"
+pcr_hosts="$(hostname 2>/dev/null)${nl}$(uname -n 2>/dev/null)${nl}${HOSTNAME:-}${nl}${COMPUTERNAME:-}${nl}${HOST:-}"
+
+# Check the filter on lines with a known result, with names of its own. It fails when awk fails,
+# when it exits with another status than 10, or when the text that comes out is not the expected one.
+filter_ok=""
+filter_works() {
+  printf '%s\n' \
+    'thread main panicked at /pcr-probe/home/.cargo/registry/src/x-1/y.rs:1:2:' \
+    'user PCRPROBEUSER on pcrprobehost.local: error:/pcr-probe/data/p/q.rs:3:4' \
+    'see https://example.com/users/ok -cl-std=CL2.0 file.cl:12:5 and a/b' > "$tmp/probe.in"
+  printf '%s\n' \
+    'thread main panicked at <path>/y.rs:1:2:' \
+    'user <user> on <host>.local: error:<path>/q.rs:3:4' \
+    'see https://example.com/users/ok -cl-std=CL2.0 file.cl:12:5 and a/b' > "$tmp/probe.want"
+  redact_stderr "$tmp/probe.in" "/pcr-probe/home" "pcrprobeuser" "pcrprobehost" > "$tmp/probe.out" 2>/dev/null
+  [ $? -eq 10 ] && cmp -s "$tmp/probe.out" "$tmp/probe.want"
+}
+
 {
   echo "PhaseCont GPU report"
   echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -79,6 +334,7 @@ awk '
 
 failed=0
 ran=0
+touched=0
 summary="$tmp/summary.txt"
 : > "$summary"
 n=0
@@ -103,6 +359,25 @@ while read -r backend index fp64; do
       *) verdict="error($code)"; failed=1 ;;
     esac
     printf '%-8s device %-2s %-7s %s\n' "$backend" "$index" "$p" "$verdict" >> "$summary"
+    # redacted: 0 the text is copied as it is, 1 it is copied with replacements, 2 it is withheld
+    redacted=0
+    if [ -s "$tmp/st-$n.err" ]; then
+      if [ -z "$filter_ok" ]; then
+        if filter_works; then filter_ok=1; else filter_ok=0; fi
+      fi
+      if [ "$filter_ok" = 1 ]; then
+        redact_stderr "$tmp/st-$n.err" "$pcr_paths" "$pcr_users" "$pcr_hosts" \
+          > "$tmp/st-$n.red" 2> /dev/null
+        case "$?" in
+          0) redacted=0 ;;
+          10) redacted=1 ;;
+          *) redacted=2 ;;
+        esac
+      else
+        redacted=2
+      fi
+      if [ "$redacted" -ne 0 ]; then touched=1; fi
+    fi
     {
       echo
       echo "== pc-cli gpu selftest --backend $backend --device $index --precision $p (exit $code) =="
@@ -111,9 +386,23 @@ while read -r backend index fp64; do
       echo '```'
       if [ -s "$tmp/st-$n.err" ]; then
         echo "stderr:"
-        echo '```'
-        cat "$tmp/st-$n.err"
-        echo '```'
+        case "$redacted" in
+          0)
+            echo '```'
+            cat "$tmp/st-$n.err"
+            echo '```'
+            ;;
+          1)
+            echo "(The script replaced file paths and names in this text with <path>, <home>, <user> and <host>.)"
+            echo '```'
+            cat "$tmp/st-$n.red"
+            echo '```'
+            ;;
+          *)
+            echo "(The script withheld this text because its filter for file paths and names did not work.)"
+            echo "(Run the same self-test by hand to see it, and remove paths and names before you post it.)"
+            ;;
+        esac
       fi
     } >> "$out"
   done
@@ -127,5 +416,10 @@ done < "$tmp/devices.txt"
 
 echo "gpu-report: wrote $out"
 cat "$summary"
+if [ "$touched" -ne 0 ]; then
+  echo "gpu-report: some error text of the self-tests was filtered or withheld; the notes in the file say where."
+fi
+echo "gpu-report: the script replaces the paths and names it recognises and can miss some."
+echo "gpu-report: read $out before you post it."
 if [ "$failed" -ne 0 ]; then exit 1; fi
 exit 0

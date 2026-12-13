@@ -198,13 +198,15 @@ classdef AotTest < matlab.unittest.TestCase
         function libraryFolderIsNamedFromTheCFileHash(testCase)
             % Without a hook the C text is the file the engine wrote, whose
             % name carries a hash of that text, so the MATLAB side reads the
-            % hash from the name instead of hashing the text again.
+            % hash from the name instead of hashing the text again. The hash
+            % is the whole SHA-256, so two texts never share a library.
             testCase.needCompiler();
             m = phasecont.Model(testCase.write("f.ode", testCase.Fhn));
             lib = phasecont.internal.aotBuild(m.Id);
             cfile = string(jsondecode(pckern("model_info", m.Id)).c_file);
             hash = extractBetween(cfile, "pc_model_", ".c");
             testCase.assertNotEmpty(hash);
+            testCase.verifyMatches(hash, "^[0-9a-f]{64}$");
             testCase.verifySubstring(lib, hash);
             testCase.verifyTrue(isfile(lib));
         end

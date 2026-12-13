@@ -254,6 +254,34 @@ classdef SessionFormatTest < matlab.unittest.TestCase
             end
         end
 
+        function aProblemWithOtherCharactersIsBadFileAndIsNotQuoted(testCase)
+            % The engine quotes a key it does not know when it refuses a
+            % problem, so a stored problem with markup in a key must not
+            % reach it. The message here quotes nothing of the file.
+            bad = ["{""type"":""IVP"",""<a href=matlab:disp(1)>x</a>"":1}", ...
+                "{""type"":""IVP""} % x", ...
+                "{""type"":""IVP"",""caf" + char(233) + """:1}", ...
+                "{""type"":""IVP""}" + char(0)];
+            for k = 1:numel(bad)
+                v = testCase.fixtureStruct();
+                v.runs{2}.problem = bad(k);
+                try
+                    phasecont.internal.sessionCodec.parse(v);
+                    testCase.verifyFail(sprintf("parse accepted problem %d", k));
+                catch err
+                    testCase.verifyEqual(string(err.identifier), "phasecont:session:badFile");
+                    testCase.verifySubstring(err.message, "runs[1].problem");
+                    testCase.verifyFalse(contains(err.message, "matlab:") ...
+                        || contains(err.message, "<a "), sprintf("problem %d", k));
+                end
+            end
+            v = testCase.fixtureStruct();
+            v.runs{2}.problem = "{ ""type"" : ""EP""," + newline + ...
+                """options"" : {""tol_x"":1e-10, ""bounds"":[-1.5,+2.0]} }";
+            T = phasecont.internal.sessionCodec.parse(v);
+            testCase.verifyEqual(T.Records{2}.Problem, v.runs{2}.problem);
+        end
+
         function aBlockWithTheWrongRowsIsBadFile(testCase)
             v = testCase.fixtureStruct();
             rows = phasecont.internal.sessionCodec.elements(v.runs{2}.rows);
@@ -265,6 +293,40 @@ classdef SessionFormatTest < matlab.unittest.TestCase
             v.runs{2}.rows = rows;
             testCase.verifyError(@() phasecont.internal.sessionCodec.parse(v), ...
                 "phasecont:session:badFile");
+        end
+
+        function aLabelThatIsNotLettersAndDigitsIsBadFile(testCase)
+            % A special point's label becomes Point.Label, which error
+            % messages print, so a label with markup must not load, and
+            % the refusal must not repeat it.
+            bad = {'"<b>H</b>"', '"H 1"', '""', '5', '["<b>H</b>"]', 'null'};
+            for k = 1:numel(bad)
+                v = testCase.fixtureStruct();
+                v.runs{2}.status = strrep(v.runs{2}.status, ...
+                    '"label":"H"', ['"label":' bad{k}]);
+                try
+                    phasecont.internal.sessionCodec.parse(v);
+                    testCase.verifyFail(sprintf("parse accepted label %d", k));
+                catch err
+                    testCase.verifyEqual(string(err.identifier), ...
+                        "phasecont:session:badFile", sprintf("label %d", k));
+                    testCase.verifyFalse(contains(err.message, "<"), ...
+                        sprintf("label %d", k));
+                end
+            end
+            v = testCase.fixtureStruct();
+            v.runs{2}.status = strrep(v.runs{2}.status, '"label":"H"', '"name":"H"');
+            testCase.verifyError(@() phasecont.internal.sessionCodec.parse(v), ...
+                "phasecont:session:badFile");
+            % Labels the engine writes still load.
+            for label = ["LPPD" "R1" "NSA"]
+                v = testCase.fixtureStruct();
+                v.runs{2}.status = strrep(v.runs{2}.status, '"label":"H"', ...
+                    sprintf('"label":"%s"', label));
+                S = phasecont.internal.sessionCodec.parse(v);
+                testCase.verifySubstring(char(S.Records{2}.Json), ...
+                    sprintf('"label":"%s"', label));
+            end
         end
 
         function aMissingOrCorruptFileIsBadFile(testCase)

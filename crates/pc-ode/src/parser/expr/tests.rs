@@ -714,6 +714,95 @@ fn unclosed_brackets() {
     assert_eq!(tree("f(1,2"), call("f", vec![n("1"), n("2")]));
 }
 
+#[test]
+fn unclosed_brackets_in_call_arguments() {
+    // The second `[` is an index form; the other two are unclosed, and the
+    // call is still closed by its `)`.
+    let text = "f([,[j],[)";
+    let (e, diags) = parse(text);
+    let got: Vec<(Code, Span)> = diags.iter().map(|d| (d.code, d.span)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (UNCLOSED_DELIMITER, sp(2, 3)),
+            (UNCLOSED_DELIMITER, sp(8, 9))
+        ]
+    );
+    assert!(
+        matches!(e, Expr::Call { ref args, .. } if args.len() == 3),
+        "{e:#?}"
+    );
+}
+
+/// What `parse_index` does at token `pos`: whether it gives an index, the
+/// code and span of each diagnostic and where the cursor stops.
+fn index_at(
+    tokens: &[Token],
+    text: &str,
+    pos: usize,
+    unmatched: &mut Vec<usize>,
+) -> (bool, Vec<(Code, Span)>, usize) {
+    let mut diags = Vec::new();
+    let mut c = ExprCursor {
+        tokens,
+        pos,
+        text,
+        diags: &mut diags,
+        unmatched,
+    };
+    let index = parse_index(&mut c);
+    let stop = c.pos;
+    let got = diags.iter().map(|d| (d.code, d.span)).collect();
+    (index.is_some(), got, stop)
+}
+
+#[test]
+fn the_unmatched_list_changes_no_result() {
+    // The list of `[` known to have no `]` only saves a look-ahead. Take every
+    // text of up to 6 of these symbols and every `[` in it, and compare what
+    // `parse_index` does with an empty list (the plain look-ahead) with what
+    // it does when one list is kept from `[` to `[`, in either direction.
+    let symbols = ["[", "]", ",", ";", "\n", "j"];
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let to = texts.len();
+        for i in from..to {
+            for s in symbols {
+                texts.push(format!("{}{s}", texts[i]));
+            }
+        }
+        from = to;
+    }
+    let mut opens = 0;
+    for text in &texts {
+        let (tokens, _) = lex(F, text);
+        let at: Vec<usize> = (0..tokens.len())
+            .filter(|&i| tokens[i].kind == TokenKind::LBracket)
+            .collect();
+        opens += at.len();
+        let mut forward = Vec::new();
+        let mut backward = Vec::new();
+        for &i in &at {
+            let plain = index_at(&tokens, text, i, &mut Vec::new());
+            assert_eq!(
+                index_at(&tokens, text, i, &mut forward),
+                plain,
+                "{text:?} {i}"
+            );
+        }
+        for &i in at.iter().rev() {
+            let plain = index_at(&tokens, text, i, &mut Vec::new());
+            assert_eq!(
+                index_at(&tokens, text, i, &mut backward),
+                plain,
+                "{text:?} {i}"
+            );
+        }
+    }
+    assert!(opens > 50_000, "{opens}");
+}
+
 // ---------------------------------------------------------------------------
 // Missing operands, stray tokens and recovery.
 
@@ -789,11 +878,13 @@ fn one_expression_reports_every_independent_mistake() {
 fn slice(text: &str, pos: usize) -> (Expr, usize, Vec<Diagnostic>) {
     let (tokens, _) = lex(F, text);
     let mut diags = Vec::new();
+    let mut unmatched = Vec::new();
     let mut c = ExprCursor {
         tokens: &tokens,
         pos,
         text,
         diags: &mut diags,
+        unmatched: &mut unmatched,
     };
     let e = parse_expr(&mut c);
     let stop = c.pos;
@@ -848,11 +939,13 @@ fn slice_parser_skips_junk_to_the_stop_token() {
 #[test]
 fn slice_parser_survives_an_empty_or_short_token_list() {
     let mut diags = Vec::new();
+    let mut unmatched = Vec::new();
     let mut c = ExprCursor {
         tokens: &[],
         pos: 0,
         text: "",
         diags: &mut diags,
+        unmatched: &mut unmatched,
     };
     assert!(parse_expr(&mut c).is_error());
     // Every error node has a diagnostic, even this one.
@@ -864,6 +957,7 @@ fn slice_parser_survives_an_empty_or_short_token_list() {
         pos: 7,
         text: "1",
         diags: &mut diags,
+        unmatched: &mut unmatched,
     };
     assert!(parse_expr(&mut c).is_error());
 }

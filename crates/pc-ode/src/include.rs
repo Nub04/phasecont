@@ -35,7 +35,8 @@ pub const INCLUDE_IN_BLOCK: Code = Code(63);
 /// More than [`MAX_INCLUDES`] includes in one model.
 pub const INCLUDE_TOO_MANY: Code = Code(64);
 /// Included files that add more than [`MAX_INCLUDED_STATEMENTS`] statements
-/// or [`MAX_INCLUDED_BYTES`] bytes of statement text.
+/// or [`MAX_INCLUDED_BYTES`] bytes of statement text, or that the loader reads
+/// more than [`MAX_LOADED_BYTES`] bytes of.
 pub const INCLUDE_TOO_MUCH: Code = Code(72);
 
 /// The deepest an included file may sit. The top file is at depth 0 and a
@@ -61,9 +62,25 @@ pub const MAX_INCLUDED_BYTES: usize = 1024 * 1024;
 
 /// The largest file [`FsLoader`] reads, top file or included file: 16 MiB,
 /// the same cap as the model text that `pc-ffi` takes from MATLAB. With it,
-/// [`crate::MAX_TOKENS`] bounds the memory of a load from disk too, since a
-/// file of long names would otherwise hold more text per token.
+/// [`crate::MAX_TOKENS`] bounds the memory of the syntax tree of a load from
+/// disk too, since a file of long names would otherwise hold more text per
+/// token. The tokens do not see the text itself (a file of blank lines has
+/// none), so [`MAX_LOADED_BYTES`] bounds the text of the included files.
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most bytes of file text the loader may give one [`resolve_includes`]
+/// call in total, counted at full length as each file is read and whatever
+/// the file holds: 16 MiB, the cap of one file ([`MAX_FILE_BYTES`]), so a
+/// single included file at that cap still loads (PhaseCont choice, not
+/// owner-confirmed). The statement and token budgets do not bound this, since
+/// a file of blank lines, or one whose first line is `done`, adds no
+/// statement and no token, yet the load keeps its text twice (in the source
+/// map and in the cache of loaded files) and the source map keeps two
+/// `usize` per line. The cache is keyed by the display name of the including
+/// file and the path as written, so a file reached under another spelling of
+/// its path (`a.ode`, `./a.ode`), or from another including file, is read,
+/// and counted, again. The top file is not counted.
+pub const MAX_LOADED_BYTES: usize = MAX_FILE_BYTES;
 
 /// Supplies the text of included files.
 pub trait SourceLoader {
@@ -353,6 +370,12 @@ fn show(text: &str) -> String {
 /// past the limit is reported once ([`INCLUDE_TOO_MUCH`]); it and every
 /// later include are dropped, with no other diagnostic and no loader call.
 ///
+/// The text the loader returns is counted at full length, each time it is
+/// asked for a file, whatever the file holds ([`MAX_LOADED_BYTES`]). The
+/// include whose file would take the total past that limit is reported with
+/// the same code, once; its text is dropped, and it and every later include
+/// are dropped with no other diagnostic and no loader call.
+///
 /// The included files share one token budget ([`crate::MAX_TOKENS`]): each
 /// is read with what the files before it left, and takes the tokens before
 /// its `done`. The file where the total passes the budget gets the error
@@ -468,8 +491,10 @@ struct Resolver<'a> {
     too_many: bool,
     /// Statements and bytes of text added by included files so far.
     emitted: (usize, usize),
-    /// Whether the statement limit was reached.
+    /// Whether the statement, text or read limit was reached.
     too_much: bool,
+    /// Bytes of text the loader has returned so far, each read counted once.
+    loaded_bytes: usize,
     /// What is left of the token budget of the load, or `None` once a file
     /// passed it and reported it.
     tokens_left: Option<usize>,
@@ -501,6 +526,7 @@ impl<'a> Resolver<'a> {
             too_many: false,
             emitted: (0, 0),
             too_much: false,
+            loaded_bytes: 0,
             tokens_left,
         }
     }
@@ -574,7 +600,15 @@ impl Resolver<'_> {
             self.report(INCLUDE_TOO_DEEP, stmt.span, message, None);
             return;
         }
-        let (name, key, text) = match self.load(path) {
+        let Some(loaded) = self.load(path) else {
+            let message = format!(
+                "the loader read more than {MAX_LOADED_BYTES} bytes of included files in \
+                 total; this `#include` and every later one are not resolved"
+            );
+            self.report(INCLUDE_TOO_MUCH, stmt.span, message, None);
+            return;
+        };
+        let (name, key, text) = match loaded {
             Ok(loaded) => loaded,
             Err(reason) => {
                 let message = format!(
@@ -650,12 +684,15 @@ impl Resolver<'_> {
 
     /// Loads `path` from the file on top of the stack, once per including
     /// display name (the cache key is the name of the including file and the
-    /// path as written).
-    fn load(&mut self, path: &str) -> Loaded {
+    /// path as written). Returns `None`, with the text dropped and not
+    /// cached, when the text would take the bytes read past
+    /// [`MAX_LOADED_BYTES`]; `too_much` is then set, so no later include
+    /// reaches the loader.
+    fn load(&mut self, path: &str) -> Option<Loaded> {
         let open = self.stack.last().expect("the top file is on the stack");
         let slot = (open.name.clone(), path.to_string());
         if let Some(loaded) = self.loads.get(&slot) {
-            return loaded.clone();
+            return Some(loaded.clone());
         }
         let loaded = self
             .loader
@@ -664,8 +701,15 @@ impl Resolver<'_> {
                 let key = self.loader.identity(&name);
                 (name, key, text)
             });
+        if let Ok((_, _, text)) = &loaded {
+            if text.len() > MAX_LOADED_BYTES - self.loaded_bytes {
+                self.too_much = true;
+                return None;
+            }
+            self.loaded_bytes += text.len();
+        }
         self.loads.insert(slot, loaded.clone());
-        loaded
+        Some(loaded)
     }
 
     /// `path` without matching quotes around it. Quotes are reported with a

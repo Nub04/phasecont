@@ -16,6 +16,9 @@
 //! builtins library is loaded by absolute path from the folder of the NVRTC in use, so that
 //! NVRTC's own load of it at the first compile gets that copy.
 //!
+//! On macOS the backend loads neither library and reports itself unavailable, since dyld can
+//! search the current folder for cudarc's leaf names there and no usable CUDA runs on macOS.
+//!
 //! In the default exact tier the kernel is compiled without fused multiply-add
 //! (`--fmad=false`), so a run reproduces the CPU backend operation for operation. The opt-in
 //! fma tier ([`crate::Math::Fma`], double precision only) drops that option, and its results
@@ -310,14 +313,24 @@ fn step_err(step: &'static str, note: Option<String>) -> impl Fn(DriverError) ->
 // ---------------------------------------------------------------------------------------
 // Finding the libraries
 
+/// Why the CUDA libraries are never loaded on macOS. cudarc opens them by leaf name
+/// (`libcuda.dylib`, `libnvrtc.dylib` and similar), and dyld can look for a leaf name in the
+/// current folder, which inside MATLAB is the user's current folder. No CUDA release this
+/// backend can use runs on macOS, so the backend makes no load there at all.
+const NOT_ON_MACOS: &str = "CUDA does not run on macOS, so the CUDA libraries are not loaded";
+
 /// The `cuDriverGetVersion` of the driver, for example 13040. The first call loads the
 /// driver library inside a [`NoCwdSearch`] window and keeps it; later calls reuse it. On
 /// Windows the driver must be `nvcuda.dll` in the system folder, which is loaded first so
-/// that cudarc's bare-name search finds that copy.
+/// that cudarc's bare-name search finds that copy. On macOS nothing is loaded
+/// ([`NOT_ON_MACOS`]).
 fn driver_version() -> Result<i32, String> {
     static DRIVER: OnceLock<Result<i32, String>> = OnceLock::new();
     DRIVER
         .get_or_init(|| {
+            if cfg!(target_os = "macos") {
+                return Err(NOT_ON_MACOS.to_owned());
+            }
             let missing = || {
                 "the CUDA driver library was not found (nvcuda.dll in the Windows system \
                  folder, libcuda.so on Linux)"
@@ -452,11 +465,14 @@ fn preload_builtins_next_to_nvrtc(major: i32, minor: i32) {
 
 /// The `nvrtcVersion` of the NVRTC in use. The first call loads it inside a
 /// [`NoCwdSearch`] window, by its bare name or else from a toolkit, and keeps it; the toolkit
-/// is searched once.
+/// is searched once. On macOS nothing is loaded ([`NOT_ON_MACOS`]).
 fn nvrtc_version() -> Result<(i32, i32), String> {
     static NVRTC: OnceLock<Result<(i32, i32), String>> = OnceLock::new();
     NVRTC
         .get_or_init(|| {
+            if cfg!(target_os = "macos") {
+                return Err(NOT_ON_MACOS.to_owned());
+            }
             let _window = NoCwdSearch::new();
             // SAFETY: these only open the library and close it again.
             let present = || guard(|| unsafe { nsys::is_culib_present() }).unwrap_or(false);
@@ -2099,6 +2115,23 @@ mod tests {
                 assert!(p.devices.is_empty());
             }
             BackendState::NotBuilt => panic!("the CUDA backend is built into this binary"),
+        }
+    }
+
+    #[test]
+    fn macos_loads_no_cuda_library() {
+        // On macOS dyld can search the current folder for a leaf name, so neither library may
+        // be asked for there. Elsewhere the gate stays out of the way.
+        if cfg!(target_os = "macos") {
+            assert_eq!(driver_version(), Err(NOT_ON_MACOS.to_owned()));
+            assert_eq!(nvrtc_version(), Err(NOT_ON_MACOS.to_owned()));
+            assert_eq!(ensure_nvrtc(), Err(NOT_ON_MACOS.to_owned()));
+            let p = probe();
+            assert_eq!(p.state, BackendState::Unavailable(NOT_ON_MACOS.to_owned()));
+            assert!(p.devices.is_empty());
+        } else {
+            assert_ne!(driver_version(), Err(NOT_ON_MACOS.to_owned()));
+            assert_ne!(nvrtc_version(), Err(NOT_ON_MACOS.to_owned()));
         }
     }
 }

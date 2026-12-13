@@ -108,7 +108,7 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     let session = match Session::read(file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("pc-cli: {e}");
+            text::to_stderr(&format!("pc-cli: {e}\n"));
             return ExitCode::from(2);
         }
     };
@@ -120,7 +120,7 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
             out(&text, u8::from(!report.pass()))
         }
         Err(e) => {
-            eprintln!("pc-cli: {e}");
+            text::to_stderr(&format!("pc-cli: {e}\n"));
             ExitCode::from(2)
         }
     }
@@ -136,7 +136,7 @@ fn load_file(file: &Path) -> Result<(SourceMap, Expanded), ExitCode> {
     let top = match loader.load_top(&mut map, file) {
         Ok(id) => id,
         Err(e) => {
-            eprintln!("pc-cli: cannot read {e}");
+            text::to_stderr(&format!("pc-cli: cannot read {e}\n"));
             return Err(ExitCode::from(1));
         }
     };

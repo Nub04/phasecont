@@ -6,7 +6,6 @@
 //! given with `-o`).
 
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -16,6 +15,7 @@ use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
 use pc_jit::check::{Row, jit_rows};
 use pc_ode::{Expanded, Severity};
 
+use crate::text::{to_stderr, to_stderr_lines};
 use crate::{load_file, out, text};
 
 /// A loaded and lowered model.
@@ -24,15 +24,11 @@ pub(crate) struct Prepared {
     pub(crate) ir: IrModel,
 }
 
-fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
-
 /// Loads `file`, prints its diagnostics and lowers it. `Err` carries the exit
 /// code when the model has errors, cannot be read or is refused by the IR.
 pub(crate) fn prepare(file: &Path) -> Result<Prepared, ExitCode> {
     let (map, loaded) = load_file(file)?;
-    to_stderr(&text::diagnostics(&map, &loaded));
+    to_stderr_lines(&text::diagnostics(&map, &loaded));
     if loaded
         .diagnostics
         .iter()
@@ -43,7 +39,7 @@ pub(crate) fn prepare(file: &Path) -> Result<Prepared, ExitCode> {
     match lower(&loaded.expanded, &loaded.info) {
         Ok(ir) => Ok(Prepared { loaded, ir }),
         Err(errors) => {
-            to_stderr(&text::ir_errors(&map, &file.to_string_lossy(), &errors));
+            to_stderr_lines(&text::ir_errors(&map, &file.to_string_lossy(), &errors));
             Err(ExitCode::from(1))
         }
     }

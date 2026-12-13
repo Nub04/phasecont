@@ -1,6 +1,5 @@
 //! `pc-cli latex`: render a figure or a table from a JSON document.
 
-use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -8,10 +7,7 @@ use pc_latex::{Kind, render_value};
 use serde_json::Value;
 
 use crate::out;
-
-fn to_stderr(text: &str) {
-    let _ = std::io::stderr().write_all(text.as_bytes());
-}
+use crate::text::to_stderr;
 
 fn fail(message: &str) -> ExitCode {
     to_stderr(&format!("pc-cli: {message}\n"));

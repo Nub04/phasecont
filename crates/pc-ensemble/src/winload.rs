@@ -19,8 +19,10 @@
 //! write to remains a risk, as it is for every program on that machine.
 //!
 //! On other systems the window and the system-folder load do nothing, and `pinned` is a plain
-//! load by path: `dlopen` does not search the current folder unless `LD_LIBRARY_PATH` names
-//! it.
+//! load by path. On Linux, glibc's `dlopen` does not search the current folder for a bare
+//! name unless `LD_LIBRARY_PATH` names it. macOS differs: dyld can search the current folder
+//! for a leaf name in a process that is not restricted, so the CUDA backend loads nothing
+//! there (see [`crate::cuda`]), and cl3 opens OpenCL by the absolute path of its framework.
 
 #[cfg(windows)]
 mod imp {

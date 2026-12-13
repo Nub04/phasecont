@@ -1034,6 +1034,94 @@ fn missing_files_in_a_lattice_are_bounded() {
     assert_eq!(missing.0, 1);
 }
 
+/// Answers every path with `size` spaces (no statement, no token, one line)
+/// and counts the calls. With `same_file` every path is the one file
+/// `same.ode`; otherwise each path is a file of its own.
+struct Spaces {
+    size: usize,
+    same_file: bool,
+    calls: usize,
+}
+
+impl SourceLoader for Spaces {
+    fn load(&mut self, _: FileId, _: &str, path: &str) -> Result<(String, String), String> {
+        self.calls += 1;
+        let name = if self.same_file { "same.ode" } else { path };
+        Ok((name.to_string(), " ".repeat(self.size)))
+    }
+}
+
+/// Resolves `top` as `main.ode` with `loader`.
+fn resolve_with(top: &str, loader: &mut dyn SourceLoader) -> (Vec<Diagnostic>, SourceMap) {
+    let mut map = SourceMap::new();
+    let id = map.add("main.ode", top);
+    let (model, _) = parse(top, id);
+    let (_, diags) = resolve_includes(&model, id, &mut map, loader);
+    (diags, map)
+}
+
+#[test]
+fn the_bytes_read_are_bounded() {
+    // Files of spaces add no statement and no token, so only the byte limit
+    // sees them. Four files of a quarter of it are exactly the limit.
+    let mut loader = Spaces {
+        size: MAX_LOADED_BYTES / 4,
+        same_file: false,
+        calls: 0,
+    };
+    let at_limit: String = (0..4).map(|i| format!("#include f{i}.ode\n")).collect();
+    let (diags, map) = resolve_with(&at_limit, &mut loader);
+    assert!(diags.is_empty(), "{diags:#?}");
+    assert_eq!((loader.calls, map.file_count()), (4, 5));
+
+    // The fifth file passes it: one error at its include, its text is not
+    // kept, and the sixth include never reaches the loader.
+    let mut loader = Spaces {
+        size: MAX_LOADED_BYTES / 4,
+        same_file: false,
+        calls: 0,
+    };
+    let over: String = (0..6).map(|i| format!("#include f{i}.ode\n")).collect();
+    let (diags, map) = resolve_with(&over, &mut loader);
+    assert_eq!(codes(&diags), [INCLUDE_TOO_MUCH], "{diags:#?}");
+    assert_eq!(diags[0].span.start(), "#include f0.ode\n".len() * 4);
+    assert!(diags[0].message.contains("bytes"), "{}", diags[0].message);
+    assert_eq!((loader.calls, map.file_count()), (5, 5));
+
+    // One file at the limit loads; one byte more in a second file does not.
+    let mut files = MapLoader::new();
+    files.insert("big.ode", " ".repeat(MAX_LOADED_BYTES));
+    files.insert("one.ode", " ");
+    let (diags, _) = resolve_with("#include big.ode\n", &mut files);
+    assert!(diags.is_empty(), "{diags:#?}");
+    let top = "#include big.ode\n#include one.ode\n#include big.ode\n";
+    let (diags, map) = resolve_with(top, &mut files);
+    assert_eq!(codes(&diags), [INCLUDE_TOO_MUCH], "{diags:#?}");
+    assert_eq!(diags[0].span.start(), "#include big.ode\n".len());
+    assert_eq!(map.file_count(), 2);
+}
+
+#[test]
+fn the_bytes_read_count_every_spelling_of_a_path() {
+    // One file under five spellings is parsed and added to the map once, but
+    // the loader reads it, and the load keeps the text, once per spelling.
+    let mut loader = Spaces {
+        size: MAX_LOADED_BYTES / 4,
+        same_file: true,
+        calls: 0,
+    };
+    let top: String = (0..6)
+        .map(|i| format!("#include {}a.ode\n", "./".repeat(i)))
+        .collect();
+    let (diags, map) = resolve_with(&top, &mut loader);
+    assert_eq!(codes(&diags), [INCLUDE_TOO_MUCH], "{diags:#?}");
+    let fifth: usize = (0..4)
+        .map(|i| format!("#include {}a.ode\n", "./".repeat(i)).len())
+        .sum();
+    assert_eq!(diags[0].span.start(), fifth);
+    assert_eq!((loader.calls, map.file_count()), (5, 2));
+}
+
 #[test]
 fn blank_quoted_name() {
     // R20 4: a quoted name that is blank after trimming names no file.

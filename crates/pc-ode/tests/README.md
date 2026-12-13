@@ -143,5 +143,6 @@ Each row of the table and each rule in section 2 of `docs/SPEC.md` is mapped to 
 | `#include` statements reached in one load (ODE0064) | 4096 | `src/include/tests.rs`, `invalid/ode0064.ode` |
 | Statements added by included files (ODE0072) | 100000 | `limits.rs::small_file_included_many_times_stops_at_the_statement_cap`, `invalid/ode0072.ode` |
 | Text added by included files (ODE0072) | 1 MiB | `limits.rs::text_cap_stops_a_few_long_statements`, `invalid/include/bulk/` |
+| Bytes of included files read (ODE0072) | 16 MiB | `src/include/tests.rs::the_bytes_read_are_bounded`, `the_bytes_read_count_every_spelling_of_a_path` |
 | Diagnostics per pass and per load (ODE0073) | 10000 | `limits.rs::load_keeps_at_most_the_limit_and_says_how_many_more`, `check_alone_keeps_at_most_the_limit`, `expand_alone_keeps_at_most_the_limit`, `include_pass_alone_keeps_at_most_the_limit`, `invalid/ode0073.ode` |
 | Copies of one array line collapse while diagnostics arrive | none | `limits.rs::copies_of_one_line_do_not_fill_the_list`, `a_full_list_still_collapses_nothing_wrongly` |

@@ -6,12 +6,14 @@ function [lib, info] = aotBuild(id)
 %   Version, Flags and Library.
 %
 %   The library lives under the folder that aotCacheRoot returns (under
-%   tempdir, private to the user). Its folder name joins a
-%   hash of the C text, a hash of the build flags, the compiler name and
+%   tempdir, private to the user). Its folder name joins the
+%   SHA-256 of the C text, a hash of the build flags, the compiler name and
 %   its version, so the same text built by the same compiler is compiled
-%   once. The engine names the C file after the hash of its text, and that
-%   hash is used as it is. A hook that changes the text (the test hook)
-%   makes this function hash the changed text.
+%   once. The engine names the C file after the SHA-256 of its text, and
+%   that digest is used as it is. A cached library is reused with no other
+%   check, so the key must be collision resistant: two texts with one key
+%   would share a library built for one of them. A hook that changes the
+%   text (the test hook) makes this function hash the changed text.
 %   Floating-point contraction
 %   is turned off (/fp:strict on MSVC, -ffp-contract=off elsewhere) so the
 %   results match the JIT. A failed compile raises phasecont:aot:compile.
@@ -55,9 +57,11 @@ textKey = extractAfter(string(base), "pc_model_");
 if ~isempty(hook)
     text = string(hook(text));
     textKey = textHash(text);
-elseif ismissing(textKey) || isempty(regexp(textKey, "^[0-9a-f]{16}$", "once"))
-    % Not the name the engine writes; hash the text here.
-    textKey = textHash(text);
+elseif ismissing(textKey) || isempty(regexp(textKey, "^[0-9a-f]{64}$", "once"))
+    % Not the SHA-256 name the engine writes. A weaker hash made here
+    % would let two texts share a cached library, so build none.
+    error("phasecont:aot:compile", ...
+        "The C file %s is not named after the SHA-256 of its text.", cfile);
 end
 
 compilerKey = matlab.lang.makeValidName(name + "_" + version);
@@ -65,7 +69,11 @@ compilerKey = matlab.lang.makeValidName(name + "_" + version);
 % link settings is never reused.
 key = textKey + textHash(flags) + "_" + compilerKey;
 dest = fullfile(root, key);
-output = "pcaot_" + textKey;
+% The folder name holds the whole key. The file names take its first 16
+% digits, which keeps the paths that mex writes short on Windows. Two
+% texts whose digests share those digits still get two folders, and the
+% engine opens the library by its absolute path, so they never share one.
+output = "pcaot_" + extractBetween(textKey, 1, 16);
 lib = string(fullfile(dest, output + "." + mexext));
 info = struct("Compiler", name, "Version", version, "Flags", flags, ...
     "Library", lib);
@@ -105,6 +113,8 @@ end
 function h = textHash(text)
 % Two 32-bit FNV-1a hashes with different seeds of the UTF-8 bytes, as 16
 % hex digits. It names the cache folder, so it must be stable, not secret.
+% It is not collision resistant, so it hashes only the build flags and a
+% text that the test hook changed, never the text the engine wrote.
 bytes = uint64(unicode2native(char(text), "UTF-8"));
 a = uint64(2166136261);
 b = uint64(3735928559);

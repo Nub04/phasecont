@@ -11,6 +11,7 @@
 //! +0.0 from -0.0 in every compiler. A table that the interpreter treats as malformed lowers
 //! to a NaN constant, as in the JIT.
 
+use crate::sha256;
 use pc_ir::Entry;
 use pc_ir::EntryKind;
 use pc_ir::IrModel;
@@ -464,8 +465,11 @@ fn node(out: &mut String, dag: &Dag, id: NodeId, lens: &Lens, table_ok: &dyn Fn(
 /// - Build with `-ffp-contract=off` under gcc (it ignores the pragma that the file carries
 ///   for clang and MSVC), or the compiler may fuse multiplies and adds and change bits.
 ///
-/// The file ends with `PC_EXPORT unsigned long long pc_aot_tag(void)`, which returns the hash
-/// of the text before it (see [`emit_c_tagged`]).
+/// Before its last function the file exports `pc_aot_shape(k)`, which returns the state,
+/// parameter and aux counts for `k` 0, 1 and 2, and `pc_aot_digest(k)`, which returns the
+/// four big-endian words of the SHA-256 of the text before it (so the counts are part of the
+/// digest). It ends with `PC_EXPORT unsigned long long pc_aot_tag(void)`, which returns the
+/// hash of the text before it (see [`emit_c_tagged`]).
 ///
 /// A leaf index outside the array lengths of its entry, and a table node whose table is
 /// missing or malformed, give a NaN constant, as `pc_ir::eval::eval` does. Table data is
@@ -483,10 +487,16 @@ pub struct EmittedC {
     /// function. A host that loads a built library compares it with the library's value to
     /// see that the library came from this text.
     pub tag: u64,
+    /// The SHA-256 of every byte of `text` before the `pc_aot_digest` function. The library
+    /// returns it as four big-endian 64-bit words from `pc_aot_digest(0..4)`. Unlike the tag,
+    /// there is no practical way to make it equal for two texts that differ, so a host
+    /// compares it to know that the library was built from this text and not from one with
+    /// the same tag.
+    pub digest: [u8; 32],
 }
 
-/// FNV-1a, 64 bit. It names the emitted file and tags the library, so it must not change
-/// between releases.
+/// FNV-1a, 64 bit. It tags the library, so it must not change between releases. It is not
+/// collision resistant, so the emitted C file is named and cached by its SHA-256 instead.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
@@ -606,10 +616,27 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         }
         s.push_str("}\n\n");
     }
+    // The sizes are in the text that the digest covers, so a library built for other sizes
+    // cannot return this digest.
+    let n_aux = ir.aux.len();
+    let _ = write!(
+        s,
+        "PC_EXPORT unsigned long long pc_aot_shape(int k) {{\n    return k == 0 ? {n}ULL : k == 1 ? {n_p}ULL : k == 2 ? {n_aux}ULL : 0ULL;\n}}\n\n"
+    );
+    let digest = sha256::sha256(s.as_bytes());
+    s.push_str("PC_EXPORT unsigned long long pc_aot_digest(int k) {\n    return ");
+    for (k, word) in digest.as_chunks::<8>().0.iter().enumerate() {
+        let _ = write!(s, "k == {k} ? 0x{:016x}ULL : ", u64::from_be_bytes(*word));
+    }
+    s.push_str("0ULL;\n}\n\n");
     let tag = fnv1a64(s.as_bytes());
     let _ = write!(
         s,
         "PC_EXPORT unsigned long long pc_aot_tag(void) {{\n    return 0x{tag:016x}ULL;\n}}\n"
     );
-    Ok(EmittedC { text: s, tag })
+    Ok(EmittedC {
+        text: s,
+        tag,
+        digest,
+    })
 }

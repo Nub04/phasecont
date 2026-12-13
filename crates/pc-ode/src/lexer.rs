@@ -56,7 +56,9 @@ pub const MAX_LINES: usize = 100_000;
 /// before its `done`. The lexer stops at the first token past it and
 /// reports [`TOO_MANY_TOKENS`], so the model is refused, unless a `done`
 /// comes before the stop: the parser drops what lies after `done`, the
-/// error included.
+/// error included. It does not bound the text of included files, which can
+/// hold no tokens (blank lines, or text after `done`);
+/// [`MAX_LOADED_BYTES`](crate::MAX_LOADED_BYTES) does.
 pub const MAX_TOKENS: usize = 2_000_000;
 
 /// What a token is. Text is not stored: the spelling comes from the token's

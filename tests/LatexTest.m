@@ -331,6 +331,30 @@ classdef LatexTest < matlab.unittest.TestCase
                 "phasecont:latex:engineNotFound");
         end
 
+        function buildFolderIsPrivateOnLinux(testCase)
+            % tempdir is a shared /tmp on Linux. The build folder must be
+            % owned by the user with mode 700, and the program output must
+            % not land in tempdir. A stub that exits 0 stands in for latexmk,
+            % so no TeX install is needed.
+            testCase.assumeTrue(isunix && ~ismac, "stat -c is GNU only");
+            tmp = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            stub = fullfile(tmp.Folder, "pcstublatexmk");
+            fid = fopen(stub, "w");
+            fprintf(fid, "%s", "#!/bin/sh" + newline + "exit 0" + newline);
+            fclose(fid);
+            fileattrib(char(stub), "+x");
+            before = string({dir(fullfile(tempdir, "tp*.txt")).name});
+            r = phasecont.latex.build("x", Executable = stub);
+            testCase.addTeardown(@() rmdir(r.Folder, "s"));
+            [status, out] = system("stat -c '%u %a' '" + r.Folder + "'");
+            [~, uid] = system("id -u");
+            testCase.verifyEqual(status, 0);
+            testCase.verifyEqual(strtrim(string(out)), strtrim(string(uid)) + " 700");
+            testCase.verifyTrue(isfile(fullfile(r.Folder, "main.tex")));
+            after = string({dir(fullfile(tempdir, "tp*.txt")).name});
+            testCase.verifyEmpty(setdiff(after, before));
+        end
+
         function buildNeverRunsAProgramFromTheCurrentFolder(testCase)
             % cmd.exe looks in the current folder before PATH, so a file there
             % named like the program would run. build looks the name up in the
