@@ -289,6 +289,7 @@ impl ModelHandle {
             max_frame: Arc::clone(&max_frame),
             evaluator: Arc::clone(&evaluator),
             tag: Cell::new(None),
+            digest: Cell::new(None),
             #[cfg(test)]
             panic_in_native: Arc::clone(&panic_in_native),
         };
@@ -781,6 +782,9 @@ struct Context {
     ir: Arc<IrModel>,
     /// The `pc_aot_tag` of this model's C text, once `emit_c` or an AOT compile has made it.
     tag: Cell<Option<u64>>,
+    /// The SHA-256 that `pc_aot_digest` returns, once an AOT compile has made it. `emit_c`
+    /// sets only the tag.
+    digest: Cell<Option<[u8; 32]>>,
     #[cfg(test)]
     panic_in_native: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -846,14 +850,15 @@ fn compile_native(
 }
 
 impl Context {
-    /// The tag a library built from this model's C text reports.
-    fn aot_tag(&self) -> Result<u64> {
-        if let Some(t) = self.tag.get() {
-            return Ok(t);
+    /// The tag and the SHA-256 digest that a library built from this model's C text reports.
+    fn aot_ids(&self) -> Result<(u64, [u8; 32])> {
+        if let (Some(t), Some(d)) = (self.tag.get(), self.digest.get()) {
+            return Ok((t, d));
         }
-        let t = emit_model(&self.ir)?.tag;
-        self.tag.set(Some(t));
-        Ok(t)
+        let c = emit_model(&self.ir)?;
+        self.tag.set(Some(c.tag));
+        self.digest.set(Some(c.digest));
+        Ok((c.tag, c.digest))
     }
 }
 
@@ -882,10 +887,14 @@ fn handle(
                 Build::Jit => Evaluator::Jit,
                 Build::Fallback => Evaluator::Fallback,
                 // `build_dde` refuses an AOT evaluator before it reads the tag.
-                Build::Aot(lib) => Evaluator::Aot {
-                    tag: if ctx.delay { 0 } else { ctx.aot_tag()? },
-                    lib,
-                },
+                Build::Aot(lib) => {
+                    let (tag, digest) = if ctx.delay {
+                        (0, [0; 32])
+                    } else {
+                        ctx.aot_ids()?
+                    };
+                    Evaluator::Aot { lib, tag, digest }
+                }
             };
             let interp = ctx.interp.get();
             let mut built = if ctx.delay {
@@ -1095,6 +1104,7 @@ mod tests {
             lowered: Arc::new(p.lowered),
             interp: Arc::new(OnceLock::new()),
             tag: Cell::new(None),
+            digest: Cell::new(None),
             panic_in_native: Arc::new(AtomicBool::new(false)),
         }
     }

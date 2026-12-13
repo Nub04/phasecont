@@ -115,7 +115,8 @@ typedef struct pc_api_v1_t {
    * writes the C file and builds no evaluator, and it leaves the evaluator of
    * an already compiled handle as it is. "aot" loads a library built from the
    * C text of this model and gives PC_ERR_MODEL when the library reports
-   * another pc_aot_tag. Whatever the evaluator, a delay model that reads t
+   * another pc_aot_tag, another pc_aot_digest or other pc_aot_shape sizes
+   * than the model has. Whatever the evaluator, a delay model that reads t
    * gives PC_ERR_NON_AUTONOMOUS, and a model with a formula table that reads
    * a parameter gives PC_ERR_BAD_PROBLEM (in that order); model_info reports
    * that refusal as compile_refusal before any compile. See docs/SPEC.md

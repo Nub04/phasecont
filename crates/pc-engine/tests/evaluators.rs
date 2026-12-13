@@ -238,6 +238,7 @@ fn recursive_model_runs_on_the_jit_and_the_fallback_but_not_on_aot() {
         Evaluator::Aot {
             lib: std::path::PathBuf::from("no-such-library"),
             tag: 0,
+            digest: [0; 32],
         },
     ) {
         Err(EngineError::Model(m)) => assert!(m.contains("pw"), "{m}"),

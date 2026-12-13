@@ -9,6 +9,9 @@
 use std::ffi::c_char;
 use std::panic::catch_unwind;
 
+// The FIPS 180-4 code lives in pc-codegen, which hashes the C text for `pc_aot_digest`.
+use pc_codegen::sha256;
+
 mod api;
 mod barrier;
 pub mod ensemble;
@@ -20,7 +23,6 @@ mod model;
 pub mod parse;
 mod registry;
 mod run;
-mod sha256;
 pub mod xor1;
 
 pub use api::{CODEC_DECODE, CODEC_ENCODE, debug_handle, debug_model_panic};

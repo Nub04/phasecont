@@ -2,6 +2,7 @@
 //! text live in `tests/aot.rs`.
 
 use crate::c::MATH_FIELDS;
+use crate::sha256::sha256;
 use crate::{CNameError, c_ident, emit_c, emit_c_tagged, fnv1a64};
 use pc_ir::EntryKind;
 use pc_ir::math::MathTable;
@@ -96,6 +97,8 @@ fn reserved_names_are_rejected() {
         "pc_f",
         "pc_math",
         "pc_aot_init",
+        "pc_aot_shape",
+        "pc_aot_digest",
         "pc_aot_tag",
         "PC_EXPORT",
         "uint8_t",
@@ -154,6 +157,75 @@ fn the_tag_hashes_the_text_before_the_tag_function() {
     assert_eq!(tail.matches("PC_EXPORT").count(), 1, "{tail}");
     // `emit_c` gives the same text.
     assert_eq!(emit_c(&ir, &named).expect("emit"), t.text);
+}
+
+/// The text up to the digest function, which is what the digest hashes.
+fn before_digest(c: &str) -> &str {
+    let at = c
+        .find("PC_EXPORT unsigned long long pc_aot_digest(int k)")
+        .expect("pc_aot_digest is exported");
+    &c[..at]
+}
+
+#[test]
+fn the_shape_function_returns_the_sizes_and_comes_before_the_digest_and_the_tag() {
+    // 2 states, 1 parameter and 1 aux value.
+    let mut ir = build_model("par p=2\nx'=-x*p\ny'=x-y\naux s=x+y\ndone\n");
+    let e = ir.entry(&EntryKind::F).expect("entry");
+    let t = emit_c_tagged(&ir, &[("f".to_string(), &e)]).expect("emit");
+    assert_eq!((ir.n(), ir.n_p(), ir.aux.len()), (2, 1, 1));
+    let shape = "PC_EXPORT unsigned long long pc_aot_shape(int k) {\n    \
+                 return k == 0 ? 2ULL : k == 1 ? 1ULL : k == 2 ? 1ULL : 0ULL;\n}\n";
+    let at = t.text.find(shape).unwrap_or_else(|| panic!("{}", t.text));
+    let digest_at = t.text.find("pc_aot_digest").expect("digest");
+    let tag_at = t.text.find("pc_aot_tag").expect("tag");
+    assert!(at < digest_at && digest_at < tag_at);
+    // The sizes are part of what the digest and the tag hash.
+    assert!(before_digest(&t.text).contains(shape));
+}
+
+#[test]
+fn the_digest_is_the_sha256_of_the_text_before_the_digest_function() {
+    let mut ir = build_model("par p=2\nx'=-x*p\ndone\n");
+    let e = ir.entry(&EntryKind::F).expect("entry");
+    let named = [("f".to_string(), &e)];
+    let t = emit_c_tagged(&ir, &named).expect("emit");
+    assert_eq!(t.digest, sha256(before_digest(&t.text).as_bytes()));
+    // The function returns the four big-endian words of the digest, and 0 for any other k.
+    let at = t
+        .text
+        .find("PC_EXPORT unsigned long long pc_aot_digest(int k)");
+    let body = &t.text[at.unwrap()
+        ..t.text
+            .find("PC_EXPORT unsigned long long pc_aot_tag")
+            .unwrap()];
+    let mut want = String::new();
+    for (k, w) in t.digest.as_chunks::<8>().0.iter().enumerate() {
+        want.push_str(&format!(
+            "k == {k} ? 0x{:016x}ULL : ",
+            u64::from_be_bytes(*w)
+        ));
+    }
+    assert!(body.contains(&format!("return {want}0ULL;")), "{body}");
+    // The tag covers the shape and digest functions too.
+    assert!(before_tag(&t.text).contains("pc_aot_shape"));
+    assert!(before_tag(&t.text).contains(body));
+}
+
+#[test]
+fn the_digest_follows_the_model_and_the_sizes() {
+    let digest = |src: &str| {
+        let mut ir = build_model(src);
+        let e = ir.entry(&EntryKind::F).expect("entry");
+        emit_c_tagged(&ir, &[("f".to_string(), &e)])
+            .expect("emit")
+            .digest
+    };
+    let a = "par p=2\nx'=-x*p\ndone\n";
+    assert_eq!(digest(a), digest(a));
+    assert_ne!(digest(a), digest("par p=2\nx'=-x*p+1\ndone\n"));
+    // Same equation text of `x`, one more parameter: only the sizes differ in the entry.
+    assert_ne!(digest(a), digest("par p=2,q=3\nx'=-x*p\ndone\n"));
 }
 
 #[test]

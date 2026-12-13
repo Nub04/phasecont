@@ -129,20 +129,48 @@ fn load_path(path: &Path) -> Option<Loaded> {
 }
 
 /// Builds the library for `ir` with every entry the engine uses.
-fn emit_all(ir: &mut IrModel) -> (String, u64) {
+fn emit_all(ir: &mut IrModel) -> (String, u64, [u8; 32]) {
     let kinds = engine_kinds();
     let entries: Vec<Entry> = kinds.iter().map(|k| ir.entry(k).expect("entry")).collect();
     let named: Vec<(String, &Entry)> = kinds.iter().map(entry_symbol).zip(entries.iter()).collect();
     let t = emit_c_tagged(ir, &named).expect("emit");
-    (t.text, t.tag)
+    (t.text, t.tag, t.digest)
 }
 
 /// A tag that no emitted library is likely to carry, for the hand-written libraries.
 const TAG: u64 = 0x1234_5678_9abc_def0;
 
+/// A digest that no emitted library is likely to carry, for the hand-written libraries.
+const DIGEST: [u8; 32] = [0x5a; 32];
+
 /// The C text of an exported `pc_aot_tag` that returns `tag`.
 fn tag_fn(tag: u64) -> String {
     format!("unsigned long long pc_aot_tag(void) {{ return 0x{tag:016x}ULL; }}\n")
+}
+
+/// The C text of an exported `pc_aot_shape` that returns `(n, n_p, n_aux)`.
+fn shape_fn((n, n_p, n_aux): (usize, usize, usize)) -> String {
+    format!(
+        "unsigned long long pc_aot_shape(int k) {{ return k == 0 ? {n}ULL : k == 1 ? {n_p}ULL : k == 2 ? {n_aux}ULL : 0ULL; }}\n"
+    )
+}
+
+/// The C text of an exported `pc_aot_digest` that returns the four big-endian words of `d`.
+fn digest_fn(d: &[u8; 32]) -> String {
+    let mut s = String::from("unsigned long long pc_aot_digest(int k) { return ");
+    for (k, w) in d.as_chunks::<8>().0.iter().enumerate() {
+        s.push_str(&format!(
+            "k == {k} ? 0x{:016x}ULL : ",
+            u64::from_be_bytes(*w)
+        ));
+    }
+    s.push_str("0ULL; }\n");
+    s
+}
+
+/// The three identity functions of a library that reports `tag`, `shape` and `DIGEST`.
+fn ids_fn(tag: u64, shape: (usize, usize, usize)) -> String {
+    format!("{}{}{}", tag_fn(tag), shape_fn(shape), digest_fn(&DIGEST))
 }
 
 /// Same bits, or both NaN.
@@ -166,12 +194,12 @@ fn aot_matches_jit_on_the_corpus() {
         let Ok(mut ir) = lower(&loaded.expanded, &loaded.info) else {
             continue;
         };
-        let (c, tag) = emit_all(&mut ir);
+        let (c, tag, digest) = emit_all(&mut ir);
         let tmp = Temp::new("corpus");
         let so = compile(&tmp, &c).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (n, n_p, n_aux) = (ir.n(), ir.n_p(), ir.aux.len());
-        let mut aot =
-            AotEval::open(&so, n, n_p, n_aux, tag).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut aot = AotEval::open(&so, n, n_p, n_aux, tag, &digest)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!((aot.n(), aot.n_p()), (n, n_p), "{name}");
         let mut jit = CompiledModel::new(ir);
         let mut rng = Rng(11);
@@ -224,9 +252,18 @@ fn build_with_aot_runs_a_model() {
     let (model, info) = common::load("lorenz");
     let mut ir = lower(&model, &info).expect("lower");
     let tmp = Temp::new("build");
-    let (c, tag) = emit_all(&mut ir);
+    let (c, tag, digest) = emit_all(&mut ir);
     let so = compile(&tmp, &c).expect("compile");
-    let mut aot = build(&model, &info, Evaluator::Aot { lib: so, tag }).expect("build aot");
+    let mut aot = build(
+        &model,
+        &info,
+        Evaluator::Aot {
+            lib: so,
+            tag,
+            digest,
+        },
+    )
+    .expect("build aot");
     let mut jit = build(&model, &info, Evaluator::Jit).expect("build jit");
     assert_eq!((aot.n(), aot.n_p()), (jit.n(), jit.n_p()));
     let x = [0.3, -0.7, 1.9];
@@ -247,6 +284,7 @@ fn build_with_aot_runs_a_model() {
         Evaluator::Aot {
             lib: PathBuf::from("/no/such/dir/model.so"),
             tag,
+            digest,
         },
     );
     assert!(matches!(r, Err(EngineError::Model(_))));
@@ -254,7 +292,7 @@ fn build_with_aot_runs_a_model() {
 
 #[test]
 fn missing_library_is_a_model_error() {
-    let r = AotEval::open(Path::new("/no/such/dir/model.so"), 1, 1, 0, 0);
+    let r = AotEval::open(Path::new("/no/such/dir/model.so"), 1, 1, 0, 0, &DIGEST);
     match r {
         Err(EngineError::Model(m)) => assert!(m.contains("model.so"), "{m}"),
         Err(e) => panic!("wrong error {e:?}"),
@@ -271,10 +309,10 @@ fn library_without_init_is_a_model_error() {
     let tmp = Temp::new("noinit");
     let c = format!(
         "{}void f(const double *x, const double *p, double *out) {{ out[0] = x[0] + p[0]; }}\n",
-        tag_fn(TAG)
+        ids_fn(TAG, (1, 1, 0))
     );
     let so = compile(&tmp, &c).expect("compile");
-    match AotEval::open(&so, 1, 1, 0, TAG) {
+    match AotEval::open(&so, 1, 1, 0, TAG, &DIGEST) {
         Err(EngineError::Model(m)) => assert!(m.contains("pc_aot_init"), "{m}"),
         Err(e) => panic!("wrong error {e:?}"),
         Ok(_) => panic!("opened a library without pc_aot_init"),
@@ -292,10 +330,10 @@ fn library_without_an_entry_is_a_model_error() {
     let c = format!(
         "{}struct t; void pc_aot_init(const struct t *m) {{ (void)m; }}\n\
          void f(const double *x, const double *p, double *out) {{ out[0] = x[0] + p[0]; }}\n",
-        tag_fn(TAG)
+        ids_fn(TAG, (1, 0, 0))
     );
     let so = compile(&tmp, &c).expect("compile");
-    match AotEval::open(&so, 1, 0, 0, TAG) {
+    match AotEval::open(&so, 1, 0, 0, TAG, &DIGEST) {
         Err(EngineError::Model(m)) => assert!(m.contains("jac_u"), "{m}"),
         Err(e) => panic!("wrong error {e:?}"),
         Ok(_) => panic!("opened a library without jac_u"),
@@ -316,21 +354,26 @@ fn missing_directional_entry_is_an_error_at_first_use() {
     let tmp = Temp::new("nodir");
     let t = emit_c_tagged(&ir, &named).expect("emit");
     let so = compile(&tmp, &t.text).expect("compile");
-    let mut aot = AotEval::open(&so, ir.n(), ir.n_p(), ir.aux.len(), t.tag).expect("open");
+    let mut aot =
+        AotEval::open(&so, ir.n(), ir.n_p(), ir.aux.len(), t.tag, &t.digest).expect("open");
     let kind = EntryKind::Dir(vec![pc_ir::Slot::U]);
     let mut out = [0.0];
     let r = aot.eval(&kind, &[0.5], &[1.0, 0.0], &[1.0], &mut out);
     assert!(matches!(r, Err(EngineError::Model(_))), "{r:?}");
 }
 
+/// What [`built`] returns: the library, the tag and digest of its C text, the sizes of the
+/// model, and the folder that holds the library.
+type Built = (PathBuf, u64, [u8; 32], (usize, usize, usize), Temp);
+
 /// Emits and compiles the named model of `tests/models`.
-fn built(name: &str, tag: &str) -> (PathBuf, u64, (usize, usize, usize), Temp) {
+fn built(name: &str, tag: &str) -> Built {
     let (model, info) = common::load(name);
     let mut ir = lower(&model, &info).expect("lower");
-    let (c, t) = emit_all(&mut ir);
+    let (c, t, d) = emit_all(&mut ir);
     let tmp = Temp::new(tag);
     let so = compile(&tmp, &c).expect("compile");
-    (so, t, (ir.n(), ir.n_p(), ir.aux.len()), tmp)
+    (so, t, d, (ir.n(), ir.n_p(), ir.aux.len()), tmp)
 }
 
 #[test]
@@ -340,12 +383,12 @@ fn a_library_of_another_model_is_refused_by_its_tag() {
         return;
     }
     // Same n, n_p and n_aux, different C text: only the tag tells them apart.
-    let (so_a, tag_a, shape_a, _ta) = built("fold", "tag-a");
-    let (so_b, tag_b, shape_b, _tb) = built("fold_neg", "tag-b");
+    let (so_a, tag_a, digest_a, shape_a, _ta) = built("fold", "tag-a");
+    let (so_b, tag_b, digest_b, shape_b, _tb) = built("fold_neg", "tag-b");
     assert_eq!(shape_a, shape_b);
     assert_ne!(tag_a, tag_b);
     let (n, n_p, n_aux) = shape_a;
-    match AotEval::open(&so_b, n, n_p, n_aux, tag_a) {
+    match AotEval::open(&so_b, n, n_p, n_aux, tag_a, &digest_a) {
         Err(EngineError::Model(m)) => {
             assert!(m.contains("pc_aot_tag"), "{m}");
             assert!(m.contains(&format!("{tag_a:#018x}")), "{m}");
@@ -355,8 +398,8 @@ fn a_library_of_another_model_is_refused_by_its_tag() {
         Ok(_) => panic!("opened the library of another model"),
     }
     // Each library opens with its own tag.
-    AotEval::open(&so_a, n, n_p, n_aux, tag_a).expect("open a");
-    AotEval::open(&so_b, n, n_p, n_aux, tag_b).expect("open b");
+    AotEval::open(&so_a, n, n_p, n_aux, tag_a, &digest_a).expect("open a");
+    AotEval::open(&so_b, n, n_p, n_aux, tag_b, &digest_b).expect("open b");
 }
 
 #[test]
@@ -370,7 +413,7 @@ fn library_without_a_tag_symbol_is_a_model_error() {
     let c = "struct t; void pc_aot_init(const struct t *m) { (void)m; }\n\
              void f(const double *x, const double *p, double *out) { out[0] = x[0] + p[0]; }\n";
     let so = compile(&tmp, c).expect("compile");
-    match AotEval::open(&so, 1, 1, 0, TAG) {
+    match AotEval::open(&so, 1, 1, 0, TAG, &DIGEST) {
         Err(EngineError::Model(m)) => assert!(m.contains("pc_aot_tag"), "{m}"),
         Err(e) => panic!("wrong error {e:?}"),
         Ok(_) => panic!("opened a library without pc_aot_tag"),
@@ -383,7 +426,7 @@ fn build_refuses_a_library_with_the_wrong_tag() {
         println!("skip: no usable gcc, AOT tag test not run");
         return;
     }
-    let (so, tag, _, _t) = built("fold", "build-tag");
+    let (so, tag, digest, _, _t) = built("fold", "build-tag");
     let (model, info) = common::load("fold");
     let r = build(
         &model,
@@ -391,13 +434,218 @@ fn build_refuses_a_library_with_the_wrong_tag() {
         Evaluator::Aot {
             lib: so.clone(),
             tag: tag ^ 1,
+            digest,
         },
     );
     assert!(
         matches!(r, Err(EngineError::Model(_))),
         "wrong tag accepted"
     );
-    build(&model, &info, Evaluator::Aot { lib: so, tag }).expect("matching tag");
+    build(
+        &model,
+        &info,
+        Evaluator::Aot {
+            lib: so,
+            tag,
+            digest,
+        },
+    )
+    .expect("matching tag");
+}
+
+/// The error text of a refused open; fails the test when the library opened.
+fn refusal(r: Result<AotEval, EngineError>) -> String {
+    match r {
+        Err(EngineError::Model(m)) => m,
+        Err(e) => panic!("wrong error {e:?}"),
+        Ok(_) => panic!("opened a library that must be refused"),
+    }
+}
+
+#[test]
+fn a_library_with_other_sizes_is_refused_before_init() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT shape test not run");
+        return;
+    }
+    // The tag and the digest are right, the sizes are not, and the library has no
+    // `pc_aot_init`: only a check that runs before init gives the shape error.
+    let tmp = Temp::new("shape");
+    let c = format!(
+        "{}{}{}",
+        tag_fn(TAG),
+        shape_fn((1000, 1, 0)),
+        digest_fn(&DIGEST)
+    );
+    let so = compile(&tmp, &c).expect("compile");
+    let m = refusal(AotEval::open(&so, 1, 1, 0, TAG, &DIGEST));
+    assert!(m.contains("pc_aot_shape"), "{m}");
+    assert!(m.contains("(1000, 1, 0)"), "{m}");
+    assert!(m.contains("(1, 1, 0)"), "{m}");
+    assert!(!m.contains("pc_aot_init"), "{m}");
+    // Each of the three counts is checked.
+    for shape in [(1, 2, 0), (1, 1, 1)] {
+        let tmp = Temp::new("shape-each");
+        let c = format!("{}{}{}", tag_fn(TAG), shape_fn(shape), digest_fn(&DIGEST));
+        let so = compile(&tmp, &c).expect("compile");
+        let m = refusal(AotEval::open(&so, 1, 1, 0, TAG, &DIGEST));
+        assert!(m.contains("pc_aot_shape"), "{shape:?}: {m}");
+    }
+}
+
+#[test]
+fn the_library_of_lorenz_is_not_opened_for_fold() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT shape test not run");
+        return;
+    }
+    // Lorenz has 3 states and 3 parameters, fold has 1 and 1. The host holds the tag and
+    // digest of the lorenz text, as it would after a collision with fold's cache key.
+    let (so, tag, digest, lorenz, _t) = built("lorenz", "shape-lorenz");
+    let (model, info) = common::load("fold");
+    let fold = {
+        let ir = lower(&model, &info).expect("lower");
+        (ir.n(), ir.n_p(), ir.aux.len())
+    };
+    assert_ne!(lorenz, fold);
+    let m = refusal(AotEval::open(&so, fold.0, fold.1, fold.2, tag, &digest));
+    assert!(m.contains("pc_aot_shape"), "{m}");
+    assert!(
+        m.contains(&format!("({}, {}, {})", lorenz.0, lorenz.1, lorenz.2)),
+        "{m}"
+    );
+    // The same library opens for the sizes it was built for.
+    AotEval::open(&so, lorenz.0, lorenz.1, lorenz.2, tag, &digest).expect("open lorenz");
+}
+
+#[test]
+fn two_models_of_one_size_with_one_tag_are_told_apart_by_the_digest() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT digest test not run");
+        return;
+    }
+    // `fold` and `fold_neg` have the same sizes. Give the library of `fold_neg` the tag of
+    // `fold`, as a collision of the 64-bit hash would: the tag and the sizes then agree and
+    // only the digest differs.
+    let (so_a, tag_a, digest_a, shape, _ta) = built("fold", "digest-a");
+    let (model, info) = common::load("fold_neg");
+    let mut ir = lower(&model, &info).expect("lower");
+    let (c_b, tag_b, digest_b) = emit_all(&mut ir);
+    assert_ne!(digest_a, digest_b);
+    let old = format!("return 0x{tag_b:016x}ULL;");
+    assert_eq!(c_b.matches(&old).count(), 1);
+    let forged = c_b.replace(&old, &format!("return 0x{tag_a:016x}ULL;"));
+    let tmp = Temp::new("digest-b");
+    let so_b = compile(&tmp, &forged).expect("compile");
+    let (n, n_p, n_aux) = shape;
+    let m = refusal(AotEval::open(&so_b, n, n_p, n_aux, tag_a, &digest_a));
+    assert!(m.contains("pc_aot_digest"), "{m}");
+    assert!(m.contains(&digest_hex(&digest_a)), "{m}");
+    assert!(m.contains(&digest_hex(&digest_b)), "{m}");
+    // The real library of `fold` opens, and so does the forged one with its own digest.
+    AotEval::open(&so_a, n, n_p, n_aux, tag_a, &digest_a).expect("open a");
+    AotEval::open(&so_b, n, n_p, n_aux, tag_a, &digest_b).expect("open forged b");
+}
+
+/// `d` as 64 lower-case hex digits.
+fn digest_hex(d: &[u8; 32]) -> String {
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_library_one_bit_off_in_its_digest_is_refused() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT digest test not run");
+        return;
+    }
+    let (so, tag, digest, (n, n_p, n_aux), _t) = built("fold", "digest-bit");
+    for (byte, bit) in [(0, 0), (7, 3), (8, 7), (31, 7)] {
+        let mut off = digest;
+        off[byte] ^= 1 << bit;
+        let m = refusal(AotEval::open(&so, n, n_p, n_aux, tag, &off));
+        assert!(m.contains("pc_aot_digest"), "{byte}/{bit}: {m}");
+    }
+    AotEval::open(&so, n, n_p, n_aux, tag, &digest).expect("exact digest");
+}
+
+#[test]
+fn a_library_without_the_shape_or_digest_symbols_is_refused() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT symbol test not run");
+        return;
+    }
+    let init = "struct t; void pc_aot_init(const struct t *m) { (void)m; }\n\
+                void f(const double *x, const double *p, double *out) { out[0] = x[0] + p[0]; }\n\
+                void jac_u(const double *x, const double *p, double *out) { out[0] = 1.0; (void)x; (void)p; }\n";
+    // The library of the release before these checks: tag, init and entries.
+    let tmp = Temp::new("noshape");
+    let so = compile(&tmp, &format!("{}{init}", tag_fn(TAG))).expect("compile");
+    let m = refusal(AotEval::open(&so, 1, 0, 0, TAG, &DIGEST));
+    assert!(m.contains("pc_aot_shape"), "{m}");
+    // Tag and sizes, no digest.
+    let tmp = Temp::new("nodigest");
+    let c = format!("{}{}{init}", tag_fn(TAG), shape_fn((1, 0, 0)));
+    let so = compile(&tmp, &c).expect("compile");
+    let m = refusal(AotEval::open(&so, 1, 0, 0, TAG, &DIGEST));
+    assert!(m.contains("pc_aot_digest"), "{m}");
+    // All three, with the right values, opens.
+    let tmp = Temp::new("complete");
+    let c = format!("{}{init}", ids_fn(TAG, (1, 0, 0)));
+    let so = compile(&tmp, &c).expect("compile");
+    AotEval::open(&so, 1, 0, 0, TAG, &DIGEST).expect("complete library");
+}
+
+#[test]
+fn build_refuses_a_library_with_the_wrong_digest() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT digest test not run");
+        return;
+    }
+    let (so, tag, digest, _, _t) = built("fold", "build-digest");
+    let (model, info) = common::load("fold");
+    let mut off = digest;
+    off[31] ^= 1;
+    let r = build(
+        &model,
+        &info,
+        Evaluator::Aot {
+            lib: so.clone(),
+            tag,
+            digest: off,
+        },
+    );
+    match r {
+        Err(EngineError::Model(m)) => assert!(m.contains("pc_aot_digest"), "{m}"),
+        Err(e) => panic!("wrong error {e:?}"),
+        Ok(_) => panic!("wrong digest accepted"),
+    }
+    // A library of the right text but of a model with other sizes is refused by `build`
+    // too: lorenz's library, lorenz's tag and digest, fold's model.
+    let (lso, ltag, ldigest, _, _lt) = built("lorenz", "build-shape");
+    let r = build(
+        &model,
+        &info,
+        Evaluator::Aot {
+            lib: lso,
+            tag: ltag,
+            digest: ldigest,
+        },
+    );
+    match r {
+        Err(EngineError::Model(m)) => assert!(m.contains("pc_aot_shape"), "{m}"),
+        Err(e) => panic!("wrong error {e:?}"),
+        Ok(_) => panic!("a library with other sizes was accepted"),
+    }
+    build(
+        &model,
+        &info,
+        Evaluator::Aot {
+            lib: so,
+            tag,
+            digest,
+        },
+    )
+    .expect("matching digest");
 }
 
 /// One map curve case: model name, curve kind, start and bounds.
@@ -463,10 +711,14 @@ fn map_curves_at_iterate_2_run_on_aot() {
         ),
     ];
     for (name, kind, setup, bounds) in cases {
-        let (so, tag, _, _tmp) = built(name, &format!("map2-{name}"));
+        let (so, tag, digest, _, _tmp) = built(name, &format!("map2-{name}"));
         let aot = map_curve2(
             name,
-            Evaluator::Aot { lib: so, tag },
+            Evaluator::Aot {
+                lib: so,
+                tag,
+                digest,
+            },
             kind,
             setup.clone(),
             bounds,
@@ -495,7 +747,7 @@ fn map_ep_branch_at_iterate_2_refines_on_aot() {
         return;
     }
     let name = "map_cusp_cp";
-    let (so, tag, _, _tmp) = built(name, "map2-ep");
+    let (so, tag, digest, _, _tmp) = built(name, "map2-ep");
     let branch = |ev: Evaluator| {
         let (m, info) = common::load(name);
         let opts = Options {
@@ -519,7 +771,11 @@ fn map_ep_branch_at_iterate_2_refines_on_aot() {
         assert_eq!(run.iterate(0), Some(2));
         (run.specials(0), run.warnings(0))
     };
-    let (aot, aot_warn) = branch(Evaluator::Aot { lib: so, tag });
+    let (aot, aot_warn) = branch(Evaluator::Aot {
+        lib: so,
+        tag,
+        digest,
+    });
     let (jit, jit_warn) = branch(Evaluator::Jit);
     assert!(aot_warn.is_empty(), "{aot_warn:?}");
     assert!(jit_warn.is_empty(), "{jit_warn:?}");
@@ -565,10 +821,18 @@ fn aux_columns_of_ivp_and_iter_runs_match_between_aot_and_jit() {
         let n_aux = ir.aux.len();
         assert_eq!(n_aux, 3, "{name}");
         let tmp = Temp::new("aux_cols");
-        let (c, tag) = emit_all(&mut ir);
+        let (c, tag, digest) = emit_all(&mut ir);
         let so = compile(&tmp, &c).expect("compile");
-        let mut aot =
-            build_allowing_t(&model, &info, Evaluator::Aot { lib: so, tag }).expect("aot");
+        let mut aot = build_allowing_t(
+            &model,
+            &info,
+            Evaluator::Aot {
+                lib: so,
+                tag,
+                digest,
+            },
+        )
+        .expect("aot");
         let mut jit = build_allowing_t(&model, &info, Evaluator::Jit).expect("jit");
         if name == "ivp_aux" {
             let s = IvpSetup {

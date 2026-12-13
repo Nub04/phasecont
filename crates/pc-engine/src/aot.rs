@@ -1,7 +1,7 @@
 //! Evaluating model entries with a compiled AOT C library.
 //!
-//! The library comes from `pc_codegen::emit_c`: it exports `pc_aot_init`, `pc_aot_tag` and one
-//! function per entry, named by [`entry_symbol`]. [`AotEval`] opens it, hands it the `pc-ir` math
+//! The library comes from `pc_codegen::emit_c`: it exports `pc_aot_init`, `pc_aot_shape`,
+//! `pc_aot_digest`, `pc_aot_tag` and one function per entry, named by [`entry_symbol`]. [`AotEval`] opens it, hands it the `pc-ir` math
 //! table so that it calls the same functions as the JIT, and keeps it loaded for as long
 //! as the evaluator lives.
 
@@ -69,6 +69,15 @@ pub fn engine_kinds() -> Vec<EntryKind> {
     kinds
 }
 
+/// `bytes` as lower-case hex.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
 /// An AOT library wrapped as a [`ModelEval`].
 pub struct AotEval {
     n: usize,
@@ -80,21 +89,29 @@ pub struct AotEval {
 }
 
 impl AotEval {
-    /// Opens `path`, checks its `pc_aot_tag` against `tag`, calls `pc_aot_init` with the
-    /// math table and resolves the entries that the model sizes call for: `f`, `jac_u`,
-    /// `aux` when `n_aux > 0` and `jac_p` when `n_p > 0`. Directional entries are resolved
-    /// on first use. A library that cannot be opened, lacks `pc_aot_tag`, returns another
-    /// tag, or lacks `pc_aot_init` or a required entry, is `EngineError::Model`.
+    /// Opens `path`, checks it against the model, calls `pc_aot_init` with the math table
+    /// and resolves the entries that the model sizes call for: `f`, `jac_u`, `aux` when
+    /// `n_aux > 0` and `jac_p` when `n_p > 0`. Directional entries are resolved on first
+    /// use. The checks run in this order, all before `pc_aot_init` and before any entry:
+    /// `pc_aot_tag` against `tag`, `pc_aot_shape` against `n`, `n_p` and `n_aux`, and
+    /// `pc_aot_digest` against `digest`. A library that cannot be opened, lacks one of those
+    /// three symbols, returns another value from one of them, or lacks `pc_aot_init` or a
+    /// required entry, is `EngineError::Model`.
     ///
-    /// `tag` is `pc_codegen::EmittedC::tag` of the text the library was built from. The
-    /// check finds a stale, misplaced or wrong-path library; it is not a security control,
-    /// since the loader has already run the file's initializers.
+    /// `tag` and `digest` are `pc_codegen::EmittedC::tag` and `digest` of the text the
+    /// library was built from. The tag finds a stale, misplaced or wrong-path library. It
+    /// is FNV-1a 64, so two texts can share it. The sizes and the SHA-256 digest keep a
+    /// library of one model from serving another, so the buffers that the entries write
+    /// are never sized for other counts than the library was built for. None of these
+    /// checks is a defence against a hostile library file, since the loader has already run
+    /// the file's initializers.
     pub fn open(
         path: &Path,
         n: usize,
         n_p: usize,
         n_aux: usize,
         tag: u64,
+        digest: &[u8; 32],
     ) -> Result<AotEval, EngineError> {
         let bad =
             |what: String| EngineError::Model(format!("AOT library {}: {what}", path.display()));
@@ -115,6 +132,46 @@ impl AotEval {
         if found != tag {
             return Err(bad(format!(
                 "pc_aot_tag is {found:#018x}, expected {tag:#018x}; the library was built from other C text"
+            )));
+        }
+        // SAFETY: `pc_aot_shape` and `pc_aot_digest` are emitted as `unsigned long long
+        // f(int k)`, which has the layout of `extern "C" fn(i32) -> u64` on every supported
+        // target, and they read nothing but `k`.
+        let (shape, words) = unsafe {
+            let shape: libloading::Symbol<unsafe extern "C" fn(i32) -> u64> =
+                lib.get(b"pc_aot_shape\0").map_err(|e| {
+                    bad(format!(
+                        "no pc_aot_shape, so its sizes are unknown and it was not built from this model's C text: {e}"
+                    ))
+                })?;
+            let words: libloading::Symbol<unsafe extern "C" fn(i32) -> u64> =
+                lib.get(b"pc_aot_digest\0").map_err(|e| {
+                    bad(format!(
+                        "no pc_aot_digest, so it was not built from this model's C text: {e}"
+                    ))
+                })?;
+            (*shape, *words)
+        };
+        // SAFETY: both functions are total over `i32` and have no side effects.
+        let sizes = [0, 1, 2].map(|k| unsafe { shape(k) });
+        // `usize` to `u64` does not narrow on any supported target.
+        let want = [n as u64, n_p as u64, n_aux as u64];
+        if sizes != want {
+            return Err(bad(format!(
+                "pc_aot_shape is (n, n_p, n_aux) = ({}, {}, {}), expected ({n}, {n_p}, {n_aux}); the library was built for another model",
+                sizes[0], sizes[1], sizes[2]
+            )));
+        }
+        let mut got = [0u8; 32];
+        for (k, bytes) in got.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            // SAFETY: as above; `k` is 0 to 3.
+            *bytes = unsafe { words(k as i32) }.to_be_bytes();
+        }
+        if got != *digest {
+            return Err(bad(format!(
+                "pc_aot_digest is {}, expected {}; the library was built from other C text",
+                hex(&got),
+                hex(digest)
             )));
         }
         // SAFETY: `pc_aot_init` is emitted as `void pc_aot_init(const pc_math_t *)`, and
