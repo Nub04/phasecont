@@ -11,6 +11,7 @@ classdef JsonRoundTripTest < matlab.unittest.TestCase
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
             testCase.Bin = f.Bin;
         end
     end

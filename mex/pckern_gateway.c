@@ -43,6 +43,10 @@
  *   old = pckern("debug_struct_size", n)   test only: treat the table as n bytes long
  *                                          (0 restores the library's struct_size)
  *
+ * The three test commands (panic, panic_in_worker and debug_struct_size) are
+ * built only with -DPC_TEST_HOOKS. Without it they are unknown commands.
+ * Only the test fixture builds an instrumented gateway.
+ *
  * Only this thread (the MATLAB thread) calls mx* and mex* functions. The
  * library returns error codes, and the gateway raises phasecont:engine:<kind>.
  */
@@ -217,6 +221,12 @@ static const pc_api_v1_t *open_library(void)
     if (!slash || (size_t)(slash + 1 - path) + wcslen(dll) + 1 > ARRAYSIZE(path))
         fail("phasecont:engine:load", "unexpected MEX file path");
     wcscpy_s(slash + 1, ARRAYSIZE(path) - (size_t)(slash + 1 - path), dll);
+#ifdef PC_TEST_HOOKS
+    /* Reuse the tested DLL; Windows keeps it mapped until MATLAB exits. */
+    len = GetEnvironmentVariableW(L"PHASECONT_TEST_LIBRARY", path, ARRAYSIZE(path));
+    if (!len || len >= ARRAYSIZE(path))
+        fail("phasecont:engine:load", "the test fixture must name its engine library");
+#endif
     to_utf8(path, p8, (int)sizeof p8);
 
     lib = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -521,6 +531,7 @@ static void cmd_version(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs
         plhs[1] = utf8_to_char(g_lib_path);
 }
 
+#ifdef PC_TEST_HOOKS
 static void cmd_panic(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
     uint64_t run = 0;
@@ -540,6 +551,7 @@ static void cmd_panic_in_worker(int nlhs, mxArray *plhs[], int nrhs, const mxArr
     check(g_api->debug_panic(1, &run));
     plhs[0] = uint64_scalar(run);
 }
+#endif /* PC_TEST_HOOKS */
 
 static void cmd_model_from_ode(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
@@ -1175,6 +1187,7 @@ static void cmd_codec(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]
     }
 }
 
+#ifdef PC_TEST_HOOKS
 static void cmd_debug_struct_size(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
     uint32_t n, old = g_struct_size;
@@ -1187,14 +1200,17 @@ static void cmd_debug_struct_size(int nlhs, mxArray *plhs[], int nrhs, const mxA
     g_struct_size = n ? n : g_api->struct_size;
     plhs[0] = mxCreateDoubleScalar((double)old);
 }
+#endif /* PC_TEST_HOOKS */
 
 static const struct {
     const char *name;
     cmd_fn fn;
 } k_cmds[] = {
     {"version", cmd_version},
+#ifdef PC_TEST_HOOKS
     {"panic", cmd_panic},
     {"panic_in_worker", cmd_panic_in_worker},
+#endif
     {"model_from_ode", cmd_model_from_ode},
     {"model_compile", cmd_model_compile},
     {"model_info", cmd_model_info},
@@ -1217,7 +1233,9 @@ static const struct {
     {"ens_cancel", cmd_ens_cancel},
     {"free", cmd_free},
     {"codec", cmd_codec},
+#ifdef PC_TEST_HOOKS
     {"debug_struct_size", cmd_debug_struct_size},
+#endif
 };
 
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])

@@ -35,6 +35,7 @@ classdef SessionTest < matlab.unittest.TestCase
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
             testCase.assumeTrue( ...
                 isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
@@ -329,6 +330,8 @@ classdef SessionTest < matlab.unittest.TestCase
         end
 
         function aLibraryWithoutTheCodecIsALoadError(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            fixtures.testGateway(testCase, root, fixtures.binFolder(root));
             % A table that ends before codec, as an older pckern library
             % would have. debug_struct_size makes the gateway see the table
             % that short; it tests the gateway's check, not a real old

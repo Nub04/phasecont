@@ -476,12 +476,15 @@ fn queued_edits_cost_one_analysis_of_the_last_text() {
 fn shutdown_then_exit_reports_a_clean_end() {
     let mut c = Client::plain();
     assert_eq!(c.result("shutdown", Value::Null), Value::Null);
+    c.open(URI, 1, "x'=-x");
     let r = c.request("textDocument/hover", at(URI, 0, 0));
     assert_eq!(
         r.response_result.unwrap_err().code,
         ErrorCode::InvalidRequest as i32
     );
-    assert!(c.finish().shutdown);
+    let outcome = c.finish();
+    assert!(outcome.shutdown);
+    assert_eq!(outcome.analyses, 0);
 }
 
 #[test]

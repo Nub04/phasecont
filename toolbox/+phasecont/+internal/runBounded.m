@@ -180,6 +180,18 @@ deleteFile(file);
 end
 
 function deleteFile(file)
+if ispc && usejava("jvm")
+    % A compiler child can briefly retain the redirected output handle.
+    path = java.io.File(char(file)).toPath();
+    for attempt = 1:25
+        try
+            java.nio.file.Files.deleteIfExists(path);
+            return
+        catch
+            pause(0.1);
+        end
+    end
+end
 if isfile(file)
     delete(file);
 end

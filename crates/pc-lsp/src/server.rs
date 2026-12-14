@@ -114,13 +114,17 @@ pub fn run(conn: &Connection) -> Result<Outcome, String> {
                     if note.method == "exit" {
                         return Ok(state.outcome());
                     }
-                    state.notification(note);
+                    if !state.shutdown {
+                        state.notification(note);
+                    }
                 }
                 // The server sends no requests, so it expects no responses.
                 Message::Response(_) => {}
             }
         }
-        state.refresh(conn)?;
+        if !state.shutdown {
+            state.refresh(conn)?;
+        }
     }
 }
 

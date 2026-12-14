@@ -26,6 +26,13 @@ classdef GatewayTest < matlab.unittest.TestCase
                 "pckern has not been built (run buildtool mex)");
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(char(testCase.Bin)));
+            for cmd = ["panic", "panic_in_worker", "debug_struct_size"]
+                testCase.verifyError(@() pckern(cmd), "phasecont:engine:badArg");
+            end
+            hookBin = fixtures.testGateway(testCase, root, testCase.Bin);
+            if ~ispc
+                testCase.Bin = hookBin;
+            end
         end
     end
 
