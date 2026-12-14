@@ -8,7 +8,7 @@ function path = findProgram(name)
 %   match must be a file the user may execute.
 %
 %   NAME that holds a / or \ is a path the caller chose. It comes back
-%   unchanged when that file exists (on Windows also with a PATHEXT
+%   as an absolute path when that file exists (on Windows also with a PATHEXT
 %   extension), else "".
 %
 %   The current folder is not searched, and neither is a PATH entry that is

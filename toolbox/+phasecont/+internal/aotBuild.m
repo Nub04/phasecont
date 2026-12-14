@@ -95,15 +95,27 @@ job = phasecont.internal.runBounded(args, emitDir, 120, true);
 if job.TimedOut || job.Status ~= 0
     error("phasecont:aot:compile", "mex failed or exceeded 120 seconds: %s", job.Output);
 end
-% Publish only a complete library, never compiler intermediates.
-if ~isfolder(dest)
-    mkdir(dest);
+% Serialize cache admission; two MATLAB processes may finish together.
+lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');
+closeLock = onCleanup(@() lockFile.close());
+channel = lockFile.getChannel();
+lock = channel.lock(); %#ok<NASGU>
+if isfile(lib)
+    return
 end
 built = fullfile(emitDir, output + "." + mexext);
-cached = dir(fullfile(root, "*", "pcaot_*." + mexext));
 candidate = dir(built);
-if isempty(candidate) || sum([cached.bytes]) + candidate.bytes > 512 * 1024^2
+% Cache keys contain an underscore; private staging directory names are
+% arbitrary, so count only folders with the actual digest-key prefix.
+cached = dir(fullfile(root, "*", "pcaot_*." + mexext));
+paths = string({cached.folder});
+[~, folders] = fileparts(paths);
+persisted = ~cellfun(@isempty, regexp(cellstr(folders), '^[0-9a-f]{80}_', 'once'));
+if isempty(candidate) || sum([cached(persisted).bytes]) + candidate.bytes > 512 * 1024^2
     error("phasecont:aot:compile", "Compiled library missing or cache exceeds 512 MiB.");
+end
+if ~isfolder(dest)
+    mkdir(dest);
 end
 % Both paths are on the same volume. Publish the finished file without
 % overwriting a library another MATLAB process may already have loaded.
