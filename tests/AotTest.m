@@ -45,8 +45,8 @@ classdef AotTest < matlab.unittest.TestCase
         function resetState(testCase)
             % Each test is an independent batch. Keep the shared limit within
             % a test, including both attempts to rebuild a damaged library.
-            clear phasecont.internal.aotCompileBudget
-            testCase.addTeardown(@() clear("phasecont.internal.aotCompileBudget"));
+            clear aotCompileBudget
+            testCase.addTeardown(@() clear("aotCompileBudget"));
             old = phasecont.config("Codegen");
             testCase.addTeardown(@() phasecont.config("Codegen", old));
             testCase.addTeardown(@() phasecont.internal.aotHook([]));
@@ -86,6 +86,7 @@ classdef AotTest < matlab.unittest.TestCase
     methods (Test)
         function consecutiveCompilesShareTime(testCase)
             [before, first] = phasecont.internal.aotCompileBudget();
+            testCase.verifyEqual(before, 120);
             testCase.verifyError(@() phasecont.internal.aotCompileBudget(), "phasecont:aot:compile");
             pause(0.05);
             clear first
