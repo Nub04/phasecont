@@ -9,7 +9,7 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 - Find equilibria with Newton's method (`phasecont.equilibrium`).
 - Continue equilibria in one parameter and detect fold (LP), branch point (BP) and Hopf (H) points, with their normal form coefficients (`phasecont.continuation`).
 - Continue limit cycles from a Hopf point by orthogonal collocation and detect folds (LPC), period doublings (PD) and Neimark-Sacker (NS) points from the Floquet multipliers.
-- Continue LP, H, LPC, PD and NS points in two parameters, and detect their codim-2 points: CP, BT, ZH, GH and HH on LP and H curves, LPPD, LPNS, CPC and R1 on LPC curves, LPPD, PDNS, GPD and R2 on PD curves, and R1 to R4, LPNS, PDNS and CH on NS curves.
+  - Continue LP, H, LPC, PD and NS points in two parameters, and detect their codim-2 points: CP, BT, ZH, GH and HH on LP and H curves, LPPD, LPNS, CPC and R1 on LPC curves, LPPD, PDNS, GPD and R2 on PD curves, and R1 to R4, LPNS, PDNS and CH on NS curves.
 - Continue curves of orbits homoclinic to a saddle in two parameters, from a long-period orbit of a cycle branch or from a given orbit, and detect the codim-2 points NSA, BLS, BLU, NSF, NDS, NDU, TLS, TLU, ZES, ZEU, OFS and OFU (`Type = "HOM"`). The inclination flips IFS and IFU need `InclinationFlips = true`, because they cost an adjoint solve at every point.
 - Move the collocation mesh of cycles and homoclinic orbits every k steps (`MeshAdapt = k`). The default is 3 for ODE models and 0 for delay cycles.
 - Continue the equilibria of a delay model, one that calls `delay(x, tau)`, with the characteristic roots counted at every point (`Roots`), and detect LP, BP and H points. Follow the Hopf curves of a delay model in two parameters with their BT and ZH points, GH points with `Lyapunov = true` and HH points with `Roots`. `Coefficients = true` adds the zero-Hopf and Hopf-Hopf normal form coefficients.
@@ -58,7 +58,7 @@ Close every MATLAB session that has used PhaseCont before you install a new vers
 
 ## First run
 
-The toolbox ships two examples. The FitzHugh-Nagumo example finds two Hopf points:
+The toolbox ships two examples.puThe FitzHugh-Nagumo example finds two Hopf points:
 
 ```matlab
 branches = fitzhugh_nagumo_example();
