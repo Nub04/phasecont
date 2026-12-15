@@ -30,6 +30,8 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 
 Users never need a compiler. The engine ships as a prebuilt library, and models are compiled to native code inside the MATLAB process. When `mex` finds a C compiler, `phasecont.config("Codegen", "aot")` builds new models as C libraries instead. If that build or its load fails, the model runs on the JIT and a `phasecont:aot:*` warning says so.
 
+Uncached AOT builds in one MATLAB process share 120 seconds of compiler time. After 60 seconds without a compile or a rejected compile attempt, the next build receives a fresh budget. Cache hits do not consume compiler time. When the budget is exhausted, PhaseCont uses the JIT.
+
 The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `continuation`. [What the `.ode` reader refuses](#what-the-ode-reader-refuses) lists them.
 
 ## Requirements

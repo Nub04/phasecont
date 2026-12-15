@@ -80,6 +80,15 @@ classdef AotTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function consecutiveCompilesShareTime(testCase)
+            [before, first] = phasecont.internal.aotCompileBudget();
+            testCase.verifyError(@() phasecont.internal.aotCompileBudget(), "phasecont:aot:compile");
+            pause(0.05);
+            clear first
+            [after, second] = phasecont.internal.aotCompileBudget(); %#ok<ASGLU>
+            testCase.verifyLessThan(after, before);
+        end
+
         function configDefaultsAndSets(testCase)
             testCase.verifyEqual(phasecont.config("Codegen"), "jit");
             phasecont.config("Codegen", "aot");

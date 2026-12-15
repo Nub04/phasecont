@@ -48,12 +48,11 @@ cleanStage = onCleanup(@() rmdir(emitDir, "s"));
 % for a library that is about to replace it.
 pckern("model_compile", id, jsonencode(struct("emit_c", emitDir, "evaluator", "none")));
 cfile = string(jsondecode(pckern("model_info", id)).c_file);
-text = string(fileread(cfile, Encoding = "UTF-8"));
 hook = phasecont.internal.aotHook();
 [~, base] = fileparts(cfile);
 textKey = extractAfter(string(base), "pc_model_");
 if ~isempty(hook)
-    text = string(hook(text));
+    text = string(hook(string(fileread(cfile, Encoding = "UTF-8"))));
     textKey = textHash(text);
 elseif ismissing(textKey) || isempty(regexp(textKey, "^[0-9a-f]{64}$", "once"))
     % Not the SHA-256 name the engine writes. A weaker hash made here
@@ -79,10 +78,13 @@ if isfile(lib)
     return
 end
 
-
-src = fullfile(emitDir, output + ".c");
+% Use the emitted file directly unless a test hook supplied different text.
+sourceName = string(base) + ".c";
+if ~isempty(hook)
+    sourceName = output + ".c";
+    writeText(fullfile(emitDir, sourceName), text);
+end
 stub = fullfile(emitDir, output + "_stub.c");
-writeText(src, text);
 writeText(stub, "void mexFunction(int nlhs, void **plhs, int nrhs, " + ...
     "const void **prhs) { (void)nlhs; (void)plhs; (void)nrhs; (void)prhs; }" + newline);
 driver = fullfile(matlabroot, "bin", "mex");
@@ -90,10 +92,12 @@ if ispc
     driver = fullfile(matlabroot, "bin", "win64", "mex.exe");
 end
 args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
-    output + ".c", output + "_stub.c"];
-job = phasecont.internal.runBounded(args, emitDir, 120, true);
+    sourceName, output + "_stub.c"];
+[timeout, account] = phasecont.internal.aotCompileBudget();
+job = phasecont.internal.runBounded(args, emitDir, timeout, true);
+clear account
 if job.TimedOut || job.Status ~= 0
-    error("phasecont:aot:compile", "mex failed or exceeded 120 seconds: %s", job.Output);
+    error("phasecont:aot:compile", "mex failed or exhausted its shared compile-time budget: %s", job.Output);
 end
 % Serialize cache admission; two MATLAB processes may finish together.
 lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');
