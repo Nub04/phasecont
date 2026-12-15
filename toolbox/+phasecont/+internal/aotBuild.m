@@ -96,8 +96,11 @@ args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
 [timeout, account] = phasecont.internal.aotCompileBudget();
 job = phasecont.internal.runBounded(args, emitDir, timeout, true);
 clear account
-if job.TimedOut || job.Status ~= 0
-    error("phasecont:aot:compile", "mex failed or exhausted its shared compile-time budget: %s", job.Output);
+if job.TimedOut
+    error("phasecont:aot:compile", ...
+        "mex exhausted the remaining %.2f seconds of compiler time: %s", timeout, job.Output);
+elseif job.Status ~= 0
+    error("phasecont:aot:compile", "mex exited with status %d: %s", job.Status, job.Output);
 end
 % Serialize cache admission; two MATLAB processes may finish together.
 lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');

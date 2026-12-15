@@ -43,6 +43,10 @@ classdef AotTest < matlab.unittest.TestCase
 
     methods (TestMethodSetup)
         function resetState(testCase)
+            % Each test is an independent batch. Keep the shared limit within
+            % a test, including both attempts to rebuild a damaged library.
+            clear phasecont.internal.aotCompileBudget
+            testCase.addTeardown(@() clear("phasecont.internal.aotCompileBudget"));
             old = phasecont.config("Codegen");
             testCase.addTeardown(@() phasecont.config("Codegen", old));
             testCase.addTeardown(@() phasecont.internal.aotHook([]));
