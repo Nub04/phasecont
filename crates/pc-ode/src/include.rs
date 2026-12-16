@@ -200,6 +200,7 @@ impl SourceLoader for FsLoader {
         from_name: &str,
         path: &str,
     ) -> Result<(String, String), String> {
+        let supplied = path;
         let path = Path::new(path);
         if let Some(message) = drive_relative(path) {
             return Err(message);
@@ -207,7 +208,7 @@ impl SourceLoader for FsLoader {
         let from = self.real_path(from_name);
         let dir = from.parent().unwrap_or(Path::new(""));
         let full = dir.join(path);
-        check_referenced_path(&full)?;
+        check_referenced_path(dir, supplied)?;
         regular(&full)?;
         let text = read(&full)?;
         Ok((self.remember(display_name(&full)), text))
@@ -224,50 +225,135 @@ impl SourceLoader for FsLoader {
     }
 }
 
-/// Check a file-supplied path before metadata or canonicalization can contact
-/// a network server. Explicit top-level paths are the caller's choice.
-pub fn check_referenced_path(path: &Path) -> Result<(), String> {
+/// What the text of a path supplied by a file says about where it points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuppliedPath {
+    /// A relative name, resolved against the folder of the file that wrote it.
+    Relative,
+    /// A path with a root but no drive (`\a.ode`, `/a.ode`).
+    Rooted,
+    /// An absolute path on the local disk with this drive letter (`C:\a.ode`
+    /// or `\\?\C:\a.ode`).
+    Disk(char),
+}
+
+/// Classifies the text of a path that a file supplied, treating `\` and `/`
+/// as separators on every system. Refuses UNC (`\\host\share`, `//host/share`),
+/// verbatim non-disk (`\\?\UNC\...`), device (`\\.\...`) and drive-relative
+/// (`C:a.ode`) forms. The error is the message for the user.
+pub fn classify_supplied_path(text: &str) -> Result<SuppliedPath, String> {
+    let sep = |b: u8| b == b'/' || b == b'\\';
+    let b = text.as_bytes();
+    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
+        // `\\?\C:\a` is a plain local disk path in verbatim form.
+        if b.len() >= 7
+            && b[0] == b'\\'
+            && b[1] == b'\\'
+            && b[2] == b'?'
+            && b[3] == b'\\'
+            && b[4].is_ascii_alphabetic()
+            && b[5] == b':'
+            && sep(b[6])
+        {
+            return Ok(SuppliedPath::Disk(char::from(b[4].to_ascii_uppercase())));
+        }
+        return Err("network and device paths are not allowed in referenced files".into());
+    }
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        if b.len() >= 3 && sep(b[2]) {
+            return Ok(SuppliedPath::Disk(char::from(b[0].to_ascii_uppercase())));
+        }
+        return Err(format!(
+            "{}: the name gives a drive but no root folder, so it depends on the working \
+             directory; write a full path or one relative to the including file",
+            show(text)
+        ));
+    }
+    if !b.is_empty() && sep(b[0]) {
+        return Ok(SuppliedPath::Rooted);
+    }
+    Ok(SuppliedPath::Relative)
+}
+
+/// Check a path that a file supplied (`supplied`, resolved against the folder
+/// `base` of that file) before metadata or canonicalization can contact a
+/// network server. This runs on Windows only: other systems read every such
+/// name as a plain local file name, so there any path passes. The folder
+/// `base` is where the user put the including file, so it may be a share, a
+/// mapped drive, a junction or a synced folder.
+/// Only the part below `base` is checked for reparse points. A supplied path
+/// that is absolute on a local disk is walked from its root, and one on a
+/// mapped network drive is refused.
+pub fn check_referenced_path(base: &Path, supplied: &str) -> Result<(), String> {
     #[cfg(not(windows))]
-    let _ = path;
+    let _ = (base, supplied);
     #[cfg(windows)]
     {
+        let kind = classify_supplied_path(supplied)?;
         use std::os::windows::fs::MetadataExt;
-        use std::path::Prefix;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetDriveTypeW(root: *const u16) -> u32;
         }
-        if let Some(message) = drive_relative(path) {
-            return Err(message);
-        }
-        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let mut current = PathBuf::new();
-        for part in path.components() {
-            current.push(part);
-            match part {
-                Component::Prefix(prefix) => match prefix.kind() {
-                    Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-                        let root = [u16::from(letter), 58, 92, 0];
-                        // SAFETY: root is a live, NUL-terminated drive-root string.
-                        if unsafe { GetDriveTypeW(root.as_ptr()) } == 4 {
-                            return Err("referenced files cannot use mapped network drives".into());
+        let reparse = |path: &Path| -> Result<(), String> {
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                // A missing part is no link; the read reports the file by name.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e.to_string()),
+            };
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err("referenced paths cannot traverse Windows reparse points".into());
+            }
+            Ok(())
+        };
+        match kind {
+            SuppliedPath::Relative => {
+                let mut current = base.to_path_buf();
+                for part in Path::new(supplied).components() {
+                    match part {
+                        Component::Normal(name) => {
+                            current.push(name);
+                            reparse(&current)?;
                         }
-                    }
-                    _ => {
-                        return Err(
-                            "network and device paths are not allowed in referenced files".into(),
-                        );
-                    }
-                },
-                Component::Normal(_) => {
-                    let meta = std::fs::symlink_metadata(&current).map_err(|e| e.to_string())?;
-                    if meta.file_attributes() & 0x400 != 0 {
-                        return Err(
-                            "referenced paths cannot traverse Windows reparse points".into()
-                        );
+                        Component::ParentDir if !current.pop() => break,
+                        _ => (),
                     }
                 }
-                _ => (),
+            }
+            SuppliedPath::Rooted | SuppliedPath::Disk(_) => {
+                let full = std::path::absolute(base.join(supplied)).map_err(|e| e.to_string())?;
+                let mut current = PathBuf::new();
+                for part in full.components() {
+                    current.push(part);
+                    match part {
+                        Component::Prefix(prefix) => {
+                            use std::path::Prefix;
+                            match prefix.kind() {
+                                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                                    if matches!(kind, SuppliedPath::Rooted) {
+                                        continue;
+                                    }
+                                    let root = [u16::from(letter), 58, 92, 0];
+                                    // SAFETY: root is a live, NUL-terminated drive-root string.
+                                    if unsafe { GetDriveTypeW(root.as_ptr()) } == 4 {
+                                        return Err(
+                                            "referenced files cannot use mapped network drives"
+                                                .into(),
+                                        );
+                                    }
+                                }
+                                _ => {
+                                    return Err("network and device paths are not allowed in \
+                                                referenced files"
+                                        .into());
+                                }
+                            }
+                        }
+                        Component::Normal(_) => reparse(&current)?,
+                        _ => (),
+                    }
+                }
             }
         }
     }

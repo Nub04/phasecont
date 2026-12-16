@@ -1219,3 +1219,141 @@ fn fs_loader_reads_a_top_file_that_is_not_a_regular_file() {
     let id = FsLoader::new().load_top(&mut map, "/dev/null").unwrap();
     assert_eq!(map.text(id), "");
 }
+
+#[test]
+fn supplied_path_text_is_classified_on_every_system() {
+    use SuppliedPath::*;
+    let ok = [
+        ("a.ode", Relative),
+        ("sub/a.ode", Relative),
+        ("..\\a.ode", Relative),
+        ("", Relative),
+        ("/a.ode", Rooted),
+        ("\\a.ode", Rooted),
+        ("C:\\a.ode", Disk('C')),
+        ("d:/a.ode", Disk('D')),
+        ("\\\\?\\C:\\a.ode", Disk('C')),
+    ];
+    for (text, want) in ok {
+        assert_eq!(classify_supplied_path(text), Ok(want), "{text:?}");
+    }
+    let refused = [
+        "\\\\server\\share\\a.ode",
+        "\\\\wsl.localhost\\Ubuntu\\home\\a.ode",
+        "//server/share/a.ode",
+        "\\/server/share/a.ode",
+        "\\\\?\\UNC\\server\\share\\a.ode",
+        "\\\\?\\GLOBALROOT\\Device\\a",
+        "\\\\.\\COM1",
+        "\\\\.\\C:\\a.ode",
+        "C:a.ode",
+        "z:a.ode",
+        "C:",
+    ];
+    for text in refused {
+        assert!(classify_supplied_path(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_relative_include_does_not_depend_on_the_base_folder() {
+    // The base folder is where the user put the including file. A share
+    // or a WSL path there must not refuse a plain relative include.
+    for base in [
+        "\\\\server\\share\\proj",
+        "\\\\wsl.localhost\\Ubuntu\\home\\me\\proj",
+        "//wsl.localhost/Ubuntu/home/me/proj",
+        "\\\\?\\UNC\\server\\share\\proj",
+    ] {
+        // Only the text rules apply off Windows. On Windows the folder
+        // does not exist, so the file system walk is the one that fails
+        // with a message about the file, not about the path kind.
+        let result = check_referenced_path(Path::new(base), "b.ode");
+        if let Err(message) = result {
+            assert!(
+                !message.contains("network and device")
+                    && !message.contains("mapped network")
+                    && !message.contains("reparse"),
+                "{base:?}: {message}"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn supplied_network_and_device_paths_are_refused() {
+    let base = Path::new("base");
+    for text in [
+        "\\\\server\\share\\a.ode",
+        "//server/share/a.ode",
+        "\\\\?\\UNC\\server\\share\\a.ode",
+        "\\\\.\\COM1",
+        "C:a.ode",
+    ] {
+        assert!(check_referenced_path(base, text).is_err(), "{text:?}");
+    }
+}
+
+/// On Windows the administrative share `\\localhost\C$` reaches a local
+/// folder as a UNC path, so a model stored there stands for a model on a
+/// file server.
+#[cfg(windows)]
+#[test]
+fn windows_relative_include_from_a_unc_base_loads() {
+    let tmp = TempDir::new("unc");
+    tmp.write("main.ode", "#include sub/a.ode\nx'=a");
+    tmp.write("sub/a.ode", "a=1");
+    let text = tmp.0.display().to_string();
+    let bytes = text.as_bytes();
+    // PC_UNC_BASE names a UNC folder that holds the same two files, for
+    // machines without the administrative share.
+    let unc = match std::env::var("PC_UNC_BASE") {
+        Ok(dir) => dir,
+        Err(_) if bytes.len() > 3 && bytes[1] == b':' && bytes[2] == b'\\' => {
+            format!("\\\\localhost\\{}${}", &text[..1], &text[2..])
+        }
+        Err(_) => return,
+    };
+    if std::fs::metadata(&unc).is_err() {
+        // The share is not reachable here.
+        return;
+    }
+    let mut map = SourceMap::new();
+    let mut loader = FsLoader::new();
+    let id = loader
+        .load_top(&mut map, Path::new(&unc).join("main.ode"))
+        .unwrap();
+    let (model, _) = parse(map.text(id), id);
+    let (_, diags) = resolve_includes(&model, id, &mut map, &mut loader);
+    assert!(diags.is_empty(), "{diags:#?}");
+}
+
+/// A junction below the base folder is refused, a base folder that is a
+/// junction is not.
+#[cfg(windows)]
+#[test]
+fn windows_reparse_points_count_only_below_the_base() {
+    let tmp = TempDir::new("junction");
+    tmp.write("real/a.ode", "a=1");
+    tmp.write("real/inner/b.ode", "b=1");
+    let junction = |link: &Path, target: &Path| {
+        let win = |p: &Path| p.display().to_string().replace('/', "\\");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &win(link), &win(target)])
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+    };
+    junction(&tmp.0.join("link"), &tmp.0.join("real"));
+    junction(&tmp.0.join("real/inner/up"), &tmp.0.join("real"));
+    // The base itself is a junction: a plain relative include passes.
+    check_referenced_path(&tmp.0.join("link"), "a.ode").unwrap();
+    // A junction below the base is refused.
+    let err = check_referenced_path(&tmp.0.join("real/inner"), "up/a.ode").unwrap_err();
+    assert!(err.contains("reparse"), "{err}");
+    // An absolute supplied path keeps the whole-path walk.
+    let abs = tmp.0.join("link").join("a.ode").display().to_string();
+    let err = check_referenced_path(Path::new(""), &abs).unwrap_err();
+    assert!(err.contains("reparse"), "{err}");
+}

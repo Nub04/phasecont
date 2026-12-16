@@ -135,7 +135,8 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
         Some(dir) => dir.join(model),
         None => Path::new(model).to_path_buf(),
     };
-    if let Err(message) = pc_ode::include::check_referenced_path(&model_path) {
+    let base = problem_file.parent().unwrap_or(Path::new(""));
+    if let Err(message) = pc_ode::include::check_referenced_path(base, model) {
         eprintln!("{message}");
         return Err(ExitCode::from(1));
     }
