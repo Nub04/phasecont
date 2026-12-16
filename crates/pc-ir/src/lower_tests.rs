@@ -1623,3 +1623,72 @@ fn the_error_limit_is_shared_by_the_tables_and_the_rest_of_the_model() {
     assert_eq!(two[..2], all[..2]);
     assert_eq!(two[2].kind, K::TooLarge);
 }
+
+mod alloc_count {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Bytes this thread asked the allocator for while counting is on.
+        pub static BYTES: Cell<usize> = const { Cell::new(0) };
+        pub static ON: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub struct Counting;
+
+    // SAFETY: every call forwards to the system allocator unchanged.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if ON.with(Cell::get) {
+                BYTES.with(|b| b.set(b.get() + layout.size()));
+            }
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if ON.with(Cell::get) {
+                BYTES.with(|b| b.set(b.get() + new_size));
+            }
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+}
+
+#[global_allocator]
+static COUNTING: alloc_count::Counting = alloc_count::Counting;
+
+/// A call must not copy the names of the formals. With a formal of 256 KiB and 400 calls
+/// with different arguments, a copy per call allocates over 100 MiB while lowering; the
+/// bytes asked for here stay near a few copies of the name, whatever the call count.
+#[test]
+fn a_call_does_not_copy_the_formal_names() {
+    const NAME: usize = 256 * 1024;
+    const CALLS: usize = 400;
+    let formal = format!("u{}", "a".repeat(NAME));
+    let mut src = format!("f({formal})={formal}+1\nx'=0\n");
+    for k in 1..=CALLS {
+        src.push_str(&format!("aux a{k}=f(x*{k})\n"));
+    }
+    let l = loaded(&src);
+    assert!(
+        l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{:?}",
+        l.diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .map(|d| &d.message[..60.min(d.message.len())])
+    );
+    alloc_count::BYTES.with(|b| b.set(0));
+    alloc_count::ON.with(|o| o.set(true));
+    let result = lower(&l.expanded, &l.info);
+    alloc_count::ON.with(|o| o.set(false));
+    let bytes = alloc_count::BYTES.with(std::cell::Cell::get);
+    let m = result.expect("lowers");
+    assert!(!m.dag.is_empty());
+    assert!(
+        bytes < 16 * NAME,
+        "lowering asked for {bytes} bytes, name is {NAME}"
+    );
+}

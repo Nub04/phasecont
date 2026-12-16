@@ -236,8 +236,10 @@ struct Env<'a> {
     errors_limit: usize,
 }
 
-struct Frame {
-    params: Vec<String>,
+/// The formals and argument nodes of the user function being expanded. The names are
+/// borrowed from the environment, so a call copies none of them.
+struct Frame<'e, 'a> {
+    params: &'e [&'a str],
     args: Vec<NodeId>,
 }
 
@@ -281,7 +283,7 @@ struct Lw<'e, 'a> {
     /// Table ids at or above this are not built yet.
     table_limit: u32,
     uses_t: bool,
-    frames: Vec<Frame>,
+    frames: Vec<Frame<'e, 'a>>,
     depth: usize,
     /// The unit of each recursive function that a call reached.
     units: HashMap<&'a str, u32>,
@@ -493,7 +495,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         if let Some(fr) = self.frames.last() {
             // A declared formal wins, even one named `argK`: in `f(arg2,arg1)` the name
             // `arg1` is the second argument. Only an undeclared `argK` reads position K.
-            if let Some(pos) = fr.params.iter().position(|p| p == key)
+            if let Some(pos) = fr.params.iter().position(|p| *p == key)
                 && let Some(&n) = fr.args.get(pos)
             {
                 return n;
@@ -566,7 +568,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         let formals: Vec<String> = self
             .frames
             .last()
-            .map(|f| f.params.clone())
+            .map(|f| f.params.iter().map(|p| (*p).to_string()).collect())
             .unwrap_or_default();
         let slot = delays::classify(args, &formals, env).and_then(|(state, time)| {
             let key = DelaySlot { state, time }.key();
@@ -626,10 +628,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             };
             let args = (0..params.len() as u32).map(|k| self.dag.arg(k)).collect();
             let saved = std::mem::take(&mut self.frames);
-            self.frames.push(Frame {
-                params: params.iter().map(|p| (*p).to_string()).collect(),
-                args,
-            });
+            self.frames.push(Frame { params, args });
             let n = self.expr(body);
             self.frames = saved;
             if !self.dag.set_body(u, &[n]) {
@@ -700,7 +699,7 @@ impl<'e, 'a> Lw<'e, 'a> {
             self.peak_depth = base_depth;
             self.peak_frames = base_frames;
             self.frames.push(Frame {
-                params: params.iter().map(|p| (*p).to_string()).collect(),
+                params,
                 args: nodes.clone(),
             });
             let n = self.expr(body);

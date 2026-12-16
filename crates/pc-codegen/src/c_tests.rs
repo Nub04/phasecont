@@ -249,3 +249,20 @@ fn fnv1a64_matches_the_published_vectors() {
     assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
     assert_eq!(fnv1a64(b"foobar"), 0x8594_4171_f739_67e8);
 }
+
+/// The emitted C is at most 16 MiB. A table costs 24 bytes a point in the estimate that
+/// stops the emitter before it writes the words, so a table of `MAX / 24 + 1` points is
+/// refused and one a thousand points smaller is written within the limit.
+#[test]
+fn emitted_c_over_the_limit_is_too_large_and_just_under_is_not() {
+    const MAX_C_BYTES: usize = 16 << 20;
+    let emit = |points: usize| {
+        let mut ir = build_model(&format!("table h % {points} 0 2 t\nx'=h(x)\ndone\n"));
+        let f = ir.entry(&EntryKind::F).expect("entry");
+        emit_c(&ir, &[("f".into(), &f)])
+    };
+    assert_eq!(emit(MAX_C_BYTES / 24 + 1).err(), Some(CNameError::TooLarge));
+    let c = emit(MAX_C_BYTES / 24 - 1000).expect("a table just under the limit is emitted");
+    assert!(c.len() <= MAX_C_BYTES, "{} bytes", c.len());
+    assert!(c.len() > MAX_C_BYTES - (1 << 20), "{} bytes", c.len());
+}
