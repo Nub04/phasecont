@@ -495,7 +495,7 @@ else
     rule = string({F.Rule})';
     [~, at] = ismember(rule, rules.Id);
     findings = table(rule, rules.Tier(at), rules.Kind(at), ...
-        reshape([F.Line], [], 1), phasecont.internal.displayText(string({F.Message})'), ...
+        reshape([F.Line], [], 1), string({F.Message})', ...
         VariableNames = ["Rule" "Tier" "Kind" "Line" "Message"]);
     [~, order] = sortrows([double(extractAfter(findings.Rule, "SCAN")), ...
         fillmissing(findings.Line, "constant", Inf)]);
@@ -509,7 +509,7 @@ else
     verdict = "ok";
 end
 
-R = struct("Source", phasecont.internal.displayText(name), "Verdict", verdict, "Findings", findings, ...
+R = struct("Source", name, "Verdict", verdict, "Findings", findings, ...
     "Summary", summary, "Limits", limits, "Note", note);
 if nargout == 0
     printReport(R);
@@ -580,7 +580,9 @@ end
 end
 
 function printReport(R)
-fprintf("Safety report for %s: %s\n", R.Source, R.Verdict);
+% The returned R stays exact. Only the printed text is neutralised, since
+% fprintf shows <a href> markup as a live link in the Command Window.
+fprintf("Safety report for %s: %s\n", phasecont.internal.displayText(R.Source), R.Verdict);
 s = R.Summary;
 if isnan(s.states)
     fprintf("  The engine did not lower the model.\n");
@@ -595,7 +597,8 @@ for k = 1:height(F)
     else
         where = sprintf(" line %d", F.Line(k));
     end
-    fprintf("  %s %-7s%s: %s\n", F.Rule(k), F.Tier(k), where, F.Message(k));
+    fprintf("  %s %-7s%s: %s\n", F.Rule(k), F.Tier(k), where, ...
+        phasecont.internal.displayText(F.Message(k)));
 end
 fprintf("  %s\n", R.Note);
 end

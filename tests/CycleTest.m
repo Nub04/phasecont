@@ -214,6 +214,25 @@ classdef CycleTest < matlab.unittest.TestCase
                 "phasecont:model:badStart");
         end
 
+        function aMarkupLabelIsBrokenInTheLcStartError(testCase)
+            % A Point label with <a href> markup, as a MAT file can carry, must
+            % not reach the error text as a live link. On c9fb04c3 the label
+            % went into error() raw and the message held "<a href".
+            m = testCase.model(testCase.Brusselator);
+            bad = phasecont.Point(U = [1; 1.2], P = [1; 1.2], ...
+                Label = "<a href=""matlab:disp(1)"">PD</a>", ...
+                Data = struct("period", 6, "mesh", linspace(0, 1, 21)), Model = m);
+            try
+                phasecont.continuation(m, bad, Type = "LC", Free = "b", ...
+                    NTST = 20, NCOL = 4);
+                testCase.verifyFail("expected phasecont:model:badStart");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:badStart");
+                testCase.verifyFalse(contains(err.message, "<a "));
+                testCase.verifySubstring(err.message, "href");
+            end
+        end
+
         function nonHopfStartIsAnEngineError(testCase)
             % The Jacobian of a 1-state model has no complex pair, so the
             % engine refuses the start and the run fails.

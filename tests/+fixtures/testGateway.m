@@ -1,5 +1,18 @@
 function bin = testGateway(testCase, root, productionBin)
 % Compile the instrumented gateway only in a test-owned temporary folder.
+%
+% The hook gateway is built with mex, so every use needs a selected C
+% compiler. The assumption below skips the test (or the whole class, when
+% this runs in a class setup) on a machine that has none, as AotTest does.
+%
+% On Linux and macOS the production library is copied next to the hook
+% gateway, so the hook gateway loads a second copy of the engine, with its
+% own handle registry and statics, next to the one that earlier tests of the
+% session loaded. On Windows the hook gateway reuses the loaded DLL through
+% PHASECONT_TEST_LIBRARY instead. The two platforms therefore test different
+% arrangements.
+testCase.assumeNotEmpty(mex.getCompilerConfigurations("C", "Selected"), ...
+    "no mex C compiler is selected (run mex -setup C)");
 folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
 bin = string(folder.Folder);
 if ispc

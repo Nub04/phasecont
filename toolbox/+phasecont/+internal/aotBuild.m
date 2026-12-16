@@ -42,8 +42,12 @@ else
 end
 
 root = phasecont.internal.aotCacheRoot();
-emitDir = phasecont.internal.privateTempFolder(root);
-cleanStage = onCleanup(@() rmdir(emitDir, "s"));
+emitDir = phasecont.internal.privateTempFolder(root, "phasecont:aot:compile");
+% The staging folder is removed at the end, unless a timed-out compiler could
+% not be stopped: it may still write there, so the folder is left behind.
+stage = containers.Map("KeyType", "char", "ValueType", "logical");
+stage("keep") = false;
+cleanStage = onCleanup(@() removeStage(emitDir, stage));
 % "none" writes the C file and builds no evaluator, so no JIT is compiled
 % for a library that is about to replace it.
 pckern("model_compile", id, jsonencode(struct("emit_c", emitDir, "evaluator", "none")));
@@ -97,6 +101,9 @@ args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
 job = phasecont.internal.runBounded(args, emitDir, timeout, true);
 clear account
 if job.TimedOut
+    if job.KillIncomplete
+        stage("keep") = true;
+    end
     error("phasecont:aot:compile", ...
         "mex exhausted the remaining %.2f seconds of compiler time: %s", timeout, job.Output);
 elseif job.Status ~= 0
@@ -124,16 +131,10 @@ end
 if ~isfolder(dest)
     mkdir(dest);
 end
-% Both paths are on the same volume. Publish the finished file without
-% overwriting a library another MATLAB process may already have loaded.
-try
-    java.nio.file.Files.createLink(java.io.File(char(lib)).toPath(), ...
-        java.io.File(char(built)).toPath());
-catch err
-    if ~isfile(lib)
-        rethrow(err);
-    end
-end
+% Publish the finished file without overwriting a library another MATLAB
+% process may already have loaded. It is hard linked, or copied when the
+% file system has no hard links.
+phasecont.internal.aotPublish(built, lib);
 if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);
 end
@@ -163,4 +164,10 @@ for k = 1:numel(bytes)
     b = bitand(bitxor(b, bytes(k) + 31) * prime, mask);
 end
 h = string(sprintf("%08x%08x", a, b));
+end
+
+function removeStage(folder, stage)
+if ~stage("keep") && isfolder(folder)
+    rmdir(folder, "s");
+end
 end

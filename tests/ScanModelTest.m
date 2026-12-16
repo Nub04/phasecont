@@ -67,6 +67,63 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(shown(2), "<A"));
         end
 
+        function displayTextTable(testCase)
+            % The documented rule: a '<' is broken when 'a' or 'A' follows
+            % it and then a character that is not a letter, a digit or '/'
+            % (or the end), and when '<' ends the text or is followed by '/'
+            % and then the end. Other uses of '<' stay unchanged.
+            brk = string(char(8249));     % U+2039, what the rule puts in place of '<'
+            tab = string(char(9));
+            cases = {
+                "<a href=x>go</a>", brk + "a href=x>go</a>"
+                "<a" + tab + "href=x>", brk + "a" + tab + "href=x>"
+                "<a" + newline + "href=x>", brk + "a" + newline + "href=x>"
+                "<a href", brk + "a href"
+                "<A href=x>", brk + "A href=x>"
+                "<a", brk + "a"
+                "<a>", brk + "a>"
+                "x<a+1", "x" + brk + "a+1"
+                "end<", "end" + brk
+                "<", brk
+                "x<a/2", "x<a/2"
+                "<a/", "<a/"
+                "<a/>", "<a/>"
+                "x < y", "x < y"
+                "x<y", "x<y"
+                "x<ab", "x<ab"
+                "x<a1", "x<a1"
+                "a</b", "a</b"
+                "a</", "a" + brk + "/"
+                };
+            for k = 1:size(cases, 1)
+                testCase.verifyEqual(phasecont.internal.displayText(cases{k, 1}), ...
+                    cases{k, 2}, sprintf("case %d: %s", k, cases{k, 1}));
+            end
+        end
+
+        function theReturnedResultKeepsMarkupAndThePrintedReportDoesNot(testCase)
+            % R is exact data. Only the printed report breaks live markup.
+            text = "#include <a href=matlab:disp(1)>x</a>" + newline + ...
+                "x'=-x" + newline + "done" + newline;
+            R = phasecont.scanModel(Text = text);
+            row = testCase.rule(R, "SCAN006");
+            testCase.assertEqual(height(row), 1);
+            testCase.verifySubstring(row.Message, "<a href=matlab:disp(1)>");
+            printed = evalc("phasecont.scanModel(Text = text);");
+            testCase.verifyNotEmpty(printed);
+            testCase.verifyFalse(contains(printed, "<a "));
+        end
+
+        function theSourceIsTheRealFileNameAndThePrintedReportBreaksMarkup(testCase)
+            testCase.assumeTrue(isunix, "a file name cannot hold < or > on Windows");
+            f = testCase.write("<a href=matlab:disp(1)>.ode", testCase.Lorenz);
+            R = phasecont.scanModel(f);
+            testCase.verifyEqual(R.Source, string(f));
+            printed = evalc("phasecont.scanModel(f);");
+            testCase.verifyFalse(contains(printed, "<a "));
+            testCase.verifySubstring(printed, "Safety report for");
+        end
+
         function aCleanModelIsOkWithItsCounts(testCase)
             f = testCase.write("lorenz.ode", testCase.Lorenz);
             R = phasecont.scanModel(f);

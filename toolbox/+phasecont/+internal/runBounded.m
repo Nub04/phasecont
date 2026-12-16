@@ -7,8 +7,10 @@ function r = runBounded(argv, folder, timeout, requireLimit)
 %
 %   R has the fields Status (the exit code, -1 when the program had to be
 %   stopped), Output (what the program printed, standard output and error
-%   together), TimedOut (true when the limit stopped it) and Command (the
-%   command line, for display).
+%   together), TimedOut (true when the limit stopped it), KillIncomplete
+%   (true when the limit stopped it but the processes it started could not
+%   be found and may still run, so a caller must not delete the files they
+%   write to) and Command (the command line, for display).
 %
 %   Base MATLAB has no way to put a limit on SYSTEM, and SYSTEM cannot be
 %   interrupted. So the program starts through java.lang.ProcessBuilder in
@@ -37,7 +39,9 @@ function r = runBounded(argv, folder, timeout, requireLimit)
 %   phasecont.internal.stopProcessTree stops the program and what it
 %   started. On Java 8, the JVM of MATLAB R2025b, it finds those processes
 %   from the operating system. When it cannot, only the main program is
-%   stopped and the call warns with phasecont:latex:killIncomplete.
+%   stopped, the call warns with phasecont:latex:killIncomplete and
+%   R.KillIncomplete is true. The helper programs of stopProcessTree write
+%   their output in FOLDER, never in the shared tempdir.
 arguments
     argv (1,:) string {mustBeNonempty, mustBeNonmissing}
     folder (1,1) string {mustBeNonmissing}
@@ -53,7 +57,8 @@ if program == ""
 end
 argv(1) = program;
 command = quote(argv(1)) + strjoin(" " + argv(2:end), "");
-r = struct("Status", -1, "Output", "", "TimedOut", false, "Command", command);
+r = struct("Status", -1, "Output", "", "TimedOut", false, ...
+    "KillIncomplete", false, "Command", command);
 
 if ~usejava("jvm")
     if requireLimit
@@ -97,7 +102,7 @@ catch err
 end
 % One handler, so that after Ctrl-C the program stops before its output file
 % is deleted. Two handlers ran in the other order and left the file behind.
-release = onCleanup(@() releaseRun(proc, argv(1), outFile));
+release = onCleanup(@() releaseRun(proc, argv(1), outFile, folder));
 try
     proc.getOutputStream().close();     % no input is coming
 catch
@@ -108,7 +113,7 @@ clock = tic;
 while proc.isAlive()
     if toc(clock) >= timeout
         r.TimedOut = true;
-        stopTree(proc, argv(1));
+        r.KillIncomplete = ~stopTree(proc, argv(1), folder);
         break
     end
     pause(0.05);
@@ -148,9 +153,10 @@ r.Status = status;
 r.Output = string(out);
 end
 
-function stopTree(proc, program)
-% Stop the program and what it started.
-[complete, reason] = phasecont.internal.stopProcessTree(proc, program);
+function complete = stopTree(proc, program, folder)
+% Stop the program and what it started. COMPLETE is false when the
+% processes it started could not be found.
+[complete, reason] = phasecont.internal.stopProcessTree(proc, program, Folder = folder);
 if ~complete
     warning("phasecont:latex:killIncomplete", ...
         "Only ""%s"" was stopped, not the processes it started (%s).", ...
@@ -169,8 +175,8 @@ if isfile(file)
 end
 end
 
-function releaseRun(proc, program, file)
-stopTree(proc, program);
+function releaseRun(proc, program, file, folder)
+stopTree(proc, program, folder);
 try
     proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
 catch

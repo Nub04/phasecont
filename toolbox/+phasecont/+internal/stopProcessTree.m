@@ -27,10 +27,16 @@ function [complete, reason] = stopProcessTree(proc, program, options)
 %   COMPLETE = phasecont.internal.stopProcessTree(..., Route="fallback")
 %   skips Process.toHandle and takes the operating-system route on any JVM,
 %   so that tests can run it on Java 9 or later too.
+%
+%   The output of the helper programs goes to a file in a private folder,
+%   never in the shared tempdir. FOLDER, a folder the caller owns (runBounded
+%   passes its build folder), is used for it when given. Otherwise a private
+%   folder is made for the call and removed at the end.
 arguments
     proc
     program (1,1) string {mustBeNonmissing}
     options.Route (1,1) string {mustBeMember(options.Route, ["auto", "fallback"])} = "auto"
+    options.Folder (1,1) string {mustBeNonmissing} = ""
 end
 
 complete = true;
@@ -50,10 +56,22 @@ if options.Route == "auto"
         return
     end
 end
+scratch = options.Folder;
+if scratch == ""
+    try
+        scratch = phasecont.internal.privateTempFolder();
+        removeScratch = onCleanup(@() removeFolder(scratch)); %#ok<NASGU>
+    catch err
+        destroy(proc);
+        complete = false;
+        reason = "no private folder for the helper output (" + firstLine(err.message) + ")";
+        return
+    end
+end
 if ispc
-    [complete, reason] = stopOnWindows(program);
+    [complete, reason] = stopOnWindows(program, scratch);
 else
-    [complete, reason] = stopOnUnix(proc);
+    [complete, reason] = stopOnUnix(proc, scratch);
 end
 destroy(proc);     % in case the tree route left the root running
 end
@@ -72,21 +90,21 @@ catch
 end
 end
 
-function [ok, reason] = stopOnWindows(program)
+function [ok, reason] = stopOnWindows(program, scratch)
 ok = false;
-[root, reason] = windowsRoot(program);
+[root, reason] = windowsRoot(program, scratch);
 if isnan(root)
     return
 end
 % taskkill exits with 128 when the root has ended since it was listed.
-status = runHelper([systemFile("taskkill.exe"), "/PID", string(root), "/T", "/F"], 10);
+status = runHelper([systemFile("taskkill.exe"), "/PID", string(root), "/T", "/F"], 10, scratch);
 ok = status == 0 || status == 128;
 if ~ok
     reason = describe("taskkill", status, 10);
 end
 end
 
-function [root, reason] = windowsRoot(program)
+function [root, reason] = windowsRoot(program, scratch)
 % The newest child of this MATLAB whose command line holds PROGRAM. Only a
 % process id goes into the PowerShell text, and the match is made here.
 root = NaN;
@@ -98,7 +116,7 @@ script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + ...
 encoded = matlab.net.base64encode(unicode2native(char(script), "UTF-16LE"));
 powershell = systemFile(fullfile("WindowsPowerShell", "v1.0", "powershell.exe"));
 [status, out] = runHelper([powershell, "-NoProfile", "-NonInteractive", ...
-    "-EncodedCommand", string(encoded)], 30);
+    "-EncodedCommand", string(encoded)], 30, scratch);
 if status ~= 0
     reason = describe("PowerShell", status, 30);
     return
@@ -136,14 +154,14 @@ end
 reason = "no process started by this MATLAB runs " + name + ext;
 end
 
-function [ok, reason] = stopOnUnix(proc)
+function [ok, reason] = stopOnUnix(proc, scratch)
 ok = false;
 pid = unixPid(proc);
 if isnan(pid)
     reason = "the process id is not readable";
     return
 end
-[status, out] = runHelper(["ps", "-A", "-o", "pid=", "-o", "ppid="], 10);
+[status, out] = runHelper(["ps", "-A", "-o", "pid=", "-o", "ppid="], 10, scratch);
 if status ~= 0
     reason = describe("ps", status, 10);
     return
@@ -162,7 +180,7 @@ while ~isempty(frontier)
     frontier = next;
 end
 % kill exits with 1 when one of the processes has ended since ps ran.
-status = runHelper(["kill", "-KILL", string(tree)], 10);
+status = runHelper(["kill", "-KILL", string(tree)], 10, scratch);
 ok = status == 0 || status == 1;
 reason = "";
 if ~ok
@@ -185,12 +203,12 @@ catch
 end
 end
 
-function [status, out] = runHelper(argv, limit)
+function [status, out] = runHelper(argv, limit, scratch)
 % Exit code and output of a short helper program, -1 and "" when it could not
 % start, and -2 and "" when it ran past LIMIT seconds.
 status = -1;
 out = "";
-file = string(tempname(tempdir)) + ".txt";
+file = string(tempname(char(scratch))) + ".txt";
 cleanup = onCleanup(@() deleteQuietly(file));
 try
     list = java.util.ArrayList();
@@ -259,4 +277,21 @@ if isfile(file)
     restore = onCleanup(@() warning(state));
     delete(file);
 end
+end
+
+function removeFolder(folder)
+if isfolder(folder)
+    state = warning("off", "all");
+    restore = onCleanup(@() warning(state));
+    try
+        rmdir(folder, "s");
+    catch
+        % A private, empty folder left behind is harmless.
+    end
+end
+end
+
+function s = firstLine(message)
+parts = splitlines(string(message));
+s = parts(1);
 end

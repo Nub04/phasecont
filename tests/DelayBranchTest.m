@@ -430,6 +430,31 @@ classdef DelayBranchTest < matlab.unittest.TestCase
                 "phasecont:model:badStart", "EP");
         end
 
+        function aMarkupLabelIsBrokenInTheDelayStartErrors(testCase)
+            % A Point label with <a href> markup must not reach the error text
+            % as a live link. On c9fb04c3 both messages printed the label raw
+            % and held "<a href".
+            m = testCase.model(testCase.Hutch);
+            bad = phasecont.Point(U = 1, P = [1.3; 1], Model = m, ...
+                Label = "<a href=""matlab:disp(1)"">H</a>");
+            calls = { ...
+                @() phasecont.continuation(m, bad, Free = "r", ...
+                    Roots = testCase.Roots, Bounds = [1.2 2]), ...
+                @() phasecont.continuation(m, bad, Type = "H", ...
+                    Free = ["r" "tau"], Bounds = [0.5 3])};
+            for k = 1:numel(calls)
+                try
+                    calls{k}();
+                    testCase.verifyFail("expected phasecont:model:badStart");
+                catch err
+                    testCase.verifyEqual(string(err.identifier), ...
+                        "phasecont:model:badStart", sprintf("call %d", k));
+                    testCase.verifyFalse(contains(err.message, "<a "), sprintf("call %d", k));
+                    testCase.verifySubstring(err.message, "href", sprintf("call %d", k));
+                end
+            end
+        end
+
         function anEquilibriumPointCanStartARun(testCase)
             m = testCase.model(testCase.Hutch);
             pt = phasecont.Point(U = 1, P = [1.3; 1], Label = "EP", Model = m);

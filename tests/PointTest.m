@@ -35,6 +35,22 @@ classdef PointTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Data.omega, 2);
         end
 
+        function aMarkupLabelIsBrokenInTheClassifyError(testCase)
+            % A Label from a MAT file or the constructor is not checked, so the
+            % error text must not carry a live <a href> link. On c9fb04c3 the
+            % label went into error() raw and the message held "<a href".
+            p = phasecont.Point(U = 0, P = zeros(0, 1), Eigenvalues = -1, ...
+                Label = "<a href=""matlab:disp(1)"">EP</a>");
+            try
+                p.classify();
+                testCase.verifyFail("expected phasecont:point:noJacobian");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:point:noJacobian");
+                testCase.verifyFalse(contains(err.message, "<a "));
+                testCase.verifySubstring(err.message, "href");
+            end
+        end
+
         function propertiesAreImmutable(testCase)
             p = phasecont.Point(U = 1);
             testCase.verifyError(@() setU(p), "MATLAB:class:SetProhibited");

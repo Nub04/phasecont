@@ -154,6 +154,24 @@ classdef MapCurveTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aMarkupLabelIsBrokenInTheIterateError(testCase)
+            % A Point label with <a href> markup must not reach the error text
+            % as a live link. On c9fb04c3 the Iterate error printed the label
+            % raw and held "<a href".
+            m = testCase.model(MapRefusalTest.Henon);
+            bad = phasecont.Point(U = [0; 0], P = [1.4; 0.3], Model = m, ...
+                Label = "<a href=""matlab:disp(1)"">LP</a>");
+            try
+                phasecont.continuation(m, bad, Type = "LP", Free = ["a" "b"], ...
+                    Iterate = 2, Bounds = [0.1 0.6]);
+                testCase.verifyFail("expected phasecont:model:badOption");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:model:badOption");
+                testCase.verifyFalse(contains(err.message, "<a "));
+                testCase.verifySubstring(err.message, "href");
+            end
+        end
+
         function lpCurveOfTheHenonMapFollowsTheClosedForm(testCase)
             [m, lp, ~] = testCase.henonSpecials();
             br = phasecont.continuation(m, lp, Type = "LP", Free = ["a" "b"], ...

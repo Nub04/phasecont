@@ -169,7 +169,7 @@ classdef Point
                     obj.Iterate);
             end
             if why ~= ""
-                error("phasecont:point:noJacobian", ...
+                phasecont.internal.displayError("phasecont:point:noJacobian", ...
                     "No Jacobian for this Point: %s.", why);
             end
         end
