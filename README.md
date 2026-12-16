@@ -30,7 +30,7 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 
 Users never need a compiler. The engine ships as a prebuilt library, and models are compiled to native code inside the MATLAB process. When `mex` finds a C compiler, `phasecont.config("Codegen", "aot")` builds new models as C libraries instead. If that build or its load fails, the model runs on the JIT and a `phasecont:aot:*` warning says so.
 
-Uncached AOT builds in one MATLAB process share 120 seconds of compiler time. After 60 seconds without a compile or a rejected compile attempt, the next build receives a fresh budget. Cache hits do not consume compiler time. When the budget is exhausted, PhaseCont uses the JIT.
+Uncached AOT builds in one MATLAB process share 120 seconds of compiler time. After 60 seconds without a compile or a rejected compile attempt, the next build receives a fresh budget. Cache hits do not consume compiler time. When the budget is exhausted, PhaseCont uses the JIT. A compile that needs more than the remaining budget is stopped, so a single compile of more than 120 seconds also ends on the JIT, with the warning `phasecont:aot:compile`. The emitted C is limited to 16 MiB, and the cache folder to 512 MiB, counted when a new library is added. Nothing is deleted from the cache: if AOT builds start to fall back to the JIT with "Compiled library missing or cache exceeds 512 MiB", clear the PhaseCont folder under `tempdir`. The memory the compiler uses is not limited.
 
 The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `continuation`. [What the `.ode` reader refuses](#what-the-ode-reader-refuses) lists them.
 
@@ -446,7 +446,7 @@ cargo deny check
 
 `pc-cli` is a headless tool for the same engine. For example, `target/debug/pc-cli parse FILE` parses a model and prints its diagnostics, and `pc-cli session replay FILE` replays a session file.
 
-`pc-cli` follows `#include` outside the model folder, so opening an untrusted `.ode` file with it can read other files on your machine and print lines of them in its diagnostics. On Windows, file-supplied model and include paths must stay on local drives and cannot traverse reparse points. The MATLAB toolbox refuses `#include`. `pc-cli` reads at most 16 MiB of a model file or an included file, the same cap MATLAB has, and refuses an included file that is not a regular file, such as a named pipe or a device (tested on Unix only).
+`pc-cli` follows `#include` outside the model folder, so opening an untrusted `.ode` file with it can read other files on your machine and print lines of them in its diagnostics. On Windows, the part of a model or include path that the file supplies must stay on local drives and cannot traverse reparse points below the including file's folder; the folder of the including file itself is not checked. The MATLAB toolbox refuses `#include`. `pc-cli` reads at most 16 MiB of a model file, at most 16 MiB of any one included file and at most 16 MiB of included files in all (error ODE0072), and refuses an included file that is not a regular file, such as a named pipe or a device (tested on Unix only).
 
 ## Layout
 

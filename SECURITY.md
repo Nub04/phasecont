@@ -21,9 +21,39 @@ released is fixed on `main`.
 PhaseCont reads `.ode` model files and session files, compiles models to native
 code inside MATLAB and loads GPU libraries. A problem is a security problem
 when opening such a file, or running PhaseCont from a folder someone else
-prepared, can run code, write files outside the folders PhaseCont documents, or
+prepared (other than the current-folder limit below), can run code, write files outside the folders PhaseCont documents, or
 send data off the machine. A crash or a wrong result from a hostile file is a
 normal bug unless it corrupts memory.
+
+## Known limitations
+
+These limits are known. They are documented, and reports about them are not
+handled as vulnerabilities, but a way around a stated mitigation is.
+
+1. **Current folder.** MATLAB resolves a function or MEX file in the current
+   folder before the installed toolbox, so PhaseCont cannot stop a file named
+   `pckern` or the name of a toolbox function in your current folder from
+   running. Keep MATLAB in a folder you control (see below).
+2. **`pc-cli` and `#include`.** `pc-cli` follows `#include` to any local path,
+   including absolute paths and `..`, so running it on an untrusted `.ode`
+   file can show lines of other files on your machine in its diagnostics. On
+   Windows it refuses network, device, mapped-drive and reparse-point paths in
+   the part of an include path that the file supplies, and it does not check
+   the folder of the including file. The MATLAB toolbox refuses `#include`.
+   There is no restricted include mode yet.
+3. **AOT compiler resources.** With `Codegen` set to `"aot"`, a model file,
+   MAT file or session can make `mex` build a large C file. PhaseCont limits
+   the emitted C to 16 MiB, the compiler time to 120 seconds per MATLAB process
+   and the cache to 512 MiB, but it does not limit the memory the compiler
+   uses. It never deletes from the cache: once the cache holds 512 MiB, later
+   AOT builds fall back to the JIT until you clear the PhaseCont folder under
+   `tempdir`. A killed MATLAB, or a compiler that cannot be stopped after a
+   timeout, can leave a staging folder in that cache folder, which nothing
+   counts or removes. The default evaluator is the JIT and is not affected.
+4. **Included text in lines.** The loader caps included text at 16 MiB in
+   total, counted in bytes. A file of 16 MiB of newlines passes that cap and
+   makes the source map hold one entry per line, which takes a few hundred MiB
+   of memory.
 
 ## MATLAB current folder
 

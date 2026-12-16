@@ -165,7 +165,7 @@ On 2026-11-18 the C: drive filled up (5.4 GB free of 953 GB) and the PC crashed 
 | `phasecont/.superpowers/sdd/steady-doodling-wozniak` | 17 GB | scratch of the 2026-11-16 plan, including its own `target` |
 | `phasecont/spikes/target` | 6.3 GB | Phase 0 spikes |
 
-This affects development only. Users install the `.mltbx` (5.3 MB for 1.0.0-preview) with prebuilt binaries and never run Cargo. At run time the JIT compiles in memory. The only files PhaseCont writes on a user's machine are the optional AOT libraries in `tempdir/phasecont-aot` (`aotCacheRoot.m`), which are built only when `mex` finds a compiler. `aotBuild.m` has no size cap and no eviction, so that folder gains one library per model version; a cap is an open item.
+This affects development only. Users install the `.mltbx` (5.3 MB for 1.0.0-preview) with prebuilt binaries and never run Cargo. At run time the JIT compiles in memory. The only files PhaseCont writes on a user's machine are the optional AOT libraries in `tempdir/phasecont-aot` (`aotCacheRoot.m`), which are built only when `mex` finds a compiler. `aotBuild.m` refuses to add a library when the cache would pass 512 MiB, limits the emitted C to 16 MiB and the uncached builds of one MATLAB process to 120 seconds of compiler time, and has no eviction, so a full cache turns every later AOT build into a JIT fallback with the warning `phasecont:aot:compile` until tempdir is cleaned. Compiler memory is not limited.
 
 Rules that keep the disk in check:
 
