@@ -31,7 +31,7 @@ classdef GatewayShadowTest < matlab.unittest.TestCase
                 end
                 lines = readlines(path);
                 code = lines(~startsWith(strtrim(lines), "%"));
-                if any(~cellfun(@isempty, regexp(code, '(?<![\w.])pckern\s*\(', "once")))
+                if any(~cellfun(@isempty, regexp(cellstr(code), '(?<![\w.])pckern\s*\(', "once")))
                     bare(end + 1) = string(path); %#ok<AGROW>
                 end
             end

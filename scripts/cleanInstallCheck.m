@@ -202,6 +202,15 @@ planted = fullfile(pwd, "pckern.m");
 writelines(["function varargout = pckern(varargin)"; ...
     "error(""phasecont:install:planted"", ""the planted pckern ran"");"; "end"], planted);
 unplant = onCleanup(@() delete(planted));
+% The planted file must be visible from here, or the check proves nothing.
+try
+    pckern();
+    error("phasecont:install:plantedHidden", "the planted pckern did not run from the current folder");
+catch err
+    if err.identifier ~= "phasecont:install:planted"
+        rethrow(err);
+    end
+end
 branches = fitzhugh_nagumo_example(Plot = false);
 hopf = [];
 for k = 1:numel(branches)

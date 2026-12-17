@@ -275,7 +275,7 @@ jobs:
           bash scripts/check-ldd --allow libmx.so --allow libmex.so --allow libmat.so \
             --allow libMatlabDataArray.so binroot/glnxa64/pckern.mexa64
 
-  # One package for every platform: all four bin/<arch> folders, written by
+  # One package for every platform: the four platform engine folders, written by
   # MATLAB R2026b with MinimumMatlabRelease R2025b (scripts/packageToolbox.m).
   package:
     needs: [mex, licenses, load-el8]
