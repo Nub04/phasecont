@@ -202,12 +202,17 @@ planted = fullfile(pwd, "pckern.m");
 writelines(["function varargout = pckern(varargin)"; ...
     "error(""phasecont:install:planted"", ""the planted pckern ran"");"; "end"], planted);
 unplant = onCleanup(@() delete(planted));
+rehash;
+pause(1);
 % The planted file must be visible from here, or the check proves nothing.
 try
     pckern();
     error("phasecont:install:plantedHidden", "the planted pckern did not run from the current folder");
 catch err
-    if err.identifier ~= "phasecont:install:planted"
+    if err.identifier == "MATLAB:UndefinedFunction"
+        error("phasecont:install:plantedHidden", ...
+            "the planted pckern is not visible from the current folder (%s)", err.message);
+    elseif err.identifier ~= "phasecont:install:planted"
         rethrow(err);
     end
 end

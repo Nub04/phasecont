@@ -31,9 +31,13 @@ These limits are known. They are documented, and reports about them are not
 handled as vulnerabilities, but a way around a stated mitigation is.
 
 1. **Current folder.** MATLAB resolves a function or MEX file in the current
-   folder before the installed toolbox, so PhaseCont cannot stop a file named
-   `pckern` or the name of a toolbox function in your current folder from
-   running. Keep MATLAB in a folder you control (see below).
+   folder before the installed toolbox. In the installed package the engine
+   MEX file is in a private folder, so a file named `pckern` in your current
+   folder does not run in its place. A planted `+phasecont` folder, or a file
+   with the name of a toolbox or MATLAB function that the toolbox calls, in
+   your current folder still runs. Keep MATLAB in a folder you control (see
+   below). A repo checkout or a build that puts the MEX file on the path has
+   no private folder and gets no protection.
 2. **`pc-cli` and `#include`.** `pc-cli` follows `#include` to any local path,
    including absolute paths and `..`, so running it on an untrusted `.ode`
    file can show lines of other files on your machine in its diagnostics. On

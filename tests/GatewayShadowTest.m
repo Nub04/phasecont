@@ -58,14 +58,16 @@ classdef GatewayShadowTest < matlab.unittest.TestCase
             text = string(fileread(fullfile(testCase.Root, "toolbox", ...
                 "+phasecont", "+internal", "gateway.m")));
             for p = ["win64" "glnxa64" "maca64" "maci64"]
-                testCase.verifyTrue(contains(text, "phasecont.internal.gw" + p + ".call("), p);
+                testCase.verifyTrue(contains(text, "@phasecont.internal.gw" + p + ".call;"), p);
             end
         end
 
         function aPrivateFunctionBeatsAFileInTheCurrentFolder(testCase)
             % Checks the MATLAB rule the layout relies on: a function in the
             % private folder of a package outranks a function of the same name
-            % in the current folder, which is searched before the path.
+            % in the current folder, which is searched before the path. It
+            % covers M-file private functions only; a MEX file in a private
+            % folder is checked by scripts/cleanInstallCheck.m on the package.
             tmp = testCase.applyFixture( ...
                 matlab.unittest.fixtures.TemporaryFolderFixture);
             lib = fullfile(tmp.Folder, "lib");

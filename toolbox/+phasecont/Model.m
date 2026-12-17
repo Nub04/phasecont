@@ -98,8 +98,8 @@ classdef Model < handle
             end
             if ~phasecont.internal.hasGateway()
                 phasecont.internal.displayError("phasecont:engine:load", ...
-                    "pckern.%s is not on the MATLAB path. Add the folder " + ...
-                    "that holds the PhaseCont binaries to the path.", mexext);
+                    "The PhaseCont engine (pckern.%s) was not found. " + ...
+                    "Reinstall the toolbox.", mexext);
             end
             if ismissing(options.Source)
                 full = phasecont.Model.fullPath(file);
