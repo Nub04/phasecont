@@ -54,6 +54,10 @@ pub struct EpProblem<'a> {
     /// Parameters with t = 0 appended; entry `free` is overwritten by alpha.
     p: Vec<f64>,
     jac_u: Vec<f64>,
+    /// The x (state and alpha) at which `jac_u` holds the JacU entry, compared by bits. Set
+    /// only after a successful eval into `jac_u` and cleared before any eval that overwrites it.
+    jac_u_x: Vec<f64>,
+    jac_u_ok: bool,
     jac_p: Vec<f64>,
     map: bool,
     detect_pd: bool,
@@ -64,6 +68,23 @@ pub struct EpProblem<'a> {
 const MAP_LABELS: [&str; 2] = ["PD", "NS"];
 
 impl<'a> EpProblem<'a> {
+    /// True when `jac_u` holds JacU at exactly this x, bit for bit.
+    fn jac_u_hit(&self, x: &[f64]) -> bool {
+        self.jac_u_ok
+            && x.len() == self.jac_u_x.len()
+            && x.iter()
+                .zip(&self.jac_u_x)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+
+    /// Notes that `jac_u` now holds JacU at `x`.
+    fn remember_jac_u(&mut self, x: &[f64]) {
+        if x.len() == self.jac_u_x.len() {
+            self.jac_u_x.copy_from_slice(x);
+            self.jac_u_ok = true;
+        }
+    }
+
     /// Checks the setup against the model.
     pub fn new(
         model: &'a mut dyn ModelEval,
@@ -79,6 +100,8 @@ impl<'a> EpProblem<'a> {
             free: setup.free,
             p,
             jac_u: vec![0.0; n * n],
+            jac_u_x: vec![0.0; n + 1],
+            jac_u_ok: false,
             jac_p: vec![0.0; n * n_p],
             map,
             detect_pd: true,
@@ -130,10 +153,12 @@ impl Problem for EpProblem<'_> {
     fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
         let n = self.model.n();
         self.p[self.free] = x[n];
+        self.jac_u_ok = false;
         self.model
             .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
         self.model
             .eval(&EntryKind::JacP, &x[..n], &self.p, &[], &mut self.jac_p)?;
+        self.remember_jac_u(x);
         out[..n * n].copy_from_slice(&self.jac_u);
         out[n * n..].copy_from_slice(&self.jac_p[self.free * n..(self.free + 1) * n]);
         Ok(())
@@ -142,8 +167,14 @@ impl Problem for EpProblem<'_> {
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
         let n = self.model.n();
         self.p[self.free] = x[n];
-        self.model
-            .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
+        // `jacobian` at this very x has left JacU in `jac_u`; the evaluation is a pure
+        // function of x and the parameters, so a second one would write the same bits.
+        if !self.jac_u_hit(x) {
+            self.jac_u_ok = false;
+            self.model
+                .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
+            self.remember_jac_u(x);
+        }
         let mut a = self.jac_u.clone();
         if self.map {
             for i in 0..n {
@@ -351,4 +382,81 @@ fn special_tangent(problem: &mut EpProblem<'_>, x: &[f64]) -> Result<Vec<f64>, E
         }
     }
     Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `u' = p0 - u^2`, counting the evaluations of each entry.
+    struct Counting {
+        jac_u: usize,
+        jac_p: usize,
+    }
+
+    impl ModelEval for Counting {
+        fn n(&self) -> usize {
+            1
+        }
+        fn n_p(&self) -> usize {
+            2
+        }
+        fn eval(
+            &mut self,
+            kind: &EntryKind,
+            x: &[f64],
+            p: &[f64],
+            _v: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), EngineError> {
+            match kind {
+                EntryKind::F => out[0] = p[0] - x[0] * x[0],
+                EntryKind::JacU => {
+                    self.jac_u += 1;
+                    out[0] = -2.0 * x[0];
+                }
+                EntryKind::JacP => {
+                    self.jac_p += 1;
+                    out[0] = 1.0;
+                    out[1] = 0.0;
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+    }
+
+    fn setup() -> EpSetup {
+        EpSetup {
+            free: 0,
+            params: vec![1.0, 0.0],
+            u0: vec![1.0],
+            start_is_special: false,
+            tangent0: None,
+        }
+    }
+
+    #[test]
+    fn state_jacobian_reuses_jac_u_at_the_same_x_only() {
+        let mut model = Counting { jac_u: 0, jac_p: 0 };
+        let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
+        let mut out = vec![0.0; 2];
+        let x = [1.0, 1.0];
+        // Nothing to reuse before a `jacobian` call.
+        assert_eq!(ep.state_jacobian(&x).unwrap(), Some(vec![-2.0]));
+        ep.jacobian(&x, &mut out).unwrap();
+        // The same x reuses JacU, and gives the same matrix.
+        assert_eq!(ep.state_jacobian(&x).unwrap(), Some(vec![-2.0]));
+        assert_eq!(ep.state_jacobian(&x).unwrap(), Some(vec![-2.0]));
+        // A different state or a different alpha, even by one bit, evaluates again.
+        let y = [f64::from_bits(1.0f64.to_bits() + 1), 1.0];
+        assert_eq!(ep.state_jacobian(&y).unwrap(), Some(vec![-2.0 * y[0]]));
+        let z = [1.0, 2.0];
+        ep.jacobian(&x, &mut out).unwrap();
+        assert_eq!(ep.state_jacobian(&z).unwrap(), Some(vec![-2.0]));
+        drop(ep);
+        // JacU: 1 (first state_jacobian) + 1 + 1 (y) + 1 (jacobian) + 1 (z).
+        assert_eq!(model.jac_u, 5);
+        assert_eq!(model.jac_p, 2);
+    }
 }
