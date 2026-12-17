@@ -182,6 +182,12 @@ commands:
   dll-imports   list the DLLs a 64-bit Windows PE file imports and check the allow-list
   licenses      write the license texts of the crates a package links
   latex         write a pgfplots figure or a booktabs table from a JSON document
+
+option for every command that reads a model:
+  --allow-outside-includes  let `#include` and the `model` key of a problem file
+                read files outside the folder tree of the model file (or of the
+                problem file). Without it they are refused, so an untrusted
+                file cannot read other files on the machine.
 ";
 
 /// Largest relative difference a replay accepts when `--tol` is not given.

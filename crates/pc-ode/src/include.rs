@@ -153,11 +153,91 @@ impl SourceLoader for MapLoader {
 #[derive(Debug, Clone, Default)]
 pub struct FsLoader {
     real: HashMap<String, PathBuf>,
+    /// When set, every file the loader opens must lie under this canonical folder.
+    confine: Option<Confine>,
+}
+
+/// A folder tree that a confined [`FsLoader`] stays inside.
+#[derive(Debug, Clone)]
+struct Confine {
+    /// The canonical folder.
+    root: PathBuf,
+    /// Text appended to the refusal, for example the name of the option that lifts it.
+    hint: String,
 }
 
 impl FsLoader {
     pub fn new() -> FsLoader {
         FsLoader::default()
+    }
+
+    /// Confines the loader to the folder tree `root`: an include (and any file
+    /// passed to [`FsLoader::check_inside`]) whose canonical path, after
+    /// `..` and symbolic links, is not under the canonical `root` is refused.
+    /// This is a PhaseCont choice, not part of the `.ode` language. `hint` is
+    /// appended to the error (for example how to lift the limit). Fails when
+    /// `root` cannot be resolved. The top file is not checked by
+    /// [`FsLoader::load_top`], since the user names it.
+    pub fn confine_to(&mut self, root: impl AsRef<Path>, hint: &str) -> Result<(), String> {
+        let root = root.as_ref();
+        let root = if root.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            root
+        };
+        let canonical = std::fs::canonicalize(root)
+            .map_err(|e| format!("{}: {e}", show(&root.display().to_string())))?;
+        self.confine = Some(Confine {
+            root: canonical,
+            hint: hint.to_string(),
+        });
+        Ok(())
+    }
+
+    /// Fails when the loader is confined and `path` leaves the folder tree.
+    /// Passes when it is not confined.
+    pub fn check_inside(&self, path: &Path) -> Result<(), String> {
+        let Some(confine) = &self.confine else {
+            return Ok(());
+        };
+        let inside = match std::fs::canonicalize(path) {
+            Ok(real) => real.starts_with(&confine.root),
+            // A file that cannot be resolved must not tell whether a file
+            // outside the tree exists: judge the text of the path, and let the
+            // read report a missing file inside the tree.
+            Err(_) => {
+                let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+                let full = normalize(&full);
+                // Resolve the longest part that exists, so a link in the
+                // folder part is followed and the root compares like for like.
+                let mut rest = PathBuf::new();
+                let mut head = full.clone();
+                let resolved = loop {
+                    if let Ok(real) = std::fs::canonicalize(&head) {
+                        break real.join(&rest);
+                    }
+                    let (Some(name), Some(parent)) = (
+                        head.file_name().map(std::ffi::OsStr::to_owned),
+                        head.parent().map(Path::to_path_buf),
+                    ) else {
+                        break full.clone();
+                    };
+                    rest = Path::new(&name).join(&rest);
+                    head = parent;
+                };
+                normalize(&resolved).starts_with(&confine.root)
+            }
+        };
+        if inside {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}: the file is outside the folder tree {} that includes are limited to{}",
+                show(&path.display().to_string()),
+                show(&confine.root.display().to_string()),
+                confine.hint
+            ))
+        }
     }
 
     /// Records the real path behind `shown` when the display name lost
@@ -209,6 +289,7 @@ impl SourceLoader for FsLoader {
         let dir = from.parent().unwrap_or(Path::new(""));
         let full = dir.join(path);
         check_referenced_path(dir, supplied)?;
+        self.check_inside(&full)?;
         regular(&full)?;
         let text = read(&full)?;
         Ok((self.remember(display_name(&full)), text))

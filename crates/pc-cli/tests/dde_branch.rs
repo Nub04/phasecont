@@ -113,8 +113,16 @@ fn the_model_path_is_relative_to_the_problem_file() {
     let file = sub.join("p.json");
     let text = hutchinson().replace("\"hutchinson.ode\"", "\"../hutchinson.ode\"");
     std::fs::write(&file, text).unwrap();
-    // Run from another directory than the one that holds the model.
-    let o = run(&sub, &["dde-branch", &file.to_string_lossy()]);
+    // Run from another directory than the one that holds the model. The model is
+    // outside the folder tree of the problem file, which needs the option.
+    let o = run(
+        &sub,
+        &[
+            "dde-branch",
+            "--allow-outside-includes",
+            &file.to_string_lossy(),
+        ],
+    );
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     let v: Value = serde_json::from_str(&stdout(&o)).unwrap();
     assert_eq!(v["specials"].as_array().unwrap().len(), 1, "{v}");
