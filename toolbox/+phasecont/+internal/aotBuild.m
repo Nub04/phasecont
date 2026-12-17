@@ -103,7 +103,7 @@ args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
 % The compiler tree gets MAX_COMPILER_MIB of resident memory (value not
 % owner-confirmed). Normal models use well under 100 MiB, and gcc used
 % about 1.4 GB for 1 MB of C text of the worst shape that was tried.
-MAX_COMPILER_MIB = 1024;
+MAX_COMPILER_MIB = 2048;
 job = phasecont.internal.runBounded(args, emitDir, timeout, true, MAX_COMPILER_MIB);
 clear account
 if job.TimedOut || job.MemoryExceeded

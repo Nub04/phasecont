@@ -49,7 +49,7 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    MAT file or session can make `mex` build a large C file. PhaseCont limits
    the emitted C to 16 MiB, the compiler time to 120 seconds per MATLAB process
    and the cache to 512 MiB, and the resident memory of the compiler process
-   tree to 1024 MiB, checked by sampling (about once a second, every 5 seconds
+   tree to 2048 MiB, checked by sampling (about once a second, every 5 seconds
    on Windows), so a compiler that allocates faster than that can pass the
    limit before it is stopped. If the memory cannot be read, the limit is not
    in force and PhaseCont warns with `phasecont:aot:memoryUnknown`. When the cache would pass 512 MiB it deletes the
