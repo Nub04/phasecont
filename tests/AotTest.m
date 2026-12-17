@@ -289,6 +289,23 @@ classdef AotTest < matlab.unittest.TestCase
             testCase.verifyEqual(hooked.rhs([0.3 0.9]), plain.rhs([0.3 0.9]));
         end
 
+        function cacheHitRefreshesTheUseStamp(testCase)
+            % Fails on 42d9577b: aotBuild writes no use.stamp. Eviction
+            % orders folders by it, so a hit must move it forward.
+            testCase.needCompiler();
+            ff = testCase.write("f.ode", testCase.Fhn);
+            m = phasecont.Model(ff, Evaluator = "aot");
+            testCase.assertEqual(m.Evaluator, "aot");
+            stamp = fullfile(fileparts(m.AotInfo.Library), "use.stamp");
+            testCase.assertTrue(isfile(stamp));
+            first = str2double(fileread(stamp));
+            testCase.verifyGreaterThan(first, 1e9);
+            pause(0.05);
+            m2 = phasecont.Model(ff, Evaluator = "aot");
+            testCase.assertEqual(m2.AotInfo.Library, m.AotInfo.Library);
+            testCase.verifyGreaterThan(str2double(fileread(stamp)), first);
+        end
+
         function configAotSelectsAotWithoutEvaluator(testCase)
             testCase.needCompiler();
             phasecont.config("Codegen", "aot");

@@ -623,7 +623,10 @@ classdef Model < handle
                 catch err
                 end
                 if attempt == 1
+                    % A folder that another process already evicted counts as
+                    % removed: the retry then rebuilds it.
                     [removed, ~] = rmdir(fileparts(lib), "s");
+                    removed = removed || ~isfolder(fileparts(lib));
                     if ~removed
                         break
                     end

@@ -45,11 +45,13 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    MAT file or session can make `mex` build a large C file. PhaseCont limits
    the emitted C to 16 MiB, the compiler time to 120 seconds per MATLAB process
    and the cache to 512 MiB, but it does not limit the memory the compiler
-   uses. It never deletes from the cache: once the cache holds 512 MiB, later
-   AOT builds fall back to the JIT until you clear the PhaseCont folder under
-   `tempdir`. A killed MATLAB, or a compiler that cannot be stopped after a
-   timeout, can leave a staging folder in that cache folder, which nothing
-   counts or removes. The default evaluator is the JIT and is not affected.
+   uses. When the cache would pass 512 MiB it deletes the
+   least recently used libraries, and it deletes staging folders older than 24
+   hours that a killed MATLAB, or a compiler that cannot be stopped after a
+   timeout, leaves behind. Both run under the cache lock and delete only
+   folders whose canonical path is directly inside the cache root. A symbolic
+   link that points elsewhere is skipped and not followed; junctions rely on
+   the canonical path check and have not been tested on Windows. The default evaluator is the JIT and is not affected.
 4. **Included text in lines.** The loader caps included text at 16 MiB in
    total, counted in bytes. A file of 16 MiB of newlines passes that cap and
    makes the source map hold one entry per line, which takes a few hundred MiB

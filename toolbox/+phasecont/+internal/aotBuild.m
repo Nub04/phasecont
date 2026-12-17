@@ -79,6 +79,8 @@ lib = string(fullfile(dest, output + "." + mexext));
 info = struct("Compiler", name, "Version", version, "Flags", flags, ...
     "Library", lib);
 if isfile(lib)
+    phasecont.internal.aotCacheStamp(dest);
+    phasecont.internal.aotKnownKeys(key, true);
     return
 end
 
@@ -115,18 +117,23 @@ closeLock = onCleanup(@() lockFile.close());
 channel = lockFile.getChannel();
 lock = channel.lock(); %#ok<NASGU>
 if isfile(lib)
+    phasecont.internal.aotCacheStamp(dest);
+    phasecont.internal.aotKnownKeys(key, true);
     return
 end
 built = fullfile(emitDir, output + "." + mexext);
 candidate = dir(built);
-% Cache keys contain an underscore; private staging directory names are
-% arbitrary, so count only folders with the actual digest-key prefix.
-cached = dir(fullfile(root, "*", "pcaot_*." + mexext));
-paths = string({cached.folder});
-[~, folders] = fileparts(paths);
-persisted = ~cellfun(@isempty, regexp(cellstr(folders), '^[0-9a-f]{80}_', 'once'));
-if isempty(candidate) || sum([cached(persisted).bytes]) + candidate.bytes > 512 * 1024^2
-    error("phasecont:aot:compile", "Compiled library missing or cache exceeds 512 MiB.");
+if isempty(candidate)
+    error("phasecont:aot:compile", "Compiled library missing.");
+end
+% Reap staging folders left by dead processes, then make room by deleting
+% the least recently used libraries. The folder being admitted and the
+% keys this process loaded (Windows only) are never deleted. When that frees too little,
+% the library is not cached and the caller uses the JIT.
+fits = phasecont.internal.aotCacheTrim(root, 512 * 1024^2, candidate.bytes, ...
+    phasecont.internal.aotKnownKeys(key));
+if ~fits
+    error("phasecont:aot:compile", "Cache exceeds 512 MiB and no library can be evicted.");
 end
 if ~isfolder(dest)
     mkdir(dest);
@@ -138,6 +145,8 @@ phasecont.internal.aotPublish(built, lib);
 if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);
 end
+phasecont.internal.aotCacheStamp(dest);
+phasecont.internal.aotKnownKeys(key, true);
 end
 
 function writeText(file, text)
