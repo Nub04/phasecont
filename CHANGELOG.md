@@ -135,6 +135,7 @@ This release is 1.0.0. The release of 2026-11-04, first published as 1.0.0, is n
 - Delay models run only in `continuation`. `simulate`, `equilibrium` and `ensemble` refuse them.
 - The `.ode` reader refuses noise, `global`, differential-algebraic and Volterra equations, boundary value problems, `sum`, `shift`, `special`, `export`, tables read from a file and `#include`. The README lists them.
 - `simulate` integrates only with the Dormand-Prince 5(4) pair.
+- `simulate(..., Thin=tol)` can take long on a long run that oscillates. The thinning search costs about the number of rows times the number of oscillation periods: with `pc-cli` at tol 1e-3 on a three-unit ring it took 0.15 s for 76000 rows, 1.5 s for 228000 rows and 18.5 s for 759000 rows, on top of the integration. Ctrl+C during the thinning waits until it ends. Without `Thin` nothing changes.
 - The classification of Hopf-Hopf points into unfolding cases is not yet checked against a published table, and help marks the case letters as unconfirmed.
 - GPU ensembles have run on an NVIDIA RTX 5060 Laptop GPU (CUDA and OpenCL, single and double precision) and an Intel Arc 140T (OpenCL, single and double precision). Metal has run only on the virtual GPU of GitHub's hosted macOS runners, in single precision, never on Apple hardware. No AMD device has run.
 

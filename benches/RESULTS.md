@@ -2,6 +2,44 @@
 
 These numbers compare `pc-cli cont` on an IVP problem with XPPAUT 8.0 run headless on the same model. They measure integration only. XPPAUT's AUTO cannot run headless, so continuation is not compared.
 
+## 2026-12-17: XPPAUT 8.5.2 and the 1.0.0 candidate
+
+- Machine as below. pc-cli: release build of the 1.0.0 candidate (Rust code as on `release-1.0.0-b` on 2026-12-17). XPPAUT: `xppaut -version` prints 8.5.2.
+- rtol and XPPAUT `toler` 1e-8, atol and `atoler` 1e-10, XPPAUT `dt=0.5`, `nout=1`. Time is wall clock for the whole process, median of 11 runs after a warm-up, with the order of the arms rotated each repetition. pc-cli output goes to `/dev/null`, XPPAUT output to a RAM disk.
+- Models (own, not XPPAUT examples): Morris-Lecar (2 states), Robertson kinetics (3, stiff), chains of 40 and 200 Morris-Lecar cells (80 and 400 states), a three-unit ring whose gain is a 601-point `table`, and the Henon map. The harness is not in the repository.
+
+| Model, T | pc-cli JIT | pc-cli interpreter | XPPAUT qualrk | XPPAUT cvode |
+|---|---|---|---|---|
+| Morris-Lecar, T = 1 | 7.4 | 7.6 | 5.5 | 5.5 |
+| Morris-Lecar, T = 30000 | 70.5 | 542 | 272 | 260 |
+| Robertson, T = 40 | 34.6 | 111 | 34.0 | 6.1 |
+| 40-cell chain, T = 1 | 20.4 | 13.6 | 8.9 | 11.6 |
+| 40-cell chain, T = 3000 | 134 | 2395 | 1012 | 1370 |
+| 200-cell chain, T = 1 | 83.4 | 44.3 | 28.6 | 88.8 |
+| 200-cell chain, T = 300 | 151 | 1372 | 559 | 2321 |
+| Ring, T = 300 | 40.4 | 98.3 | 42.8 | 127 |
+| Ring, T = 30000 | 2876 | 8703 | 3541 | 11512 |
+| Henon map, 900000 iterates | 343 | 531 | 729 | |
+
+Error at the end point against a pc-cli run at rtol 1e-12 and atol 1e-14, as max over the states of |x - x_ref| / (1 + |x_ref|):
+
+| Model | pc-cli | XPPAUT qualrk | XPPAUT cvode |
+|---|---|---|---|
+| Morris-Lecar, T = 300 | 4.3e-10 | 2.3e-8 | 4.8e-8 |
+| Robertson, T = 40 | 2.6e-11 | 1.1e-8 | 4.6e-8 |
+| 40-cell chain, T = 300 | 7.2e-10 | 4.7e-8 | 8.4e-8 |
+| 200-cell chain, T = 30 | 2.4e-9 | 7.0e-8 | 1.0e-7 |
+| Ring, T = 300 | 1.6e-4 | 1.4e-5 | 4.1e-5 |
+| Henon map, 100000 iterates | 0 | 1.3e-8 | |
+
+- XPPAUT writes its output in single precision, so its errors cannot fall much below about 1e-8 (qualrk on Morris-Lecar gives 2.28e-8 at tolerances 1e-6, 1e-8 and 1e-10). Below that level the table shows that the two programs agree, not which solver is more accurate.
+- The ring's right-hand side is piecewise linear in the table, and the error estimate of the Dormand-Prince pair does not see the kinks. At equal tolerance pc-cli's error is about 10 times XPPAUT qualrk's (1.6e-4 against 1.4e-5 at 1e-8; 4.5e-6 against 1.8e-6 at 1e-10). The reference is good to about 1e-6: pc-cli at rtol 1e-12 and 1e-13 differ by 6e-7. XPPAUT's ring lies within 1.4e-5 of it, so the two programs read the table the same way.
+- XPPAUT is faster at startup (2 ms on small models; 29 ms against 83 ms on the 200-cell chain, where the JIT compiles the model), on the stiff Robertson problem with cvode (6 ms against 35 ms; `simulate` has no implicit method), and on the map when XPPAUT writes no output (96 ms with `nout=1000000`). pc-cli writes every accepted step, so its time includes the output.
+- XPPAUT `dt` changes the time (28 ms at 0.05, 9 ms at 0.5, 8 ms at 5 on Morris-Lecar T = 300) but not the error, so it sets the output rows, not the qualrk step.
+- With the `thin` key (tol 1e-3) the runs took longer, not shorter: 205 ms against 70 ms on Morris-Lecar T = 30000 and 182 s against 2.8 s on the ring at T = 30000. See the known limit on `Thin` in CHANGELOG.md.
+
+The sections from Setup to Notes are the earlier run, commit 2e4e8c9 with XPPAUT 8.0.
+
 ## Setup
 
 - Machine: Intel Core Ultra 7 255H, 12 threads, WSL2 (Fedora).
