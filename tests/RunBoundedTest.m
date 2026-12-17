@@ -173,6 +173,56 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             testCase.verifyFalse(RunBoundedTest.childAlive(pidFile));
         end
 
+        function aMemoryLimitStopsAProgramThatGrows(testCase)
+            % The program holds over 100 MB and then sleeps for 60 s, as a
+            % compiler that takes more memory than it is allowed. It fails on
+            % 42d9577b, where runBounded has no memory limit (too many
+            % arguments) and a compiler's memory was not limited.
+            clock = tic;
+            r = phasecont.internal.runBounded(RunBoundedTest.hog(), ...
+                string(tempdir), 50, false, 100);
+            testCase.verifyLessThan(toc(clock), 40);
+            testCase.verifyTrue(r.MemoryExceeded);
+            testCase.verifyFalse(r.TimedOut);
+            testCase.verifyEqual(r.Status, -1);
+            testCase.verifyGreaterThan(r.PeakMiB, 100);
+        end
+
+        function aMemoryLimitLeavesAProgramUnderItAlone(testCase)
+            r = phasecont.internal.runBounded(RunBoundedTest.sleeper(3), ...
+                string(tempdir), 60, false, 4096);
+            testCase.verifyFalse(r.MemoryExceeded);
+            testCase.verifyFalse(r.TimedOut);
+            testCase.verifyEqual(r.Status, 0);
+        end
+
+        function theTimeLimitStillWorksNextToAMemoryLimit(testCase)
+            clock = tic;
+            r = phasecont.internal.runBounded(RunBoundedTest.sleeper(60), ...
+                string(tempdir), 2, false, 4096);
+            testCase.verifyLessThan(toc(clock), 30);
+            testCase.verifyTrue(r.TimedOut);
+            testCase.verifyFalse(r.MemoryExceeded);
+        end
+
+        function processTreeMemoryReadsARunningProgram(testCase)
+            list = java.util.ArrayList();
+            argv = RunBoundedTest.sleeper(20);
+            argv(1) = phasecont.internal.findProgram(argv(1));
+            for k = 1:numel(argv)
+                list.add(char(argv(k)));
+            end
+            proc = java.lang.ProcessBuilder(list).start();
+            testCase.addTeardown(@() proc.destroyForcibly());
+            mib = phasecont.internal.processTreeMemory(proc, argv(1), string(tempdir));
+            testCase.verifyGreaterThan(mib, 0);
+            testCase.verifyLessThan(mib, 4096);
+            proc.destroyForcibly();
+            proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            testCase.verifyTrue(isnan(phasecont.internal.processTreeMemory( ...
+                proc, argv(1), string(tempdir))));
+        end
+
         function theFallbackRouteStopsTheChildToo(testCase)
             % Route="fallback" takes the operating-system route of Java 8 on
             % any JVM: Win32_Process and taskkill /T, or ps and kill.
@@ -319,6 +369,16 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             while isfile(file) && toc(clock) < seconds
                 delete(file);
                 pause(0.1);
+            end
+        end
+
+        function argv = hog()
+            % A program that holds over 100 MB and a child that sleeps.
+            if ispc
+                argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", ...
+                    "$a = 'x' * 150000000; Start-Sleep -Seconds 60"];
+            else
+                argv = ["awk", "BEGIN { s = ""x""; while (length(s) < 100000000) s = s s; system(""sleep 60"") }"];
             end
         end
 
