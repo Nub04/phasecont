@@ -154,7 +154,7 @@ fn compare_model(cc: &str, tag: &str, src: &str) -> u64 {
     max_ulp
 }
 
-const MODELS: [(&str, &str); 9] = [
+const MODELS: [(&str, &str); 10] = [
     (
         "trig",
         "par a=0.8\n\
@@ -200,6 +200,14 @@ const MODELS: [(&str, &str); 9] = [
         "par a=1.1\n\
          x'=x^2+x^3+x^5+x^7+x^16+x^17+x^(-1)+x^(-3)+x^(-7)+x^(-16)\n\
          y'=y^4+y^6+y^9+a^3*y^(-2)\naux s=x^11\ndone\n",
+    ),
+    (
+        // Eight states that read their neighbour: JacU has 64 entries and 48 of them are
+        // zero, so the C clears `out` with a loop and stores the 16 others.
+        "sparse",
+        "par a=1.2, b=0.4\n\
+         x1'=-x1+a*sin(x2)\nx2'=-x2+a*sin(x3)\nx3'=-x3+b*x4*x4\nx4'=-x4+a*cos(x5)\n\
+         x5'=-x5+b*x6\nx6'=-x6+a*exp(-x7)\nx7'=-x7+a*x8/(1+x8*x8)\nx8'=-x8+b*x1\ndone\n",
     ),
     (
         "mixed",
@@ -601,5 +609,42 @@ fn each_library_keeps_its_own_math_table() {
         assert_eq!(yb[0], 42.0);
         init(&a, &MATH);
         init(&b, &fake);
+    }
+}
+
+/// A Jacobian with many zero entries clears `out` with a loop and stores only the others. The
+/// text is shorter than one store per entry, the zeros come out as +0.0, and the values equal
+/// `eval`. (On 42d9577b the C holds one `out[k] = ...;` statement for each of the 64 entries,
+/// so the loop and the store count below fail.)
+#[test]
+fn zero_entries_of_a_jacobian_are_cleared_by_a_loop() {
+    let src = MODELS
+        .iter()
+        .find(|(tag, _)| *tag == "sparse")
+        .expect("sparse model")
+        .1;
+    let mut ir = build_model(src);
+    let e = ir.entry(&EntryKind::JacU).expect("entry");
+    let c = emit_c(&ir, &[("jac".into(), &e)]).expect("emit");
+    assert!(c.contains("for (int i = 0; i < 64; i++) out[i] = 0.0;"));
+    assert_eq!(c.matches("    out[").count(), 16, "stores in the C");
+    let ccs = compilers();
+    if ccs.is_empty() {
+        println!("skip: no usable gcc or clang, AOT sparse test not compiled");
+        return;
+    }
+    let x: Vec<f64> = (1..=8).map(|i| 0.1 * f64::from(i)).collect();
+    let p = [1.2, 0.4];
+    let mut want = vec![f64::MAX; 64];
+    eval(&ir.dag, &e.outputs, &x, &p, &[], &mut want);
+    for cc in ccs {
+        let aot = compile_c(cc, "sparse_clear", &c);
+        // Start from NaN, so a skipped store would show.
+        let mut got = vec![f64::NAN; 64];
+        aot.call("jac", &x, &p, None, &mut got);
+        for k in 0..64 {
+            let w = if want[k] == 0.0 { 0.0 } else { want[k] };
+            assert_eq!(got[k].to_bits(), w.to_bits(), "{cc} out[{k}]");
+        }
     }
 }

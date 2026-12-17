@@ -263,6 +263,29 @@ fn nan_const() -> String {
     konst(NAN_BITS)
 }
 
+/// An entry with at least this many outputs that are the constant +0.0 clears `out` with a
+/// loop and stores only the other outputs. A dense Jacobian of a sparse model has thousands
+/// of zero entries, and one store statement each makes gcc -O2 slow: a 100-state model took
+/// 13 s for the Jacobian alone, and 1.6 s with the zeros cleared by a loop.
+const MIN_ZERO_OUTPUTS: usize = 16;
+
+/// Whether output `o` is the constant +0.0, so that `out[k] = o` (or `o + 0.0`) stores +0.0.
+fn is_zero_output(dag: &Dag, o: NodeId) -> bool {
+    (o.0 as usize) < dag.len() && matches!(dag.op(o), Op::Const(0))
+}
+
+/// Which outputs of an entry get their own store, and whether the entry clears `out` first.
+/// With a clear, the +0.0 outputs are left out of the stores.
+fn stored_outputs(dag: &Dag, outputs: &[NodeId]) -> (Vec<bool>, bool) {
+    let zeros = outputs.iter().filter(|&&o| is_zero_output(dag, o)).count();
+    let clear = zeros >= MIN_ZERO_OUTPUTS;
+    let store = outputs
+        .iter()
+        .map(|&o| !(clear && is_zero_output(dag, o)))
+        .collect();
+    (store, clear)
+}
+
 /// The nodes this entry emits: those reachable from `outputs`, except that a table node
 /// whose table is unusable becomes a NaN constant and keeps its argument dead. The set is a
 /// bitset: node `i` is bit `i & 63` of word `i >> 6`.
@@ -537,7 +560,16 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
     let (n, n_p) = (ir.n(), ir.n_p());
     let lives: Vec<Vec<u64>> = entries
         .iter()
-        .map(|(_, e)| live_set(dag, &e.outputs))
+        .map(|(_, e)| {
+            let (store, _) = stored_outputs(dag, &e.outputs);
+            let kept: Vec<NodeId> = e
+                .outputs
+                .iter()
+                .zip(&store)
+                .filter_map(|(&o, &s)| s.then_some(o))
+                .collect();
+            live_set(dag, &kept)
+        })
         .collect();
     let usable = |t: u32| dag.tables.get(t as usize).is_some_and(|d| table_ok(d));
     // Tables that some emitted node reads.
@@ -616,7 +648,18 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         // A derivative entry stores `out + 0.0`, so a zero derivative is +0, as in the JIT and
         // `pc_ir::eval::eval_entry`. The build flags keep signed zeros (no fast math).
         let plus_zero = if e.kind.is_derivative() { " + 0.0" } else { "" };
+        let (store, clear) = stored_outputs(dag, &e.outputs);
+        if clear {
+            let _ = writeln!(
+                s,
+                "    for (int i = 0; i < {}; i++) out[i] = 0.0;",
+                e.outputs.len()
+            );
+        }
         for (k, o) in e.outputs.iter().enumerate() {
+            if !store[k] {
+                continue;
+            }
             if s.len() > MAX_C_BYTES {
                 return Err(CNameError::TooLarge);
             }
