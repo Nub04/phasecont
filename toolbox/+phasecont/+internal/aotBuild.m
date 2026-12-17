@@ -80,7 +80,7 @@ info = struct("Compiler", name, "Version", version, "Flags", flags, ...
     "Library", lib);
 if isfile(lib)
     phasecont.internal.aotCacheStamp(dest);
-    rememberKey(key);
+    phasecont.internal.aotKnownKeys(key, true);
     return
 end
 
@@ -118,7 +118,7 @@ channel = lockFile.getChannel();
 lock = channel.lock(); %#ok<NASGU>
 if isfile(lib)
     phasecont.internal.aotCacheStamp(dest);
-    rememberKey(key);
+    phasecont.internal.aotKnownKeys(key, true);
     return
 end
 built = fullfile(emitDir, output + "." + mexext);
@@ -128,10 +128,10 @@ if isempty(candidate)
 end
 % Reap staging folders left by dead processes, then make room by deleting
 % the least recently used libraries. The folder being admitted and the
-% keys this process loaded are never deleted. When that frees too little,
+% keys this process loaded (Windows only) are never deleted. When that frees too little,
 % the library is not cached and the caller uses the JIT.
 fits = phasecont.internal.aotCacheTrim(root, 512 * 1024^2, candidate.bytes, ...
-    [key, rememberKey()]);
+    phasecont.internal.aotKnownKeys(key));
 if ~fits
     error("phasecont:aot:compile", "Cache exceeds 512 MiB and no library can be evicted.");
 end
@@ -146,20 +146,7 @@ if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);
 end
 phasecont.internal.aotCacheStamp(dest);
-rememberKey(key);
-end
-
-function keys = rememberKey(key)
-% The keys this MATLAB process has built or found in the cache. Their
-% libraries may be loaded, so the eviction never deletes them.
-persistent seen
-if isempty(seen)
-    seen = strings(1, 0);
-end
-if nargin > 0 && ~any(seen == key)
-    seen(end + 1) = key;
-end
-keys = seen;
+phasecont.internal.aotKnownKeys(key, true);
 end
 
 function writeText(file, text)

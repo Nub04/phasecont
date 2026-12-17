@@ -10,10 +10,14 @@ function [fits, report] = aotCacheTrim(root, cap, need, keep, clock)
 %   MATLAB that made it has died or could not stop its compiler. Younger
 %   ones are left alone and count toward nothing.
 %
+%   A key folder with no library that is not in KEEP and has had no change
+%   and no stamp for 24 hours is deleted the same way (REPORT.Reaped).
+%
 %   Eviction. The libraries of the key folders (files pcaot_*.<mexext>)
 %   count toward CAP bytes. When they plus NEED pass CAP, key folders are
 %   deleted oldest first, by the time in their use.stamp file (written by
-%   aotCacheStamp; a folder without a stamp is the oldest), until NEED
+%   aotCacheStamp; a folder without a stamp is the oldest; equal times go by
+%   name), until NEED
 %   fits. A folder named in KEEP (the key being admitted and the keys that
 %   this process loaded) is never deleted. A folder that cannot be deleted,
 %   such as one with a library that another Windows process has loaded, is
@@ -50,8 +54,7 @@ for k = find(~isKey)
         report.Skipped(end + 1) = name;
         continue
     end
-    stamp = datetime(entries(k).datenum, ConvertFrom = "datenum", TimeZone = "local");
-    if now - posixtime(stamp) >= maxAge
+    if now - folderTime(entries(k)) >= maxAge
         if removeFolder(fullfile(root, name))
             report.Reaped(end + 1) = name;
         else
@@ -71,9 +74,21 @@ for k = find(isKey)
         continue
     end
     libs = dir(fullfile(root, name, "pcaot_*." + mexext));
+    stamp = readStamp(fullfile(root, name, "use.stamp"));
+    if isempty(libs) && ~ismember(name, keep) ...
+            && now - max(stamp, folderTime(entries(k))) >= maxAge
+        % A key folder with no library (a leftover of a killed publish, or
+        % only a stamp) counts toward nothing; remove it once it is old.
+        if removeFolder(fullfile(root, name))
+            report.Reaped(end + 1) = name;
+        else
+            report.Skipped(end + 1) = name;
+        end
+        continue
+    end
     names(end + 1, 1) = name; %#ok<AGROW>
     sizes(end + 1, 1) = sum([libs.bytes]); %#ok<AGROW>
-    used(end + 1, 1) = readStamp(fullfile(root, name, "use.stamp")); %#ok<AGROW>
+    used(end + 1, 1) = stamp; %#ok<AGROW>
 end
 total = sum(sizes);
 fits = total + need <= cap;
@@ -84,7 +99,13 @@ movable = ~ismember(names, keep);
 if total - sum(sizes(movable)) + need > cap
     return      % evicting everything that may go would not be enough
 end
-[~, order] = sortrows([used, (1:numel(names))'], [1 2]);
+% Oldest stamp first; equal stamps by name. sort is stable, so sorting the
+% names first fixes the tie order whatever order dir returned.
+[names, byName] = sort(names);
+sizes = sizes(byName);
+used = used(byName);
+movable = movable(byName);
+[~, order] = sort(used);
 order = order(movable(order));
 for k = order'
     if removeFolder(fullfile(root, names(k)))
@@ -98,6 +119,11 @@ for k = order'
     end
 end
 fits = total + need <= cap;
+end
+
+function t = folderTime(entry)
+% POSIX seconds of the last change of a dir entry.
+t = posixtime(datetime(entry.datenum, ConvertFrom = "datenum", TimeZone = "local"));
 end
 
 function t = readStamp(file)

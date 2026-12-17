@@ -14,10 +14,17 @@ end
 if ~isfolder(folder)
     return
 end
-fid = fopen(fullfile(folder, "use.stamp"), "w");
+% Write a unique file and move it over the stamp, so a reader never sees
+% a half-written stamp.
+tmp = fullfile(folder, "use." + string(java.util.UUID.randomUUID()) + ".tmp");
+fid = fopen(tmp, "w");
 if fid < 0
     return
 end
 fprintf(fid, "%.3f", now);
 fclose(fid);
+[ok, ~] = movefile(tmp, fullfile(folder, "use.stamp"), "f");
+if ~ok && isfile(tmp)
+    delete(tmp);
+end
 end

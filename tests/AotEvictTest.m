@@ -192,5 +192,69 @@ classdef AotEvictTest < matlab.unittest.TestCase
             testCase.verifyWarningFree(@() phasecont.internal.aotCacheStamp( ...
                 fullfile(testCase.Root, "gone"), 1));
         end
+
+        function stampLeavesNoTemporaryFile(testCase)
+            % Fails on 42d9577b: aotCacheStamp writes use.stamp in place,
+            % and a reader could see a half-written file. Now it moves a
+            % complete file over the stamp and leaves nothing else.
+            folder = fullfile(testCase.Root, "tp5555");
+            mkdir(folder);
+            phasecont.internal.aotCacheStamp(folder, 1);
+            phasecont.internal.aotCacheStamp(folder, 2);
+            files = dir(folder);
+            files = string({files(~[files.isdir]).name});
+            testCase.verifyEqual(files, "use.stamp");
+            testCase.verifyEqual(str2double(fileread(fullfile(folder, "use.stamp"))), 2);
+        end
+
+        function equalStampsEvictByName(testCase)
+            % Fails on 42d9577b (no aotCacheTrim). Equal stamps break by
+            % name, not by the order dir returns.
+            c = testCase.fakeKey("c", 100, 1000);
+            a = testCase.fakeKey("a", 100, 1000);
+            b = testCase.fakeKey("b", 100, 1000);
+            [fits, rep] = phasecont.internal.aotCacheTrim(testCase.Root, 250, 100, ...
+                strings(1, 0), @() 5000);
+            testCase.verifyTrue(fits);
+            testCase.verifyEqual(rep.Evicted, [a, b]);
+            testCase.verifyThere(c, true);
+        end
+
+        function reapsOldKeyFolderWithoutLibrary(testCase)
+            % Fails on 42d9577b: a key folder with no library is never
+            % removed.
+            now = posixtime(datetime("now", TimeZone = "UTC"));
+            old = string(repmat('e', 1, 80)) + "_empty";
+            other = string(repmat('f', 1, 80)) + "_empty";
+            kept = string(repmat('9', 1, 80)) + "_empty";
+            for n = [old other kept]
+                mkdir(fullfile(testCase.Root, n));
+                phasecont.internal.aotCacheStamp(fullfile(testCase.Root, n), now);
+            end
+            [~, rep] = phasecont.internal.aotCacheTrim(testCase.Root, 1000, 1, ...
+                kept, @() now + 25 * 3600);
+            testCase.verifyEqual(sort(rep.Reaped), sort([old other]));
+            testCase.verifyThere(kept, true);
+            [~, rep] = phasecont.internal.aotCacheTrim(testCase.Root, 1000, 1, ...
+                strings(1, 0), @() now + 60);
+            testCase.verifyEmpty(rep.Reaped);
+            testCase.verifyThere(kept, true);
+        end
+
+        function knownKeysKeepAllOnWindowsOnlyOneOnUnix(testCase)
+            % Fails on 42d9577b: aotKnownKeys does not exist. On Unix the
+            % list holds only the key being admitted and does not grow.
+            testCase.addTeardown(@() clear("aotKnownKeys"));
+            clear aotKnownKeys
+            f = @phasecont.internal.aotKnownKeys;
+            f("k1", true, true);
+            f("k2", true, true);
+            testCase.verifyEqual(f("k3", false, true), ["k1" "k2" "k3"]);
+            clear aotKnownKeys
+            f("k1", true, false);
+            f("k2", true, false);
+            testCase.verifyEqual(f("k3", false, false), "k3");
+            testCase.verifyEqual(f("k1", false, true), "k1");
+        end
     end
 end
