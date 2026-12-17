@@ -49,10 +49,10 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
    which phasecont.Model
    ```
 
-The macOS binaries carry an ad hoc signature and are not signed or notarized by Apple. If macOS refuses to load `pckern.mexmaca64` (`pckern.mexmaci64` on an Intel Mac) or `libpckern.dylib`, for example with a dialog saying it cannot verify the file, remove the quarantine attribute from the toolbox binaries and start a new MATLAB:
+The macOS binaries carry an ad hoc signature and are not signed or notarized by Apple. If macOS refuses to load `pckern.mexmaca64` (`pckern.mexmaci64` on an Intel Mac) or `libpckern.dylib`, for example with a dialog saying it cannot verify the file, remove the quarantine attribute from the `+phasecont` folder of the toolbox, which holds the binaries, and start a new MATLAB:
 
 ```matlab
-d = fileparts(which("pckern"));
+d = fileparts(which("phasecont.Model"));
 system(sprintf('xattr -dr com.apple.quarantine "%s"', d));
 ```
 

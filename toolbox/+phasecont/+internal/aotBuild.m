@@ -50,8 +50,8 @@ stage("keep") = false;
 cleanStage = onCleanup(@() removeStage(emitDir, stage));
 % "none" writes the C file and builds no evaluator, so no JIT is compiled
 % for a library that is about to replace it.
-pckern("model_compile", id, jsonencode(struct("emit_c", emitDir, "evaluator", "none")));
-cfile = string(jsondecode(pckern("model_info", id)).c_file);
+phasecont.internal.gateway("model_compile", id, jsonencode(struct("emit_c", emitDir, "evaluator", "none")));
+cfile = string(jsondecode(phasecont.internal.gateway("model_info", id)).c_file);
 hook = phasecont.internal.aotHook();
 [~, base] = fileparts(cfile);
 textKey = extractAfter(string(base), "pc_model_");

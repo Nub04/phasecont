@@ -33,24 +33,24 @@ classdef Ens < handle
                 x0 (:,1) double
                 p (:,1) double
             end
-            obj.Id = pckern("ens_start", m.Id, char(job), x0, p);
+            obj.Id = phasecont.internal.gateway("ens_start", m.Id, char(job), x0, p);
         end
 
         function s = poll(obj)
             % The decoded status. state is "running", "cancelled" or "done".
             % A run that failed raises its engine error here.
-            s = jsondecode(string(pckern("ens_poll", obj.Id)));
+            s = jsondecode(string(phasecont.internal.gateway("ens_poll", obj.Id)));
             s.state = string(s.state);
         end
 
         function v = copy(obj, what, count)
             % One array of a finished run as a column of COUNT values.
-            v = pckern("ens_copy", obj.Id, what, count);
+            v = phasecont.internal.gateway("ens_copy", obj.Id, what, count);
             v = v(:);
         end
 
         function cancel(obj)
-            pckern("ens_cancel", obj.Id);
+            phasecont.internal.gateway("ens_cancel", obj.Id);
         end
 
         function delete(obj)
@@ -60,7 +60,7 @@ classdef Ens < handle
             id = obj.Id;
             obj.Id = uint64(0);
             try
-                pckern("free", id);
+                phasecont.internal.gateway("free", id);
             catch err
                 if err.identifier ~= "phasecont:engine:badHandle"
                     warning("phasecont:model:freeFailed", "%s", err.message);

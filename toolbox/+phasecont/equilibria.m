@@ -68,7 +68,7 @@ else
 end
 opts = opts + "}";
 X0 = double(X0);
-[U, E, res, status] = pckern("model_equilibrium_many", m.Id, X0, p, char(opts));
+[U, E, res, status] = phasecont.internal.gateway("model_equilibrium_many", m.Id, X0, p, char(opts));
 K = size(X0, 2);
 conv = status == 0;
 group = zeros(1, K);

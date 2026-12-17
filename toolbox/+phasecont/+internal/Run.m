@@ -24,12 +24,12 @@ classdef Run < handle
                 u0 (:,1) double
                 p (:,1) double
             end
-            obj.Id = pckern("run_start", m.Id, char(problem), u0, p);
+            obj.Id = phasecont.internal.gateway("run_start", m.Id, char(problem), u0, p);
         end
 
         function s = poll(obj)
             % The decoded status. branches is a struct array.
-            raw = string(pckern("run_poll", obj.Id));
+            raw = string(phasecont.internal.gateway("run_poll", obj.Id));
             obj.LastStatus = raw;
             s = phasecont.internal.Run.decode(raw);
         end
@@ -37,12 +37,12 @@ classdef Run < handle
         function rows = copy(obj, branch, what, start, count, stride)
             % Rows of one branch as a stride-by-count matrix.
             % branch and start are 1-based. what: 0 points, 1 specials.
-            rows = pckern("run_copy", obj.Id, branch - 1, what, ...
+            rows = phasecont.internal.gateway("run_copy", obj.Id, branch - 1, what, ...
                 start - 1, count, stride);
         end
 
         function cancel(obj)
-            pckern("run_cancel", obj.Id);
+            phasecont.internal.gateway("run_cancel", obj.Id);
         end
 
         function delete(obj)
@@ -52,7 +52,7 @@ classdef Run < handle
             id = obj.Id;
             obj.Id = uint64(0);
             try
-                pckern("free", id);
+                phasecont.internal.gateway("free", id);
             catch err
                 if err.identifier ~= "phasecont:engine:badHandle"
                     warning("phasecont:model:freeFailed", "%s", err.message);

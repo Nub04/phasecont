@@ -78,7 +78,7 @@ end
 
 function one = replayEquilibrium(m, rec)
 % Run model_equilibrium again with the stored guess and options.
-[u, ev] = pckern("model_equilibrium", m.Id, rec.U0, rec.P, char(rec.Problem));
+[u, ev] = phasecont.internal.gateway("model_equilibrium", m.Id, rec.U0, rec.P, char(rec.Problem));
 stored = [rec.Result.U(:); real(rec.Result.Eigenvalues(:)); imag(rec.Result.Eigenvalues(:))];
 fresh = [u(:); real(ev(:)); imag(ev(:))];
 cmp = phasecont.internal.sessionCodec.compareArrays(fresh, stored);

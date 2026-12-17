@@ -233,7 +233,7 @@ function J = jacobians(id, X, p, what)
 % One model_jacobian_batch call (SPEC 8ai-1); bad is the 1-based column the
 % engine refused as not finite, or 0.
 K = size(X, 2);
-[J, bad] = pckern("model_jacobian_batch", id, X, p, '');
+[J, bad] = phasecont.internal.gateway("model_jacobian_batch", id, X, p, '');
 J = reshape(J, 4, K);
 first = find(~all(isfinite(J), 1), 1);
 if bad > 0 && (isempty(first) || bad <= first)

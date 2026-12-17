@@ -59,11 +59,11 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(file), string(testCase.Output));
             testCase.verifyTrue(isfile(testCase.Output));
             [names, ~] = testCase.unpack();
-            required = ["+phasecont/Model.m", "bin/win64/pckern.mexw64", ...
-                "bin/win64/pckern.dll", "bin/glnxa64/pckern.mexa64", ...
-                "bin/glnxa64/libpckern.so", "bin/maca64/pckern.mexmaca64", ...
-                "bin/maca64/libpckern.dylib", "bin/maci64/pckern.mexmaci64", ...
-                "bin/maci64/libpckern.dylib", "examples/fitzhugh_nagumo_example.m", ...
+            required = ["+phasecont/Model.m", "+phasecont/+internal/+gwwin64/private/pckern.mexw64", ...
+                "+phasecont/+internal/+gwwin64/private/pckern.dll", "+phasecont/+internal/+gwglnxa64/private/pckern.mexa64", ...
+                "+phasecont/+internal/+gwglnxa64/private/libpckern.so", "+phasecont/+internal/+gwmaca64/private/pckern.mexmaca64", ...
+                "+phasecont/+internal/+gwmaca64/private/libpckern.dylib", "+phasecont/+internal/+gwmaci64/private/pckern.mexmaci64", ...
+                "+phasecont/+internal/+gwmaci64/private/libpckern.dylib", "examples/fitzhugh_nagumo_example.m", ...
                 "examples/fitzhugh_nagumo.ode", "LICENSE", ...
                 "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.txt"];
             for r = required
@@ -106,9 +106,9 @@ classdef PackageTest < matlab.unittest.TestCase
             testCase.Platforms = "maci64";
             testCase.build(strings(1, 0), struct(BinFolder = bin));
             [names, folder] = testCase.unpack();
-            testCase.verifyTrue(any(names == "bin/maci64/pckern.mexmaci64"));
-            testCase.verifyTrue(any(names == "bin/maci64/libpckern.dylib"));
-            testCase.verifyFalse(any(startsWith(names, ["bin/win64", "bin/glnxa64", "bin/maca64"])));
+            testCase.verifyTrue(any(names == "+phasecont/+internal/+gwmaci64/private/pckern.mexmaci64"));
+            testCase.verifyTrue(any(names == "+phasecont/+internal/+gwmaci64/private/libpckern.dylib"));
+            testCase.verifyFalse(any(startsWith(names, "+phasecont/+internal/+gw" + ["win64", "glnxa64", "maca64"] + "/private/")));
             req = readMetadata(folder, "systemRequirements.xml");
             testCase.verifyEqual([attribute(req, "win"), attribute(req, "linux"), ...
                 attribute(req, "mac")], ["false", "false", "true"]);
@@ -130,7 +130,7 @@ classdef PackageTest < matlab.unittest.TestCase
                 testCase.build();
                 [names, folder] = testCase.unpack();
                 for p = ["win64", "glnxa64", "maca64", "maci64"]
-                    held = any(startsWith(names, "bin/" + p + "/"));
+                    held = any(startsWith(names, "+phasecont/+internal/+gw" + p + "/private/"));
                     testCase.verifyEqual(held, any(mix == p), "mix " + k + ", " + p);
                 end
                 req = readMetadata(folder, "systemRequirements.xml");
@@ -145,7 +145,7 @@ classdef PackageTest < matlab.unittest.TestCase
                 "This package runs on macOS on Apple silicon and macOS on Intel."));
         end
 
-        function putsRootExamplesAndBinOnThePath(testCase)
+        function putsOnlyRootAndExamplesOnThePath(testCase)
             testCase.build();
             [~, folder] = testCase.unpack();
             cfg = readMetadata(folder, "configuration.xml");
@@ -160,8 +160,7 @@ classdef PackageTest < matlab.unittest.TestCase
             % both name the root. CI then installs the package and runs an
             % example from it, which checks that the root is on the path.
             paths(paths == "/") = "";
-            testCase.verifyEqual(sort(paths), sort(["", "/bin/win64", ...
-                "/bin/glnxa64", "/bin/maca64", "/bin/maci64", "/examples"]));
+            testCase.verifyEqual(sort(paths), sort(["", "/examples"]));
         end
 
         function copiesBinariesByteForByte(testCase)
@@ -172,7 +171,7 @@ classdef PackageTest < matlab.unittest.TestCase
                 for k = 1:size(files, 1)
                     f = files{k, 1};
                     testCase.verifyEqual( ...
-                        readBytes(fullfile(folder, "fsroot", "bin", p, f)), ...
+                        readBytes(fullfile(folder, "fsroot", "+phasecont", "+internal", "+gw" + p, "private", f)), ...
                         readBytes(fullfile(testCase.BinFolder, p, f)), p + "/" + f);
                 end
             end
@@ -225,10 +224,10 @@ classdef PackageTest < matlab.unittest.TestCase
                 testCase.Platforms = p;
                 testCase.build(strings(1, 0), struct(BinFolder = bin));
                 [names, folder] = testCase.unpack();
-                testCase.verifyFalse(any(startsWith(names, "bin/" + setdiff(every, p))), p);
+                testCase.verifyFalse(any(startsWith(names, "+phasecont/+internal/+gw" + setdiff(every, p) + "/private/")), p);
                 files = testCase.Binaries.(p);
                 for k = 1:size(files, 1)
-                    testCase.verifyTrue(any(names == "bin/" + p + "/" + files{k, 1}), ...
+                    testCase.verifyTrue(any(names == "+phasecont/+internal/+gw" + p + "/private/" + files{k, 1}), ...
                         p + ": missing " + files{k, 1});
                 end
                 req = readMetadata(folder, "systemRequirements.xml");
@@ -701,7 +700,7 @@ classdef PackageTest < matlab.unittest.TestCase
             names = testCase.unpack();
             testCase.verifyTrue(any(names == "+phasecont/f.m"));
             testCase.verifyTrue(any(names == "examples/ex.m"));
-            testCase.verifyTrue(any(names == "bin/win64/pckern.dll"));
+            testCase.verifyTrue(any(names == "+phasecont/+internal/+gwwin64/private/pckern.dll"));
             testCase.verifyFalse(any(contains(names, "/.") | startsWith(names, ".")), ...
                 "a dot-folder or its files are in the package");
             testCase.verifyFalse(any(names == "bin/win64/stray.m"), ...
@@ -781,11 +780,29 @@ classdef PackageTest < matlab.unittest.TestCase
             for k = 1:numel(ext)
                 hits = names(endsWith(names, "." + ext(k)));
                 testCase.verifyEqual(numel(hits), 1, "." + ext(k));
-                testCase.verifyTrue(all(startsWith(hits, "bin/" + dirs(k) + "/")), ...
-                    "." + ext(k) + " outside bin/" + dirs(k));
+                testCase.verifyTrue(all(startsWith(hits, "+phasecont/+internal/+gw" + dirs(k) + "/private/")), ...
+                    "." + ext(k) + " outside the private folder of " + dirs(k));
             end
             hits = sort(names(endsWith(names, ".dylib")));
-            testCase.verifyEqual(hits, ["bin/maca64/libpckern.dylib"; "bin/maci64/libpckern.dylib"]);
+            testCase.verifyEqual(hits, ["+phasecont/+internal/+gwmaca64/private/libpckern.dylib"; "+phasecont/+internal/+gwmaci64/private/libpckern.dylib"]);
+        end
+
+        function engineFilesSitOnlyInPrivateFolders(testCase)
+            % A pckern file on the toolbox path could be shadowed from the
+            % current folder; one in a private folder cannot (see
+            % phasecont.internal.gateway). No engine file may sit anywhere else,
+            % and each platform package holds the caller for its private folder.
+            testCase.build();
+            names = testCase.unpack();
+            engine = names(contains(names, "pckern"));
+            testCase.verifyNotEmpty(engine);
+            testCase.verifyTrue(all(contains(engine, "/private/")), ...
+                "an engine file is outside a private folder");
+            testCase.verifyTrue(all(startsWith(engine, "+phasecont/+internal/+gw")), ...
+                "an engine file is outside the platform packages");
+            for p = ["win64", "glnxa64", "maca64", "maci64"]
+                testCase.verifyTrue(any(names == "+phasecont/+internal/+gw" + p + "/call.m"), p);
+            end
         end
 
         function licenseFilesMatchTheirSources(testCase)

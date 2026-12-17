@@ -19,9 +19,9 @@ arguments
 end
 
 if optsJson == ""
-    out = pckern("import", char(format), char(text));
+    out = phasecont.internal.gateway("import", char(format), char(text));
 else
-    out = pckern("import", char(format), char(text), char(optsJson));
+    out = phasecont.internal.gateway("import", char(format), char(text), char(optsJson));
 end
 r = jsondecode(out);
 if ~r.ok

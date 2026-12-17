@@ -29,9 +29,12 @@ function outputFile = packageToolbox(opts)
 %                 other platform and one package installs everywhere.
 %   LicensesFile  text file written into the package as THIRD_PARTY_LICENSES.txt
 %
-% Each platform goes to bin/<platform> in the package and on the toolbox
-% path. MATLAB loads only the MEX file with its own extension, and the
-% gateway loads the library from the folder of its MEX file.
+% Each platform goes to a private folder of its own package in the toolbox,
+% +phasecont/+internal/+gw<platform>/private, which is not on the toolbox path.
+% Only the call.m file next to that folder can call the MEX file, so a pckern
+% file in the current folder cannot run in its place (see
+% phasecont.internal.gateway). The gateway loads the library from the folder
+% of its MEX file. The input BinFolder keeps one folder per platform.
 arguments
     opts.Root
     opts.StageFolder
@@ -177,7 +180,7 @@ end
 
 binStages = strings(1, numel(platforms));
 for p = 1:numel(platforms)
-    binStages(p) = fullfile(stage, "bin", platforms(p));
+    binStages(p) = fullfile(stage, "+phasecont", "+internal", "+gw" + platforms(p), "private");
     mkdir(binStages(p));
     for f = platformBinaries(opts.BinFolder, platforms(p))
         copyfile(f, binStages(p));
@@ -206,8 +209,7 @@ o.Description = "PhaseCont reads XPP and XPPAUT .ode files into MATLAB. " + ...
 files = dir(fullfile(stage, "**", "*"));
 files = files(~[files.isdir]);
 o.ToolboxFiles = string(fullfile({files.folder}, {files.name}))';
-o.ToolboxMatlabPath = [string(stage), ...
-    string(fullfile(stage, "examples")), binStages];
+o.ToolboxMatlabPath = [string(stage), string(fullfile(stage, "examples"))];
 o.SupportedPlatforms.Win64 = any(platforms == "win64");
 o.SupportedPlatforms.Glnxa64 = any(platforms == "glnxa64");
 % R2026b names the Mac flag Mac; R2025b and earlier name it Maci64. Neither

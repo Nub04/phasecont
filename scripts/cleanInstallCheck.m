@@ -18,10 +18,11 @@
 %          if PhaseCont is already installed, installs the .mltbx and
 %          checks the version and Guid. It checks that phasecont.Model
 %          resolves into the add-on folder and not the repo, that
-%          THIRD_PARTY_LICENSES.txt is there, and that the root,
-%          bin/<arch> and examples folders are on the path. It writes
-%          those folders to a state file in the private state folder (see
-%          below) for the later steps. It does not load pckern.
+%          THIRD_PARTY_LICENSES.txt is there, and that the root and examples
+%          folders are on the path. It checks that pckern.<mexext> sits in the
+%          private folder of this platform's package and in no folder on the
+%          path. It writes those folders to a state file in the private state
+%          folder (see below) for the later steps. It does not load pckern.
 % example  reports whether this MATLAB lists the install and found
 %          phasecont.Model on its path when it started, adds the installed
 %          folders with addpath either way, and runs the FitzHugh-Nagumo
@@ -147,11 +148,22 @@ try
 
     dirs = string(strsplit(path, pathsep));
     dirs = dirs(underRoot(dirs, root));   % only what readState accepts
-    archBin = fullfile(root, "bin", computer("arch"));
-    if numel(dirs) < 3 || ~any(strcmpi(dirs, archBin))
+    engine = fullfile(root, "+phasecont", "+internal", "+gw" + computer("arch"), ...
+        "private", "pckern." + mexext);
+    if ~isfile(engine)
+        error("phasecont:install:engine", "The engine is not in the package: %s", engine);
+    end
+    if numel(dirs) < 2
         error("phasecont:install:path", ...
-            "Expected the root, %s and examples on the path, found %d folders under %s", ...
-            archBin, numel(dirs), root);
+            "Expected the root and examples on the path, found %d folders under %s", ...
+            numel(dirs), root);
+    end
+    for d = dirs(:)'
+        if isfile(fullfile(d, "pckern." + mexext))
+            error("phasecont:install:engine", ...
+                "pckern.%s is in %s, a folder on the path; it belongs in a private folder", ...
+                mexext, d);
+        end
     end
     % Line 1 is the install root, the other lines are its folders on the path.
     writelines([root; dirs(:)], cfg.StateFile);
@@ -183,6 +195,27 @@ if ~startsWith(lower(model), lower(root) + filesep)
         "After addpath, phasecont.Model resolves to %s, outside %s", model, root);
 end
 
+% A pckern file in the current folder must not run in place of the engine: a
+% private function outranks the current folder (phasecont.internal.gateway).
+% If it ran, the example would stop with this error.
+planted = fullfile(pwd, "pckern.m");
+writelines(["function varargout = pckern(varargin)"; ...
+    "error(""phasecont:install:planted"", ""the planted pckern ran"");"; "end"], planted);
+unplant = onCleanup(@() delete(planted));
+rehash;
+pause(1);
+% The planted file must be visible from here, or the check proves nothing.
+try
+    pckern();
+    error("phasecont:install:plantedHidden", "the planted pckern did not run from the current folder");
+catch err
+    if err.identifier == "MATLAB:UndefinedFunction"
+        error("phasecont:install:plantedHidden", ...
+            "the planted pckern is not visible from the current folder (%s)", err.message);
+    elseif err.identifier ~= "phasecont:install:planted"
+        rethrow(err);
+    end
+end
 branches = fitzhugh_nagumo_example(Plot = false);
 hopf = [];
 for k = 1:numel(branches)
@@ -195,6 +228,7 @@ idx = branches(1).FreeIndex;
 for k = 1:numel(hopf)
     fprintf("Hopf %d: I = %.8g, omega = %.8g\n", k, hopf(k).P(idx), hopf(k).Data.omega);
 end
+clear unplant
 fprintf("Example step passed.\n");
 end
 
@@ -295,8 +329,8 @@ if ~isfile(cfg.StateFile)
         "Missing %s, which the install step writes; run it first.", cfg.StateFile);
 end
 lines = readlines(cfg.StateFile, EmptyLineRule = "skip");
-if numel(lines) < 4
-    error("phasecont:install:state", "%s holds %d lines, expected at least 4.", ...
+if numel(lines) < 3
+    error("phasecont:install:state", "%s holds %d lines, expected at least 3.", ...
         cfg.StateFile, numel(lines));
 end
 root = lines(1);
