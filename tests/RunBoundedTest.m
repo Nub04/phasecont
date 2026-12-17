@@ -189,8 +189,17 @@ classdef RunBoundedTest < matlab.unittest.TestCase
         end
 
         function aMemoryLimitLeavesAProgramUnderItAlone(testCase)
-            r = phasecont.internal.runBounded(RunBoundedTest.sleeper(3), ...
+            % The sampler must run and read a value: on Windows the first
+            % sample is at 5 s, so the program lives 8 s there. It fails on
+            % 42d9577b with "too many arguments".
+            seconds = 3;
+            if ispc
+                seconds = 8;
+            end
+            r = phasecont.internal.runBounded(RunBoundedTest.sleeper(seconds), ...
                 string(tempdir), 60, false, 4096);
+            testCase.verifyFalse(r.MemoryUnknown);
+            testCase.verifyFalse(isnan(r.PeakMiB));
             testCase.verifyFalse(r.MemoryExceeded);
             testCase.verifyFalse(r.TimedOut);
             testCase.verifyEqual(r.Status, 0);
@@ -214,13 +223,16 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             end
             proc = java.lang.ProcessBuilder(list).start();
             testCase.addTeardown(@() proc.destroyForcibly());
-            mib = phasecont.internal.processTreeMemory(proc, argv(1), string(tempdir));
+            scratch = string(tempname);
+            mkdir(scratch);
+            testCase.addTeardown(@() rmdir(scratch, "s"));
+            mib = phasecont.internal.processTreeMemory(proc, argv(1), scratch);
             testCase.verifyGreaterThan(mib, 0);
             testCase.verifyLessThan(mib, 4096);
             proc.destroyForcibly();
             proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
             testCase.verifyTrue(isnan(phasecont.internal.processTreeMemory( ...
-                proc, argv(1), string(tempdir))));
+                proc, argv(1), scratch)));
         end
 
         function theFallbackRouteStopsTheChildToo(testCase)
@@ -373,7 +385,8 @@ classdef RunBoundedTest < matlab.unittest.TestCase
         end
 
         function argv = hog()
-            % A program that holds over 100 MB and a child that sleeps.
+            % A program that holds over 100 MB and then sleeps for 60 s. On Linux and
+            % macOS the sleep is a child process; on Windows it is the same process.
             if ispc
                 argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", ...
                     "$a = 'x' * 150000000; Start-Sleep -Seconds 60"];

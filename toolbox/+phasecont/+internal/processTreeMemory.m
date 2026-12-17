@@ -5,7 +5,7 @@ function [mib, state] = processTreeMemory(proc, program, scratch, state)
 %   PROC and every process below it. PROGRAM is the full path that was the
 %   first argument of the java.lang.ProcessBuilder that started PROC, and
 %   SCRATCH is a folder the caller owns, where the output of the helper
-%   programs goes (never the shared tempdir). Pass STATE = struct() on the
+%   programs goes (the caller passes a folder that only its user can write). Pass STATE = struct() on the
 %   first call and the returned STATE on the next ones; it holds the process
 %   id of the root once it is known. MIB is NaN when the tree cannot be read
 %   (a helper failed, the process id is not readable, the program already
@@ -16,7 +16,8 @@ function [mib, state] = processTreeMemory(proc, program, scratch, state)
 %   as stopProcessTree reads it.
 %   Windows: one PowerShell query of Win32_Process (WorkingSetSize), which
 %   takes 1.4 to 2.1 s, so the caller should ask for it every few seconds
-%   and not every second. The root is the newest child of this MATLAB whose
+%   and not every second. A query that runs past 10 s is stopped and counts
+%   as unknown, so one sample blocks the caller for 10 s at most. The root is the newest child of this MATLAB whose
 %   command line holds PROGRAM, as in stopProcessTree, and is remembered in
 %   STATE.
 %
@@ -71,7 +72,7 @@ script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + ...
 encoded = matlab.net.base64encode(unicode2native(char(script), "UTF-16LE"));
 root = system32("WindowsPowerShell", "v1.0", "powershell.exe");
 [status, out] = runHelper([root, "-NoProfile", "-NonInteractive", ...
-    "-EncodedCommand", string(encoded)], 30, scratch);
+    "-EncodedCommand", string(encoded)], 10, scratch);
 if status ~= 0
     return
 end
@@ -96,7 +97,9 @@ for k = 1:n
 end
 ticks(isnan(ticks)) = -Inf;
 valid = ~isnan(pids) & ~isnan(ppids);
-if isfield(state, "root") && any(pids(valid) == state.root)
+% A remembered root counts only while a process with that id is still a
+% child of this MATLAB, so a reused id is not taken for the compiler.
+if isfield(state, "root") && any(pids(valid) == state.root & ppids(valid) == feature("getpid"))
     pid = state.root;
 else
     try
