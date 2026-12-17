@@ -68,32 +68,55 @@ classdef ScanModelTest < matlab.unittest.TestCase
         end
 
         function displayTextTable(testCase)
-            % The documented rule: a '<' is broken when 'a' or 'A' follows
-            % it and then a character that is not a letter, a digit or '/'
-            % (or the end), and when '<' ends the text or is followed by '/'
-            % and then the end. Other uses of '<' stay unchanged.
+            % The documented rule (see displayText.m): a '<' is broken when
+            % 'a' or 'A' follows it and then one whitespace character, and
+            % for a closing tag '</a'. Ordinary math with '<' stays unchanged.
             brk = string(char(8249));     % U+2039, what the rule puts in place of '<'
             tab = string(char(9));
+            nbsp = string(char(160));
+            ideo = string(char(12288));
             cases = {
+                % must break: every opening tag form with attributes
                 "<a href=x>go</a>", brk + "a href=x>go</a>"
+                "<a href=""matlab:disp(1)"">x</a>", brk + "a href=""matlab:disp(1)"">x</a>"
+                "<a href='matlab:disp(1)'>x", brk + "a href='matlab:disp(1)'>x"
+                "<A HREF=matlab:disp(1)>x", brk + "A HREF=matlab:disp(1)>x"
                 "<a" + tab + "href=x>", brk + "a" + tab + "href=x>"
                 "<a" + newline + "href=x>", brk + "a" + newline + "href=x>"
+                "<a" + string(char(13)) + "href=x>", brk + "a" + string(char(13)) + "href=x>"
+                "<a" + nbsp + "href=x>", brk + "a" + nbsp + "href=x>"
+                "<a" + ideo + "href=x>", brk + "a" + ideo + "href=x>"
+                "<a  href = x >", brk + "a  href = x >"
                 "<a href", brk + "a href"
-                "<A href=x>", brk + "A href=x>"
-                "<a", brk + "a"
-                "<a>", brk + "a>"
-                "x<a+1", "x" + brk + "a+1"
-                "end<", "end" + brk
-                "<", brk
+                "<a class=c href=x>", brk + "a class=c href=x>"
+                "x<a href=y>", "x" + brk + "a href=y>"
+                "<a href=x><a href=y>", brk + "a href=x>" + brk + "a href=y>"
+                % must break: closing tags
+                "x</a>", "x" + brk + "/a>"
+                "</A>", brk + "/A>"
+                "</a", brk + "/a"
+                % must stay: math and ordinary text
+                "x<a+1", "x<a+1"
+                "x<a*b", "x<a*b"
+                "p<a-1", "p<a-1"
+                "x<a)/2", "x<a)/2"
                 "x<a/2", "x<a/2"
-                "<a/", "<a/"
-                "<a/>", "<a/>"
-                "x < y", "x < y"
-                "x<y", "x<y"
+                "x < a", "x < a"
+                "x < a + 1", "x < a + 1"
+                "a<b", "a<b"
                 "x<ab", "x<ab"
                 "x<a1", "x<a1"
+                "x<A", "x<A"
+                "<a", "<a"
+                "<a>", "<a>"
+                "<a/>", "<a/>"
+                "end<", "end<"
+                "<", "<"
+                "x < y", "x < y"
+                "x<y", "x<y"
                 "a</b", "a</b"
-                "a</", "a" + brk + "/"
+                "a</", "a</"
+                "</ab", "</ab"
                 };
             for k = 1:size(cases, 1)
                 testCase.verifyEqual(phasecont.internal.displayText(cases{k, 1}), ...
