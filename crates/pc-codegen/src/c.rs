@@ -265,8 +265,8 @@ fn nan_const() -> String {
 
 /// An entry with at least this many outputs that are the constant +0.0 clears `out` with a
 /// loop and stores only the other outputs. A dense Jacobian of a sparse model has thousands
-/// of zero entries, and one store statement each makes gcc -O2 slow: a 100-state model took
-/// 13 s for the Jacobian alone, and 1.6 s with the zeros cleared by a loop.
+/// of zero entries, and one store statement each makes gcc -O2 slow. Clearing the zeros with
+/// a loop makes the build about 10 times faster (200 states: 79 s to 7.5 s).
 const MIN_ZERO_OUTPUTS: usize = 16;
 
 /// Whether output `o` is the constant +0.0, so that `out[k] = o` (or `o + 0.0`) stores +0.0.

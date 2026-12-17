@@ -38,13 +38,17 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    your current folder still runs. Keep MATLAB in a folder you control (see
    below). A repo checkout or a build that puts the MEX file on the path has
    no private folder and gets no protection.
-2. **`pc-cli` and `#include`.** `pc-cli` follows `#include` to any local path,
-   including absolute paths and `..`, so running it on an untrusted `.ode`
-   file can show lines of other files on your machine in its diagnostics. On
-   Windows it refuses network, device, mapped-drive and reparse-point paths in
-   the part of an include path that the file supplies, and it does not check
-   the folder of the including file. The MATLAB toolbox refuses `#include`.
-   There is no restricted include mode yet.
+2. **`pc-cli` and `#include`.** `pc-cli` confines `#include`, and the
+   `model` key of a `dde-*` problem file, to the folder tree of the top file
+   (the problem file for `dde-*`), judged by canonical path so `..` and
+   symbolic links cannot leave it. Files inside that tree stay readable, and a
+   file in it can show lines of other files in the tree in its diagnostics, so
+   keep an untrusted model in its own folder. `--allow-outside-includes` lifts
+   the limit. On Windows it also refuses network, device, mapped-drive and
+   reparse-point paths in the part of an include path that the file supplies,
+   and it does not check the folder of the including file; a link inside the
+   tree that points to a network share is refused only after a metadata call
+   on it. The MATLAB toolbox refuses `#include`.
 3. **AOT compiler resources.** With `Codegen` set to `"aot"`, a model file,
    MAT file or session can make `mex` build a large C file. PhaseCont limits
    the emitted C to 16 MiB, the compiler time to 120 seconds per MATLAB process
