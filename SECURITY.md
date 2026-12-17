@@ -44,8 +44,11 @@ handled as vulnerabilities, but a way around a stated mitigation is.
 3. **AOT compiler resources.** With `Codegen` set to `"aot"`, a model file,
    MAT file or session can make `mex` build a large C file. PhaseCont limits
    the emitted C to 16 MiB, the compiler time to 120 seconds per MATLAB process
-   and the cache to 512 MiB, but it does not limit the memory the compiler
-   uses. It never deletes from the cache: once the cache holds 512 MiB, later
+   and the cache to 512 MiB, and the resident memory of the compiler process
+   tree to 1024 MiB, checked by sampling (about once a second, every 5 seconds
+   on Windows), so a compiler that allocates faster than that can pass the
+   limit before it is stopped. If the memory cannot be read, the limit is not
+   in force and PhaseCont warns with `phasecont:aot:memoryUnknown`. It never deletes from the cache: once the cache holds 512 MiB, later
    AOT builds fall back to the JIT until you clear the PhaseCont folder under
    `tempdir`. A killed MATLAB, or a compiler that cannot be stopped after a
    timeout, can leave a staging folder in that cache folder, which nothing
