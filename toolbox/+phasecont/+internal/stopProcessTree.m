@@ -105,13 +105,15 @@ end
 end
 
 function [root, reason] = windowsRoot(program, scratch)
-% The newest child of this MATLAB whose command line holds PROGRAM. Only a
+% The newest child of this MATLAB whose command line holds PROGRAM, leaving
+% out this PowerShell query itself (also a child of MATLAB). Only a
 % process id goes into the PowerShell text, and the match is made here.
 root = NaN;
 reason = "";
 script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + ...
     "Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + ...
-    string(feature("getpid")) + "' | ForEach-Object { [string]$_.ProcessId + " + ...
+    string(feature("getpid")) + "' | Where-Object { $_.ProcessId -ne $PID } | " + ...
+    "ForEach-Object { [string]$_.ProcessId + " + ...
     "[char]9 + [string]$_.CreationDate.Ticks + [char]9 + [string]$_.CommandLine }";
 encoded = matlab.net.base64encode(unicode2native(char(script), "UTF-16LE"));
 powershell = systemFile(fullfile("WindowsPowerShell", "v1.0", "powershell.exe"));
