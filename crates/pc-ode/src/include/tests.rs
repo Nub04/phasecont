@@ -1357,3 +1357,97 @@ fn windows_reparse_points_count_only_below_the_base() {
     let err = check_referenced_path(Path::new(""), &abs).unwrap_err();
     assert!(err.contains("reparse"), "{err}");
 }
+
+/// Loads `main.ode` of `tmp/proj` with the loader confined to `tmp/proj` (or not)
+/// and returns the diagnostics' codes and the display names of the loaded files.
+fn confined_load(tmp: &TempDir, confined: bool) -> (Vec<Code>, Vec<String>) {
+    let mut map = SourceMap::new();
+    let mut loader = FsLoader::new();
+    if confined {
+        loader.confine_to(tmp.0.join("proj"), "; HINT").unwrap();
+    }
+    let id = loader
+        .load_top(&mut map, tmp.0.join("proj/main.ode"))
+        .unwrap();
+    let (model, _) = parse(map.text(id), id);
+    let (_, diags) = resolve_includes(&model, id, &mut map, &mut loader);
+    (
+        codes(&diags),
+        diags.iter().map(|d| d.message.clone()).collect(),
+    )
+}
+
+#[test]
+fn confined_loader_allows_files_under_the_tree() {
+    let tmp = TempDir::new("conf-in");
+    tmp.write(
+        "proj/main.ode",
+        "#include sub/a.ode\n#include ./sub/../b.ode\nx'=a+b",
+    );
+    tmp.write("proj/sub/a.ode", "par a=1");
+    tmp.write("proj/b.ode", "par b=2");
+    let (codes, msgs) = confined_load(&tmp, true);
+    assert!(codes.is_empty(), "{msgs:?}");
+}
+
+#[test]
+fn confined_loader_refuses_dot_dot_and_absolute_paths_outside() {
+    let tmp = TempDir::new("conf-out");
+    tmp.write("outside.ode", "par o=1");
+    let abs = tmp.0.join("outside.ode");
+    tmp.write(
+        "proj/main.ode",
+        &format!("#include ../outside.ode\n#include {}\nx'=1", abs.display()),
+    );
+    for confined in [true, false] {
+        let (codes, msgs) = confined_load(&tmp, confined);
+        if confined {
+            assert_eq!(codes, [INCLUDE_UNREADABLE, INCLUDE_UNREADABLE], "{msgs:?}");
+            for m in &msgs {
+                assert!(
+                    m.contains("outside the folder tree") && m.contains("HINT"),
+                    "{m}"
+                );
+            }
+        } else {
+            assert!(codes.is_empty(), "{msgs:?}");
+        }
+    }
+}
+
+#[test]
+fn confined_loader_does_not_tell_whether_an_outside_file_exists() {
+    let tmp = TempDir::new("conf-miss");
+    tmp.write("proj/main.ode", "#include ../nope.ode\nx'=1");
+    let (_, msgs) = confined_load(&tmp, true);
+    assert!(msgs[0].contains("outside the folder tree"), "{msgs:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn confined_loader_refuses_a_symlink_that_leaves_the_tree() {
+    let tmp = TempDir::new("conf-link");
+    tmp.write("outside/x.ode", "par o=1");
+    tmp.write("proj/real/y.ode", "par y=1");
+    tmp.write(
+        "proj/main.ode",
+        "#include out/x.ode\n#include inner/y.ode\nx'=1",
+    );
+    std::os::unix::fs::symlink(tmp.0.join("outside"), tmp.0.join("proj/out")).unwrap();
+    // A link that stays inside the tree is fine.
+    std::os::unix::fs::symlink("real", tmp.0.join("proj/inner")).unwrap();
+    let (codes, msgs) = confined_load(&tmp, true);
+    assert_eq!(codes, [INCLUDE_UNREADABLE], "{msgs:?}");
+    assert!(msgs[0].contains("outside the folder tree"), "{msgs:?}");
+    let (codes, msgs) = confined_load(&tmp, false);
+    assert!(codes.is_empty(), "{msgs:?}");
+}
+
+#[test]
+fn confine_to_fails_for_a_missing_root() {
+    let tmp = TempDir::new("conf-root");
+    let err = FsLoader::new()
+        .confine_to(tmp.0.join("nope"), "")
+        .unwrap_err();
+    assert!(err.contains("nope"), "{err}");
+}

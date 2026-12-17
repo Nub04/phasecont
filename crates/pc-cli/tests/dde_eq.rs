@@ -99,8 +99,16 @@ fn the_model_path_is_relative_to_the_problem_file() {
         r#"{"model":"../logistic.ode","params":{},"x0":[0.8],"n":10,"re_min":-1.0}"#,
     )
     .unwrap();
-    // Run from another directory than the one that holds the model.
-    let o = run(&sub, &["dde-eq", &file.to_string_lossy()]);
+    // Run from another directory than the one that holds the model. The model is
+    // outside the folder tree of the problem file, which needs the option.
+    let o = run(
+        &sub,
+        &[
+            "dde-eq",
+            "--allow-outside-includes",
+            &file.to_string_lossy(),
+        ],
+    );
     assert_eq!(code(&o), 0, "{}", stderr(&o));
 }
 
@@ -222,4 +230,90 @@ fn the_other_commands_still_refuse_a_delay() {
     let o = run(&scratch(), &["cont", &model, &cont]);
     assert_eq!(code(&o), 1, "{}", stderr(&o));
     assert!(stderr(&o).contains("delay"), "{}", stderr(&o));
+}
+
+/// A fresh folder tree for the confinement tests: `<tag>/proj` holds the problem file and
+/// `<tag>/outside.ode` is a model outside it. Returns the tree.
+fn tree(tag: &str) -> PathBuf {
+    let dir = scratch().join(tag);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("proj/sub")).unwrap();
+    std::fs::write(dir.join("outside.ode"), LOGISTIC).unwrap();
+    std::fs::write(dir.join("proj/sub/inside.ode"), LOGISTIC).unwrap();
+    dir
+}
+
+/// Writes a problem file in `<dir>/proj` naming `model`, and runs `dde-eq` on it.
+fn run_model(dir: &Path, model: &str, flag: bool) -> std::process::Output {
+    let text = format!(
+        r#"{{"model":{},"params":{{}},"x0":[0.8],"n":10,"re_min":-1.0}}"#,
+        serde_json::to_string(model).unwrap()
+    );
+    let file = dir.join("proj/p.json");
+    std::fs::write(&file, text).unwrap();
+    let file = file.to_string_lossy().into_owned();
+    if flag {
+        run(dir, &["dde-eq", "--allow-outside-includes", &file])
+    } else {
+        run(dir, &["dde-eq", &file])
+    }
+}
+
+#[test]
+fn the_model_key_may_name_a_file_under_the_problem_folder() {
+    let dir = tree("conf_in");
+    let o = run_model(&dir, "sub/inside.ode", false);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}
+
+#[test]
+fn the_model_key_cannot_leave_the_problem_folder_without_the_option() {
+    let dir = tree("conf_out");
+    let abs = dir.join("outside.ode").to_string_lossy().into_owned();
+    for model in ["../outside.ode", "sub/../../outside.ode", abs.as_str()] {
+        let o = run_model(&dir, model, false);
+        assert_eq!(code(&o), 1, "{model}: {}", stderr(&o));
+        let e = stderr(&o);
+        assert!(e.contains("outside the folder tree"), "{model}: {e}");
+        assert!(e.contains("--allow-outside-includes"), "{model}: {e}");
+        assert!(stdout(&o).is_empty(), "{model}: {}", stdout(&o));
+        let o = run_model(&dir, model, true);
+        assert_eq!(code(&o), 0, "{model} with the option: {}", stderr(&o));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_model_key_cannot_follow_a_link_out_of_the_problem_folder() {
+    let dir = tree("conf_link");
+    std::os::unix::fs::symlink(dir.join("outside.ode"), dir.join("proj/link.ode")).unwrap();
+    let o = run_model(&dir, "link.ode", false);
+    assert_eq!(code(&o), 1, "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("outside the folder tree"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run_model(&dir, "link.ode", true);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}
+
+#[test]
+fn an_include_in_the_model_is_limited_to_the_problem_folder_too() {
+    let dir = tree("conf_inc");
+    std::fs::write(dir.join("lib.ode"), "par tau=1\n").unwrap();
+    std::fs::write(
+        dir.join("proj/m.ode"),
+        "#include ../lib.ode\npar r=1.5\nx'=r*x*(1-delay(x,tau))\ndone\n",
+    )
+    .unwrap();
+    let o = run_model(&dir, "m.ode", false);
+    assert_eq!(code(&o), 1, "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("outside the folder tree"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run_model(&dir, "m.ode", true);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
 }

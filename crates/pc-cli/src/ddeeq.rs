@@ -19,7 +19,7 @@ use pc_ode::{Expanded, Severity};
 use serde_json::{Map, Value, json};
 
 use crate::text::to_stderr_lines;
-use crate::{load_file, out, text};
+use crate::{load_file_in, out, text};
 
 /// Exit code for an unreadable or invalid problem file, and for a problem the engine
 /// refuses as `BadProblem`.
@@ -140,7 +140,7 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
         eprintln!("{message}");
         return Err(ExitCode::from(1));
     }
-    let (map, loaded) = load_file(&model_path)?;
+    let (map, loaded) = load_file_in(&model_path, base, true)?;
     to_stderr_lines(&text::diagnostics(&map, &loaded));
     if loaded
         .diagnostics

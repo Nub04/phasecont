@@ -20,16 +20,42 @@ mod licenses;
 mod pe;
 mod text;
 
+use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, HELP, USAGE, parse_args};
 use pc_cli::session::{ReplayOptions, Session, replay};
 use pc_ode::{Expanded, FsLoader, Severity, SourceMap, load_expanded};
 
+/// The option that lifts the limit on where `#include` and the `model` key may read.
+pub(crate) const ALLOW_OUTSIDE: &str = "--allow-outside-includes";
+
+/// Set when `--allow-outside-includes` was given.
+static ALLOW_OUTSIDE_INCLUDES: AtomicBool = AtomicBool::new(false);
+
+/// Removes `--allow-outside-includes` from the arguments (before a `--`), so it works
+/// with every command, and records it. Returns the other arguments.
+fn take_allow_outside(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let mut rest = Vec::new();
+    let mut plain = false;
+    for arg in args {
+        if !plain && arg == "--" {
+            plain = true;
+        }
+        if !plain && arg == ALLOW_OUTSIDE {
+            ALLOW_OUTSIDE_INCLUDES.store(true, Ordering::Relaxed);
+        } else {
+            rest.push(arg);
+        }
+    }
+    rest
+}
+
 fn main() -> ExitCode {
-    match parse_args(std::env::args_os().skip(1)) {
+    match parse_args(take_allow_outside(std::env::args_os().skip(1))) {
         Ok(Command::Help) => out(HELP, 0),
 
         Ok(Command::ToolHelp(text)) => out(text, 0),
@@ -126,11 +152,37 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     }
 }
 
-/// Reads and loads `file` and its includes. An unreadable file prints a
+/// Reads and loads `file` and its includes. Includes are limited to the folder tree of
+/// `file` unless `--allow-outside-includes` was given. An unreadable file prints a
 /// message on stderr and gives exit code 1 as the error.
 fn load_file(file: &Path) -> Result<(SourceMap, Expanded), ExitCode> {
+    load_file_in(file, file.parent().unwrap_or(Path::new("")), false)
+}
+
+/// Like [`load_file`], with the include limit set to the folder tree `root`. When
+/// `check_top` is true the top file must lie under `root` too (the `model` key of a
+/// problem file); otherwise the user named it and it may be anywhere.
+fn load_file_in(
+    file: &Path,
+    root: &Path,
+    check_top: bool,
+) -> Result<(SourceMap, Expanded), ExitCode> {
     let mut map = SourceMap::new();
     let mut loader = FsLoader::new();
+    if !ALLOW_OUTSIDE_INCLUDES.load(Ordering::Relaxed) {
+        let hint = format!("; pass {ALLOW_OUTSIDE} to allow files outside it");
+        let limited = loader.confine_to(root, &hint).and_then(|()| {
+            if check_top {
+                loader.check_inside(file)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(e) = limited {
+            text::to_stderr(&format!("pc-cli: cannot read {e}\n"));
+            return Err(ExitCode::from(1));
+        }
+    }
     // One read path for the top file and its includes: strict UTF-8, so
     // invalid bytes are a read error, never replaced.
     let top = match loader.load_top(&mut map, file) {

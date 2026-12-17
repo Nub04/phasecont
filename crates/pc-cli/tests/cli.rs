@@ -7,7 +7,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::process::Command;
 
 use common::{code, run, stderr, stdout};
@@ -376,4 +375,79 @@ fn non_utf8_top_path_still_resolves_relative_includes() {
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
     assert!(stdout(&o).contains("states: 1\n"), "{}", stdout(&o));
+}
+
+/// `parse` on `<tag>/proj/top.ode` with `include` as the line that follows `x'=-x`.
+/// The folder `<tag>` also holds `outside.ode`.
+fn include_case(tag: &str, include: &str, flag: bool) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("pc-cli-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("proj/sub")).unwrap();
+    std::fs::write(dir.join("outside.ode"), "par o=1\n").unwrap();
+    std::fs::write(dir.join("proj/sub/in.ode"), "par i=1\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("outside.ode"), dir.join("proj/link.ode")).unwrap();
+    let include = include.replace("OUTSIDE", &dir.join("outside.ode").to_string_lossy());
+    std::fs::write(
+        dir.join("proj/top.ode"),
+        format!("x'=-x\n{include}\ndone\n"),
+    )
+    .unwrap();
+    let top = dir.join("proj/top.ode");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pc-cli"));
+    cmd.arg("parse");
+    if flag {
+        cmd.arg("--allow-outside-includes");
+    }
+    let o = cmd.arg(&top).current_dir(&dir).output().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    o
+}
+
+#[test]
+fn parse_loads_an_include_under_the_tree_of_the_top_file() {
+    let o = include_case("inc-in", "#include sub/in.ode", false);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+}
+
+#[test]
+fn parse_refuses_includes_outside_the_tree_unless_allowed() {
+    let mut cases = vec![
+        "#include ../outside.ode",
+        "#include sub/../../outside.ode",
+        "#include OUTSIDE",
+    ];
+    if cfg!(unix) {
+        cases.push("#include link.ode");
+    }
+    for (i, include) in cases.into_iter().enumerate() {
+        let o = include_case(&format!("inc-out{i}"), include, false);
+        assert_ne!(code(&o), 0, "{include}: {}{}", stdout(&o), stderr(&o));
+        let text = format!("{}{}", stdout(&o), stderr(&o));
+        assert!(
+            text.contains("outside the folder tree"),
+            "{include}: {text}"
+        );
+        assert!(
+            text.contains("--allow-outside-includes"),
+            "{include}: {text}"
+        );
+        let o = include_case(&format!("inc-allow{i}"), include, true);
+        assert_eq!(
+            code(&o),
+            0,
+            "{include} with the option: {}{}",
+            stdout(&o),
+            stderr(&o)
+        );
+    }
+}
+
+#[test]
+fn the_option_works_after_the_command_and_is_listed_in_help() {
+    let o = Command::new(env!("CARGO_BIN_EXE_pc-cli"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(stdout(&o).contains("--allow-outside-includes"));
 }
