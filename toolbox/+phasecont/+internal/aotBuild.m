@@ -100,14 +100,24 @@ end
 args = [driver, "-R2018a", "-silent", string(flagArgs), "-output", output, ...
     sourceName, output + "_stub.c"];
 [timeout, account] = phasecont.internal.aotCompileBudget();
-job = phasecont.internal.runBounded(args, emitDir, timeout, true);
+% The compiler tree gets MAX_COMPILER_MIB of resident memory (value not
+% owner-confirmed). Normal models use well under 100 MiB, and gcc used
+% about 1.4 GB for 1 MB of C text of the worst shape that was tried.
+MAX_COMPILER_MIB = 1024;
+job = phasecont.internal.runBounded(args, emitDir, timeout, true, MAX_COMPILER_MIB);
 clear account
-if job.TimedOut
+if job.TimedOut || job.MemoryExceeded
     if job.KillIncomplete
         stage("keep") = true;
     end
+end
+if job.TimedOut
     error("phasecont:aot:compile", ...
         "mex exhausted the remaining %.2f seconds of compiler time: %s", timeout, job.Output);
+elseif job.MemoryExceeded
+    error("phasecont:aot:compile", ...
+        "The compiler used more than %d MiB (%.0f MiB seen) and was stopped: %s", ...
+        MAX_COMPILER_MIB, job.PeakMiB, job.Output);
 elseif job.Status ~= 0
     error("phasecont:aot:compile", "mex exited with status %d: %s", job.Status, job.Output);
 end

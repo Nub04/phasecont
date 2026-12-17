@@ -1,13 +1,31 @@
-function r = runBounded(argv, folder, timeout, requireLimit)
+function r = runBounded(argv, folder, timeout, requireLimit, memoryLimit)
 %RUNBOUNDED Run a program in a folder and stop it after a time limit.
 %   R = phasecont.internal.runBounded(ARGV, FOLDER, TIMEOUT) runs the
 %   program ARGV(1) with the arguments ARGV(2:end) in FOLDER. It waits at
 %   most TIMEOUT seconds. When the limit passes it stops the program and
 %   every process the program started, then returns.
 %
+%   R = phasecont.internal.runBounded(ARGV, FOLDER, TIMEOUT, REQUIRELIMIT,
+%   MEMORYLIMIT) also stops the program, and what it started, when the sum
+%   of their resident memory passes MEMORYLIMIT MiB (Inf, the default, sets
+%   no limit). Only a caller inside the toolbox uses it (aotBuild, for the
+%   compiler). The sum comes from phasecont.internal.processTreeMemory about
+%   once a second, or every 5 s on Windows, where one query takes 1.4 to
+%   2.1 s and the query is stopped after 10 s. It is a sample, so a program that allocates faster than that
+%   passes the limit unseen, and a sample that cannot be read counts for
+%   nothing. After 5 samples in a row that cannot be read (no ps, a blocked
+%   PowerShell) the call warns once with phasecont:aot:memoryUnknown and
+%   sets R.MemoryUnknown, since the limit is then not in force. The time
+%   limit is checked as before, between samples (a Windows sample blocks it
+%   for 10 s at most). The wait
+%   loop and the stop are those of the time limit.
+%
 %   R has the fields Status (the exit code, -1 when the program had to be
 %   stopped), Output (what the program printed, standard output and error
-%   together), TimedOut (true when the limit stopped it), KillIncomplete
+%   together), TimedOut (true when the limit stopped it), MemoryExceeded
+%   (true when the memory limit stopped it), MemoryUnknown (true when 5
+%   samples in a row could not be read), PeakMiB (the largest sum read,
+%   NaN when none was), KillIncomplete
 %   (true when the limit stopped it but the processes it started could not
 %   be found and may still run, so a caller must not delete the files they
 %   write to) and Command (the command line, for display).
@@ -47,6 +65,7 @@ arguments
     folder (1,1) string {mustBeNonmissing}
     timeout (1,1) double {mustBePositive}
     requireLimit (1,1) logical = false
+    memoryLimit (1,1) double {mustBePositive} = Inf
 end
 
 % Both routes get the absolute path. A bare name given to SYSTEM after the cd
@@ -58,10 +77,11 @@ end
 argv(1) = program;
 command = quote(argv(1)) + strjoin(" " + argv(2:end), "");
 r = struct("Status", -1, "Output", "", "TimedOut", false, ...
+    "MemoryExceeded", false, "MemoryUnknown", false, "PeakMiB", NaN, ...
     "KillIncomplete", false, "Command", command);
 
 if ~usejava("jvm")
-    if requireLimit
+    if requireLimit || ~isinf(memoryLimit)
         error("phasecont:internal:noTimeout", "Cannot enforce the process time limit without Java.");
     end
     if ~isinf(timeout)
@@ -87,7 +107,7 @@ try
     builder.redirectOutput(java.io.File(char(outFile)));
     proc = builder.start();
 catch err
-    if requireLimit
+    if requireLimit || ~isinf(memoryLimit)
         deleteFile(outFile);
         rethrow(err);
     end
@@ -110,17 +130,46 @@ catch
 end
 
 clock = tic;
+interval = 1;
+if ispc
+    interval = 5;
+end
+nextSample = interval;
+sampleState = struct();
+unreadable = 0;
 while proc.isAlive()
     if toc(clock) >= timeout
         r.TimedOut = true;
         r.KillIncomplete = ~stopTree(proc, argv(1), folder);
         break
     end
+    if ~isinf(memoryLimit) && toc(clock) >= nextSample
+        [mib, sampleState] = phasecont.internal.processTreeMemory( ...
+            proc, argv(1), folder, sampleState);
+        nextSample = toc(clock) + interval;
+        if isnan(mib)
+            unreadable = unreadable + 1;
+            if unreadable == 5
+                r.MemoryUnknown = true;
+                warning("phasecont:aot:memoryUnknown", ...
+                    "The memory of ""%s"" could not be read 5 times in a row, so its memory limit is not in force.", ...
+                    argv(1));
+            end
+        else
+            unreadable = 0;
+            r.PeakMiB = max([r.PeakMiB, mib]);
+            if mib > memoryLimit
+                r.MemoryExceeded = true;
+                r.KillIncomplete = ~stopTree(proc, argv(1), folder);
+                break
+            end
+        end
+    end
     pause(0.05);
 end
 try
     proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
-    if ~proc.isAlive() && ~r.TimedOut
+    if ~proc.isAlive() && ~r.TimedOut && ~r.MemoryExceeded
         r.Status = double(proc.exitValue());
     end
 catch
