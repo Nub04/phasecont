@@ -137,7 +137,10 @@ pub(crate) fn load_dde(problem_file: &Path, model: &str) -> Result<(Expanded, Ir
     };
     let base = problem_file.parent().unwrap_or(Path::new(""));
     if let Err(message) = pc_ode::include::check_referenced_path(base, model) {
-        eprintln!("{message}");
+        text::to_stderr(&format!(
+            "pc-cli: cannot read {}: {message}\n",
+            model_path.display()
+        ));
         return Err(ExitCode::from(1));
     }
     let (map, loaded) = load_file_in(&model_path, base, true)?;

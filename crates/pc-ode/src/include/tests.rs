@@ -1394,10 +1394,17 @@ fn confined_loader_allows_files_under_the_tree() {
 fn confined_loader_refuses_dot_dot_and_absolute_paths_outside() {
     let tmp = TempDir::new("conf-out");
     tmp.write("outside.ode", "par o=1");
-    let abs = tmp.0.join("outside.ode");
+    // Forward slashes: past the first line, a backslash in a `#` line
+    // carries the comment onto the next line (as in XPPAUT), so a Windows
+    // path written with backslashes would name `C:` only.
+    let abs = tmp
+        .0
+        .join("outside.ode")
+        .to_string_lossy()
+        .replace('\\', "/");
     tmp.write(
         "proj/main.ode",
-        &format!("#include ../outside.ode\n#include {}\nx'=1", abs.display()),
+        &format!("#include ../outside.ode\n#include {abs}\nx'=1"),
     );
     for confined in [true, false] {
         let (codes, msgs) = confined_load(&tmp, confined);

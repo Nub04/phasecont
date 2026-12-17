@@ -387,8 +387,9 @@ fn include_case(tag: &str, include: &str, flag: bool) -> std::process::Output {
     std::fs::write(dir.join("proj/sub/in.ode"), "par i=1\n").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.join("outside.ode"), dir.join("proj/link.ode")).unwrap();
-    // Forward slashes: in a .ode file a backslash ends the `#include` name,
-    // so a Windows path written with backslashes would name `C:` only.
+    // Forward slashes: past the first line, a backslash in a `#` line
+    // carries the comment onto the next line (as in XPPAUT), so a Windows
+    // path written with backslashes would name `C:` only.
     let outside = dir.join("outside.ode").to_string_lossy().replace('\\', "/");
     let include = include.replace("OUTSIDE", &outside);
     std::fs::write(
