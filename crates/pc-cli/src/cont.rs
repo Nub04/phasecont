@@ -69,9 +69,23 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
     } else {
         Evaluator::Jit
     };
-    let source = pc_engine::ModelSource::Tree {
-        model: loaded.expanded.into(),
-        info: loaded.info.into(),
+    // The IR that `prepare` lowered is the one the worker would lower again, so hand it
+    // over. `--fallback` builds its interpreter from the tree, so it keeps the tree. The CLI
+    // never carries a delay IR, so `lower` is the right lowering for the worker too.
+    let source = if fallback {
+        pc_engine::ModelSource::Tree {
+            model: loaded.expanded.into(),
+            info: loaded.info.into(),
+        }
+    } else {
+        pc_engine::ModelSource::Lowered {
+            lowered: std::sync::Arc::new(pc_engine::Lowered::new(
+                &loaded.expanded,
+                &loaded.info,
+                ir,
+            )),
+            interp: None,
+        }
     };
     let mut run = Run::start(problem.into_spec(source, evaluator));
     // `join` would consume the run and with it the branches, so block on `wait`, which joins
