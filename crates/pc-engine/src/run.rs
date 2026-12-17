@@ -1350,7 +1350,10 @@ impl Run {
         self.poll()
     }
 
-    fn wait(&mut self) {
+    /// Blocks until the worker has ended, without consuming the run, so the branches stay
+    /// readable afterwards. Safe to call more than once; `Drop` calls it again as a no-op.
+    /// If the worker thread died outside its panic catch, the state becomes `Panicked`.
+    pub fn wait(&mut self) {
         if let Some(h) = self.handle.take() {
             // The body catches panics itself; an error here would mean the thread
             // died outside it, and the state would still say Running.

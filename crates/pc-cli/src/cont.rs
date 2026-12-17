@@ -73,16 +73,11 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
         model: loaded.expanded.into(),
         info: loaded.info.into(),
     };
-    let run = Run::start(problem.into_spec(source, evaluator));
-    // `join` would consume the run and with it the branches, so wait by polling. The worker
-    // sets the final state last; dropping `run` after the report joins the thread.
-    let state = loop {
-        let st = run.poll().state;
-        if st != RunState::Running {
-            break st;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    };
+    let mut run = Run::start(problem.into_spec(source, evaluator));
+    // `join` would consume the run and with it the branches, so block on `wait`, which joins
+    // the worker thread and keeps the run. The worker sets the final state last.
+    run.wait();
+    let state = run.poll().state;
     report(&run, &state)
 }
 
