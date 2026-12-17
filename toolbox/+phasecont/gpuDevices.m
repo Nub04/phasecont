@@ -20,7 +20,7 @@ function [devices, backends] = gpuDevices()
 %
 %   The first call loads the GPU libraries, which can take a moment. A
 %   missing library only changes the State of its backend.
-raw = jsondecode(string(pckern("ens_devices")));
+raw = jsondecode(string(phasecont.internal.gateway("ens_devices")));
 
 d = phasecont.internal.jsonRows(raw.devices, ...
     ["backend" "index" "name" "driver" "fp32" "fp64" "memory_bytes"]);

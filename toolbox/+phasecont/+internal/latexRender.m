@@ -14,7 +14,7 @@ arguments
     json (1,1) string {mustBeNonmissing}
 end
 
-out = pckern("latex", char(kind), char(json));
+out = phasecont.internal.gateway("latex", char(kind), char(json));
 r = jsondecode(out);
 if ~r.ok
     e = r.error;

@@ -27,7 +27,7 @@ if m.IsMap
     opts = char("{""iterate"":" + phasecont.internal.num2json(iterate) + "}");
 end
 try
-    J = pckern("model_jacobian", m.Id, u(:), p(:), opts);
+    J = phasecont.internal.gateway("model_jacobian", m.Id, u(:), p(:), opts);
 catch err
     if ~startsWith(err.identifier, "phasecont:engine:")
         rethrow(err);

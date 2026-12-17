@@ -339,7 +339,7 @@ end
 % The engine: parse and lower under the limits, then free the handle.
 summary = struct("states", NaN, "parameters", NaN, "functions", NaN, ...
     "aux", NaN, "LongestLine", longest);
-if exist("pckern", "file") ~= 3
+if ~phasecont.internal.hasGateway()
     phasecont.internal.displayError("phasecont:scan:noEngine", ...
         "pckern.%s is not on the MATLAB path. Add the folder that holds it.", ...
         mexext);
@@ -351,7 +351,7 @@ engineOptions = struct("name", {}, "value", {});
 infoError = "";
 compileRefusal = [];
 try
-    [id, diag, msg] = pckern("model_from_ode", char(text));
+    [id, diag, msg] = phasecont.internal.gateway("model_from_ode", char(text));
     if id == 0
         refusal = string(msg);
     end
@@ -362,7 +362,7 @@ if id ~= 0
     % The @ options the engine recorded, which the text pass can miss: an
     % option on a line that a backslash joins to an '@' line, for example.
     try
-        info = jsondecode(pckern("model_info", id));
+        info = jsondecode(phasecont.internal.gateway("model_info", id));
         if isfield(info, "options") && ~isempty(info.options)
             opts = info.options;
             if iscell(opts)
@@ -379,7 +379,7 @@ if id ~= 0
         infoError = string(err.message);
     end
     try
-        pckern("free", id);
+        phasecont.internal.gateway("free", id);
     catch
     end
 end

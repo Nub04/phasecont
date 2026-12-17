@@ -34,7 +34,7 @@ classdef sessionCodec
             [r, c] = size(a);
             coded = false;
             if compress && ~isempty(a)
-                b = pckern("codec", "encode", a);
+                b = phasecont.internal.gateway("codec", "encode", a);
                 if numel(b) < 8*numel(a)
                     s = struct("shape", [r c], ...
                         "xor1", string(matlab.net.base64encode(b)));
@@ -703,7 +703,7 @@ classdef sessionCodec
                     shape(1), shape(2), n, 9*n, numel(bytes));
             end
             try
-                a = pckern("codec", "decode", bytes, shape(1), shape(2));
+                a = phasecont.internal.gateway("codec", "decode", bytes, shape(1), shape(2));
             catch err
                 if err.identifier == "phasecont:engine:load"
                     rethrow(err);

@@ -96,7 +96,7 @@ classdef Model < handle
                 % only the name. Use Model.fromSource rather than this option.
                 options.Source (1,1) string = string(missing)
             end
-            if exist("pckern", "file") ~= 3
+            if ~phasecont.internal.hasGateway()
                 phasecont.internal.displayError("phasecont:engine:load", ...
                     "pckern.%s is not on the MATLAB path. Add the folder " + ...
                     "that holds the PhaseCont binaries to the path.", mexext);
@@ -172,9 +172,9 @@ classdef Model < handle
             single = isempty(x) || (isvector(x) && (numel(x) == n || n ~= 1));
             if single
                 if haveT
-                    f = pckern("model_rhs", obj.Id, double(x), p, double(t));
+                    f = phasecont.internal.gateway("model_rhs", obj.Id, double(x), p, double(t));
                 else
-                    f = pckern("model_rhs", obj.Id, double(x), p);
+                    f = phasecont.internal.gateway("model_rhs", obj.Id, double(x), p);
                 end
                 f = f(:);
                 return
@@ -185,9 +185,9 @@ classdef Model < handle
                     n, size(x, 1));
             end
             if haveT
-                f = pckern("model_rhs_batch", obj.Id, double(x), p, double(t));
+                f = phasecont.internal.gateway("model_rhs_batch", obj.Id, double(x), p, double(t));
             else
-                f = pckern("model_rhs_batch", obj.Id, double(x), p);
+                f = phasecont.internal.gateway("model_rhs_batch", obj.Id, double(x), p);
             end
         end
 
@@ -196,7 +196,7 @@ classdef Model < handle
                 return
             end
             try
-                pckern("free", obj.Id);
+                phasecont.internal.gateway("free", obj.Id);
             catch err
                 if err.identifier ~= "phasecont:engine:badHandle"
                     phasecont.internal.displayWarning("phasecont:model:freeFailed", "%s", err.message);
@@ -243,7 +243,7 @@ classdef Model < handle
         end
 
         function info = engineInfo(obj)
-            info = jsondecode(pckern("model_info", obj.Id));
+            info = jsondecode(phasecont.internal.gateway("model_info", obj.Id));
         end
 
         function tf = firstNotice(obj, key)
@@ -481,7 +481,7 @@ classdef Model < handle
             % Parse, compile and read back the model for obj.Source.
             text = obj.Source;
             file = obj.File;
-            [id, diag, msg] = pckern("model_from_ode", char(text));
+            [id, diag, msg] = phasecont.internal.gateway("model_from_ode", char(text));
             d = jsondecode(diag);
             entries = phasecont.Model.toStructs(d.diagnostics);
             if id == 0
@@ -515,7 +515,7 @@ classdef Model < handle
             try
                 % A delay model has no AOT route; use the JIT without a warning.
                 isDelay = false;
-                first = jsondecode(pckern("model_info", id));
+                first = jsondecode(phasecont.internal.gateway("model_info", id));
                 if isfield(first, "delay")
                     isDelay = logical(first.delay);
                 end
@@ -542,13 +542,13 @@ classdef Model < handle
                 % The AOT build only emits the C text, so after a failed
                 % attempt the JIT is built here like for any other model.
                 if obj.Evaluator ~= "aot"
-                    pckern("model_compile", id, ...
+                    phasecont.internal.gateway("model_compile", id, ...
                         sprintf('{"evaluator":"%s"}', obj.Evaluator));
                 end
-                info = jsondecode(pckern("model_info", id));
+                info = jsondecode(phasecont.internal.gateway("model_info", id));
             catch err
                 try
-                    pckern("free", id);
+                    phasecont.internal.gateway("free", id);
                 catch
                 end
                 rethrow(err);
@@ -615,7 +615,7 @@ classdef Model < handle
                     return
                 end
                 try
-                    pckern("model_compile", id, jsonencode( ...
+                    phasecont.internal.gateway("model_compile", id, jsonencode( ...
                         struct("evaluator", "aot", "aot_lib", char(lib))));
                     ok = true;
                     aot = built;
