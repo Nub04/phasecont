@@ -79,6 +79,8 @@ lib = string(fullfile(dest, output + "." + mexext));
 info = struct("Compiler", name, "Version", version, "Flags", flags, ...
     "Library", lib);
 if isfile(lib)
+    phasecont.internal.aotCacheStamp(dest);
+    rememberKey(key);
     return
 end
 
@@ -115,18 +117,23 @@ closeLock = onCleanup(@() lockFile.close());
 channel = lockFile.getChannel();
 lock = channel.lock(); %#ok<NASGU>
 if isfile(lib)
+    phasecont.internal.aotCacheStamp(dest);
+    rememberKey(key);
     return
 end
 built = fullfile(emitDir, output + "." + mexext);
 candidate = dir(built);
-% Cache keys contain an underscore; private staging directory names are
-% arbitrary, so count only folders with the actual digest-key prefix.
-cached = dir(fullfile(root, "*", "pcaot_*." + mexext));
-paths = string({cached.folder});
-[~, folders] = fileparts(paths);
-persisted = ~cellfun(@isempty, regexp(cellstr(folders), '^[0-9a-f]{80}_', 'once'));
-if isempty(candidate) || sum([cached(persisted).bytes]) + candidate.bytes > 512 * 1024^2
-    error("phasecont:aot:compile", "Compiled library missing or cache exceeds 512 MiB.");
+if isempty(candidate)
+    error("phasecont:aot:compile", "Compiled library missing.");
+end
+% Reap staging folders left by dead processes, then make room by deleting
+% the least recently used libraries. The folder being admitted and the
+% keys this process loaded are never deleted. When that frees too little,
+% the library is not cached and the caller uses the JIT.
+fits = phasecont.internal.aotCacheTrim(root, 512 * 1024^2, candidate.bytes, ...
+    [key, rememberKey()]);
+if ~fits
+    error("phasecont:aot:compile", "Cache exceeds 512 MiB and no library can be evicted.");
 end
 if ~isfolder(dest)
     mkdir(dest);
@@ -138,6 +145,21 @@ phasecont.internal.aotPublish(built, lib);
 if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);
 end
+phasecont.internal.aotCacheStamp(dest);
+rememberKey(key);
+end
+
+function keys = rememberKey(key)
+% The keys this MATLAB process has built or found in the cache. Their
+% libraries may be loaded, so the eviction never deletes them.
+persistent seen
+if isempty(seen)
+    seen = strings(1, 0);
+end
+if nargin > 0 && ~any(seen == key)
+    seen(end + 1) = key;
+end
+keys = seen;
 end
 
 function writeText(file, text)
