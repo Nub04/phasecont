@@ -325,7 +325,7 @@ jobs:
           test "$(ls build/PhaseCont-*.mltbx | grep -Evc -- '-(win64|glnxa64|maca64|maci64)\.mltbx$')" -eq 1
       - name: Check the package metadata
         run: |
-          # The minimum release and the four platform folders of the package.
+          # The minimum release and the four platform engine folders of the package.
           # A .mltbx is a zip file.
           mkdir unpacked
           cp build/PhaseCont-*.mltbx unpacked/all.zip
@@ -334,7 +334,8 @@ jobs:
           grep 'start=' metadata/systemRequirements.xml
           grep -q 'start=.R2025b.' metadata/systemRequirements.xml
           for arch in win64 glnxa64 maca64 maci64; do
-            test -d "fsroot/bin/$arch"
+            test -f "fsroot/+phasecont/+internal/+gw$arch/call.m"
+            test -n "$(ls fsroot/+phasecont/+internal/+gw$arch/private/pckern.mex*)"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
