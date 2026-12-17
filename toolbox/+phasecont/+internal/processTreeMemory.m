@@ -164,7 +164,7 @@ cleanup = onCleanup(@() deleteQuietly(file));
 try
     list = java.util.ArrayList();
     for k = 1:numel(argv)
-        list.add(char(argv(k)));
+        list.add(string(argv(k)));     % a one-character char would go in as a Character
     end
     builder = java.lang.ProcessBuilder(list);
     builder.redirectErrorStream(true);

@@ -97,9 +97,9 @@ end
 outFile = string(tempname(char(folder))) + ".txt";
 try
     list = java.util.ArrayList();
-    list.add(char(argv(1)));
+    list.add(string(argv(1)));     % a one-character char would go in as a Character
     for k = 2:numel(argv)
-        list.add(char(argv(k)));
+        list.add(string(argv(k)));     % a one-character char would go in as a Character
     end
     builder = java.lang.ProcessBuilder(list);
     builder.directory(java.io.File(char(folder)));

@@ -389,7 +389,7 @@ classdef RunBoundedTest < matlab.unittest.TestCase
             % macOS the sleep is a child process; on Windows it is the same process.
             if ispc
                 argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", ...
-                    "$a = 'x' * 150000000; Start-Sleep -Seconds 60"];
+                    "$a = [string]::new([char]'x', 150000000); Start-Sleep -Seconds 60"];
             else
                 argv = ["awk", "BEGIN { s = ""x""; while (length(s) < 100000000) s = s s; system(""sleep 60"") }"];
             end

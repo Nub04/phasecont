@@ -77,8 +77,8 @@ classdef ScanModelTest < matlab.unittest.TestCase
             ideo = string(char(12288));
             cases = {
                 % must break: every opening tag form with attributes
-                "<a href=x>go</a>", brk + "a href=x>go</a>"
-                "<a href=""matlab:disp(1)"">x</a>", brk + "a href=""matlab:disp(1)"">x</a>"
+                "<a href=x>go</a>", brk + "a href=x>go" + brk + "/a>"
+                "<a href=""matlab:disp(1)"">x</a>", brk + "a href=""matlab:disp(1)"">x" + brk + "/a>"
                 "<a href='matlab:disp(1)'>x", brk + "a href='matlab:disp(1)'>x"
                 "<A HREF=matlab:disp(1)>x", brk + "A HREF=matlab:disp(1)>x"
                 "<a" + tab + "href=x>", brk + "a" + tab + "href=x>"
