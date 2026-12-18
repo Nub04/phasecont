@@ -1288,8 +1288,11 @@ end
 warning("phasecont:continuation:thinRerun", "The start trajectory was " + ...
     "thinned (Thin = %.6g). The LC start runs the integration again " + ...
     "without Thin to get every row.", tr.Thin);
-out = phasecont.internal.runLoop(m, replace(rec.Problem, key, ""), ...
-    rec.U0, rec.P);
+% A problem of 1.0.0 has the thin entry alone; one of 1.0.1 has the thin_rule
+% entry after it, and both go.
+problem = replace(rec.Problem, key, "");
+problem = regexprep(problem, ",""thin_rule"":\d+", "");
+out = phasecont.internal.runLoop(m, problem, rec.U0, rec.P);
 rows = out.Points{1};
 n = numel(m.Variables);
 t = rows(1, :).';

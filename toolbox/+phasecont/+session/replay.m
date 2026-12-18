@@ -65,7 +65,10 @@ if rec.Kind == "equilibrium"
     one.Pass = one.Pass && one.MaxRelDiff <= tol;
     return
 end
-out = phasecont.internal.runLoop(m, rec.Problem, rec.U0, rec.P);
+% A thinned run that 1.0.0 saved has no thin_rule entry and was thinned
+% by rule 1, which replayProblem says (SPEC 8af-2). The record is as it was.
+out = phasecont.internal.runLoop(m, ...
+    phasecont.internal.replayProblem(rec.Problem), rec.U0, rec.P);
 c = phasecont.internal.sessionCodec.compareRun(rec, out.Points, ...
     out.Specials, out.Json);
 one = struct("Kind", rec.Kind, "Type", rec.Type, ...

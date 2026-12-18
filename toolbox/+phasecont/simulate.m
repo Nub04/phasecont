@@ -146,8 +146,8 @@ end
 
 function problem = ivpProblem(tspan, options, aux, thin)
 % The IVP problem JSON, with an options entry for each option given. The
-% thin key comes last, as ,"thin":<tol>, so that continuation can take it
-% out again by an exact match (thinKey).
+% thin key comes last, as ,"thin":<tol>,"thin_rule":2, so that continuation
+% can take it out again by an exact match (thinKey, thinRuleKey).
 import phasecont.internal.num2json
 parts = strings(1, 0);
 parts(end+1) = numberOption("rtol", options.RelTol, "RelTol", false);
@@ -166,7 +166,8 @@ end
 parts = parts(strlength(parts) > 0);
 problem = "{""type"":""IVP"",""tspan"":[" + num2json(tspan(1)) + "," ...
     + num2json(tspan(2)) + "],""options"":{" + strjoin(parts, ",") + "}" ...
-    + aux + phasecont.internal.thinKey(thin) + "}";
+    + aux + phasecont.internal.thinKey(thin) ...
+    + phasecont.internal.thinRuleKey(thin) + "}";
 end
 
 function tol = thinOption(value)

@@ -108,6 +108,38 @@ classdef ThinTest < matlab.unittest.TestCase
         function rows = rowsOf(~, tr)
             rows = [tr.T tr.X tr.AuxStore];
         end
+
+        function f = v100Fixture(~)
+            % A session that the real 1.0.0 toolbox saved: a thinned run
+            % (Thin = 1e-3) of x' = -k*x, y' = x - 2*y over [0 10]. The
+            % rule of 1.0.1 keeps 55 of its 58 rows.
+            root = fileparts(fileparts(mfilename("fullpath")));
+            f = string(fullfile(root, "tests", "+fixtures", ...
+                "v100_thin.pcsession.json"));
+        end
+
+        function writeSession(~, file, S)
+            header = struct("Created", S.Created, "EngineName", S.EngineName, ...
+                "EngineVersion", S.EngineVersion, "Platform", S.Platform, ...
+                "Matlab", S.Matlab);
+            phasecont.internal.sessionCodec.writeFile(file, header, S.Model, ...
+                S.Records, S.Items);
+        end
+
+        function file = withProblem(testCase, S, edit)
+            % The session S with the problem text of its first run changed
+            % by EDIT, written to a new file in the temporary folder.
+            rec = S.Records{1};
+            f = struct();
+            for name = string(properties(rec)).'
+                f.(name) = rec.(name);
+            end
+            f.Problem = edit(rec.Problem);
+            S.Records{1} = phasecont.internal.RunRecord(f);
+            file = fullfile(testCase.Dir, "edit" + string(randi(1e9)) ...
+                + ".pcsession.json");
+            testCase.writeSession(file, S);
+        end
     end
 
     methods (Test)
@@ -242,6 +274,137 @@ classdef ThinTest < matlab.unittest.TestCase
                 testCase.verifySubstring(err.message, "characters");
                 testCase.verifyFalse(contains(err.message, "matlab:") ...
                     || contains(err.message, "<a "));
+            end
+        end
+
+        function aThinnedSessionFromVersion100Replays(testCase)
+            % SPEC 8af-2, thin_rule: the file was saved by the real 1.0.0
+            % toolbox, whose problem text has the thin key and no thin_rule
+            % key. 1.0.1 thins with another split rule, so replay sends
+            % thin_rule 1 for it.
+            file = testCase.v100Fixture();
+            text = string(fileread(file, Encoding = "UTF-8"));
+            testCase.verifySubstring(text, '\"thin\":0.001}');
+            testCase.verifyFalse(contains(text, "thin_rule"));
+            r = phasecont.session.replay(file);
+            testCase.verifyTrue(r.Pass, "the thinned run of 1.0.0 did not reproduce");
+            testCase.verifyEqual(r.Rows.Stored, 58);
+            testCase.verifyEqual(r.Rows.New, 58);
+            testCase.verifyEqual(r.MaxRelDiff, 0);
+            testCase.verifyTrue(r.Identical);
+            % The stored record keeps its text.
+            S = phasecont.internal.sessionCodec.readFile(file);
+            testCase.verifyFalse(contains(S.Records{1}.Problem, "thin_rule"));
+        end
+
+        function theFixtureSeparatesTheTwoRules(testCase)
+            % With thin_rule 2 written into the stored problem, the same
+            % file replays 55 rows against the 58 stored, so the test above
+            % is not passing because both rules keep the same rows.
+            S = phasecont.internal.sessionCodec.readFile(testCase.v100Fixture());
+            file = testCase.withProblem(S, @(p) replace(p, ...
+                ",""thin"":0.001", ",""thin"":0.001,""thin_rule"":2"));
+            r = phasecont.session.replay(file);
+            testCase.verifyFalse(r.Pass);
+            testCase.verifyEqual(r.Rows.Stored, 58);
+            testCase.verifyEqual(r.Rows.New, 55);
+            % thin_rule 1 written into it is the rule of 1.0.0.
+            file = testCase.withProblem(S, @(p) replace(p, ...
+                ",""thin"":0.001", ",""thin"":0.001,""thin_rule"":1"));
+            r = phasecont.session.replay(file);
+            testCase.verifyTrue(r.Pass);
+            testCase.verifyTrue(r.Identical);
+        end
+
+        function aSessionSavedNowNamesTheRuleAndReplays(testCase)
+            m = testCase.model(testCase.Normal);
+            tr = phasecont.simulate(m, [0.5 0], [0 20], Thin = 1e-3);
+            testCase.verifySubstring(tr.Record.Problem, ...
+                ',"thin":0.001,"thin_rule":2}');
+            file = fullfile(testCase.Dir, "rule2.pcsession.json");
+            save(phasecont.Session(m, {tr}), file);
+            r = phasecont.session.replay(file);
+            testCase.verifyTrue(r.Pass);
+            testCase.verifyTrue(r.Identical);
+            back = phasecont.Session.load(file);
+            testCase.verifyEqual(back.Items{1}.Thin, 1e-3);
+            testCase.verifyEqual(back.Items{1}.T, tr.T);
+            testCase.verifyEqual(back.Items{1}.X, tr.X);
+            % An unthinned run has neither key.
+            full = phasecont.simulate(m, [0.5 0], [0 20]);
+            testCase.verifyFalse(contains(full.Record.Problem, "thin"));
+        end
+
+        function aLoadedSessionOfVersion100StartsAnLCFromTheFullRun(testCase)
+            % A thinned run saved with the problem text of 1.0.0 (the
+            % thin_rule entry cut out of a file that 1.0.1 wrote) loads as
+            % a thinned Trajectory, and an LC start from it runs the
+            % integration again without Thin, as for a run of 1.0.1.
+            m = testCase.model(testCase.Normal);
+            args = {[0.5 0], [0 60], "RelTol", 1e-10, "AbsTol", 1e-12};
+            full = phasecont.simulate(m, args{:});
+            tr = phasecont.simulate(m, args{:}, Thin = 1e-3);
+            file = fullfile(testCase.Dir, "new.pcsession.json");
+            save(phasecont.Session(m, {tr}), file);
+            S = phasecont.internal.sessionCodec.readFile(file);
+            old = testCase.withProblem(S, @(p) replace(p, ...
+                ",""thin_rule"":2", ""));
+            testCase.verifyFalse(contains(fileread(old), "thin_rule"));
+            back = phasecont.Session.load(old);
+            loaded = back.Items{1};
+            testCase.verifyEqual(loaded.Thin, 1e-3);
+            % The loaded session has its own Model object.
+            lc = @(mm, s) phasecont.continuation(mm, s, "Type", "LC", ...
+                "Free", "mu", "NTST", 20, "NCOL", 4, "MaxSteps", 2, ...
+                "Period", 2*pi);
+            want = lc(m, full);
+            got = testCase.verifyWarning(@() lc(back.Model, loaded), ...
+                "phasecont:continuation:thinRerun");
+            testCase.verifyEqual(got.U(1, :), want.U(1, :));
+        end
+
+        function aThinRuleOtherThanOneOrTwoIsRefusedByTheEngine(testCase)
+            m = testCase.model(testCase.Normal);
+            base = "{""type"":""IVP"",""tspan"":[0,5],""options"":{}";
+            for bad = ["3", "0", "1.5", """1"""]
+                problem = base + ",""thin"":0.001,""thin_rule"":" + bad + "}";
+                testCase.verifyError(@() phasecont.internal.runLoop(m, ...
+                    problem, [0.5; 0], 1), "phasecont:engine:badProblem", ...
+                    "thin_rule " + bad);
+            end
+            % The rule means nothing without thin.
+            testCase.verifyError(@() phasecont.internal.runLoop(m, ...
+                base + ",""thin_rule"":1}", [0.5; 0], 1), ...
+                "phasecont:engine:badProblem");
+            % Both rules and no rule are accepted.
+            for good = ["", ",""thin_rule"":1", ",""thin_rule"":2"]
+                out = phasecont.internal.runLoop(m, base + ",""thin"":0.001" ...
+                    + good + "}", [0.5; 0], 1);
+                testCase.verifyEqual(out.Status.state, "done");
+            end
+            % In a session file the same refusal shows as a failed run.
+            S = phasecont.internal.sessionCodec.readFile(testCase.v100Fixture());
+            file = testCase.withProblem(S, @(p) replace(p, ...
+                ",""thin"":0.001", ",""thin"":0.001,""thin_rule"":3"));
+            r = testCase.verifyWarning(@() phasecont.session.replay(file), ...
+                "phasecont:session:runFailed");
+            testCase.verifyFalse(r.Pass);
+        end
+
+        function replayProblemAddsRuleOneOnlyToAThinnedProblemWithoutARule(testCase)
+            f = @phasecont.internal.replayProblem;
+            old = "{""type"":""IVP"",""tspan"":[0,10],""options"":{},""thin"":0.001}";
+            testCase.verifyEqual(f(old), ...
+                "{""type"":""IVP"",""tspan"":[0,10],""options"":{},""thin"":0.001,""thin_rule"":1}");
+            testCase.verifyEqual(f(old + newline), ...
+                extractBefore(old, strlength(old)) + ",""thin_rule"":1}" + newline);
+            for same = [ ...
+                    "{""type"":""IVP"",""tspan"":[0,10],""thin"":0.001,""thin_rule"":2}", ...
+                    "{""type"":""IVP"",""tspan"":[0,10],""thin"":0.001,""thin_rule"":1}", ...
+                    "{""type"":""IVP"",""tspan"":[0,10],""options"":{}}", ...
+                    "{""type"":""EP"",""free"":""a""}", ...
+                    "{""max_newton"":50}", "[1,2]", "not json", ""]
+                testCase.verifyEqual(f(same), same);
             end
         end
     end
