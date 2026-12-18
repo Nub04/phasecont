@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 
 use pc_engine::{
     EngineError, EpSetup, Evaluator, IteratedMap, Lowered, MapAsRoot, ModelEval, ModelSource,
-    Options, engine_kinds, entry_symbol, equilibrium,
+    Options, engine_kinds, entry_symbol, equilibrium_degenerate,
 };
 use pc_ensemble::Precision;
 use pc_ensemble::job::{NATIVE_FRAME_LIMIT, NativeRhs};
@@ -703,9 +703,9 @@ fn newton(
     opts: &Options,
 ) -> std::result::Result<Vec<f64>, EngineError> {
     if map {
-        equilibrium(&mut MapAsRoot::new(it), setup, opts)
+        equilibrium_degenerate(&mut MapAsRoot::new(it), setup, opts)
     } else {
-        equilibrium(it, setup, opts)
+        equilibrium_degenerate(it, setup, opts)
     }
 }
 

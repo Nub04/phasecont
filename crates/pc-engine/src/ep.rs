@@ -9,7 +9,7 @@ use crate::palc::run_branch;
 use crate::problem::Problem;
 use crate::refine::refine_specials;
 use pc_ir::EntryKind;
-use pc_linalg::{Lu, null_right, singular_values};
+use pc_linalg::{LinalgError, Lu, null_right, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Where and along which parameter an equilibrium branch starts.
@@ -229,6 +229,29 @@ pub fn equilibrium(
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
+    newton_equilibrium(model, setup, opts, false)
+}
+
+/// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian at a point
+/// with `|F| <= tol_f` is a degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`):
+/// Newton reaches it only linearly, and the pivot ratio of the LU factorization falls below
+/// its threshold before `|dx| <= tol_x`. The point comes back as converged. A singular
+/// Jacobian with a larger residual is still `Singular`. `equilibrium` keeps the error, since
+/// a branch must not start at a singular point without a start tangent.
+pub fn equilibrium_degenerate(
+    model: &mut dyn ModelEval,
+    setup: &EpSetup,
+    opts: &Options,
+) -> Result<Vec<f64>, EngineError> {
+    newton_equilibrium(model, setup, opts, true)
+}
+
+fn newton_equilibrium(
+    model: &mut dyn ModelEval,
+    setup: &EpSetup,
+    opts: &Options,
+    accept_degenerate: bool,
+) -> Result<Vec<f64>, EngineError> {
     check_setup(model, setup, false)?;
     let n = model.n();
     let mut p = setup.params.clone();
@@ -240,7 +263,16 @@ pub fn equilibrium(
     for _ in 0..opts.max_newton {
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
-        let lu = Lu::new(&jac, n)?;
+        let lu = match Lu::new(&jac, n) {
+            Ok(lu) => lu,
+            // See `equilibrium_degenerate`: `F` is within `tol_f` at the current `u`.
+            Err(LinalgError::Singular)
+                if accept_degenerate && f.iter().all(|v| v.abs() <= opts.tol_f) =>
+            {
+                return Ok(u);
+            }
+            Err(e) => return Err(e.into()),
+        };
         for fi in f.iter_mut() {
             *fi = -*fi;
         }

@@ -1,0 +1,5 @@
+# x' = x^2 + 1 has no equilibrium; at x = 0 the Jacobian is singular and F = 1.
+x'=x^2+1
+y'=-y
+init x=0,y=0.5
+done

@@ -1,0 +1,6 @@
+# x' = x^3 has a triple zero at x = 0: the Jacobian there is singular and the equilibrium
+# is not hyperbolic. y' = -y gives the second state a pivot of size 1.
+x'=x^3
+y'=-y
+init x=0.01,y=0.5
+done

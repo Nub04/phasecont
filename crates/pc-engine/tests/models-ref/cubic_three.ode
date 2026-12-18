@@ -1,0 +1,5 @@
+# x' = x^3 - x, y' = -y: equilibria (-1,0), (0,0), (1,0) with J = diag(3x^2-1, -1).
+x'=x^3-x
+y'=-y
+init x=0.3,y=0
+done

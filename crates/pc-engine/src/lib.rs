@@ -72,7 +72,7 @@ pub use dde::{
     switch_cycle_bpc as dde_switch_cycle_bpc, unfolding_case as dde_unfolding_case,
     zero_hopf as dde_zero_hopf,
 };
-pub use ep::{EpProblem, EpSetup, continue_ep, equilibrium};
+pub use ep::{EpProblem, EpSetup, continue_ep, equilibrium, equilibrium_degenerate};
 pub use error::EngineError;
 pub use hopfcurve::{HOPF_CURVE_LABELS, HopfCurveProblem, continue_hopf_curve};
 pub use iterate::{IterSetup, iterate};
