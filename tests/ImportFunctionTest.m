@@ -94,6 +94,26 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
                     RelTol = tol, AbsTol = tol);
             end
         end
+
+        function bitOracle(testCase, m, ref, n, p, scale)
+            % The model's rhs against the original function at 80 seeded points in
+            % [-scale, scale], the same 64 bits in every element.
+            rng(2);
+            for k = 1:80
+                x = scale*(2*rand(n, 1) - 1);
+                t = 3*rand;
+                dm = m.rhs(x, p, t);
+                if isempty(p)
+                    dr = ref(t, x);
+                else
+                    dr = ref(t, x, p);
+                end
+                testCase.verifyTrue(isequal(typecast(double(dm(:)), "uint64"), ...
+                    typecast(double(dr(:)), "uint64")), ...
+                    sprintf("at x = [%s], t = %g: model [%s], MATLAB [%s]", ...
+                    num2str(x.', 17), t, num2str(dm(:).', 17), num2str(dr(:).', 17)));
+            end
+        end
     end
 
     methods (Test)
@@ -309,6 +329,309 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
             fcn = @() phasecont.Model.fromFile(f, Init = 1, StateNames = "u");
             testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
             testCase.verifyTrue(contains(testCase.messageOf(fcn), "10"));
+        end
+
+        % L3: model names that are spelled like the inputs of a loop function
+
+        function aParameterNamedArg1IsNotTheInputOfALoop(testCase, Evaluator)
+            f = testCase.write("ifn_pa1.m", [
+                "function dydt = ifn_pa1(t, y, p)"
+                "x = abs(y(1));"
+                "k = 0;"
+                "while x < 30"
+                "    x = x*1.5 + p(1) + 1;"
+                "    k = k + 1;"
+                "end"
+                "dydt = [x; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                Params = struct(arg1 = 2), StateNames = ["u" "v"], ...
+                Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_pa1, 2, 2, 4);
+        end
+
+        function parametersNamedArg1AndArg2InTheOtherOrderKeepTheirPlaces(testCase, Evaluator)
+            f = testCase.write("ifn_pa2.m", [
+                "function dydt = ifn_pa2(t, y, p)"
+                "x = abs(y(1));"
+                "k = 0;"
+                "while x < p(1)*4 + t"
+                "    x = x + abs(p(2)) + 0.3;"
+                "    k = k + 1;"
+                "end"
+                "dydt = [x; k + p(1)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                Params = struct(arg2 = 0.5, arg1 = 3), StateNames = ["u" "v"], ...
+                Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_pa2, 2, [0.5; 3], 4);
+        end
+
+        function statesNamedArg1AndArg2AreStates(testCase, Evaluator)
+            f = testCase.write("ifn_sa.m", [
+                "function dydt = ifn_sa(t, y)"
+                "x = abs(y(1));"
+                "k = 0;"
+                "while x < 30"
+                "    x = x*1.5 + abs(y(2))*0.01 + 1;"
+                "    k = k + 1;"
+                "end"
+                "dydt = [x; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["arg1" "arg2"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_sa, 2, [], 4);
+        end
+
+        function aVariableNamedArg1InALoopIsNotTheInput(testCase, Evaluator)
+            f = testCase.write("ifn_va.m", [
+                "function dydt = ifn_va(t, y)"
+                "arg1 = y(2)*3;"
+                "arg2 = 0.5;"
+                "x = abs(y(1));"
+                "k = 0;"
+                "while x < 30"
+                "    x = x*1.5 + arg1*arg1*0.01 + arg2 + 1;"
+                "    k = k + 1;"
+                "end"
+                "dydt = [x; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_va, 2, [], 4);
+        end
+
+        function aVariableNamedArg1InAHelperOfALoopModel(testCase, Evaluator)
+            testCase.write("ifn_h56.m", [
+                "function r = ifn_h56(x)"
+                "lp1v1 = x*3;"
+                "lp1v2 = lp1v1 + 1;"
+                "arg1 = lp1v2 - 2;"
+                "r = arg1*lp1v1;"
+                "end"]);
+            f = testCase.write("ifn_hm.m", [
+                "function dydt = ifn_hm(t, y)"
+                "x = abs(y(1));"
+                "while x < 12"
+                "    x = x + 1.7 + abs(y(2));"
+                "end"
+                "r = ifn_h56(x);"
+                "dydt = [r; x];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_hm, 2, [], 4);
+        end
+
+        function aVariableNamedArg1NextToARecursiveFunction(testCase, Evaluator)
+            testCase.write("ifn_pw.m", [
+                "function r = ifn_pw(x)"
+                "if x < 1"
+                "    r = x;"
+                "else"
+                "    r = 0.5*ifn_pw(x*0.5);"
+                "end"
+                "end"]);
+            f = testCase.write("ifn_rv.m", [
+                "function dydt = ifn_rv(t, y)"
+                "arg1 = y(2)*2;"
+                "dydt = [ifn_pw(abs(y(1))) + arg1; y(1)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.verifyTrue(contains(m.Source, "ifn_pw("));
+            testCase.bitOracle(m, @ifn_rv, 2, [], 40);
+        end
+
+        function aVariableNamedArg01AndOneAndItsRenamedSpelling(testCase, Evaluator)
+            f = testCase.write("ifn_a01.m", [
+                "function dydt = ifn_a01(t, y)"
+                "arg01 = y(2);"
+                "arg1_ = y(1)*2;"
+                "arg1 = y(2)*3;"
+                "x = abs(y(1));"
+                "while x < 30"
+                "    x = x*1.5 + arg01 + arg1_*0.01 + 1;"
+                "end"
+                "dydt = [x; arg01 + arg1 - arg1_];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            % The loop does not end where abs(y(2)) is small and y(2) is negative, so the
+            % points keep y(2) positive.
+            rng(3);
+            for k = 1:60
+                x = [4*rand - 2; 2*rand + 0.1];
+                dm = m.rhs(x, [], 0);
+                dr = ifn_a01(0, x);
+                testCase.verifyTrue(isequal(typecast(dm(:), "uint64"), ...
+                    typecast(dr(:), "uint64")), sprintf("at x = [%s]", num2str(x.')));
+            end
+        end
+
+        % L3: the variable of a for loop that the body assigns
+
+        function theLoopVariableKeepsTheValueTheBodyGaveIt(testCase, Evaluator)
+            f = testCase.write("ifn_lv1.m", [
+                "function dydt = ifn_lv1(t, y)"
+                "acc = 0;"
+                "for k = 1:6"
+                "    if y(1)*k > 8"
+                "        break"
+                "    end"
+                "    k = k*2;"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv1, 2, [], 4);
+            testCase.verifyEqual(m.rhs([0.5; 0], [], 0), [42; 12]);
+            testCase.verifyEqual(m.rhs([9; 0], [], 0), [0; 1]);
+        end
+
+        function aLoopVariableAssignedOnSomeTripsOnly(testCase, Evaluator)
+            f = testCase.write("ifn_lv2.m", [
+                "function dydt = ifn_lv2(t, y)"
+                "acc = 0;"
+                "for k = 1:6"
+                "    if y(1)*k > 8"
+                "        break"
+                "    end"
+                "    if y(2) > 0.5*k"
+                "        k = k + 10;"
+                "    end"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv2, 2, [], 4);
+        end
+
+        function aLoopVariableAssignedBeforeContinue(testCase, Evaluator)
+            f = testCase.write("ifn_lv3.m", [
+                "function dydt = ifn_lv3(t, y)"
+                "acc = 0;"
+                "for k = 1:6"
+                "    if y(2)*k > 3"
+                "        k = k + 100;"
+                "        continue"
+                "    end"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv3, 2, [], 4);
+        end
+
+        function aLoopVariableAssignedInANestedIfBeforeABreak(testCase, Evaluator)
+            f = testCase.write("ifn_lv4.m", [
+                "function dydt = ifn_lv4(t, y)"
+                "acc = 0;"
+                "for k = 1:5"
+                "    if y(1) > k"
+                "        if y(2) > 1"
+                "            k = k*3;"
+                "        end"
+                "    end"
+                "    if acc > y(1)*4"
+                "        break"
+                "    end"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv4, 2, [], 4);
+        end
+
+        function aLoopVariableAssignedThenBreak(testCase, Evaluator)
+            f = testCase.write("ifn_lv5.m", [
+                "function dydt = ifn_lv5(t, y)"
+                "acc = 0;"
+                "for k = 1:4"
+                "    k = k + 1;"
+                "    if acc > y(1)"
+                "        break"
+                "    end"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv5, 2, [], 4);
+        end
+
+        function aLoopVariableAfterAnEmptyRangeIsNotTranslated(testCase)
+            % MATLAB leaves k as an empty array after a loop with zero trips, so a range that
+            % depends on the state has no value for k afterwards.
+            f = testCase.write("ifn_lv6.m", [
+                "function dydt = ifn_lv6(t, y)"
+                "acc = 0;"
+                "for k = 1:floor(abs(y(1)))"
+                "    k = k*2;"
+                "    acc = acc + k;"
+                "end"
+                "dydt = [acc; k];"
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(f, Init = [1; 0], StateNames = ["u" "v"]);
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:undeclared");
+            testCase.verifyTrue(contains(testCase.messageOf(fcn), "line 3"));
+        end
+
+        function aLoopVariableThatDoesNotFitIsRefusedWhereItIsRead(testCase)
+            names = "c" + (1:8);
+            body = [names(:) + " = 0;"
+                "for k = 1:6"
+                "    if y(1)*k > 8"
+                "        break"
+                "    end"
+                "    k = k*2;"
+                names(:) + " = " + names(:) + " + k;"
+                "end"];
+            f = testCase.write("ifn_lv7.m", [
+                "function dydt = ifn_lv7(t, y)"
+                body
+                "dydt = [" + strjoin(names, " + ") + "; 0];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"]));
+            testCase.bitOracle(m, @ifn_lv7, 2, [], 4);
+            g = testCase.write("ifn_lv8.m", [
+                "function dydt = ifn_lv8(t, y)"
+                body
+                "dydt = [k + " + strjoin(names, " + ") + "; 0];"
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(g, Init = [1; 0], StateNames = ["u" "v"]);
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "`k`") && contains(msg, "9") && contains(msg, "line"));
+        end
+
+        function writingIntoTheStateVectorInARunTimeLoopSaysSo(testCase)
+            f = testCase.write("ifn_wy.m", [
+                "function dydt = ifn_wy(t, y)"
+                "n = 0;"
+                "while y(1) < 10"
+                "    y = y*1.5 + 1;"
+                "    n = n + 1;"
+                "end"
+                "dydt = [y(1) + y(2); n];"
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(f, Init = [1; 0], StateNames = ["u" "v"]);
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "`y` is the state vector (or an element of it)"), msg);
+            testCase.verifyTrue(contains(msg, "assigned inside a `while` loop"), msg);
+            testCase.verifyTrue(contains(msg, "line 3"), msg);
+            testCase.verifyFalse(contains(msg, "all have a value"), msg);
         end
 
         function aFunctionOnThePathIsReadAsText(testCase)
