@@ -171,16 +171,95 @@ fn a_degenerate_equilibrium_comes_back_with_its_zero_eigenvalue() {
 }
 
 /// D3. A Newton step that leaves the domain of `log` makes F NaN. The call fails with a
-/// numeric error (the first Newton step lands at a NaN F, and the next Jacobian is not finite)
-/// and no panic.
+/// numeric error (the engine refuses the NaN value of F) and no panic.
 #[test]
 fn a_newton_step_into_nan_is_a_numeric_error() {
     let m = compiled(LOG_FIELD);
     let (rc, u, _) = equilibrium(&m, [3.0, 0.0], None);
     assert_eq!(rc, NUMERIC, "{}", last_error());
+    assert_eq!(last_error(), "NaN or infinity in F");
     assert!(u.iter().all(|v| v.is_nan()), "{u:?}");
     // From x = 0.5 the same field converges to its root x = 1.
     let (rc, u, _) = equilibrium(&m, [0.5, 0.0], Some(r#"{"max_newton":50}"#));
     assert_eq!(rc, OK, "{}", last_error());
     assert!((u[0] - 1.0).abs() < 1e-9, "{u:?}");
+}
+
+/// One `model_equilibrium_many` call from the columns of `u0` (two states): the code, u,
+/// the eigenvalues, the residuals and the statuses.
+#[allow(clippy::type_complexity)]
+fn equilibrium_many(
+    m: &Id,
+    u0: &[f64],
+    opts: &str,
+) -> (i32, Vec<f64>, Vec<f64>, Vec<f64>, Vec<i32>) {
+    let k = u0.len() / 2;
+    let o = CString::new(opts).unwrap();
+    let mut u = vec![f64::NAN; 2 * k];
+    let mut eig = vec![f64::NAN; 4 * k];
+    let mut res = vec![f64::NAN; k];
+    let mut status = vec![-1i32; k];
+    let rc = unsafe {
+        (api().model_equilibrium_many)(
+            m.0,
+            u0.as_ptr(),
+            2,
+            k,
+            ptr::null(),
+            0,
+            o.as_ptr(),
+            u.as_mut_ptr(),
+            2,
+            eig.as_mut_ptr(),
+            4,
+            res.as_mut_ptr(),
+            1,
+            status.as_mut_ptr(),
+            1,
+        )
+    };
+    (rc, u, eig, res, status)
+}
+
+/// D3 through the batch: the start that steps into NaN has status NUMERIC, NaN columns and
+/// a NaN residual, and the start beside it still converges. The degenerate `x^3` start is
+/// status OK with a residual below `tol_f`.
+#[test]
+fn the_batch_reports_a_nan_step_and_a_degenerate_start() {
+    let log = compiled(LOG_FIELD);
+    let (rc, u, _, res, status) =
+        equilibrium_many(&log, &[3.0, 0.0, 0.5, 0.0], r#"{"max_newton":50}"#);
+    assert_eq!(rc, OK, "{}", last_error());
+    assert_eq!(status, vec![NUMERIC, OK]);
+    assert!(res[0].is_nan(), "{res:?}");
+    assert!(u[0].is_nan() && u[1].is_nan(), "{u:?}");
+    assert!((u[2] - 1.0).abs() < 1e-9 && res[1] < 1e-10, "{u:?} {res:?}");
+
+    let cubic = compiled(DEGENERATE);
+    let (rc, u, eig, res, status) = equilibrium_many(&cubic, &[0.01, 0.5], r#"{"max_newton":50}"#);
+    assert_eq!(rc, OK, "{}", last_error());
+    assert_eq!(status, vec![OK]);
+    assert!(u[0].abs() < 1e-7 && res[0] <= 1e-10, "{u:?} {res:?}");
+    assert!(
+        eig[0].abs() < 1e-12 && (eig[1] + 1.0).abs() < 1e-12,
+        "{eig:?}"
+    );
+}
+
+/// Reach of the degenerate accept (math audit D1). It fires only when the LU factorization
+/// reports a singular matrix inside `max_newton`. From (10, 0.5) the iterates fall as
+/// `10 (2/3)^k`, so 50 steps end near 1e-7, above the pivot threshold of 1.2e-8: the solve
+/// is `NewtonFailed`, not an equilibrium.
+#[test]
+fn a_far_start_runs_out_of_steps_before_the_pivot_test_fires() {
+    let m = compiled(DEGENERATE);
+    let (rc, u, _) = equilibrium(&m, [10.0, 0.5], Some(r#"{"max_newton":50}"#));
+    assert_eq!(rc, NUMERIC, "{u:?}");
+    let msg = last_error();
+    assert!(
+        msg.starts_with("Newton failed after 50 iterations, residual "),
+        "{msg}"
+    );
+    let res: f64 = msg.rsplit(' ').next().unwrap().parse().unwrap();
+    assert!(res < 1e-20, "{msg}");
 }

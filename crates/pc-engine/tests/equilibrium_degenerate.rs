@@ -131,3 +131,23 @@ fn the_strict_solver_and_the_exact_start() {
         );
     }
 }
+
+/// One state: the LU factorization of a 1-by-1 matrix compares its pivot with itself, so it
+/// is singular only when the pivot is exactly 0 and the degenerate accept never fires.
+/// `x' = x^3` from 0.01 converges by the step test alone: `0.01 (2/3)^k` falls to about
+/// 3e-10 at k = 43, inside the 50 steps, and the strict solver gives the same result.
+#[test]
+fn one_state_converges_by_the_step_test_alone() {
+    for which in BOTH {
+        let mut m = model("cubic_1d", which.clone());
+        let opts = Options {
+            max_newton: 50,
+            ..Options::default()
+        };
+        let setup = EpSetup::new(0, vec![], vec![0.01]);
+        let a = equilibrium(m.as_mut(), &setup, &opts).unwrap();
+        let b = equilibrium_degenerate(m.as_mut(), &setup, &opts).unwrap();
+        assert_eq!(a, b, "{which:?}");
+        assert!(a[0].abs() < 1e-9, "{which:?}: {a:?}");
+    }
+}

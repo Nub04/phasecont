@@ -1,0 +1,5 @@
+# One state: the LU pivot test compares the pivot with itself, so only plain Newton
+# convergence (|dx| <= tol_x) can end the solve.
+x'=x^3
+init x=0.01
+done
