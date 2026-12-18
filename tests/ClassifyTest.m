@@ -96,6 +96,17 @@ classdef ClassifyTest < matlab.unittest.TestCase
             testCase.verifyTrue(tlo < 0 && thi > 0, at);
         end
 
+        function d = distinctDiagonal(~, rs, n)
+            % n real numbers of magnitude 0.1 to 1.1 and random signs, at least
+            % 0.1 apart.
+            while true
+                d = (rand(rs, n, 1) + 0.1) .* sign(randn(rs, n, 1));
+                if min(abs(diff(sort(d)))) > 0.1
+                    return
+                end
+            end
+        end
+
         function verifyClass2(testCase, c, type, stable, hyperbolic, counts, borderline)
             testCase.verifyEqual(c.Type, string(type));
             testCase.verifyEqual(c.Stable, stable);
@@ -155,10 +166,13 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function perturbedCenterIsInTheBand(testCase)
-            % T = 1e-12 is inside Tol s = 1e-9 sqrt(2), and outside Tol 0. (The
-            % first call gives Tol = 1e-9 explicitly: the automatic band is
-            % 6e-14, see defaultPerturbedCenterIsASpiral.)
-            m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
+            % J = [1 -3; 3 -1+q], q = 1e-12. The trace 1 + (-1 + q) is a sum that
+            % cancels to q, and the bound of that sum is Tol (|a| + |d|) = 2e-9 for
+            % Tol = 1e-9, so T is zero within it: a center (Disc = (2 - q)^2 - 36 < 0).
+            % Tol = 0 leaves T = q nonzero: an unstable spiral. (The old test used
+            % x' = q x - y, whose diagonal entries do not cancel; the band of the
+            % trace is now one of cancellation only, see SPEC 8ac.)
+            m = testCase.linear(["x-3*y" "3*x-y+q*y"], "q=1e-12");
             pt = testCase.origin(m);
             c = classify(pt, Tol = 1e-9);
             testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
@@ -359,31 +373,31 @@ classdef ClassifyTest < matlab.unittest.TestCase
                 [0 -1; 1 0], "center", false(0, 1), false, [0 0 2], 0, 1, -4, "zeroT"
                 % A6: T = -4, D = 4, Disc = 16 - 16 = 0, J - (T/2) I = 0.
                 [-2 0; 0 -2], "stable star", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
-                % A7: same T, D, Disc as A6; J - (T/2) I = [0 1; 0 0] has norm 1 > c s.
+                % A7: same T, D, Disc as A6; J - (T/2) I = [0 1; 0 0] has norm 1 > c (|a| + |d|) = 4.4e-14 * 4.
                 [-2 1; 0 -2], "stable degenerate node", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
                 % A8: T = -1, D = 0, Disc = 1. One zero eigenvalue and -1.
                 [0 0; 0 -1], "zero eigenvalue", false(0, 1), false, [1 0 1], -1, 0, 1, "zeroD"
                 % A8: T = 2, D = 1 - 1 = 0, Disc = 4. Eigenvalues 0 and 2.
                 [1 1; 1 1], "zero eigenvalue", false(0, 1), false, [0 1 1], 2, 0, 4, "zeroD"
-                % Mislabel 1: D = 1 > c s^2 = 4.4e-14 * 1e12 = 0.044. T = -(1e6 + 1e-6).
+                % Mislabel 1: D = 1 > c |a d| = 4.4e-14 * 1. T = -(1e6 + 1e-6).
                 [-1e6 0; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
                 (1e6 - 1e-6)^2, strings(1, 0)
-                % Mislabel 2: D = 2e12 > c s^2 = 4.4e-14 * 1e24 = 4.4e10.
+                % Mislabel 2: D = 2e12 > c |a d| = 4.4e-14 * 2e12.
                 [-1e12 0; 0 -2], "stable node", true, true, [2 0 0], -(1e12 + 2), 2e12, ...
                 (1e12 - 2)^2, strings(1, 0)
                 % Mislabel 3: balance scales the off-diagonals to about 0.3 each,
-                % T = 0, D = 0 + 1e4 * 0.9e-5 = 0.09 > c s^2, Disc = -0.36.
+                % T = 0, D = 0 + 1e4 * 0.9e-5 = 0.09 > c |b c| = 4.4e-14 * 0.09, Disc = -0.36.
                 [0 1e4; -0.9e-5 0], "center", false(0, 1), false, [0 0 2], 0, 0.09, -0.36, "zeroT"
                 % Mislabel 4: T = 2e5, D = 1e10, Disc = 4e10 - 4e10 = 0, and
-                % ||J - (T/2) I||_F = 1 > c s = 4.4e-14 * 1.4e5.
+                % ||J - (T/2) I||_F = 1 > c (|a| + |d|) = 4.4e-14 * 2e5.
                 [1e5 1; 0 1e5], "unstable degenerate node", false, true, [0 2 0], 2e5, 1e10, 0, "zeroDisc"
                 % Stiff triangular: T = -(1e6 + 1e-6), D = 1.
                 [-1e6 1; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
                 (1e6 - 1e-6)^2, strings(1, 0)
-                % Near zero by rounding only: D = (1)(1 + eps) - 1 = eps <= c s^2 = 1.8e-13.
+                % Near zero by rounding only: D = (1)(1 + eps) - 1 = eps <= c (|a d| + |b c|) = 4.4e-14 * 2 = 8.9e-14.
                 [1 1; 1 1 + e], "zero eigenvalue", false(0, 1), false, [0 1 1], 2 + e, e, 4, "zeroD"
                 % A true star with rounding noise: T = -4, D = 4, Disc = 0 in doubles
-                % and ||J - (T/2) I||_F = 1e-17 <= c s.
+                % and ||J - (T/2) I||_F = 1e-17 <= c (|a| + |d|) = 4.4e-14 * 4.
                 [-2 1e-17; 0 -2], "stable star", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
                 };
             for k = 1:size(cases, 1)
@@ -400,20 +414,31 @@ classdef ClassifyTest < matlab.unittest.TestCase
 
         function pointNearZeroByScaleOnlyIsASaddle(testCase)
             % [0 1; 1e-17 0] has eigenvalues +-3.2e-9. Balancing makes both
-            % off-diagonals 3.2e-9 (to a power of 2), so s^2 is about 2e-17 and
-            % |D| = 1e-17 is not within c s^2 = 4.4e-14 s^2: a saddle, with
-            % T = 0 so zeroT fires. (Without balancing it was a zero eigenvalue.)
+            % off-diagonals 3.2e-9 (to a power of 2), so b c is about 1e-17 and
+            % |D| = 1e-17 is not within its bound c (|a d| + |b c|) = 4.4e-14 *
+            % 1e-17: a saddle, with T = 0 so zeroT fires. (Without balancing it
+            % was a zero eigenvalue.)
             c = phasecont.internal.classifyJacobian([0 1; 1e-17 0], false, []);
             testCase.verifyClass2(c, "saddle", false, true, [1 1 0], "zeroT");
             testCase.verifyEqual(c.D, -1e-17, RelTol = 1e-12);
         end
 
         function explicitTolOverridesTheAutomaticBand(testCase)
-            % Tol replaces c: with 1e-9 diag(-1e6, -1e-6) has D = 1 <= 1e-9 * 1e12.
-            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, 1e-9);
+            % Tol replaces c. [1 1; 1 1+1e-10] has D = 1e-10 and the bound of D is
+            % Tol (|a d| + |b c|) = 2e-9 for Tol = 1e-9: a zero eigenvalue (the other
+            % one is T = 2, so counts [0 1 1]). With the default c = 200 eps the
+            % bound is 8.9e-16 and it is an unstable node.
+            J = [1 1; 1 1 + 1e-10];
+            c = phasecont.internal.classifyJacobian(J, false, 1e-9);
             testCase.verifyClass2(c, "zero eigenvalue", false(0, 1), false, ...
-                [1 0 1], "zeroD");
+                [0 1 1], "zeroD");
             testCase.verifyEqual(c.Tol, 1e-9);
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyClass2(c, "unstable node", false, true, [0 2 0], strings(1, 0));
+            % A stiff diagonal matrix has no cancellation in D, so Tol does not
+            % make it a zero eigenvalue (the 1e-9 band of the norm did, before).
+            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, 1e-9);
+            testCase.verifyClass2(c, "stable node", true, true, [2 0 0], strings(1, 0));
         end
 
         function oneDimensionIsScaleFree(testCase)
@@ -442,14 +467,14 @@ classdef ClassifyTest < matlab.unittest.TestCase
             c = phasecont.internal.classifyJacobian(Q*J*Q', false, []);
             testCase.verifyClass2(c, "saddle-focus (2 stable, 1 unstable)", ...
                 false, true, [2 1 0], strings(1, 0));
-            % Stiff spread: eigenvalues -1e12, -1e-4 and -2 are all real. The
-            % band is c s = 3 * 100 * eps * 1e12 = 0.067, so -1e-4 counts as on the
-            % axis. KNOWN LIMIT (SPEC 8ac): a rate below c s next to a rate of
-            % size s is read as zero; balancing a diagonal matrix does not help.
+            % Stiff spread: eigenvalues -1e12, -1e-4 and -2 are all real and the
+            % matrix is diagonal. The band of -1e-4 is c |y|' |B| |x| / |y' x| =
+            % c * 1e-4 = 3e-17 (its own diagonal entry), far below 1e-4, so it is a
+            % stable node. (The band c ||B||_F = 0.067 of the norm read it as on
+            % the axis; plan A10(ii) expected the stable node.)
             c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
-            testCase.verifyEqual(c.Type, ...
-                "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)");
-            testCase.verifyEqual(c.Borderline, "zeroRe");
+            testCase.verifyClass2(c, "stable node (3 stable, 0 unstable)", true, true, ...
+                [3 0 0], strings(1, 0));
             testCase.verifyEqual(c.Tol, 300*eps);
         end
 
@@ -459,8 +484,10 @@ classdef ClassifyTest < matlab.unittest.TestCase
             % After the rotation Q N Q' the entries carry rounding errors of
             % about 1e-17, and the eigenvalues are the cube roots of that
             % perturbation, about 1e-6: one real root and a pair with real part
-            % minus half of it. All three are far outside the band c s = 3e-13,
-            % so none counts as on the axis and the zero eigenvalue is missed.
+            % minus half of it. Their conditioning is bad (y' x is about 0), so
+            % the band falls back to c ||B||_F = 3e-13 and all three are far
+            % outside it: none counts as on the axis and the zero eigenvalue is
+            % missed.
             t = pi/7;
             Qz = [cos(t) -sin(t) 0; sin(t) cos(t) 0; 0 0 1];
             Qx = [1 0 0; 0 cos(t) -sin(t); 0 sin(t) cos(t)];
@@ -489,14 +516,156 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function defaultPerturbedCenterIsASpiral(testCase)
-            % T = 1e-12 is outside the band c s = 4.4e-14 * 1.4 = 6e-14.
+            % x' = q x - y, y' = x: a = q and d = 0, so the trace q is not the
+            % result of a cancellation, and its bound c (|q| + 0) = 4.4e-14 q is
+            % below q. A spiral for both q = 1e-12 and q = 1e-15. (q = 1e-15 was a
+            % center under the band c ||B||_F of the norm, SPEC 8ac before 2026-12-18.)
             m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
             c = classify(testCase.origin(m));
             testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
-            % T = 1e-15 is inside it.
             m = testCase.linear(["-y+q*x" "x"], "q=1e-15");
             c = classify(testCase.origin(m));
+            testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
+            % Entries that cancel exactly are a center: q = 0.
+            m = testCase.linear(["-y" "x"]);
+            c = classify(testCase.origin(m));
             testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
+        end
+
+        % Own rounding bound per quantity (SPEC section 8ac, owner decision
+        % 2026-12-18). D, T and Disc are each tested against the first-order
+        % rounding bound of their own formula, so a triangular matrix, which
+        % balance cannot rescale, keeps its small eigenvalue.
+
+        function triangularStiffTwoDimensions(testCase)
+            % Each row: J, type, Stable, Hyperbolic, counts, T, D, Disc, Borderline.
+            % The eigenvalues of a triangular matrix are its diagonal, so the
+            % exact classes follow from the diagonal alone.
+            cases = {
+                % -1 double: T = -2, D = 1, Disc = 0; the entry 1e8 is not 0.
+                [-1 1e8; 0 -1], "stable degenerate node", true, true, [2 0 0], -2, 1, 0, "zeroDisc"
+                % -1 and -2: T = -3, D = 2, Disc = 1.
+                [-1 1e7; 0 -2], "stable node", true, true, [2 0 0], -3, 2, 1, strings(1, 0)
+                % 0.5 double, lower triangular: T = 1, D = 0.25, Disc = 0.
+                [0.5 0; -5e7 0.5], "unstable degenerate node", false, true, [0 2 0], 1, 0.25, 0, "zeroDisc"
+                % -1 and 1: T = 0 (zeroT), D = -1, Disc = 4.
+                [-1 1e8; 0 1], "saddle", false, true, [1 1 0], 0, -1, 4, "zeroT"
+                [-1 0; 1e8 1], "saddle", false, true, [1 1 0], 0, -1, 4, "zeroT"
+                % -2 and -1e-3: T = -2.001, D = 2e-3, Disc = (-2 + 1e-3)^2.
+                [-2 1e8; 0 -1e-3], "stable node", true, true, [2 0 0], -2.001, 2e-3, 1.999^2, strings(1, 0)
+                [-2 0; 1e8 -1e-3], "stable node", true, true, [2 0 0], -2.001, 2e-3, 1.999^2, strings(1, 0)
+                % -1e-7 double with a large coupling: D = 1e-14 = a d, no cancellation.
+                [-1e-7 1e8; 0 -1e-7], "stable degenerate node", true, true, [2 0 0], -2e-7, 1e-14, 0, "zeroDisc"
+                % An exact zero on the diagonal is still a zero eigenvalue: D = 0.
+                [0 1e8; 0 -1], "zero eigenvalue", false(0, 1), false, [1 0 1], -1, 0, 1, "zeroD"
+                };
+            for k = 1:size(cases, 1)
+                at = sprintf("case %d", k);
+                c = phasecont.internal.classifyJacobian(cases{k, 1}, false, []);
+                testCase.verifyClass2(c, cases{k, 2}, cases{k, 3}, cases{k, 4}, ...
+                    cases{k, 5}, cases{k, 9});
+                testCase.verifyEqual([c.T c.D c.Disc], [cases{k, 6:8}], ...
+                    "RelTol", 1e-12, "AbsTol", 1e-12, at);
+            end
+        end
+
+        function discriminantIsFormedFromTheDifference(testCase)
+            % Disc = (a - d)^2 + 4 b c is exact here: a - d = 1, b c = 0. The
+            % form T^2 - 4 D rounds, because T^2 = (2e8 + 1)^2 is above 2^53.
+            c = phasecont.internal.classifyJacobian(diag([1e8 + 1, 1e8]), false, []);
+            testCase.verifyEqual(c.Disc, 1);
+            testCase.verifyEqual(c.Type, "unstable node");
+        end
+
+        function noiseOffDiagonalsMakeANodeNotAStar(testCase)
+            % [-2 1e-17; 1e-17 -2] has the eigenvalues -2 +- 1e-17, which are
+            % distinct: Disc = 4e-34 is not within c * 4e-34 of zero, so it is a
+            % node. (A triangular [-2 1e-17; 0 -2] has Disc = 0 and is a star.)
+            c = phasecont.internal.classifyJacobian([-2 1e-17; 1e-17 -2], false, []);
+            testCase.verifyEqual(c.Type, "stable node");
+            c = phasecont.internal.classifyJacobian([-2 1e-17; 0 -2], false, []);
+            testCase.verifyEqual(c.Type, "stable star");
+        end
+
+        function triangularThreeAndFourDimensions(testCase)
+            % The eigenvalues of a block-triangular matrix are those of its
+            % diagonal blocks, so the exact classes follow from the blocks.
+            % -1, -1e-7 and -2 are far from the axis in the componentwise sense.
+            c = phasecont.internal.classifyJacobian([-1 1e8 0; 0 -1e-7 0; 0 0 -2], false, []);
+            testCase.verifyClass2(c, "stable node (3 stable, 0 unstable)", true, true, ...
+                [3 0 0], strings(1, 0));
+            % Block [-1 1; -1 -1] has -1 +- i; the coupling 1e8 is outside it.
+            c = phasecont.internal.classifyJacobian([-1 1 1e8; -1 -1 0; 0 0 -2], false, []);
+            testCase.verifyClass2(c, "stable focus-node (3 stable, 0 unstable)", true, true, ...
+                [3 0 0], strings(1, 0));
+            % Block [0 1; -1 0] has +-i and the third eigenvalue is -1.
+            c = phasecont.internal.classifyJacobian([0 1 1e8; -1 0 0; 0 0 -1], false, []);
+            testCase.verifyClass2(c, ...
+                "non-hyperbolic (1 stable, 0 unstable, 2 on the imaginary axis)", ...
+                false(0, 1), false, [1 0 2], "zeroRe");
+            % An exact zero on the diagonal is on the axis: eigenvalues 0, -1, -2.
+            c = phasecont.internal.classifyJacobian([0 1e8 0; 0 -1 0; 0 0 -2], false, []);
+            testCase.verifyClass2(c, ...
+                "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)", ...
+                false(0, 1), false, [2 0 1], "zeroRe");
+            % Four dimensions share the rule: -1, -1e-7, -2, -3.
+            c = phasecont.internal.classifyJacobian( ...
+                [-1 1e8 0 0; 0 -1e-7 0 0; 0 0 -2 0; 0 0 0 -3], false, []);
+            testCase.verifyClass2(c, "hyperbolic (4 stable, 0 unstable)", true, true, ...
+                [4 0 0], strings(1, 0));
+        end
+
+        function scaledTriangularMatricesKeepTheirLabel(testCase)
+            % Seeded random triangular and block triangular matrices with a
+            % coupling of 10^k, k from -8 to 8. The eigenvalues of a triangular
+            % matrix are its diagonal and those of a block triangular matrix are
+            % those of its diagonal blocks, so the label follows from the
+            % diagonal alone and does not depend on k.
+            rs = RandStream("mt19937ar", Seed = 7);
+            for k = [-8 -4 0 4 8]
+                for r = 1:50
+                    at = sprintf("k %d, run %d", k, r);
+                    % Two states, upper triangular, a gap of 0.1 or more.
+                    d = testCase.distinctDiagonal(rs, 2);
+                    c = phasecont.internal.classifyJacobian( ...
+                        [d(1) randn(rs)*10^k; 0 d(2)], false, []);
+                    if all(d < 0)
+                        want = "stable node";
+                    elseif all(d > 0)
+                        want = "unstable node";
+                    else
+                        want = "saddle";
+                    end
+                    testCase.verifyEqual(c.Type, want, at);
+                    % Three states, upper triangular.
+                    d = testCase.distinctDiagonal(rs, 3);
+                    J = triu(randn(rs, 3)*10^k, 1) + diag(d);
+                    c = phasecont.internal.classifyJacobian(J, false, []);
+                    ns = nnz(d < 0);
+                    if ns == 3
+                        want = "stable node";
+                    elseif ns == 0
+                        want = "unstable node";
+                    else
+                        want = "saddle";
+                    end
+                    want = sprintf("%s (%d stable, %d unstable)", want, ns, 3 - ns);
+                    testCase.verifyEqual(c.Type, want, at);
+                    % Block triangular: a focus block -a +- i w, a real rate rho
+                    % and a coupling of size 10^k from the third state.
+                    a = rand(rs) + 0.1;
+                    w = rand(rs) + 0.5;
+                    rho = (rand(rs) + 0.1)*sign(randn(rs));
+                    J = [-a -w randn(rs)*10^k; w -a 0; 0 0 rho];
+                    c = phasecont.internal.classifyJacobian(J, false, []);
+                    if rho < 0
+                        want = "stable focus-node (3 stable, 0 unstable)";
+                    else
+                        want = "saddle-focus (2 stable, 1 unstable)";
+                    end
+                    testCase.verifyEqual(c.Type, want, at);
+                end
+            end
         end
 
         % Branch.classify and Branch.tdplot (SPEC section 8ad, tests 1 to 4).

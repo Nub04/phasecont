@@ -7,12 +7,11 @@ function c = classifyJacobian(J, isMap, tol)
 %   both call it.
 %
 %   TOL is empty or a relative tolerance. Empty selects the automatic band:
-%   for an ODE, c = 100 n eps on the balanced matrix (balance first, then
-%   every test compares with c times the Frobenius norm of the balanced
-%   matrix, squared for the determinant and discriminant tests); for a map,
-%   1e-9 on the moduli of the multipliers. A TOL given replaces c (or the
-%   1e-9 band of a map). C.Tol holds the value used. TOL is checked by the
-%   callers.
+%   for an ODE, c = 100 n eps (balance J first; then each tested quantity is
+%   compared with c times its own first-order rounding bound, see the
+%   comments below and SPEC 8ac); for a map, 1e-9 on the moduli of the
+%   multipliers. A TOL given replaces c (or the 1e-9 band of a map). C.Tol
+%   holds the value used. TOL is checked by the callers.
 arguments
     J (:,:) double
     isMap (1,1) logical
@@ -81,20 +80,39 @@ else
     % determinant are those of J, and the norm is not inflated by a bad
     % scale of the variables.
     [~, B] = balance(J);
-    s = norm(B, "fro");
     if n == 2
-        T = B(1,1) + B(2,2);
-        D = B(1,1)*B(2,2) - B(1,2)*B(2,1);
+        % B = [p q; r t]. Each quantity is tested against the first-order
+        % bound of the rounding in its own formula, with c as the factor,
+        % so the test is one of cancellation and no matrix norm enters. A
+        % triangular B cannot be rescaled by balance (an exact zero
+        % off-diagonal isolates the eigenvalues), and a norm of B would then
+        % be set by the large off-diagonal alone. Sources: Higham, Accuracy
+        % and Stability of Numerical Algorithms, 2nd ed., SIAM 2002, section
+        % 4.2 eq. (4.4) for a sum (|E| <= (n-1) u sum |x_i| + O(u^2); n = 2
+        % gives u (|p| + |t|)) and section 3.1 eq. (3.5) for an inner
+        % product (|fl(x'y) - x'y| <= gamma_n |x|' |y|; p t - q r is the
+        % inner product of [p -q] and [t r], bound gamma_2 (|p t| + |q r|)).
+        % The discriminant (p - t)^2 + 4 q r has the same bound with the
+        % summands (p - t)^2 and 4 |q r| (one rounding in the difference, one
+        % in each square or product, one in the sum, all at most 3 u).
+        % gamma_2 and the factor 3 are below c = 200 eps, the default.
+        p = B(1,1);
+        q = B(1,2);
+        r = B(2,1);
+        t = B(2,2);
+        T = p + t;
+        D = p*t - q*r;
+        Disc = (p - t)^2 + 4*q*r;
         c.T = T;
         c.D = D;
-        c.Disc = T^2 - 4*D;
-        if abs(D) <= tol*s^2
+        c.Disc = Disc;
+        if abs(D) <= tol*(abs(p*t) + abs(q*r))
             flags = bitor(flags, bits(1));
         end
-        if abs(T) <= tol*s
+        if abs(T) <= tol*(abs(p) + abs(t))
             flags = bitor(flags, bits(2));
         end
-        if abs(c.Disc) <= tol*s^2
+        if abs(Disc) <= tol*((p - t)^2 + 4*abs(q*r))
             flags = bitor(flags, bits(3));
         end
         if T < 0
@@ -118,18 +136,24 @@ else
             c.Stable = false;
             c.NStable = 1;
             c.NUnstable = 1;
-        elseif bitand(flags, bits(2)) && c.Disc < 0
+        elseif bitand(flags, bits(2)) && Disc < 0
             c.Type = "center";
             c.Hyperbolic = false;
             c.NCenter = 2;
         else
             if bitand(flags, bits(3))
-                if norm(B - (T/2)*eye(2), "fro") <= tol*s
+                % A star has J = (T/2) I. The off-diagonals and J - (T/2) I
+                % are data, with no rounding bound of their own, so they are
+                % read against the size of the diagonal, c (|p| + |t|), the
+                % bound of T. This is a choice, not a derived bound. It
+                % uses J, not B: balance would shrink a one-sided entry.
+                off = [J(1,1) - T/2, J(1,2); J(2,1), J(2,2) - T/2];
+                if norm(off, "fro") <= tol*(abs(p) + abs(t))
                     c.Type = sgn + "star";
                 else
                     c.Type = sgn + "degenerate node";
                 end
-            elseif c.Disc > 0
+            elseif Disc > 0
                 c.Type = sgn + "node";
             else
                 c.Type = sgn + "spiral";
@@ -146,8 +170,35 @@ else
             end
         end
     else
-        lam = eig(B);
-        on = abs(real(lam)) <= tol*s;
+        % A band for each eigenvalue lam_i of B, from its own first-order
+        % sensitivity. With right and left eigenvectors x, y (B x = lam x,
+        % y' B = lam y') and a perturbation E with |E| <= c |B| entrywise,
+        % the first order change of a simple eigenvalue is
+        % dlam = y' E x / (y' x): from (B + E)(x + dx) = (lam + dlam)(x + dx),
+        % drop second order terms and multiply by y' from the left, which
+        % cancels B dx - lam dx. So |dlam| <= c |y|' |B| |x| / |y' x| = c kap.
+        % Both factors are invariant under a diagonal similarity. This is
+        % the componentwise version of the usual condition number 1/|y' x|
+        % (Wilkinson, The Algebraic Eigenvalue Problem, 1965, ch. 2); the
+        % derivation above is the confirmation used here. For an eigenvalue
+        % that is defective or nearly so, y' x is about 0, there is no first
+        % order bound, and the band falls back to the norm s = ||B||_F, as
+        % before: w = min(s, kap). An eigenvalue is on the axis when
+        % |Re lam| <= c w.
+        s = norm(B, "fro");
+        [V, L, W] = eig(B);
+        lam = diag(L);
+        w = zeros(n, 1);
+        for i = 1:n
+            den = abs(W(:,i)'*V(:,i));
+            num = abs(W(:,i))'*abs(B)*abs(V(:,i));
+            if den > 0
+                w(i) = min(s, num/den);
+            else
+                w(i) = s;
+            end
+        end
+        on = abs(real(lam)) <= tol*w;
         if any(on)
             flags = bitor(flags, bits(4));
         end
@@ -162,7 +213,10 @@ else
         else
             c.Stable = c.NStable == n;
             if n == 3
-                focus = any(abs(imag(lam)) > (sqrt(tol)/2)*s);
+                % An eigenvalue is complex when |Im lam| is above
+                % (sqrt(c)/2) w, the same local scale (an implementer's
+                % choice, as before with s).
+                focus = any(abs(imag(lam)) > (sqrt(tol)/2)*w);
                 if c.NStable == 3 || c.NUnstable == 3
                     if c.NStable == 3
                         name = "stable ";

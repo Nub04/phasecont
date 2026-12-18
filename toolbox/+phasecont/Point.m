@@ -133,13 +133,20 @@ classdef Point
             %     Jacobian    J
             %
             %   For an ODE with two or more states the Jacobian is balanced
-            %   first (a diagonal similarity), T, D and Disc come from the
-            %   balanced matrix B, and with c = 100 n eps and s the Frobenius
-            %   norm of B: zeroD is |D| <= c s^2, zeroT is |T| <= c s, zeroDisc
-            %   is |Disc| <= c s^2, a 2D star needs norm(B - T/2 I) <= c s, and
-            %   for n >= 3 zeroRe is |Re lambda| <= c s. In one dimension only
-            %   J = 0 is a zero eigenvalue. A multiplier of a map is on the
-            %   unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
+            %   first (a diagonal similarity) and T, D and Disc come from the
+            %   balanced matrix [a b; g d], with Disc = (a-d)^2 + 4 b g. With
+            %   c = 100 n eps each test compares its quantity with c times the
+            %   rounding bound of its own formula: zeroD is |D| <= c (|a d| +
+            %   |b g|), zeroT is |T| <= c (|a| + |d|), zeroDisc is |Disc| <=
+            %   c ((a-d)^2 + 4 |b g|), and a 2D star needs norm(J - T/2 I) <=
+            %   c (|a| + |d|). So a test fires when the quantity cancels, and a
+            %   large off-diagonal entry of a triangular matrix does not turn
+            %   a small eigenvalue into a zero one. For n >= 3, zeroRe is
+            %   |Re lambda| <= c w, with w the componentwise first-order
+            %   sensitivity of lambda, |y|' |B| |x| / |y' x| (x, y the right
+            %   and left eigenvectors), at most norm(B, "fro"). In one
+            %   dimension only J = 0 is a zero eigenvalue. A multiplier of a
+            %   map is on the unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
             %
             %   C = classify(PT, Tol = TOL) replaces c (and the 1e-9 of a map)
             %   by TOL, a finite real double with 0 <= TOL < 1; the default []
