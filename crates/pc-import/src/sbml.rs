@@ -794,6 +794,7 @@ impl<'s, 't> Reader<'s, 't> {
             params: par,
             fixed,
             states,
+            functions: Vec::new(),
         };
         let mut out = emit(&model)?;
         let mut all = self.warnings;

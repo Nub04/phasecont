@@ -13,9 +13,9 @@ pub mod matlab;
 pub mod names;
 pub mod sbml;
 
-pub use emit::{Imported, OdeModel, State, emit};
+pub use emit::{Fixed, Imported, OdeFunction, OdeModel, State, emit};
 pub use error::{ImportError, Kind, Result};
-pub use matlab::FunctionInput;
+pub use matlab::{CaptureMeta, CapturedAsParams, FunctionInput, FunctionSource, SourceKind};
 pub use sbml::from_sbml;
 
 /// Translates a MATLAB function handle (the text of `func2str`) or a function file.

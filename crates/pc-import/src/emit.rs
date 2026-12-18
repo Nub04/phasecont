@@ -26,6 +26,24 @@ pub struct State {
     pub init: Option<f64>,
 }
 
+/// A fixed quantity the MATLAB evaluator makes. `merge` marks the quantity of an `if` merge,
+/// which is dropped when nothing reads it.
+#[derive(Debug, Clone)]
+pub struct Fixed {
+    pub name: String,
+    pub expr: Expr,
+    pub merge: bool,
+}
+
+/// A function of the `.ode` text: `name(arg1,...,argK)=body`. The body reads the formals as
+/// `arg1` to `argK`, constants, parameters and other functions.
+#[derive(Debug, Clone)]
+pub struct OdeFunction {
+    pub name: String,
+    pub nparams: usize,
+    pub body: Expr,
+}
+
 #[derive(Debug, Clone)]
 pub struct OdeModel {
     pub title: String,
@@ -35,6 +53,8 @@ pub struct OdeModel {
     /// quantities before it.
     pub fixed: Vec<(String, Expr)>,
     pub states: Vec<State>,
+    /// Functions the fixed quantities and the right sides call.
+    pub functions: Vec<OdeFunction>,
 }
 
 /// The result of an import.
@@ -60,6 +80,7 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
         .iter()
         .map(|(n, _)| n.as_str())
         .chain(m.fixed.iter().map(|(n, _)| n.as_str()))
+        .chain(m.functions.iter().map(|f| f.name.as_str()))
         .chain(m.states.iter().map(|s| s.name.as_str()));
     for n in all {
         if !seen.insert(n) {
@@ -83,8 +104,23 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
     for (n, _) in &m.fixed {
         namer.declare(n)?;
     }
+    for fun in &m.functions {
+        namer.declare(&fun.name)?;
+        if fun.nparams == 0 || fun.nparams > 9 {
+            return Err(ImportError::new(
+                Kind::Unsupported,
+                format!(
+                    "the function `{}` has {} formals; `.ode` takes 1 to 9",
+                    fun.name, fun.nparams
+                ),
+            ));
+        }
+    }
     for s in &m.states {
         namer.declare(&s.name)?;
+    }
+    for fun in &m.functions {
+        check_function(fun, &m.params)?;
     }
 
     // Names an expression may read.
@@ -148,6 +184,16 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
     }
 
     let print = |n: &str| namer.print_name(n);
+    for fun in &m.functions {
+        out.push_str(&print(&fun.name));
+        out.push('(');
+        let formals: Vec<String> = (1..=fun.nparams).map(|k| format!("arg{k}")).collect();
+        out.push_str(&formals.join(","));
+        out.push_str(")=");
+        out.push_str(&fun.body.to_ode(&print));
+        out.push('\n');
+        guard(&out)?;
+    }
     for (n, e) in &m.fixed {
         out.push_str(&print(n));
         out.push('=');
@@ -168,6 +214,31 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
         ode: out,
         warnings: namer.take_warnings(),
     })
+}
+
+/// A function body reads its formals, the parameters and other functions, nothing else.
+fn check_function(fun: &OdeFunction, params: &[(String, f64)]) -> Result<()> {
+    let mut bad: Option<String> = None;
+    fun.body.visit_vars(&mut |v| {
+        let formal = v
+            .strip_prefix("arg")
+            .and_then(|k| k.parse::<usize>().ok())
+            .is_some_and(|k| (1..=fun.nparams).contains(&k));
+        if bad.is_none() && !formal && !params.iter().any(|(n, _)| n == v) {
+            bad = Some(v.to_string());
+        }
+    });
+    match bad {
+        Some(v) => Err(ImportError::new(
+            Kind::Undeclared,
+            format!(
+                "the function `{}` reads `{v}`, which is not one of its inputs or a parameter; \
+                 pass it as an argument",
+                fun.name
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 fn guard(out: &str) -> Result<()> {

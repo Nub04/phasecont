@@ -1,0 +1,3563 @@
+//! The evaluator: runs a parsed function on symbolic values and builds the `.ode` model.
+//!
+//! Every value is a scalar expression, a vector of them (a row or a column) or one of a few
+//! special values (the state vector, the parameter vector, a closure). A scalar carries its
+//! value when the value is known at translation time, so `if`, `for`, indices and sizes can be
+//! decided then. Statements run once, in order, on the current set of variables. An `if` whose
+//! condition is not known runs both branches on copies and merges the variables; a `for` loop
+//! with known bounds runs its body once per trip. The right-hand sides are never simplified:
+//! `x*0` stays `x*0`.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::parse::{Anon, Bi, Ek, Ex, Func, Lhs, Parsed, Sk, St, Un, parse};
+use super::{CaptureMeta, CapturedAsParams, FunctionInput, SourceKind};
+use crate::emit::{Fixed, OdeFunction};
+use crate::error::{ImportError, Kind, Result, line_col};
+use crate::expr::{Expr, Node, Op};
+use crate::names::{TIME, is_reserved};
+
+/// Most trips of one unrolled loop.
+pub const MAX_LOOP_TRIPS: usize = 10_000;
+/// One budget over statements, loop trips and calls.
+pub const MAX_STEPS: u64 = 100_000;
+/// Deepest chain of inlined calls.
+pub const MAX_INLINE_DEPTH: usize = 24;
+/// Most supplied functions.
+pub const MAX_USER_FUNCTIONS: usize = 32;
+/// Most fixed quantities.
+pub const MAX_FIXED: usize = 50_000;
+/// Longest chain of fixed quantities that read each other, counted in expression depth. The
+/// engine reads such a chain as one formula and stops at a depth of 1000 (a loop that adds to
+/// one variable 500 times is that long, measured).
+pub const MAX_CHAIN: u32 = 800;
+/// Total bytes of supplied function text.
+pub const MAX_FUNCTION_TEXT: usize = 4 << 20;
+/// Deepest nesting of unknown `if` statements the merge walks.
+const MAX_DYN_NEST: usize = 24;
+/// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
+pub const MAX_EVAL_DEPTH: u32 = 600;
+
+// ---- values --------------------------------------------------------------------------------
+
+/// A scalar: its expression, its value when known, and what is known about it.
+#[derive(Clone, Debug)]
+pub struct Sc {
+    pub e: Expr,
+    /// The value, when it is known when the function is translated.
+    pub k: Option<f64>,
+    /// The captured parameter the value comes from. A value with a taint is a constant only for
+    /// the structure of the code (loop bounds, indices); a condition on it stays a run-time `if`.
+    pub tn: Option<Rc<str>>,
+    /// The result of a comparison or a logical operator.
+    pub lg: bool,
+    /// An element of `zeros(n,1)` that nothing assigned yet.
+    pub un: bool,
+}
+
+impl Sc {
+    pub fn num(v: f64) -> Result<Sc> {
+        Ok(Sc {
+            e: Expr::num(v)?,
+            k: Some(v),
+            tn: None,
+            lg: false,
+            un: false,
+        })
+    }
+
+    pub fn logical(v: bool) -> Result<Sc> {
+        let mut s = Sc::num(if v { 1.0 } else { 0.0 })?;
+        s.lg = true;
+        Ok(s)
+    }
+
+    pub fn sym(e: Expr) -> Sc {
+        Sc {
+            e,
+            k: None,
+            tn: None,
+            lg: false,
+            un: false,
+        }
+    }
+
+    pub fn unset() -> Result<Sc> {
+        let mut s = Sc::num(0.0)?;
+        s.un = true;
+        Ok(s)
+    }
+}
+
+#[derive(Debug)]
+pub enum Why {
+    OneBranch { line: u32, col: u32 },
+    EmptyLoop,
+}
+
+#[derive(Clone, Debug)]
+pub struct Closure {
+    anon: Rc<Anon>,
+    env: HashMap<String, V>,
+    src: usize,
+    caps: Rc<Caps>,
+}
+
+#[derive(Clone, Debug)]
+pub enum V {
+    S(Sc),
+    /// A vector with `elems.len() != 1` elements. `row` is its orientation.
+    Vec(Vec<Sc>, bool),
+    /// `[]`.
+    Empty,
+    State,
+    Param,
+    Clo(Rc<Closure>),
+    /// A variable that has no value on some path.
+    Poison(Rc<(String, Why)>),
+}
+
+/// The workspace variables a handle captured.
+#[derive(Debug, Default)]
+pub struct Caps {
+    pub vars: Vec<CapVar>,
+    /// Prefix of the parameter names made from these variables (`g` gives `g_k`).
+    pub ns: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CapVar {
+    pub name: String,
+    pub vals: Vec<f64>,
+    pub row: bool,
+    pub logical: bool,
+}
+
+pub fn caps_from(caps: &[(String, Vec<f64>)], meta: &[CaptureMeta], ns: Option<String>) -> Caps {
+    Caps {
+        vars: caps
+            .iter()
+            .map(|(n, v)| {
+                let m = meta.iter().find(|m| &m.name == n);
+                CapVar {
+                    name: n.clone(),
+                    vals: v.clone(),
+                    row: m.is_some_and(|m| m.row),
+                    logical: m.is_some_and(|m| m.logical),
+                }
+            })
+            .collect(),
+        ns,
+    }
+}
+
+// ---- sources and functions -----------------------------------------------------------------
+
+pub struct Src {
+    /// The file name for errors, empty for the text the user passed.
+    pub label: String,
+    pub text: String,
+    pub funcs: Vec<Rc<Func>>,
+    pub handle: Option<Rc<Anon>>,
+    pub caps: Rc<Caps>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FRef {
+    pub src: usize,
+    pub idx: usize,
+}
+
+enum Supplied {
+    File(usize),
+    Anon(usize),
+    Alias(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Normal,
+    Break,
+    Continue,
+    Return,
+}
+
+pub(super) struct Ret {
+    flag: Expr,
+    outs: Vec<Option<V>>,
+}
+
+pub(super) struct Frame {
+    pub(super) env: HashMap<String, V>,
+    pub(super) src: usize,
+    pub(super) caps: Rc<Caps>,
+    /// Assignments become fixed quantities. False inside the body of an emitted function.
+    pub(super) hoist: bool,
+    pub(super) in_fn: bool,
+    pub(super) dyn_depth: usize,
+    pub(super) loops: Vec<usize>,
+    pub(super) ends: Vec<usize>,
+    pub(super) ret: Option<Ret>,
+    /// A caller further up has a pending `return`, so a call here may not run.
+    pub(super) ret_pending: bool,
+    pub(super) outs: Vec<String>,
+    pub(super) depth: usize,
+}
+
+pub struct Interp<'a> {
+    pub input: &'a FunctionInput<'a>,
+    pub srcs: Vec<Src>,
+    sup: HashMap<String, Supplied>,
+    pub fixed: Vec<Fixed>,
+    pub functions: Vec<OdeFunction>,
+    pub warnings: Vec<String>,
+    pub cparams: Vec<(String, f64)>,
+    used: HashSet<String>,
+    idents: HashSet<String>,
+    steps: u64,
+    state_arg: String,
+    pub max_state: usize,
+    entry: Option<FRef>,
+    rec_cache: HashMap<FRef, bool>,
+    emitted: HashMap<FRef, String>,
+    pending: Vec<FRef>,
+    helpers: HashSet<&'static str>,
+    warned: HashSet<String>,
+    pub structural: HashSet<String>,
+    read_caps: HashSet<String>,
+    /// The next suffix to try for a base name, so `fresh` stays fast over a long loop.
+    suffix: HashMap<String, usize>,
+    /// Depth of the formula each fixed quantity stands for, counted through the quantities it reads.
+    fdepth: HashMap<String, u32>,
+    /// Nesting of `eval` and `exec` calls now on the stack, so combined depths stay bounded.
+    budget: u32,
+}
+
+fn is_cmp(op: Bi) -> bool {
+    matches!(
+        op,
+        Bi::Lt | Bi::Le | Bi::Gt | Bi::Ge | Bi::Eq | Bi::Ne | Bi::And | Bi::Or
+    )
+}
+
+fn atomic(e: &Expr) -> bool {
+    matches!(e.node, Node::Num(_) | Node::Var(_))
+}
+
+fn idents_of(text: &str, into: &mut HashSet<String>) {
+    let mut cur = String::new();
+    for ch in text.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            into.insert(std::mem::take(&mut cur));
+        }
+    }
+}
+
+/// `a^b` for whole `a`, `b >= 0` when the exact result is below 2^53.
+fn exact_pow(a: f64, b: f64) -> Option<f64> {
+    if a.fract() != 0.0 || b.fract() != 0.0 || !(0.0..=64.0).contains(&b) || a.abs() > 1e15 {
+        return None;
+    }
+    let mut r: i128 = 1;
+    for _ in 0..(b as u32) {
+        r = r.checked_mul(a as i128)?;
+        if r.abs() >= 1i128 << 53 {
+            return None;
+        }
+    }
+    Some(r as f64)
+}
+
+impl<'a> Interp<'a> {
+    pub fn new(input: &'a FunctionInput<'a>) -> Result<Interp<'a>> {
+        let mut it = Interp {
+            input,
+            srcs: Vec::new(),
+            sup: HashMap::new(),
+            fixed: Vec::new(),
+            functions: Vec::new(),
+            warnings: Vec::new(),
+            cparams: Vec::new(),
+            used: HashSet::new(),
+            idents: HashSet::new(),
+            steps: 0,
+            state_arg: String::new(),
+            max_state: 0,
+            entry: None,
+            rec_cache: HashMap::new(),
+            emitted: HashMap::new(),
+            pending: Vec::new(),
+            helpers: HashSet::new(),
+            warned: HashSet::new(),
+            structural: HashSet::new(),
+            read_caps: HashSet::new(),
+            suffix: HashMap::new(),
+            fdepth: HashMap::new(),
+            budget: 0,
+        };
+        let main_caps = Rc::new(caps_from(input.captures, input.capture_meta, None));
+        let main = it.add_src(String::new(), input.text.to_string(), main_caps)?;
+        debug_assert_eq!(main, 0);
+        if input.functions.len() > MAX_USER_FUNCTIONS {
+            return Err(ImportError::new(
+                Kind::TooLarge,
+                format!("more than {MAX_USER_FUNCTIONS} functions of your own were supplied"),
+            ));
+        }
+        let mut total = input.text.len();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for f in input.functions {
+            if !seen.insert(f.name.as_str()) {
+                return Err(ImportError::new(
+                    Kind::Mismatch,
+                    format!("the function `{}` was supplied more than once", f.name),
+                ));
+            }
+            total += f.text.len();
+            if total > MAX_FUNCTION_TEXT {
+                return Err(ImportError::new(
+                    Kind::TooLarge,
+                    format!("the function texts are longer than {MAX_FUNCTION_TEXT} bytes"),
+                ));
+            }
+            match f.kind {
+                SourceKind::File => {
+                    let label = if f.file.is_empty() {
+                        format!("{}.m", f.name)
+                    } else {
+                        f.file.clone()
+                    };
+                    let i = it.add_src(label, f.text.clone(), Rc::new(Caps::default()))?;
+                    if it.srcs[i].funcs.is_empty() {
+                        return Err(ImportError::new(
+                            Kind::Syntax,
+                            format!("`{}` has no function in it", f.name),
+                        ));
+                    }
+                    it.sup.insert(f.name.clone(), Supplied::File(i));
+                }
+                SourceKind::Anonymous => {
+                    let label = if f.file.is_empty() {
+                        format!("(captured handle {})", f.name)
+                    } else {
+                        f.file.clone()
+                    };
+                    let caps = Rc::new(caps_from(
+                        &f.captures,
+                        &f.capture_meta,
+                        Some(f.name.clone()),
+                    ));
+                    let i = it.add_src(label, f.text.clone(), caps)?;
+                    if it.srcs[i].handle.is_none() {
+                        return Err(ImportError::new(
+                            Kind::Syntax,
+                            format!(
+                                "the captured handle `{}` is not an anonymous function",
+                                f.name
+                            ),
+                        ));
+                    }
+                    it.sup.insert(f.name.clone(), Supplied::Anon(i));
+                }
+                SourceKind::Alias => {
+                    it.sup
+                        .insert(f.name.clone(), Supplied::Alias(f.target.clone()));
+                }
+            }
+        }
+        for (n, _) in input.params {
+            it.used.insert(n.to_ascii_lowercase());
+        }
+        if let Some(names) = input.state_names {
+            for n in names {
+                it.used.insert(n.to_ascii_lowercase());
+            }
+        }
+        Ok(it)
+    }
+
+    fn add_src(&mut self, label: String, text: String, caps: Rc<Caps>) -> Result<usize> {
+        if text.len() > super::MAX_INPUT {
+            return Err(ImportError::new(
+                Kind::TooLarge,
+                format!(
+                    "the function text is longer than {} bytes",
+                    super::MAX_INPUT
+                ),
+            ));
+        }
+        idents_of(&text, &mut self.idents);
+        let parsed = parse(&text).map_err(|mut e| {
+            if !label.is_empty() {
+                e.file = Some(label.clone());
+            }
+            e
+        })?;
+        let (funcs, handle) = match parsed {
+            Parsed::Handle(a) => (Vec::new(), Some(a)),
+            Parsed::File(f) => (f, None),
+        };
+        self.srcs.push(Src {
+            label,
+            text,
+            funcs,
+            handle,
+            caps,
+        });
+        Ok(self.srcs.len() - 1)
+    }
+
+    // ---- errors and bookkeeping ----------------------------------------------------------
+
+    fn err(&self, src: usize, at: usize, kind: Kind, msg: impl Into<String>) -> ImportError {
+        let s = &self.srcs[src];
+        let (l, c) = line_col(&s.text, at);
+        let mut e = ImportError::at(kind, msg, l, c);
+        if !s.label.is_empty() {
+            e.file = Some(s.label.clone());
+        }
+        e
+    }
+
+    fn e(&self, f: &Frame, at: usize, kind: Kind, msg: impl Into<String>) -> ImportError {
+        self.err(f.src, at, kind, msg)
+    }
+
+    /// Gives an error without a position the position `at`.
+    pub(super) fn locate(&self, f: &Frame, at: usize, e: ImportError) -> ImportError {
+        if e.line.is_some() {
+            return e;
+        }
+        self.err(f.src, at, e.kind, e.message)
+    }
+
+    pub(super) fn warn(&mut self, msg: String) {
+        if self.warned.insert(msg.clone()) {
+            self.warnings.push(msg);
+        }
+    }
+
+    fn tick(&mut self, f: &Frame, at: usize) -> Result<()> {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!("the translation needs more than {MAX_STEPS} steps (loop trips and calls)"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A name for a new quantity. A source name keeps its spelling the first time it is used.
+    fn fresh(&mut self, base: &str, own: bool) -> String {
+        let lc = base.to_ascii_lowercase();
+        if own && !self.used.contains(&lc) && !is_reserved(&lc) {
+            self.used.insert(lc);
+            return base.to_string();
+        }
+        let mut k = *self.suffix.get(&lc).unwrap_or(&2);
+        loop {
+            let cand = format!("{base}_{k}");
+            let l = cand.to_ascii_lowercase();
+            k += 1;
+            if !self.used.contains(&l) && !self.idents.contains(&l) {
+                self.used.insert(l);
+                self.suffix.insert(lc, k);
+                return cand;
+            }
+        }
+    }
+
+    /// Makes `e` a fixed quantity and returns a scalar that reads it.
+    fn hoist(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        base: &str,
+        own: bool,
+        merge: bool,
+        sc: Sc,
+    ) -> Result<Sc> {
+        if !f.hoist || sc.un {
+            return Ok(sc);
+        }
+        if own && matches!(&sc.e.node, Node::Var(v) if v == base) {
+            return Ok(sc);
+        }
+        if !own && atomic(&sc.e) {
+            return Ok(sc);
+        }
+        if (f.dyn_depth > 0 || f.ret.is_some() || f.ret_pending) && sc.e.has_call() {
+            return Ok(sc);
+        }
+        if self.fixed.len() >= MAX_FIXED {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!("the function makes more than {MAX_FIXED} quantities"),
+            ));
+        }
+        let d = self.chain_depth(&sc.e);
+        if d > MAX_CHAIN {
+            return Err(self.chain_error(f, at, base, d));
+        }
+        let name = self.fresh(base, own);
+        self.fdepth.insert(name.clone(), d);
+        self.fixed.push(Fixed {
+            name: name.clone(),
+            expr: sc.e.clone(),
+            merge,
+        });
+        Ok(Sc {
+            e: Expr::var(name),
+            ..sc
+        })
+    }
+
+    /// Depth of `e` counted through the fixed quantities it reads.
+    fn chain_depth(&self, e: &Expr) -> u32 {
+        let mut deepest = 0;
+        e.visit_vars(&mut |v| {
+            if let Some(d) = self.fdepth.get(v) {
+                deepest = deepest.max(*d);
+            }
+        });
+        e.depth() + deepest
+    }
+
+    fn chain_error(&self, f: &Frame, at: usize, base: &str, d: u32) -> ImportError {
+        self.e(
+            f,
+            at,
+            Kind::TooLarge,
+            format!(
+                "`{base}` depends on a chain of earlier quantities {d} levels deep, past the limit \
+                 of {MAX_CHAIN}; the engine reads such a chain as one formula (a loop that adds \
+                 to one variable more than about 400 times is too long)"
+            ),
+        )
+    }
+
+    // ---- state and parameter names -------------------------------------------------------
+
+    fn state_name(&mut self, f: &Frame, at: usize, i: usize) -> Result<String> {
+        if let Some(names) = self.input.state_names {
+            return match names.get(i - 1) {
+                Some(n) => Ok(n.clone()),
+                None => Err(self.e(
+                    f,
+                    at,
+                    Kind::Mismatch,
+                    format!(
+                        "`{}({i})` is read, but only {} state names were given",
+                        self.state_arg,
+                        names.len()
+                    ),
+                )),
+            };
+        }
+        self.max_state = self.max_state.max(i);
+        let n = format!("{}{i}", self.state_arg);
+        self.used.insert(n.to_ascii_lowercase());
+        Ok(n)
+    }
+
+    /// Number of states, when the input says.
+    fn n_states(&self) -> Option<usize> {
+        match self.input.state_names {
+            Some(s) => Some(s.len()),
+            None if !self.input.init.is_empty() => Some(self.input.init.len()),
+            None => None,
+        }
+    }
+
+    fn state_vec(&mut self, f: &Frame, at: usize) -> Result<Vec<Sc>> {
+        let Some(n) = self.n_states() else {
+            return Err(self.e(
+                f,
+                at,
+                Kind::MissingValue,
+                format!(
+                    "the size of `{}` is needed here; give `Init` or `StateNames`",
+                    self.state_arg
+                ),
+            ));
+        };
+        let mut out = Vec::with_capacity(n);
+        for i in 1..=n {
+            let name = self.state_name(f, at, i)?;
+            out.push(Sc::sym(Expr::var(name)));
+        }
+        Ok(out)
+    }
+
+    fn param_vec(&self) -> Vec<Sc> {
+        self.input
+            .params
+            .iter()
+            .map(|(n, _)| Sc::sym(Expr::var(n.clone())))
+            .collect()
+    }
+
+    // ---- captured variables --------------------------------------------------------------
+
+    fn converts(&self, caps: &Caps, name: &str) -> bool {
+        match &self.input.captured_as_params {
+            CapturedAsParams::No => false,
+            CapturedAsParams::All => true,
+            CapturedAsParams::Names(list) => {
+                let full = match &caps.ns {
+                    Some(ns) => format!("{ns}_{name}"),
+                    None => name.to_string(),
+                };
+                list.iter()
+                    .any(|n| n == &full || (caps.ns.is_none() && n == name))
+            }
+        }
+    }
+
+    /// A captured number as a scalar: a constant, or a parameter.
+    fn cap_scalar(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        caps: &Caps,
+        name: &str,
+        value: (String, f64, bool),
+    ) -> Result<Sc> {
+        let (pname, v, logical) = value;
+        if !self.converts(caps, name) {
+            let mut s = Sc::num(v).map_err(|e| self.locate(f, at, e))?;
+            s.lg = logical;
+            return Ok(s);
+        }
+        if !v.is_finite() {
+            let m = format!(
+                "`{pname}` is not a finite number, so it stays a constant (and a NaN or Inf has no `.ode` literal)"
+            );
+            self.warn(m);
+            return Sc::num(v).map_err(|e| self.locate(f, at, e));
+        }
+        let lc = pname.to_ascii_lowercase();
+        if !self.cparams.iter().any(|(n, _)| n == &pname) {
+            if self.used.contains(&lc) {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::NameCollision,
+                    format!(
+                        "the captured value `{pname}` would become a parameter, but the name is \
+                         already a parameter, a state or a quantity of the function"
+                    ),
+                ));
+            }
+            self.used.insert(lc);
+            self.cparams.push((pname.clone(), v));
+        }
+        self.read_caps.insert(pname.clone());
+        Ok(Sc {
+            e: Expr::var(pname.clone()),
+            k: Some(v),
+            tn: Some(Rc::from(pname.as_str())),
+            lg: logical,
+            un: false,
+        })
+    }
+
+    /// The value of the captured variable `name`, when there is one.
+    fn captured(&mut self, f: &Frame, at: usize, name: &str) -> Result<Option<V>> {
+        let caps = f.caps.clone();
+        let Some(c) = caps.vars.iter().find(|c| c.name == name) else {
+            return Ok(None);
+        };
+        let pfx = |n: String| match &caps.ns {
+            Some(ns) => format!("{ns}_{n}"),
+            None => n,
+        };
+        if c.vals.len() == 1 {
+            let s = self.cap_scalar(
+                f,
+                at,
+                &caps,
+                name,
+                (pfx(name.to_string()), c.vals[0], c.logical),
+            )?;
+            return Ok(Some(V::S(s)));
+        }
+        if c.vals.is_empty() {
+            return Ok(Some(V::Empty));
+        }
+        let mut elems = Vec::with_capacity(c.vals.len());
+        for (i, v) in c.vals.iter().enumerate() {
+            let pname = pfx(format!("{name}_{}", i + 1));
+            // A vector element becomes a parameter only when it is read by index; reading the
+            // whole vector makes constants unless every element is wanted.
+            let s = self.cap_scalar(f, at, &caps, name, (pname, *v, c.logical))?;
+            elems.push(s);
+        }
+        Ok(Some(V::Vec(elems, c.row)))
+    }
+
+    /// The `i`th element (1-based) of the captured vector `name`, read by index.
+    fn captured_elem(&mut self, f: &Frame, at: usize, name: &str, i: usize) -> Result<Option<Sc>> {
+        let caps = f.caps.clone();
+        let Some(c) = caps.vars.iter().find(|c| c.name == name) else {
+            return Ok(None);
+        };
+        let Some(v) = c.vals.get(i - 1) else {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                format!("`{name}({i})` is past the {} values captured", c.vals.len()),
+            ));
+        };
+        let pname = match (&caps.ns, c.vals.len()) {
+            (Some(ns), 1) => format!("{ns}_{name}"),
+            (Some(ns), _) => format!("{ns}_{name}_{i}"),
+            (None, 1) => name.to_string(),
+            (None, _) => format!("{name}_{i}"),
+        };
+        Ok(Some(self.cap_scalar(
+            f,
+            at,
+            &caps,
+            name,
+            (pname, *v, c.logical),
+        )?))
+    }
+
+    // ---- conversions ---------------------------------------------------------------------
+
+    fn read_name(&mut self, f: &mut Frame, at: usize, name: &str) -> Result<V> {
+        if let Some(v) = f.env.get(name) {
+            if let V::Poison(p) = v {
+                let msg = match &p.1 {
+                    Why::OneBranch { line, col } => format!(
+                        "`{}` is set in only one branch of the `if` at line {line}, column {col}; \
+                         give it a value before the `if` or in every branch",
+                        p.0
+                    ),
+                    Why::EmptyLoop => {
+                        format!("`{}` is empty because the loop ran zero times", p.0)
+                    }
+                };
+                return Err(self.e(f, at, Kind::Undeclared, msg));
+            }
+            return Ok(v.clone());
+        }
+        if let Some(v) = self.captured(f, at, name)? {
+            return Ok(v);
+        }
+        if let Some(v) = self.supplied_value(name) {
+            return Ok(v);
+        }
+        match name {
+            "pi" => Ok(V::S(
+                Sc::num(std::f64::consts::PI).map_err(|e| self.locate(f, at, e))?,
+            )),
+            "eps" => Ok(V::S(
+                Sc::num(f64::EPSILON).map_err(|e| self.locate(f, at, e))?,
+            )),
+            "true" => Ok(V::S(Sc::logical(true)?)),
+            "false" => Ok(V::S(Sc::logical(false)?)),
+            "Inf" | "inf" | "NaN" | "nan" => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}` has no `.ode` literal"),
+            )),
+            "i" | "j" => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}` is not translated"),
+            )),
+            _ => {
+                let hint = if self.find_func(f.src, name).is_some() || is_known_builtin(name) {
+                    format!(" (if `{name}` is a function, call it with parentheses)")
+                } else {
+                    String::new()
+                };
+                Err(self.e(
+                    f,
+                    at,
+                    Kind::Undeclared,
+                    format!(
+                        "`{name}` is not an argument, a captured variable or an earlier assignment{hint}"
+                    ),
+                ))
+            }
+        }
+    }
+
+    /// The supplied function `name` names, following aliases.
+    fn sup_resolve(&self, name: &str) -> Option<&Supplied> {
+        let mut cur = name;
+        for _ in 0..8 {
+            match self.sup.get(cur)? {
+                Supplied::Alias(t) => cur = t,
+                other => return Some(other),
+            }
+        }
+        None
+    }
+
+    fn supplied_value(&mut self, name: &str) -> Option<V> {
+        match self.sup_resolve(name)? {
+            Supplied::Anon(i) => {
+                let i = *i;
+                let src = &self.srcs[i];
+                let anon = src.handle.clone()?;
+                Some(V::Clo(Rc::new(Closure {
+                    anon,
+                    env: HashMap::new(),
+                    src: i,
+                    caps: src.caps.clone(),
+                })))
+            }
+            _ => None,
+        }
+    }
+
+    /// The vector behind a value that is a vector: the states and parameters become theirs.
+    pub(super) fn as_vec(&mut self, f: &Frame, at: usize, v: V) -> Result<V> {
+        match v {
+            V::State => {
+                let s = self.state_vec(f, at)?;
+                Ok(norm(s, false))
+            }
+            V::Param => Ok(norm(self.param_vec(), false)),
+            other => Ok(other),
+        }
+    }
+
+    pub(super) fn sc(&mut self, f: &Frame, at: usize, v: V) -> Result<Sc> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) if s.un => Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a vector element is read before it is assigned",
+            )),
+            V::S(s) => Ok(s),
+            V::Vec(e, _) => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "a single value is needed here, not a vector of {} elements",
+                    e.len()
+                ),
+            )),
+            V::Empty => Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a single value is needed here, not an empty one",
+            )),
+            V::Clo(_) => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "a function handle is not a value here",
+            )),
+            V::Poison(_) | V::State | V::Param => {
+                Err(self.e(f, at, Kind::Unsupported, "a single value is needed here"))
+            }
+        }
+    }
+
+    /// A value that must be known when the function is translated.
+    pub(super) fn structural(&mut self, f: &Frame, at: usize, s: &Sc, what: &str) -> Result<f64> {
+        let Some(k) = s.k else {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "{what} must be known when the function is translated; it depends on the \
+                     state, `t` or a parameter"
+                ),
+            ));
+        };
+        if let Some(p) = &s.tn {
+            let p = p.to_string();
+            self.structural.insert(p.clone());
+            self.warn(format!(
+                "`{p}` sets {what}: varying `{p}` does not change it, the value {} stays in the model",
+                pc_ode::format_number(k)
+            ));
+        }
+        if !k.is_finite() {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("{what} is infinite or not a number"),
+            ));
+        }
+        Ok(k)
+    }
+
+    pub(super) fn whole(&mut self, f: &Frame, at: usize, s: &Sc, what: &str) -> Result<f64> {
+        let k = self.structural(f, at, s, what)?;
+        if k.fract() != 0.0 {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                format!(
+                    "{what} must be a whole number, not {}",
+                    pc_ode::format_number(k)
+                ),
+            ));
+        }
+        Ok(k)
+    }
+
+    // ---- scalar operations ---------------------------------------------------------------
+
+    fn fold(&self, f: &Frame, at: usize, op: Bi, a: f64, b: f64) -> Result<Option<f64>> {
+        let bit = |c: bool| Some(if c { 1.0 } else { 0.0 });
+        Ok(match op {
+            Bi::Add => Some(a + b),
+            Bi::Sub => Some(a - b),
+            Bi::Mul | Bi::EMul => Some(a * b),
+            Bi::Div | Bi::EDiv => Some(a / b),
+            Bi::LDiv => Some(b / a),
+            Bi::Pow | Bi::EPow => exact_pow(a, b),
+            Bi::Lt => bit(a < b),
+            Bi::Le => bit(a <= b),
+            Bi::Gt => bit(a > b),
+            Bi::Ge => bit(a >= b),
+            Bi::Eq => bit(a == b),
+            Bi::Ne => bit(a != b),
+            Bi::And | Bi::Or | Bi::AndAnd | Bi::OrOr => {
+                if a.is_nan() || b.is_nan() {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        "a NaN cannot be converted to a logical value",
+                    ));
+                }
+                if matches!(op, Bi::And | Bi::AndAnd) {
+                    bit(a != 0.0 && b != 0.0)
+                } else {
+                    bit(a != 0.0 || b != 0.0)
+                }
+            }
+        })
+    }
+
+    pub(super) fn scalar_bin(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        op: Bi,
+        a: &Sc,
+        b: &Sc,
+    ) -> Result<Sc> {
+        let k = match (a.k, b.k) {
+            (Some(x), Some(y)) => self.fold(f, at, op, x, y)?,
+            _ => None,
+        };
+        let (cop, ne, flip) = match op {
+            Bi::Add => (Op::Add, false, false),
+            Bi::Sub => (Op::Sub, false, false),
+            Bi::Mul | Bi::EMul => (Op::Mul, false, false),
+            Bi::Div | Bi::EDiv => (Op::Div, false, false),
+            Bi::LDiv => (Op::Div, false, true),
+            Bi::Pow | Bi::EPow => (Op::Pow, false, false),
+            Bi::Lt => (Op::Lt, false, false),
+            Bi::Le => (Op::Le, false, false),
+            Bi::Gt => (Op::Gt, false, false),
+            Bi::Ge => (Op::Ge, false, false),
+            Bi::Eq => (Op::Eq, false, false),
+            Bi::Ne => (Op::Eq, true, false),
+            Bi::And | Bi::AndAnd => (Op::And, false, false),
+            Bi::Or | Bi::OrOr => (Op::Or, false, false),
+        };
+        let (l, r) = if flip { (b, a) } else { (a, b) };
+        let mut e = Expr::bin(cop, l.e.clone(), r.e.clone()).map_err(|e| self.locate(f, at, e))?;
+        if ne {
+            e = Expr::logical_not(e).map_err(|e| self.locate(f, at, e))?;
+        }
+        Ok(Sc {
+            e,
+            k,
+            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            lg: is_cmp(op),
+            un: false,
+        })
+    }
+
+    fn scalar_neg(&mut self, f: &Frame, at: usize, a: &Sc) -> Result<Sc> {
+        let e = match a.e.node {
+            Node::Num(v) => Expr::num(-v),
+            _ => Expr::negate(a.e.clone()),
+        }
+        .map_err(|e| self.locate(f, at, e))?;
+        Ok(Sc {
+            e,
+            k: a.k.map(|x| -x),
+            tn: a.tn.clone(),
+            lg: false,
+            un: false,
+        })
+    }
+
+    fn scalar_not(&mut self, f: &Frame, at: usize, a: &Sc) -> Result<Sc> {
+        if a.k.is_some_and(f64::is_nan) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a NaN cannot be converted to a logical value",
+            ));
+        }
+        let e = Expr::logical_not(a.e.clone()).map_err(|e| self.locate(f, at, e))?;
+        Ok(Sc {
+            e,
+            k: a.k.map(|x| if x == 0.0 { 1.0 } else { 0.0 }),
+            tn: a.tn.clone(),
+            lg: true,
+            un: false,
+        })
+    }
+
+    /// An `.ode` call on scalars, folding the value when the function is exact.
+    pub(super) fn call1(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        name: &str,
+        a: &Sc,
+        fold: Option<fn(f64) -> f64>,
+    ) -> Result<Sc> {
+        let e = Expr::call(name, vec![a.e.clone()]).map_err(|e| self.locate(f, at, e))?;
+        Ok(Sc {
+            e,
+            k: match (a.k, fold) {
+                (Some(x), Some(g)) => Some(g(x)),
+                _ => None,
+            },
+            tn: a.tn.clone(),
+            lg: false,
+            un: false,
+        })
+    }
+
+    pub(super) fn call2(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        name: &str,
+        a: &Sc,
+        b: &Sc,
+        fold: Option<fn(f64, f64) -> f64>,
+    ) -> Result<Sc> {
+        let e =
+            Expr::call(name, vec![a.e.clone(), b.e.clone()]).map_err(|e| self.locate(f, at, e))?;
+        Ok(Sc {
+            e,
+            k: match (a.k, b.k, fold) {
+                (Some(x), Some(y), Some(g)) if !x.is_nan() && !y.is_nan() => Some(g(x, y)),
+                _ => None,
+            },
+            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            lg: false,
+            un: false,
+        })
+    }
+
+    // ---- vector operations ---------------------------------------------------------------
+
+    pub(super) fn binop(&mut self, f: &Frame, at: usize, op: Bi, a: V, b: V) -> Result<V> {
+        let a = self.as_vec(f, at, a)?;
+        let b = self.as_vec(f, at, b)?;
+        match (a, b) {
+            (V::S(x), V::S(y)) => {
+                if x.un || y.un {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        "a vector element is read before it is assigned",
+                    ));
+                }
+                Ok(V::S(self.scalar_bin(f, at, op, &x, &y)?))
+            }
+            (V::Clo(_), _) | (_, V::Clo(_)) => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "a function handle cannot be used in arithmetic",
+            )),
+            (V::Poison(_), _) | (_, V::Poison(_)) => {
+                Err(self.e(f, at, Kind::Undeclared, "a variable has no value here"))
+            }
+            (V::Empty, _) | (_, V::Empty) => Ok(V::Empty),
+            (V::S(x), V::Vec(ys, row)) => {
+                self.check_nonscalar_op(f, at, op, false, true)?;
+                let mut out = Vec::with_capacity(ys.len());
+                for y in &ys {
+                    out.push(self.checked(f, at, op, &x, y)?);
+                }
+                Ok(V::Vec(out, row))
+            }
+            (V::Vec(xs, row), V::S(y)) => {
+                self.check_nonscalar_op(f, at, op, true, false)?;
+                let mut out = Vec::with_capacity(xs.len());
+                for x in &xs {
+                    out.push(self.checked(f, at, op, x, &y)?);
+                }
+                Ok(V::Vec(out, row))
+            }
+            (V::Vec(xs, rx), V::Vec(ys, ry)) => {
+                self.check_nonscalar_op(f, at, op, true, true)?;
+                if rx != ry && xs.len() > 1 && ys.len() > 1 {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Unsupported,
+                        "a row vector and a column vector combine into a matrix; make them the \
+                         same orientation",
+                    ));
+                }
+                if xs.len() != ys.len() {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        format!("the vectors have {} and {} elements", xs.len(), ys.len()),
+                    ));
+                }
+                let mut out = Vec::with_capacity(xs.len());
+                for (x, y) in xs.iter().zip(&ys) {
+                    out.push(self.checked(f, at, op, x, y)?);
+                }
+                Ok(V::Vec(out, rx))
+            }
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "this combination of values is not translated",
+            )),
+        }
+    }
+
+    fn checked(&mut self, f: &Frame, at: usize, op: Bi, x: &Sc, y: &Sc) -> Result<Sc> {
+        if x.un || y.un {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a vector element is read before it is assigned",
+            ));
+        }
+        self.scalar_bin(f, at, op, x, y)
+    }
+
+    /// Refuses the operators that mean a matrix operation when a side is not a scalar.
+    fn check_nonscalar_op(
+        &self,
+        f: &Frame,
+        at: usize,
+        op: Bi,
+        lhs_vec: bool,
+        rhs_vec: bool,
+    ) -> Result<()> {
+        match op {
+            Bi::Mul if lhs_vec && rhs_vec => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "`a*b` of two vectors is a matrix product; a matrix value is not translated \
+                 (write `a.*b`, or `dot(a,b)` for the sum of products)",
+            )),
+            Bi::Div if rhs_vec => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "`a/b` with a non-scalar divisor solves a linear system; use `./`",
+            )),
+            Bi::LDiv => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "`a\\b` with a vector solves a linear system; use `./`",
+            )),
+            Bi::Pow => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "`a^b` with a vector is a matrix power; use `.^`",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    // ---- truth ---------------------------------------------------------------------------
+
+    /// A condition as one scalar: a vector is true when every element is nonzero, an empty one
+    /// is false.
+    fn truth(&mut self, f: &Frame, at: usize, v: V) -> Result<Sc> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) => {
+                if s.k.is_some_and(f64::is_nan) {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        "a NaN cannot be converted to a logical value",
+                    ));
+                }
+                Ok(s)
+            }
+            V::Empty => Sc::logical(false),
+            V::Vec(e, _) if e.is_empty() => Sc::logical(false),
+            V::Vec(e, _) => {
+                let mut acc = e[0].clone();
+                acc = self.truth_one(f, at, &acc)?;
+                for x in &e[1..] {
+                    let x = self.truth_one(f, at, x)?;
+                    acc = self.scalar_bin(f, at, Bi::And, &acc, &x)?;
+                }
+                Ok(acc)
+            }
+            _ => Err(self.e(f, at, Kind::Unsupported, "this value cannot be a condition")),
+        }
+    }
+
+    fn truth_one(&mut self, f: &Frame, at: usize, s: &Sc) -> Result<Sc> {
+        if s.k.is_some_and(f64::is_nan) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a NaN cannot be converted to a logical value",
+            ));
+        }
+        Ok(s.clone())
+    }
+
+    pub(super) fn n_states_req(&mut self, f: &Frame, at: usize) -> Result<usize> {
+        self.n_states().ok_or_else(|| {
+            self.e(
+                f,
+                at,
+                Kind::MissingValue,
+                format!(
+                    "the size of `{}` is needed here; give `Init` or `StateNames`",
+                    self.state_arg
+                ),
+            )
+        })
+    }
+
+    /// Applies `g` to a scalar, or to every element of a vector.
+    pub(super) fn map1(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        v: V,
+        g: &mut dyn FnMut(&mut Interp<'a>, &Frame, &Sc) -> Result<Sc>,
+    ) -> Result<V> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) => {
+                if s.un {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        "a vector element is read before it is assigned",
+                    ));
+                }
+                Ok(V::S(g(self, f, &s)?))
+            }
+            V::Vec(e, row) => {
+                let mut out = Vec::with_capacity(e.len());
+                for s in &e {
+                    if s.un {
+                        return Err(self.e(
+                            f,
+                            at,
+                            Kind::Mismatch,
+                            "a vector element is read before it is assigned",
+                        ));
+                    }
+                    out.push(g(self, f, s)?);
+                }
+                Ok(V::Vec(out, row))
+            }
+            V::Empty => Ok(V::Empty),
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "this value is not a number or a vector of numbers",
+            )),
+        }
+    }
+
+    /// The elements of a value and its orientation.
+    pub(super) fn elems(&mut self, f: &Frame, at: usize, v: V) -> Result<(Vec<Sc>, bool)> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) if !s.un => Ok((vec![s], true)),
+            V::Vec(e, row) => {
+                if e.iter().any(|s| s.un) {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        "a vector element is read before it is assigned",
+                    ));
+                }
+                Ok((e, row))
+            }
+            V::Empty => Ok((Vec::new(), true)),
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                "this value is not a number or a vector of numbers",
+            )),
+        }
+    }
+
+    /// Adds one of the small `.ode` functions the importer writes (`pc_fix`, `pc_round`).
+    pub(super) fn ensure_helper(&mut self, f: &Frame, at: usize, name: &'static str) -> Result<()> {
+        if !self.helpers.insert(name) {
+            return Ok(());
+        }
+        if self.used.contains(name) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::NameCollision,
+                format!("`{name}` is a name the importer needs for a helper function"),
+            ));
+        }
+        self.used.insert(name.to_string());
+        let a = || Expr::var("arg1");
+        let flr = |x: Expr| Expr::call("flr", vec![x]);
+        let r = (|| -> Result<Expr> {
+            Ok(match name {
+                "pc_fix" => Expr::cond(
+                    Expr::bin(Op::Lt, a(), Expr::num(0.0)?)?,
+                    Expr::negate(flr(Expr::negate(a())?)?)?,
+                    flr(a())?,
+                )?,
+                "pc_rnd" => Expr::cond(
+                    Expr::bin(Op::Ge, Expr::bin(Op::Sub, a(), flr(a())?)?, Expr::num(0.5)?)?,
+                    Expr::bin(Op::Add, flr(a())?, Expr::num(1.0)?)?,
+                    flr(a())?,
+                )?,
+                _ => Expr::cond(
+                    Expr::bin(Op::Lt, a(), Expr::num(0.0)?)?,
+                    Expr::negate(Expr::user_call("pc_rnd", vec![Expr::negate(a())?], false)?)?,
+                    Expr::user_call("pc_rnd", vec![a()], false)?,
+                )?,
+            })
+        })();
+        let body = r.map_err(|e| self.locate(f, at, e))?;
+        if name == "pc_round" {
+            self.ensure_helper(f, at, "pc_rnd")?;
+        }
+        self.push_function(name, 1, body);
+        Ok(())
+    }
+
+    // ---- expressions ---------------------------------------------------------------------
+
+    fn eval(&mut self, f: &mut Frame, ex: &Ex) -> Result<V> {
+        self.enter(f, ex.at)?;
+        let r = self.eval_in(f, ex);
+        self.budget -= 1;
+        r
+    }
+
+    /// Counts one more level of nested evaluation, and refuses past `MAX_EVAL_DEPTH`.
+    fn enter(&mut self, f: &Frame, at: usize) -> Result<()> {
+        if self.budget >= MAX_EVAL_DEPTH {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!(
+                    "the function nests expressions, statements and calls more than \
+                     {MAX_EVAL_DEPTH} levels deep together"
+                ),
+            ));
+        }
+        self.budget += 1;
+        Ok(())
+    }
+
+    fn eval_in(&mut self, f: &mut Frame, ex: &Ex) -> Result<V> {
+        match &ex.k {
+            Ek::Num(v) => Ok(V::S(Sc::num(*v).map_err(|e| self.locate(f, ex.at, e))?)),
+            Ek::Name(n) => self.read_name(f, ex.at, n),
+            Ek::Colon => Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                "a bare `:` is an index and not a value",
+            )),
+            Ek::End => match f.ends.last() {
+                Some(n) => Ok(V::S(Sc::num(*n as f64)?)),
+                None => Err(self.e(
+                    f,
+                    ex.at,
+                    Kind::Unsupported,
+                    "`end` is a value only inside an index",
+                )),
+            },
+            Ek::Un(op, a) => {
+                let v = self.eval(f, a)?;
+                self.unary(f, ex.at, *op, v)
+            }
+            Ek::Bin(op, a, b) => self.binary(f, ex, *op, a, b),
+            Ek::Post(a) => {
+                let v = self.eval(f, a)?;
+                match self.as_vec(f, ex.at, v)? {
+                    V::Vec(e, row) => Ok(V::Vec(e, !row)),
+                    other => Ok(other),
+                }
+            }
+            Ek::Range(a, s, b) => self.range_value(f, ex, a, s.as_deref(), b),
+            Ek::Matrix(rows) => self.matrix(f, ex, rows),
+            Ek::Index(base, args) => {
+                let mut outs = self.index_or_call(f, ex, base, args, 1)?;
+                Ok(outs.remove(0))
+            }
+            Ek::Anon(a) => Ok(V::Clo(Rc::new(Closure {
+                anon: a.clone(),
+                env: f.env.clone(),
+                src: f.src,
+                caps: f.caps.clone(),
+            }))),
+            Ek::FuncRef(n) => self.func_value(f, ex.at, n),
+        }
+    }
+
+    fn func_value(&mut self, f: &Frame, at: usize, name: &str) -> Result<V> {
+        if let Some(v) = self.supplied_value(name) {
+            return Ok(v);
+        }
+        // `@sin`, `@sat`: a closure `@(varargin) name(varargin)` is not expressible, so a named
+        // handle becomes a closure over the one-argument call.
+        let known = self.find_func(f.src, name).is_some() || is_known_builtin(name);
+        if !known {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("the function `{name}` is not translated and was not found as one of your own functions"),
+            ));
+        }
+        let text = format!("@(x) {name}(x)");
+        let parsed = parse(&text)?;
+        let Parsed::Handle(anon) = parsed else {
+            return Err(self.e(f, at, Kind::Unsupported, "cannot build a handle"));
+        };
+        Ok(V::Clo(Rc::new(Closure {
+            anon,
+            env: HashMap::new(),
+            src: f.src,
+            caps: f.caps.clone(),
+        })))
+    }
+
+    fn unary(&mut self, f: &Frame, at: usize, op: Un, v: V) -> Result<V> {
+        let v = self.as_vec(f, at, v)?;
+        let one = |it: &mut Interp<'a>, s: &Sc| -> Result<Sc> {
+            if s.un {
+                return Err(it.e(
+                    f,
+                    at,
+                    Kind::Mismatch,
+                    "a vector element is read before it is assigned",
+                ));
+            }
+            match op {
+                Un::Neg => it.scalar_neg(f, at, s),
+                Un::Pos => Ok(s.clone()),
+                Un::Not => it.scalar_not(f, at, s),
+            }
+        };
+        match v {
+            V::S(s) => Ok(V::S(one(self, &s)?)),
+            V::Vec(e, row) => {
+                let mut out = Vec::with_capacity(e.len());
+                for s in &e {
+                    out.push(one(self, s)?);
+                }
+                Ok(V::Vec(out, row))
+            }
+            V::Empty => Ok(V::Empty),
+            _ => Err(self.e(f, at, Kind::Unsupported, "this value cannot be negated")),
+        }
+    }
+
+    fn binary(&mut self, f: &mut Frame, ex: &Ex, op: Bi, a: &Ex, b: &Ex) -> Result<V> {
+        if matches!(op, Bi::AndAnd | Bi::OrOr) {
+            return self.short_circuit(f, ex, op, a, b);
+        }
+        let x = self.eval(f, a)?;
+        let y = self.eval(f, b)?;
+        self.binop(f, ex.at, op, x, y)
+    }
+
+    fn short_circuit(&mut self, f: &mut Frame, ex: &Ex, op: Bi, a: &Ex, b: &Ex) -> Result<V> {
+        let av = self.eval(f, a)?;
+        let x = self.scalar_operand(f, a.at, av, op)?;
+        let and = op == Bi::AndAnd;
+        if let (Some(k), None) = (x.k, &x.tn) {
+            if k.is_nan() {
+                return Err(self.e(
+                    f,
+                    ex.at,
+                    Kind::Mismatch,
+                    "a NaN cannot be converted to a logical value",
+                ));
+            }
+            // `0 && b` and `1 || b` do not read `b`.
+            if and && k == 0.0 || !and && k != 0.0 {
+                return Ok(V::S(Sc::logical(!and)?));
+            }
+            let bv = self.eval(f, b)?;
+            let y = self.scalar_operand(f, b.at, bv, op)?;
+            let r = self.scalar_bin(f, ex.at, Bi::And, &y, &Sc::num(1.0)?)?;
+            return Ok(V::S(Sc { lg: true, ..r }));
+        }
+        let bv = self.eval(f, b)?;
+        let y = self.scalar_operand(f, b.at, bv, op)?;
+        let y1 = self.scalar_bin(f, ex.at, Bi::And, &y, &Sc::num(1.0)?)?;
+        let lazy = y1.e.has_call();
+        let out = if lazy {
+            let (t, e) = if and {
+                (y1.e.clone(), Expr::num(0.0)?)
+            } else {
+                (Expr::num(1.0)?, y1.e.clone())
+            };
+            let c = Expr::cond(x.e.clone(), t, e).map_err(|e| self.locate(f, ex.at, e))?;
+            Sc {
+                e: c,
+                k: None,
+                tn: x.tn.clone().or(y.tn.clone()),
+                lg: true,
+                un: false,
+            }
+        } else {
+            let r = self.scalar_bin(f, ex.at, if and { Bi::And } else { Bi::Or }, &x, &y)?;
+            Sc { lg: true, ..r }
+        };
+        Ok(V::S(out))
+    }
+
+    fn scalar_operand(&mut self, f: &Frame, at: usize, v: V, op: Bi) -> Result<Sc> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) => Ok(s),
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "`{}` needs scalar operands; use `{}` for vectors",
+                    if op == Bi::AndAnd { "&&" } else { "||" },
+                    if op == Bi::AndAnd { "&" } else { "|" }
+                ),
+            )),
+        }
+    }
+
+    fn range_value(&mut self, f: &mut Frame, ex: &Ex, a: &Ex, s: Option<&Ex>, b: &Ex) -> Result<V> {
+        let (lo, step, hi) = self.range_parts(f, ex, a, s, b)?;
+        let n = range_count(lo, step, hi);
+        if n > MAX_LOOP_TRIPS as u64 {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::TooLarge,
+                format!("a range of more than {MAX_LOOP_TRIPS} elements"),
+            ));
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            out.push(Sc::num(lo + step * i as f64)?);
+        }
+        Ok(norm(out, true))
+    }
+
+    /// Known whole-number ends and step of a range.
+    fn range_parts(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        a: &Ex,
+        s: Option<&Ex>,
+        b: &Ex,
+    ) -> Result<(f64, f64, f64)> {
+        let av = self.eval(f, a)?;
+        let sv = match s {
+            Some(s) => Some(self.eval(f, s)?),
+            None => None,
+        };
+        let bv = self.eval(f, b)?;
+        let mut parts = [0.0; 3];
+        let vals = [Some(av), sv, Some(bv)];
+        let whats = [
+            "the start of a range",
+            "the step of a range",
+            "the end of a range",
+        ];
+        for (i, v) in vals.into_iter().enumerate() {
+            let Some(v) = v else {
+                parts[i] = 1.0;
+                continue;
+            };
+            let sc = self.sc(f, ex.at, v)?;
+            let k = self.structural(f, ex.at, &sc, whats[i])?;
+            if k.fract() != 0.0 {
+                return Err(self.e(
+                    f,
+                    ex.at,
+                    Kind::Unsupported,
+                    "a range with a non-integer endpoint or step is not translated: its element \
+                     count depends on MATLAB's rounding rule",
+                ));
+            }
+            parts[i] = k;
+        }
+        Ok((parts[0], parts[1], parts[2]))
+    }
+
+    fn matrix(&mut self, f: &mut Frame, ex: &Ex, rows: &[Vec<Ex>]) -> Result<V> {
+        // Each row is the horizontal join of its elements.
+        let mut row_vals: Vec<V> = Vec::with_capacity(rows.len());
+        for r in rows {
+            let mut parts = Vec::with_capacity(r.len());
+            for e in r {
+                let v = self.eval(f, e)?;
+                parts.push((self.as_vec(f, e.at, v)?, e.at));
+            }
+            row_vals.push(self.join(f, ex.at, parts, true)?);
+        }
+        match row_vals.len() {
+            0 => Ok(V::Empty),
+            1 => Ok(row_vals.remove(0)),
+            _ => {
+                let parts = row_vals.into_iter().map(|v| (v, ex.at)).collect();
+                self.join(f, ex.at, parts, false)
+            }
+        }
+    }
+
+    /// Joins values side by side (`horizontal`) or one under the other.
+    fn join(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        parts: Vec<(V, usize)>,
+        horizontal: bool,
+    ) -> Result<V> {
+        // One vector alone in a row keeps its orientation: `[u; v]` with columns stacks them.
+        let alone = parts.iter().filter(|(v, _)| !matches!(v, V::Empty)).count() == 1;
+        if let (true, true, Some(i)) = (
+            horizontal,
+            alone,
+            parts.iter().position(|(v, _)| matches!(v, V::Vec(..))),
+        ) {
+            let mut parts = parts;
+            return Ok(parts.swap_remove(i).0);
+        }
+        let mut out: Vec<Sc> = Vec::new();
+        let mut nonscalar_rows = 0;
+        let mut orient_row = horizontal;
+        for (v, pos) in parts {
+            match v {
+                V::Empty => {}
+                V::S(s) => {
+                    if s.un {
+                        return Err(self.e(
+                            f,
+                            pos,
+                            Kind::Mismatch,
+                            "a vector element is read before it is assigned",
+                        ));
+                    }
+                    out.push(s)
+                }
+                V::Vec(e, row) => {
+                    if e.len() > 1 {
+                        nonscalar_rows += 1;
+                        if horizontal && !row {
+                            return Err(self.e(
+                                f,
+                                pos,
+                                Kind::Unsupported,
+                                "joining column vectors side by side makes a matrix; a matrix value is not translated",
+                            ));
+                        }
+                        if !horizontal && row {
+                            return Err(self.e(
+                                f,
+                                pos,
+                                Kind::Unsupported,
+                                "stacking row vectors makes a matrix; a matrix value is not translated",
+                            ));
+                        }
+                    }
+                    out.extend(e);
+                }
+                V::Clo(_) => {
+                    return Err(self.e(
+                        f,
+                        pos,
+                        Kind::Unsupported,
+                        "a function handle cannot be an element of a vector",
+                    ));
+                }
+                _ => {
+                    return Err(self.e(
+                        f,
+                        pos,
+                        Kind::Unsupported,
+                        "this value cannot be an element of a vector",
+                    ));
+                }
+            }
+        }
+        let _ = nonscalar_rows;
+        if !horizontal {
+            orient_row = false;
+        }
+        if out.is_empty() {
+            return Ok(V::Empty);
+        }
+        let _ = at;
+        Ok(norm(out, orient_row))
+    }
+
+    // ---- indexing and calls --------------------------------------------------------------
+
+    fn index_or_call(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        base: &Ex,
+        args: &[Ex],
+        nargout: usize,
+    ) -> Result<Vec<V>> {
+        let Ek::Name(name) = &base.k else {
+            // `g(1)(2)` and `(expr)(1)`.
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                "an index or call applied to the result of another call is not translated",
+            ));
+        };
+        // A variable first.
+        let var = if f.env.contains_key(name) {
+            Some(self.read_name(f, base.at, name)?)
+        } else {
+            None
+        };
+        if let Some(v) = var {
+            return Ok(vec![self.index_value(f, ex, name, v, args)?]);
+        }
+        if f.caps.vars.iter().any(|c| &c.name == name) {
+            return Ok(vec![self.index_captured(f, ex, name, args)?]);
+        }
+        if let Some(Supplied::Anon(_)) = self.sup_resolve(name) {
+            let v = self
+                .supplied_value(name)
+                .ok_or_else(|| self.e(f, ex.at, Kind::Unsupported, "handle"))?;
+            return self.call_value(f, ex, v, args, nargout);
+        }
+        if f.src == 0
+            && matches!(&self.entry, Some(e) if e.src == 0 && self.srcs[0].funcs.get(e.idx).is_some_and(|fu| &fu.name == name))
+        {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                format!("the entry function `{name}` calls itself; recursion goes through a separate function"),
+            ));
+        }
+        if let Some(fr) = self.find_func(f.src, name) {
+            if Some(fr) == self.entry {
+                return Err(self.e(
+                    f,
+                    ex.at,
+                    Kind::Unsupported,
+                    format!("the entry function `{name}` calls itself; recursion goes through a separate function"),
+                ));
+            }
+            let vals = self.eval_args(f, args)?;
+            return self.call_user(f, ex, name, fr, vals, nargout);
+        }
+        if is_known_builtin(name) {
+            let vals = self.eval_args(f, args)?;
+            return super::builtins::call(self, f, ex, name, vals, nargout);
+        }
+        Err(self.e(
+            f,
+            ex.at,
+            Kind::Unsupported,
+            format!(
+                "the function `{name}` is not translated and was not found as one of your own \
+                 functions (translated: {})",
+                super::builtins::SUPPORTED
+            ),
+        ))
+    }
+
+    fn eval_args(&mut self, f: &mut Frame, args: &[Ex]) -> Result<Vec<V>> {
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            if matches!(a.k, Ek::Colon) {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::Unsupported,
+                    "a bare `:` is not an argument of a call",
+                ));
+            }
+            out.push(self.eval(f, a)?);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn frame_err(
+        &self,
+        f: &Frame,
+        at: usize,
+        kind: Kind,
+        msg: impl Into<String>,
+    ) -> ImportError {
+        self.e(f, at, kind, msg)
+    }
+
+    /// `name(args)` for a variable `name`.
+    fn index_value(&mut self, f: &mut Frame, ex: &Ex, name: &str, v: V, args: &[Ex]) -> Result<V> {
+        match v {
+            V::Clo(c) => {
+                let outs = self.call_value(f, ex, V::Clo(c), args, 1)?;
+                Ok(outs.into_iter().next().unwrap_or(V::Empty))
+            }
+            V::State | V::Param | V::S(_) | V::Vec(..) | V::Empty => {
+                let len = match &v {
+                    V::State => match self.n_states() {
+                        Some(n) => n,
+                        None => usize::MAX,
+                    },
+                    V::Param => self.input.params.len(),
+                    V::S(_) => 1,
+                    V::Vec(e, _) => e.len(),
+                    _ => 0,
+                };
+                let idx = self.eval_indices(f, args, len, name)?;
+                self.select(f, ex.at, name, v, idx)
+            }
+            V::Poison(_) => self.read_name(f, ex.at, name),
+        }
+    }
+
+    fn index_captured(&mut self, f: &mut Frame, ex: &Ex, name: &str, args: &[Ex]) -> Result<V> {
+        let len = f
+            .caps
+            .vars
+            .iter()
+            .find(|c| c.name == name)
+            .map_or(0, |c| c.vals.len());
+        let idx = self.eval_indices(f, args, len, name)?;
+        let row = f
+            .caps
+            .vars
+            .iter()
+            .find(|c| c.name == name)
+            .is_some_and(|c| c.row);
+        let mut out = Vec::new();
+        for i in &idx.0 {
+            if let Some(s) = self.captured_elem(f, ex.at, name, *i)? {
+                out.push(s);
+            }
+        }
+        let _ = row;
+        Ok(if idx.1 {
+            norm(out, if len == 1 { true } else { row })
+        } else {
+            V::S(out.remove(0))
+        })
+    }
+
+    /// The indices of `name(args)`: (1-based positions, true when the result is a vector).
+    fn eval_indices(
+        &mut self,
+        f: &mut Frame,
+        args: &[Ex],
+        len: usize,
+        name: &str,
+    ) -> Result<(Vec<usize>, bool)> {
+        if args.len() != 1 {
+            let at = args.first().map_or(0, |a| a.at);
+            if args.is_empty() {
+                return Ok(((1..=len.min(MAX_LOOP_TRIPS)).collect(), true));
+            }
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}(i,j)` indexes a matrix; use `{name}(k)`"),
+            ));
+        }
+        let a = &args[0];
+        if matches!(a.k, Ek::Colon) {
+            if len == usize::MAX {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::MissingValue,
+                    format!("the size of `{name}` is needed here; give `Init` or `StateNames`"),
+                ));
+            }
+            return Ok(((1..=len).collect(), true));
+        }
+        if len != usize::MAX {
+            f.ends.push(len);
+        } else {
+            f.ends.push(0);
+        }
+        let v = self.eval(f, a);
+        f.ends.pop();
+        let v = v?;
+        let v = self.as_vec(f, a.at, v)?;
+        let (elems, vector) = match v {
+            V::S(s) => (vec![s], false),
+            V::Vec(e, _) => (e, true),
+            V::Empty => (Vec::new(), true),
+            _ => {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::Unsupported,
+                    format!("an index of `{name}` must be numbers"),
+                ));
+            }
+        };
+        let mut out = Vec::with_capacity(elems.len());
+        for s in &elems {
+            if s.lg {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::Unsupported,
+                    "logical indexing is not translated; write the indices as numbers",
+                ));
+            }
+            let k = self.whole(f, a.at, s, &format!("an index of `{name}`"))?;
+            if k < 1.0 {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::Mismatch,
+                    format!("`{name}({})`: indices start at 1", pc_ode::format_number(k)),
+                ));
+            }
+            let i = k as usize;
+            if len != usize::MAX && i > len {
+                return Err(self.e(
+                    f,
+                    a.at,
+                    Kind::Mismatch,
+                    format!("`{name}({i})` is past the {len} elements"),
+                ));
+            }
+            out.push(i);
+        }
+        Ok((out, vector))
+    }
+
+    fn select(
+        &mut self,
+        f: &mut Frame,
+        at: usize,
+        name: &str,
+        v: V,
+        idx: (Vec<usize>, bool),
+    ) -> Result<V> {
+        let (ids, vector) = idx;
+        let mut out = Vec::with_capacity(ids.len());
+        let mut row = true;
+        match &v {
+            V::State => {
+                for i in &ids {
+                    let n = self.state_name(f, at, *i)?;
+                    out.push(Sc::sym(Expr::var(n)));
+                }
+                row = false;
+            }
+            V::Param => {
+                for i in &ids {
+                    match self.input.params.get(i - 1) {
+                        Some((n, _)) => out.push(Sc::sym(Expr::var(n.clone()))),
+                        None => {
+                            return Err(self.e(
+                                f,
+                                at,
+                                Kind::MissingValue,
+                                format!(
+                                    "`{name}({i})` is read, but only {} parameter values were given",
+                                    self.input.params.len()
+                                ),
+                            ));
+                        }
+                    }
+                }
+                row = false;
+            }
+            V::S(s) => {
+                for _ in &ids {
+                    out.push(s.clone());
+                }
+            }
+            V::Vec(e, r) => {
+                row = *r;
+                for i in &ids {
+                    let s = &e[i - 1];
+                    if s.un {
+                        return Err(self.e(
+                            f,
+                            at,
+                            Kind::Mismatch,
+                            format!("`{name}({i})` is read before it is assigned"),
+                        ));
+                    }
+                    out.push(s.clone());
+                }
+            }
+            _ => {}
+        }
+        if vector {
+            Ok(norm(out, row))
+        } else {
+            match out.pop() {
+                Some(s) => Ok(V::S(s)),
+                None => Ok(V::Empty),
+            }
+        }
+    }
+
+    /// Calls a closure (or a handle value) with argument expressions.
+    fn call_value(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        v: V,
+        args: &[Ex],
+        nargout: usize,
+    ) -> Result<Vec<V>> {
+        let V::Clo(c) = v else {
+            return Err(self.e(f, ex.at, Kind::Unsupported, "this value cannot be called"));
+        };
+        let vals = self.eval_args(f, args)?;
+        self.call_closure(f, ex, &c, vals, nargout)
+    }
+
+    pub(super) fn call_closure(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        c: &Closure,
+        vals: Vec<V>,
+        _nargout: usize,
+    ) -> Result<Vec<V>> {
+        if vals.len() > c.anon.params.len() {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Mismatch,
+                format!(
+                    "the handle takes {} input(s), not {}",
+                    c.anon.params.len(),
+                    vals.len()
+                ),
+            ));
+        }
+        if f.depth >= MAX_INLINE_DEPTH {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::TooLarge,
+                format!("calls are nested more than {MAX_INLINE_DEPTH} levels deep"),
+            ));
+        }
+        self.tick(f, ex.at)?;
+        let mut env = c.env.clone();
+        for (p, v) in c.anon.params.iter().zip(vals) {
+            if let Some(p) = p {
+                env.insert(p.clone(), v);
+            }
+        }
+        let mut g = Frame {
+            env,
+            src: c.src,
+            caps: c.caps.clone(),
+            hoist: f.hoist,
+            in_fn: f.in_fn,
+            dyn_depth: f.dyn_depth,
+            loops: Vec::new(),
+            ends: Vec::new(),
+            ret: None,
+            ret_pending: f.ret.is_some() || f.ret_pending,
+            outs: Vec::new(),
+            depth: f.depth + 1,
+        };
+        let v = self.eval(&mut g, &c.anon.body)?;
+        Ok(vec![v])
+    }
+
+    // ---- user functions ------------------------------------------------------------------
+
+    /// The function `name` as seen from source `src`: a local function, then a supplied one.
+    fn find_func(&self, src: usize, name: &str) -> Option<FRef> {
+        let s = &self.srcs[src];
+        if let Some(i) = s.funcs.iter().position(|f| f.name == name) {
+            return Some(FRef { src, idx: i });
+        }
+        let mut cur = name.to_string();
+        for _ in 0..8 {
+            match self.sup.get(&cur)? {
+                Supplied::File(i) => return Some(FRef { src: *i, idx: 0 }),
+                Supplied::Alias(t) => cur = t.clone(),
+                Supplied::Anon(_) => return None,
+            }
+        }
+        None
+    }
+
+    fn func(&self, r: FRef) -> Rc<Func> {
+        self.srcs[r.src].funcs[r.idx].clone()
+    }
+
+    /// True when the function can reach itself through calls to functions of its own.
+    fn is_recursive(&mut self, r: FRef) -> bool {
+        if let Some(b) = self.rec_cache.get(&r) {
+            return *b;
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![r];
+        let mut rec = false;
+        while let Some(cur) = stack.pop() {
+            let func = self.func(cur);
+            let mut names = Vec::new();
+            collect_calls(&func.body, &mut names);
+            for n in names {
+                if let Some(t) = self.find_func(cur.src, &n) {
+                    if t == r {
+                        rec = true;
+                    }
+                    if seen.insert(t) {
+                        stack.push(t);
+                    }
+                }
+            }
+            if rec {
+                break;
+            }
+        }
+        self.rec_cache.insert(r, rec);
+        rec
+    }
+
+    fn call_user(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        name: &str,
+        r: FRef,
+        vals: Vec<V>,
+        nargout: usize,
+    ) -> Result<Vec<V>> {
+        let func = self.func(r);
+        if vals.len() > func.params.len() {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Mismatch,
+                format!(
+                    "`{name}` takes {} input(s), not {}",
+                    func.params.len(),
+                    vals.len()
+                ),
+            ));
+        }
+        if nargout > func.outs.len().max(1) || (func.outs.is_empty() && nargout >= 1) {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Mismatch,
+                format!(
+                    "`{name}` has {} output(s), but {nargout} are asked for",
+                    func.outs.len()
+                ),
+            ));
+        }
+        if is_known_builtin(name) {
+            let label = self.srcs[r.src].label.clone();
+            self.warn(format!(
+                "`{name}` is your own function{}, not MATLAB's `{name}`",
+                if label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" `{label}`")
+                }
+            ));
+        }
+        if self.is_recursive(r) {
+            return self.call_recursive(f, ex, name, r, &func, vals);
+        }
+        if f.depth >= MAX_INLINE_DEPTH {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::TooLarge,
+                format!("calls are nested more than {MAX_INLINE_DEPTH} levels deep"),
+            ));
+        }
+        self.tick(f, ex.at)?;
+        let mut env: HashMap<String, V> = HashMap::new();
+        let nin = vals.len();
+        for (p, v) in func.params.iter().zip(vals) {
+            if let Some(p) = p {
+                let v = self.bind_formal(f, ex.at, p, v)?;
+                env.insert(p.clone(), v);
+            }
+        }
+        env.insert("nargin".into(), V::S(Sc::num(nin as f64)?));
+        env.insert("nargout".into(), V::S(Sc::num(nargout as f64)?));
+        let mut g = Frame {
+            env,
+            src: r.src,
+            caps: self.srcs[r.src].caps.clone(),
+            hoist: f.hoist,
+            in_fn: f.in_fn,
+            dyn_depth: f.dyn_depth,
+            loops: Vec::new(),
+            ends: Vec::new(),
+            ret: None,
+            ret_pending: f.ret.is_some() || f.ret_pending,
+            outs: func.outs.clone(),
+            depth: f.depth + 1,
+        };
+        self.exec_block(&mut g, &func.body)?;
+        let finals = self.final_outs(&mut g, func.at)?;
+        let mut out = Vec::new();
+        for (i, v) in finals.into_iter().enumerate().take(nargout.max(1)) {
+            match v {
+                Some(v) => out.push(v),
+                None if nargout == 0 => out.push(V::Empty),
+                None => {
+                    return Err(self.e(
+                        f,
+                        ex.at,
+                        Kind::Mismatch,
+                        format!("the output `{}` of `{name}` is never set", func.outs[i]),
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// A formal bound to a non-atomic argument reads a quantity, so the argument is not
+    /// repeated at every use.
+    fn bind_formal(&mut self, f: &Frame, at: usize, name: &str, v: V) -> Result<V> {
+        match v {
+            V::S(s) if !s.un => Ok(V::S(self.hoist(f, at, name, true, false, s)?)),
+            other => Ok(other),
+        }
+    }
+
+    fn call_recursive(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        name: &str,
+        r: FRef,
+        func: &Func,
+        vals: Vec<V>,
+    ) -> Result<Vec<V>> {
+        if func.outs.len() != 1 {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                format!("the recursive function `{name}` must have exactly one output"),
+            ));
+        }
+        if vals.len() != func.params.len() || func.params.len() > 9 {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                format!(
+                    "the recursive function `{name}` must be called with all of its (at most 9) \
+                     inputs, and `.ode` functions take them all"
+                ),
+            ));
+        }
+        let mut args = Vec::with_capacity(vals.len());
+        let mut tn = None;
+        for v in vals {
+            let s = match self.as_vec(f, ex.at, v)? {
+                V::S(s) if !s.un => s,
+                _ => {
+                    return Err(self.e(
+                        f,
+                        ex.at,
+                        Kind::Unsupported,
+                        format!(
+                            "the recursive function `{name}` takes scalars, and a vector was passed"
+                        ),
+                    ));
+                }
+            };
+            tn = tn.or_else(|| s.tn.clone());
+            args.push(s.e);
+        }
+        let oname = self.emit_name(f, ex.at, name, r)?;
+        let e = Expr::user_call(oname, args, true).map_err(|e| self.locate(f, ex.at, e))?;
+        Ok(vec![V::S(Sc {
+            e,
+            k: None,
+            tn,
+            lg: false,
+            un: false,
+        })])
+    }
+
+    /// The `.ode` name of an emitted function; the body is built later, from `pending`.
+    fn emit_name(&mut self, f: &Frame, at: usize, name: &str, r: FRef) -> Result<String> {
+        if let Some(n) = self.emitted.get(&r) {
+            return Ok(n.clone());
+        }
+        let lc = name.to_ascii_lowercase();
+        let ode = if is_reserved(&lc) || self.used.contains(&lc) {
+            let n = self.fresh(&format!("{name}_f"), true);
+            self.warn(format!(
+                "`{name}` is your own function, and `.ode` reserves that name or a quantity has it; \
+                 it is written as `{n}` in the `.ode` text"
+            ));
+            n
+        } else {
+            self.used.insert(lc);
+            name.to_string()
+        };
+        if self.emitted.len() >= MAX_USER_FUNCTIONS {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!("more than {MAX_USER_FUNCTIONS} recursive functions"),
+            ));
+        }
+        self.emitted.insert(r, ode.clone());
+        self.pending.push(r);
+        Ok(ode)
+    }
+
+    /// Builds the `.ode` function of every recursive function that was called.
+    pub fn emit_pending(&mut self) -> Result<()> {
+        while let Some(r) = self.pending.pop() {
+            let func = self.func(r);
+            let ode = self.emitted[&r].clone();
+            let mut env: HashMap<String, V> = HashMap::new();
+            for (i, p) in func.params.iter().enumerate() {
+                if let Some(p) = p {
+                    env.insert(p.clone(), V::S(Sc::sym(Expr::var(format!("arg{}", i + 1)))));
+                }
+            }
+            env.insert("nargin".into(), V::S(Sc::num(func.params.len() as f64)?));
+            env.insert("nargout".into(), V::S(Sc::num(1.0)?));
+            let mut g = Frame {
+                env,
+                src: r.src,
+                caps: self.srcs[r.src].caps.clone(),
+                hoist: false,
+                in_fn: true,
+                dyn_depth: 0,
+                loops: Vec::new(),
+                ends: Vec::new(),
+                ret: None,
+                ret_pending: false,
+                outs: func.outs.clone(),
+                depth: 0,
+            };
+            self.exec_block(&mut g, &func.body)?;
+            let finals = self.final_outs(&mut g, func.at)?;
+            let Some(Some(v)) = finals.into_iter().next() else {
+                return Err(self.err(
+                    r.src,
+                    func.at,
+                    Kind::Mismatch,
+                    format!("the output of `{}` is never set", func.name),
+                ));
+            };
+            let sc = match v {
+                V::S(s) if !s.un => s,
+                _ => {
+                    return Err(self.err(
+                        r.src,
+                        func.at,
+                        Kind::Unsupported,
+                        format!(
+                            "the recursive function `{}` must return one scalar",
+                            func.name
+                        ),
+                    ));
+                }
+            };
+            self.functions.push(OdeFunction {
+                name: ode,
+                nparams: func.params.len(),
+                body: sc.e,
+            });
+        }
+        Ok(())
+    }
+
+    // ---- statements ----------------------------------------------------------------------
+
+    fn exec_block(&mut self, f: &mut Frame, body: &[St]) -> Result<Flow> {
+        for st in body {
+            match self.exec(f, st)? {
+                Flow::Normal => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Normal)
+    }
+
+    fn exec(&mut self, f: &mut Frame, st: &St) -> Result<Flow> {
+        self.enter(f, st.at)?;
+        let r = self.exec_in(f, st);
+        self.budget -= 1;
+        r
+    }
+
+    fn exec_in(&mut self, f: &mut Frame, st: &St) -> Result<Flow> {
+        self.tick(f, st.at)?;
+        match &st.k {
+            Sk::Assign { lhs, rhs } => {
+                self.assign(f, st, lhs, rhs)?;
+                Ok(Flow::Normal)
+            }
+            Sk::Expr(ex) => {
+                self.expr_stmt(f, ex)?;
+                Ok(Flow::Normal)
+            }
+            Sk::If { arms, els } => self.exec_if(f, st, arms, els.as_deref()),
+            Sk::For { var, range, body } => self.exec_for(f, st, var, range, body),
+            Sk::While { cond, body } => self.exec_while(f, st, cond, body),
+            Sk::Break | Sk::Continue => {
+                let word = if matches!(st.k, Sk::Break) {
+                    "break"
+                } else {
+                    "continue"
+                };
+                let Some(&base) = f.loops.last() else {
+                    return Err(self.e(f, st.at, Kind::Syntax, format!("`{word}` outside a loop")));
+                };
+                if f.dyn_depth > base {
+                    return Err(self.e(
+                        f,
+                        st.at,
+                        Kind::Unsupported,
+                        format!(
+                            "`{word}` under a condition that depends on the state, time or a \
+                             parameter is not translated; a `{word}` whose condition is known when \
+                             the function is translated is"
+                        ),
+                    ));
+                }
+                Ok(if word == "break" {
+                    Flow::Break
+                } else {
+                    Flow::Continue
+                })
+            }
+            Sk::Return => {
+                if let Some(&first) = f.loops.first()
+                    && f.dyn_depth > first
+                {
+                    return Err(self.e(
+                        f,
+                        st.at,
+                        Kind::Unsupported,
+                        "`return` inside a loop under a condition that depends on the state, time \
+                         or a parameter is not translated",
+                    ));
+                }
+                Ok(Flow::Return)
+            }
+        }
+    }
+
+    fn expr_stmt(&mut self, f: &mut Frame, ex: &Ex) -> Result<()> {
+        // A call as a statement has no result to use: display, plot and the like.
+        let head = match &ex.k {
+            Ek::Index(b, _) => match &b.k {
+                Ek::Name(n) => Some(n.as_str()),
+                _ => None,
+            },
+            Ek::Name(n) => Some(n.as_str()),
+            _ => None,
+        };
+        if let Some(n) = head
+            && !f.env.contains_key(n)
+            && !f.caps.vars.iter().any(|c| c.name == n)
+        {
+            let msg = if super::builtins::SIDE_EFFECTS.contains(&n) {
+                format!("`{n}` prints, plots or stops the function; it is not translated")
+            } else {
+                format!(
+                    "`{n}` is called as a statement, and its result is not used; assign the result to a variable"
+                )
+            };
+            return Err(self.e(f, ex.at, Kind::Unsupported, msg));
+        }
+        self.eval(f, ex)?;
+        Ok(())
+    }
+
+    fn assign(&mut self, f: &mut Frame, st: &St, lhs: &[Lhs], rhs: &Ex) -> Result<()> {
+        if lhs.len() > 1 {
+            let vals = self.eval_multi(f, rhs, lhs.len())?;
+            for (l, v) in lhs.iter().zip(vals) {
+                if let Some(n) = &l.name {
+                    self.set_var(f, l.at, n, v)?;
+                }
+            }
+            return Ok(());
+        }
+        let l = &lhs[0];
+        let Some(name) = &l.name else {
+            return Err(self.e(
+                f,
+                st.at,
+                Kind::Syntax,
+                "`~` cannot be the target of one value",
+            ));
+        };
+        let v = self.eval(f, rhs)?;
+        match &l.idx {
+            None => self.set_var(f, l.at, name, v),
+            Some(args) => self.set_index(f, l.at, name, args, v),
+        }
+    }
+
+    fn eval_multi(&mut self, f: &mut Frame, ex: &Ex, nargout: usize) -> Result<Vec<V>> {
+        if let Ek::Index(b, args) = &ex.k
+            && let Ek::Name(n) = &b.k
+            && !f.env.contains_key(n)
+            && !f.caps.vars.iter().any(|c| &c.name == n)
+        {
+            let outs = self.index_or_call(f, ex, b, args, nargout)?;
+            if outs.len() < nargout {
+                return Err(self.e(
+                    f,
+                    ex.at,
+                    Kind::Mismatch,
+                    format!(
+                        "the call gives {} output(s), but {nargout} are asked for",
+                        outs.len()
+                    ),
+                ));
+            }
+            return Ok(outs);
+        }
+        Err(self.e(
+            f,
+            ex.at,
+            Kind::Unsupported,
+            "several outputs on the left need a call to a function (your own, or `size`)",
+        ))
+    }
+
+    /// `name = v`.
+    fn set_var(&mut self, f: &mut Frame, at: usize, name: &str, v: V) -> Result<()> {
+        let v = match v {
+            V::S(s) if !s.un => V::S(self.hoist(f, at, name, true, false, s)?),
+            V::Vec(e, row) => {
+                let mut out = Vec::with_capacity(e.len());
+                for s in e {
+                    out.push(self.deep_hoist(f, at, name, s)?);
+                }
+                V::Vec(out, row)
+            }
+            other => other,
+        };
+        f.env.insert(name.to_string(), v);
+        Ok(())
+    }
+
+    /// Elements that grow past a depth become quantities, so a long accumulation stays shallow.
+    fn deep_hoist(&mut self, f: &Frame, at: usize, name: &str, s: Sc) -> Result<Sc> {
+        if s.e.depth() > 24 {
+            self.hoist(f, at, name, false, false, s)
+        } else {
+            Ok(s)
+        }
+    }
+
+    fn set_index(&mut self, f: &mut Frame, at: usize, name: &str, args: &[Ex], v: V) -> Result<()> {
+        if matches!(f.env.get(name), Some(V::Poison(_))) {
+            // Raises the error that says why the variable has no value.
+            self.read_name(f, at, name)?;
+        }
+        let cur = match f.env.get(name) {
+            Some(V::Poison(_)) | None => V::Empty,
+            Some(v) => v.clone(),
+        };
+        if matches!(cur, V::State | V::Param) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}` is an argument vector; assign to a new variable"),
+            ));
+        }
+        let (mut elems, row) = match cur {
+            V::Empty => (Vec::new(), true),
+            V::S(s) => (vec![s], true),
+            V::Vec(e, r) => (e, r),
+            _ => {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    format!("`{name}` cannot be indexed on the left"),
+                ));
+            }
+        };
+        if args.len() != 1 {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}(i,j) = ...` indexes a matrix; use `{name}(k)`"),
+            ));
+        }
+        // Indices may grow the vector by one: they are checked against length + 1.
+        f.ends.push(elems.len());
+        let iv = self.eval(f, &args[0]);
+        f.ends.pop();
+        let iv = self.as_vec(f, at, iv?)?;
+        let ids: Vec<Sc> = match iv {
+            V::S(s) => vec![s],
+            V::Vec(e, _) => e,
+            _ => return Err(self.e(f, args[0].at, Kind::Unsupported, "an index must be numbers")),
+        };
+        let v = self.as_vec(f, at, v)?;
+        let vals: Vec<Sc> = match v {
+            V::S(s) => vec![s; ids.len()],
+            V::Vec(e, _) => e,
+            V::Empty => {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "deleting elements with `= []` is not translated",
+                ));
+            }
+            _ => {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "this value cannot be stored in a vector",
+                ));
+            }
+        };
+        if vals.len() != ids.len() {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                format!("{} values are assigned to {} places", vals.len(), ids.len()),
+            ));
+        }
+        for (s, val) in ids.iter().zip(vals) {
+            if s.lg {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "logical indexing is not translated",
+                ));
+            }
+            let k = self.whole(f, at, s, &format!("an index of `{name}`"))?;
+            if k < 1.0 {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Mismatch,
+                    format!("`{name}({})`: indices start at 1", pc_ode::format_number(k)),
+                ));
+            }
+            let i = k as usize;
+            if !val.un && !val.lg && !elems.is_empty() && elems.iter().all(|e| e.lg && !e.un) {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    format!(
+                        "assigning a number that is not logical into the logical vector `{name}` \
+                         changes its class in a way the importer has not checked; start from a \
+                         numeric vector (`double(...)`)"
+                    ),
+                ));
+            }
+            let val = if val.un {
+                val
+            } else {
+                self.deep_hoist(f, at, name, val)?
+            };
+            if i <= elems.len() {
+                elems[i - 1] = val;
+            } else if i == elems.len() + 1 {
+                if elems.len() >= MAX_LOOP_TRIPS {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::TooLarge,
+                        "a vector with more than 10000 elements",
+                    ));
+                }
+                elems.push(val);
+            } else {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Mismatch,
+                    format!("`{name}({i})` would leave a gap after element {}; MATLAB fills it with zeros and the importer does not", elems.len()),
+                ));
+            }
+        }
+        f.env.insert(name.to_string(), norm_keep(elems, row));
+        Ok(())
+    }
+
+    fn exec_if(
+        &mut self,
+        f: &mut Frame,
+        st: &St,
+        arms: &[(Ex, Vec<St>)],
+        els: Option<&[St]>,
+    ) -> Result<Flow> {
+        // `elseif` is an `if` in the else branch. A condition known now is decided in a loop,
+        // so a long `elseif` chain does not recurse.
+        let mut arms = arms;
+        let (c, body) = loop {
+            let (cond, body) = &arms[0];
+            let cv = self.eval(f, cond)?;
+            let c = self.truth(f, cond.at, cv)?;
+            let rest_arms = &arms[1..];
+            let Some(k) = c.k else {
+                break (c, body);
+            };
+            let tainted = c.tn.is_some();
+            let ctl = tainted
+                && (has_ctl(body)
+                    || rest_arms.iter().any(|(_, b)| has_ctl(b))
+                    || els.is_some_and(has_ctl));
+            if tainted && !ctl {
+                break (c, body);
+            }
+            if let Some(p) = &c.tn {
+                let p = p.to_string();
+                self.structural.insert(p.clone());
+                self.warn(format!(
+                    "the condition at line {} depends on the captured parameter `{p}`, and its \
+                     branches hold `break`, `continue`, `return` or a loop, so it is decided \
+                     now with the value {}; varying `{p}` does not change the branch",
+                    line_col(&self.srcs[f.src].text, cond.at).0,
+                    pc_ode::format_number(k)
+                ));
+            }
+            if k != 0.0 {
+                return self.exec_block(f, body);
+            }
+            if rest_arms.is_empty() {
+                return match els {
+                    Some(e) => self.exec_block(f, e),
+                    None => Ok(Flow::Normal),
+                };
+            }
+            arms = rest_arms;
+        };
+        let rest_arms = &arms[1..];
+        let run_else = |it: &mut Interp<'a>, f: &mut Frame| -> Result<Flow> {
+            if !rest_arms.is_empty() {
+                it.exec_if(f, st, rest_arms, els)
+            } else if let Some(e) = els {
+                it.exec_block(f, e)
+            } else {
+                Ok(Flow::Normal)
+            }
+        };
+        // An unknown condition: both branches run on copies, then the variables merge.
+        if f.dyn_depth >= MAX_DYN_NEST {
+            return Err(self.e(f, st.at, Kind::TooLarge, format!("`if` statements with a run-time condition are nested more than {MAX_DYN_NEST} levels deep")));
+        }
+        let before = f.env.clone();
+        let saved_ret = f.ret.take();
+        f.dyn_depth += 1;
+        let ft = self.exec_block(f, body);
+        let (env_t, ret_t) = (std::mem::replace(&mut f.env, before), f.ret.take());
+        let ft = ft?;
+        let arm_t = self.arm_return(f, &env_t, ft, ret_t)?;
+        let fe = run_else(self, f);
+        let (env_e, ret_e) = (std::mem::take(&mut f.env), f.ret.take());
+        f.dyn_depth -= 1;
+        let fe = fe?;
+        let arm_e = self.arm_return(f, &env_e, fe, ret_e)?;
+        let (pos_l, pos_c) = line_col(&self.srcs[f.src].text, st.at);
+        let ce = c.e.clone();
+        let ret_t_flag = arm_t.as_ref().map(|r| r.flag.clone());
+        let ret_e_flag = arm_e.as_ref().map(|r| r.flag.clone());
+        // Variables merge from the arms that fall through.
+        let t_falls = ft != Flow::Return && !matches!(&ret_t_flag, Some(e) if is_one(e));
+        let e_falls = fe != Flow::Return && !matches!(&ret_e_flag, Some(e) if is_one(e));
+        f.env = match (t_falls, e_falls) {
+            (true, true) => self.merge_env(f, st.at, &ce, c.lg, env_t, env_e, (pos_l, pos_c))?,
+            (true, false) => env_t,
+            (false, true) => env_e,
+            (false, false) => env_e,
+        };
+        // The returns of the arms join the returns before the `if`.
+        let new = self.combine_arm_returns(f, st.at, &ce, arm_t, arm_e)?;
+        f.ret = self.chain_returns(f, st.at, saved_ret, new)?;
+        Ok(if !t_falls && !e_falls {
+            Flow::Return
+        } else {
+            Flow::Normal
+        })
+    }
+
+    /// What an arm returns: its pending returns, plus a certain return when it ended in `return`.
+    fn arm_return(
+        &mut self,
+        f: &Frame,
+        env: &HashMap<String, V>,
+        flow: Flow,
+        ret: Option<Ret>,
+    ) -> Result<Option<Ret>> {
+        if flow != Flow::Return {
+            return Ok(ret);
+        }
+        let outs = out_values(env, &f.outs);
+        let now = Ret {
+            flag: Expr::num(1.0)?,
+            outs,
+        };
+        Ok(Some(match ret {
+            None => now,
+            Some(r) => self.sequence_ret(f, 0, r, now)?,
+        }))
+    }
+
+    /// `first` returns when its flag holds, else `second` is what the code returns.
+    fn sequence_ret(&mut self, f: &Frame, at: usize, first: Ret, second: Ret) -> Result<Ret> {
+        let flag = if is_one(&first.flag) || is_one(&second.flag) {
+            if is_one(&first.flag) && is_one(&second.flag) {
+                first.flag.clone()
+            } else {
+                Expr::bin(Op::Or, first.flag.clone(), second.flag.clone())
+                    .map_err(|e| self.locate(f, at, e))?
+            }
+        } else {
+            Expr::bin(Op::Or, first.flag.clone(), second.flag.clone())
+                .map_err(|e| self.locate(f, at, e))?
+        };
+        let mut outs = Vec::new();
+        for (a, b) in first.outs.iter().zip(&second.outs) {
+            outs.push(match (a, b) {
+                (Some(a), Some(b)) => Some(self.select_value(f, at, &first.flag, a, b)?),
+                (Some(a), None) => Some(a.clone()),
+                (None, Some(b)) => Some(b.clone()),
+                (None, None) => None,
+            });
+        }
+        Ok(Ret { flag, outs })
+    }
+
+    fn chain_returns(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        before: Option<Ret>,
+        new: Option<Ret>,
+    ) -> Result<Option<Ret>> {
+        Ok(match (before, new) {
+            (None, n) => n,
+            (b, None) => b,
+            (Some(b), Some(n)) => Some(self.sequence_ret(f, at, b, n)?),
+        })
+    }
+
+    fn combine_arm_returns(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        c: &Expr,
+        t: Option<Ret>,
+        e: Option<Ret>,
+    ) -> Result<Option<Ret>> {
+        Ok(match (t, e) {
+            (None, None) => None,
+            (Some(t), None) => {
+                let flag = Expr::bin(Op::And, c.clone(), t.flag.clone())
+                    .map_err(|er| self.locate(f, at, er))?;
+                Some(Ret { flag, outs: t.outs })
+            }
+            (None, Some(e)) => {
+                let nc = Expr::logical_not(c.clone()).map_err(|er| self.locate(f, at, er))?;
+                let flag =
+                    Expr::bin(Op::And, nc, e.flag.clone()).map_err(|er| self.locate(f, at, er))?;
+                Some(Ret { flag, outs: e.outs })
+            }
+            (Some(t), Some(e)) => {
+                let flag = Expr::cond(c.clone(), t.flag.clone(), e.flag.clone())
+                    .map_err(|er| self.locate(f, at, er))?;
+                let mut outs = Vec::new();
+                for (a, b) in t.outs.iter().zip(&e.outs) {
+                    outs.push(match (a, b) {
+                        (Some(a), Some(b)) => Some(self.select_value(f, at, c, a, b)?),
+                        (Some(a), None) => Some(a.clone()),
+                        (None, Some(b)) => Some(b.clone()),
+                        (None, None) => None,
+                    });
+                }
+                Some(Ret { flag, outs })
+            }
+        })
+    }
+
+    /// The final values of the output variables, with the pending returns applied.
+    fn final_outs(&mut self, f: &mut Frame, at: usize) -> Result<Vec<Option<V>>> {
+        let now = out_values(&f.env, &f.outs);
+        let Some(r) = f.ret.take() else {
+            return Ok(now);
+        };
+        let mut out = Vec::new();
+        for (a, b) in r.outs.iter().zip(&now) {
+            out.push(match (a, b) {
+                (Some(a), Some(b)) => Some(self.select_value(f, at, &r.flag, a, b)?),
+                (Some(a), None) => Some(a.clone()),
+                (None, b) => b.clone(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// `(if(c)then(a)else(b))` on values, elementwise for vectors.
+    fn select_value(&mut self, f: &Frame, at: usize, c: &Expr, a: &V, b: &V) -> Result<V> {
+        match (a, b) {
+            (V::S(x), V::S(y)) => Ok(V::S(self.select_sc(f, at, "", c, x, y)?)),
+            (V::Vec(x, rx), V::Vec(y, ry)) if x.len() == y.len() && rx == ry => {
+                let mut out = Vec::with_capacity(x.len());
+                for (p, q) in x.iter().zip(y) {
+                    out.push(self.select_sc(f, at, "", c, p, q)?);
+                }
+                Ok(V::Vec(out, *rx))
+            }
+            (V::Empty, V::Empty) => Ok(V::Empty),
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "the outputs differ in size or kind between the paths of the function",
+            )),
+        }
+    }
+
+    fn select_sc(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        base: &str,
+        c: &Expr,
+        x: &Sc,
+        y: &Sc,
+    ) -> Result<Sc> {
+        if x.un != y.un {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                "a vector element is assigned on one path only",
+            ));
+        }
+        if x.e == y.e {
+            return Ok(Sc {
+                lg: x.lg && y.lg,
+                ..x.clone()
+            });
+        }
+        let e =
+            Expr::cond(c.clone(), x.e.clone(), y.e.clone()).map_err(|er| self.locate(f, at, er))?;
+        let k = match (x.k, y.k) {
+            (Some(a), Some(b)) if a == b && x.tn.is_none() && y.tn.is_none() => Some(a),
+            _ => None,
+        };
+        let sc = Sc {
+            e,
+            k,
+            tn: x.tn.clone().or_else(|| y.tn.clone()),
+            lg: x.lg && y.lg,
+            un: false,
+        };
+        if base.is_empty() {
+            Ok(sc)
+        } else {
+            self.hoist(f, at, base, false, true, sc)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn merge_env(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        c: &Expr,
+        _clg: bool,
+        mut t: HashMap<String, V>,
+        mut e: HashMap<String, V>,
+        pos: (u32, u32),
+    ) -> Result<HashMap<String, V>> {
+        let mut names: Vec<String> = t.keys().chain(e.keys()).cloned().collect();
+        names.sort();
+        names.dedup();
+        let mut out = HashMap::with_capacity(names.len());
+        for n in names {
+            let merged = match (t.remove(&n), e.remove(&n)) {
+                (Some(a), Some(b)) => self.merge_value(f, at, &n, c, a, b, pos)?,
+                (Some(_), None) | (None, Some(_)) => V::Poison(Rc::new((
+                    n.clone(),
+                    Why::OneBranch {
+                        line: pos.0,
+                        col: pos.1,
+                    },
+                ))),
+                (None, None) => continue,
+            };
+            out.insert(n, merged);
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn merge_value(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        name: &str,
+        c: &Expr,
+        a: V,
+        b: V,
+        pos: (u32, u32),
+    ) -> Result<V> {
+        let poison = || {
+            V::Poison(Rc::new((
+                name.to_string(),
+                Why::OneBranch {
+                    line: pos.0,
+                    col: pos.1,
+                },
+            )))
+        };
+        match (a, b) {
+            (V::Poison(p), _) | (_, V::Poison(p)) => Ok(V::Poison(p)),
+            (V::S(x), V::S(y)) => {
+                if x.un != y.un {
+                    return Ok(poison());
+                }
+                Ok(V::S(self.select_sc(f, at, name, c, &x, &y)?))
+            }
+            (V::Vec(x, rx), V::Vec(y, ry)) => {
+                if x.len() != y.len() || rx != ry {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Mismatch,
+                        format!(
+                            "`{name}` has {} elements in the then-branch and {} in the else-branch",
+                            x.len(),
+                            y.len()
+                        ),
+                    ));
+                }
+                let mut out = Vec::with_capacity(x.len());
+                for (p, q) in x.iter().zip(&y) {
+                    if p.un != q.un {
+                        return Ok(poison());
+                    }
+                    out.push(self.select_sc(f, at, name, c, p, q)?);
+                }
+                Ok(V::Vec(out, rx))
+            }
+            (V::Empty, V::Empty) => Ok(V::Empty),
+            (V::State, V::State) => Ok(V::State),
+            (V::Param, V::Param) => Ok(V::Param),
+            (V::Clo(x), V::Clo(y)) if Rc::ptr_eq(&x, &y) => Ok(V::Clo(x)),
+            (V::Clo(_), _) | (_, V::Clo(_)) => Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!("`{name}` is a different function handle in the two branches of an `if`"),
+            )),
+            _ => Err(self.e(
+                f,
+                at,
+                Kind::Mismatch,
+                format!("`{name}` is a different kind of value in the two branches of an `if`"),
+            )),
+        }
+    }
+
+    fn exec_for(
+        &mut self,
+        f: &mut Frame,
+        st: &St,
+        var: &str,
+        range: &Ex,
+        body: &[St],
+    ) -> Result<Flow> {
+        // The values of the loop are read once, before the first trip.
+        let values: Vec<Sc> = if let Ek::Range(a, s, b) = &range.k {
+            let (lo, step, hi) = self.range_parts(f, range, a, s.as_deref(), b)?;
+            let n = range_count(lo, step, hi);
+            if n > MAX_LOOP_TRIPS as u64 {
+                return Err(self.e(
+                    f,
+                    range.at,
+                    Kind::TooLarge,
+                    format!("the loop runs {n} times, more than the limit of {MAX_LOOP_TRIPS}"),
+                ));
+            }
+            let mut v = Vec::with_capacity(n as usize);
+            for i in 0..n {
+                v.push(Sc::num(lo + step * i as f64)?);
+            }
+            v
+        } else {
+            let v = self.eval(f, range)?;
+            match self.as_vec(f, range.at, v)? {
+                V::S(s) => vec![s],
+                V::Empty => Vec::new(),
+                V::Vec(e, true) => e,
+                V::Vec(e, false) if e.len() == 1 => e,
+                V::Vec(e, false) => {
+                    return Err(self.e(
+                        f,
+                        range.at,
+                        Kind::Unsupported,
+                        format!(
+                            "`for` over a column vector or a matrix runs once per column ({} elements \
+                             here); write `for v = x.'` to loop over the elements",
+                            e.len()
+                        ),
+                    ));
+                }
+                _ => {
+                    return Err(self.e(
+                        f,
+                        range.at,
+                        Kind::Unsupported,
+                        "this value cannot be looped over",
+                    ));
+                }
+            }
+        };
+        f.loops.push(f.dyn_depth);
+        let mut result = Flow::Normal;
+        let mut ran = false;
+        for v in values {
+            ran = true;
+            self.tick(f, st.at)?;
+            f.env.insert(var.to_string(), V::S(v));
+            match self.exec_block(f, body) {
+                Ok(Flow::Break) => break,
+                Ok(Flow::Return) => {
+                    result = Flow::Return;
+                    break;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    f.loops.pop();
+                    return Err(e);
+                }
+            }
+        }
+        f.loops.pop();
+        if !ran {
+            f.env.insert(
+                var.to_string(),
+                V::Poison(Rc::new((var.to_string(), Why::EmptyLoop))),
+            );
+        }
+        Ok(result)
+    }
+
+    fn exec_while(&mut self, f: &mut Frame, st: &St, cond: &Ex, body: &[St]) -> Result<Flow> {
+        f.loops.push(f.dyn_depth);
+        let mut trips = 0usize;
+        let r = loop {
+            self.tick(f, st.at)?;
+            let cv = self.eval(f, cond)?;
+            let c = self.truth(f, cond.at, cv)?;
+            let Some(k) = c.k else {
+                break Err(self.e(
+                    f,
+                    cond.at,
+                    Kind::Unsupported,
+                    "a `while` loop is translated only when its condition is known when the \
+                     function is translated; the condition here depends on the state, `t` or a \
+                     parameter",
+                ));
+            };
+            if c.tn.is_some() {
+                break Err(self.e(
+                    f,
+                    cond.at,
+                    Kind::Unsupported,
+                    "a `while` condition that depends on a captured parameter is not translated",
+                ));
+            }
+            if k == 0.0 {
+                break Ok(Flow::Normal);
+            }
+            trips += 1;
+            if trips > MAX_LOOP_TRIPS {
+                break Err(self.e(
+                    f,
+                    st.at,
+                    Kind::TooLarge,
+                    format!("the loop runs more than {MAX_LOOP_TRIPS} times"),
+                ));
+            }
+            match self.exec_block(f, body) {
+                Ok(Flow::Break) => break Ok(Flow::Normal),
+                Ok(Flow::Return) => break Ok(Flow::Return),
+                Ok(_) => {}
+                Err(e) => break Err(e),
+            }
+        };
+        f.loops.pop();
+        r
+    }
+
+    // ---- the entry -----------------------------------------------------------------------
+
+    /// Runs the entry function or handle and returns the right-hand sides.
+    pub fn run_entry(&mut self) -> Result<(Vec<Expr>, String)> {
+        let main = &self.srcs[0];
+        let params: Vec<Option<String>>;
+        let body_fn: Option<Rc<Func>>;
+        let out_names: Vec<String>;
+        let src_at: usize;
+        let mut handle: Option<Rc<Anon>> = None;
+        if let Some(h) = &main.handle {
+            params = h.params.clone();
+            body_fn = None;
+            out_names = Vec::new();
+            src_at = h.at;
+            handle = Some(h.clone());
+        } else {
+            let idx = match self.input.entry {
+                Some(n) => main.funcs.iter().position(|f| f.name == n).ok_or_else(|| {
+                    ImportError::new(
+                        Kind::Undeclared,
+                        format!("the entry function `{n}` is not in the text"),
+                    )
+                })?,
+                None => 0,
+            };
+            let fu = main.funcs[idx].clone();
+            params = fu.params.clone();
+            out_names = fu.outs.clone();
+            src_at = fu.at;
+            self.entry = Some(FRef { src: 0, idx });
+            body_fn = Some(fu);
+        }
+        if !(2..=3).contains(&params.len()) {
+            return Err(self.err(
+                0,
+                src_at,
+                Kind::Unsupported,
+                format!(
+                    "the function has {} arguments; the translated form is (t, y) or (t, y, p)",
+                    params.len()
+                ),
+            ));
+        }
+        let Some(y) = params[1].clone() else {
+            return Err(self.err(0, src_at, Kind::Syntax, "the state argument cannot be `~`"));
+        };
+        let mut seen = HashSet::new();
+        for n in params.iter().flatten() {
+            if !seen.insert(n.clone()) {
+                return Err(self.err(
+                    0,
+                    src_at,
+                    Kind::Syntax,
+                    format!("the argument `{n}` appears twice"),
+                ));
+            }
+        }
+        self.state_arg = y.clone();
+        let mut env: HashMap<String, V> = HashMap::new();
+        if let Some(t) = &params[0] {
+            env.insert(t.clone(), V::S(Sc::sym(Expr::var(TIME))));
+        }
+        env.insert(y.clone(), V::State);
+        if let Some(Some(p)) = params.get(2) {
+            env.insert(p.clone(), V::Param);
+        }
+        if let Some(Some(_)) = params.get(2) {
+            // Parameter names are read by index; nothing else to bind.
+        }
+        let mut f = Frame {
+            env,
+            src: 0,
+            caps: self.srcs[0].caps.clone(),
+            hoist: true,
+            in_fn: false,
+            dyn_depth: 0,
+            loops: Vec::new(),
+            ends: Vec::new(),
+            ret: None,
+            ret_pending: false,
+            outs: out_names.clone(),
+            depth: 0,
+        };
+        let results: Vec<Expr> = if let Some(h) = handle {
+            let v = self.eval(&mut f, &h.body)?;
+            self.finish_vec(&f, h.body.at, v)?
+        } else {
+            let fu = body_fn.ok_or_else(|| ImportError::new(Kind::Unsupported, "no entry"))?;
+            if out_names.len() != 1 {
+                return Err(self.err(
+                    0,
+                    fu.at,
+                    Kind::Mismatch,
+                    "the function must have exactly one output (`function dydt = f(t,y)`)",
+                ));
+            }
+            if params.iter().flatten().any(|a| *a == out_names[0]) {
+                return Err(self.err(
+                    0,
+                    fu.at,
+                    Kind::Syntax,
+                    "the output has the name of an argument",
+                ));
+            }
+            self.exec_block(&mut f, &fu.body)?;
+            let outs = self.final_outs(&mut f, fu.at)?;
+            match outs.into_iter().next().flatten() {
+                Some(v) => self.finish_vec(&f, fu.at, v).map_err(|e| {
+                    if e.kind == Kind::Mismatch && e.message.contains("never assigned") {
+                        ImportError::new(
+                            e.kind,
+                            e.message.replace("`$out`", &format!("`{}`", out_names[0])),
+                        )
+                    } else {
+                        e
+                    }
+                })?,
+                None => {
+                    return Err(ImportError::new(
+                        Kind::Mismatch,
+                        format!("the function never assigns its output `{}`", out_names[0]),
+                    ));
+                }
+            }
+        };
+        for (i, e) in results.iter().enumerate() {
+            let d = self.chain_depth(e);
+            if d > MAX_CHAIN {
+                return Err(ImportError::new(
+                    Kind::TooLarge,
+                    format!(
+                        "the equation {} depends on a chain of quantities {d} levels deep, past the \
+                         limit of {MAX_CHAIN}",
+                        i + 1
+                    ),
+                ));
+            }
+        }
+        self.emit_pending()?;
+        Ok((results, y))
+    }
+
+    /// The right sides: one expression per element of the result.
+    fn finish_vec(&mut self, f: &Frame, at: usize, v: V) -> Result<Vec<Expr>> {
+        match self.as_vec(f, at, v)? {
+            V::S(s) if !s.un => Ok(vec![s.e]),
+            V::Vec(e, _) => {
+                let mut out = Vec::with_capacity(e.len());
+                for (i, s) in e.into_iter().enumerate() {
+                    if s.un {
+                        return Err(ImportError::new(
+                            Kind::Mismatch,
+                            format!("`$out({})` is never assigned", i + 1),
+                        ));
+                    }
+                    out.push(s.e);
+                }
+                Ok(out)
+            }
+            V::Empty => Err(ImportError::new(
+                Kind::Mismatch,
+                "the function returns an empty value",
+            )),
+            _ => Err(ImportError::new(
+                Kind::Unsupported,
+                "the function does not return numbers",
+            )),
+        }
+    }
+
+    pub(super) fn push_function(&mut self, name: &str, nparams: usize, body: Expr) {
+        self.functions.push(OdeFunction {
+            name: name.to_string(),
+            nparams,
+            body,
+        });
+    }
+}
+
+// ---- helpers -------------------------------------------------------------------------------
+
+/// The values of the output variables in `env`; `None` for one that has no value.
+fn out_values(env: &HashMap<String, V>, outs: &[String]) -> Vec<Option<V>> {
+    outs.iter()
+        .map(|o| match env.get(o) {
+            Some(V::Poison(_)) | None => None,
+            Some(v) => Some(v.clone()),
+        })
+        .collect()
+}
+
+/// A vector value, with a one-element vector turned into a scalar.
+pub fn norm(mut e: Vec<Sc>, row: bool) -> V {
+    if e.len() == 1 {
+        V::S(e.remove(0))
+    } else {
+        V::Vec(e, row)
+    }
+}
+
+fn norm_keep(e: Vec<Sc>, row: bool) -> V {
+    norm(e, row)
+}
+
+fn is_one(e: &Expr) -> bool {
+    matches!(e.node, Node::Num(v) if v == 1.0)
+}
+
+pub fn range_count(lo: f64, step: f64, hi: f64) -> u64 {
+    if step == 0.0 {
+        return 0;
+    }
+    let n = ((hi - lo) / step).floor();
+    if n < 0.0 { 0 } else { n as u64 + 1 }
+}
+
+fn is_known_builtin(name: &str) -> bool {
+    super::builtins::is_builtin(name)
+}
+
+/// Names a block calls or indexes, for the recursion check.
+fn collect_calls(body: &[St], out: &mut Vec<String>) {
+    fn ex(e: &Ex, out: &mut Vec<String>) {
+        match &e.k {
+            Ek::Name(n) | Ek::FuncRef(n) => out.push(n.clone()),
+            Ek::Un(_, a) | Ek::Post(a) => ex(a, out),
+            Ek::Bin(_, a, b) => {
+                ex(a, out);
+                ex(b, out);
+            }
+            Ek::Range(a, s, b) => {
+                ex(a, out);
+                if let Some(s) = s {
+                    ex(s, out);
+                }
+                ex(b, out);
+            }
+            Ek::Index(b, args) => {
+                ex(b, out);
+                args.iter().for_each(|a| ex(a, out));
+            }
+            Ek::Matrix(rows) => rows.iter().flatten().for_each(|a| ex(a, out)),
+            Ek::Anon(a) => ex(&a.body, out),
+            _ => {}
+        }
+    }
+    for st in body {
+        match &st.k {
+            Sk::Assign { lhs, rhs } => {
+                ex(rhs, out);
+                for l in lhs {
+                    if let Some(i) = &l.idx {
+                        i.iter().for_each(|a| ex(a, out));
+                    }
+                }
+            }
+            Sk::Expr(e) => ex(e, out),
+            Sk::If { arms, els } => {
+                for (c, b) in arms {
+                    ex(c, out);
+                    collect_calls(b, out);
+                }
+                if let Some(b) = els {
+                    collect_calls(b, out);
+                }
+            }
+            Sk::For { range, body, .. } => {
+                ex(range, out);
+                collect_calls(body, out);
+            }
+            Sk::While { cond, body } => {
+                ex(cond, out);
+                collect_calls(body, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// True when a block holds `break`, `continue`, `return` or a loop.
+fn has_ctl(body: &[St]) -> bool {
+    body.iter().any(|st| match &st.k {
+        Sk::Break | Sk::Continue | Sk::Return | Sk::For { .. } | Sk::While { .. } => true,
+        Sk::If { arms, els } => {
+            arms.iter().any(|(_, b)| has_ctl(b)) || els.as_deref().is_some_and(has_ctl)
+        }
+        _ => false,
+    })
+}
