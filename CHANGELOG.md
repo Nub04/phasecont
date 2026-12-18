@@ -9,6 +9,10 @@
 - `EnsembleResult.P` is np-by-1 when the parameter set is shared (given as np-by-1, a struct, `[]` or for one member) and np-by-M for one set per member. It was np-by-M with a shared set repeated. The states are unchanged.
 - `phasecont.Model` reads `model_info` once on the JIT and fallback evaluators. The load of a model with a long `par` list takes 0.5 s less. The AOT route still reads it before and after the compile, because it needs `delay` and `recursive` before it chooses the evaluator.
 
+### Fixed
+
+- Nullclines in the phase-plane app: each vertex that the 101-by-101 grid finds is now moved to the root of the true right-hand side on its grid edge by 34 bisection steps, so the lines lie on the zero set to about 1e-12 of the window instead of h^2 |f''|/|grad f|. A sign change through a pole or a jump (x' = 1/x - y, x' = heav(x - 0.5) - 0.3) is no longer drawn as a vertical line. A vertex is kept when the larger end value of the bisection bracket halves over the last eight steps, as it does at a root, and dropped when it stays flat (a jump) or grows (a pole); a root whose end values are already negligible against the cell (below 1e-6 of the edge values, such as a root at the rounding noise of f) is kept too. Steep smooth roots stay: x' = tanh(2e6 (x - 0.013)) keeps its line, and a root is lost only when its transition is narrower than about 4e-9 of a grid cell. A zero set without a sign change, a closed curve inside one cell and a pole within 1e-9 of a cell of a grid node are still not handled correctly. Drawing the nullclines takes 34 more batch evaluations.
+
 ## 1.0.0 (2026-12-17)
 
 This release is 1.0.0. The release of 2026-11-04, first published as 1.0.0, is now 1.0.0-preview, a pre-release. The toolbox of both reports version 1.0.0.

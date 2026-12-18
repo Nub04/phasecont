@@ -334,6 +334,26 @@ classdef AppTest < matlab.unittest.TestCase
                 testCase.verifyTrue(any(~isnan(h(k).XData)), ...
                     "nullcline " + string(h(k).UserData) + " is empty");
             end
+            % The nullclines cross at the equilibrium (nullcline refinement
+            % in the P7b list of docs/SPEC.md). Each finite vertex of the
+            % nullcline of variable k has f_k = 0 to the bisection error
+            % G h 2^-34, with G h <= 1.04 for v' and 2.0e-3 for w' (the
+            % derivation is in NullclineTest.morrisLecarNullclines...):
+            % the bounds are 1.5 times that, 9.1e-11 and 1.8e-13.
+            % The nearest vertex to the Newton equilibrium is within two
+            % cells (window fractions: 2/100).
+            pt = app.findEquilibrium(-20, 0.1);
+            E = pt.U(:);
+            GH = [1.04 2.0e-3];
+            for k = 1:numel(h)
+                v = find(app.Model.Variables == string(h(k).UserData));
+                V = [h(k).XData(:) h(k).YData(:)];
+                V = V(all(isfinite(V), 2), :);
+                F = app.Model.rhs(V.', app.Params);
+                testCase.verifyLessThan(max(abs(F(v, :))), 1.5 * GH(v) * 2^-34);
+                d = hypot((V(:, 1) - E(1)) / 140, (V(:, 2) - E(2)) / 1);
+                testCase.verifyLessThan(min(d), 2 / 100);
+            end
         end
 
         function parameterChangeRemovesRunsAndRedrawsTheField(testCase)
