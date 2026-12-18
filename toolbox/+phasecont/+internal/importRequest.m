@@ -119,6 +119,43 @@ if isempty(parts)
 else
     optsJson = "{" + join(parts.', ",") + "}";
 end
+checkSize(optsJson, caps, fns);
+end
+
+function n = maxOptionsBytes()
+% The longest options text the engine takes (pc-ffi MAX_OPTIONS). Past it
+% the engine answers phasecont:engine:badArg after the text has been built.
+n = 8*2^20;
+end
+
+function checkSize(optsJson, caps, fns)
+% Raise phasecont:import:tooLarge, naming the biggest captured variable,
+% when the options text is longer than the engine takes.
+limit = maxOptionsBytes();
+bytes = numel(unicode2native(char(optsJson), "UTF-8"));
+if bytes <= limit
+    return
+end
+name = "";
+size_ = 0;
+all = caps;
+for k = 1:numel(fns)
+    all = [all, fns(k).captures]; %#ok<AGROW>
+end
+for k = 1:numel(all)
+    if strlength(all(k).value) > size_
+        size_ = strlength(all(k).value);
+        name = all(k).name;
+    end
+end
+if name ~= ""
+    phasecont.internal.displayError("phasecont:import:tooLarge", ...
+        "The captured variable %s is the largest part of an import request " + ...
+        "of %d bytes; the limit is %d bytes. Pass fewer values.", ...
+        name, bytes, limit);
+end
+phasecont.internal.displayError("phasecont:import:tooLarge", ...
+    "The import request is %d bytes; the limit is %d bytes.", bytes, limit);
 end
 
 function [text, ws, folder, entry] = handleText(h)
@@ -210,6 +247,13 @@ for nm = string(fieldnames(ws)).'
     if reason ~= ""
         skipped(end+1, 1) = nm + " (" + reason + ")"; %#ok<AGROW>
         continue
+    end
+    if 2*numel(v) > maxOptionsBytes()
+        % Every number takes at least one digit and a separator.
+        phasecont.internal.displayError("phasecont:import:tooLarge", ...
+            "The captured variable %s has %d values; their text alone is longer " + ...
+            "than the %d bytes the import request may hold.", ...
+            nm, numel(v), maxOptionsBytes());
     end
     orient = "";
     if isrow(v) && numel(v) > 1
@@ -364,13 +408,24 @@ function s = numberList(v, forceList)
 if nargin < 2
     forceList = false;
 end
-items = strings(1, numel(v));
-for k = 1:numel(v)
-    items(k) = phasecont.internal.num2json(v(k));
+if isempty(v)
+    s = "[]";
+    return
 end
-if isscalar(v) && ~forceList
-    s = items;
-else
-    s = "[" + join(items, ",") + "]";
+if isscalar(v)
+    items = phasecont.internal.num2json(v);
+    if forceList
+        s = "[" + items + "]";
+    else
+        s = items;
+    end
+    return
 end
+% One sprintf for the whole vector gives the same text as num2json for each
+% element ("%.17g"), without a loop over a long vector.
+if ~all(isfinite(v), "all")
+    phasecont.internal.num2json(v(find(~isfinite(v), 1)));
+end
+s = string(sprintf("%.17g,", v(:)));
+s = "[" + extractBefore(s, strlength(s)) + "]";
 end

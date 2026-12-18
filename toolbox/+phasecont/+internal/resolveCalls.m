@@ -5,8 +5,10 @@ function fns = resolveCalls(text, folder, exclude, fns)
 %   each one: the private folder next to FOLDER first, then the MATLAB path.
 %   FNS is a struct array with the fields name, kind ("file"), file, text,
 %   captures and target, in the shape of the "functions" list of the import
-%   request. The files are read as text. Nothing is called, and nothing
-%   under matlabroot is read: a toolbox function is one of MATLAB's own.
+%   request. A file in a private folder also finds the other files of that
+%   folder, as MATLAB does. The files are read as text. Nothing is called,
+%   and nothing under matlabroot is read: a toolbox function is one of
+%   MATLAB's own.
 %
 %   FOLDER is the folder of the file that holds TEXT, or "". EXCLUDE names
 %   that cannot be functions here, such as captured variables. FNS may hold
@@ -155,10 +157,19 @@ function file = locate(name, folder)
 % The .m file that name calls, or "" when there is none to read.
 file = "";
 if folder ~= ""
-    p = fullfile(folder, "private", name + ".m");
-    if isfile(p)
-        file = string(p);
-        return
+    % The private folder next to the calling file, and, when the calling
+    % file is itself in a private folder, the other files of that folder.
+    homes = fullfile(folder, "private");
+    [~, leaf] = fileparts(folder);
+    if leaf == "private"
+        homes = [homes; folder];
+    end
+    for home = homes.'
+        p = fullfile(home, name + ".m");
+        if isfile(p)
+            file = string(p);
+            return
+        end
     end
 end
 if exist(name, "file") ~= 2

@@ -213,6 +213,25 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.rhs(2), -6);
         end
 
+        function aPrivateFunctionCanCallAnotherPrivateFunction(testCase)
+            % MATLAB lets the files of one private folder call each other.
+            testCase.write("ifn_p2.m", [
+                "function r = ifn_p2(x)"
+                "r = x*x;"
+                "end"], "private");
+            testCase.write("ifn_p1.m", [
+                "function r = ifn_p1(x)"
+                "r = 3*x + ifn_p2(x);"
+                "end"], "private");
+            f = testCase.write("ifn_usep1.m", [
+                "function dydt = ifn_usep1(t, y)"
+                "dydt = [ifn_p1(y(1)); y(2)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 1], ...
+                StateNames = ["u" "v"]));
+            testCase.verifyEqual(m.rhs([2; 5]), [10; 5]);
+        end
+
         function aFunctionCalledByAFunctionIsFound(testCase)
             testCase.write("ifn_inner.m", [
                 "function r = ifn_inner(x)"
@@ -527,6 +546,57 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
                 Init = 1, StateNames = "x");
             testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:undeclared");
             testCase.verifyTrue(contains(testCase.messageOf(fcn), "int32"));
+        end
+
+        function aCapturedStructFieldIsUnsupportedAndNamesTheStruct(testCase)
+            sx.k = 2; %#ok<STRNU>
+            fcn = @() phasecont.Model.fromFunction(@(t, x) sx.k*x(1), ...
+                Init = 1, StateNames = "x");
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "sx.k"), msg);
+            testCase.verifyTrue(contains(msg, "sx (a struct"), msg);
+        end
+
+        function aCapturedMatrixIsNamedWithItsReason(testCase)
+            Mx = [1 2; 3 4]; %#ok<NASGU>
+            fcn = @() phasecont.Model.fromFunction(@(t, x) Mx(2, 2)*x(1), ...
+                Init = 1, StateNames = "x");
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "Mx (a 2x2 matrix)"), msg);
+        end
+
+        function aHugeCapturedVectorIsRefusedBeforeItIsEncoded(testCase)
+            limit = 8*2^20;
+            % 0.5 takes 3 characters and a comma.
+            under = 0.5*ones(floor(limit/4) - 100, 1); %#ok<NASGU>
+            [~, opts] = phasecont.internal.importRequest( ...
+                @(t, x) under(2)*x(1), 1, struct(), "x", "");
+            testCase.verifyLessThanOrEqual(strlength(opts), limit);
+            over = 0.5*ones(ceil(limit/4) + 100, 1); %#ok<NASGU>
+            fcn = @() phasecont.internal.importRequest( ...
+                @(t, x) over(2)*x(1), 1, struct(), "x", "");
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:tooLarge");
+            testCase.verifyTrue(contains(testCase.messageOf(fcn), "captured variable over"));
+            % Random numbers take about 20 characters each, and the call
+            % answers in seconds and not after the engine has seen the text.
+            big = rand(1e6, 1); %#ok<NASGU>
+            tic;
+            fcn = @() phasecont.Model.fromFunction(@(t, x) big(2)*x(1), ...
+                Init = 1, StateNames = "x");
+            id = testCase.idOf(fcn);
+            testCase.verifyEqual(id, "phasecont:import:tooLarge");
+            testCase.verifyLessThan(toc, 10);
+        end
+
+        function aLongVectorEncodesAsTheElementsOneByOne(testCase)
+            rng(5);
+            A = [rand(1, 40), 1e-310, -2^53, 1/3, 0.1 + 0.2]; %#ok<NASGU>
+            [~, opts] = phasecont.internal.importRequest( ...
+                @(t, x) A(2)*x(1), 1, struct(), "x", "");
+            parts = arrayfun(@phasecont.internal.num2json, A);
+            testCase.verifyTrue(contains(opts, "[" + join(parts, ",") + "]"));
         end
     end
 end

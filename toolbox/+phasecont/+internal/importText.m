@@ -8,9 +8,10 @@ function [ode, warnings] = importText(format, text, optsJson, skipped)
 %   phasecont:import:<kind>, with kind one of syntax, unsupported,
 %   undeclared, missingValue, mismatch, nameCollision, tooLarge, noDynamics
 %   and xml. The message carries line and column when the importer knows
-%   them. SKIPPED names captured variables that were not passed on; an
-%   `undeclared` error mentions them. Importer warnings are raised as
-%   phasecont:import:warning, and returned in W.
+%   them. SKIPPED names captured variables that were not passed on, each
+%   with its reason; an `undeclared` error mentions them, and so does any
+%   other error whose message names one of them. Importer warnings are
+%   raised as phasecont:import:warning, and returned in W.
 arguments
     format (1,1) string {mustBeMember(format, ["sbml" "matlab"])}
     text (1,1) string {mustBeNonmissing}
@@ -40,7 +41,8 @@ if ~r.ok
     if where ~= ""
         msg = msg + " (" + where + ")";
     end
-    if string(e.kind) == "undeclared" && ~isempty(skipped)
+    if ~isempty(skipped) && (string(e.kind) == "undeclared" ...
+            || namesSkipped(string(e.message), skipped))
         msg = msg + "; these captured variables could not be translated " + ...
             "because they are not real finite double or logical vectors: " + join(skipped, ", ");
     end
@@ -54,5 +56,18 @@ else
 end
 for k = 1:numel(warnings)
     phasecont.internal.displayWarning("phasecont:import:warning", "%s", warnings(k));
+end
+end
+
+function tf = namesSkipped(msg, skipped)
+% True when the error message names one of the skipped captured variables.
+names = extractBefore(skipped(:) + " ", " ");
+tf = false;
+for k = 1:numel(names)
+    pat = "(?<![A-Za-z0-9_.])" + regexptranslate("escape", names(k)) + "(?![A-Za-z0-9_])";
+    if ~isempty(regexp(msg, pat, "once"))
+        tf = true;
+        return
+    end
 end
 end
