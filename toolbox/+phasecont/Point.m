@@ -128,14 +128,22 @@ classdef Point
             %                 inside, outside and on the unit circle)
             %     Borderline  names of the tolerance tests that fired:
             %                 zeroD, zeroT, zeroDisc, zeroRe, unitCircle
-            %     Tol         the tolerance used
+            %     Tol         the tolerance used (c, or TOL when given)
             %     Jacobian    J
             %
-            %   C = classify(PT, Tol = TOL) sets the relative tolerance of the
-            %   tests (default 1e-9), a finite real double with 0 <= TOL < 1.
-            %   With s the Frobenius norm of J, zeroD is |D| <= TOL s^2, zeroT
-            %   is |T| <= TOL s, zeroDisc is |Disc| <= TOL s^2, zeroRe is
-            %   |Re lambda| <= TOL s and unitCircle is ||mu| - 1| <= TOL.
+            %   For an ODE with two or more states the Jacobian is balanced
+            %   first (a diagonal similarity), T, D and Disc come from the
+            %   balanced matrix B, and with c = 100 n eps and s the Frobenius
+            %   norm of B: zeroD is |D| <= c s^2, zeroT is |T| <= c s, zeroDisc
+            %   is |Disc| <= c s^2, a 2D star needs norm(B - T/2 I) <= c s, and
+            %   for n >= 3 zeroRe is |Re lambda| <= c s. In one dimension only
+            %   J = 0 is a zero eigenvalue. A multiplier of a map is on the
+            %   unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
+            %
+            %   C = classify(PT, Tol = TOL) replaces c (and the 1e-9 of a map)
+            %   by TOL, a finite real double with 0 <= TOL < 1; the default []
+            %   uses c. C.Tol is the value used. See SPEC section 8ac for the
+            %   known limits of the rule.
             %
             %   classify raises phasecont:point:noJacobian for a Point whose
             %   Label is not "EP", with no Model or a deleted one, of a delay or
@@ -143,10 +151,10 @@ classdef Point
             %   of variables, or whose Jacobian has NaN or Inf entries.
             arguments
                 obj (1,1) phasecont.Point
-                options.Tol (1,1) {mustBeA(options.Tol, "double"), mustBeReal} = 1e-9
+                options.Tol {mustBeA(options.Tol, "double"), mustBeReal, mustBeScalarOrEmpty} = []
             end
             tol = options.Tol;
-            if ~(isfinite(tol) && tol >= 0 && tol < 1)
+            if ~isempty(tol) && ~(isfinite(tol) && tol >= 0 && tol < 1)
                 error("phasecont:point:badOption", ...
                     "Tol must be a finite real number with 0 <= Tol < 1.");
             end

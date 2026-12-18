@@ -508,6 +508,37 @@ classdef AppTest < matlab.unittest.TestCase
                 "Type: stable spiral, counterclockwise."), app.Status);
         end
 
+        function clickStatusWordComesFromTheClassification(testCase)
+            % The word after the colon is the one of classify: "stable" or
+            % "unstable" when the point is hyperbolic and "marginal
+            % (non-hyperbolic)" when it is not. A center has largest real
+            % part 0, which the old rule read as "unstable".
+            % x' = y, y' = -x: eigenvalues +-i, a center, so the word is
+            % "marginal (non-hyperbolic)" and no bare "unstable" is in the text.
+            app = testCase.makeApp(testCase.Rotation);
+            app.findEquilibrium(0.3, 0.2);
+            testCase.verifyTrue(contains(app.Status, ...
+                ": marginal (non-hyperbolic), largest real part"), app.Status);
+            testCase.verifyTrue(contains(app.Status, "Type: center"), app.Status);
+            testCase.verifyFalse(contains(app.Status, "unstable"), app.Status);
+            % x' = x, y' = -y: eigenvalues 1 and -1, a saddle.
+            app = testCase.makeApp(testCase.Saddle);
+            app.findEquilibrium(0.2, -0.1);
+            testCase.verifyTrue(contains(app.Status, ": unstable, largest real part"), ...
+                app.Status);
+            % x' = -x + y, y' = -x - y: eigenvalues -1 +- i, a stable spiral.
+            app = testCase.makeApp(testCase.Spiral);
+            app.findEquilibrium(0.1, 0.1);
+            testCase.verifyTrue(contains(app.Status, ": stable, largest real part"), ...
+                app.Status);
+            testCase.verifyFalse(contains(app.Status, "unstable"), app.Status);
+            % x' = -x, y' = -2y, z' = -3z: a stable node in three dimensions.
+            app = testCase.makeApp(testCase.Three);
+            app.findEquilibrium(0.1, 0.1);
+            testCase.verifyTrue(contains(app.Status, ": stable, largest real part"), ...
+                app.Status);
+        end
+
         function threeStateClickShowsTypeAndJacobian(testCase)
             app = testCase.makeApp(testCase.Three);
             app.findEquilibrium(0.1, 0.1);

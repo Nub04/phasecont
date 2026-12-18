@@ -243,11 +243,7 @@ classdef PhasePlane < handle
             app.Items{end+1} = pt;
             app.drawItem(pt);
             top = max(real(pt.Eigenvalues));
-            if top < 0
-                kind = "stable";
-            else
-                kind = "unstable";
-            end
+            kind = statusWord(pt, top < 0);
             app.setStatus(sprintf( ...
                 "Equilibrium at (%.6g, %.6g): %s, largest real part %.3g.", ...
                 pt.U(app.XIndex), pt.U(app.YIndex), kind, top) + app.typeText(pt));
@@ -715,11 +711,7 @@ classdef PhasePlane < handle
                 return
             end
             top = max(abs(ev));
-            if all(abs(ev) < 1)
-                kind = "stable";
-            else
-                kind = "unstable";
-            end
+            kind = statusWord(pt, all(abs(ev) < 1));
             if app.View == "cobweb"
                 app.setStatus(sprintf("Fixed point at x = %.6g: %s, |multiplier| %.3g.", ...
                     pt.U(1), kind, top) + app.typeText(pt));
@@ -1308,6 +1300,27 @@ function msg = cobwebOnlyText()
 % cobweb view.
 msg = "The cobweb view draws no direction field or nullclines. The fixed " ...
     + "points lie where the graph crosses the diagonal.";
+end
+
+function word = statusWord(pt, stable)
+% The word of a click status: the classification decides (SPEC 8ac), so a
+% center or a point with a zero eigenvalue is "marginal (non-hyperbolic)", not
+% "unstable". STABLE is the answer from the eigenvalues, used only when
+% classify refuses the point.
+c = classifyOrEmpty(pt);
+if isempty(c)
+    if stable
+        word = "stable";
+    else
+        word = "unstable";
+    end
+elseif ~c.Hyperbolic
+    word = "marginal (non-hyperbolic)";
+elseif c.Stable
+    word = "stable";
+else
+    word = "unstable";
+end
 end
 
 function c = classifyOrEmpty(pt)

@@ -128,7 +128,8 @@ classdef ClassifyTest < matlab.unittest.TestCase
             testCase.verifyEqual(c.Jacobian, [1 0; 0 -1]);
             testCase.verifyEqual(pt.Jacobian, [1 0; 0 -1]);
             testCase.verifyEqual(pt.Type, "saddle");
-            testCase.verifyEqual(c.Tol, 1e-9);
+            % The automatic band of a 2D ODE is c = 100 * 2 * eps (SPEC 8ac).
+            testCase.verifyEqual(c.Tol, 200*eps);
         end
 
         function spiralsAndRotation(testCase)
@@ -154,10 +155,12 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function perturbedCenterIsInTheBand(testCase)
-            % T = 1e-12 is inside Tol s = 1e-9 sqrt(2), and outside Tol 0.
+            % T = 1e-12 is inside Tol s = 1e-9 sqrt(2), and outside Tol 0. (The
+            % first call gives Tol = 1e-9 explicitly: the automatic band is
+            % 6e-14, see defaultPerturbedCenterIsASpiral.)
             m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
             pt = testCase.origin(m);
-            c = classify(pt);
+            c = classify(pt, Tol = 1e-9);
             testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
             c = classify(pt, Tol = 0);
             testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
@@ -335,6 +338,165 @@ classdef ClassifyTest < matlab.unittest.TestCase
                 testCase.verifyError(@() classify(pt, Tol = tol{1}), ...
                     "MATLAB:validators:mustBeA", class(tol{1}));
             end
+        end
+
+        % The balance and rounding rule of SPEC section 8ac (owner decision
+        % 2026-12-17). These call the shared core with an empty TOL, the
+        % automatic band c = 100 n eps, on a matrix.
+
+        function balancedRuleTwoDimensions(testCase)
+            % Each row: J, type, Stable, Hyperbolic, [NStable NUnstable NCenter],
+            % T, D, Disc, Borderline. T, D and Disc are derived by hand.
+            e = eps;
+            cases = {
+                % A1: T = 1 - 1 = 0, D = -1 - 0 = -1, Disc = 0 + 4 = 4; zeroT fires at T = 0.
+                [1 1; 0 -1], "saddle", false, true, [1 1 0], 0, -1, 4, "zeroT"
+                % A3: T = -4, D = 4 - 1 = 3, Disc = 16 - 12 = 4.
+                [-2 1; 1 -2], "stable node", true, true, [2 0 0], -4, 3, 4, strings(1, 0)
+                % A4: T = -2, D = 1 + 1 = 2, Disc = 4 - 8 = -4.
+                [-1 1; -1 -1], "stable spiral", true, true, [2 0 0], -2, 2, -4, strings(1, 0)
+                % A5: T = 0, D = 0 + 1 = 1, Disc = -4.
+                [0 -1; 1 0], "center", false(0, 1), false, [0 0 2], 0, 1, -4, "zeroT"
+                % A6: T = -4, D = 4, Disc = 16 - 16 = 0, J - (T/2) I = 0.
+                [-2 0; 0 -2], "stable star", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
+                % A7: same T, D, Disc as A6; J - (T/2) I = [0 1; 0 0] has norm 1 > c s.
+                [-2 1; 0 -2], "stable degenerate node", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
+                % A8: T = -1, D = 0, Disc = 1. One zero eigenvalue and -1.
+                [0 0; 0 -1], "zero eigenvalue", false(0, 1), false, [1 0 1], -1, 0, 1, "zeroD"
+                % A8: T = 2, D = 1 - 1 = 0, Disc = 4. Eigenvalues 0 and 2.
+                [1 1; 1 1], "zero eigenvalue", false(0, 1), false, [0 1 1], 2, 0, 4, "zeroD"
+                % Mislabel 1: D = 1 > c s^2 = 4.4e-14 * 1e12 = 0.044. T = -(1e6 + 1e-6).
+                [-1e6 0; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
+                (1e6 - 1e-6)^2, strings(1, 0)
+                % Mislabel 2: D = 2e12 > c s^2 = 4.4e-14 * 1e24 = 4.4e10.
+                [-1e12 0; 0 -2], "stable node", true, true, [2 0 0], -(1e12 + 2), 2e12, ...
+                (1e12 - 2)^2, strings(1, 0)
+                % Mislabel 3: balance scales the off-diagonals to about 0.3 each,
+                % T = 0, D = 0 + 1e4 * 0.9e-5 = 0.09 > c s^2, Disc = -0.36.
+                [0 1e4; -0.9e-5 0], "center", false(0, 1), false, [0 0 2], 0, 0.09, -0.36, "zeroT"
+                % Mislabel 4: T = 2e5, D = 1e10, Disc = 4e10 - 4e10 = 0, and
+                % ||J - (T/2) I||_F = 1 > c s = 4.4e-14 * 1.4e5.
+                [1e5 1; 0 1e5], "unstable degenerate node", false, true, [0 2 0], 2e5, 1e10, 0, "zeroDisc"
+                % Stiff triangular: T = -(1e6 + 1e-6), D = 1.
+                [-1e6 1; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
+                (1e6 - 1e-6)^2, strings(1, 0)
+                % Near zero by rounding only: D = (1)(1 + eps) - 1 = eps <= c s^2 = 1.8e-13.
+                [1 1; 1 1 + e], "zero eigenvalue", false(0, 1), false, [0 1 1], 2 + e, e, 4, "zeroD"
+                % A true star with rounding noise: T = -4, D = 4, Disc = 0 in doubles
+                % and ||J - (T/2) I||_F = 1e-17 <= c s.
+                [-2 1e-17; 0 -2], "stable star", true, true, [2 0 0], -4, 4, 0, "zeroDisc"
+                };
+            for k = 1:size(cases, 1)
+                at = sprintf("case %d", k);
+                c = phasecont.internal.classifyJacobian(cases{k, 1}, false, []);
+                testCase.verifyClass2(c, cases{k, 2}, cases{k, 3}, cases{k, 4}, ...
+                    cases{k, 5}, cases{k, 9});
+                testCase.verifyEqual([c.T c.D c.Disc], [cases{k, 6:8}], ...
+                    "RelTol", 1e-12, "AbsTol", 1e-12, at);
+                testCase.verifyEqual(c.Tol, 200*eps, at);
+                testCase.verifyEqual(c.Jacobian, cases{k, 1}, at);
+            end
+        end
+
+        function pointNearZeroByScaleOnlyIsASaddle(testCase)
+            % [0 1; 1e-17 0] has eigenvalues +-3.2e-9. Balancing makes both
+            % off-diagonals 3.2e-9 (to a power of 2), so s^2 is about 2e-17 and
+            % |D| = 1e-17 is not within c s^2 = 4.4e-14 s^2: a saddle, with
+            % T = 0 so zeroT fires. (Without balancing it was a zero eigenvalue.)
+            c = phasecont.internal.classifyJacobian([0 1; 1e-17 0], false, []);
+            testCase.verifyClass2(c, "saddle", false, true, [1 1 0], "zeroT");
+            testCase.verifyEqual(c.D, -1e-17, RelTol = 1e-12);
+        end
+
+        function explicitTolOverridesTheAutomaticBand(testCase)
+            % Tol replaces c: with 1e-9 diag(-1e6, -1e-6) has D = 1 <= 1e-9 * 1e12.
+            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, 1e-9);
+            testCase.verifyClass2(c, "zero eigenvalue", false(0, 1), false, ...
+                [1 0 1], "zeroD");
+            testCase.verifyEqual(c.Tol, 1e-9);
+        end
+
+        function oneDimensionIsScaleFree(testCase)
+            % |J| <= c |J| only for J == 0, so a tiny rate is a rate.
+            c = phasecont.internal.classifyJacobian(1e-20, false, []);
+            testCase.verifyClass2(c, "unstable", false, true, [0 1 0], strings(1, 0));
+            c = phasecont.internal.classifyJacobian(-1e-300, false, []);
+            testCase.verifyClass2(c, "stable", true, true, [1 0 0], strings(1, 0));
+            c = phasecont.internal.classifyJacobian(0, false, []);
+            testCase.verifyClass2(c, "zero eigenvalue", false(0, 1), false, [0 0 1], strings(1, 0));
+            % A Tol below 1 does not change that.
+            c = phasecont.internal.classifyJacobian(1e-20, false, 0.5);
+            testCase.verifyEqual(c.Type, "unstable");
+        end
+
+        function balancedRuleThreeDimensions(testCase)
+            % A9: the block [-1 -2; 2 -1] has eigenvalues -1 +- 2i, and 3 is
+            % the third. 2 stable, 1 unstable, a complex pair.
+            J = [-1 -2 0; 2 -1 0; 0 0 3];
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyClass2(c, "saddle-focus (2 stable, 1 unstable)", ...
+                false, true, [2 1 0], strings(1, 0));
+            % The same matrix under the cyclic permutation Q (orthogonal, entries
+            % 0 and 1) has the same eigenvalues: Q J Q' permutes rows and columns.
+            Q = [0 0 1; 1 0 0; 0 1 0];
+            c = phasecont.internal.classifyJacobian(Q*J*Q', false, []);
+            testCase.verifyClass2(c, "saddle-focus (2 stable, 1 unstable)", ...
+                false, true, [2 1 0], strings(1, 0));
+            % Stiff spread: eigenvalues -1e12, -1e-4 and -2 are all real. The
+            % band is c s = 3 * 100 * eps * 1e12 = 0.067, so -1e-4 counts as on the
+            % axis. KNOWN LIMIT (SPEC 8ac): a rate below c s next to a rate of
+            % size s is read as zero; balancing a diagonal matrix does not help.
+            c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)");
+            testCase.verifyEqual(c.Borderline, "zeroRe");
+            testCase.verifyEqual(c.Tol, 300*eps);
+        end
+
+        function defectiveJordanBlockIsPerturbedByRounding(testCase)
+            % KNOWN LIMIT (SPEC 8ac), pinned as the current behaviour. N is the
+            % 3-by-3 nilpotent Jordan block, so the exact eigenvalues are 0, 0, 0.
+            % After the rotation Q N Q' the entries carry rounding errors of
+            % about 1e-17, and the eigenvalues are the cube roots of that
+            % perturbation, about 1e-6: one real root and a pair with real part
+            % minus half of it. All three are far outside the band c s = 3e-13,
+            % so none counts as on the axis and the zero eigenvalue is missed.
+            t = pi/7;
+            Qz = [cos(t) -sin(t) 0; sin(t) cos(t) 0; 0 0 1];
+            Qx = [1 0 0; 0 cos(t) -sin(t); 0 sin(t) cos(t)];
+            Q = Qz*Qx;
+            J = Q*[0 1 0; 0 0 1; 0 0 0]*Q';
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyEqual(c.NCenter, 0, ...
+                "the Jordan block is not counted as on the axis (known limit)");
+            testCase.verifyTrue(c.Hyperbolic);
+            % The exact triangular block is read correctly, as eig returns its
+            % diagonal: the limit comes from the rounding of Q N Q', not from eig.
+            c = phasecont.internal.classifyJacobian([0 1 0; 0 0 1; 0 0 0], false, []);
+            testCase.verifyEqual(c.NCenter, 3);
+        end
+
+        function pointStableAgreesWithClassifyOnAStiffNode(testCase)
+            % diag(-1e-12, -1): Point.Stable is all(Re < 0) = true and classify
+            % now says stable node, where the 1e-9 band said zero eigenvalue.
+            m = testCase.linear(["-1e-12*x" "-y"]);
+            pt = phasecont.Point(U = [0; 0], P = m.ParameterValues, Label = "EP", ...
+                Model = m, Eigenvalues = [-1e-12; -1]);
+            c = classify(pt);
+            testCase.verifyClass2(c, "stable node", true, true, [2 0 0], strings(1, 0));
+            testCase.verifyEqual(pt.Stable, c.Stable);
+            testCase.verifyEqual(c.Tol, 200*eps);
+        end
+
+        function defaultPerturbedCenterIsASpiral(testCase)
+            % T = 1e-12 is outside the band c s = 4.4e-14 * 1.4 = 6e-14.
+            m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
+            c = classify(testCase.origin(m));
+            testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
+            % T = 1e-15 is inside it.
+            m = testCase.linear(["-y+q*x" "x"], "q=1e-15");
+            c = classify(testCase.origin(m));
+            testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
         end
 
         % Branch.classify and Branch.tdplot (SPEC section 8ad, tests 1 to 4).
