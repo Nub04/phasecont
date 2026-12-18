@@ -514,20 +514,25 @@ classdef Model < handle
             aot = phasecont.Model.emptyAotInfo();
             try
                 % A delay model has no AOT route; use the JIT without a warning.
+                % Only the AOT route needs model_info before the compile (for
+                % delay and recursive); on the others the one call after the
+                % compile gives the same fields, so the load reads it once.
                 isDelay = false;
-                first = jsondecode(phasecont.internal.gateway("model_info", id));
-                if isfield(first, "delay")
-                    isDelay = logical(first.delay);
-                end
-                if isDelay && obj.Evaluator == "aot"
-                    obj.Evaluator = "jit";
-                end
-                % Compiled C does not run recursive calls, so a model that
-                % reaches a recursive function uses the JIT, with one note
-                % per model (SPEC 8af-5, F-5).
                 recursive = strings(1, 0);
-                if isfield(first, "recursive")
-                    recursive = reshape(string(first.recursive), 1, []);
+                if obj.Evaluator == "aot"
+                    first = jsondecode(phasecont.internal.gateway("model_info", id));
+                    if isfield(first, "delay")
+                        isDelay = logical(first.delay);
+                    end
+                    if isDelay
+                        obj.Evaluator = "jit";
+                    end
+                    % Compiled C does not run recursive calls, so a model that
+                    % reaches a recursive function uses the JIT, with one note
+                    % per model (SPEC 8af-5, F-5).
+                    if isfield(first, "recursive")
+                        recursive = reshape(string(first.recursive), 1, []);
+                    end
                 end
                 noteRecursive = ~isempty(recursive) && obj.Evaluator == "aot";
                 if noteRecursive
@@ -546,6 +551,8 @@ classdef Model < handle
                         sprintf('{"evaluator":"%s"}', obj.Evaluator));
                 end
                 info = jsondecode(phasecont.internal.gateway("model_info", id));
+                % The delay flag does not change across the compile.
+                isDelay = isfield(info, "delay") && logical(info.delay);
             catch err
                 try
                     phasecont.internal.gateway("free", id);
