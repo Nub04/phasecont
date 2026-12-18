@@ -688,11 +688,16 @@ mod loops {
     }
 
     #[test]
-    fn a_state_dependent_bound_is_refused() {
+    fn a_state_dependent_bound_that_may_not_be_whole_is_refused_with_a_hint() {
+        // Since L3 a state-dependent end is translated when it is a whole number, so the
+        // refusal is now about the rounding rule and names `floor`, `ceil`, `round` and `fix`.
         let text = "function d = f(t, y)\n for i = 1:y(1)\n end\n d = 1;\n end\n";
         let e = fail(text, &["a"], &[1.0]);
         assert_eq!(e.kind, Kind::Unsupported, "{e}");
-        assert!(e.message.contains("known"), "{e}");
+        assert!(
+            e.message.contains("whole number") && e.message.contains("floor"),
+            "{e}"
+        );
         assert_eq!(e.line, Some(2), "{e}");
     }
 
@@ -717,10 +722,11 @@ mod loops {
             at(text, &["a"], &[0.0], &[0.0]),
             vec![1.0 + 2.0 + 4.0 + 5.0]
         );
+        // A `break` under a condition on the state restarts the loop as functions (L3).
         let dynamic = "function d = f(t, y)\n s = 0;\n for i = 1:10\n if y(1) > i\n break\n end\n s = s + 1;\n end\n d = s;\n end\n";
-        let e = fail(dynamic, &["a"], &[0.0]);
-        assert_eq!(e.kind, Kind::Unsupported, "{e}");
-        assert!(e.message.contains("break"), "{e}");
+        for (x, want) in [(0.0, 10.0), (4.5, 0.0), (-1.0, 10.0)] {
+            assert_eq!(at(dynamic, &["a"], &[0.0], &[x]), vec![want], "x = {x}");
+        }
     }
 
     #[test]
@@ -1848,5 +1854,327 @@ mod release_1_0_1 {
             assert_eq!(e.kind, Kind::TooLarge, "{step} {}: {e}", last + 1);
             assert!(e.message.contains("chain"), "{step}: {e}");
         }
+    }
+}
+
+/// L3: loops whose trip count depends on the state, `t` or a parameter are written as `.ode`
+/// recursive functions. The values are checked against the loop run by hand.
+mod dynamic_loops {
+    use super::*;
+    use pc_engine::Evaluator;
+
+    fn eval(text: &str, names: &[&str], x: &[f64], t: f64) -> Vec<f64> {
+        let imp = run(text, names, &vec![0.0; names.len()]);
+        let mut a = common::load_with(&imp.ode, Evaluator::Fallback);
+        let mut b = common::load_with(&imp.ode, Evaluator::Jit);
+        let (u, v) = (a.f(x, &[], t), b.f(x, &[], t));
+        assert_eq!(u, v, "fallback and jit differ");
+        u
+    }
+
+    fn eval_err(text: &str, names: &[&str], x: &[f64], t: f64) -> String {
+        let imp = run(text, names, &vec![0.0; names.len()]);
+        let mut a = common::load_with(&imp.ode, Evaluator::Fallback);
+        a.try_f(x, &[], t)
+            .expect_err("the engine should refuse this point")
+    }
+
+    const HALVING: &str = "function d = f(t, y)\n z = abs(y(1)) + 1;\n k = 0;\n while z > 1.5\n z = z/2;\n k = k + 1;\n end\n d = [z; k];\n end\n";
+
+    #[test]
+    fn a_while_loop_on_the_state_gives_this_text() {
+        let imp = run(HALVING, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\ninit a=0,b=0\n\
+             lp1v1(arg1,arg2)=(if((arg1>1.5))then(lp1v1((arg1/2),(arg2+1)))else(arg1))\n\
+             lp1v2(arg1,arg2)=(if((arg1>1.5))then(lp1v2((arg1/2),(arg2+1)))else(arg2))\n\
+             z=(abs(a)+1)\nk=0\nz_2=lp1v1(z,k)\nk_2=lp1v2(z,k)\na'=z_2\nb'=k_2\ndone\n"
+        );
+        assert!(
+            imp.warnings
+                .iter()
+                .any(|w| w.contains("lp1v1") && w.contains("line 4")),
+            "{:?}",
+            imp.warnings
+        );
+        // |a| + 1 = 6 halves to 3 and 1.5 in 2 trips, 1.2 stays, 1.5 stays, 11 halves 3 times.
+        for (x, z, k) in [
+            (5.0, 1.5, 2.0),
+            (-5.0, 1.5, 2.0),
+            (0.2, 1.2, 0.0),
+            (0.5, 1.5, 0.0),
+            (10.0, 1.375, 3.0),
+        ] {
+            assert_eq!(
+                eval(HALVING, &["a", "b"], &[x, 0.0], 0.0),
+                vec![z, k],
+                "x = {x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_variable_nothing_reads_after_the_loop_gets_no_function() {
+        let text = "function d = f(t, y)\n z = abs(y(1)) + 1;\n k = 0;\n while z > 1.5\n z = z/2;\n k = k + 1;\n end\n d = [z; y(2)];\n end\n";
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(
+            imp.ode.contains("lp1v1(") && !imp.ode.contains("lp1v2("),
+            "{}",
+            imp.ode
+        );
+        assert_eq!(eval(text, &["a", "b"], &[5.0, 7.0], 0.0), vec![1.5, 7.0]);
+    }
+
+    #[test]
+    fn a_for_loop_with_a_state_bound_counts_up_to_it() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = 1:floor(abs(y(1)))\n s = s + i*i;\n end\n d = [s; y(2)];\n end\n";
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(
+            imp.ode.contains("arg2<=") || imp.ode.contains("(arg2<="),
+            "{}",
+            imp.ode
+        );
+        for (x, want) in [(4.7, 30.0), (-3.2, 14.0), (0.9, 0.0), (1.0, 1.0)] {
+            assert_eq!(eval(text, &["a", "b"], &[x, 2.0], 0.0)[0], want, "x = {x}");
+        }
+    }
+
+    #[test]
+    fn a_descending_range_and_a_step_run_the_right_number_of_trips() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = round(y(1)):-2:1\n s = s*10 + i;\n end\n d = [s; 0];\n end\n";
+        for (x, want) in [(7.2, 7531.0), (6.0, 642.0), (0.4, 0.0), (1.0, 1.0)] {
+            assert_eq!(eval(text, &["a", "b"], &[x, 0.0], 0.0)[0], want, "x = {x}");
+        }
+        let text = "function d = f(t, y)\n s = 0;\n for i = 2:3:ceil(y(1))\n s = s + i;\n end\n d = [s; 0];\n end\n";
+        for (x, want) in [(9.1, 2.0 + 5.0 + 8.0), (1.0, 0.0), (2.0, 2.0)] {
+            assert_eq!(eval(text, &["a", "b"], &[x, 0.0], 0.0)[0], want, "x = {x}");
+        }
+    }
+
+    #[test]
+    fn a_break_on_the_state_leaves_the_loop_with_the_values_at_the_break() {
+        let text = "function d = f(t, y)\n s = 0; n = 0;\n for i = 1:100\n s = s + i;\n n = i;\n if s > abs(y(1))\n break\n end\n end\n d = [s; n];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[10.0, 0.0], 0.0), vec![15.0, 5.0]);
+        assert_eq!(eval(text, &["a", "b"], &[0.0, 0.0], 0.0), vec![1.0, 1.0]);
+        assert_eq!(
+            eval(text, &["a", "b"], &[1e9, 0.0], 0.0),
+            vec![5050.0, 100.0]
+        );
+        // Assignments before the break count, the ones after it do not.
+        let text = "function d = f(t, y)\n s = 0; n = 0;\n while true\n s = s + 1;\n if s > abs(y(1))\n break\n end\n n = n + 10;\n end\n d = [s; n];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[2.5, 0.0], 0.0), vec![3.0, 20.0]);
+    }
+
+    #[test]
+    fn a_continue_on_the_state_skips_the_rest_of_the_trip() {
+        let text = "function d = f(t, y)\n s = 0; c = 0;\n for i = 1:10\n if mod2(i) > y(1)\n continue\n end\n s = s + i;\n c = c + 1;\n end\n d = [s; c];\n end\n function r = mod2(i)\n r = i - 2*floor(i/2);\n end\n";
+        // `mod2` is 1 for odd i, 0 for even. With y(1) = 0.5 only the even i add up.
+        assert_eq!(eval(text, &["a", "b"], &[0.5, 0.0], 0.0), vec![30.0, 5.0]);
+        assert_eq!(eval(text, &["a", "b"], &[1.5, 0.0], 0.0), vec![55.0, 10.0]);
+    }
+
+    #[test]
+    fn a_loop_reads_the_state_t_a_fixed_quantity_and_a_parameter() {
+        let text = "function d = f(t, y, p)\n a = 1 + y(1)^2;\n x = 0; n = 0;\n while x < a + t*p(1)\n x = x + 1;\n n = n + 1;\n end\n d = [x; n];\n end\n";
+        let params = [("k".to_string(), 2.0)];
+        let imp = from_function(&FunctionInput {
+            text,
+            params: &params,
+            state_names: Some(&s(&["a", "b"])),
+            init: &[0.0, 0.0],
+            ..Default::default()
+        })
+        .unwrap();
+        let mut m = load(&imp.ode);
+        // a = 5, t*k = 3: stops once x >= 8.
+        assert_eq!(m.f(&[2.0, 0.0], &[2.0], 1.5), vec![8.0, 8.0]);
+        assert_eq!(m.f(&[2.0, 0.0], &[4.0], 1.5), vec![11.0, 11.0]);
+    }
+
+    #[test]
+    fn a_vector_is_carried_element_by_element() {
+        let text = "function d = f(t, y)\n v = [0 1];\n k = 0;\n while v(2) < abs(y(1)) + 2\n v = [v(2), v(1) + v(2)];\n k = k + 1;\n end\n d = [v(1) + k*0; v(2)];\n end\n";
+        // Fibonacci pairs: (0,1) (1,1) (1,2) (2,3) (3,5) (5,8): stops at v(2) >= 6 for y(1) = 4.
+        assert_eq!(eval(text, &["a", "b"], &[4.0, 0.0], 0.0), vec![5.0, 8.0]);
+    }
+
+    #[test]
+    fn a_class_flag_that_changes_inside_the_loop_is_accepted() {
+        let text = "function d = f(t, y)\n done = 0; n = 0;\n while ~done\n n = n + 1;\n done = n > abs(y(1));\n end\n d = [n; done];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[3.5, 0.0], 0.0), vec![4.0, 1.0]);
+    }
+
+    #[test]
+    fn nine_carried_values_translate_and_ten_are_refused_with_the_count() {
+        let nine = "function d = f(t, y)\n a1 = 0; a2 = 1; a3 = 2; a4 = 3; a5 = 4; a6 = 5; a7 = 6; a8 = 7; a9 = 0;\n while a9 < abs(y(1)) + 1\n a1 = a1 + a2*0.1;\n a2 = a2 - a1*0.1;\n a3 = a3 + 0.01;\n a4 = a4 + a3*0.001;\n a5 = a5*0.99;\n a6 = a6 + a5*0.01;\n a7 = a7 + 0.02;\n a8 = a8 - a7*0.001;\n a9 = a9 + 1;\n end\n d = [a1 + a4 + a6 + a8; a2 + a3 + a5 + a7 - y(2)];\n end\n";
+        let got = eval(nine, &["a", "b"], &[2.2, 0.5], 0.0);
+        assert!(got[0].is_finite() && got[1].is_finite(), "{got:?}");
+        let ten = nine
+            .replace("a9 = 0;", "a9 = 0; a10 = 1;")
+            .replace("a9 = a9 + 1;", "a9 = a9 + 1;\n a10 = a10*1.01;");
+        let e = fail(&ten, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("10 values") && e.message.contains("a10"),
+            "{e}"
+        );
+        assert!(e.message.contains("at most 9"), "{e}");
+        assert_eq!(e.line, Some(3), "{e}");
+    }
+
+    #[test]
+    fn a_for_counter_takes_one_formal_of_the_nine() {
+        // Eight carried values and the counter make nine.
+        let eight = "function d = f(t, y)\n a1 = 0; a2 = 0; a3 = 0; a4 = 0; a5 = 0; a6 = 0; a7 = 0; a8 = 0;\n for i = 1:round(abs(y(1)))\n a1 = a1 + i; a2 = a2 + 1; a3 = a3 + 1; a4 = a4 + 1; a5 = a5 + 1; a6 = a6 + 1; a7 = a7 + 1; a8 = a8 + 1;\n end\n d = [a1 + a8; a2 + a3 + a4 + a5 + a6 + a7];\n end\n";
+        assert_eq!(eval(eight, &["a", "b"], &[3.2, 0.0], 0.0), vec![9.0, 18.0]);
+        let nine = eight
+            .replace("a8 = 0;", "a8 = 0; a9 = 0;")
+            .replace("a8 = a8 + 1;", "a8 = a8 + 1; a9 = a9 + 1;");
+        let e = fail(&nine, &["a", "b"], &[0.0, 0.0]);
+        assert!(e.message.contains("loop counter"), "{e}");
+    }
+
+    #[test]
+    fn a_nan_condition_is_an_engine_error_where_matlab_raises_one() {
+        let text = "function d = f(t, y)\n x = y(1); k = 0;\n while x\n x = (x - 1)/(x - 1)*0 + (x - 1)*0/0;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+        let e = eval_err(text, &["a", "b"], &[1.0, 0.0], 0.0);
+        assert!(e.contains("NotFinite"), "{e}");
+        // A comparison with NaN is just false.
+        let text = "function d = f(t, y)\n x = y(1); k = 0;\n while x < 3 && k < 5\n x = x + 1;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[0.0, 0.0], 0.0), vec![3.0, 3.0]);
+    }
+
+    #[test]
+    fn a_loop_that_does_not_end_stops_with_the_recursion_error() {
+        let text = "function d = f(t, y)\n x = abs(y(1)) + 1;\n while x > 0\n x = x + 1;\n end\n d = [x; y(2)];\n end\n";
+        let e = eval_err(text, &["a", "b"], &[1.0, 0.0], 0.0);
+        assert!(
+            e.to_lowercase().contains("recurs") || e.contains("1000000"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_nan_range_end_is_an_engine_error_and_an_infinite_one_runs_no_trips() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = 1:floor(y(1)/y(2))\n s = s + 1;\n end\n d = [s; 0];\n end\n";
+        let e = eval_err(text, &["a", "b"], &[0.0, 0.0], 0.0);
+        assert!(e.contains("NotFinite"), "{e}");
+        assert_eq!(eval(text, &["a", "b"], &[-3.0, 1.0], 0.0)[0], 0.0);
+        assert_eq!(eval(text, &["a", "b"], &[7.5, 2.0], 0.0)[0], 3.0);
+    }
+
+    #[test]
+    fn a_dynamic_loop_in_a_branch_runs_only_when_the_branch_is_taken() {
+        let text = "function d = f(t, y)\n s = 0;\n if y(1) > 0\n x = 0;\n while x < y(1)\n x = x + 1;\n end\n s = x;\n end\n d = [s; 0];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[2.5, 0.0], 0.0)[0], 3.0);
+        assert_eq!(eval(text, &["a", "b"], &[-2.5, 0.0], 0.0)[0], 0.0);
+    }
+
+    #[test]
+    fn the_loop_variable_after_a_for_loop_with_known_ends_is_its_last_value() {
+        let text = "function d = f(t, y)\n for it = 1:8\n if it > abs(y(1))\n break\n end\n end\n d = [it; 0];\n end\n";
+        assert_eq!(eval(text, &["a", "b"], &[3.5, 0.0], 0.0)[0], 4.0);
+        assert_eq!(eval(text, &["a", "b"], &[100.0, 0.0], 0.0)[0], 8.0);
+        assert_eq!(eval(text, &["a", "b"], &[0.0, 0.0], 0.0)[0], 1.0);
+    }
+
+    #[test]
+    fn a_variable_set_only_inside_the_loop_has_no_value_after_it() {
+        let text = "function d = f(t, y)\n x = 0;\n while x < abs(y(1))\n x = x + 1;\n tmp = x*2;\n end\n d = [x; tmp];\n end\n";
+        let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Undeclared, "{e}");
+        assert!(
+            e.message.contains("`tmp`") && e.message.contains("line 3"),
+            "{e}"
+        );
+        assert_eq!(e.line, Some(7), "{e}");
+        // The loop variable of a loop whose end is not known has none either.
+        let text = "function d = f(t, y)\n for k = 1:floor(abs(y(1)))\n end\n d = [k; 0];\n end\n";
+        let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Undeclared, "{e}");
+    }
+
+    #[test]
+    fn what_stays_refused_has_a_position_and_a_reason() {
+        let nested = "function d = f(t, y)\n s = 0;\n for i = 1:floor(abs(y(1)))\n for j = 1:floor(abs(y(2)))\n s = s + 1;\n end\n end\n d = [s; 0];\n end\n";
+        let e = fail(nested, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("another such loop"), "{e}");
+        assert_eq!(e.line, Some(4), "{e}");
+        let ret = "function d = f(t, y)\n x = 0;\n while x < abs(y(1))\n x = x + 1;\n if x > 3\n d = [x; 0];\n return\n end\n end\n d = [x; 1];\n end\n";
+        let e = fail(ret, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("`return`") && e.message.contains("`break`"),
+            "{e}"
+        );
+        assert_eq!(e.line, Some(7), "{e}");
+        let grow = "function d = f(t, y)\n v = [1 2];\n while numel(v) < 4 && v(1) < abs(y(1))\n v = [v v(1)];\n end\n d = [v(1); 0];\n end\n";
+        let e = fail(grow, &["a", "b"], &[0.0, 0.0]);
+        assert!(e.message.contains("changes its length"), "{e}");
+        let frac = "function d = f(t, y)\n s = 0;\n for i = 0:0.5:abs(y(1))\n s = s + 1;\n end\n d = [s; 0];\n end\n";
+        let e = fail(frac, &["a", "b"], &[0.0, 0.0]);
+        assert!(e.message.contains("non-integer"), "{e}");
+        let step = "function d = f(t, y)\n s = 0;\n for i = 1:y(1):9\n s = s + 1;\n end\n d = [s; 0];\n end\n";
+        let e = fail(step, &["a", "b"], &[1.0, 0.0]);
+        assert!(e.message.contains("step"), "{e}");
+    }
+
+    #[test]
+    fn a_while_condition_on_a_captured_parameter_is_a_run_time_condition() {
+        let caps = [("lim".to_string(), vec![3.0])];
+        let text = "function d = f(t, y)\n x = 0;\n while x < lim\n x = x + 1;\n end\n d = [x; 0];\n end\n";
+        let imp = from_function(&FunctionInput {
+            text,
+            captures: &caps,
+            state_names: Some(&s(&["a", "b"])),
+            init: &[0.0, 0.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(imp.ode.contains("par lim=3"), "{}", imp.ode);
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[0.0, 0.0], &[3.0], 0.0)[0], 3.0);
+        assert_eq!(m.f(&[0.0, 0.0], &[5.0], 0.0)[0], 5.0);
+    }
+
+    #[test]
+    fn newton_for_a_square_root_matches_the_loop_to_the_last_bit() {
+        // The tolerance is `1e-12*a`: every comparison operand is parenthesized in the text.
+        let text = "function d = f(t, y)\n a = 1 + y(1)*y(1);\n x = a;\n while abs(x*x - a) > 1e-12*a\n x = 0.5*(x + a/x);\n end\n d = [x; 0];\n end\n";
+        let sqrt_by_hand = |a: f64| {
+            let mut x = a;
+            while (x * x - a).abs() > 1e-12 * a {
+                x = 0.5 * (x + a / x);
+            }
+            x
+        };
+        for v in [0.0, 0.3, 1.0, 2.5, -4.0, 30.0] {
+            let got = eval(text, &["a", "b"], &[v, 0.0], 0.0)[0];
+            assert_eq!(
+                got.to_bits(),
+                sqrt_by_hand(1.0 + v * v).to_bits(),
+                "y = {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_loop_in_a_known_range_still_unrolls_as_before() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = 1:3\n s = s + i*y(1);\n end\n d = [s; 0];\n end\n";
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(!imp.ode.contains("lp1"), "{}", imp.ode);
+        let text = "function d = f(t, y)\n k = 0;\n while k < 3\n k = k + 1;\n end\n d = [k*y(1); 0];\n end\n";
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(!imp.ode.contains("lp1"), "{}", imp.ode);
+    }
+
+    #[test]
+    fn a_loop_inside_a_recursive_function_is_refused_by_name() {
+        let text = "function d = f(t, y)\n d = [g(abs(y(1)), 3); 0];\n end\n function r = g(x, n)\n if n <= 0\n r = x;\n else\n s = 0;\n while s < x\n s = s + 1;\n end\n r = g(s, n - 1);\n end\n end\n";
+        let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(e.message.contains("recursive function"), "{e}");
     }
 }
