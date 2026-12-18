@@ -2474,7 +2474,7 @@ mod loop_variable {
         assert_eq!(bits(got), bits(want), "{what}: got {got:?} want {want:?}");
     }
 
-    const POINTS: [(f64, f64); 8] = [
+    const POINTS: [(f64, f64); 10] = [
         (0.5, 0.0),
         (1.0, 2.0),
         (1.5, -1.0),
@@ -2483,6 +2483,8 @@ mod loop_variable {
         (9.0, 1.0),
         (-3.0, 0.7),
         (0.0, 5.0),
+        (7.0, 3.0),
+        (6.5, 1.5),
     ];
 
     const V64: &str = "function d = f(t, y)\n acc = 0;\n for k = 1:6\n if y(1)*k > 8\n break\n end\n k = k*2;\n acc = acc + k;\n end\n d = [acc; k];\n end\n";

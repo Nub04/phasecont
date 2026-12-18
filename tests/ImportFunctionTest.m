@@ -548,7 +548,7 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
                 "end"]);
             m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
                 StateNames = ["u" "v"], Evaluator = Evaluator));
-            testCase.bitOracle(m, @ifn_lv4, 2, [], 4);
+            testCase.bitOracle(m, @ifn_lv4, 2, [], 8);
         end
 
         function aLoopVariableAssignedThenBreak(testCase, Evaluator)
