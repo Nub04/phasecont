@@ -634,6 +634,63 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(msg, "all have a value"), msg);
         end
 
+        function aLoopVariableTheBodyMakesAVectorIsRefusedOnlyWhenRead(testCase, Evaluator)
+            f = testCase.write("ifn_lv9.m", [
+                "function dydt = ifn_lv9(t, y)"
+                "acc = 0;"
+                "for k = 1:6"
+                "    if y(1)*k > 8"
+                "        break"
+                "    end"
+                "    k = [k; 2*k];"
+                "    acc = acc + k(1) + k(2);"
+                "end"
+                "dydt = [acc; 0];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_lv9, 2, [], 4);
+            g = testCase.write("ifn_lv10.m", [
+                "function dydt = ifn_lv10(t, y)"
+                "acc = 0;"
+                "for k = 1:6"
+                "    if y(1)*k > 8"
+                "        break"
+                "    end"
+                "    k = [k; 2*k];"
+                "    acc = acc + k(1) + k(2);"
+                "end"
+                "dydt = [acc; k(1)];"
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(g, Init = [1; 0], StateNames = ["u" "v"]);
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "`k`") && contains(msg, "vector"), msg);
+        end
+
+        function aParameterNamedArg1NextToAVariableNamedArg1Underscore(testCase, Evaluator)
+            f = testCase.write("ifn_pu.m", [
+                "function dydt = ifn_pu(t, y, p)"
+                "arg1_ = y(1)*2;"
+                "dydt = [arg1_ + p(1); y(2)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                Params = struct(arg1 = 0.5), StateNames = ["u" "v"], ...
+                Evaluator = Evaluator));
+            testCase.bitOracle(m, @ifn_pu, 2, 0.5, 4);
+        end
+
+        function aForLoopVariableAfterAnEmptyRangeIsEmptyInMatlab(testCase)
+            % What MATLAB does, so that the refusal of a read is a decision and not a guess.
+            for k = 1:0 %#ok<*FORPF>
+            end
+            testCase.verifyEqual(size(k), [1 0]);
+            k = 7;
+            for k = 1:0
+            end
+            testCase.verifyEqual(size(k), [1 0]);
+        end
+
         function aFunctionOnThePathIsReadAsText(testCase)
             testCase.write("ifn_sat.m", [
                 "function r = ifn_sat(x, lo, hi)"
