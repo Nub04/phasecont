@@ -6,13 +6,16 @@
 //! ```text
 //! {"ok":true,"ode":"...","warnings":["..."]}
 //! {"ok":false,"error":{"id":"phasecont:import:syntax","kind":"syntax","message":"...",
-//!                      "line":3,"col":9}}          (line and col only when known)
+//!                      "line":3,"col":9,"file":"sat.m"}}   (line and col only when known, file
+//!                                                          only inside one of the user's own files)
 //! ```
 //!
 //! A failed import returns `PC_ERR_MODEL` with the second form, so MATLAB can raise the error
 //! with the importer's own id. Bad arguments and panics use the usual codes and set no string.
 
-use pc_import::{FunctionInput, ImportError, Imported};
+use pc_import::{
+    CaptureMeta, CapturedAsParams, FunctionInput, FunctionSource, ImportError, Imported, SourceKind,
+};
 use serde_json::{Map, Value, json};
 
 use crate::barrier::guarded;
@@ -23,6 +26,9 @@ pub const FORMAT_SBML: u32 = 1;
 /// `bytes` is the text of `func2str(h)` or of a function file. `opts_json` is described in
 /// `pckern.h`.
 pub const FORMAT_MATLAB: u32 = 2;
+
+/// Longest options text a MATLAB import takes: the texts of the user's own functions travel in it.
+const MAX_OPTIONS: usize = 8 << 20;
 
 /// The importers recurse on nested expressions and nested XML.
 const IMPORT_STACK: usize = 8 * 1024 * 1024;
@@ -105,6 +111,9 @@ fn failure_json(e: &ImportError) -> String {
         err.insert("line".into(), json!(line));
         err.insert("col".into(), json!(col));
     }
+    if let Some(file) = &e.file {
+        err.insert("file".into(), json!(file));
+    }
     json!({ "ok": false, "error": Value::Object(err) }).to_string()
 }
 
@@ -131,12 +140,19 @@ struct Request {
     params: Vec<(String, f64)>,
     init: Vec<f64>,
     title: Option<String>,
+    capture_meta: Vec<CaptureMeta>,
+    entry: Option<String>,
+    functions: Vec<FunctionSource>,
+    captured_as_params: CapturedAsParams,
 }
 
 impl Request {
     fn parse(opts: Option<&str>) -> Result<Request> {
         let mut out = Request::default();
         let Some(text) = opts else { return Ok(out) };
+        if text.len() > MAX_OPTIONS {
+            return Err(bad_arg(format!("options: longer than {MAX_OPTIONS} bytes")));
+        }
         let v: Value = serde_json::from_str(text)
             .map_err(|e| bad_arg(format!("options: not valid JSON ({e})")))?;
         let map = v
@@ -145,9 +161,21 @@ impl Request {
         for (key, val) in map {
             match key.as_str() {
                 "captures" => {
+                    let (caps, meta) = captures(val)?;
+                    out.captures = caps;
+                    out.capture_meta = meta;
+                }
+                "entry" => {
+                    out.entry = Some(
+                        val.as_str()
+                            .ok_or_else(|| bad_arg("entry: expected a string"))?
+                            .to_string(),
+                    );
+                }
+                "captured_as_params" => out.captured_as_params = captured_as_params(val)?,
+                "functions" => {
                     for item in list(val) {
-                        let (name, v) = named(item, "captures")?;
-                        out.captures.push((name, numbers(v, "captures")?));
+                        out.functions.push(function_source(item)?);
                     }
                 }
                 "params" => {
@@ -179,7 +207,8 @@ impl Request {
                 other => {
                     return Err(bad_arg(format!(
                         "{other}: unknown key; the keys are \"captures\", \"params\", \
-                         \"state_names\", \"init\" and \"title\""
+                         \"state_names\", \"init\", \"title\", \"entry\", \
+                         \"captured_as_params\" and \"functions\""
                     )));
                 }
             }
@@ -195,8 +224,132 @@ impl Request {
             params: &self.params,
             init: &self.init,
             title: self.title.as_deref(),
+            capture_meta: &self.capture_meta,
+            entry: self.entry.as_deref(),
+            functions: &self.functions,
+            captured_as_params: self.captured_as_params.clone(),
         }
     }
+}
+
+/// The captured variables of a request: `{"name", "value"}` with an optional `"orient"`
+/// (`"row"` or `"col"`) and `"class"` (`"double"` or `"logical"`).
+type Captures = (Vec<(String, Vec<f64>)>, Vec<CaptureMeta>);
+
+fn captures(val: &Value) -> Result<Captures> {
+    let mut caps = Vec::new();
+    let mut meta = Vec::new();
+    for item in list(val) {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| bad_arg("captures: expected objects with \"name\" and \"value\""))?;
+        if let Some(k) = obj
+            .keys()
+            .find(|k| !matches!(k.as_str(), "name" | "value" | "orient" | "class"))
+        {
+            return Err(bad_arg(format!("captures: unknown key `{k}`")));
+        }
+        let (name, v) = named_in(obj, "captures")?;
+        let row = match obj.get("orient").map(Value::as_str) {
+            None => false,
+            Some(Some("row")) => true,
+            Some(Some("col")) => false,
+            Some(_) => {
+                return Err(bad_arg(format!(
+                    "captures: the orient of `{name}` must be \"row\" or \"col\""
+                )));
+            }
+        };
+        let logical = match obj.get("class").map(Value::as_str) {
+            None | Some(Some("double")) => false,
+            Some(Some("logical")) => true,
+            Some(_) => {
+                return Err(bad_arg(format!(
+                    "captures: the class of `{name}` must be \"double\" or \"logical\""
+                )));
+            }
+        };
+        caps.push((name.clone(), numbers(v, "captures")?));
+        meta.push(CaptureMeta { name, row, logical });
+    }
+    Ok((caps, meta))
+}
+
+fn captured_as_params(val: &Value) -> Result<CapturedAsParams> {
+    match val {
+        Value::Null | Value::Bool(false) => Ok(CapturedAsParams::No),
+        Value::Bool(true) => Ok(CapturedAsParams::All),
+        Value::String(s) => Ok(CapturedAsParams::Names(vec![s.clone()])),
+        Value::Array(a) => {
+            let mut names = Vec::with_capacity(a.len());
+            for x in a {
+                let s = x
+                    .as_str()
+                    .ok_or_else(|| bad_arg("captured_as_params: expected true, false or names"))?;
+                names.push(s.to_string());
+            }
+            Ok(CapturedAsParams::Names(names))
+        }
+        _ => Err(bad_arg("captured_as_params: expected true, false or names")),
+    }
+}
+
+/// One of the user's own functions: `{"name", "kind", "file", "text", "captures", "target"}`.
+fn function_source(item: &Value) -> Result<FunctionSource> {
+    let obj = item
+        .as_object()
+        .ok_or_else(|| bad_arg("functions: expected objects"))?;
+    let mut out = FunctionSource::default();
+    let mut kind: Option<&str> = None;
+    for (key, val) in obj {
+        let string = |what: &str| {
+            val.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| bad_arg(format!("functions: {what} must be a string")))
+        };
+        match key.as_str() {
+            "name" => out.name = string("name")?,
+            "kind" => kind = val.as_str(),
+            "file" => out.file = string("file")?,
+            "text" => out.text = string("text")?,
+            "target" => out.target = string("target")?,
+            "captures" => {
+                let (caps, meta) = captures(val)?;
+                out.captures = caps;
+                out.capture_meta = meta;
+            }
+            other => return Err(bad_arg(format!("functions: unknown key `{other}`"))),
+        }
+    }
+    if out.name.is_empty() {
+        return Err(bad_arg("functions: an entry has no \"name\""));
+    }
+    out.kind = match kind {
+        Some("file") => SourceKind::File,
+        Some("anonymous") => SourceKind::Anonymous,
+        Some("alias") => SourceKind::Alias,
+        _ => {
+            return Err(bad_arg(format!(
+                "functions: the kind of `{}` must be \"file\", \"anonymous\" or \"alias\"",
+                out.name
+            )));
+        }
+    };
+    let has_text = !out.text.is_empty();
+    if out.kind == SourceKind::Alias {
+        if out.target.is_empty() {
+            return Err(bad_arg(format!(
+                "functions: the alias `{}` has no \"target\"",
+                out.name
+            )));
+        }
+    } else if !has_text {
+        return Err(bad_arg(format!(
+            "functions: `{}` has no \"text\"",
+            out.name
+        )));
+    }
+    Ok(out)
 }
 
 /// An array as its items. `jsonencode` writes a one-element list as the bare item, so a lone
@@ -219,6 +372,10 @@ fn named<'a>(item: &'a Value, what: &str) -> Result<(String, &'a Value)> {
     if let Some(k) = obj.keys().find(|k| *k != "name" && *k != "value") {
         return Err(bad_arg(format!("{what}: unknown key `{k}`")));
     }
+    named_in(obj, what)
+}
+
+fn named_in<'a>(obj: &'a Map<String, Value>, what: &str) -> Result<(String, &'a Value)> {
     let name = obj
         .get("name")
         .and_then(Value::as_str)

@@ -239,12 +239,16 @@ params = table("c", 0.1, VariableNames=["Name" "Value"]);
 m = phasecont.Model.fromTable(States=states, Params=params);
 ```
 
-A function handle or a function file. PhaseCont reads the text of the handle and never calls it, so only arithmetic, indexing and the usual math functions work. A loop, an `if` or an unknown call raises `phasecont:import:unsupported` with its position:
+A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, a `while` loop, a `break` under a condition that depends on the state, a nested function. A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 400 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation:
 
 ```matlab
 m = phasecont.Model.fromFunction(@(t, x, p) [x(2); -x(1) - p(1)*x(2)], ...
         Init=[1; 0], Params=struct(c=0.1));
 m = phasecont.Model.fromFile("pendulum.m", Init=[1; 0], Params=struct(c=0.1));
+
+k = 0.3;
+m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true);
+m.ParameterNames   % "k"
 ```
 
 An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name:

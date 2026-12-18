@@ -51,6 +51,9 @@ pub struct ImportError {
     pub line: Option<u32>,
     /// 1-based column, counted in characters.
     pub col: Option<u32>,
+    /// The function file the position belongs to, when the error is in a function the handle or
+    /// file calls and not in the text the user passed.
+    pub file: Option<String>,
 }
 
 impl ImportError {
@@ -60,6 +63,7 @@ impl ImportError {
             message: message.into(),
             line: None,
             col: None,
+            file: None,
         }
     }
 
@@ -69,6 +73,7 @@ impl ImportError {
             message: message.into(),
             line: Some(line),
             col: Some(col),
+            file: None,
         }
     }
 
@@ -81,6 +86,12 @@ impl ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.line, self.col) {
+            (Some(l), Some(c)) if self.file.is_some() => write!(
+                f,
+                "{} ({}, line {l}, column {c})",
+                self.message,
+                self.file.as_deref().unwrap_or("")
+            ),
             (Some(l), Some(c)) => write!(f, "{} (line {l}, column {c})", self.message),
             _ => f.write_str(&self.message),
         }

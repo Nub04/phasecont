@@ -1,7 +1,8 @@
 //! Tokens of the MATLAB subset the importer reads.
 //!
-//! Element-wise operators (`.*`, `./`, `.^`) lex as their plain forms, because every value in
-//! the subset is a scalar. A string, a complex literal or a character outside ASCII is an error.
+//! Element-wise operators (`.*`, `./`, `.^`) are tokens of their own, because a vector value
+//! multiplies, divides and powers only element by element. A string, a complex literal, a hex
+//! or binary literal or a character outside ASCII is an error.
 
 use crate::error::{ImportError, Kind, Result, line_col};
 
@@ -14,6 +15,11 @@ pub enum T {
     Star,
     Slash,
     Caret,
+    DotStar,
+    DotSlash,
+    DotCaret,
+    Backslash,
+    Colon,
     LParen,
     RParen,
     LBrack,
@@ -56,12 +62,22 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
     let b = src.as_bytes();
     let mut out: Vec<Tok> = Vec::new();
     let mut i = 0;
+    // Open brackets, innermost last: b'(' or b'['.
+    let mut open: Vec<u8> = Vec::new();
     while i < b.len() {
         let c = b[i];
         let at = i;
         let next = b.get(i + 1).copied();
         match c {
             b' ' | b'\t' | b'\r' => i += 1,
+            b'\n' if open.last() == Some(&b'(') => {
+                return Err(err(
+                    src,
+                    at,
+                    Kind::Syntax,
+                    "a line break inside parentheses needs `...` before it",
+                ));
+            }
             b'\n' => {
                 out.push(Tok {
                     t: T::Newline,
@@ -69,6 +85,9 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     ws: false,
                 });
                 i += 1;
+            }
+            b'%' if next == Some(b'{') && alone_on_line(b, i, 2) => {
+                i = block_comment(src, i)?;
             }
             b'%' => {
                 while i < b.len() && b[i] != b'\n' {
@@ -88,7 +107,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
             b'.' => match next {
                 Some(b'*') => {
                     out.push(Tok {
-                        t: T::Star,
+                        t: T::DotStar,
                         at,
                         ws: false,
                     });
@@ -96,7 +115,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                 }
                 Some(b'/') => {
                     out.push(Tok {
-                        t: T::Slash,
+                        t: T::DotSlash,
                         at,
                         ws: false,
                     });
@@ -104,7 +123,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                 }
                 Some(b'^') => {
                     out.push(Tok {
-                        t: T::Caret,
+                        t: T::DotCaret,
                         at,
                         ws: false,
                     });
@@ -136,7 +155,10 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     out.last().map(|t| &t.t),
                     Some(T::Num(_) | T::Id(_) | T::RParen | T::RBrack | T::Quote)
                 );
-                if !after_value {
+                // Inside `[...]` a quote after a blank starts a string: `[a 'x']`.
+                let blank_in_brackets =
+                    open.last() == Some(&b'[') && i > 0 && matches!(b[i - 1], b' ' | b'\t');
+                if !after_value || blank_in_brackets {
                     return Err(err(
                         src,
                         at,
@@ -166,21 +188,27 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     (b'*', _) => (T::Star, 1),
                     (b'/', _) => (T::Slash, 1),
                     (b'^', _) => (T::Caret, 1),
-                    (b'(', _) => (T::LParen, 1),
-                    (b')', _) => (T::RParen, 1),
-                    (b'[', _) => (T::LBrack, 1),
-                    (b']', _) => (T::RBrack, 1),
+                    (b'(', _) => {
+                        open.push(b'(');
+                        (T::LParen, 1)
+                    }
+                    (b')', _) => {
+                        open.pop();
+                        (T::RParen, 1)
+                    }
+                    (b'[', _) => {
+                        open.push(b'[');
+                        (T::LBrack, 1)
+                    }
+                    (b']', _) => {
+                        open.pop();
+                        (T::RBrack, 1)
+                    }
+                    (b'\\', _) => (T::Backslash, 1),
                     (b',', _) => (T::Comma, 1),
                     (b';', _) => (T::Semi, 1),
                     (b'@', _) => (T::At, 1),
-                    (b':', _) => {
-                        return Err(err(
-                            src,
-                            at,
-                            Kind::Unsupported,
-                            "a range or colon index is not part of the translated subset",
-                        ));
-                    }
+                    (b':', _) => (T::Colon, 1),
                     (b'=', Some(b'=')) => (T::EqEq, 2),
                     (b'=', _) => (T::Assign, 1),
                     (b'~' | b'!', Some(b'=')) => (T::Ne, 2),
@@ -219,10 +247,64 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
     Ok(out)
 }
 
+/// True when only blanks sit before `i` on its line and only blanks follow `len` bytes later.
+fn alone_on_line(b: &[u8], i: usize, len: usize) -> bool {
+    let before = b[..i]
+        .iter()
+        .rev()
+        .take_while(|c| **c != b'\n')
+        .all(|c| matches!(c, b' ' | b'\t' | b'\r'));
+    let after = b[(i + len).min(b.len())..]
+        .iter()
+        .take_while(|c| **c != b'\n')
+        .all(|c| matches!(c, b' ' | b'\t' | b'\r'));
+    before && after
+}
+
+/// Skips a `%{ ... %}` block comment, which may nest, and returns the offset after its end.
+fn block_comment(src: &str, start: usize) -> Result<usize> {
+    let b = src.as_bytes();
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < b.len() {
+        let line_end = b[i..]
+            .iter()
+            .position(|c| *c == b'\n')
+            .map_or(b.len(), |p| i + p);
+        let line = src[i..line_end].trim();
+        if line == "%{" {
+            depth += 1;
+        } else if line == "%}" {
+            depth -= 1;
+            if depth == 0 {
+                return Ok(line_end);
+            }
+        }
+        i = line_end + 1;
+    }
+    Err(err(
+        src,
+        start,
+        Kind::Syntax,
+        "the block comment `%{` never ends with `%}`",
+    ))
+}
+
 /// Reads a number that starts at `start` and returns the offset after it.
 fn number(src: &str, start: usize, out: &mut Vec<Tok>) -> Result<usize> {
     let b = src.as_bytes();
     let mut i = start;
+    if b[start] == b'0'
+        && matches!(b.get(start + 1), Some(b'x' | b'X' | b'b' | b'B'))
+        && b.get(start + 2).is_some_and(u8::is_ascii_hexdigit)
+    {
+        return Err(err(
+            src,
+            start,
+            Kind::Unsupported,
+            "a hexadecimal or binary literal is not part of the translated subset",
+        ));
+    }
     while i < b.len() && b[i].is_ascii_digit() {
         i += 1;
     }

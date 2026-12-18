@@ -387,24 +387,48 @@ classdef Model < handle
             % Params = struct(...), StateNames = ["x" "y"]) translates a
             % MATLAB function handle into a model. The engine reads the text
             % of the handle and never calls it, so only a subset of MATLAB
-            % works: arithmetic, indexing, the usual math functions, and
-            % assignments in a function file. Loops, if and unknown calls
-            % raise phasecont:import:unsupported with their position.
+            % works: arithmetic, indexing, vectors of known length, the usual
+            % math functions, if/elseif/else (also return inside an if), for
+            % loops whose range is known when the function is translated
+            % (they are unrolled), and calls to your own functions: local
+            % functions of the file, private functions and functions on the
+            % path (read as text, never run), and anonymous functions or
+            % function handles the handle captured. A recursive function
+            % becomes a recursive .ode function. A while loop, a for loop
+            % with state-dependent bounds, a matrix product, a nested
+            % function and any other unknown call raise
+            % phasecont:import:unsupported with their position; a position in
+            % one of your own files names that file.
             %
-            % Numeric vectors the handle captured become constants. Params is
-            % a struct whose field order gives p(1), p(2), and so on. Init
-            % holds one value per state and has no default; leaving it out
-            % raises phasecont:import:missingValue.
+            % Numeric values the handle captured become constants. Pass
+            % CapturedAsParams = true to make the captured numbers that the
+            % translated code reads parameters instead, with the captured
+            % values, so continuation can vary them. A scalar k becomes the
+            % parameter k and the element A(2) of a vector becomes A_2; a
+            % variable k of a captured handle g becomes g_k. A string array
+            % converts only the named captured variables. The parameters
+            % follow those of Params, in the order they are first read. A
+            % captured number that the translation needs as a number (a loop
+            % bound, an index, a size) stays a constant, and a warning says
+            % so. A name that is not a captured variable raises
+            % phasecont:model:badOption; a name that is also a Params field
+            % or a state raises phasecont:import:nameCollision.
+            %
+            % Params is a struct whose field order gives p(1), p(2), and so
+            % on. Init holds one value per state and has no default; leaving
+            % it out raises phasecont:import:missingValue.
             arguments
                 h (1,1) function_handle
                 options.Init double = zeros(0, 1)
                 options.Params (1,1) struct = struct()
                 options.StateNames string = strings(0, 1)
                 options.Name (1,1) string = "function.ode"
+                options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
             [text, opts, skipped] = phasecont.internal.importRequest(h, ...
-                options.Init(:), options.Params, options.StateNames(:), "");
+                options.Init(:), options.Params, options.StateNames(:), "", ...
+                options.CapturedAsParams);
             ode = phasecont.internal.importText("matlab", text, opts, skipped);
             obj = phasecont.Model.fromSource(ode, Name = options.Name, ...
                 Evaluator = options.Evaluator);
@@ -420,7 +444,10 @@ classdef Model < handle
             %                   rules; events, delays and algebraic rules are
             %                   refused by name)
             %   .m              a MATLAB function file, translated as in
-            %                   fromFunction
+            %                   fromFunction: the first function is the entry,
+            %                   and the functions it calls are read as text
+            %                   from the same file, its private folder and the
+            %                   MATLAB path (there is no CapturedAsParams)
             %
             % Init, Params and StateNames apply to .m files only. Passing them
             % with another extension raises phasecont:model:badOption.
