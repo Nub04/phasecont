@@ -7,9 +7,9 @@ This release changes speed. Every result that 1.0.0 produced is the same bit for
 ### Changed
 
 - Equilibrium continuation is faster on equilibrium branches: the state Jacobian reuses the directional derivatives of the last Jacobian call instead of computing them again. Branches are bit-identical to 1.0.0. The time gain was not measured. This change is in the toolbox package.
-- `pc-cli cont` waits for its worker to end instead of polling every 2 ms, and lowers the model once instead of twice. The output is bit-identical to 1.0.0. The time gain was not measured; the golden outputs of 18 `cont` runs are identical to those of 1.0.0. These two changes are in the command-line tool only, not in the toolbox package.
+- `pc-cli cont` waits for its worker to end instead of polling every 2 ms, and, without `--fallback`, lowers the model once instead of twice (`--fallback` still lowers it twice). The output is bit-identical to 1.0.0. The time gain was not measured; the golden outputs of 18 `cont` runs are identical to those of 1.0.0. These two changes are in the command-line tool only, not in the toolbox package.
 - `simulate(..., Thin=tol)` splits a failing segment differently. When some row between two kept rows a and b fails the test, 1.0.0 kept the row with the largest error. 1.0.1 keeps that row only when it lies in the middle half of the segment, from a + ceil(L/4) to b - ceil(L/4) with L = b - a, and otherwise keeps the middle row of the segment. This bounds the cost of the search by about the number of rows times the logarithm of the number of rows, where 1.0.0 could take about the number of rows times the number of oscillation periods. The test, the spans and the handling of NaN and Inf rows are unchanged, kept rows are still the unthinned rows bit for bit, and every dropped row is still reproduced within tol times the span of its column. 1.0.1 can keep somewhat more rows than 1.0.0. Rows kept by `pc-cli cont` with the `thin` key, 1.0.0 then 1.0.1: Hopf normal form to T = 20000 (280119 rows) 63680 then 68796 at 1e-2 and 247801 then 249666 at 1e-3; Lorenz to T = 2000 (234201 rows) 38573 then 39513 and 131965 then 132615; stiff scalar model to T = 300 (231045 rows) 680 then 803 and 2694 then 2656. The largest ratio of the 15 cases measured is 1.181 (stiff, 1e-2). On the three-unit ring to T = 10000 (759359 rows) at tol 1e-3, the whole `pc-cli cont` call took about 20.5 s in 1.0.0 and takes a median of 0.97 s in 1.0.1, against a median of 1.01 s without `thin`.
-- Ctrl+C during the thinning of a run that was still integrating when the thinning began now ends the thinning at once, and the rows of the segments not yet searched are kept. A run that was cancelled during its integration is still thinned in full, which is fast under the new rule, so a cancelled run never returns its full row set.
+- Ctrl+C during the thinning of a run that had not been cancelled when its thinning began now ends the thinning at once, and the rows of the segments not yet searched are kept. A run that was cancelled during its integration is still thinned in full, which is fast under the new rule. The rows of a run cancelled during the thinning can be partly thinned or not thinned; no shipped consumer reads them, since `simulate` returns nothing after Ctrl+C.
 
 ### Compatibility
 
@@ -17,7 +17,7 @@ This release changes speed. Every result that 1.0.0 produced is the same bit for
 
 ### Documentation
 
-- On Windows, write the absolute path of an `#include` with forward slashes (`#include C:/models/inc.ode`). Past the first line of a file, a `#` line is a comment, and a backslash in it carries the comment onto the next line, as in XPPAUT, so a path written with backslashes is cut to `C:`. See `crates/pc-ode/docs/language.md`.
+- On Windows, write the absolute path of an `#include` with forward slashes (`#include C:/models/inc.ode`). Past the first line of the main file, or on any line of an included file, a `#` line is a comment, and a backslash in it carries the comment onto the next line, as in XPPAUT, so a path written with backslashes is cut to `C:`. See `crates/pc-ode/docs/language.md`.
 
 ### Known limits
 
