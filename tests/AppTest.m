@@ -540,31 +540,24 @@ classdef AppTest < matlab.unittest.TestCase
         end
 
         function aMarginalPointHasAnOpenMarker(testCase)
-            % The marker agrees with the status word. The exact center
-            % x' = y, y' = -x is marginal: status "marginal (non-hyperbolic)", open
-            % marker.
-            app = testCase.makeApp(testCase.Rotation);
-            app.findEquilibrium(0.3, 0.2);
-            testCase.verifyTrue(contains(app.Status, ": marginal (non-hyperbolic),"), ...
-                app.Status);
-            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 0);
-            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 1);
-            h = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
-            testCase.verifyEqual(h.MarkerFaceColor, 'none');
-            % x' = -1e-15 x - y, y' = x has the eigenvalues -5e-16 +- i. Its trace
-            % -1e-15 is a single diagonal entry, with no cancellation, so the
-            % classification (SPEC 8ac, own bound of the trace) reads a stable
-            % spiral, not a center: status "stable", filled marker, and the marker
-            % and the word agree. (Before 2026-12-18 the band c ||B||_F made it a
-            % center with an open marker.)
+            % The marker agrees with the status word. x' = -1e-15 x - y,
+            % y' = x has the eigenvalues -5e-16 +- i (real part below 0, so the
+            % engine's eigenvalues alone would give a filled marker), but the
+            % trace -1e-15 is inside the band c s = 6e-14 of the classification:
+            % a center, status "marginal (non-hyperbolic)", open marker. The
+            % exact center x' = y, y' = -x is open too.
             near = "x'=-1e-15*x-y" + newline + "y'=x" + newline + ...
                 "init x=1,y=0" + newline + "done" + newline;
-            app = testCase.makeApp(near);
-            app.findEquilibrium(0.3, 0.2);
-            testCase.verifyTrue(contains(app.Status, ": stable, largest real part"), ...
-                app.Status);
-            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 1);
-            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 0);
+            for text = [near, testCase.Rotation]
+                app = testCase.makeApp(text);
+                app.findEquilibrium(0.3, 0.2);
+                testCase.verifyTrue(contains(app.Status, ": marginal (non-hyperbolic),"), ...
+                    app.Status);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 0);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 1);
+                h = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
+                testCase.verifyEqual(h.MarkerFaceColor, 'none');
+            end
         end
 
         function threeStateClickShowsTypeAndJacobian(testCase)

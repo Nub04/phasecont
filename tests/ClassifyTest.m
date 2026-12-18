@@ -166,12 +166,26 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function perturbedCenterIsInTheBand(testCase)
+            % T = 1e-12 is inside Tol sqrt(D) = 1e-9, and outside Tol 0. (The first
+            % call gives Tol = 1e-9 explicitly: the automatic band is 4.4e-14,
+            % see defaultPerturbedCenterIsASpiral.) This is the form of the test
+            % before 2026-12-18: the trace is one small diagonal entry, with
+            % no cancellation, and the band of the trace is c max(|a| + |d|,
+            % sqrt(|D|)), see SPEC 8ac.
+            m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
+            pt = testCase.origin(m);
+            c = classify(pt, Tol = 1e-9);
+            testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
+            c = classify(pt, Tol = 0);
+            testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
+            testCase.verifyEqual(c.Tol, 0);
+        end
+
+        function perturbedCancelledCenterIsInTheBand(testCase)
             % J = [1 -3; 3 -1+q], q = 1e-12. The trace 1 + (-1 + q) is a sum that
             % cancels to q, and the bound of that sum is Tol (|a| + |d|) = 2e-9 for
             % Tol = 1e-9, so T is zero within it: a center (Disc = (2 - q)^2 - 36 < 0).
-            % Tol = 0 leaves T = q nonzero: an unstable spiral. (The old test used
-            % x' = q x - y, whose diagonal entries do not cancel; the band of the
-            % trace is now one of cancellation only, see SPEC 8ac.)
+            % Tol = 0 leaves T = q nonzero: an unstable spiral.
             m = testCase.linear(["x-3*y" "3*x-y+q*y"], "q=1e-12");
             pt = testCase.origin(m);
             c = classify(pt, Tol = 1e-9);
@@ -468,9 +482,9 @@ classdef ClassifyTest < matlab.unittest.TestCase
             testCase.verifyClass2(c, "saddle-focus (2 stable, 1 unstable)", ...
                 false, true, [2 1 0], strings(1, 0));
             % Stiff spread: eigenvalues -1e12, -1e-4 and -2 are all real and the
-            % matrix is diagonal. The band of -1e-4 is c |y|' |B| |x| / |y' x| =
-            % c * 1e-4 = 3e-17 (its own diagonal entry), far below 1e-4, so it is a
-            % stable node. (The band c ||B||_F = 0.067 of the norm read it as on
+            % matrix is diagonal, so each state is a 1 by 1 block. The band of -1e-4
+            % is c * 1e-4 = 3e-17 (its own diagonal entry), far below 1e-4, so it is
+            % a stable node. (The band c ||B||_F = 0.067 of the norm read it as on
             % the axis; plan A10(ii) expected the stable node.)
             c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
             testCase.verifyClass2(c, "stable node (3 stable, 0 unstable)", true, true, ...
@@ -484,8 +498,8 @@ classdef ClassifyTest < matlab.unittest.TestCase
             % After the rotation Q N Q' the entries carry rounding errors of
             % about 1e-17, and the eigenvalues are the cube roots of that
             % perturbation, about 1e-6: one real root and a pair with real part
-            % minus half of it. Their conditioning is bad (y' x is about 0), so
-            % the band falls back to c ||B||_F = 3e-13 and all three are far
+            % minus half of it. The matrix is one irreducible block, so the band is
+            % c ||B||_F = 3e-13 and all three are far
             % outside it: none counts as on the axis and the zero eigenvalue is
             % missed.
             t = pi/7;
@@ -516,16 +530,18 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function defaultPerturbedCenterIsASpiral(testCase)
-            % x' = q x - y, y' = x: a = q and d = 0, so the trace q is not the
-            % result of a cancellation, and its bound c (|q| + 0) = 4.4e-14 q is
-            % below q. A spiral for both q = 1e-12 and q = 1e-15. (q = 1e-15 was a
-            % center under the band c ||B||_F of the norm, SPEC 8ac before 2026-12-18.)
+            % x' = q x - y, y' = x. T = q is outside the band c max(|a| + |d|,
+            % sqrt(D)) = 4.4e-14 * 1 for q = 1e-12 (a spiral) and inside it for
+            % q = 1e-15 (a center), as before 2026-12-18. (The band c (|a| + |d|)
+            % of the trace alone made q = 1e-15 a spiral, and with it every
+            % Lotka-Volterra center at a computed equilibrium, whose diagonal
+            % entries are residues of about 1e-16.)
             m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
             c = classify(testCase.origin(m));
             testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
             m = testCase.linear(["-y+q*x" "x"], "q=1e-15");
             c = classify(testCase.origin(m));
-            testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
+            testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
             % Entries that cancel exactly are a center: q = 0.
             m = testCase.linear(["-y" "x"]);
             c = classify(testCase.origin(m));
@@ -666,6 +682,166 @@ classdef ClassifyTest < matlab.unittest.TestCase
                     testCase.verifyEqual(c.Type, want, at);
                 end
             end
+        end
+
+        % Residues and structural zeros (SPEC section 8ac, change of 2026-12-18,
+        % second part). Each case here was classified correctly before
+        % 2026-12-18 and was lost when the bands became bounds of cancellation.
+
+        function lotkaVolterraCentersAtAComputedEquilibrium(testCase)
+            % x' = x (p - q y), y' = y (r x - s) has the center (s/r, p/q). Newton
+            % rounds the point, so a diagonal entry p - q y or r x - s of J is
+            % often a residue of 1e-17 to 1e-16 that does not cancel the other
+            % one, while the terms it comes from are of size 1. The band of the
+            % trace must not be c (|a| + |d|) = 1e-29. On the first eight sets the
+            % residue is nonzero at the point Newton returns (checked 2026-12-18);
+            % every one is a center, alone and with a decoupled third state
+            % z' = -z (then two eigenvalues on the axis and one stable).
+            sets = [1.7 0.238 0.772 0.121; 0.091 1.195 0.873 2.02; ...
+                0.441 1.679 1.671 1.229; 0.654 0.323 0.685 1.408; ...
+                1.282 1.227 1.26 0.76; 0.731 0.64 0.775 1.668; ...
+                1.961 1.658 1.362 0.465; 0.754 1.448 0.971 1.519];
+            for k = 1:size(sets, 1)
+                P = sets(k, :);
+                at = sprintf("set %d", k);
+                head = sprintf("par p=%g,q=%g,r=%g,s=%g\n", P);
+                x0 = [P(4)/P(3)*1.05; P(1)/P(2)*0.95];
+                m = testCase.model(head + "x'=x*(p-q*y)" + newline + ...
+                    "y'=y*(r*x-s)" + newline + "done" + newline);
+                pt = phasecont.equilibrium(m, x0, Tol = 1e-12);
+                c = classify(pt);
+                testCase.verifyEqual(c.Type, "center", at);
+                testCase.verifyEqual(c.NCenter, 2, at);
+                testCase.verifyEqual(c.Borderline, "zeroT", at);
+                m = testCase.model(head + "x'=x*(p-q*y)" + newline + ...
+                    "y'=y*(r*x-s)" + newline + "z'=-z" + newline + "done" + newline);
+                pt = phasecont.equilibrium(m, [x0; 0.1], Tol = 1e-12);
+                c = classify(pt);
+                testCase.verifyEqual(c.Type, ...
+                    "non-hyperbolic (1 stable, 0 unstable, 2 on the imaginary axis)", at);
+            end
+        end
+
+        function centersWhoseDiagonalIsAResidue(testCase)
+            % Two more centers at computed equilibria with a diagonal that is a
+            % cancellation inside the model: the expanded form x' = p x - q x y,
+            % y' = r x y - s y (the same center, written so that J11 = p - q y and
+            % J22 = r x - s come from a sum), and x' = x (a - b y^2),
+            % y' = y (c x^2 - d) at (sqrt(d/c), sqrt(a/b)). Each has a diagonal
+            % residue at the point Newton returns (about 1e-16; checked 2026-12-18).
+            m = testCase.model("par p=0.45,q=0.35,r=0.8,s=0.55" + newline + ...
+                "x'=p*x-q*x*y" + newline + "y'=r*x*y-s*y" + newline + "done" + newline);
+            pt = phasecont.equilibrium(m, [0.7; 1.3], Tol = 1e-10);
+            testCase.verifyEqual(classify(pt).Type, "center");
+            m = testCase.model("par a=1.3,b=0.9,c=0.7,d=1.1" + newline + ...
+                "x'=x*(a-b*y^2)" + newline + "y'=y*(c*x^2-d)" + newline + "done" + newline);
+            pt = phasecont.equilibrium(m, [1.3; 1.2], Tol = 1e-10);
+            testCase.verifyEqual(classify(pt).Type, "center");
+            pt = phasecont.equilibrium(m, [1.3; 1.2], Tol = 1e-14);
+            testCase.verifyEqual(classify(pt).Type, "center");
+        end
+
+        function lotkaVolterraNeighboursOfTheRoundedEquilibrium(testCase)
+            % The same Jacobians at matrix level: the rounded equilibrium
+            % (s/r, p/q) and its one-ulp neighbours in each variable, for the four
+            % parameter sets. The trace is rounding residue in every one, and every
+            % one is a center. A neighbour of 1 ulp is a relative change of 1e-16
+            % of the point, far below c.
+            sets = [0.3 0.7 1.1 0.9; 2 3 1.7 0.6; 1 0.1 0.075 1.5; 0.5 0.02 0.01 0.4];
+            for k = 1:size(sets, 1)
+                p = sets(k, 1);
+                q = sets(k, 2);
+                r = sets(k, 3);
+                s = sets(k, 4);
+                for i = -1:1
+                    for j = -1:1
+                        x = s/r;
+                        y = p/q;
+                        for u = 1:abs(i)
+                            x = x + sign(i)*eps(x);
+                        end
+                        for u = 1:abs(j)
+                            y = y + sign(j)*eps(y);
+                        end
+                        J = [p - q*y, -q*x; r*y, r*x - s];
+                        c = phasecont.internal.classifyJacobian(J, false, []);
+                        testCase.verifyEqual(c.Type, "center", ...
+                            sprintf("set %d, ulps (%d, %d)", k, i, j));
+                    end
+                end
+            end
+        end
+
+        function aTraceOfOneSmallEntryIsACenter(testCase)
+            % [1e-15 -1; 1 0] has T = 1e-15 from one diagonal entry: inside
+            % c sqrt(D) = 4.4e-14, so a center, and the mirror forms too. 1e-12 is
+            % outside it.
+            for J = {[1e-15 -1; 1 0], [0 -1; 1 1e-15], [-1e-15 1; -1 0], [1e-15 1e8; -1e-8 0]}
+                c = phasecont.internal.classifyJacobian(J{1}, false, []);
+                testCase.verifyClass2(c, "center", false(0, 1), false, [0 0 2], "zeroT");
+            end
+            c = phasecont.internal.classifyJacobian([1e-12 -1; 1 0], false, []);
+            testCase.verifyClass2(c, "unstable spiral", false, true, [0 2 0], strings(1, 0));
+        end
+
+        function structuralZeroEigenvalueOfASparseMatrix(testCase)
+            % [0 a 0; b 0 c; 0 d 0] has the eigenvalues 0 and +-sqrt(ab + cd). The
+            % zero eigenvalue is structural and eig returns about 1e-17 for it,
+            % so it must read as on the axis: a band that shrinks with the
+            % first-order sensitivity of the entries (0 for this eigenvalue)
+            % called all of them saddles. The matrix is one irreducible block, so
+            % the band is c ||B||_F.
+            rs = RandStream("mt19937ar", Seed = 11);
+            cases = {[0 1 0; 1 0 1; 0 1 0], [0 1 0; 2 0 3; 0 4 0], ...
+                [0 1 0; 69 0 9; 0 8 0], [0 .3 0; .7 0 .2; 0 .5 0]};
+            for k = 1:6
+                v = 0.1 + 4.9*rand(rs, 1, 4);
+                cases{end+1} = [0 v(1) 0; v(2) 0 v(3); 0 v(4) 0]; %#ok<AGROW>
+            end
+            want = "non-hyperbolic (1 stable, 1 unstable, 1 on the imaginary axis)";
+            for k = 1:numel(cases)
+                c = phasecont.internal.classifyJacobian(cases{k}, false, []);
+                testCase.verifyEqual(c.Type, want, sprintf("case %d", k));
+                testCase.verifyEqual(c.Borderline, "zeroRe", sprintf("case %d", k));
+            end
+            % The path graph on five states: 0, +-1, +-sqrt(3).
+            J = diag(ones(4, 1), 1) + diag(ones(4, 1), -1);
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (2 stable, 2 unstable, 1 on the imaginary axis)");
+            % [0 1 0; 69 0 9; 0 -8 0] has 0 and +-i sqrt(3): all three on the axis.
+            % (-8 makes ab + cd = 69 - 72 < 0.)
+            c = phasecont.internal.classifyJacobian([0 1 0; 69 0 9; 0 -8 0], false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (0 stable, 0 unstable, 3 on the imaginary axis)");
+            c = phasecont.internal.classifyJacobian([0 .3 0; -.7 0 .2; 0 -.5 0], false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (0 stable, 0 unstable, 3 on the imaginary axis)");
+        end
+
+        function blocksOfAReducibleMatrixAreReadSeparately(testCase)
+            % A block triangular matrix has the eigenvalues of its diagonal
+            % blocks. The sparse zero eigenvalue of the block [0 1 0; 1 0 1; 0 1 0]
+            % is on the axis whatever the coupling 1e8 to the fourth state. The
+            % fourth state is a 1 by 1 block and its eigenvalue is exact: -1 and
+            % -1e-7 are both off the axis (the band of the norm 1e8 c = 7e-6 read
+            % -1e-7 as zero).
+            Z = [0 1 0; 1 0 1; 0 1 0];
+            J = [Z [1e8; 0; 0]; 0 0 0 -1];
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (2 stable, 1 unstable, 1 on the imaginary axis)");
+            J = [Z [1e8; 0; 0]; 0 0 0 -1e-7];
+            c = phasecont.internal.classifyJacobian(J, false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (2 stable, 1 unstable, 1 on the imaginary axis)");
+            % A block of size 2 or more keeps the norm band of the whole matrix
+            % (SPEC 8ac, known limit (b)): the rate -1e-9 of the focus block
+            % [-1e-9 1; -1 -1e-9] is on the axis beside the coupling 1e8, as in the
+            % first version. Pinned as the current behavior, not as a goal.
+            c = phasecont.internal.classifyJacobian([-1e-9 1 1e8; -1 -1e-9 0; 0 0 -1], false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (1 stable, 0 unstable, 2 on the imaginary axis)");
         end
 
         % Branch.classify and Branch.tdplot (SPEC section 8ad, tests 1 to 4).

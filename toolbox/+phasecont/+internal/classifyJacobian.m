@@ -8,10 +8,10 @@ function c = classifyJacobian(J, isMap, tol)
 %
 %   TOL is empty or a relative tolerance. Empty selects the automatic band:
 %   for an ODE, c = 100 n eps (balance J first; then each tested quantity is
-%   compared with c times its own first-order rounding bound, see the
-%   comments below and SPEC 8ac); for a map, 1e-9 on the moduli of the
-%   multipliers. A TOL given replaces c (or the 1e-9 band of a map). C.Tol
-%   holds the value used. TOL is checked by the callers.
+%   compared with c times a band of its own: see the comments below and
+%   SPEC 8ac); for a map, 1e-9 on the moduli of the multipliers. A TOL given
+%   replaces c (or the 1e-9 band of a map). C.Tol holds the value used. TOL
+%   is checked by the callers.
 arguments
     J (:,:) double
     isMap (1,1) logical
@@ -81,21 +81,41 @@ else
     % scale of the variables.
     [~, B] = balance(J);
     if n == 2
-        % B = [p q; r t]. Each quantity is tested against the first-order
-        % bound of the rounding in its own formula, with c as the factor,
-        % so the test is one of cancellation and no matrix norm enters. A
-        % triangular B cannot be rescaled by balance (an exact zero
-        % off-diagonal isolates the eigenvalues), and a norm of B would then
-        % be set by the large off-diagonal alone. Sources: Higham, Accuracy
-        % and Stability of Numerical Algorithms, 2nd ed., SIAM 2002, section
-        % 4.2 eq. (4.4) for a sum (|E| <= (n-1) u sum |x_i| + O(u^2); n = 2
-        % gives u (|p| + |t|)) and section 3.1 eq. (3.5) for an inner
-        % product (|fl(x'y) - x'y| <= gamma_n |x|' |y|; p t - q r is the
-        % inner product of [p -q] and [t r], bound gamma_2 (|p t| + |q r|)).
-        % The discriminant (p - t)^2 + 4 q r has the same bound with the
-        % summands (p - t)^2 and 4 |q r| (one rounding in the difference, one
-        % in each square or product, one in the sum, all at most 3 u).
-        % gamma_2 and the factor 3 are below c = 200 eps, the default.
+        % B = [p q; r t]. Each quantity is tested against a band built from
+        % its own formula, with c as the factor, so the test is one of
+        % cancellation and no norm of B enters. A triangular B cannot be
+        % rescaled by balance (an exact zero off-diagonal isolates the
+        % eigenvalues), and a norm of B would then be set by the large
+        % off-diagonal alone.
+        % - zeroD: |D| <= c (|p t| + |q r|). D = p t - q r is the inner
+        %   product of [p -q] and [t r]; its rounding is bounded by
+        %   gamma_2 (|p t| + |q r|), gamma_n = n u / (1 - n u) (Higham,
+        %   Accuracy and Stability of Numerical Algorithms, 2nd ed., SIAM
+        %   2002, section 3.1, eq. (3.5)).
+        % - zeroDisc: |Disc| <= c ((p - t)^2 + 4 |q r|). The difference, the
+        %   square, the product and the sum each round once, so the relative
+        %   error of the first summand is at most 4 u and of the second 2 u
+        %   (same analysis, with section 4.2 for the sum): a bound of 4 u
+        %   times the sum of the absolute summands.
+        % - zeroT: |T| <= c max(|p| + |t|, sqrt|D|). The first term is an
+        %   entry-wise data band, not the rounding of the sum (that is
+        %   u (|p| + |t|), Higham section 4.2 eq. (4.4), far smaller): each
+        %   diagonal entry carries a relative error c, so T carries
+        %   c (|p| + |t|). The second term is a chosen scale, not derived, and
+        %   no reference was checked. At an equilibrium that Newton's method
+        %   computed, a diagonal entry of J is often the residue of a
+        %   cancellation inside the model (x' = x (a - b y) at y = a/b has
+        %   p = a - b y of about 1e-16 where its terms are of size 1). The
+        %   error of such an entry is about c times the size of its terms, a
+        %   size that p and t do not show, so c (|p| + |t|) can be 1e-29 where
+        %   T is 1e-16 and a center would read as a spiral. Where T decides a
+        %   label (Disc < 0 and D > 0) sqrt(D) is the modulus of both
+        %   eigenvalues, so T is zero when the real part is within c of the
+        %   modulus. For a triangular B (q r = 0), sqrt|p t| is at most
+        %   (|p| + |t|)/2, so the maximum is the first term and the stiff
+        %   triangular matrices keep their labels.
+        % The bounds of D and Disc are below c = 200 eps, the default
+        % (gamma_2 and 4 u with u = eps/2).
         p = B(1,1);
         q = B(1,2);
         r = B(2,1);
@@ -109,7 +129,7 @@ else
         if abs(D) <= tol*(abs(p*t) + abs(q*r))
             flags = bitor(flags, bits(1));
         end
-        if abs(T) <= tol*(abs(p) + abs(t))
+        if abs(T) <= tol*max(abs(p) + abs(t), sqrt(abs(D)))
             flags = bitor(flags, bits(2));
         end
         if abs(Disc) <= tol*((p - t)^2 + 4*abs(q*r))
@@ -170,33 +190,63 @@ else
             end
         end
     else
-        % A band for each eigenvalue lam_i of B, from its own first-order
-        % sensitivity. With right and left eigenvectors x, y (B x = lam x,
-        % y' B = lam y') and a perturbation E with |E| <= c |B| entrywise,
-        % the first order change of a simple eigenvalue is
-        % dlam = y' E x / (y' x): from (B + E)(x + dx) = (lam + dlam)(x + dx),
-        % drop second order terms and multiply by y' from the left, which
-        % cancels B dx - lam dx. So |dlam| <= c |y|' |B| |x| / |y' x| = c kap.
-        % Both factors are invariant under a diagonal similarity. This is
-        % the componentwise version of the usual condition number 1/|y' x|
-        % (Wilkinson, The Algebraic Eigenvalue Problem, 1965, ch. 2); the
-        % derivation above is the confirmation used here. For an eigenvalue
-        % that is defective or nearly so, y' x is about 0, there is no first
-        % order bound, and the band falls back to the norm s = ||B||_F, as
-        % before: w = min(s, kap). An eigenvalue is on the axis when
-        % |Re lam| <= c w.
-        s = norm(B, "fro");
-        [V, L, W] = eig(B);
-        lam = diag(L);
+        % The nonzero pattern of B (an entry that is exactly 0 is
+        % structural) is cut into its strongly connected components, the
+        % irreducible diagonal blocks. By a permutation B is block
+        % triangular with these blocks on the diagonal, so det(B - lam I)
+        % factors and the eigenvalues of B are those of the blocks. Each
+        % block gets its own eigenvalues and its own band w, and an
+        % eigenvalue is on the axis when |Re lam| <= c w (test zeroRe).
+        %  - A block of size 1 is a diagonal entry b, and its eigenvalue is b
+        %    itself, with no eig call. A perturbation that keeps the zero
+        %    pattern and has |E| <= c |B| entrywise moves it by c |b|, so
+        %    w = |b|: the eigenvalue is on the axis only when b is exactly 0.
+        %    This is derived from the first order change of a simple
+        %    eigenvalue, dlam = y' E x / (y' x) (from (B + E)(x + dx) =
+        %    (lam + dlam)(x + dx), drop second order terms and multiply by y'
+        %    from the left, which cancels (B - lam I) dx); for such a block
+        %    c |y|' |B| |x| / |y' x| = c |b|. The formula is a derivation and
+        %    was not checked against a reference (Wilkinson 1965, ch. 2, was
+        %    not opened).
+        %  - A block of size 2 or more keeps the band of the first version,
+        %    w = ||B||_F of the whole balanced matrix, and this is a choice,
+        %    not a derived bound. eig on a block has a backward error that is
+        %    small in the norm of the block and not entrywise, so an exact
+        %    zero eigenvalue of a sparse block (the path graph
+        %    [0 1 0; 1 0 1; 0 1 0]) comes out as 1e-17 and needs a band of that
+        %    size, and the error of an eigenvalue of a non-normal block is
+        %    larger by the condition number of the eigenvalue. The norm of the
+        %    block alone did not cover it: 4 of 1000 and 18 of 8000 seeded
+        %    fuzz matrices (a triangular matrix with a zero eigenvalue, moved by
+        %    integer shears) that 715b4e1d read correctly were read as
+        %    hyperbolic or miscounted, and the norm of the whole matrix has
+        %    none (SPEC 8ac). The cost is that a small rate inside a block of
+        %    size 2 or more, next to a large coupling outside it, is still
+        %    read as on the axis (a limit of the first version).
+        % The complex-pair band of three states uses the norm of the block,
+        % |Im lam| > (sqrt(c)/2) ||B_k||_F, so that the focus block of
+        % [-1 1 1e8; -1 -1 0; 0 0 -2] is not read as real by the coupling
+        % 1e8 (an implementer's choice, as before with the whole norm).
+        lam = zeros(n, 1);
         w = zeros(n, 1);
-        for i = 1:n
-            den = abs(W(:,i)'*V(:,i));
-            num = abs(W(:,i))'*abs(B)*abs(V(:,i));
-            if den > 0
-                w(i) = min(s, num/den);
+        wc = zeros(n, 1);
+        s = norm(B, "fro");
+        blocks = irreducibleBlocks(B);
+        pos = 0;
+        for k = 1:numel(blocks)
+            idx = blocks{k};
+            m = numel(idx);
+            if m == 1
+                lam(pos+1) = B(idx, idx);
+                w(pos+1) = abs(lam(pos+1));
+                wc(pos+1) = w(pos+1);
             else
-                w(i) = s;
+                Bk = B(idx, idx);
+                lam(pos+1:pos+m) = eig(Bk);
+                w(pos+1:pos+m) = s;
+                wc(pos+1:pos+m) = norm(Bk, "fro");
             end
+            pos = pos + m;
         end
         on = abs(real(lam)) <= tol*w;
         if any(on)
@@ -214,9 +264,8 @@ else
             c.Stable = c.NStable == n;
             if n == 3
                 % An eigenvalue is complex when |Im lam| is above
-                % (sqrt(c)/2) w, the same local scale (an implementer's
-                % choice, as before with s).
-                focus = any(abs(imag(lam)) > (sqrt(tol)/2)*w);
+                % (sqrt(c)/2) wc, the norm of its block (see above).
+                focus = any(abs(imag(lam)) > (sqrt(tol)/2)*wc);
                 if c.NStable == 3 || c.NUnstable == 3
                     if c.NStable == 3
                         name = "stable ";
@@ -242,4 +291,28 @@ else
 end
 c.Type = string(c.Type);
 c.Borderline = names(bitand(flags, bits) ~= 0);
+end
+
+function blocks = irreducibleBlocks(B)
+%IRREDUCIBLEBLOCKS Index sets of the strongly connected components of B.
+%   BLOCKS is a cell row of index vectors. i and j are in one set when a path
+%   of nonzero entries leads from i to j and back (B(i,j) ~= 0 is an edge
+%   from i to j; a state is connected to itself). The reachability matrix
+%   is found by squaring, so about log2(n) products of logical-valued
+%   matrices.
+n = size(B, 1);
+R = double(B ~= 0 | eye(n) ~= 0);
+for k = 1:ceil(log2(max(n, 2)))
+    R = double(R*R > 0);
+end
+S = R > 0 & R' > 0;
+blocks = cell(1, 0);
+todo = true(1, n);
+for i = 1:n
+    if todo(i)
+        idx = find(S(i, :));
+        blocks{end+1} = idx; %#ok<AGROW>
+        todo(idx) = false;
+    end
+end
 end
