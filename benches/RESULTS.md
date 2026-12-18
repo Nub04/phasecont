@@ -37,6 +37,7 @@ Error at the end point against a pc-cli run at rtol 1e-12 and atol 1e-14, as max
 - XPPAUT is faster at startup (2 ms on small models; 29 ms against 83 ms on the 200-cell chain, where the JIT compiles the model), on the stiff Robertson problem with cvode (6 ms against 35 ms; `simulate` has no implicit method), and on the map when XPPAUT writes no output (96 ms with `nout=1000000`). pc-cli writes every accepted step, so its time includes the output.
 - XPPAUT `dt` changes the time (28 ms at 0.05, 9 ms at 0.5, 8 ms at 5 on Morris-Lecar T = 300) but not the error, so it sets the output rows, not the qualrk step.
 - With the `thin` key (tol 1e-3) the runs took longer, not shorter: 205 ms against 70 ms on Morris-Lecar T = 30000 and 182 s against 2.8 s on the ring at T = 30000. See the known limit on `Thin` in CHANGELOG.md.
+- 1.0.1 changes the split rule of `Thin` (CHANGELOG.md, SPEC section 8af-2). Same two runs with the `thin` key at tol 1e-3: Morris-Lecar T = 30000 takes TBD-MEASURE ms (205 ms in 1.0.0) and the ring at T = 30000 takes TBD-MEASURE s (182 s in 1.0.0), against 70 ms and 2.8 s without it.
 
 The sections from Setup to Notes are the earlier run, commit 2e4e8c9 with XPPAUT 8.0.
 

@@ -231,7 +231,7 @@ end
 
 function v = toolboxVersion
 % Toolbox version, used for the package metadata and the .mltbx file name.
-v = "1.0.0";
+v = "1.0.1";
 end
 
 function id = toolboxUuid

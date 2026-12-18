@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.1 (TBD-DATE)
+
+This release changes speed. Every result that 1.0.0 produced is the same bit for bit, except the choice of rows that `Thin` keeps.
+
+### Changed
+
+- Equilibrium continuation is faster on equilibrium branches: the state Jacobian reuses the directional derivatives of the last Jacobian call instead of computing them again. Branches are bit-identical to 1.0.0. Measured gain: TBD-MEASURE (time of an EP continuation of the benchmark models, 1.0.1 against 1.0.0). This change is in the toolbox package.
+- `pc-cli cont` waits for its worker to end instead of polling every 2 ms, and lowers the model once instead of twice. The output is bit-identical to 1.0.0. Measured gain on a short run: TBD-MEASURE (time of `pc-cli cont` on a small model, 1.0.1 against 1.0.0). These two changes are in the command-line tool only, not in the toolbox package.
+- `simulate(..., Thin=tol)` splits a failing segment differently. When some row between two kept rows a and b fails the test, 1.0.0 kept the row with the largest error. 1.0.1 keeps that row only when it lies in the middle half of the segment, from a + ceil(L/4) to b - ceil(L/4) with L = b - a, and otherwise keeps the middle row of the segment. This bounds the cost of the search by about the number of rows times the logarithm of the number of rows, where 1.0.0 could take about the number of rows times the number of oscillation periods. The test, the spans and the handling of NaN and Inf rows are unchanged, kept rows are still the unthinned rows bit for bit, and every dropped row is still reproduced within tol times the span of its column. 1.0.1 can keep somewhat more rows than 1.0.0: TBD-MEASURE (rows kept at `Thin = 1e-2` and `1e-3` on the Hopf normal form, the Lorenz run and the stiff scalar model, 1.0.1 against 1.0.0). On the three-unit ring at tol 1e-3, the thinning of 759000 rows took 18.5 s in 1.0.0 and takes TBD-MEASURE in 1.0.1.
+- Ctrl+C during the thinning of a run that was still integrating when the thinning began now ends the thinning at once, and the rows of the segments not yet searched are kept. A run that was cancelled during its integration is still thinned in full, which is fast under the new rule, so a cancelled run never returns its full row set.
+
+### Compatibility
+
+- A session saved by 1.0.0 that holds a thinned run loads in 1.0.1 and shows the rows it stored. `session.replay` of that run runs the stored `"thin"` problem again with the 1.0.1 rule. If the kept rows differ, the replay reports `Pass = false` with different row counts (`Rows.Stored` and `Rows.New`) and no other message; `pc-cli replay` exits with 1 and its message names the row counts. The saved rows are not damaged. Runs without `Thin` replay as before.
+
+### Documentation
+
+- On Windows, write the absolute path of an `#include` with forward slashes (`#include C:/models/inc.ode`). Past the first line of a file, a `#` line is a comment, and a backslash in it carries the comment onto the next line, as in XPPAUT, so a path written with backslashes is cut to `C:`. See `crates/pc-ode/docs/language.md`.
+
+### Known limits
+
+- The known limit on the speed of `Thin` in 1.0.0 (below) is fixed in 1.0.1 by the change above. The text of the 1.0.0 section is left as it was released.
+
 ## 1.0.0 (2026-12-17)
 
 This release is 1.0.0. The release of 2026-11-04, first published as 1.0.0, is now 1.0.0-preview, a pre-release. The toolbox of both reports version 1.0.0.

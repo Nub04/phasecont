@@ -6,6 +6,21 @@ On 2026-11-08 E8b was wired end to end on `main` (not pushed beyond b39c3a6): th
 
 The history was rewritten on 2026-11-04. CLAUDE.md and docs/KICKOFF.md were dropped from every commit, and the Windows user name in the spike files was replaced with `<user>`. The old GitHub repo was renamed and kept private, with PRs #1 to #3 and the old Actions runs, and a new public repo got the rewritten `main`. Every commit id in this file refers to the rewritten history.
 
+## 1.0.1 (started 2026-12-17)
+
+Branch `release-1.0.1`, from main 8a732bc3. The owner chose this content on 2026-12-17:
+
+- Speed changes with output bit-identical to 1.0.0: `pc-cli cont` waits for its worker instead of polling every 2 ms; `pc-cli cont` lowers the model once instead of twice; equilibrium continuation reuses the `JacU` of the last Jacobian call in the state Jacobian (the only one in the toolbox package). Measured gains: TBD-MEASURE.
+- Thin option B (owner decision, 2026-12-17): the split rule of SPEC section 8af-2 keeps the row of the largest error only in the middle half of the failing segment, else the middle row.
+- Thin option C (owner decision, 2026-12-17): the thinning reads the cancel flag; a flag set before the thinning starts thins in full, a flag that becomes set during it keeps every row of the unscanned segments.
+- Version 1.0.1 in `buildfile.m` and `tests/PackageTest.m`; the Cargo workspace version stays 0.0.0.
+- Docs: forward slashes in absolute `#include` paths on Windows (`crates/pc-ode/docs/language.md`).
+- Measured numbers to fill in (all marked TBD-MEASURE): rows kept by Thin at 1e-2 and 1e-3 against 1.0.0, Thin time on the ring and Morris-Lecar (`benches/RESULTS.md`), the EP Jacobian gain, the `pc-cli cont` gain, the row-check count of the scan-count test, the release date in `CHANGELOG.md`.
+
+Advisor rulings of this round (advisor ruling, not owner approval): only one worktree builds at a time; in variant C a cancel that is already set when the thinning starts thins in full, so a cancelled run never hands back its full rows.
+
+Open for the owner: a session saved by 1.0.0 with a thinned run fails `session.replay` with `Pass = false` when the new rule keeps different rows (loading is fine). Options: document only (done in CHANGELOG.md and SPEC 8af-2), a note in the `pc-cli` replay message, or a rule revision key in the problem JSON so old sessions replay bit for bit (needs both rules in the engine, and a change of the problem keys).
+
 ## Done
 
 - P3 merged into `main` on 2026-10-28 (390bfb1).
