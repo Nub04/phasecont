@@ -113,7 +113,8 @@ classdef Point
             %CLASSIFY The Jacobian and the type of an equilibrium or a fixed point.
             %   C = classify(PT) evaluates the Jacobian J of the model at PT.U
             %   and PT.P (of F^K with K = PT.Iterate on a map) and classifies
-            %   the point from eig(J). C is a struct with the fields
+            %   the point from eig(J) (of the balanced J for an ODE with 3 or more
+            %   states). C is a struct with the fields
             %     Type        the type, for example "saddle" or "stable spiral"
             %     Stable      true or false, or empty when the linearization
             %                 does not decide

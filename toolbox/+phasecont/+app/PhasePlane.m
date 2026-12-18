@@ -875,6 +875,15 @@ classdef PhasePlane < handle
                     stable = all(real(ev) < 0);
                 end
                 if stable
+                    % A point the classification calls non-hyperbolic (a center
+                    % whose eigenvalues carry rounding of the real part) is
+                    % not drawn as stable beside a "marginal" status.
+                    c = classifyOrEmpty(it);
+                    if ~isempty(c) && ~c.Hyperbolic
+                        stable = false;
+                    end
+                end
+                if stable
                     tag = "pc-equilibrium-stable";
                     face = [0 0 0];
                 else

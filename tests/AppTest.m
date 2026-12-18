@@ -539,6 +539,27 @@ classdef AppTest < matlab.unittest.TestCase
                 app.Status);
         end
 
+        function aMarginalPointHasAnOpenMarker(testCase)
+            % The marker agrees with the status word. x' = -1e-15 x - y,
+            % y' = x has the eigenvalues -5e-16 +- i (real part below 0, so the
+            % engine's eigenvalues alone would give a filled marker), but the
+            % trace -1e-15 is inside the band c s = 6e-14 of the classification:
+            % a center, status "marginal (non-hyperbolic)", open marker. The
+            % exact center x' = y, y' = -x is open too.
+            near = "x'=-1e-15*x-y" + newline + "y'=x" + newline + ...
+                "init x=1,y=0" + newline + "done" + newline;
+            for text = [near, testCase.Rotation]
+                app = testCase.makeApp(text);
+                app.findEquilibrium(0.3, 0.2);
+                testCase.verifyTrue(contains(app.Status, ": marginal (non-hyperbolic),"), ...
+                    app.Status);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 0);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 1);
+                h = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
+                testCase.verifyEqual(h.MarkerFaceColor, 'none');
+            end
+        end
+
         function threeStateClickShowsTypeAndJacobian(testCase)
             app = testCase.makeApp(testCase.Three);
             app.findEquilibrium(0.1, 0.1);
