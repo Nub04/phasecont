@@ -2178,3 +2178,460 @@ mod dynamic_loops {
         assert!(e.message.contains("recursive function"), "{e}");
     }
 }
+
+/// The inputs of an emitted `.ode` function are `arg1` to `argK`, and `.ode` reserves those names
+/// for everything else. A model name that is spelled like a formal is written with a trailing
+/// `_`, and the formal still means the formal. Values are compared bit for bit with the same
+/// arithmetic done by hand.
+mod formal_names {
+    use super::*;
+    use pc_engine::Evaluator;
+    use pc_import::{FunctionSource, SourceKind};
+
+    fn file(name: &str, text: &str) -> FunctionSource {
+        FunctionSource {
+            name: name.to_string(),
+            kind: SourceKind::File,
+            file: format!("{name}.m"),
+            text: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn import(
+        text: &str,
+        funcs: &[FunctionSource],
+        params: &[(&str, f64)],
+        states: &[&str],
+    ) -> Result<pc_import::Imported, pc_import::ImportError> {
+        let params: Vec<(String, f64)> = params.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        from_function(&FunctionInput {
+            text,
+            functions: funcs,
+            params: &params,
+            state_names: Some(&s(states)),
+            init: &vec![0.0; states.len()],
+            ..Default::default()
+        })
+    }
+
+    /// The right side on the fallback and the JIT evaluator, which must agree to the bit.
+    fn f(imp: &pc_import::Imported, x: &[f64], p: &[f64], t: f64) -> Vec<f64> {
+        let a = common::load_with(&imp.ode, Evaluator::Fallback).f(x, p, t);
+        let b = common::load_with(&imp.ode, Evaluator::Jit).f(x, p, t);
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&a), bits(&b), "fallback and jit differ\n{}", imp.ode);
+        a
+    }
+
+    fn same(got: &[f64], want: &[f64], what: &str) {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(got), bits(want), "{what}: got {got:?} want {want:?}");
+    }
+
+    const PARAM_LOOP: &str = "function d = f(t, y, p)\n x = abs(y(1));\n k = 0;\n while x < 30\n x = x*1.5 + p(1) + 1;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+
+    fn param_loop(y: f64, p: f64) -> Vec<f64> {
+        let (mut x, mut k) = (y.abs(), 0.0);
+        while x < 30.0 {
+            x = x * 1.5 + p + 1.0;
+            k += 1.0;
+        }
+        vec![x, k]
+    }
+
+    #[test]
+    fn a_parameter_named_arg1_does_not_replace_the_formal_of_a_loop() {
+        let imp = import(PARAM_LOOP, &[], &[("arg1", 2.0)], &["a", "b"]).unwrap();
+        assert!(imp.ode.contains("par arg1_=2"), "{}", imp.ode);
+        for (y, p) in [(1.0, 2.0), (-4.0, 0.5), (0.0, 3.25), (31.0, 1.0)] {
+            same(&f(&imp, &[y, 0.0], &[p], 0.0), &param_loop(y, p), "arg1");
+        }
+    }
+
+    #[test]
+    fn parameters_named_arg1_and_arg2_swapped_keep_their_places() {
+        let text = "function d = f(t, y, p)\n x = abs(y(1));\n k = 0;\n while x < 30\n x = x*1.5 + p(2)*0.01 + p(1) + 1;\n k = k + 1;\n end\n d = [x; k + p(2)];\n end\n";
+        let imp = import(text, &[], &[("arg2", 0.5), ("arg1", 3.0)], &["a", "b"]).unwrap();
+        for (y, a2, a1) in [(1.0, 0.5, 3.0), (-4.0, 2.0, 0.25), (7.5, 0.0, 1.5)] {
+            let (mut x, mut k) = (f64::abs(y), 0.0);
+            while x < 30.0 {
+                x = x * 1.5 + a1 * 0.01 + a2 + 1.0;
+                k += 1.0;
+            }
+            same(&f(&imp, &[y, 0.0], &[a2, a1], 0.0), &[x, k + a1], "swapped");
+        }
+        // The same, with the parameters in the other order of declaration.
+        let imp = import(text, &[], &[("arg1", 3.0), ("arg2", 0.5)], &["a", "b"]).unwrap();
+        let (mut y2, mut k2) = (2.0f64, 0.0);
+        while y2 < 30.0 {
+            y2 = y2 * 1.5 + 0.5 * 0.01 + 3.0 + 1.0;
+            k2 += 1.0;
+        }
+        same(
+            &f(&imp, &[2.0, 0.0], &[3.0, 0.5], 0.0),
+            &[y2, k2 + 0.5],
+            "declared order",
+        );
+    }
+
+    #[test]
+    fn a_parameter_in_the_condition_of_a_loop_keeps_its_name() {
+        let text = "function d = f(t, y, p)\n x = y(1);\n k = 0;\n while x < p(1)*4 + t\n x = x + abs(p(2)) + 0.3;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+        let imp = import(text, &[], &[("arg1", 1.0), ("arg2", 0.5)], &["a", "b"]).unwrap();
+        for (y, t, a1, a2) in [
+            (0.5, 0.0, 2.0, 0.5),
+            (-3.0, 1.5, 1.0, 0.25),
+            (9.0, 0.3, 1.0, 1.0),
+        ] {
+            let (mut x, mut k) = (y, 0.0);
+            while x < a1 * 4.0 + t {
+                x = x + f64::abs(a2) + 0.3;
+                k += 1.0;
+            }
+            same(&f(&imp, &[y, 0.0], &[a1, a2], t), &[x, k], "condition");
+        }
+    }
+
+    #[test]
+    fn states_named_arg1_and_arg2_are_read_as_states() {
+        let text = "function d = f(t, y)\n x = abs(y(1));\n k = 0;\n while x < 30\n x = x*1.5 + abs(y(2))*0.01 + 1;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+        let imp = import(text, &[], &[], &["arg1", "arg2"]).unwrap();
+        assert!(
+            imp.ode.contains("arg1_") && imp.ode.contains("arg2_"),
+            "{}",
+            imp.ode
+        );
+        for (a, b) in [(1.0, 2.0), (-4.0, 0.5), (0.0, -3.0)] {
+            let (mut x, mut k) = (f64::abs(a), 0.0);
+            while x < 30.0 {
+                x = x * 1.5 + f64::abs(b) * 0.01 + 1.0;
+                k += 1.0;
+            }
+            same(&f(&imp, &[a, b], &[], 0.0), &[x, k], "states");
+        }
+    }
+
+    #[test]
+    fn a_variable_named_arg1_or_arg2_in_a_loop_function() {
+        let text = "function d = f(t, y)\n arg1 = y(2)*3;\n arg2 = 0.5;\n x = abs(y(1));\n k = 0;\n while x < 30\n x = x*1.5 + arg1*arg1*0.01 + arg2 + 1;\n k = k + 1;\n end\n d = [x; k];\n end\n";
+        let imp = import(text, &[], &[], &["a", "b"]).unwrap();
+        for (a, b) in [(1.0, 2.0), (-4.0, 0.5), (0.0, -3.0)] {
+            let (a1, a2) = (b * 3.0, 0.5);
+            let (mut x, mut k) = (f64::abs(a), 0.0);
+            while x < 30.0 {
+                x = x * 1.5 + a1 * a1 * 0.01 + a2 + 1.0;
+                k += 1.0;
+            }
+            same(&f(&imp, &[a, b], &[], 0.0), &[x, k], "variables");
+        }
+    }
+
+    #[test]
+    fn a_variable_named_arg1_in_a_private_helper_of_a_loop_model() {
+        let helper = file(
+            "h56",
+            "function r = h56(x)\n lp1v1 = x*3;\n lp1v2 = lp1v1 + 1;\n arg1 = lp1v2 - 2;\n r = arg1*lp1v1;\n end\n",
+        );
+        let text = "function d = f(t, y)\n x = abs(y(1));\n while x < 12\n x = x + 1.7 + abs(y(2));\n end\n r = h56(x);\n d = [r; x];\n end\n";
+        let imp = import(text, &[helper], &[], &["a", "b"]).unwrap();
+        for (a, b) in [(1.0, 2.0), (-4.0, 0.5), (0.0, -3.0)] {
+            let mut x = f64::abs(a);
+            while x < 12.0 {
+                x = x + 1.7 + f64::abs(b);
+            }
+            let (l1, a1) = (x * 3.0, x * 3.0 + 1.0 - 2.0);
+            same(&f(&imp, &[a, b], &[], 0.0), &[a1 * l1, x], "helper");
+        }
+    }
+
+    const REC: &str =
+        "function r = pw(x)\n if x < 1\n r = x;\n else\n r = 0.5*pw(x*0.5);\n end\n end\n";
+
+    fn pw(mut x: f64) -> f64 {
+        let mut halves = 0;
+        while x >= 1.0 {
+            x *= 0.5;
+            halves += 1;
+        }
+        for _ in 0..halves {
+            x *= 0.5;
+        }
+        x
+    }
+
+    #[test]
+    fn a_variable_named_arg1_next_to_a_recursive_function() {
+        let text = "function d = f(t, y)\n arg1 = y(2)*2;\n d = [pw(y(1)) + arg1; y(1)];\n end\n";
+        let imp = import(text, &[file("pw", REC)], &[], &["a", "b"]).unwrap();
+        for (a, b) in [(0.5, 1.0), (7.0, -2.0), (100.0, 0.25)] {
+            same(
+                &f(&imp, &[a, b], &[], 0.0),
+                &[pw(a) + b * 2.0, a],
+                "recursive",
+            );
+        }
+    }
+
+    #[test]
+    fn a_recursive_function_whose_input_is_named_arg1() {
+        let rec = "function r = pw(arg1)\n if arg1 < 1\n r = arg1;\n else\n r = 0.5*pw(arg1*0.5);\n end\n end\n";
+        let text = "function d = f(t, y)\n d = [pw(y(1)); y(2)];\n end\n";
+        let imp = import(text, &[file("pw", rec)], &[], &["a", "b"]).unwrap();
+        for a in [0.5, 7.0, 100.0] {
+            same(&f(&imp, &[a, 0.0], &[], 0.0), &[pw(a), 0.0], "input arg1");
+        }
+    }
+
+    #[test]
+    fn a_captured_value_named_arg1_becomes_the_parameter_arg1_underscore() {
+        let caps = [("arg1".to_string(), vec![2.0])];
+        let imp = from_function(&FunctionInput {
+            text: "@(t,y) [lp(y(1), arg1); y(2)]",
+            captures: &caps,
+            functions: &[file(
+                "lp",
+                "function r = lp(x, c)\n x = abs(x);\n while x < 30\n x = x*1.5 + c + 1;\n end\n r = x;\n end\n",
+            )],
+            state_names: Some(&s(&["a", "b"])),
+            init: &[0.0, 0.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(imp.ode.contains("arg1_=2"), "{}", imp.ode);
+        for (a, c) in [(1.0, 2.0), (-4.0, 0.5)] {
+            same(
+                &f(&imp, &[a, 0.0], &[c], 0.0),
+                &[param_loop(a, c)[0], 0.0],
+                "captured",
+            );
+        }
+    }
+
+    #[test]
+    fn a_variable_named_arg01_is_renamed_like_arg1() {
+        let text = "function d = f(t, y)\n arg01 = y(2);\n x = abs(y(1));\n while x < 30\n x = x*1.5 + arg01 + 1;\n end\n d = [x; arg01];\n end\n";
+        let imp = import(text, &[], &[], &["a", "b"]).unwrap();
+        assert!(
+            imp.ode.contains("arg01_=") && !imp.ode.replace("arg01_", "").contains("arg01"),
+            "{}",
+            imp.ode
+        );
+        let (mut x, c) = (3.0f64, 0.75);
+        while x < 30.0 {
+            x = x * 1.5 + c + 1.0;
+        }
+        same(&f(&imp, &[3.0, c], &[], 0.0), &[x, c], "arg01");
+    }
+
+    #[test]
+    fn a_variable_and_its_renamed_spelling_do_not_collide() {
+        for text in [
+            "function d = f(t, y)\n arg1_ = y(1)*2;\n arg1 = y(2)*3;\n d = [arg1_ + arg1; arg1_ - arg1];\n end\n",
+            "function d = f(t, y)\n arg1 = y(2)*3;\n arg1_ = y(1)*2;\n d = [arg1_ + arg1; arg1_ - arg1];\n end\n",
+        ] {
+            let imp = import(text, &[], &[], &["a", "b"]).unwrap();
+            let (u, v) = (1.5f64 * 2.0, 0.25f64 * 3.0);
+            same(&f(&imp, &[1.5, 0.25], &[], 0.0), &[u + v, u - v], text);
+        }
+    }
+
+    #[test]
+    fn two_parameters_that_are_one_name_in_ode_are_refused_by_name() {
+        let e = import(
+            PARAM_LOOP,
+            &[],
+            &[("arg1", 2.0), ("arg1_", 1.0)],
+            &["a", "b"],
+        )
+        .expect_err("arg1 is written arg1_");
+        assert_eq!(e.kind, Kind::NameCollision, "{e}");
+        assert!(
+            e.message.contains("arg1") && e.message.contains("arg1_"),
+            "{e}"
+        );
+    }
+}
+
+/// The variable of a `for` loop that runs at run time keeps the last value the body gave it.
+/// Each trip starts with the counter again, so only the value at the end of the last trip (or at
+/// the `break`) is seen after the loop. The expected values are the loops written out in Rust.
+mod loop_variable {
+    use super::*;
+    use pc_engine::Evaluator;
+
+    fn eval(text: &str, x: &[f64]) -> Vec<f64> {
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        let a = common::load_with(&imp.ode, Evaluator::Fallback).f(x, &[], 0.0);
+        let b = common::load_with(&imp.ode, Evaluator::Jit).f(x, &[], 0.0);
+        assert_eq!(a, b, "fallback and jit differ\n{}", imp.ode);
+        a
+    }
+
+    fn same(got: &[f64], want: &[f64], what: &str) {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(got), bits(want), "{what}: got {got:?} want {want:?}");
+    }
+
+    const POINTS: [(f64, f64); 8] = [
+        (0.5, 0.0),
+        (1.0, 2.0),
+        (1.5, -1.0),
+        (2.0, 0.3),
+        (4.0, 4.0),
+        (9.0, 1.0),
+        (-3.0, 0.7),
+        (0.0, 5.0),
+    ];
+
+    const V64: &str = "function d = f(t, y)\n acc = 0;\n for k = 1:6\n if y(1)*k > 8\n break\n end\n k = k*2;\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+
+    #[test]
+    fn a_body_that_doubles_the_loop_variable_leaves_the_doubled_value() {
+        // The trip count is 6 unless y1*k > 8 stops it; k is 12 after a full run.
+        for (a, b) in POINTS {
+            let (mut acc, mut kv) = (0.0, 0.0);
+            for k in 1..=6 {
+                kv = k as f64;
+                if a * kv > 8.0 {
+                    break;
+                }
+                kv *= 2.0;
+                acc += kv;
+            }
+            same(&eval(V64, &[a, b]), &[acc, kv], &format!("y = {a}"));
+        }
+    }
+
+    #[test]
+    fn an_assignment_on_some_trips_only() {
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:6\n if y(1)*k > 8\n break\n end\n if y(2) > 0.5*k\n k = k + 10;\n end\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+        for (a, b) in POINTS {
+            let (mut acc, mut kv) = (0.0, 0.0);
+            for k in 1..=6 {
+                kv = k as f64;
+                if a * kv > 8.0 {
+                    break;
+                }
+                if b > 0.5 * kv {
+                    kv += 10.0;
+                }
+                acc += kv;
+            }
+            same(&eval(text, &[a, b]), &[acc, kv], &format!("y = {a} {b}"));
+        }
+    }
+
+    #[test]
+    fn an_assignment_and_then_continue() {
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:6\n if y(2)*k > 3\n k = k + 100;\n continue\n end\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+        for (a, b) in POINTS {
+            let (mut acc, mut kv) = (0.0, 0.0);
+            for k in 1..=6 {
+                kv = k as f64;
+                if b * kv > 3.0 {
+                    kv += 100.0;
+                    continue;
+                }
+                acc += kv;
+            }
+            same(&eval(text, &[a, b]), &[acc, kv], &format!("y = {a} {b}"));
+        }
+    }
+
+    #[test]
+    fn a_nested_if_and_a_break_after_the_assignment() {
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:5\n if y(1) > k\n if y(2) > 1\n k = k*3;\n end\n end\n if acc > y(1)*4\n break\n end\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+        for (a, b) in POINTS {
+            let (mut acc, mut kv) = (0.0, 0.0);
+            for k in 1..=5 {
+                kv = k as f64;
+                if a > kv && b > 1.0 {
+                    kv *= 3.0;
+                }
+                if acc > a * 4.0 {
+                    break;
+                }
+                acc += kv;
+            }
+            same(&eval(text, &[a, b]), &[acc, kv], &format!("y = {a} {b}"));
+        }
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:4\n k = k + 1;\n if acc > y(1)\n break\n end\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+        for (a, b) in POINTS {
+            let (mut acc, mut kv) = (0.0, 0.0);
+            for k in 1..=4 {
+                kv = k as f64 + 1.0;
+                if acc > a {
+                    break;
+                }
+                acc += kv;
+            }
+            same(&eval(text, &[a, b]), &[acc, kv], &format!("y = {a} {b}"));
+        }
+    }
+
+    #[test]
+    fn a_loop_variable_nothing_reads_afterwards_costs_no_slot() {
+        // Nine carried values and the counter would be ten inputs with a slot for `k`.
+        let names: Vec<String> = (1..=8).map(|i| format!("c{i}")).collect();
+        let mut text = String::from("function d = f(t, y)\n");
+        for n in &names {
+            text.push_str(&format!(" {n} = 0;\n"));
+        }
+        text.push_str(" for k = 1:6\n if y(1)*k > 8\n break\n end\n k = k*2;\n");
+        for n in &names {
+            text.push_str(&format!(" {n} = {n} + k;\n"));
+        }
+        text.push_str(" end\n d = [c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8; 0];\n end\n");
+        let x = eval(&text, &[1.0, 0.0]);
+        same(
+            &x,
+            &[8.0 * (2.0 + 4.0 + 6.0 + 8.0 + 10.0 + 12.0), 0.0],
+            "unread",
+        );
+        let text = text.replace("d = [c1", "d = [k + c1");
+        let e = fail(&text, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("`k`") && e.message.contains("9"), "{e}");
+        assert!(e.line.is_some(), "{e}");
+    }
+
+    #[test]
+    fn a_loop_variable_after_a_loop_with_an_unknown_range_is_refused_when_read() {
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:floor(abs(y(1)))\n k = k*2;\n acc = acc + k;\n end\n d = [acc; k];\n end\n";
+        let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Undeclared, "{e}");
+        assert!(e.line.is_some(), "{e}");
+        // Not read afterwards, it is fine.
+        let text = "function d = f(t, y)\n acc = 0;\n for k = 1:floor(abs(y(1)))\n k = k*2;\n acc = acc + k;\n end\n d = [acc; 0];\n end\n";
+        same(
+            &eval(text, &[2.5, 0.0]),
+            &[2.0 + 4.0, 0.0],
+            "unread unknown range",
+        );
+    }
+
+    #[test]
+    fn writing_into_the_state_vector_inside_a_run_time_loop_says_so() {
+        for text in [
+            "function d = f(t, y)\n n = 0;\n while y(1) < 10\n y = y*1.5 + 1;\n n = n + 1;\n end\n d = [y(1) + y(2); n];\n end\n",
+            "function d = f(t, y)\n n = 0;\n while abs(y(1)) < 10\n y(1) = y(1)*1.5 + 1.2;\n n = n + 1;\n end\n d = [y(1) - y(2); n];\n end\n",
+        ] {
+            let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{e}");
+            assert!(
+                e.message
+                    .contains("`y` is the state vector (or an element of it)")
+                    && e.message.contains("assigned inside a `while` loop")
+                    && e.message.contains("trip count depends on the state"),
+                "{e}"
+            );
+            assert!(!e.message.contains("all have a value"), "{e}");
+            assert!(e.line.is_some(), "{e}");
+        }
+        let text = "function d = f(t, y, p)\n n = 0;\n while y(1) < 10\n p(1) = p(1) + 1;\n y(1) = y(1) + p(1);\n end\n d = [y(1); n];\n end\n";
+        let e = fail(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(e.message.contains("`p` is the parameter vector"), "{e}");
+    }
+}

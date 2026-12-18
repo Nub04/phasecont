@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::error::{ImportError, Kind, Result};
 use crate::expr::Expr;
-use crate::names::{Namer, TIME};
+use crate::names::{Namer, TIME, formal_index};
 
 /// Largest `.ode` text the emitter returns. The engine reads up to 16 MiB.
 pub const MAX_OUTPUT: usize = 8 << 20;
@@ -36,7 +36,8 @@ pub struct Fixed {
 }
 
 /// A function of the `.ode` text: `name(arg1,...,argK)=body`. The body reads the formals as
-/// `arg1` to `argK`, constants, parameters and other functions.
+/// `arg1` to `argK`, constants, parameters and other functions. The body names the formals with
+/// [`crate::names::formal`], which prints as `argK` and is never a model name.
 #[derive(Debug, Clone)]
 pub struct OdeFunction {
     pub name: String,
@@ -235,10 +236,7 @@ fn check_function(
 ) -> Result<()> {
     let mut bad: Option<String> = None;
     fun.body.visit_vars(&mut |v| {
-        let formal = v
-            .strip_prefix("arg")
-            .and_then(|k| k.parse::<usize>().ok())
-            .is_some_and(|k| (1..=fun.nparams).contains(&k));
+        let formal = formal_index(v).is_some_and(|k| (1..=fun.nparams).contains(&k));
         if bad.is_none()
             && !formal
             && !params.iter().any(|(n, _)| n == v)

@@ -16,7 +16,7 @@ use super::{CaptureMeta, CapturedAsParams, FunctionInput, SourceKind};
 use crate::emit::{Fixed, OdeFunction};
 use crate::error::{ImportError, Kind, Result, line_col};
 use crate::expr::{Expr, Node, Op};
-use crate::names::{TIME, is_reserved};
+use crate::names::{TIME, formal, is_reserved};
 
 /// Most trips of one unrolled loop.
 pub const MAX_LOOP_TRIPS: usize = 10_000;
@@ -105,6 +105,12 @@ pub enum Why {
     EmptyLoop,
     /// Set inside a loop whose trip count depends on the state, `t` or a parameter.
     DynLoop {
+        line: u32,
+        col: u32,
+    },
+    /// The variable of a `for` loop whose body assigns it, and the loop has no input left for its
+    /// value after the loop.
+    LoopVarFull {
         line: u32,
         col: u32,
     },
@@ -491,9 +497,12 @@ impl<'a> Interp<'a> {
     /// A name for a new quantity. A source name keeps its spelling the first time it is used.
     fn fresh(&mut self, base: &str, own: bool) -> String {
         let lc = base.to_ascii_lowercase();
-        if own && !self.used.contains(&lc) {
-            // A reserved name keeps its spelling here: the namer writes it with a trailing `_`
-            // and warns, as 1.0.0 did, and the renamed spelling is taken too.
+        // A reserved name keeps its spelling here: the namer writes it with a trailing `_` and
+        // warns, as 1.0.0 did, and the renamed spelling is taken too. A reserved name whose
+        // renamed spelling is already a quantity (`arg1_` and then `arg1`) gets a suffix instead,
+        // or the namer would find two names that are one in `.ode`.
+        let renamed = format!("{lc}_");
+        if own && !self.used.contains(&lc) && !(is_reserved(&lc) && self.used.contains(&renamed)) {
             if is_reserved(&lc) {
                 self.used.insert(format!("{lc}_"));
             }
@@ -854,8 +863,21 @@ impl<'a> Interp<'a> {
                          is not translated; give it a value before the loop to carry it out",
                         p.0
                     ),
+                    Why::LoopVarFull { line, col } => format!(
+                        "`{}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
+                         count depends on the state, `t` or a parameter; its body assigns it, so its value \
+                         after the loop is one more value to carry, and the loop already has 9 inputs, \
+                         the most an `.ode` function takes; carry fewer values or do not read it after \
+                         the loop",
+                        p.0
+                    ),
                 };
-                return Err(self.e(f, at, Kind::Undeclared, msg));
+                let kind = if matches!(p.1, Why::LoopVarFull { .. }) {
+                    Kind::Unsupported
+                } else {
+                    Kind::Undeclared
+                };
+                return Err(self.e(f, at, kind, msg));
             }
             return Ok(v.clone());
         }
@@ -1455,7 +1477,7 @@ impl<'a> Interp<'a> {
             ));
         }
         self.used.insert(name.to_string());
-        let a = || Expr::var("arg1");
+        let a = || Expr::var(formal(1));
         let flr = |x: Expr| Expr::call("flr", vec![x]);
         let r = (|| -> Result<Expr> {
             Ok(match name {
@@ -2514,7 +2536,7 @@ impl<'a> Interp<'a> {
             let mut env: HashMap<String, V> = HashMap::new();
             for (i, p) in func.params.iter().enumerate() {
                 if let Some(p) = p {
-                    env.insert(p.clone(), V::S(Sc::sym(Expr::var(format!("arg{}", i + 1)))));
+                    env.insert(p.clone(), V::S(Sc::sym(Expr::var(formal(i + 1)))));
                 }
             }
             env.insert("nargin".into(), V::S(Sc::num(func.params.len() as f64)?));
@@ -3598,6 +3620,12 @@ impl<'a> Interp<'a> {
         let mut assigned: Vec<String> = Vec::new();
         assigned_names(body, &mut assigned);
         let loop_var = counter.as_ref().map(|c| c.var.clone());
+        // The variable of a `for` loop with known ends and at least one trip keeps its last value
+        // after the loop, so it is a result too.
+        let counter_out = counter.as_ref().is_some_and(|c| match (c.lo.k, c.hi.k) {
+            (Some(lo), Some(hi)) => range_count(lo, c.step, hi) > 0,
+            _ => false,
+        });
         let mut carry: Vec<Carry> = Vec::new();
         let mut init: Vec<Sc> = Vec::new();
         for n in assigned.iter() {
@@ -3618,6 +3646,7 @@ impl<'a> Interp<'a> {
                         row: None,
                         first: init.len(),
                         len: 1,
+                        loop_var: false,
                     });
                     init.push(s);
                 }
@@ -3627,8 +3656,26 @@ impl<'a> Interp<'a> {
                         row: Some(row),
                         first: init.len(),
                         len: e.len(),
+                        loop_var: false,
                     });
                     init.extend(e);
+                }
+                V::State | V::Param => {
+                    let which = if matches!(v, V::State) {
+                        "the state vector"
+                    } else {
+                        "the parameter vector"
+                    };
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Unsupported,
+                        format!(
+                            "`{n}` is {which} (or an element of it), and it is assigned inside a \
+                             {what} whose trip count depends on the state, `t` or a parameter; the importer does not translate \
+                             a write into {which} inside such a loop"
+                        ),
+                    ));
                 }
                 _ => {
                     return Err(self.e(
@@ -3644,6 +3691,30 @@ impl<'a> Interp<'a> {
                 }
             }
         }
+        // The body of a `for` loop that assigns the loop variable leaves that value in it, and
+        // MATLAB keeps it after the loop. Each trip starts with the counter again, so the value
+        // is carried in a slot of its own that only the exits of the loop read. When the loop has
+        // no input left for the slot, the variable cannot be read after the loop.
+        let mut loop_var_full = false;
+        if counter_out
+            && let (Some(v), Some(c)) = (&loop_var, &counter)
+            && assigned.contains(v)
+        {
+            if init.len() + 2 <= 9 {
+                carry.push(Carry {
+                    name: v.clone(),
+                    row: None,
+                    first: init.len(),
+                    len: 1,
+                    loop_var: true,
+                });
+                // The first trip never reads it: the range has at least one trip.
+                init.push(c.lo.clone());
+            } else {
+                loop_var_full = true;
+            }
+        }
+        let shadow = carry.iter().any(|c| c.loop_var);
         let nslots = init.len();
         let nformals = nslots + usize::from(counter.is_some());
         if nformals > 9 {
@@ -3692,13 +3763,8 @@ impl<'a> Interp<'a> {
             Some(k) if pass.cond.tn.is_none() => Some(k != 0.0),
             _ => None,
         };
-        // The variable of a `for` loop with known ends and at least one trip keeps its last value
-        // after the loop, so it is a result too.
-        let counter_out = counter.as_ref().is_some_and(|c| match (c.lo.k, c.hi.k) {
-            (Some(lo), Some(hi)) => range_count(lo, c.step, hi) > 0,
-            _ => false,
-        });
-        let nfuns = nslots + usize::from(counter_out);
+        let counter_fn = counter_out && !shadow;
+        let nfuns = nslots + usize::from(counter_fn);
         if nfuns > 0 && always != Some(false) {
             let mut no = self.loop_no;
             let names = loop {
@@ -3725,7 +3791,7 @@ impl<'a> Interp<'a> {
             let mut next_args: Vec<Expr> = pass.next.iter().map(|s| s.e.clone()).collect();
             let mut init_args: Vec<Expr> = init.iter().map(|s| s.e.clone()).collect();
             if let Some(c) = &counter {
-                let k = Expr::var(format!("arg{nformals}"));
+                let k = Expr::var(formal(nformals));
                 let step = Expr::num(c.step).map_err(|e| loc(self, e))?;
                 next_args.push(Expr::bin(Op::Add, k, step).map_err(|e| loc(self, e))?);
                 init_args.push(c.lo.e.clone());
@@ -3761,11 +3827,11 @@ impl<'a> Interp<'a> {
                 // What the function returns when the loop leaves by `break`, and when the
                 // condition fails. The counter is the loop variable of the last trip.
                 let (at_break, at_end) = if i < nslots {
-                    (pass.next[i].e.clone(), Expr::var(format!("arg{}", i + 1)))
+                    (pass.next[i].e.clone(), Expr::var(formal(i + 1)))
                 } else {
                     let step = Expr::num(counter.as_ref().map_or(1.0, |c| c.step))
                         .map_err(|e| loc(self, e))?;
-                    let k = Expr::var(format!("arg{nformals}"));
+                    let k = Expr::var(formal(nformals));
                     (
                         k.clone(),
                         Expr::bin(Op::Sub, k, step).map_err(|e| loc(self, e))?,
@@ -3821,7 +3887,7 @@ impl<'a> Interp<'a> {
                     un: false,
                 });
             }
-            if counter_out && let Some(v) = &loop_var {
+            if counter_fn && let Some(v) = &loop_var {
                 let sc = results[nslots].clone();
                 let sc = self.hoist(f, at, v, true, true, sc)?;
                 f.env.insert(v.clone(), V::S(sc));
@@ -3845,10 +3911,15 @@ impl<'a> Interp<'a> {
                 f.env.insert(n.clone(), poison(n));
             }
         }
-        if let Some(v) = loop_var
-            && !(counter_out && always != Some(false))
-        {
-            f.env.insert(v.clone(), poison(&v));
+        if let Some(v) = loop_var {
+            if loop_var_full {
+                f.env.insert(
+                    v.clone(),
+                    V::Poison(Rc::new((v.clone(), Why::LoopVarFull { line, col }))),
+                );
+            } else if !(counter_out && always != Some(false)) {
+                f.env.insert(v.clone(), poison(&v));
+            }
         }
         Ok(Flow::Normal)
     }
@@ -3867,8 +3938,8 @@ impl<'a> Interp<'a> {
         lgs: u16,
     ) -> Result<Pass> {
         let at = st.at;
-        let formal = |i: usize, lg: bool| Sc {
-            e: Expr::var(format!("arg{}", i + 1)),
+        let slot = |i: usize, lg: bool| Sc {
+            e: Expr::var(formal(i + 1)),
             k: None,
             tn: None,
             lg,
@@ -3877,8 +3948,14 @@ impl<'a> Interp<'a> {
         let mut env = f.env.clone();
         let mut outs: Vec<String> = Vec::with_capacity(carry.len() + 1);
         for c in carry {
+            if c.loop_var {
+                // The body starts with the loop variable bound to the counter, and this slot
+                // only takes the value it has at the end of the trip.
+                outs.push(c.name.clone());
+                continue;
+            }
             let mut scs: Vec<Sc> = (c.first..c.first + c.len)
-                .map(|i| formal(i, (lgs >> i) & 1 != 0))
+                .map(|i| slot(i, (lgs >> i) & 1 != 0))
                 .collect();
             env.insert(
                 c.name.clone(),
@@ -3890,7 +3967,7 @@ impl<'a> Interp<'a> {
             outs.push(c.name.clone());
         }
         let nslots: usize = carry.iter().map(|c| c.len).sum();
-        let counter_sc = formal(nslots, false);
+        let counter_sc = slot(nslots, false);
         if let Some(c) = counter {
             env.insert(c.var.clone(), V::S(counter_sc.clone()));
         }
@@ -4334,6 +4411,9 @@ struct Carry {
     row: Option<bool>,
     first: usize,
     len: usize,
+    /// The variable of the `for` loop itself, carried for the value its body gave it. Every
+    /// trip starts with it bound to the counter, so the slot is only read after the last trip.
+    loop_var: bool,
 }
 
 /// One run of a loop body on the formals.
