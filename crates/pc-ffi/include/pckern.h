@@ -211,7 +211,14 @@ typedef struct pc_api_v1_t {
    *    "params":[{"name":"a","value":0.1}],          p(1), p(2), ... in order
    *    "state_names":["v","w"],                      one per state
    *    "init":[0,1],                                 one per state
-   *    "title":"text"}
+   *    "title":"text",
+   *    "entry":"f",                                  the function of a file to translate
+   *    "captured_as_params":true,                    or ["k","A"]; default false
+   *    "functions":[{"name":"sat","kind":"file","file":"sat.m","text":"..."},
+   *                 {"name":"g","kind":"anonymous","text":"@(x) k*x","captures":[...]},
+   *                 {"name":"h","kind":"alias","target":"sat"}]}
+   * A capture may add "orient":"row"|"col" (a vector is a column when missing)
+   * and "class":"double"|"logical". The options text is at most 8 MiB.
    * Every key is optional. A one-element list may be written as its item, as
    * MATLAB's jsonencode does. Any other key is PC_ERR_BAD_ARG. *result_json is NULL
    * unless set; free it with free_string. On PC_OK it is
@@ -219,8 +226,9 @@ typedef struct pc_api_v1_t {
    * A model the importer refuses (syntax, unsupported, undeclared, missingValue,
    * mismatch, nameCollision, tooLarge, noDynamics, xml) returns PC_ERR_MODEL and
    *   {"ok":false,"error":{"id":"phasecont:import:<kind>","kind":"<kind>",
-   *                        "message":"...","line":3,"col":9}}
-   * with line and col only when the error has a position. Nothing defaults to 0:
+   *                        "message":"...","line":3,"col":9,"file":"sat.m"}}
+   * with line and col only when the error has a position, and file only when
+   * the position is in one of the user's own functions (a text in "functions"). Nothing defaults to 0:
    * a missing initial value or an undeclared name is an error. The importers
    * read text and never run it. */
   int32_t (*import)(uint32_t format, const char *bytes, size_t len,
