@@ -680,15 +680,15 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
             testCase.bitOracle(m, @ifn_pu, 2, 0.5, 4);
         end
 
-        function aForLoopVariableAfterAnEmptyRangeIsEmptyInMatlab(testCase)
-            % What MATLAB does, so that the refusal of a read is a decision and not a guess.
+        function aForLoopVariableAfterAnEmptyRangeIsZeroByZeroInMatlab(testCase)
+            % Measured: MATLAB sets the loop variable to [] (0-by-0), also when it had a value.
             for k = 1:0 %#ok<*FORPF>
             end
-            testCase.verifyEqual(size(k), [1 0]);
+            testCase.verifyEqual(size(k), [0 0]);
             k = 7;
             for k = 1:0
             end
-            testCase.verifyEqual(size(k), [1 0]);
+            testCase.verifyEqual(size(k), [0 0]);
         end
 
         function aFunctionOnThePathIsReadAsText(testCase)
