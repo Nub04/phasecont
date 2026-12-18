@@ -16,6 +16,7 @@
 //! as the exact strings the engine took and wrote, because a JSON parse and print can
 //! change digits.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 use std::ptr;
@@ -1019,6 +1020,28 @@ fn compare_status(stored: &Value, new: &Value, notes: &mut Vec<String>) -> Statu
     }
 }
 
+/// The problem text that a replay sends to the engine for a run record (SPEC 8af-2). A run of
+/// 1.0.0 that was thinned has the key `thin` and no key `thin_rule`; it was thinned with the
+/// split rule that 1.0.1 calls rule 1, and the engine keeps other rows with its own default, so
+/// this adds `,"thin_rule":1` before the last `}`. The stored text is not changed, and any
+/// other problem, or a text that is not a JSON object, comes back as it is.
+pub fn replay_problem(problem: &str) -> Cow<'_, str> {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(problem) else {
+        return Cow::Borrowed(problem);
+    };
+    if !map.contains_key("thin") || map.contains_key("thin_rule") {
+        return Cow::Borrowed(problem);
+    }
+    let Some(last) = problem.rfind('}') else {
+        return Cow::Borrowed(problem);
+    };
+    Cow::Owned(format!(
+        "{},\"thin_rule\":1{}",
+        &problem[..last],
+        &problem[last..]
+    ))
+}
+
 fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> RunReport {
     let t0 = Instant::now();
     let mut report = RunReport {
@@ -1051,7 +1074,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
             }
         }
     } else {
-        match model.run(&rec.problem, rec.u0.data(), rec.p.data()) {
+        match model.run(&replay_problem(&rec.problem), rec.u0.data(), rec.p.data()) {
             Ok(new) => {
                 let stored_status: Value = serde_json::from_str(&rec.status).unwrap_or(Value::Null);
                 let new_status: Value = serde_json::from_str(&new.status).unwrap_or(Value::Null);
@@ -1544,5 +1567,47 @@ mod tests {
         let c = compare_status(&a, &b, &mut notes);
         assert!(!c.structure && !c.labels && !c.stops);
         assert_eq!(notes.len(), 3, "{notes:?}");
+    }
+
+    #[test]
+    fn a_thinned_run_of_1_0_0_replays_with_thin_rule_one_added_to_the_text() {
+        // The text of 1.0.0 has the thin key and no thin_rule key.
+        let old = r#"{"type":"IVP","tspan":[0,10],"options":{"rtol":1e-6},"thin":0.001}"#;
+        let new = replay_problem(old);
+        assert_eq!(
+            new,
+            r#"{"type":"IVP","tspan":[0,10],"options":{"rtol":1e-6},"thin":0.001,"thin_rule":1}"#
+        );
+        // The rest is byte for byte, and the result parses.
+        let v: Value = serde_json::from_str(&new).unwrap();
+        assert_eq!(v["thin_rule"], 1);
+        assert_eq!(v["thin"], 0.001);
+        // A trailing newline stays after the brace.
+        assert_eq!(
+            replay_problem("{\"thin\":0.5}\n"),
+            "{\"thin\":0.5,\"thin_rule\":1}\n"
+        );
+    }
+
+    #[test]
+    fn every_other_problem_replays_as_stored() {
+        for text in [
+            // A thin_rule entry says what it means, whatever its value.
+            r#"{"type":"IVP","tspan":[0,10],"thin":0.001,"thin_rule":2}"#,
+            r#"{"type":"IVP","tspan":[0,10],"thin":0.001,"thin_rule":1}"#,
+            r#"{"type":"IVP","tspan":[0,10],"thin":0.001,"thin_rule":3}"#,
+            // No thin entry.
+            r#"{"type":"IVP","tspan":[0,10]}"#,
+            r#"{"type":"EP","free":"a"}"#,
+            // Not a JSON object.
+            "[1,2]",
+            "not json",
+            "",
+        ] {
+            assert!(
+                matches!(replay_problem(text), Cow::Borrowed(t) if t == text),
+                "{text}"
+            );
+        }
     }
 }

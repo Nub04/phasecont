@@ -544,6 +544,51 @@ fn the_fixture_replays() {
     assert_eq!(report["pass"], true);
 }
 
+/// A thinned run that the real 1.0.0 toolbox saved on Windows (SPEC 8af-2). Its problem text
+/// has the `thin` key and no `thin_rule` key. 1.0.1 thins with another split rule, so a replay
+/// that sent the text as it is would keep 55 of the 58 stored rows. The replay adds
+/// `thin_rule` 1 and reproduces the file. The model uses only products and sums, so the bits
+/// do not depend on the platform.
+#[test]
+fn a_thinned_session_saved_by_version_100_replays() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/+fixtures/v100_thin.pcsession.json");
+    let s = Session::read(&path).unwrap();
+    assert_eq!(s.runs.len(), 1);
+    assert!(
+        s.runs[0].problem.contains(r#""thin":0.001"#),
+        "{}",
+        s.runs[0].problem
+    );
+    assert!(!s.runs[0].problem.contains("thin_rule"));
+    assert_eq!(s.runs[0].rows[0].rows(), 58);
+    let (c, report, err) = replay(&path, &[]);
+    assert_eq!(c, 0, "stderr: {err}\nreport: {report}");
+    assert_eq!(report["pass"], true);
+    assert_eq!(report["runs"][0]["identical"], true, "{report}");
+    // The same file with the rule of 1.0.1 written into the problem fails: 55 rows come back.
+    let mut s = s;
+    s.runs[0].problem = s.runs[0]
+        .problem
+        .replace(r#""thin":0.001"#, r#""thin":0.001,"thin_rule":2"#);
+    let file = write("v100_thin_rule2.pcsession.json", &s.to_text());
+    let (c, report, err) = replay(&file, &[]);
+    assert_eq!(c, 1, "stderr: {err}\nreport: {report}");
+    assert_eq!(report["runs"][0]["pass"], false);
+    let message = report["runs"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("58 points stored, 55 replayed"),
+        "{message}"
+    );
+    // With the rule of 1.0.0 written into it, it passes again.
+    s.runs[0].problem = s.runs[0]
+        .problem
+        .replace(r#""thin_rule":2"#, r#""thin_rule":1"#);
+    let file = write("v100_thin_rule1.pcsession.json", &s.to_text());
+    let (c, report, err) = replay(&file, &[]);
+    assert_eq!(c, 0, "stderr: {err}\nreport: {report}");
+}
+
 /// The file the MATLAB writer made from the fixture, named by `PC_REENCODED_SESSION`, decodes
 /// to the same bits as the fixture. SessionFormatTest.m writes it. This test is ignored in
 /// a plain `cargo test`; run it with `--ignored` after the MATLAB suite.

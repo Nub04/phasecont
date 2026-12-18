@@ -1,0 +1,67 @@
+{
+  "format": "phasecont-session",
+  "version": 2,
+  "created": "2026-12-18T11:52:46Z",
+  "engine": {
+    "name": "pckern",
+    "version": "0.0.0"
+  },
+  "platform": "win64",
+  "matlab": "2026b",
+  "precision": "f64",
+  "model": {
+    "name": "cand_a.ode",
+    "source": "par k=1\nx'=-k*x\ny'=x-2*y\ninit x=1,y=0\ndone\n",
+    "sha256": "4ffd212bd34ce918e425b7b310e22554bc051d504f33bc69a38f2df4b9a81589",
+    "evaluator": "jit"
+  },
+  "runs": [
+    {
+      "kind": "simulate",
+      "problem": "{\"type\":\"IVP\",\"tspan\":[0,10],\"options\":{},\"thin\":0.001}",
+      "type": "IVP",
+      "free": [],
+      "grid": [],
+      "n": 2,
+      "u0": {
+        "shape": [
+          1,
+          2
+        ],
+        "xor1": "Bj/wgA=="
+      },
+      "p": {
+        "shape": [
+          1,
+          1
+        ],
+        "xor1": "Bj/w"
+      },
+      "status": "{\"branches\":[{\"points\":58,\"specials\":[],\"stop\":\"End\",\"warnings\":[]}],\"codim2_labels\":[],\"kind\":\"IVP\",\"n\":2,\"state\":\"done\",\"stride\":3}",
+      "rows": [
+        {
+          "shape": [
+            58,
+            3
+          ],
+          "xor1": "gAA/jORYXFMqZhABqV7szSCTEA7d/H6tJpcQAy5nWXcA7BABTTUyzxCkEH/7WcFsc10QB8bMHYGtTCBIk6w3I6wg8uCssyjUIP5Y3MU6LSAsutTB2NMgfQ3jBtwYIHIGqzjSYSBzc0wMAAwgM4iDInQ5IBACwmRhgiAIVTYveMQgCGOcGyDcIAmNGKbzOSAIoiiD4YcgCc3FTmTxIAt+tuRygiAHuEIjjp8gCOzYN/ImIDi5Nf85SCB5mn9W9OwQATyZi9HMRhADUcUZYAKdEAFvfB6yPWEQAwNLzaNyKCBlmTFQCrcQB2ZKVm8BhyASz3UFQwsgLPqaYxuWILnRfPizKBABa4Ukym5sILEj4fO+uRAB4/dtw/qiEAd3iR37qT0QAdzwK4T6rSAy8HgPt2MgqG1uugTdIMOWPqOxoSB2QM+gHwQg3fyA1fAtEAd0yJPQAKwgDii/7gwbIAe9aUZ2TiABQmFPQHogArOujiKvIAbV2fJkVCC1jj3EtW4QARnfpo+apBAPbLcSyf4MEAdrMXSGhTEQP45qFaUVRhAGT7aHW0H4Bj/wEB+NPlP4FCggApaUTxe0INgDHniHtCAp00DQrW4gE1cACR5fIAy4pv8X7iA4RACWY7UgBz0bKrq3IAN+xG56eyADchUgvKkwfG9tlTggArsZKfHNIAJoG5KNASADPOM/xDIgBNPGVYMiIA3a9LtAzSAEOwwErR0gDZtp9UfIID14vGeguiA7dJTClRcgflXALfWRIB6yI34yzSAOvqzpD8ogFpxNIoB9IHVq3OUOICAXS2DOLUIQATnnaav8ZRAHe1urIbPiEAEJ68V3Gc0QHwhnKjpR5BAD0roQMR2tEAIsUdEBfpIgRvHOlPguIMNSNGh90RB+xdY7He2LEAIOu5Tip8IQAq1Hxmv0WBAOXx5k76O4EAYWsNlTLfEQArFnyYHWGhADv0NmsgMUEAMQfMcxD+0QDj0FrohNqxABowVavcoIED82ZkOywcgQA6xIYnBLCRABOPsTnCpdEAEaMHfxI7EQAoM3CRP8DBABwBENAcleEAcJi3vMuY4Q/mFrChjffRACjADP0FhwEDWizJVwo7QAAalZfXZDGygAgA7skrNk250AgDYBliKLGZaAAD+MSYjigui5IFupzR3HDRAD7jYrHiYmIHqsxxSvZSDD6p7FlZogHSmQQCF/ICfWfOGPPCAunSoek2og2kLjQZ1bIDeinm0HXCDSpSMBJ0MQA9vA9EdNICD1ebktmEQgVCwLG8auIE0Fz9bZriDRSIuuyoQgUTH4+nXbIDz2TXXBfRAf1i4EEv8wEB/qH0HqUhIQH+v1NwYBoiAmQTCrrK0gIRaq9rvfIGTot9eWHiAnckGuYksga18xyTWfEAFJSlprNRMQB7awW3gUEhABHwxUOUw/EA8TyytDetgQAeXnWcQ0pCD0Ssu2/s0gG+cJV+g/IODd5ev9sBAGIBEowRrPEAJk9T1yrlQQAca3NyTeRBAC8FPZMfSTEALkmIjGwMQQAUfve0eiNxAHg8/8C2NBEA2g/8DpYbkQAf4FM5ZWVRADgAuL/A8WED1G/WtrRcMQBYqTO8yAvBADK8d0aMYVEAMwHmMDhcgQA6WA8+M8/hABPAGzzWMIEAcPH+Ed5uoQAd0pbxnDKBAC8AW6+YLpEDV6v/etaPQAAbhSMdSKEVAAgAlIJT6N5z0AgDYPzfbyYUw="
+        }
+      ],
+      "specials": [
+        {
+          "shape": [
+            0,
+            3
+          ],
+          "f64le": ""
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "run": 1,
+      "branch": 1
+    }
+  ]
+}
