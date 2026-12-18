@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+### Fixed
+
+- Nullclines in the phase-plane app: each vertex that the 101-by-101 grid finds is now moved to the root of the true right-hand side on its grid edge by 34 bisection steps, so the lines lie on the zero set to about 1e-12 of the window instead of h^2 |f''|/|grad f|. A sign change through a pole or a jump (x' = 1/x - y, x' = heav(x - 0.5) - 0.3) is no longer drawn as a vertical line, because the value at the refined point does not shrink. A zero set without a sign change and a closed curve inside one cell are still not found. Drawing the nullclines takes 34 more batch evaluations (about 9 to 17 ms on the Morris-Lecar and a three-state model).
+
 ## 1.0.0 (2026-12-17)
 
 This release is 1.0.0. The release of 2026-11-04, first published as 1.0.0, is now 1.0.0-preview, a pre-release. The toolbox of both reports version 1.0.0.
