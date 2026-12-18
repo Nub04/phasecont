@@ -38,6 +38,10 @@ pub const MAX_CHAIN: u32 = 1000;
 pub const MAX_FUNCTION_TEXT: usize = 4 << 20;
 /// Deepest nesting of unknown `if` statements the merge walks.
 const MAX_DYN_NEST: usize = 24;
+/// Name of the variable that tells a `break` from a `continue` in the body of a loop function.
+const BRK: &str = "$brk";
+/// Most functions the loops of one model may be written as.
+pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
 
@@ -94,8 +98,16 @@ impl Sc {
 
 #[derive(Debug)]
 pub enum Why {
-    OneBranch { line: u32, col: u32 },
+    OneBranch {
+        line: u32,
+        col: u32,
+    },
     EmptyLoop,
+    /// Set inside a loop whose trip count depends on the state, `t` or a parameter.
+    DynLoop {
+        line: u32,
+        col: u32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +197,7 @@ enum Flow {
     Return,
 }
 
+#[derive(Clone)]
 pub(super) struct Ret {
     flag: Expr,
     outs: Vec<Option<V>>,
@@ -199,6 +212,9 @@ pub(super) struct Frame {
     pub(super) in_fn: bool,
     pub(super) dyn_depth: usize,
     pub(super) loops: Vec<usize>,
+    /// Set in the body of a loop that is written as functions: the length of `loops` while the
+    /// statements run directly in that body, where `break` and `continue` leave the trip.
+    pub(super) dynloop: Option<usize>,
     pub(super) ends: Vec<usize>,
     pub(super) ret: Option<Ret>,
     /// A caller further up has a pending `return`, so a call here may not run.
@@ -237,6 +253,15 @@ pub struct Interp<'a> {
     /// Fixed quantities made for the output variable of the entry function. One that only the
     /// equation reads is put back into the equation, so a scalar output prints as in 1.0.0.
     out_fixed: HashSet<String>,
+    /// Set when a `break` or `continue` was refused under a condition that depends on the state,
+    /// so the loop it belongs to can be translated as functions instead.
+    retry_dynamic: bool,
+    /// Loops written as functions so far; the `.ode` names count from it.
+    loop_no: usize,
+    /// The `.ode` names of the loop functions; the ones nothing reads are dropped at the end.
+    pub loop_fns: HashSet<String>,
+    /// Fixed quantities that are whole numbers (`n = round(y(1))`), so a range may end at one.
+    integral: HashSet<String>,
 }
 
 fn is_cmp(op: Bi) -> bool {
@@ -303,6 +328,10 @@ impl<'a> Interp<'a> {
             fdepth: HashMap::new(),
             budget: 0,
             out_fixed: HashSet::new(),
+            retry_dynamic: false,
+            loop_no: 0,
+            loop_fns: HashSet::new(),
+            integral: HashSet::new(),
         };
         let main_caps = Rc::new(caps_from(input.captures, input.capture_meta, None));
         let main = it.add_src(String::new(), input.text.to_string(), main_caps)?;
@@ -535,6 +564,9 @@ impl<'a> Interp<'a> {
             self.out_fixed.insert(name.clone());
         }
         self.fdepth.insert(name.clone(), d);
+        if self.is_integral(&sc.e) {
+            self.integral.insert(name.clone());
+        }
         self.fixed.push(Fixed {
             name: name.clone(),
             expr: sc.e.clone(),
@@ -816,6 +848,12 @@ impl<'a> Interp<'a> {
                     Why::EmptyLoop => {
                         format!("`{}` is empty because the loop ran zero times", p.0)
                     }
+                    Why::DynLoop { line, col } => format!(
+                        "`{}` is first set inside the loop at line {line}, column {col}, whose trip \
+                         count depends on the state, `t` or a parameter, and its value after that loop \
+                         is not translated; give it a value before the loop to carry it out",
+                        p.0
+                    ),
                 };
                 return Err(self.e(f, at, Kind::Undeclared, msg));
             }
@@ -1677,26 +1715,44 @@ impl<'a> Interp<'a> {
         s: Option<&Ex>,
         b: &Ex,
     ) -> Result<(f64, f64, f64)> {
+        let scs = self.range_scs(f, ex, a, s, b)?;
+        self.known_parts(f, ex, &scs)
+    }
+
+    /// The start, step and end of a range as scalars, known or not. A missing step is 1.
+    fn range_scs(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        a: &Ex,
+        s: Option<&Ex>,
+        b: &Ex,
+    ) -> Result<[Sc; 3]> {
         let av = self.eval(f, a)?;
         let sv = match s {
             Some(s) => Some(self.eval(f, s)?),
             None => None,
         };
         let bv = self.eval(f, b)?;
+        let lo = self.sc(f, ex.at, av)?;
+        let step = match sv {
+            Some(v) => self.sc(f, ex.at, v)?,
+            None => Sc::num(1.0)?,
+        };
+        let hi = self.sc(f, ex.at, bv)?;
+        Ok([lo, step, hi])
+    }
+
+    /// The parts of a range that must all be known whole numbers.
+    fn known_parts(&mut self, f: &Frame, ex: &Ex, scs: &[Sc; 3]) -> Result<(f64, f64, f64)> {
         let mut parts = [0.0; 3];
-        let vals = [Some(av), sv, Some(bv)];
         let whats = [
             "the start of a range",
             "the step of a range",
             "the end of a range",
         ];
-        for (i, v) in vals.into_iter().enumerate() {
-            let Some(v) = v else {
-                parts[i] = 1.0;
-                continue;
-            };
-            let sc = self.sc(f, ex.at, v)?;
-            let k = self.structural(f, ex.at, &sc, whats[i])?;
+        for (i, sc) in scs.iter().enumerate() {
+            let k = self.structural(f, ex.at, sc, whats[i])?;
             if k.fract() != 0.0 {
                 return Err(self.e(
                     f,
@@ -2188,6 +2244,7 @@ impl<'a> Interp<'a> {
             in_fn: f.in_fn,
             dyn_depth: f.dyn_depth,
             loops: Vec::new(),
+            dynloop: None,
             ends: Vec::new(),
             ret: None,
             ret_pending: f.ret.is_some() || f.ret_pending,
@@ -2325,6 +2382,7 @@ impl<'a> Interp<'a> {
             in_fn: f.in_fn,
             dyn_depth: f.dyn_depth,
             loops: Vec::new(),
+            dynloop: None,
             ends: Vec::new(),
             ret: None,
             ret_pending: f.ret.is_some() || f.ret_pending,
@@ -2469,6 +2527,7 @@ impl<'a> Interp<'a> {
                 in_fn: true,
                 dyn_depth: 0,
                 loops: Vec::new(),
+                dynloop: None,
                 ends: Vec::new(),
                 ret: None,
                 ret_pending: false,
@@ -2503,6 +2562,7 @@ impl<'a> Interp<'a> {
                 name: ode,
                 nparams: func.params.len(),
                 body: sc.e,
+                globals: false,
             });
         }
         Ok(())
@@ -2550,7 +2610,17 @@ impl<'a> Interp<'a> {
                 let Some(&base) = f.loops.last() else {
                     return Err(self.e(f, st.at, Kind::Syntax, format!("`{word}` outside a loop")));
                 };
+                if f.dynloop == Some(f.loops.len()) {
+                    // In the body of a loop that is written as functions, `break` and `continue`
+                    // leave the trip like a `return` leaves a function: the pending exits carry the
+                    // values of the carried variables, and `$brk` tells the two apart.
+                    if word == "break" {
+                        f.env.insert(BRK.to_string(), V::S(Sc::num(1.0)?));
+                    }
+                    return Ok(Flow::Return);
+                }
                 if f.dyn_depth > base {
+                    self.retry_dynamic = true;
                     return Err(self.e(
                         f,
                         st.at,
@@ -2569,6 +2639,16 @@ impl<'a> Interp<'a> {
                 })
             }
             Sk::Return => {
+                if f.dynloop.is_some() {
+                    return Err(self.e(
+                        f,
+                        st.at,
+                        Kind::Unsupported,
+                        "`return` inside a loop whose trip count depends on the state, `t` or a \
+                         parameter is not translated; set the result in the loop and leave it with \
+                         `break`",
+                    ));
+                }
                 if let Some(&first) = f.loops.first()
                     && f.dyn_depth > first
                 {
@@ -3208,6 +3288,37 @@ impl<'a> Interp<'a> {
         }
     }
 
+    // ---- loops ---------------------------------------------------------------------------
+
+    /// What a loop that may be restarted as functions must put back: the variables, the pending
+    /// returns, the nesting and the fixed quantities made so far.
+    fn snapshot(&self, f: &Frame, body: &[St]) -> Option<Snap> {
+        if f.in_fn || !has_break_or_continue(body) {
+            return None;
+        }
+        Some(Snap {
+            env: f.env.clone(),
+            ret: f.ret.clone(),
+            dyn_depth: f.dyn_depth,
+            loops: f.loops.len(),
+            ends: f.ends.len(),
+            fixed: self.fixed.len(),
+        })
+    }
+
+    fn rollback(&mut self, f: &mut Frame, s: Snap) {
+        f.env = s.env;
+        f.ret = s.ret;
+        f.dyn_depth = s.dyn_depth;
+        f.loops.truncate(s.loops);
+        f.ends.truncate(s.ends);
+        for q in self.fixed.drain(s.fixed..) {
+            self.fdepth.remove(&q.name);
+            self.out_fixed.remove(&q.name);
+            self.integral.remove(&q.name);
+        }
+    }
+
     fn exec_for(
         &mut self,
         f: &mut Frame,
@@ -3216,9 +3327,23 @@ impl<'a> Interp<'a> {
         range: &Ex,
         body: &[St],
     ) -> Result<Flow> {
+        let snap = self.snapshot(f, body);
         // The values of the loop are read once, before the first trip.
+        let mut parts: Option<[Sc; 3]> = None;
         let values: Vec<Sc> = if let Ek::Range(a, s, b) = &range.k {
-            let (lo, step, hi) = self.range_parts(f, range, a, s.as_deref(), b)?;
+            let scs = self.range_scs(f, range, a, s.as_deref(), b)?;
+            if scs.iter().any(|s| s.k.is_none()) {
+                return self.exec_dynamic(
+                    f,
+                    st,
+                    Loop::For {
+                        var,
+                        scs: Box::new(scs),
+                    },
+                    body,
+                );
+            }
+            let (lo, step, hi) = self.known_parts(f, range, &scs)?;
             let n = range_count(lo, step, hi);
             if n > MAX_LOOP_TRIPS as u64 {
                 return Err(self.e(
@@ -3228,6 +3353,7 @@ impl<'a> Interp<'a> {
                     format!("the loop runs {n} times, more than the limit of {MAX_LOOP_TRIPS}"),
                 ));
             }
+            parts = Some([Sc::num(lo)?, Sc::num(step)?, Sc::num(hi)?]);
             let mut v = Vec::with_capacity(n as usize);
             for i in 0..n {
                 v.push(Sc::num(lo + step * i as f64)?);
@@ -3262,6 +3388,7 @@ impl<'a> Interp<'a> {
                 }
             }
         };
+        let depth0 = f.loops.len();
         f.loops.push(f.dyn_depth);
         let mut result = Flow::Normal;
         let mut ran = false;
@@ -3277,12 +3404,27 @@ impl<'a> Interp<'a> {
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    f.loops.pop();
+                    let retry = std::mem::take(&mut self.retry_dynamic);
+                    f.loops.truncate(depth0);
+                    if retry && let (Some(s), Some(scs)) = (snap, parts) {
+                        // A `break` or `continue` under a condition that is not known now: the
+                        // loop runs again from its start, as functions.
+                        self.rollback(f, s);
+                        return self.exec_dynamic(
+                            f,
+                            st,
+                            Loop::For {
+                                var,
+                                scs: Box::new(scs),
+                            },
+                            body,
+                        );
+                    }
                     return Err(e);
                 }
             }
         }
-        f.loops.pop();
+        f.loops.truncate(depth0);
         if !ran {
             f.env.insert(
                 var.to_string(),
@@ -3293,51 +3435,526 @@ impl<'a> Interp<'a> {
     }
 
     fn exec_while(&mut self, f: &mut Frame, st: &St, cond: &Ex, body: &[St]) -> Result<Flow> {
+        let snap = self.snapshot(f, body);
+        let depth0 = f.loops.len();
         f.loops.push(f.dyn_depth);
         let mut trips = 0usize;
-        let r = loop {
+        enum End {
+            Done(Result<Flow>),
+            Dynamic,
+            Retry,
+        }
+        let end = loop {
             self.tick(f, st.at)?;
             let cv = self.eval(f, cond)?;
             let c = self.truth(f, cond.at, cv)?;
-            let Some(k) = c.k else {
-                break Err(self.e(
-                    f,
-                    cond.at,
-                    Kind::Unsupported,
-                    "a `while` loop is translated only when its condition is known when the \
-                     function is translated; the condition here depends on the state, `t` or a \
-                     parameter",
-                ));
+            // A condition that is not known now, or that reads a captured parameter, makes the
+            // rest of the loop a set of functions.
+            let Some(k) = c.k.filter(|_| c.tn.is_none()) else {
+                break End::Dynamic;
             };
-            if c.tn.is_some() {
-                break Err(self.e(
-                    f,
-                    cond.at,
-                    Kind::Unsupported,
-                    "a `while` condition that depends on a captured parameter is not translated",
-                ));
-            }
             if k == 0.0 {
-                break Ok(Flow::Normal);
+                break End::Done(Ok(Flow::Normal));
             }
             trips += 1;
             if trips > MAX_LOOP_TRIPS {
-                break Err(self.e(
+                break End::Done(Err(self.e(
                     f,
                     st.at,
                     Kind::TooLarge,
                     format!("the loop runs more than {MAX_LOOP_TRIPS} times"),
-                ));
+                )));
             }
             match self.exec_block(f, body) {
-                Ok(Flow::Break) => break Ok(Flow::Normal),
-                Ok(Flow::Return) => break Ok(Flow::Return),
+                Ok(Flow::Break) => break End::Done(Ok(Flow::Normal)),
+                Ok(Flow::Return) => break End::Done(Ok(Flow::Return)),
                 Ok(_) => {}
-                Err(e) => break Err(e),
+                Err(e) => {
+                    let retry = std::mem::take(&mut self.retry_dynamic);
+                    if retry && snap.is_some() {
+                        break End::Retry;
+                    }
+                    break End::Done(Err(e));
+                }
             }
         };
-        f.loops.pop();
-        r
+        f.loops.truncate(depth0);
+        match end {
+            End::Done(r) => r,
+            End::Dynamic => self.exec_dynamic(f, st, Loop::While(cond), body),
+            End::Retry => {
+                if let Some(s) = snap {
+                    self.rollback(f, s);
+                }
+                self.exec_dynamic(f, st, Loop::While(cond), body)
+            }
+        }
+    }
+
+    /// True when `e` is a whole number for every state, time and parameter.
+    fn is_integral(&self, e: &Expr) -> bool {
+        match &e.node {
+            Node::Num(v) => v.fract() == 0.0,
+            Node::Var(n) => self.integral.contains(n),
+            Node::Neg(a) => self.is_integral(a),
+            Node::Bin(Op::Add | Op::Sub | Op::Mul, a, b) => {
+                self.is_integral(a) && self.is_integral(b)
+            }
+            Node::Call(n, args) => {
+                matches!(n.as_str(), "flr" | "ceil" | "sign")
+                    || (n == "abs" && args.len() == 1 && self.is_integral(&args[0]))
+            }
+            Node::UserCall(n, _, _) => matches!(n.as_str(), "pc_fix" | "pc_round" | "pc_rnd"),
+            Node::If(_, a, b) => self.is_integral(a) && self.is_integral(b),
+            _ => false,
+        }
+    }
+
+    /// A loop whose trip count is not known when the function is translated, written as `.ode`
+    /// functions. One trip is one call: for each variable the loop changes, a function
+    /// `lpNvI(args)` takes the values of all the carried variables and returns the value of
+    /// variable I once the loop ends, `if(cond)then(lpNvI(next values))else(own value)`. The body
+    /// runs once on symbolic values, with the carried variables bound to the formals.
+    fn exec_dynamic(&mut self, f: &mut Frame, st: &St, lp: Loop<'_>, body: &[St]) -> Result<Flow> {
+        let at = st.at;
+        let (line, col) = line_col(&self.srcs[f.src].text, at);
+        let what = if matches!(lp, Loop::While(_)) {
+            "`while` loop"
+        } else {
+            "`for` loop"
+        };
+        if f.in_fn {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "a {what} whose trip count depends on the state, `t` or a parameter is not \
+                     translated inside a recursive function or inside another such loop"
+                ),
+            ));
+        }
+        // The parts of a `for` range: a known whole step, and a start and end that are whole.
+        let mut counter: Option<Counter> = None;
+        if let Loop::For { var, scs } = &lp {
+            let [lo, step, hi] = &**scs;
+            let Some(sk) = step.k else {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "the step of a range must be known when the function is translated; it \
+                     depends on the state, `t` or a parameter",
+                ));
+            };
+            if !sk.is_finite() || sk.fract() != 0.0 {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "a range with a non-integer endpoint or step is not translated: its element \
+                     count depends on MATLAB's rounding rule",
+                ));
+            }
+            if sk == 0.0 {
+                return Err(self.e(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "a range with the step 0 is not translated",
+                ));
+            }
+            let mut ends = Vec::with_capacity(2);
+            for (sc, name) in [(lo, "start"), (hi, "end")] {
+                if sc.k.is_some() {
+                    let k = self.whole(f, at, sc, &format!("the {name} of a range"))?;
+                    ends.push((Sc::num(k)?, false));
+                } else if self.is_integral(&sc.e) {
+                    ends.push((sc.clone(), true));
+                } else {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Unsupported,
+                        format!(
+                            "the {name} of this range depends on the state, `t` or a parameter, and \
+                             the number of trips is translated only when it is a whole number: \
+                             write it with `floor`, `ceil`, `round` or `fix`"
+                        ),
+                    ));
+                }
+            }
+            let (hi, hi_unknown) = ends.pop().unwrap_or((Sc::num(0.0)?, false));
+            let (lo, lo_unknown) = ends.pop().unwrap_or((Sc::num(0.0)?, false));
+            counter = Some(Counter {
+                var: var.to_string(),
+                lo,
+                step: sk,
+                hi,
+                guard: lo_unknown || hi_unknown,
+            });
+        }
+        // The variables the loop changes and that exist before it are carried.
+        let mut assigned: Vec<String> = Vec::new();
+        assigned_names(body, &mut assigned);
+        let loop_var = counter.as_ref().map(|c| c.var.clone());
+        let mut carry: Vec<Carry> = Vec::new();
+        let mut init: Vec<Sc> = Vec::new();
+        for n in assigned.iter() {
+            if Some(n) == loop_var.as_ref() || n == BRK {
+                continue;
+            }
+            let v = match f.env.get(n) {
+                Some(V::Poison(_)) => continue,
+                Some(v) => Some(v.clone()),
+                // A captured variable the loop updates starts as the captured value.
+                None => self.captured(f, at, n)?,
+            };
+            let Some(v) = v else { continue };
+            match v {
+                V::S(s) if !s.un => {
+                    carry.push(Carry {
+                        name: n.clone(),
+                        row: None,
+                        first: init.len(),
+                        len: 1,
+                    });
+                    init.push(s);
+                }
+                V::Vec(e, row) if e.iter().all(|s| !s.un) => {
+                    carry.push(Carry {
+                        name: n.clone(),
+                        row: Some(row),
+                        first: init.len(),
+                        len: e.len(),
+                    });
+                    init.extend(e);
+                }
+                _ => {
+                    return Err(self.e(
+                        f,
+                        at,
+                        Kind::Unsupported,
+                        format!(
+                            "`{n}` is changed inside a {what} whose trip count depends on the \
+                             state, `t` or a parameter, and it is not a number or a vector of \
+                             numbers that all have a value"
+                        ),
+                    ));
+                }
+            }
+        }
+        let nslots = init.len();
+        let nformals = nslots + usize::from(counter.is_some());
+        if nformals > 9 {
+            let names: Vec<&str> = carry.iter().map(|c| c.name.as_str()).collect();
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "this {what} carries {nformals} values ({}{}), and an `.ode` function takes at \
+                     most 9",
+                    names.join(", "),
+                    if counter.is_some() {
+                        " and the loop counter"
+                    } else {
+                        ""
+                    }
+                ),
+            ));
+        }
+        if self.loop_fns.len() + nslots > MAX_LOOP_FUNCTIONS {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!("the loops need more than {MAX_LOOP_FUNCTIONS} functions"),
+            ));
+        }
+        // The body runs once on the formals. A pass can lower the class flag of a variable
+        // (`done = 0` that later holds a comparison), and then it runs again.
+        let mask = |v: &[Sc]| {
+            v.iter()
+                .enumerate()
+                .fold(0u16, |m, (i, s)| m | (u16::from(s.lg) << i))
+        };
+        let mut lgs: u16 = mask(&init);
+        let pass = loop {
+            let pass = self.dyn_pass(f, st, &lp, counter.as_ref(), body, &carry, lgs)?;
+            let next = mask(&pass.next) & lgs;
+            if next == lgs {
+                break pass;
+            }
+            lgs = next;
+        };
+        let always = match pass.cond.k {
+            Some(k) if pass.cond.tn.is_none() => Some(k != 0.0),
+            _ => None,
+        };
+        // The variable of a `for` loop with known ends and at least one trip keeps its last value
+        // after the loop, so it is a result too.
+        let counter_out = counter.as_ref().is_some_and(|c| match (c.lo.k, c.hi.k) {
+            (Some(lo), Some(hi)) => range_count(lo, c.step, hi) > 0,
+            _ => false,
+        });
+        let nfuns = nslots + usize::from(counter_out);
+        if nfuns > 0 && always != Some(false) {
+            let mut no = self.loop_no;
+            let names = loop {
+                no += 1;
+                let names: Vec<String> = (1..=nfuns).map(|i| format!("lp{no}v{i}")).collect();
+                if names.iter().all(|n| {
+                    let l = n.to_ascii_lowercase();
+                    !self.used.contains(&l) && !self.idents.contains(&l)
+                }) {
+                    break names;
+                }
+            };
+            self.loop_no = no;
+            for n in &names {
+                self.used.insert(n.to_ascii_lowercase());
+                self.loop_fns.insert(n.clone());
+            }
+            let loc = |it: &Interp<'a>, e: ImportError| it.locate(f, at, e);
+            let nan = |it: &Interp<'a>| -> Result<Expr> {
+                Expr::bin(Op::Div, Expr::num(0.0)?, Expr::num(0.0)?)
+                    .map_err(|e| it.locate(f, at, e))
+            };
+            // The arguments of the next trip, and of the first one.
+            let mut next_args: Vec<Expr> = pass.next.iter().map(|s| s.e.clone()).collect();
+            let mut init_args: Vec<Expr> = init.iter().map(|s| s.e.clone()).collect();
+            if let Some(c) = &counter {
+                let k = Expr::var(format!("arg{nformals}"));
+                let step = Expr::num(c.step).map_err(|e| loc(self, e))?;
+                next_args.push(Expr::bin(Op::Add, k, step).map_err(|e| loc(self, e))?);
+                init_args.push(c.lo.e.clone());
+            }
+            // A condition that is a plain number, not a comparison, is NaN-checked: MATLAB raises
+            // an error for a NaN there. The same goes for a range end that can be NaN.
+            let cond_guard: Option<Expr> = match (&pass.cond, always) {
+                (c, None) if !c.lg => {
+                    Some(Expr::bin(Op::Eq, c.e.clone(), c.e.clone()).map_err(|e| loc(self, e))?)
+                }
+                _ => None,
+            };
+            let range_guard: Option<Expr> = match &counter {
+                Some(c) if c.guard => {
+                    let mut g: Option<Expr> = None;
+                    for sc in [&c.lo, &c.hi] {
+                        if sc.k.is_none() {
+                            let one = Expr::bin(Op::Eq, sc.e.clone(), sc.e.clone())
+                                .map_err(|e| loc(self, e))?;
+                            g = Some(match g {
+                                None => one,
+                                Some(p) => Expr::bin(Op::And, p, one).map_err(|e| loc(self, e))?,
+                            });
+                        }
+                    }
+                    g
+                }
+                _ => None,
+            };
+            for i in 0..nfuns {
+                let call = Expr::user_call(names[i].clone(), next_args.clone(), true)
+                    .map_err(|e| loc(self, e))?;
+                // What the function returns when the loop leaves by `break`, and when the
+                // condition fails. The counter is the loop variable of the last trip.
+                let (at_break, at_end) = if i < nslots {
+                    (pass.next[i].e.clone(), Expr::var(format!("arg{}", i + 1)))
+                } else {
+                    let step = Expr::num(counter.as_ref().map_or(1.0, |c| c.step))
+                        .map_err(|e| loc(self, e))?;
+                    let k = Expr::var(format!("arg{nformals}"));
+                    (
+                        k.clone(),
+                        Expr::bin(Op::Sub, k, step).map_err(|e| loc(self, e))?,
+                    )
+                };
+                let after = match &pass.brk {
+                    Some(b) => Expr::cond(b.clone(), at_break, call).map_err(|e| loc(self, e))?,
+                    None => call,
+                };
+                let inner = if always == Some(true) {
+                    after
+                } else {
+                    Expr::cond(pass.cond.e.clone(), after, at_end).map_err(|e| loc(self, e))?
+                };
+                let body_e = match &cond_guard {
+                    Some(g) => {
+                        Expr::cond(g.clone(), inner, nan(self)?).map_err(|e| loc(self, e))?
+                    }
+                    None => inner,
+                };
+                self.functions.push(OdeFunction {
+                    name: names[i].clone(),
+                    nparams: nformals,
+                    body: body_e,
+                    globals: true,
+                });
+            }
+            self.warn(format!(
+                "the {what} at line {line}, column {col} has a trip count that depends on the \
+                 state, `t` or a parameter, so it is written as the `.ode` functions {} (one for \
+                 each variable it changes; each runs the whole loop, so it costs one run per \
+                 variable that is used afterwards). The model runs on the JIT only: AOT C refuses \
+                 recursion and the GPU stack holds 4096 trips. A loop that does not end stops with \
+                 an engine error after 1000000 trips, and a NaN in its condition or range is an \
+                 engine error where MATLAB raises its own",
+                names.join(", ")
+            ));
+            // After the loop each carried variable is the call, kept as a quantity so the loop
+            // runs once however often the variable is read.
+            let mut results: Vec<Sc> = Vec::with_capacity(nfuns);
+            for (i, name) in names.iter().enumerate() {
+                let call = Expr::user_call(name.clone(), init_args.clone(), true)
+                    .map_err(|e| loc(self, e))?;
+                let e = match &range_guard {
+                    Some(g) => Expr::cond(g.clone(), call, nan(self)?).map_err(|e| loc(self, e))?,
+                    None => call,
+                };
+                results.push(Sc {
+                    e,
+                    k: None,
+                    tn: None,
+                    lg: i < nslots && (lgs >> i) & 1 != 0,
+                    un: false,
+                });
+            }
+            if counter_out && let Some(v) = &loop_var {
+                let sc = results[nslots].clone();
+                let sc = self.hoist(f, at, v, true, true, sc)?;
+                f.env.insert(v.clone(), V::S(sc));
+            }
+            for c in &carry {
+                let mut vals: Vec<Sc> = Vec::with_capacity(c.len);
+                for sc in &results[c.first..c.first + c.len] {
+                    vals.push(self.hoist(f, at, &c.name, c.row.is_none(), true, sc.clone())?);
+                }
+                let v = match c.row {
+                    None => V::S(vals.remove(0)),
+                    Some(row) => V::Vec(vals, row),
+                };
+                f.env.insert(c.name.clone(), v);
+            }
+        }
+        // A variable first set in the loop, and the loop variable, have no value after it.
+        let poison = |n: &str| V::Poison(Rc::new((n.to_string(), Why::DynLoop { line, col })));
+        for n in &assigned {
+            if n != BRK && !f.env.contains_key(n) {
+                f.env.insert(n.clone(), poison(n));
+            }
+        }
+        if let Some(v) = loop_var
+            && !(counter_out && always != Some(false))
+        {
+            f.env.insert(v.clone(), poison(&v));
+        }
+        Ok(Flow::Normal)
+    }
+
+    /// Runs the condition and the body of a loop once, with the carried variables bound to the
+    /// formals `arg1`, `arg2`, ... of the loop functions.
+    #[allow(clippy::too_many_arguments)]
+    fn dyn_pass(
+        &mut self,
+        f: &Frame,
+        st: &St,
+        lp: &Loop<'_>,
+        counter: Option<&Counter>,
+        body: &[St],
+        carry: &[Carry],
+        lgs: u16,
+    ) -> Result<Pass> {
+        let at = st.at;
+        let formal = |i: usize, lg: bool| Sc {
+            e: Expr::var(format!("arg{}", i + 1)),
+            k: None,
+            tn: None,
+            lg,
+            un: false,
+        };
+        let mut env = f.env.clone();
+        let mut outs: Vec<String> = Vec::with_capacity(carry.len() + 1);
+        for c in carry {
+            let mut scs: Vec<Sc> = (c.first..c.first + c.len)
+                .map(|i| formal(i, (lgs >> i) & 1 != 0))
+                .collect();
+            env.insert(
+                c.name.clone(),
+                match c.row {
+                    None => V::S(scs.remove(0)),
+                    Some(row) => V::Vec(scs, row),
+                },
+            );
+            outs.push(c.name.clone());
+        }
+        let nslots: usize = carry.iter().map(|c| c.len).sum();
+        let counter_sc = formal(nslots, false);
+        if let Some(c) = counter {
+            env.insert(c.var.clone(), V::S(counter_sc.clone()));
+        }
+        env.insert(BRK.to_string(), V::S(Sc::num(0.0)?));
+        outs.push(BRK.to_string());
+        let mut g = Frame {
+            env,
+            src: f.src,
+            caps: f.caps.clone(),
+            hoist: false,
+            in_fn: true,
+            dyn_depth: 0,
+            loops: vec![0],
+            dynloop: Some(1),
+            ends: Vec::new(),
+            ret: None,
+            ret_pending: false,
+            outs,
+            depth: f.depth,
+        };
+        let cond = match (lp, counter) {
+            (Loop::While(c), _) => {
+                let cv = self.eval(&mut g, c)?;
+                self.truth(&g, c.at, cv)?
+            }
+            (Loop::For { .. }, Some(c)) => {
+                let op = if c.step > 0.0 { Op::Le } else { Op::Ge };
+                let e = Expr::bin(op, counter_sc.e.clone(), c.hi.e.clone())
+                    .map_err(|e| self.locate(f, at, e))?;
+                let mut s = Sc::sym(e);
+                s.lg = true;
+                s
+            }
+            _ => return Err(self.e(f, at, Kind::Unsupported, "a loop without a range")),
+        };
+        self.exec_block(&mut g, body)?;
+        let mut finals = self.final_outs(&mut g, at)?;
+        let brk = match finals.pop().flatten() {
+            Some(V::S(s)) if s.k == Some(0.0) => None,
+            Some(V::S(s)) => Some(s.e),
+            _ => None,
+        };
+        let mut next: Vec<Sc> = Vec::with_capacity(nslots);
+        for (c, v) in carry.iter().zip(finals) {
+            let bad = |it: &Interp<'a>, why: &str| {
+                it.e(
+                    f,
+                    at,
+                    Kind::Mismatch,
+                    format!("`{}` {why} in the body of this loop", c.name),
+                )
+            };
+            match (c.row, v) {
+                (None, Some(V::S(s))) if !s.un => next.push(s),
+                (Some(row), Some(V::Vec(e, r)))
+                    if r == row && e.len() == c.len && e.iter().all(|s| !s.un) =>
+                {
+                    next.extend(e)
+                }
+                (_, None) => return Err(bad(self, "has no value at the end of a trip")),
+                _ => return Err(bad(self, "changes its length or its kind")),
+            }
+        }
+        Ok(Pass { cond, brk, next })
     }
 
     // ---- the entry -----------------------------------------------------------------------
@@ -3418,6 +4035,7 @@ impl<'a> Interp<'a> {
             in_fn: false,
             dyn_depth: 0,
             loops: Vec::new(),
+            dynloop: None,
             ends: Vec::new(),
             ret: None,
             ret_pending: false,
@@ -3518,6 +4136,7 @@ impl<'a> Interp<'a> {
             name: name.to_string(),
             nparams,
             body,
+            globals: false,
         });
     }
 }
@@ -3631,4 +4250,97 @@ fn has_ctl(body: &[St]) -> bool {
         }
         _ => false,
     })
+}
+
+/// Names a block assigns, in the order of their first assignment (`x`, `x(i)`, `[a, b]`, the
+/// variable of a nested `for`).
+fn assigned_names(body: &[St], out: &mut Vec<String>) {
+    let add = |n: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    };
+    for st in body {
+        match &st.k {
+            Sk::Assign { lhs, .. } => {
+                for l in lhs {
+                    if let Some(n) = &l.name {
+                        add(n, out);
+                    }
+                }
+            }
+            Sk::If { arms, els } => {
+                for (_, b) in arms {
+                    assigned_names(b, out);
+                }
+                if let Some(b) = els {
+                    assigned_names(b, out);
+                }
+            }
+            Sk::For { var, body, .. } => {
+                add(var, out);
+                assigned_names(body, out);
+            }
+            Sk::While { body, .. } => assigned_names(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// True when a block holds a `break` or a `continue` anywhere.
+fn has_break_or_continue(body: &[St]) -> bool {
+    body.iter().any(|st| match &st.k {
+        Sk::Break | Sk::Continue => true,
+        Sk::If { arms, els } => {
+            arms.iter().any(|(_, b)| has_break_or_continue(b))
+                || els.as_deref().is_some_and(has_break_or_continue)
+        }
+        Sk::For { body, .. } | Sk::While { body, .. } => has_break_or_continue(body),
+        _ => false,
+    })
+}
+
+/// What a loop restarted as functions must put back.
+struct Snap {
+    env: HashMap<String, V>,
+    ret: Option<Ret>,
+    dyn_depth: usize,
+    loops: usize,
+    ends: usize,
+    fixed: usize,
+}
+
+/// The kind of loop that is written as functions.
+enum Loop<'x> {
+    While(&'x Ex),
+    For { var: &'x str, scs: Box<[Sc; 3]> },
+}
+
+/// The counter of a `for` loop that is written as functions: whole, known step, and ends that
+/// are known or whole numbers of the state, `t` or a parameter.
+struct Counter {
+    var: String,
+    lo: Sc,
+    step: f64,
+    hi: Sc,
+    /// An end can be NaN, so the call is checked.
+    guard: bool,
+}
+
+/// A variable the loop carries from one trip to the next: a scalar, or a vector whose elements
+/// take `len` slots from `first`.
+struct Carry {
+    name: String,
+    row: Option<bool>,
+    first: usize,
+    len: usize,
+}
+
+/// One run of a loop body on the formals.
+struct Pass {
+    cond: Sc,
+    /// The exit flag of the trip: 1 when a `break` ran. `None` when the body has none.
+    brk: Option<Expr>,
+    /// The value of every carried slot at the end of the trip, or at the `break`.
+    next: Vec<Sc>,
 }
