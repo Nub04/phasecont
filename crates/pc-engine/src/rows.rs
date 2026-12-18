@@ -5,6 +5,23 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// The split rule of the thinning search (SPEC section 8af-2). A segment that fails is split
+/// at one row, and the rule says which.
+///
+/// `WorstRow` is the rule of 1.0.0: split at the row with the largest error. `MiddleHalf` is
+/// the rule of 1.0.1: split at the worst row when it lies in the middle half of the segment,
+/// and at the midpoint otherwise, so each half has at most 3/4 of the rows. The two keep
+/// different rows on some runs, so a session that holds a thinned run replays only with the
+/// rule that made it (the problem key `thin_rule`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThinRule {
+    /// The rule of 1.0.0 (`"thin_rule": 1`).
+    WorstRow,
+    /// The rule of 1.0.1 (`"thin_rule": 2`), the default.
+    #[default]
+    MiddleHalf,
+}
+
 /// Rows of `stride` values each, stored end to end.
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
@@ -68,16 +85,16 @@ impl Rows {
     /// `cancel` is the run's cancel flag. If it is already set when the thinning starts, the
     /// thinning runs in full. If it is clear then and gets set during the thinning, the
     /// thinning stops and keeps every row of the segments it has not finished (see
-    /// `thin_mask_cancel`).
-    pub(crate) fn thin_cancel(&mut self, tol: f64, cancel: &AtomicBool) -> usize {
-        let keep = thin_mask_cancel(&self.data, self.stride, tol, cancel);
+    /// `thin_mask_cancel_rule`).
+    pub(crate) fn thin_cancel(&mut self, tol: f64, rule: ThinRule, cancel: &AtomicBool) -> usize {
+        let keep = thin_mask_cancel_rule(&self.data, self.stride, tol, rule, cancel);
         self.compact(&keep)
     }
 
-    /// `thin_cancel` for a flag that is never set.
+    /// `thin_cancel` with the rule of 1.0.1 and a flag that is never set.
     #[cfg(test)]
     pub(crate) fn thin(&mut self, tol: f64) -> usize {
-        self.thin_cancel(tol, &AtomicBool::new(false))
+        self.thin_cancel(tol, ThinRule::MiddleHalf, &AtomicBool::new(false))
     }
 
     /// Moves the rows with `keep[k]` set to the front, in order, and shrinks the buffer.
@@ -127,24 +144,48 @@ fn spans(data: &[f64], w: usize) -> Vec<f64> {
 /// Rows between two reads of the cancel flag inside one scan.
 const SCAN_CHUNK: usize = 1 << 16;
 
-/// `thin_mask_cancel` for a flag that is never set.
+/// `thin_mask_cancel` with the rule of 1.0.1 and a flag that is never set.
 #[cfg(test)]
 fn thin_mask(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
     thin_mask_cancel(data, w, tol, &AtomicBool::new(false))
 }
 
-/// `thin_mask_counted` with the run's cancel flag, read with relaxed loads.
+/// `thin_mask_cancel_rule` with the rule of 1.0.1.
+#[cfg(test)]
 fn thin_mask_cancel(data: &[f64], w: usize, tol: f64, cancel: &AtomicBool) -> Vec<bool> {
-    thin_mask_counted(data, w, tol, &mut || cancel.load(Ordering::Relaxed)).0
+    thin_mask_cancel_rule(data, w, tol, ThinRule::MiddleHalf, cancel)
+}
+
+/// `thin_mask_rule` with the rule of 1.0.1.
+#[cfg(test)]
+fn thin_mask_counted(
+    data: &[f64],
+    w: usize,
+    tol: f64,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> (Vec<bool>, usize) {
+    thin_mask_rule(data, w, tol, ThinRule::MiddleHalf, cancelled)
+}
+
+/// `thin_mask_rule` with the run's cancel flag, read with relaxed loads.
+fn thin_mask_cancel_rule(
+    data: &[f64],
+    w: usize,
+    tol: f64,
+    rule: ThinRule,
+    cancel: &AtomicBool,
+) -> Vec<bool> {
+    thin_mask_rule(data, w, tol, rule, &mut || cancel.load(Ordering::Relaxed)).0
 }
 
 /// Which rows of `data` (rows of `w` values, column 0 is t) the thinning rule of SPEC section
 /// 8af-2 keeps. The first and last rows are kept, and so is every row with a non-finite value
 /// together with the rows next to it. Between those, a Ramer-Douglas-Peucker search on an
 /// explicit stack drops every row of a segment that the linear interpolation in t between the
-/// segment ends reproduces within `tol` times the span of each column, and otherwise keeps
-/// the worst row, or the midpoint when the worst row is in the outer quarters of the segment,
-/// and searches the two halves.
+/// segment ends reproduces within `tol` times the span of each column, and otherwise keeps one
+/// row and searches the two halves. `rule` picks that row: the worst row for `WorstRow` (the
+/// rule of 1.0.0), and for `MiddleHalf` the worst row, or the midpoint when the worst row is
+/// in the outer quarters of the segment.
 ///
 /// `cancelled` reports the cancel flag. It is read once at the start. If it is already set
 /// then, the search runs in full. Otherwise it is read at each stack pop and every
@@ -152,10 +193,11 @@ fn thin_mask_cancel(data: &[f64], w: usize, tol: f64, cancel: &AtomicBool) -> Ve
 /// row of the segment it is scanning and of every segment on the stack, and returns. A row is
 /// dropped only when its whole segment passed, so the guarantee holds either way. Also
 /// returns the number of interior rows scanned.
-fn thin_mask_counted(
+fn thin_mask_rule(
     data: &[f64],
     w: usize,
     tol: f64,
+    rule: ThinRule,
     cancelled: &mut dyn FnMut() -> bool,
 ) -> (Vec<bool>, usize) {
     let n = data.len() / w;
@@ -227,10 +269,13 @@ fn thin_mask_counted(
             }
         }
         if !pass {
-            // Keep the worst row when it lies in the middle half of the segment, else the
-            // midpoint, so each half has at most 3/4 of the rows and the depth is O(log n).
+            // `WorstRow` keeps the worst row, as 1.0.0 did. `MiddleHalf` keeps it when it lies
+            // in the middle half of the segment, else the midpoint, so each half has at most
+            // 3/4 of the rows and the depth is O(log n).
             let quarter = (b - a).div_ceil(4);
-            let m = if worst_k >= a + quarter && worst_k <= b - quarter {
+            let m = if rule == ThinRule::WorstRow
+                || (worst_k >= a + quarter && worst_k <= b - quarter)
+            {
                 worst_k
             } else {
                 a + (b - a) / 2
@@ -633,5 +678,186 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The thinning function of v1.0.0 (`thin_mask` of `crates/pc-engine/src/rows.rs` at the
+    /// tag v1.0.0), copied as it was apart from its name and its indent. `ThinRule::WorstRow`
+    /// has to keep the rows it keeps.
+    fn thin_mask_v100(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
+        let n = data.len() / w;
+        let mut keep = vec![false; n];
+        if n == 0 {
+            return keep;
+        }
+        keep[0] = true;
+        keep[n - 1] = true;
+        for (k, r) in data.chunks_exact(w).enumerate() {
+            if r.iter().any(|v| !v.is_finite()) {
+                keep[k.saturating_sub(1)..(k + 2).min(n)].fill(true);
+            }
+        }
+        let span = spans(data, w);
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        let mut a = 0;
+        for (b, &kp) in keep.iter().enumerate().skip(1) {
+            if kp {
+                if b > a + 1 {
+                    stack.push((a, b));
+                }
+                a = b;
+            }
+        }
+        let row = |k: usize| &data[k * w..(k + 1) * w];
+        while let Some((a, b)) = stack.pop() {
+            let (ra, rb) = (row(a), row(b));
+            let dt = rb[0] - ra[0];
+            let mut pass = true;
+            let (mut worst, mut worst_k) = (f64::NEG_INFINITY, a + 1);
+            for k in a + 1..b {
+                let rk = row(k);
+                let f = (rk[0] - ra[0]) / dt;
+                let mut r = f64::NEG_INFINITY;
+                for j in 1..w {
+                    let v = ra[j] + f * (rb[j] - ra[j]);
+                    let e = (v - rk[j]).abs();
+                    // A NaN error fails. The bound is never NaN: tol is finite and every span
+                    // is positive.
+                    if e.is_nan() || e > tol * span[j] {
+                        pass = false;
+                    }
+                    let q = e / span[j];
+                    if q > r || q.is_nan() {
+                        r = if q.is_nan() { f64::INFINITY } else { q };
+                    }
+                }
+                if r > worst {
+                    worst = r;
+                    worst_k = k;
+                }
+            }
+            if !pass {
+                keep[worst_k] = true;
+                if worst_k > a + 1 {
+                    stack.push((a, worst_k));
+                }
+                if b > worst_k + 1 {
+                    stack.push((worst_k, b));
+                }
+            }
+        }
+        keep
+    }
+
+    /// The mask of the rule of 1.0.0 through the code that has both rules.
+    fn thin_mask_worst(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
+        thin_mask_cancel_rule(data, w, tol, ThinRule::WorstRow, &AtomicBool::new(false))
+    }
+
+    #[test]
+    fn rule_one_keeps_the_rows_of_1_0_0_on_the_nine_row_example() {
+        // The example of `a_worst_row_outside_the_middle_half_splits_at_the_midpoint`: the
+        // rule of 1.0.0 keeps rows 0, 1, 2 and 8, the rule of 1.0.1 also keeps row 4.
+        let d = column(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let old = thin_mask_v100(&d, 2, 1e-3);
+        assert_eq!(kept_indices(&old), vec![0, 1, 2, 8]);
+        let worst = thin_mask_worst(&d, 2, 1e-3);
+        assert_eq!(worst, old);
+        assert_eq!(kept_indices(&thin_mask(&d, 2, 1e-3)), vec![0, 1, 2, 4, 8]);
+        // The same through `Rows`, which the run uses.
+        let mut r = Rows::new(2);
+        r.data = d.clone();
+        assert_eq!(
+            r.thin_cancel(1e-3, ThinRule::WorstRow, &AtomicBool::new(false)),
+            4
+        );
+        let mut r = Rows::new(2);
+        r.data = d;
+        assert_eq!(
+            r.thin_cancel(1e-3, ThinRule::MiddleHalf, &AtomicBool::new(false)),
+            5
+        );
+    }
+
+    #[test]
+    fn rule_one_equals_the_function_of_1_0_0_on_varied_signals() {
+        let mut g = Lcg(2026_1218);
+        let mut differ = 0;
+        for round in 0..6 {
+            let n = 300 + 600 * round;
+            let mut t = 0.0;
+            let mut rnd = Vec::new();
+            let mut osc = Vec::new();
+            let mut dec = Vec::new();
+            let mut spiral = Vec::new();
+            let mut sparse = Vec::new();
+            for k in 0..n {
+                t += 0.5 + g.next();
+                rnd.extend([t, g.next(), g.next() * 100.0 - 50.0]);
+                let u = k as f64 * 0.03 + (k % 5) as f64 * 1e-4;
+                osc.extend([u, (1.0 + 0.01 * u) * (3.0 * u).sin(), (0.2 * u).cos()]);
+                dec.extend([u, (-0.03 * u).exp() * (7.0 * u).sin(), u.sqrt()]);
+                spiral.extend([u, (-0.05 * u).exp() * u.cos(), (-0.05 * u).exp() * u.sin()]);
+                // Mostly flat, with a spike every 97 rows.
+                sparse.extend([u, if k % 97 == 3 { 1.0 } else { 0.0 }, (0.5 * u).sin()]);
+            }
+            let mut bad = osc.clone();
+            for at in [n / 7, n / 3, n / 2 + 1, n - 5] {
+                bad[at * 3 + 1] = f64::NAN;
+            }
+            bad[(n / 5) * 3 + 2] = f64::INFINITY;
+            let decay = decaying_oscillation(n);
+            for data in [&rnd, &osc, &dec, &spiral, &sparse, &bad, &decay] {
+                for tol in [1e-1, 1e-2, 1e-4, 1e-8] {
+                    let old = thin_mask_v100(data, 3, tol);
+                    let worst = thin_mask_worst(data, 3, tol);
+                    assert_eq!(worst, old, "round {round}, tol {tol}");
+                    // A cancel flag that is set before the thinning starts changes nothing, and
+                    // the guarantee holds on the rule of 1.0.0 as on the rule of 1.0.1.
+                    assert_mask_guarantee(data, 3, tol, &worst);
+                    let set = AtomicBool::new(true);
+                    assert_eq!(
+                        thin_mask_cancel_rule(data, 3, tol, ThinRule::WorstRow, &set),
+                        old
+                    );
+                    if thin_mask(data, 3, tol) != old {
+                        differ += 1;
+                    }
+                }
+            }
+        }
+        // The two rules keep different rows on some of these signals, so the test would
+        // fail if `WorstRow` ran the new rule.
+        assert!(differ > 0, "no signal separates the two rules");
+    }
+
+    #[test]
+    fn a_cancel_during_the_thinning_keeps_the_guarantee_under_rule_one() {
+        let full = chirp(20_000);
+        let tol = 1e-4;
+        let whole = thin_mask_worst(&full, 3, tol);
+        let kept_whole = whole.iter().filter(|&&k| k).count();
+        assert!(kept_whole < 20_000);
+        for fire in [2usize, 3, 10, 50, 400] {
+            let mut calls = 0;
+            let (keep, _) = thin_mask_rule(&full, 3, tol, ThinRule::WorstRow, &mut || {
+                calls += 1;
+                calls >= fire
+            });
+            assert_mask_guarantee(&full, 3, tol, &keep);
+            assert!(
+                whole.iter().zip(&keep).all(|(&w, &k)| !w || k),
+                "fire {fire}"
+            );
+        }
+        // A long scan is cut within one chunk on this rule too.
+        let long = chirp(400_000);
+        let mut calls = 0;
+        let (keep, scanned) = thin_mask_rule(&long, 3, 1e-6, ThinRule::WorstRow, &mut || {
+            calls += 1;
+            calls >= 3
+        });
+        assert_eq!(calls, 3, "no check after the cancel");
+        assert!(scanned <= SCAN_CHUNK, "scanned {scanned}");
+        assert!(keep.iter().all(|&k| k));
     }
 }

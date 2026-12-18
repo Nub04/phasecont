@@ -11,7 +11,7 @@ use pc_engine::{
     HOM_CURVE_LABELS, HOPF_CURVE_LABELS, HomStart, HomStartKind, HopfStart, IvpOptions,
     LP_CURVE_LABELS, LPC_CURVE_LABELS, MAP_LP_CURVE_LABELS, MAP_NS_CURVE_LABELS,
     MAP_PD_CURVE_LABELS, ModelSource, NCOL_RANGE, NS_CURVE_LABELS, Options, PD_CURVE_LABELS,
-    PdStart, RootOptions, RunKind, RunSpec,
+    PdStart, RootOptions, RunKind, RunSpec, ThinRule,
 };
 use pc_engine::{DdeFloquetOptions, DdeHopfExtras, DdeMeshAdapt};
 use pc_ir::IrModel;
@@ -284,6 +284,9 @@ pub struct Problem {
     /// The tolerance of the `thin` key of an IVP run (SPEC 8af-2), `None` when it keeps
     /// every row.
     pub thin: Option<f64>,
+    /// The split rule of the thinning, from the key `thin_rule` (SPEC 8af-2): 1 is the rule of
+    /// 1.0.0 and 2 the rule of 1.0.1. 2 when the key is missing. It needs the key `thin`.
+    pub thin_rule: ThinRule,
 }
 
 impl Problem {
@@ -311,6 +314,7 @@ impl Problem {
                 opts: opts.clone(),
                 n_aux: self.n_aux,
                 thin: self.thin,
+                thin_rule: self.thin_rule,
             },
             (Kind::Iter, ..) if let Some(n) = self.iter => RunKind::Iter {
                 n,
@@ -620,6 +624,7 @@ pub fn parse_problem(v: &Value, ir: &IrModel, mode: Mode) -> Result<Problem, Str
             "iterate",
             "aux",
             "thin",
+            "thin_rule",
         ],
         "",
     )?;
@@ -690,6 +695,9 @@ pub fn parse_problem(v: &Value, ir: &IrModel, mode: Mode) -> Result<Problem, Str
     }
     if top.contains_key("thin") {
         return Err(THIN_REFUSAL.into());
+    }
+    if top.contains_key("thin_rule") {
+        return Err(THIN_RULE_REFUSAL.into());
     }
     let iterate = parse_iterate(top)?;
     let map_run = matches!(kind, Kind::MapEp | Kind::MapLp | Kind::MapPd | Kind::MapNs);
@@ -1004,6 +1012,7 @@ pub fn parse_problem(v: &Value, ir: &IrModel, mode: Mode) -> Result<Problem, Str
         pd_start,
         n_aux: 0,
         thin: None,
+        thin_rule: ThinRule::default(),
     };
     if mode == Mode::Cli {
         problem.check_u0_len(ir.n(), problem.setup.u0.len())?;
@@ -1298,6 +1307,7 @@ fn parse_ivp(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Probl
         None => None,
         Some(v) => Some(parse_thin(v)?),
     };
+    let thin_rule = parse_thin_rule(top, thin.is_some())?;
     let problem = Problem {
         setup: EpSetup::new(0, params, u0),
         opts: Options::default(),
@@ -1320,6 +1330,7 @@ fn parse_ivp(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Probl
         pd_start: false,
         n_aux,
         thin,
+        thin_rule,
     };
     if mode == Mode::Cli {
         problem.check_u0_len(ir.n(), problem.setup.u0.len())?;
@@ -1330,11 +1341,30 @@ fn parse_ivp(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Probl
 /// The refusal of the `thin` key on every run but IVP (SPEC 8af-2).
 const THIN_REFUSAL: &str = "thin: only an IVP run takes this key";
 
+/// The refusal of the key `thin_rule` on every run but IVP (SPEC 8af-2).
+const THIN_RULE_REFUSAL: &str = "thin_rule: only an IVP run takes this key";
+
 /// The key `thin` of an IVP run: a finite number with 0 < tol < 1 (SPEC 8af-2).
 fn parse_thin(v: &Value) -> Result<f64, String> {
     match v.as_f64() {
         Some(x) if x.is_finite() && x > 0.0 && x < 1.0 => Ok(x),
         _ => Err("thin: expected a number greater than 0 and less than 1".into()),
+    }
+}
+
+/// The key `thin_rule` of an IVP run (SPEC 8af-2): the integer 1 (the split rule of 1.0.0) or 2
+/// (the rule of 1.0.1). Missing is 2. It needs the key `thin`, since it changes nothing without it.
+fn parse_thin_rule(top: &Map<String, Value>, thinned: bool) -> Result<ThinRule, String> {
+    let Some(v) = top.get("thin_rule") else {
+        return Ok(ThinRule::default());
+    };
+    if !thinned {
+        return Err("thin_rule: needs the key thin".into());
+    }
+    match v.as_i64() {
+        Some(1) => Ok(ThinRule::WorstRow),
+        Some(2) => Ok(ThinRule::MiddleHalf),
+        _ => Err("thin_rule: expected the integer 1 or 2".into()),
     }
 }
 
@@ -1379,6 +1409,9 @@ fn parse_iter(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Prob
     }
     if top.contains_key("thin") {
         return Err(THIN_REFUSAL.into());
+    }
+    if top.contains_key("thin_rule") {
+        return Err(THIN_RULE_REFUSAL.into());
     }
     refuse_run_keys(top)?;
     if top.contains_key("options") {
@@ -1443,6 +1476,7 @@ fn parse_iter(top: &Map<String, Value>, ir: &IrModel, mode: Mode) -> Result<Prob
         pd_start: false,
         n_aux,
         thin: None,
+        thin_rule: ThinRule::default(),
     };
     if mode == Mode::Cli {
         problem.check_u0_len(ir.n(), problem.setup.u0.len())?;
@@ -2379,6 +2413,55 @@ mod tests {
         json!({"type": "IVP", "tspan": [0.0, 5.0]})
     }
 
+    /// SPEC 8af-2: the key `thin_rule` is 1 or 2, 2 when it is missing, and it needs `thin`.
+    #[test]
+    fn thin_rule_is_one_or_two_and_needs_thin() {
+        let ir = model();
+        let run = |extra: Value| {
+            let mut v = ivp();
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_problem(&v, &ir, Mode::Abi).map(|p| (p.thin, p.thin_rule))
+        };
+        assert_eq!(
+            run(json!({"thin": 1e-3})),
+            Ok((Some(1e-3), ThinRule::MiddleHalf))
+        );
+        assert_eq!(
+            run(json!({"thin": 1e-3, "thin_rule": 2})),
+            Ok((Some(1e-3), ThinRule::MiddleHalf))
+        );
+        assert_eq!(
+            run(json!({"thin": 1e-3, "thin_rule": 1})),
+            Ok((Some(1e-3), ThinRule::WorstRow))
+        );
+        // No thin key and no rule key is a plain run.
+        assert_eq!(run(json!({})), Ok((None, ThinRule::MiddleHalf)));
+        for bad in [
+            json!(0),
+            json!(3),
+            json!(-1),
+            json!(1.5),
+            json!(2.0),
+            json!("1"),
+            json!(null),
+            json!(true),
+            json!([1]),
+        ] {
+            let e = run(json!({"thin": 1e-3, "thin_rule": bad})).unwrap_err();
+            assert_eq!(e, "thin_rule: expected the integer 1 or 2", "{bad}");
+        }
+        assert_eq!(
+            run(json!({"thin_rule": 1})).unwrap_err(),
+            "thin_rule: needs the key thin"
+        );
+        let mut ep = json!({"type": "EP", "free": "a"});
+        ep["thin_rule"] = json!(1);
+        let e = parse_problem(&ep, &ir, Mode::Abi).unwrap_err();
+        assert!(e.contains("thin_rule"), "{e}");
+    }
+
     #[test]
     fn an_ivp_problem_takes_tspan_and_its_own_options() {
         let ir = model();
@@ -2395,8 +2478,10 @@ mod tests {
                 opts,
                 n_aux,
                 thin,
+                thin_rule,
             } => {
                 assert_eq!(thin, None);
+                assert_eq!(thin_rule, ThinRule::MiddleHalf);
                 assert_eq!(tspan, [0.0, 5.0]);
                 assert_eq!(opts, pc_engine::IvpOptions::default());
                 assert_eq!(n_aux, 0);

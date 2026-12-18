@@ -729,6 +729,7 @@ fn run_refuses_other_kinds_on_a_map_and_a_map_that_reads_t() {
         opts: IvpOptions::default(),
         n_aux: 0,
         thin: None,
+        thin_rule: Default::default(),
     };
     let (_, state) = run_to_end(spec);
     assert!(

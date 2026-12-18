@@ -265,3 +265,68 @@ fn the_thin_key_is_refused_on_other_runs_and_with_bad_values() {
     );
     assert!(e.contains("thin"), "{e}");
 }
+
+#[test]
+fn thin_rule_picks_the_split_rule_and_defaults_to_the_rule_of_1_0_1() {
+    let m = model(LORENZ);
+    let (w, full) = run_all(&m, &format!("{{{LORENZ_RUN}}}"), LORENZ_U0, LORENZ_P);
+    let mut separated = false;
+    for tol in ["1e-2", "1e-3", "1e-4"] {
+        let base = format!(r#"{{{LORENZ_RUN},"thin":{tol}"#);
+        let (_, absent) = run_all(&m, &format!("{base}}}"), LORENZ_U0, LORENZ_P);
+        let (_, two) = run_all(
+            &m,
+            &format!(r#"{base},"thin_rule":2}}"#),
+            LORENZ_U0,
+            LORENZ_P,
+        );
+        let (_, one) = run_all(
+            &m,
+            &format!(r#"{base},"thin_rule":1}}"#),
+            LORENZ_U0,
+            LORENZ_P,
+        );
+        let same = |a: &[f64], b: &[f64]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+        // No key is the rule of 1.0.1, bit for bit.
+        assert!(
+            same(&absent, &two),
+            "tol {tol}: absent differs from thin_rule 2"
+        );
+        // Both rules keep unthinned rows, in order, and drop some.
+        assert!(assert_subset(&full, &one, w) < full.len() / w, "tol {tol}");
+        assert!(assert_subset(&full, &two, w) < full.len() / w, "tol {tol}");
+        separated |= !same(&one, &two);
+    }
+    assert!(
+        separated,
+        "the two rules kept the same rows on every tolerance"
+    );
+}
+
+#[test]
+fn thin_rule_is_refused_for_bad_values_without_thin_and_on_other_runs() {
+    let m = model(LORENZ);
+    for bad in ["0", "3", "-1", "1.5", "2.0", "\"1\"", "[1]", "null", "true"] {
+        let json = format!(r#"{{{LORENZ_RUN},"thin":1e-3,"thin_rule":{bad}}}"#);
+        let e = refusal(&m, &json, LORENZ_U0, LORENZ_P);
+        assert!(e.contains("thin_rule"), "{bad}: {e}");
+    }
+    // The rule means nothing without a thinned run.
+    for rule in ["1", "2"] {
+        let json = format!(r#"{{{LORENZ_RUN},"thin_rule":{rule}}}"#);
+        let e = refusal(&m, &json, LORENZ_U0, LORENZ_P);
+        assert!(e.contains("thin_rule"), "{e}");
+    }
+    let e = refusal(&m, r#"{"type":"EP","thin_rule":1}"#, LORENZ_U0, LORENZ_P);
+    assert!(e.contains("thin_rule"), "{e}");
+    let map = model(MAP);
+    let e = refusal(
+        &map,
+        r#"{"type":"ITER","tspan":[0,10],"thin_rule":1}"#,
+        &[0.1],
+        &[3.7],
+    );
+    assert!(e.contains("thin_rule"), "{e}");
+}

@@ -39,7 +39,7 @@ use crate::mapfix::MapAsRoot;
 use crate::mapiter::IteratedMap;
 use crate::model::{DdeModel, Evaluator, Lowered, ModelEval, build, build_allowing_t, build_dde};
 use crate::panic::{clear_last_panic, install_hook, mark_worker, payload_message, take_last_panic};
-use crate::rows::Rows;
+use crate::rows::{Rows, ThinRule};
 use crate::switch::{pd_start, special_index, switch_bp, switch_pd};
 use pc_ir::Interp;
 use pc_ode::{Model, ModelInfo};
@@ -108,6 +108,9 @@ pub enum RunKind {
         /// The tolerance of the thinning rule of SPEC section 8af-2, `None` to keep every
         /// row. A thinned run shows no rows until it ends.
         thin: Option<f64>,
+        /// The split rule of the thinning (SPEC 8af-2), from the problem key `thin_rule`. It
+        /// matters only when `thin` is `Some`.
+        thin_rule: ThinRule,
     },
     /// Iteration of a map from iterate `n[0]` to iterate `n[1]` (SPEC section 8u), from
     /// the state `setup.u0` with the parameters `setup.params`. The map may depend on t.
@@ -421,6 +424,7 @@ fn follow(
             opts,
             n_aux,
             thin,
+            thin_rule,
         } => {
             let ivp = IvpSetup {
                 x0: setup.u0.clone(),
@@ -435,7 +439,9 @@ fn follow(
                     let on_row = &mut flat_rows(shared, idx, stride);
                     integrate_rows(model, &ivp, opts, &shared.cancel, on_row).map(flat_branch)
                 }
-                Some(tol) => thinned_ivp(shared, idx, model, &ivp, opts, stride, *tol),
+                Some(tol) => {
+                    thinned_ivp(shared, idx, model, &ivp, opts, stride, (*tol, *thin_rule))
+                }
             }
         }
         RunKind::Iter { n, n_aux } => {
@@ -495,7 +501,7 @@ fn thinned_ivp(
     ivp: &IvpSetup,
     opts: &IvpOptions,
     stride: usize,
-    tol: f64,
+    (tol, rule): (f64, ThinRule),
 ) -> Result<Branch, EngineError> {
     {
         let mut g = shared.lock();
@@ -507,7 +513,7 @@ fn thinned_ivp(
     let mut rows = Rows::new(stride);
     let on_row = &mut |alpha: f64, x: &[f64], aux: &[f64], _h: f64| rows.push(alpha, x, aux);
     let b = integrate_rows(model, ivp, opts, &shared.cancel, on_row).map(flat_branch);
-    rows.thin_cancel(tol, &shared.cancel);
+    rows.thin_cancel(tol, rule, &shared.cancel);
     shared.lock().pending.push((idx, rows));
     b
 }
@@ -2076,6 +2082,7 @@ mod tests {
             opts: IvpOptions::default(),
             n_aux: 0,
             thin: Some(1e-3),
+            thin_rule: ThinRule::default(),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let run = Run::spawn(move |shared| {

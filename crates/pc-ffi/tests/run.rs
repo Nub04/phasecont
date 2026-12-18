@@ -1349,6 +1349,7 @@ fn an_ivp_run_matches_the_engine_row_for_row() {
         opts: pc_engine::IvpOptions::default(),
         n_aux: 0,
         thin: None,
+        thin_rule: Default::default(),
     };
     let engine = Run::start(spec);
     let mut want = Vec::new();
@@ -1544,6 +1545,7 @@ fn an_ivp_run_with_aux_matches_the_engine_row_for_row() {
         opts: pc_engine::IvpOptions::default(),
         n_aux: 2,
         thin: None,
+        thin_rule: Default::default(),
     };
     let engine = Run::start(spec);
     let status = loop {
