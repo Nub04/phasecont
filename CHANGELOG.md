@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+### Added
+
+- `Model.fromFunction` and `Model.fromFile` translate more of a MATLAB function. `if`/`elseif`/`else` become `.ode` conditional expressions (with `return` inside an `if`), `for` loops with bounds known at translation time are unrolled, calls to your own functions (local functions and functions on the path, read as text and never run) are inlined or, when they recurse, written as `.ode` recursive functions, and anonymous functions work. `fix`, `round`, `power`, `besselj`, `bessely`, `sum`, `prod`, `mean`, `dot`, `diff`, `cumsum`, `numel`, `length`, `size`, `zeros` and `ones` are translated. A variable that is assigned twice gets a new name (`a`, `a_2`). `while` loops, loops with state-dependent bounds, matrices, `mod` and `rem` stay refused, with the reason in docs/SPEC.md.
+- The translation has size limits that end in `phasecont:import:tooLarge`: 10 000 trips per loop, 100 000 steps, 24 nested calls, a chain of at most 800 quantities that read each other (about 400 accumulating trips), a formula at most 150 deep, and one budget of 600 nested evaluations. `zeros(0,n)` in a `for` is refused, `zeros(1,1)` keeps its element unset like `zeros(2,1)`, and a function name sent twice is `mismatch`. `while` and state-dependent `for` stay refused, and SPEC says why.
+- `CapturedAsParams=true` makes the numeric values a handle captured into parameters, so they can be varied in continuation.
+
 ## 1.0.0 (2026-12-17)
 
 This release is 1.0.0. The release of 2026-11-04, first published as 1.0.0, is now 1.0.0-preview, a pre-release. The toolbox of both reports version 1.0.0.
