@@ -3,6 +3,8 @@
 //! Row j is `[alpha, x, aux]` at `data[j * stride..(j + 1) * stride]`. The buffer doubles when
 //! it is full, starting from one row, so it never holds more than twice the rows it has.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// Rows of `stride` values each, stored end to end.
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
@@ -62,8 +64,24 @@ impl Rows {
     /// Drops rows by the rule of SPEC section 8af-2 and returns how many it kept. Every kept
     /// row keeps its bits. The kept rows move to the front of the same buffer, which then
     /// shrinks to fit, so the only extra memory is a mask of one byte a row.
+    ///
+    /// `cancel` is the run's cancel flag. If it is already set when the thinning starts, the
+    /// thinning runs in full. If it is clear then and gets set during the thinning, the
+    /// thinning stops and keeps every row of the segments it has not finished (see
+    /// `thin_mask_cancel`).
+    pub(crate) fn thin_cancel(&mut self, tol: f64, cancel: &AtomicBool) -> usize {
+        let keep = thin_mask_cancel(&self.data, self.stride, tol, cancel);
+        self.compact(&keep)
+    }
+
+    /// `thin_cancel` for a flag that is never set.
+    #[cfg(test)]
     pub(crate) fn thin(&mut self, tol: f64) -> usize {
-        let keep = thin_mask(&self.data, self.stride, tol);
+        self.thin_cancel(tol, &AtomicBool::new(false))
+    }
+
+    /// Moves the rows with `keep[k]` set to the front, in order, and shrinks the buffer.
+    fn compact(&mut self, keep: &[bool]) -> usize {
         let w = self.stride;
         let mut out = 0;
         for (k, &kp) in keep.iter().enumerate() {
@@ -106,18 +124,45 @@ fn spans(data: &[f64], w: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Rows between two reads of the cancel flag inside one scan.
+const SCAN_CHUNK: usize = 1 << 16;
+
+/// `thin_mask_cancel` for a flag that is never set.
+#[cfg(test)]
+fn thin_mask(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
+    thin_mask_cancel(data, w, tol, &AtomicBool::new(false))
+}
+
+/// `thin_mask_counted` with the run's cancel flag, read with relaxed loads.
+fn thin_mask_cancel(data: &[f64], w: usize, tol: f64, cancel: &AtomicBool) -> Vec<bool> {
+    thin_mask_counted(data, w, tol, &mut || cancel.load(Ordering::Relaxed)).0
+}
+
 /// Which rows of `data` (rows of `w` values, column 0 is t) the thinning rule of SPEC section
 /// 8af-2 keeps. The first and last rows are kept, and so is every row with a non-finite value
 /// together with the rows next to it. Between those, a Ramer-Douglas-Peucker search on an
 /// explicit stack drops every row of a segment that the linear interpolation in t between the
 /// segment ends reproduces within `tol` times the span of each column, and otherwise keeps
 /// the worst row and searches the two halves.
-fn thin_mask(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
+///
+/// `cancelled` reports the cancel flag. It is read once at the start. If it is already set
+/// then, the search runs in full. Otherwise it is read at each stack pop and every
+/// `SCAN_CHUNK` rows of a scan, and once it reports a cancel the search keeps every interior
+/// row of the segment it is scanning and of every segment on the stack, and returns. A row is
+/// dropped only when its whole segment passed, so the guarantee holds either way. Also
+/// returns the number of interior rows scanned.
+fn thin_mask_counted(
+    data: &[f64],
+    w: usize,
+    tol: f64,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> (Vec<bool>, usize) {
     let n = data.len() / w;
     let mut keep = vec![false; n];
     if n == 0 {
-        return keep;
+        return (keep, 0);
     }
+    let watch = !cancelled();
     keep[0] = true;
     keep[n - 1] = true;
     for (k, r) in data.chunks_exact(w).enumerate() {
@@ -137,12 +182,28 @@ fn thin_mask(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
         }
     }
     let row = |k: usize| &data[k * w..(k + 1) * w];
-    while let Some((a, b)) = stack.pop() {
+    let mut scanned = 0usize;
+    'search: while let Some((a, b)) = stack.pop() {
+        if watch && cancelled() {
+            keep[a + 1..b].fill(true);
+            for &(a, b) in &stack {
+                keep[a + 1..b].fill(true);
+            }
+            break;
+        }
         let (ra, rb) = (row(a), row(b));
         let dt = rb[0] - ra[0];
         let mut pass = true;
         let (mut worst, mut worst_k) = (f64::NEG_INFINITY, a + 1);
         for k in a + 1..b {
+            if watch && (k - a) & (SCAN_CHUNK - 1) == 0 && cancelled() {
+                keep[a + 1..b].fill(true);
+                for &(a, b) in &stack {
+                    keep[a + 1..b].fill(true);
+                }
+                break 'search;
+            }
+            scanned += 1;
             let rk = row(k);
             let f = (rk[0] - ra[0]) / dt;
             let mut r = f64::NEG_INFINITY;
@@ -174,7 +235,7 @@ fn thin_mask(data: &[f64], w: usize, tol: f64) -> Vec<bool> {
             }
         }
     }
-    keep
+    (keep, scanned)
 }
 
 #[cfg(test)]
@@ -320,5 +381,118 @@ mod tests {
         assert!(out[8..].iter().all(|v| v.is_nan()));
         assert_eq!(r.copy(10, 3, &mut out), 0);
         assert_eq!(r.copy(usize::MAX, 3, &mut out), 0);
+    }
+
+    /// A chirp of `n` rows, three columns, whose search splits deep and often.
+    fn chirp(n: usize) -> Vec<f64> {
+        let mut d = Vec::with_capacity(3 * n);
+        for k in 0..n {
+            let t = k as f64 * 1e-3;
+            d.extend([t, (t * t * 0.05).sin(), (t * 0.37).cos()]);
+        }
+        d
+    }
+
+    /// The guarantee of SPEC 8af-2 for a given mask: the ends are kept and every dropped row
+    /// is reproduced within tol times the span by its two kept neighbours.
+    fn assert_mask_guarantee(full: &[f64], w: usize, tol: f64, keep: &[bool]) {
+        let n = keep.len();
+        assert!(keep[0] && keep[n - 1]);
+        let span = spans(full, w);
+        let row = |k: usize| &full[k * w..(k + 1) * w];
+        let idx: Vec<usize> = (0..n).filter(|&k| keep[k]).collect();
+        for p in idx.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            for k in a + 1..b {
+                let (ra, rb, rk) = (row(a), row(b), row(k));
+                let f = (rk[0] - ra[0]) / (rb[0] - ra[0]);
+                for j in 1..w {
+                    let v = ra[j] + f * (rb[j] - ra[j]);
+                    assert!((v - rk[j]).abs() <= tol * span[j], "row {k}, column {j}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancel_during_the_thinning_keeps_the_guarantee_and_the_unfinished_rows() {
+        let full = chirp(20_000);
+        let tol = 1e-4;
+        let (whole, _) = thin_mask_counted(&full, 3, tol, &mut || false);
+        let kept_whole = whole.iter().filter(|&&k| k).count();
+        assert!(kept_whole < 20_000);
+        // Call 1 is the read at the start; later calls are the checks at each pop.
+        for fire in [2usize, 3, 10, 50, 400] {
+            let mut calls = 0;
+            let (keep, _) = thin_mask_counted(&full, 3, tol, &mut || {
+                calls += 1;
+                calls >= fire
+            });
+            assert_mask_guarantee(&full, 3, tol, &keep);
+            // A row the full search keeps is kept, so the cancelled mask only adds rows.
+            assert!(
+                whole.iter().zip(&keep).all(|(&w, &k)| !w || k),
+                "fire {fire}"
+            );
+            let kept = keep.iter().filter(|&&k| k).count();
+            assert!(kept >= kept_whole, "fire {fire}");
+            if fire <= 50 {
+                assert!(
+                    kept > kept_whole,
+                    "fire {fire}: nothing was left unfinished"
+                );
+            }
+            // The kept rows are rows of the input bit for bit.
+            let mut r = Rows::new(3);
+            r.data = full.clone();
+            assert_eq!(r.compact(&keep), kept);
+            for (i, k) in (0..keep.len()).filter(|&k| keep[k]).enumerate() {
+                assert!(
+                    r.data[i * 3..(i + 1) * 3]
+                        .iter()
+                        .zip(&full[k * 3..(k + 1) * 3])
+                        .all(|(x, y)| x.to_bits() == y.to_bits())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancel_stops_a_scan_within_one_chunk() {
+        let full = chirp(400_000);
+        // Call 1 is the start, call 2 the first pop, call 3 the first check inside the scan
+        // of the 400000 row segment, after 65536 rows.
+        let mut calls = 0;
+        let (keep, scanned) = thin_mask_counted(&full, 3, 1e-6, &mut || {
+            calls += 1;
+            calls >= 3
+        });
+        assert_eq!(calls, 3, "no check after the cancel");
+        assert!(scanned <= SCAN_CHUNK, "scanned {scanned}");
+        // The unfinished segment is kept whole.
+        assert!(keep.iter().all(|&k| k));
+    }
+
+    #[test]
+    fn a_flag_already_set_at_the_start_gives_the_uncancelled_mask() {
+        let full = chirp(20_000);
+        for tol in [1e-2, 1e-4, 1e-6] {
+            let (free, n_free) = thin_mask_counted(&full, 3, tol, &mut || false);
+            let (set, n_set) = thin_mask_counted(&full, 3, tol, &mut || true);
+            assert_eq!(free, set, "tol {tol}");
+            assert_eq!(n_free, n_set);
+            let flag = AtomicBool::new(true);
+            assert_eq!(thin_mask_cancel(&full, 3, tol, &flag), free);
+        }
+    }
+
+    #[test]
+    fn a_clear_flag_gives_the_uncancelled_mask() {
+        // The flag is read with a relaxed load at the start; clear stays clear.
+        let full = chirp(5000);
+        let flag = AtomicBool::new(false);
+        let a = thin_mask_cancel(&full, 3, 1e-3, &flag);
+        let (b, _) = thin_mask_counted(&full, 3, 1e-3, &mut || false);
+        assert_eq!(a, b);
     }
 }

@@ -507,7 +507,7 @@ fn thinned_ivp(
     let mut rows = Rows::new(stride);
     let on_row = &mut |alpha: f64, x: &[f64], aux: &[f64], _h: f64| rows.push(alpha, x, aux);
     let b = integrate_rows(model, ivp, opts, &shared.cancel, on_row).map(flat_branch);
-    rows.thin(tol);
+    rows.thin_cancel(tol, &shared.cancel);
     shared.lock().pending.push((idx, rows));
     b
 }
