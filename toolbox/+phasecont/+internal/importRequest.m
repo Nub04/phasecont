@@ -1,48 +1,61 @@
-function [text, optsJson, skipped] = importRequest(source, init, params, stateNames, title)
+function [text, optsJson, skipped] = importRequest(source, init, params, stateNames, title, capturedAsParams)
 %IMPORTREQUEST Text and options JSON for the MATLAB importer.
 %   [TEXT, OPTS, SKIPPED] = phasecont.internal.importRequest(SOURCE, INIT,
-%   PARAMS, STATENAMES, TITLE) prepares one call of
+%   PARAMS, STATENAMES, TITLE, CAPTUREDASPARAMS) prepares one call of
 %   pckern("import", "matlab", TEXT, OPTS).
 %
 %   SOURCE is a function handle or the path of a .m file. For an anonymous
 %   handle TEXT is func2str(H) and the numeric variables it captured become
-%   constants of the model. For a handle to a function in its own .m file,
-%   TEXT is that file. Built-in, compiled, local and nested functions have
-%   no text to translate and raise phasecont:import:unsupported.
+%   constants of the model, or parameters when CAPTUREDASPARAMS asks for it.
+%   For a handle to a function in its own .m file, TEXT is that file. For a
+%   handle to a local function of a file, TEXT is that file and the request
+%   names the function. Built-in, compiled and nested functions have no
+%   text to translate and raise phasecont:import:unsupported.
+%
+%   The functions that the text calls are read as text and sent along: the
+%   files of your own functions that MATLAB would find (private folder, then
+%   path), and the anonymous and simple function handles the handle
+%   captured. Nothing is called. See phasecont.internal.resolveCalls.
 %
 %   INIT is a numeric vector, one value per state, or empty. PARAMS is a
 %   scalar struct of finite real numbers; its field order gives p(1), p(2)
 %   and so on. STATENAMES is a string vector or empty. TITLE is a string or
-%   "". Nothing is defaulted: what is missing stays missing and the
-%   importer says so.
+%   "". CAPTUREDASPARAMS is false (the default), true, or a string array of
+%   captured variable names; a name that the handle did not capture raises
+%   phasecont:model:badOption. Nothing is defaulted: what is missing stays
+%   missing and the importer says so.
+%
+%   The request holds only the keys that differ from the 1.0.0 request, so
+%   a plain handle sends the same options as before.
 %
 %   SKIPPED lists captured variables that could not be passed on (matrices,
-%   text, handles, non-finite values), so an `undeclared` error from the
-%   importer can name them.
+%   text, structs, integer and single values, non-finite values), each with
+%   its reason, so an `undeclared` error from the importer can name them.
 arguments
     source
     init (:,1) double = zeros(0, 1)
     params (1,1) struct = struct()
     stateNames (:,1) string = strings(0, 1)
     title (1,1) string = ""
+    capturedAsParams = false
 end
 
-captures = struct("name", {}, "value", {});
+caps = emptyCaptures();
 skipped = strings(0, 1);
+entry = "";
+fns = emptyFunctions();
+available = strings(0, 1);
 if isa(source, "function_handle")
-    [text, ws] = handleText(source);
-    names = fieldnames(ws);
-    for k = 1:numel(names)
-        v = ws.(names{k});
-        if isnumeric(v) || islogical(v)
-            v = double(v);
-        end
-        if isa(v, "double") && isreal(v) && ~isempty(v) && isvector(v) ...
-                && all(isfinite(v))
-            captures(end+1) = struct("name", string(names{k}), ...
-                "value", {numberList(v)}); %#ok<AGROW>
-        else
-            skipped(end+1, 1) = string(names{k}); %#ok<AGROW>
+    [text, ws, folder, entry] = handleText(source);
+    [caps, skipped, handles] = sortCaptures(ws);
+    available = [string({caps.name}).'; skippedNames(skipped); string({handles.name}).'];
+    exclude = [available; handleFormals(text)];
+    fns = phasecont.internal.resolveCalls(text, folder, exclude, fns);
+    for k = 1:numel(handles)
+        [fns, more, bad] = addHandle(fns, handles(k).name, handles(k).value, folder);
+        available = [available; more]; %#ok<AGROW>
+        if bad ~= ""
+            skipped(end+1, 1) = bad; %#ok<AGROW>
         end
     end
 else
@@ -51,16 +64,14 @@ else
         error("phasecont:import:file", "Cannot find the file %s.", file);
     end
     text = string(fileread(file, "Encoding", "UTF-8"));
+    fns = phasecont.internal.resolveCalls(text, string(fileparts(file)), ...
+        strings(0, 1), fns);
 end
+asParams = paramsOption(capturedAsParams, available);
 
 parts = strings(0, 1);
-if ~isempty(captures)
-    items = strings(numel(captures), 1);
-    for k = 1:numel(captures)
-        items(k) = "{""name"":" + jsonencode(captures(k).name) + ...
-            ",""value"":" + captures(k).value + "}";
-    end
-    parts(end+1) = """captures"":[" + join(items.', ",") + "]";
+if ~isempty(caps)
+    parts(end+1) = """captures"":" + capturesJson(caps);
 end
 pNames = string(fieldnames(params));
 if ~isempty(pNames)
@@ -94,6 +105,15 @@ end
 if title ~= ""
     parts(end+1) = """title"":" + jsonencode(title);
 end
+if entry ~= ""
+    parts(end+1) = """entry"":" + jsonencode(entry);
+end
+if asParams ~= ""
+    parts(end+1) = """captured_as_params"":" + asParams;
+end
+if ~isempty(fns)
+    parts(end+1) = """functions"":" + functionsJson(fns);
+end
 if isempty(parts)
     optsJson = "{}";
 else
@@ -101,10 +121,14 @@ else
 end
 end
 
-function [text, ws] = handleText(h)
-% The source text of a handle and the variables an anonymous one captured.
+function [text, ws, folder, entry] = handleText(h)
+% The source text of a handle, the variables an anonymous one captured, the
+% folder of the file that holds the text, and the entry function when the
+% handle points to a local function of that file.
 info = functions(h);
 ws = struct();
+folder = "";
+entry = "";
 switch string(info.type)
     case "anonymous"
         text = string(func2str(h));
@@ -114,7 +138,10 @@ switch string(info.type)
                 ws.(f{1}) = w.(f{1});
             end
         end
-    case "simple"
+        if isfield(info, "file") && string(info.file) ~= ""
+            folder = string(fileparts(info.file));
+        end
+    case {"simple", "classsimple", "scopedfunction"}
         file = string(info.file);
         if file == "" || ~endsWith(file, ".m", IgnoreCase = true) ...
                 || ~isfile(file)
@@ -124,11 +151,212 @@ switch string(info.type)
                 func2str(h));
         end
         text = string(fileread(file, "Encoding", "UTF-8"));
+        folder = string(fileparts(file));
+        if string(info.type) == "scopedfunction"
+            entry = string(extractAfter(string(info.function), ">"));
+            if ismissing(entry) || entry == ""
+                entry = string(info.function);
+            end
+        end
     otherwise
         error("phasecont:import:unsupported", ...
-            "Local and nested functions cannot be translated. Put the " + ...
-            "function in its own .m file or write an anonymous function.");
+            "Nested functions cannot be translated. Put the function in " + ...
+            "its own .m file or write an anonymous function.");
 end
+end
+
+function names = handleFormals(text)
+% Formal names of an anonymous function text, @(t,x) ..., which hide functions.
+t = regexp(text, "^\s*@\s*\(([^)]*)\)", "tokens", "once");
+if isempty(t)
+    names = strings(0, 1);
+else
+    names = string(regexp(t{1}, "[A-Za-z]\w*", "match")).';
+end
+end
+
+function [caps, skipped, handles] = sortCaptures(ws)
+% Split a captured workspace into the values the importer can take, the
+% ones it cannot (with the reason) and the function handles.
+caps = emptyCaptures();
+skipped = strings(0, 1);
+handles = struct("name", {}, "value", {});
+for nm = string(fieldnames(ws)).'
+    v = ws.(nm);
+    if isa(v, "function_handle")
+        handles(end+1) = struct("name", nm, "value", {v}); %#ok<AGROW>
+        continue
+    end
+    reason = "";
+    if isa(v, "double") || islogical(v)
+        if ~isreal(v)
+            reason = "complex";
+        elseif isempty(v)
+            reason = "empty";
+        elseif ~isvector(v)
+            reason = sprintf("a %s matrix", strjoin(string(size(v)), "x"));
+        elseif ~all(isfinite(v))
+            reason = "not finite";
+        end
+    elseif isnumeric(v)
+        reason = class(v);
+    elseif isstruct(v)
+        reason = "a struct; fields such as " + nm + ".k are not translated";
+    elseif ischar(v) || isstring(v)
+        reason = "text";
+    else
+        reason = class(v);
+    end
+    if reason ~= ""
+        skipped(end+1, 1) = nm + " (" + reason + ")"; %#ok<AGROW>
+        continue
+    end
+    orient = "";
+    if isrow(v) && numel(v) > 1
+        orient = "row";
+    end
+    cls = "";
+    if islogical(v)
+        cls = "logical";
+    end
+    caps(end+1) = struct("name", nm, "value", numberList(double(v)), ...
+        "orient", orient, "class", cls); %#ok<AGROW>
+end
+end
+
+function [fns, available, bad] = addHandle(fns, name, h, folder)
+% Add a captured function handle: an anonymous one with its own captures,
+% or a simple one as an alias to the function file it points to.
+available = strings(0, 1);
+bad = "";
+if any(name == string({fns.name}))
+    error("phasecont:import:unsupported", ...
+        "Two of your functions are called %s; rename one.", name);
+end
+info = functions(h);
+switch string(info.type)
+    case "anonymous"
+        ws = struct();
+        for k = 1:numel(info.workspace)
+            w = info.workspace{k};
+            for f = fieldnames(w).'
+                ws.(f{1}) = w.(f{1});
+            end
+        end
+        [caps, skipped, handles] = sortCaptures(ws);
+        own = [string({caps.name}).'; skippedNames(skipped); string({handles.name}).'];
+        available = name + "_" + own;
+        text = string(func2str(h));
+        fns(end+1, 1) = functionEntry(name, "anonymous", ...
+            "(captured handle " + name + ")", text, caps, "");
+        fns = phasecont.internal.resolveCalls(text, folder, ...
+            [own; handleFormals(text)], fns);
+        for k = 1:numel(handles)
+            [fns, more] = addHandle(fns, handles(k).name, handles(k).value, folder);
+            available = [available; more]; %#ok<AGROW>
+        end
+    case {"simple", "classsimple"}
+        target = string(func2str(h));
+        fns(end+1, 1) = functionEntry(name, "alias", "", "", emptyCaptures(), target);
+        fns = phasecont.internal.resolveCalls("@" + target, folder, ...
+            strings(0, 1), fns);
+    otherwise
+        bad = name + " (a handle to a " + string(info.type) + " function)";
+end
+end
+
+function n = skippedNames(skipped)
+n = extractBefore(skipped(:) + " ", " ");
+end
+
+function c = emptyCaptures()
+c = struct("name", {}, "value", {}, "orient", {}, "class", {});
+end
+
+function s = emptyFunctions()
+s = repmat(functionEntry("", "file", "", "", emptyCaptures(), ""), 0, 1);
+end
+
+function e = functionEntry(name, kind, file, text, caps, target)
+e = struct("name", name, "kind", kind, "file", file, "text", text, ...
+    "captures", caps, "target", target);
+end
+
+function s = paramsOption(opt, available)
+% JSON for the captured_as_params key, or "" when it is off.
+bad = "CapturedAsParams must be true, false or a string array of captured " + ...
+    "variable names.";
+if islogical(opt) && isscalar(opt)
+    if opt
+        s = "true";
+    else
+        s = "";
+    end
+    return
+end
+if ischar(opt) && isrow(opt)
+    opt = string(opt);
+elseif iscellstr(opt) %#ok<ISCLSTR>
+    opt = string(opt);
+end
+if ~isstring(opt) || any(ismissing(opt))
+    phasecont.internal.displayError("phasecont:model:badOption", "%s", bad);
+end
+opt = opt(:);
+if isempty(opt)
+    s = "";
+    return
+end
+for k = 1:numel(opt)
+    if ~any(opt(k) == available)
+        phasecont.internal.displayError("phasecont:model:badOption", ...
+            "CapturedAsParams names %s, which the handle did not capture. " + ...
+            "The captured variables are: %s.", opt(k), ...
+            join(available, ", ") + "");
+    end
+end
+quoted = strings(numel(opt), 1);
+for k = 1:numel(opt)
+    quoted(k) = string(jsonencode(opt(k)));
+end
+s = "[" + join(quoted.', ",") + "]";
+end
+
+function s = capturesJson(caps)
+items = strings(numel(caps), 1);
+for k = 1:numel(caps)
+    one = "{""name"":" + jsonencode(caps(k).name) + ",""value"":" + caps(k).value;
+    if caps(k).orient ~= ""
+        one = one + ",""orient"":" + jsonencode(caps(k).orient);
+    end
+    if caps(k).class ~= ""
+        one = one + ",""class"":" + jsonencode(caps(k).class);
+    end
+    items(k) = one + "}";
+end
+s = "[" + join(items.', ",") + "]";
+end
+
+function s = functionsJson(fns)
+items = strings(numel(fns), 1);
+for k = 1:numel(fns)
+    f = fns(k);
+    one = "{""name"":" + jsonencode(f.name) + ",""kind"":" + jsonencode(f.kind);
+    if f.file ~= ""
+        one = one + ",""file"":" + jsonencode(f.file);
+    end
+    if f.text ~= ""
+        one = one + ",""text"":" + jsonencode(f.text);
+    end
+    if ~isempty(f.captures)
+        one = one + ",""captures"":" + capturesJson(f.captures);
+    end
+    if f.target ~= ""
+        one = one + ",""target"":" + jsonencode(f.target);
+    end
+    items(k) = one + "}";
+end
+s = "[" + join(items.', ",") + "]";
 end
 
 function s = numberList(v, forceList)

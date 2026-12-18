@@ -27,12 +27,22 @@ r = jsondecode(out);
 if ~r.ok
     e = r.error;
     msg = string(e.message);
+    where = "";
+    if isfield(e, "file") && string(e.file) ~= ""
+        where = string(e.file);
+    end
     if isfield(e, "line") && isfield(e, "col")
-        msg = msg + sprintf(" (line %d, column %d)", e.line, e.col);
+        if where ~= ""
+            where = where + ", ";
+        end
+        where = where + sprintf("line %d, column %d", e.line, e.col);
+    end
+    if where ~= ""
+        msg = msg + " (" + where + ")";
     end
     if string(e.kind) == "undeclared" && ~isempty(skipped)
         msg = msg + "; these captured variables could not be translated " + ...
-            "because they are not numeric vectors: " + join(skipped, ", ");
+            "because they are not real finite double or logical vectors: " + join(skipped, ", ");
     end
     phasecont.internal.displayError(string(e.id), "%s", msg);
 end
