@@ -133,3 +133,43 @@ impl Namer {
         std::mem::take(&mut self.warnings)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_of_the_inputs_are_reserved_with_and_without_leading_zeros() {
+        for k in ["arg1", "arg5", "arg9", "arg01", "arg009"] {
+            assert!(is_reserved(k), "{k}");
+        }
+        for k in [
+            "arg", "arg0", "arg00", "arg10", "arg1x", "arg1_", "xarg1", "arg-1",
+        ] {
+            assert!(!is_reserved(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_model_name_spelled_like_an_input_gets_a_trailing_underscore() {
+        let mut n = Namer::new();
+        assert_eq!(n.declare("arg1").unwrap(), "arg1_");
+        assert_eq!(n.declare("ARG02").unwrap(), "ARG02_");
+        assert_eq!(n.print_name("arg1"), "arg1_");
+        assert!(n.declare("arg1_").is_err(), "arg1 is already written arg1_");
+    }
+
+    #[test]
+    fn an_input_prints_as_itself_whatever_the_model_names_are() {
+        let mut n = Namer::new();
+        n.declare("arg1").unwrap();
+        n.declare("arg2").unwrap();
+        for k in 1..=9 {
+            assert_eq!(n.print_name(&formal(k)), format!("arg{k}"));
+            assert_eq!(formal_index(&formal(k)), Some(k));
+        }
+        assert_eq!(formal_index("arg1"), None);
+        assert_eq!(formal_index("\u{2}argx"), None);
+        assert_ne!(formal(1), "arg1");
+    }
+}

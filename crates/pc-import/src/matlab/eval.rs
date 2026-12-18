@@ -114,6 +114,11 @@ pub enum Why {
         line: u32,
         col: u32,
     },
+    /// The variable of a `for` loop whose body makes it something other than one number.
+    LoopVarShape {
+        line: u32,
+        col: u32,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +252,8 @@ pub struct Interp<'a> {
     emitted: HashMap<FRef, String>,
     pending: Vec<FRef>,
     helpers: HashSet<&'static str>,
+    /// Set when a `for` loop got a slot for its variable; the retry without the slot reads it.
+    slot_tried: bool,
     warned: HashSet<String>,
     pub structural: HashSet<String>,
     read_caps: HashSet<String>,
@@ -327,6 +334,7 @@ impl<'a> Interp<'a> {
             emitted: HashMap::new(),
             pending: Vec::new(),
             helpers: HashSet::new(),
+            slot_tried: false,
             warned: HashSet::new(),
             structural: HashSet::new(),
             read_caps: HashSet::new(),
@@ -410,11 +418,11 @@ impl<'a> Interp<'a> {
             }
         }
         for (n, _) in input.params {
-            it.used.insert(n.to_ascii_lowercase());
+            it.claim(n);
         }
         if let Some(names) = input.state_names {
             for n in names {
-                it.used.insert(n.to_ascii_lowercase());
+                it.claim(n);
             }
         }
         Ok(it)
@@ -492,6 +500,16 @@ impl<'a> Interp<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Takes the name of a parameter, a state or a captured value. A reserved name is written
+    /// with a trailing `_`, so that spelling is taken too.
+    fn claim(&mut self, name: &str) {
+        let lc = name.to_ascii_lowercase();
+        if is_reserved(&lc) {
+            self.used.insert(format!("{lc}_"));
+        }
+        self.used.insert(lc);
     }
 
     /// A name for a new quantity. A source name keeps its spelling the first time it is used.
@@ -674,7 +692,7 @@ impl<'a> Interp<'a> {
         }
         self.max_state = self.max_state.max(i);
         let n = format!("{}{i}", self.state_arg);
-        self.used.insert(n.to_ascii_lowercase());
+        self.claim(&n);
         Ok(n)
     }
 
@@ -767,7 +785,7 @@ impl<'a> Interp<'a> {
                     ),
                 ));
             }
-            self.used.insert(lc);
+            self.claim(&pname);
             self.cparams.push((pname.clone(), v));
         }
         self.read_caps.insert(pname.clone());
@@ -863,6 +881,12 @@ impl<'a> Interp<'a> {
                          is not translated; give it a value before the loop to carry it out",
                         p.0
                     ),
+                    Why::LoopVarShape { line, col } => format!(
+                        "`{}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
+                         count depends on the state, `t` or a parameter; its body makes it a vector or \
+                         a value that is not set, and its value after the loop is not translated",
+                        p.0
+                    ),
                     Why::LoopVarFull { line, col } => format!(
                         "`{}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
                          count depends on the state, `t` or a parameter; its body assigns it, so its value \
@@ -872,7 +896,7 @@ impl<'a> Interp<'a> {
                         p.0
                     ),
                 };
-                let kind = if matches!(p.1, Why::LoopVarFull { .. }) {
+                let kind = if matches!(p.1, Why::LoopVarFull { .. } | Why::LoopVarShape { .. }) {
                     Kind::Unsupported
                 } else {
                     Kind::Undeclared
@@ -3538,6 +3562,27 @@ impl<'a> Interp<'a> {
     /// variable I once the loop ends, `if(cond)then(lpNvI(next values))else(own value)`. The body
     /// runs once on symbolic values, with the carried variables bound to the formals.
     fn exec_dynamic(&mut self, f: &mut Frame, st: &St, lp: Loop<'_>, body: &[St]) -> Result<Flow> {
+        self.slot_tried = false;
+        match self.exec_dynamic_go(f, st, &lp, body, true) {
+            // A body that makes the loop variable a vector on some paths and a number on others
+            // cannot give it a slot. Without the slot the loop is as it was before the slot, and
+            // the variable has no value after it.
+            Err(e) if e.kind == Kind::Mismatch && self.slot_tried => {
+                self.exec_dynamic_go(f, st, &lp, body, false)
+            }
+            r => r,
+        }
+    }
+
+    /// The work of [`Interp::exec_dynamic`]. `slot` is false when the loop variable has no slot.
+    fn exec_dynamic_go(
+        &mut self,
+        f: &mut Frame,
+        st: &St,
+        lp: &Loop<'_>,
+        body: &[St],
+        slot: bool,
+    ) -> Result<Flow> {
         let at = st.at;
         let (line, col) = line_col(&self.srcs[f.src].text, at);
         let what = if matches!(lp, Loop::While(_)) {
@@ -3558,7 +3603,7 @@ impl<'a> Interp<'a> {
         }
         // The parts of a `for` range: a known whole step, and a start and end that are whole.
         let mut counter: Option<Counter> = None;
-        if let Loop::For { var, scs } = &lp {
+        if let Loop::For { var, scs } = lp {
             let [lo, step, hi] = &**scs;
             let Some(sk) = step.k else {
                 return Err(self.e(
@@ -3695,12 +3740,15 @@ impl<'a> Interp<'a> {
         // MATLAB keeps it after the loop. Each trip starts with the counter again, so the value
         // is carried in a slot of its own that only the exits of the loop read. When the loop has
         // no input left for the slot, the variable cannot be read after the loop.
-        let mut loop_var_full = false;
+        let mut loop_var_why: Option<Why> = None;
         if counter_out
             && let (Some(v), Some(c)) = (&loop_var, &counter)
             && assigned.contains(v)
         {
-            if init.len() + 2 <= 9 {
+            if !slot {
+                loop_var_why = Some(Why::LoopVarShape { line, col });
+            } else if init.len() + 2 <= 9 {
+                self.slot_tried = true;
                 carry.push(Carry {
                     name: v.clone(),
                     row: None,
@@ -3711,7 +3759,7 @@ impl<'a> Interp<'a> {
                 // The first trip never reads it: the range has at least one trip.
                 init.push(c.lo.clone());
             } else {
-                loop_var_full = true;
+                loop_var_why = Some(Why::LoopVarFull { line, col });
             }
         }
         let shadow = carry.iter().any(|c| c.loop_var);
@@ -3752,7 +3800,7 @@ impl<'a> Interp<'a> {
         };
         let mut lgs: u16 = mask(&init);
         let pass = loop {
-            let pass = self.dyn_pass(f, st, &lp, counter.as_ref(), body, &carry, lgs)?;
+            let pass = self.dyn_pass(f, st, lp, counter.as_ref(), body, &carry, lgs)?;
             let next = mask(&pass.next) & lgs;
             if next == lgs {
                 break pass;
@@ -3893,6 +3941,12 @@ impl<'a> Interp<'a> {
                 f.env.insert(v.clone(), V::S(sc));
             }
             for c in &carry {
+                if c.loop_var && pass.loop_var_bad {
+                    let why = Why::LoopVarShape { line, col };
+                    f.env
+                        .insert(c.name.clone(), V::Poison(Rc::new((c.name.clone(), why))));
+                    continue;
+                }
                 let mut vals: Vec<Sc> = Vec::with_capacity(c.len);
                 for sc in &results[c.first..c.first + c.len] {
                     vals.push(self.hoist(f, at, &c.name, c.row.is_none(), true, sc.clone())?);
@@ -3912,11 +3966,9 @@ impl<'a> Interp<'a> {
             }
         }
         if let Some(v) = loop_var {
-            if loop_var_full {
-                f.env.insert(
-                    v.clone(),
-                    V::Poison(Rc::new((v.clone(), Why::LoopVarFull { line, col }))),
-                );
+            if let Some(why) = loop_var_why {
+                f.env
+                    .insert(v.clone(), V::Poison(Rc::new((v.clone(), why))));
             } else if !(counter_out && always != Some(false)) {
                 f.env.insert(v.clone(), poison(&v));
             }
@@ -4011,7 +4063,18 @@ impl<'a> Interp<'a> {
             _ => None,
         };
         let mut next: Vec<Sc> = Vec::with_capacity(nslots);
+        let mut loop_var_bad = false;
         for (c, v) in carry.iter().zip(finals) {
+            if c.loop_var {
+                match v {
+                    Some(V::S(s)) if !s.un => next.push(s),
+                    _ => {
+                        next.push(counter_sc.clone());
+                        loop_var_bad = true;
+                    }
+                }
+                continue;
+            }
             let bad = |it: &Interp<'a>, why: &str| {
                 it.e(
                     f,
@@ -4031,7 +4094,12 @@ impl<'a> Interp<'a> {
                 _ => return Err(bad(self, "changes its length or its kind")),
             }
         }
-        Ok(Pass { cond, brk, next })
+        Ok(Pass {
+            cond,
+            brk,
+            next,
+            loop_var_bad,
+        })
     }
 
     // ---- the entry -----------------------------------------------------------------------
@@ -4423,4 +4491,7 @@ struct Pass {
     brk: Option<Expr>,
     /// The value of every carried slot at the end of the trip, or at the `break`.
     next: Vec<Sc>,
+    /// The body made the loop variable something other than one number at the end of a trip, so
+    /// its slot holds the counter and the variable has no value after the loop.
+    loop_var_bad: bool,
 }

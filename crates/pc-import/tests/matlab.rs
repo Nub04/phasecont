@@ -2452,6 +2452,16 @@ mod formal_names {
             "{e}"
         );
     }
+
+    #[test]
+    fn a_parameter_or_state_named_arg1_and_a_variable_named_arg1_underscore() {
+        let text = "function d = f(t, y, p)\n arg1_ = y(1)*2;\n d = [arg1_ + p(1); y(2)];\n end\n";
+        let imp = import(text, &[], &[("arg1", 0.5)], &["a", "b"]).unwrap();
+        same(&f(&imp, &[1.5, 0.0], &[0.5], 0.0), &[3.5, 0.0], "parameter");
+        let text = "function d = f(t, y)\n arg1_ = y(1)*2;\n d = [arg1_ + y(2); y(2)];\n end\n";
+        let imp = import(text, &[], &[], &["arg1", "b"]).unwrap();
+        same(&f(&imp, &[1.5, 0.25], &[], 0.0), &[3.25, 0.25], "state");
+    }
 }
 
 /// The variable of a `for` loop that runs at run time keeps the last value the body gave it.
@@ -2635,5 +2645,29 @@ mod loop_variable {
         let text = "function d = f(t, y, p)\n n = 0;\n while y(1) < 10\n p(1) = p(1) + 1;\n y(1) = y(1) + p(1);\n end\n d = [y(1); n];\n end\n";
         let e = fail(text, &["a", "b"], &[0.0, 0.0]);
         assert!(e.message.contains("`p` is the parameter vector"), "{e}");
+    }
+
+    #[test]
+    fn a_loop_variable_the_body_makes_a_vector_costs_nothing_until_it_is_read() {
+        let body = "function d = f(t, y)\n acc = 0;\n for k = 1:6\n if y(1)*k > 8\n break\n end\n k = [k; 2*k];\n acc = acc + k(1) + k(2);\n end\n d = [acc; 0];\n end\n";
+        for (a, b) in POINTS {
+            let mut acc = 0.0;
+            for k in 1..=6 {
+                let kv = k as f64;
+                if a * kv > 8.0 {
+                    break;
+                }
+                acc = acc + kv + 2.0 * kv;
+            }
+            same(&eval(body, &[a, b]), &[acc, 0.0], &format!("y = {a} {b}"));
+        }
+        let read = body.replace("d = [acc; 0]", "d = [acc; k(1)]");
+        let e = fail(&read, &["a", "b"], &[0.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("`k`") && e.message.contains("vector"),
+            "{e}"
+        );
+        assert!(e.line.is_some(), "{e}");
     }
 }
