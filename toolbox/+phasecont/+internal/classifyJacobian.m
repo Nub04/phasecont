@@ -104,6 +104,8 @@ else
         %   a diagonal rate more than 1/c (2.3e13) smaller than the largest one
         %   reads as zero (diag(-1e12, -1e-4) is a zero eigenvalue), because
         %   the matrix cannot tell such a rate from the residue of x' = x^3.
+        %   The same holds with coupling: a matrix whose smaller eigenvalue
+        %   is below about c dmax reads as zero, as in the first version.
         % - zeroDisc: |Disc| <= c ((p - t)^2 + 4 |q r|). The difference, the
         %   square, the product and the sum each round once, so the relative
         %   error of the first summand is at most 4 u and of the second 2 u
