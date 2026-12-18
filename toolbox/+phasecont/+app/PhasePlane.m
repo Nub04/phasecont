@@ -962,7 +962,7 @@ classdef PhasePlane < handle
             % The zero sets of the two plotted right-hand sides. The grid
             % finds the crossings and every vertex is then refined on the
             % true right-hand side, so a pole or a jump draws no line
-            % (SPEC 8ac, nullcline refinement).
+            % (nullcline refinement in the P7b list of docs/SPEC.md).
             ax = app.Axes;
             [F, X, ~, S] = app.gridRhs(app.NullclineGrid, app.NullclineGrid);
             xs = linspace(app.Window(1), app.Window(2), app.NullclineGrid);
@@ -1290,7 +1290,8 @@ function xy = nullclineLines(xs, ys, Z, evalAt)
 % The zero lines of the two arrays Z{1} and Z{2} on the grid XS by YS, as a
 % 1-by-2 cell of N-by-2 arrays, one polyline after the other with NaN rows
 % between them. contourc finds the candidate crossings and every vertex is
-% refined on the true function (SPEC 8ac, nullcline refinement).
+% refined on the true function (nullcline refinement in the P7b list of
+% docs/SPEC.md).
 % EVALAT(PX, PY, W) returns the function W (1 or 2) at the points (PX, PY),
 % NaN where it is not finite.
 raw = cell(1, 2);
@@ -1327,12 +1328,28 @@ function out = refineVertices(xs, ys, Z, raw, evalAt)
 % two). The edge has the nodes a and b, where the function has opposite
 % signs. K = 34 bisection steps shrink the bracket to h * 2^-34 = 5.8e-11 h,
 % which is below 1e-12 of the window since h = W / 100. Each step is one
-% batch evaluation of all vertices of both curves. A root is kept when the
-% value at the last midpoint is at most RATIO times the larger end value
-% (a simple root gives about 2^-33; a pole grows and a jump keeps its
-% size). A vertex on a node is kept when the value there is zero or at most
-% RATIO times the largest neighbouring value.
+% batch evaluation of all vertices of both curves.
+%
+% The test that tells a root from a pole or a jump is the trend of
+% M_k = max(|f(lo_k)|, |f(hi_k)|), the larger end value of the bracket after
+% step k (M_0 is the larger end value of the edge). Bisection halves the
+% bracket, so for a function that is linear on the bracket M_k halves too:
+% with d the distance of the root to the farther end, M_k = |f'| d and
+% |f'| L_k / 2 <= M_k <= |f'| L_k for the bracket length L_k = h 2^-k, so
+% M_(k+m) / M_k <= 2^-m / (1/2) = 2^(1-m). At a pole both end values only
+% grow (each end moves toward the pole), and at a jump they stay at the
+% one-sided limits, so neither passes. A vertex is kept when the last
+% NSTEP steps show the halving, M_K <= RHO * M_(K-NSTEP) with
+% RHO = 2^(2-NSTEP) (the linear bound with a factor 2 for curvature and
+% rounding), or when the end values are already below RATIO times M_0: a
+% root whose M_k has reached the rounding noise of f (or the spacing of
+% doubles in the coordinate) stops halving, and a residual that small
+% against the cell shifts a jump or a pole by less than RATIO of a cell
+% anyway. A vertex on a node is kept when the value there is zero or at
+% most RATIO times the largest neighbouring value.
 K = 34;
+NSTEP = 8;
+RHO = 2^(2 - NSTEP);
 RATIO = 1e-6;
 TOL = 1e-9;                 % of a cell: a vertex this close is on the line
 nx = numel(xs);
@@ -1401,12 +1418,15 @@ if ~isempty(b)
     Ax = Ax(:);  Ay = Ay(:);  Dx = Dx(:);  Dy = Dy(:);
     wb = W(b);
     sa = sign(fa(b));
-    big = max(abs(fa(b)), abs(fb(b)));
-    lo = zeros(numel(b), 1);
-    hi = ones(numel(b), 1);
-    s = 0.5 * ones(numel(b), 1);
-    fm = zeros(numel(b), 1);
-    alive = true(numel(b), 1);
+    ne = numel(b);
+    fl = fa(b);                  % f at the end of the bracket with sign sa
+    fh = fb(b);                  % f at the other end
+    Mk = zeros(ne, K + 1);       % column k + 1 holds M_k
+    Mk(:, 1) = max(abs(fl), abs(fh));
+    lo = zeros(ne, 1);
+    hi = ones(ne, 1);
+    s = 0.5 * ones(ne, 1);
+    alive = true(ne, 1);
     for step = 1:K
         a = find(alive);
         if isempty(a)
@@ -1415,16 +1435,20 @@ if ~isempty(b)
         s(a) = (lo(a) + hi(a)) / 2;
         v = evalAt(Ax(a) + Dx(a) .* s(a), Ay(a) + Dy(a) .* s(a), wb(a));
         v = v(:);
-        fm(a) = v;
         bad = ~isfinite(v);
         alive(a(bad)) = false;
         same = sign(v) == sa(a);
         up = same & ~bad;
         dn = ~same & ~bad;
         lo(a(up)) = s(a(up));
+        fl(a(up)) = v(up);
         hi(a(dn)) = s(a(dn));
+        fh(a(dn)) = v(dn);
+        Mk(a, step + 1) = max(abs(fl(a)), abs(fh(a)));
     end
-    ok = alive & abs(fm) <= RATIO * big;
+    halved = Mk(:, K + 1) <= RHO * Mk(:, K + 1 - NSTEP);
+    small = Mk(:, K + 1) <= RATIO * Mk(:, 1);
+    ok = alive & (halved | small);
     P(b(ok), 1) = Ax(ok) + Dx(ok) .* s(ok);
     P(b(ok), 2) = Ay(ok) + Dy(ok) .* s(ok);
     keep(b(ok)) = true;
