@@ -166,12 +166,12 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function perturbedCenterIsInTheBand(testCase)
-            % T = 1e-12 is inside Tol sqrt(D) = 1e-9, and outside Tol 0. (The first
+            % T = 1e-12 is inside Tol ||B||_F = 1.4e-9, and outside Tol 0. (The first
             % call gives Tol = 1e-9 explicitly: the automatic band is 4.4e-14,
             % see defaultPerturbedCenterIsASpiral.) This is the form of the test
             % before 2026-12-18: the trace is one small diagonal entry, with
-            % no cancellation, and the band of the trace is c max(|a| + |d|,
-            % sqrt(|D|)), see SPEC 8ac.
+            % no cancellation, and the band of the trace for q r < 0 is c ||B||_F,
+            % see SPEC 8ac.
             m = testCase.linear(["-y+q*x" "x"], "q=1e-12");
             pt = testCase.origin(m);
             c = classify(pt, Tol = 1e-9);
@@ -393,10 +393,10 @@ classdef ClassifyTest < matlab.unittest.TestCase
                 [0 0; 0 -1], "zero eigenvalue", false(0, 1), false, [1 0 1], -1, 0, 1, "zeroD"
                 % A8: T = 2, D = 1 - 1 = 0, Disc = 4. Eigenvalues 0 and 2.
                 [1 1; 1 1], "zero eigenvalue", false(0, 1), false, [0 1 1], 2, 0, 4, "zeroD"
-                % Mislabel 1: D = 1 > c |a d| = 4.4e-14 * 1. T = -(1e6 + 1e-6).
+                % Mislabel 1: D = 1 > c m (|a| + |d|) = 4.4e-14 * 1e6 * 1e6 = 0.044. T = -(1e6 + 1e-6).
                 [-1e6 0; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
                 (1e6 - 1e-6)^2, strings(1, 0)
-                % Mislabel 2: D = 2e12 > c |a d| = 4.4e-14 * 2e12.
+                % Mislabel 2: D = 2e12 > c m (|a| + |d|) = 4.4e-14 * 1e12 * 1e12 = 4.4e10.
                 [-1e12 0; 0 -2], "stable node", true, true, [2 0 0], -(1e12 + 2), 2e12, ...
                 (1e12 - 2)^2, strings(1, 0)
                 % Mislabel 3: balance scales the off-diagonals to about 0.3 each,
@@ -408,7 +408,7 @@ classdef ClassifyTest < matlab.unittest.TestCase
                 % Stiff triangular: T = -(1e6 + 1e-6), D = 1.
                 [-1e6 1; 0 -1e-6], "stable node", true, true, [2 0 0], -(1e6 + 1e-6), 1, ...
                 (1e6 - 1e-6)^2, strings(1, 0)
-                % Near zero by rounding only: D = (1)(1 + eps) - 1 = eps <= c (|a d| + |b c|) = 4.4e-14 * 2 = 8.9e-14.
+                % Near zero by rounding only: D = (1)(1 + eps) - 1 = eps <= c (m (|a| + |d|) + |b c|) = 4.4e-14 * 3 = 1.3e-13.
                 [1 1; 1 1 + e], "zero eigenvalue", false(0, 1), false, [0 1 1], 2 + e, e, 4, "zeroD"
                 % A true star with rounding noise: T = -4, D = 4, Disc = 0 in doubles
                 % and ||J - (T/2) I||_F = 1e-17 <= c (|a| + |d|) = 4.4e-14 * 4.
@@ -429,7 +429,7 @@ classdef ClassifyTest < matlab.unittest.TestCase
         function pointNearZeroByScaleOnlyIsASaddle(testCase)
             % [0 1; 1e-17 0] has eigenvalues +-3.2e-9. Balancing makes both
             % off-diagonals 3.2e-9 (to a power of 2), so b c is about 1e-17 and
-            % |D| = 1e-17 is not within its bound c (|a d| + |b c|) = 4.4e-14 *
+            % |D| = 1e-17 is not within its bound c (m (|a| + |d|) + |b c|) = 4.4e-14 *
             % 1e-17: a saddle, with T = 0 so zeroT fires. (Without balancing it
             % was a zero eigenvalue.)
             c = phasecont.internal.classifyJacobian([0 1; 1e-17 0], false, []);
@@ -439,9 +439,9 @@ classdef ClassifyTest < matlab.unittest.TestCase
 
         function explicitTolOverridesTheAutomaticBand(testCase)
             % Tol replaces c. [1 1; 1 1+1e-10] has D = 1e-10 and the bound of D is
-            % Tol (|a d| + |b c|) = 2e-9 for Tol = 1e-9: a zero eigenvalue (the other
-            % one is T = 2, so counts [0 1 1]). With the default c = 200 eps the
-            % bound is 8.9e-16 and it is an unstable node.
+            % Tol (m (|a| + |d|) + |b c|) = 3e-9 for Tol = 1e-9: a zero eigenvalue
+            % (the other one is T = 2, so counts [0 1 1]). With the default
+            % c = 200 eps the bound is 1.3e-13 and it is an unstable node.
             J = [1 1; 1 1 + 1e-10];
             c = phasecont.internal.classifyJacobian(J, false, 1e-9);
             testCase.verifyClass2(c, "zero eigenvalue", false(0, 1), false, ...
@@ -449,9 +449,12 @@ classdef ClassifyTest < matlab.unittest.TestCase
             testCase.verifyEqual(c.Tol, 1e-9);
             c = phasecont.internal.classifyJacobian(J, false, []);
             testCase.verifyClass2(c, "unstable node", false, true, [0 2 0], strings(1, 0));
-            % A stiff diagonal matrix has no cancellation in D, so Tol does not
-            % make it a zero eigenvalue (the 1e-9 band of the norm did, before).
+            % A diagonal entry is read against the largest one, c max|J_ii|, so
+            % Tol = 1e-9 reads -1e-6 beside -1e6 as zero (1e-9 * 1e6 = 1e-3),
+            % as the first version did, and the default c does not (4.4e-8).
             c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, 1e-9);
+            testCase.verifyClass2(c, "zero eigenvalue", false(0, 1), false, [1 0 1], "zeroD");
+            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, []);
             testCase.verifyClass2(c, "stable node", true, true, [2 0 0], strings(1, 0));
         end
 
@@ -481,15 +484,23 @@ classdef ClassifyTest < matlab.unittest.TestCase
             c = phasecont.internal.classifyJacobian(Q*J*Q', false, []);
             testCase.verifyClass2(c, "saddle-focus (2 stable, 1 unstable)", ...
                 false, true, [2 1 0], strings(1, 0));
-            % Stiff spread: eigenvalues -1e12, -1e-4 and -2 are all real and the
-            % matrix is diagonal, so each state is a 1 by 1 block. The band of -1e-4
-            % is c * 1e-4 = 3e-17 (its own diagonal entry), far below 1e-4, so it is
-            % a stable node. (The band c ||B||_F = 0.067 of the norm read it as on
-            % the axis; plan A10(ii) expected the stable node.)
-            c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
+            % Stiff spread: eigenvalues -1e6, -1e-4 and -2 are all real and the
+            % matrix is diagonal, so each state is a 1 by 1 block. The band of
+            % -1e-4 is c * max|J_ii| = 6.7e-14 * 1e6 = 6.7e-8, far below 1e-4, so
+            % it is a stable node. (The band c ||B||_F of the norm is about the
+            % same here.)
+            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-4 -2]), false, []);
             testCase.verifyClass2(c, "stable node (3 stable, 0 unstable)", true, true, ...
                 [3 0 0], strings(1, 0));
             testCase.verifyEqual(c.Tol, 300*eps);
+            % With -1e12 the band is 6.7e-2, so -1e-4 is on the axis again, as in
+            % the first version (plan A10(ii) had expected a stable node; the
+            % price of reading the residue of x' = x^3 as a zero eigenvalue,
+            % SPEC 8ac limit (c)).
+            c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
+            testCase.verifyClass2(c, ...
+                "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)", ...
+                false(0, 1), false, [2 0 1], "zeroRe");
         end
 
         function defectiveJordanBlockIsPerturbedByRounding(testCase)
@@ -530,8 +541,8 @@ classdef ClassifyTest < matlab.unittest.TestCase
         end
 
         function defaultPerturbedCenterIsASpiral(testCase)
-            % x' = q x - y, y' = x. T = q is outside the band c max(|a| + |d|,
-            % sqrt(D)) = 4.4e-14 * 1 for q = 1e-12 (a spiral) and inside it for
+            % x' = q x - y, y' = x. T = q is outside the band c ||B||_F =
+            % 4.4e-14 * 1.4 for q = 1e-12 (a spiral) and inside it for
             % q = 1e-15 (a center), as before 2026-12-18. (The band c (|a| + |d|)
             % of the trace alone made q = 1e-15 a spiral, and with it every
             % Lotka-Volterra center at a computed equilibrium, whose diagonal
@@ -774,7 +785,7 @@ classdef ClassifyTest < matlab.unittest.TestCase
 
         function aTraceOfOneSmallEntryIsACenter(testCase)
             % [1e-15 -1; 1 0] has T = 1e-15 from one diagonal entry: inside
-            % c sqrt(D) = 4.4e-14, so a center, and the mirror forms too. 1e-12 is
+            % c ||B||_F = 6.3e-14, so a center, and the mirror forms too. 1e-12 is
             % outside it.
             for J = {[1e-15 -1; 1 0], [0 -1; 1 1e-15], [-1e-15 1; -1 0], [1e-15 1e8; -1e-8 0]}
                 c = phasecont.internal.classifyJacobian(J{1}, false, []);
@@ -842,6 +853,124 @@ classdef ClassifyTest < matlab.unittest.TestCase
             c = phasecont.internal.classifyJacobian([-1e-9 1 1e8; -1 -1e-9 0; 0 0 -1], false, []);
             testCase.verifyEqual(c.Type, ...
                 "non-hyperbolic (1 stable, 0 unstable, 2 on the imaginary axis)");
+        end
+
+        function fastRotationCentersKeepTheNormBandOfTheTrace(testCase)
+            % Lotka-Volterra centers x' = x (p - q y), y' = y (r x - s) at the
+            % rounded equilibrium and its one or two ulp neighbours, for rate
+            % ratios p/s from 1e2 to 1e6: one ulp of x or y leaves a diagonal
+            % residue of about 1e-12 (p of 1e3 times 2e-16 and more) beside
+            % off-diagonals that differ by orders of magnitude. For q r < 0 the
+            % band of the trace is c ||B||_F, the first version's, and not
+            % c sqrt|D|, which is up to sqrt(2) narrower. The first two rows
+            % are the matrices of the independent check; the others are rows
+            % of its 40000-matrix stress (seed 5150) that the narrower band
+            % read as spirals, four from each of the decades 1e2 to 1e6.
+            rows = {
+                [7.2759576141834259e-12 -13.824550062580471; 1512.3223947360466 5.5511151231257827e-17]
+                [0 778392.76808976033; -5.7114797885610376 -1.1641532182693481e-10]
+                [6.8212102632969618e-13 -0.029882774450734308;7749.9689757541755 -5.5511151231257827e-17]
+                [1.8189894035458565e-12 -6.3510263876732242;150.85149755369386 0]
+                [9.0949470177292824e-13 -936.45423531739891;0.35590963663420028 0]
+                [9.0949470177292824e-13 -3.3100098701246101;90.14343160772259 1.3877787807814457e-17]
+                [7.2759576141834259e-12 -13.824550062580471;1512.3223947360466 5.5511151231257827e-17]
+                [0 860.81674626030826;-1.5716344323531177 -1.8189894035458565e-12]
+                [-7.2759576141834259e-12 -3.3056382321227966;7616.4396215419456 1.1102230246251565e-16]
+                [-5.4569682106375694e-12 -3570.103771838119;2.6760660914984808 0]
+                [2.7755575615628914e-17 79.222295236837851;-10.379147830442884 -1.8189894035458565e-12]
+                [-7.2759576141834259e-12 -0.49130186036060131;43651.6340446951 0]
+                [5.8207660913467407e-11 -4.145643069050406;383186.64181242441 -1.7763568394002505e-15]
+                [-1.8189894035458565e-12 -12.112229067223964;133.56696186547359 0]
+                [3.637978807091713e-12 -2.4566360722208637e-07;15010670729.610371 2.7755575615628914e-17]
+                [0 778392.76808976033;-5.7114797885610376 -1.1641532182693481e-10]
+                [2.9103830456733704e-11 -0.016058729545532356;17815872.350958791 0]
+                [2.2204460492503131e-16 2399118.678154076;-0.031358293729850807 1.4551915228366852e-11]
+                [0 731057.40088436462;-7.2222065504015678 1.1641532182693481e-10]
+                [8.8817841970012523e-16 8712.8747555910286;-449.94249883592499 1.1641532182693481e-10]
+                [-5.8207660913467407e-11 -4671.2844010369408;258.42226924115022 0]
+                [0 1355.8415380583931;-597.41255903041679 5.8207660913467407e-11]
+                };
+            for k = 1:numel(rows)
+                c = phasecont.internal.classifyJacobian(rows{k}, false, []);
+                at = sprintf("row %d", k);
+                testCase.verifyEqual(c.Type, "center", at);
+                testCase.verifyEqual(c.Hyperbolic, false, at);
+                testCase.verifyEqual(c.NCenter, 2, at);
+                testCase.verifyTrue(any(c.Borderline == "zeroT"), at);
+            end
+            % A trace far outside the norm band is a spiral: 1e-9 against
+            % c ||B||_F = 4.4e-14 * 1.4e3 = 6e-11.
+            c = phasecont.internal.classifyJacobian([1e-9 -1e3; 1e3 0], false, []);
+            testCase.verifyEqual(c.Type, "unstable spiral");
+        end
+
+        function residueOfAZeroEigenvalueIsOnTheAxis(testCase)
+            % A degenerate equilibrium that Newton's method returns, such as
+            % x' = x^3, y' = -y at (1.03e-8, 0), has J = diag(3.18e-16, -1). A
+            % diagonal entry is read against the size of the diagonal and not
+            % against itself: 3.18e-16 <= c * max|J_ii| is the residue of a zero
+            % eigenvalue, as in the first version. The rows are matrix tests:
+            % the Jacobians of Newton runs in plain arithmetic on x' = x^3,
+            % x' = x^2 and x' = x y - x^3 with y' = -y, from (0.01, 0.5), stopped
+            % when the pivot of J is at most 2 eps (for x^3 this is the point
+            % (1.03e-8, 0) that the engine returns), and the transcritical
+            % residues of the independent check. The engine stops x' = x^2 on
+            % its step test instead, at x of about 1e-10, with J11 = 1.5e-10: a
+            % rate that no matrix rule reads as zero (a saddle), so that row is
+            % not what the engine returns.
+            twoD = {
+                diag([3.18e-16 -1])
+                diag([-3.18e-16 -1])
+                [3e-16 5; 0 -1]
+                [3.1835790560938567e-16 0; 0 -1]
+                [2.8421709430404008e-16 0; 0 -1]
+                [-3.1848533797300911e-16 1.0303483844037238e-08; 0 -1]
+                [-0.68200000000000005 -0.24800000000000003; 0 5.5511151231257827e-17]
+                [-2.1699999999999999 -5.4522613065326633; 0 4.4408920985006262e-16]
+                [-1.9410000000000001 -4.3520179372197312; 0 3.5527136788005009e-15]
+                [-0.122 -0.038510101010101008; 0 2.7755575615628914e-17]
+                };
+            for k = 1:numel(twoD)
+                at = sprintf("2D row %d", k);
+                c = phasecont.internal.classifyJacobian(twoD{k}, false, []);
+                testCase.verifyEqual(c.Type, "zero eigenvalue", at);
+                testCase.verifyEqual(c.Hyperbolic, false, at);
+                testCase.verifyEqual(c.Stable, false(0, 1), at);
+                testCase.verifyEqual([c.NStable c.NUnstable c.NCenter], [1 0 1], at);
+                testCase.verifyTrue(any(c.Borderline == "zeroD"), at);
+                J3 = blkdiag(twoD{k}, -2);
+                c = phasecont.internal.classifyJacobian(J3, false, []);
+                testCase.verifyEqual(c.Type, ...
+                    "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)", at + " in 3D");
+                testCase.verifyEqual(c.Hyperbolic, false, at);
+            end
+            threeD = {
+                [-1.8049999999999999 -0.37604166666666666 0; 0 -2.2204460492503131e-16 0; 0 0 -1]
+                [-2.0049999999999999 -0.51436634171369933 0; 0 2.2204460492503131e-16 0; 0 0 -1]
+                [-0.45200000000000001 -1.9316239316239316 0; 0 4.4408920985006262e-16 0; 0 0 -1]
+                [-2.3919999999999999 -1.1971971971971971 0; 0 -2.2204460492503131e-16 0; 0 0 -1]
+                };
+            for k = 1:numel(threeD)
+                c = phasecont.internal.classifyJacobian(threeD{k}, false, []);
+                testCase.verifyEqual(c.Type, ...
+                    "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)", ...
+                    sprintf("3D row %d", k));
+            end
+            % The same band reads a diagonal rate that is more than 1/c times
+            % smaller than the largest one as zero: diag(-1e12, -1e-4) has
+            % |D| = 1e8 <= c * 1e12 * 1e12 = 4.4e10. This is the price of
+            % reading the residue of x' = x^3 as a zero eigenvalue (SPEC 8ac,
+            % limit (c)); fff8be53 called it a stable node.
+            c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4]), false, []);
+            testCase.verifyEqual(c.Type, "zero eigenvalue");
+            c = phasecont.internal.classifyJacobian(diag([-1e12 -1e-4 -2]), false, []);
+            testCase.verifyEqual(c.Type, ...
+                "non-hyperbolic (2 stable, 0 unstable, 1 on the imaginary axis)");
+            % Below that ratio a small rate is still a rate.
+            c = phasecont.internal.classifyJacobian(diag([-1e6 -1e-6]), false, []);
+            testCase.verifyEqual(c.Type, "stable node");
+            c = phasecont.internal.classifyJacobian(diag([-1 -1e-10 -2]), false, []);
+            testCase.verifyEqual(c.Type, "stable node (3 stable, 0 unstable)");
         end
 
         % Branch.classify and Branch.tdplot (SPEC section 8ad, tests 1 to 4).

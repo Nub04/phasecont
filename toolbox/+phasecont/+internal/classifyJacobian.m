@@ -82,38 +82,66 @@ else
     [~, B] = balance(J);
     if n == 2
         % B = [p q; r t]. Each quantity is tested against a band built from
-        % its own formula, with c as the factor, so the test is one of
-        % cancellation and no norm of B enters. A triangular B cannot be
+        % its own formula, with c as the factor. A triangular B cannot be
         % rescaled by balance (an exact zero off-diagonal isolates the
-        % eigenvalues), and a norm of B would then be set by the large
-        % off-diagonal alone.
-        % - zeroD: |D| <= c (|p t| + |q r|). D = p t - q r is the inner
-        %   product of [p -q] and [t r]; its rounding is bounded by
-        %   gamma_2 (|p t| + |q r|), gamma_n = n u / (1 - n u) (Higham,
-        %   Accuracy and Stability of Numerical Algorithms, 2nd ed., SIAM
-        %   2002, section 3.1, eq. (3.5)).
+        % eigenvalues), so a norm of B would be set by the large off-diagonal
+        % alone; the bands below use the norm only where a center needs it.
+        % - zeroD: |D| <= c (dmax (|p| + |t|) + |q r|), dmax = max(|p|, |t|).
+        %   D = p t - q r is the inner product of [p -q] and [t r]; its
+        %   rounding is bounded by gamma_2 (|p t| + |q r|), gamma_n = n u / (1 -
+        %   n u) (Higham, Accuracy and Stability of Numerical Algorithms, 2nd
+        %   ed., SIAM 2002, section 3.1, eq. (3.5)), and dmax (|p| + |t|) is at
+        %   least |p t| (twice it for |p| = |t|), so the rounding is inside the
+        %   band. The band is wider than the rounding on purpose. A diagonal
+        %   entry of J is often the residue of a cancellation inside the model
+        %   (x' = x^3 stops at x = 1e-8 with J = diag(3e-16, -1); a
+        %   transcritical point has J22 = r x - s of about 1e-16), and its
+        %   error is c times the size of the terms it comes from, which the
+        %   matrix shows only through the largest diagonal entry. So each
+        %   diagonal entry carries an absolute error c dmax and not c |entry|,
+        %   and the off-diagonal product keeps its entry-wise band. This is a
+        %   choice, not a derived bound, and no reference was checked. The cost:
+        %   a diagonal rate more than 1/c (2.3e13) smaller than the largest one
+        %   reads as zero (diag(-1e12, -1e-4) is a zero eigenvalue), because
+        %   the matrix cannot tell such a rate from the residue of x' = x^3.
         % - zeroDisc: |Disc| <= c ((p - t)^2 + 4 |q r|). The difference, the
         %   square, the product and the sum each round once, so the relative
         %   error of the first summand is at most 4 u and of the second 2 u
         %   (same analysis, with section 4.2 for the sum): a bound of 4 u
         %   times the sum of the absolute summands.
-        % - zeroT: |T| <= c max(|p| + |t|, sqrt|D|). The first term is an
-        %   entry-wise data band, not the rounding of the sum (that is
-        %   u (|p| + |t|), Higham section 4.2 eq. (4.4), far smaller): each
-        %   diagonal entry carries a relative error c, so T carries
-        %   c (|p| + |t|). The second term is a chosen scale, not derived, and
-        %   no reference was checked. At an equilibrium that Newton's method
-        %   computed, a diagonal entry of J is often the residue of a
-        %   cancellation inside the model (x' = x (a - b y) at y = a/b has
-        %   p = a - b y of about 1e-16 where its terms are of size 1). The
-        %   error of such an entry is about c times the size of its terms, a
-        %   size that p and t do not show, so c (|p| + |t|) can be 1e-29 where
-        %   T is 1e-16 and a center would read as a spiral. Where T decides a
-        %   label (Disc < 0 and D > 0) sqrt(D) is the modulus of both
-        %   eigenvalues, so T is zero when the real part is within c of the
-        %   modulus. For a triangular B (q r = 0), sqrt|p t| is at most
-        %   (|p| + |t|)/2, so the maximum is the first term and the stiff
-        %   triangular matrices keep their labels.
+        % - zeroT: |T| <= c max(|p| + |t|, w), with w = ||B||_F for q r < 0
+        %   and w = sqrt|D| for q r >= 0. The first term is an entry-wise data
+        %   band, not the rounding of the sum (that is u (|p| + |t|), Higham
+        %   section 4.2 eq. (4.4), far smaller): each diagonal entry carries a
+        %   relative error c, so T carries c (|p| + |t|). The second term is a
+        %   chosen scale, not derived, and no reference was checked. At an
+        %   equilibrium that Newton's method computed, a diagonal entry of J is
+        %   often the residue of a cancellation inside the model
+        %   (x' = x (a - b y) at y = a/b has p = a - b y of about 1e-16 where its
+        %   terms are of size 1). The error of such an entry is about c times
+        %   the size of its terms, a size that p and t do not show, so
+        %   c (|p| + |t|) can be 1e-29 where T is 1e-16 and a center would read
+        %   as a spiral. zeroT changes the Type and the counts only in the
+        %   center test (zeroT and Disc < 0) and in NCenter of a zero
+        %   eigenvalue; it is in Borderline wherever it fires.
+        %   (q r < 0) Disc < 0 needs q r < 0. If T cancels, p and t have
+        %   opposite signs, and Disc < 0 gives (p - t)^2 < 4 |q r|, so
+        %   ||B||_F^2 >= p^2 + t^2 + 2 |q r| > p^2 + t^2 + (p - t)^2/2
+        %   = (|p| + |t|)^2 + (|p| - |t|)^2/2, and the maximum is ||B||_F. For
+        %   p and t of one sign, |T| = |p| + |t|, so the first term cannot fire
+        %   (it would need |T| <= c |T|) unless T = 0, and neither term reaches
+        %   |T| if |p| + |t| > ||B||_F; the test is again |T| <= c ||B||_F. So
+        %   the decision is |T| <= c ||B||_F, the band of 715b4e1d, kept on
+        %   purpose (c sqrt|D| is up to sqrt(2) narrower and read 774 of 30741
+        %   Lotka-Volterra centers of rate ratio p/s from 1e2 up as spirals).
+        %   The center or spiral decision then differs from 715b4e1d's only
+        %   through the zeroD test that runs first and the rounding of Disc
+        %   near 0.
+        %   (q r >= 0) D > 0 needs p t > q r >= 0, so sqrt(D) < sqrt(p t) <=
+        %   (|p| + |t|)/2 and the band is the entry-wise one; D < 0 is a
+        %   saddle whatever zeroT says; a zero D has p t about q r >= 0 and
+        %   the same bound. For a triangular B (q r = 0) the maximum is the
+        %   first term.
         % The bounds of D and Disc are below c = 200 eps, the default
         % (gamma_2 and 4 u with u = eps/2).
         p = B(1,1);
@@ -126,10 +154,16 @@ else
         c.T = T;
         c.D = D;
         c.Disc = Disc;
-        if abs(D) <= tol*(abs(p*t) + abs(q*r))
+        dmax = max(abs(p), abs(t));
+        if q*r < 0
+            w = norm(B, "fro");
+        else
+            w = sqrt(abs(D));
+        end
+        if abs(D) <= tol*(dmax*(abs(p) + abs(t)) + abs(q*r))
             flags = bitor(flags, bits(1));
         end
-        if abs(T) <= tol*max(abs(p) + abs(t), sqrt(abs(D)))
+        if abs(T) <= tol*max(abs(p) + abs(t), w)
             flags = bitor(flags, bits(2));
         end
         if abs(Disc) <= tol*((p - t)^2 + 4*abs(q*r))
@@ -199,15 +233,23 @@ else
         % eigenvalue is on the axis when |Re lam| <= c w (test zeroRe).
         %  - A block of size 1 is a diagonal entry b, and its eigenvalue is b
         %    itself, with no eig call. A perturbation that keeps the zero
-        %    pattern and has |E| <= c |B| entrywise moves it by c |b|, so
-        %    w = |b|: the eigenvalue is on the axis only when b is exactly 0.
-        %    This is derived from the first order change of a simple
-        %    eigenvalue, dlam = y' E x / (y' x) (from (B + E)(x + dx) =
-        %    (lam + dlam)(x + dx), drop second order terms and multiply by y'
-        %    from the left, which cancels (B - lam I) dx); for such a block
-        %    c |y|' |B| |x| / |y' x| = c |b|. The formula is a derivation and
-        %    was not checked against a reference (Wilkinson 1965, ch. 2, was
-        %    not opened).
+        %    pattern and has |E| <= c |B| entrywise moves it by c |b|. This is
+        %    derived from the first order change of a simple eigenvalue,
+        %    dlam = y' E x / (y' x) (from (B + E)(x + dx) = (lam + dlam)(x +
+        %    dx), drop second order terms and multiply by y' from the left,
+        %    which cancels (B - lam I) dx); for such a block
+        %    c |y|' |B| |x| / |y' x| = c |b|. The formula was not checked
+        %    against a reference (Wilkinson 1965, ch. 2, was not opened). The
+        %    band used is wider: w = dmax = max_i |B_ii|, so that b is on the
+        %    axis when |b| <= c dmax. A diagonal entry that is the residue of a
+        %    cancellation inside the model (the equilibrium x = 1e-8 of
+        %    x' = x^3, y' = -y, z' = -2 z has J = diag(3e-16, -1, -2)) carries
+        %    an error of c times the size of its terms, which the matrix shows
+        %    only through its diagonal. This is a choice, not a derived bound,
+        %    with the cost of the same rule in two dimensions: a diagonal rate
+        %    more than 1/c times smaller than the largest diagonal entry
+        %    reads as on the axis (diag(-1e12, -1e-4, -2)). An entry of 0 is on
+        %    the axis, as before.
         %  - A block of size 2 or more keeps the band of the first version,
         %    w = ||B||_F of the whole balanced matrix, and this is a choice,
         %    not a derived bound. eig on a block has a backward error that is
@@ -231,6 +273,7 @@ else
         w = zeros(n, 1);
         wc = zeros(n, 1);
         s = norm(B, "fro");
+        dmax = max(abs(diag(B)));
         blocks = irreducibleBlocks(B);
         pos = 0;
         for k = 1:numel(blocks)
@@ -238,8 +281,8 @@ else
             m = numel(idx);
             if m == 1
                 lam(pos+1) = B(idx, idx);
-                w(pos+1) = abs(lam(pos+1));
-                wc(pos+1) = w(pos+1);
+                w(pos+1) = dmax;
+                wc(pos+1) = abs(lam(pos+1));
             else
                 Bk = B(idx, idx);
                 lam(pos+1:pos+m) = eig(Bk);

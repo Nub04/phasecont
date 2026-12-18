@@ -136,17 +136,22 @@ classdef Point
             %   first (a diagonal similarity) and T, D and Disc come from the
             %   balanced matrix [a b; g d], with Disc = (a-d)^2 + 4 b g. With
             %   c = 100 n eps each test compares its quantity with c times a
-            %   band of its own: zeroD is |D| <= c (|a d| + |b g|), zeroT is
-            %   |T| <= c max(|a| + |d|, sqrt(|D|)), zeroDisc is |Disc| <=
-            %   c ((a-d)^2 + 4 |b g|), and a 2D star needs norm(J - T/2 I) <=
-            %   c (|a| + |d|). So a test fires when the quantity cancels, a
-            %   large off-diagonal entry of a triangular matrix does not turn
-            %   a small eigenvalue into a zero one, and a center whose trace is
-            %   rounding residue stays a center. For n >= 3 the nonzero
+            %   band of its own: zeroD is |D| <= c (m (|a| + |d|) + |b g|)
+            %   with m = max(|a|, |d|), zeroT is |T| <= c max(|a| + |d|, w)
+            %   with w = norm(B, "fro") for b g < 0 and w = sqrt(|D|) for
+            %   b g >= 0, zeroDisc is |Disc| <= c ((a-d)^2 + 4 |b g|), and a
+            %   2D star needs norm(J - T/2 I) <= c (|a| + |d|). So a test
+            %   fires when the quantity cancels, a large off-diagonal entry of
+            %   a triangular matrix does not turn a small eigenvalue into a
+            %   zero one, a center whose trace is rounding residue stays a
+            %   center, and a diagonal entry of at most c m is the residue of a
+            %   zero eigenvalue (the equilibrium of x' = x^3, y' = -y is
+            %   non-hyperbolic); a diagonal rate more than 1/c times smaller
+            %   than the largest one reads as zero too. For n >= 3 the nonzero
             %   pattern of the balanced matrix is cut into irreducible blocks.
-            %   The eigenvalue of a 1 by 1 block is its diagonal entry and
-            %   zeroRe fires only for an exact 0; for a block of 2 or more,
-            %   zeroRe is |Re lambda| <= c norm(B, "fro"). In one dimension
+            %   The eigenvalue of a 1 by 1 block is its diagonal entry b and
+            %   zeroRe fires for |b| <= c max_i |B_ii|; for a block of 2 or
+            %   more, zeroRe is |Re lambda| <= c norm(B, "fro"). In one dimension
             %   only J = 0 is a zero eigenvalue. A multiplier of a map is on
             %   the unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
             %
