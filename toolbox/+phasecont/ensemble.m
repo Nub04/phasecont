@@ -10,6 +10,8 @@ function r = ensemble(m, x0, p, tspan, options)
 %   member). P holds the parameters: np-by-1 for one set shared by all
 %   members, np-by-M for one set per member, a scalar struct that changes
 %   the named parameters of the model, or [] for the values in the model.
+%   R.P keeps the shape: np-by-1 when the set is shared (np-by-1, a struct,
+%   [] or one member), np-by-M for a set per member.
 %
 %   TSPAN is [t0 t1], or [t0 s1 s2 ... t1] to record the states at the
 %   times s1, s2, ... as well. The times must increase; the engine only
@@ -389,7 +391,9 @@ members = size(x0, 2);
 end
 
 function [pm, shared] = parameterSets(m, p, members, np)
-% The parameters as np-by-M, and whether every member has the same set.
+% The parameters, and whether every member has the same set. A shared set is
+% np-by-1 and a set per member is np-by-M; the engine takes the shared form
+% as it is, so no copy per member is made.
 shared = true;
 if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
     % A struct changes named values; [] keeps the values of the model.
@@ -398,7 +402,7 @@ if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
     else
         v = m.paramVector(p);
     end
-    pm = repmat(v(:), 1, members);
+    pm = v(:);
     return
 end
 if ~(isnumeric(p) && isreal(p) && ismatrix(p) && all(isfinite(p), "all"))
@@ -410,7 +414,7 @@ if np == 0
         error("phasecont:model:badParameter", ...
             "The model has no parameters, so P must be empty.");
     end
-    pm = zeros(0, members);
+    pm = zeros(0, 1);
     return
 end
 if size(p, 1) ~= np || ~any(size(p, 2) == [1 members])
@@ -419,7 +423,7 @@ if size(p, 1) ~= np || ~any(size(p, 2) == [1 members])
         np, np, members, size(p, 1), size(p, 2));
 end
 shared = size(p, 2) == 1;
-pm = repmat(double(p), 1, members / size(p, 2));
+pm = double(p);
 end
 
 function [backend, device] = chooseDevice(options, precision)

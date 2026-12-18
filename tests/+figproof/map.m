@@ -78,11 +78,13 @@ if ~same
     return
 end
 gap = zeros(1, size(ens.X0, 2)); S = cell(1, size(ens.X0, 2));
+% A shared set is stored np-by-1 (F37); the checks below want one column per member.
+epar = repmat(ens.P, 1, size(ens.X0, 2) / size(ens.P, 2));
 for j = 1:size(ens.X0, 2)
-    [y, ~, S{j}] = figproof.internal.iterateMap(inst, ens.X0(:, j), ens.P(:, j), s);
+    [y, ~, S{j}] = figproof.internal.iterateMap(inst, ens.X0(:, j), epar(:, j), s);
     gap(j) = max(abs(y - ens.Final(:, j)), [], "includenan");
 end
-figproof.internal.inTieBox(tc, inst, S, ens.P, Label = name + "image in the tie box");
+figproof.internal.inTieBox(tc, inst, S, epar, Label = name + "image in the tie box");
 figproof.internal.bound(tc, max(gap, [], "includenan"), t.image, ...
     Label = name + "image [tol image]");
 ok = true;

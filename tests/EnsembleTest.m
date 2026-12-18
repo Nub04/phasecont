@@ -233,15 +233,50 @@ classdef EnsembleTest < matlab.unittest.TestCase
             m = testCase.model(testCase.TwoPar);
             r = phasecont.ensemble(m, zeros(1, 3), [2; 4], [0 50], ...
                 Backend = "cpu", Precision = "double", Rtol = 1e-10, Atol = 1e-12);
-            testCase.verifyEqual(r.P, repmat([2; 4], 1, 3));
+            % A shared set is stored once, np-by-1 (F37).
+            testCase.verifyEqual(r.P, [2; 4]);
             testCase.verifyEqual(r.Final, [2 2 2], "AbsTol", 1e-8);
+        end
+
+        function aSharedSetIsStoredOnceAndGivesTheSameBits(testCase)
+            % F37: P is stored np-by-1 for a shared set and np-by-M for a
+            % set per member, and the states are the same bits either way
+            % (the engine already took one shared set).
+            m = testCase.model(testCase.TwoPar);
+            run = @(p) phasecont.ensemble(m, [0 0.5 1 1.5], p, [0 1 2], ...
+                Backend = "cpu", Precision = "double", Rtol = 1e-10, Atol = 1e-12);
+            bits = @(r) typecast(r.States(:), "uint64");
+            shared = run([2; 4]);
+            each = run(repmat([2; 4], 1, 4));
+            byStruct = run(struct("a", 2, "b", 4));
+            testCase.verifySize(shared.P, [2 1]);
+            testCase.verifySize(byStruct.P, [2 1]);
+            testCase.verifySize(each.P, [2 4]);
+            testCase.verifyEqual(each.P, repmat([2; 4], 1, 4));
+            testCase.verifyTrue(isequal(bits(shared), bits(each)));
+            testCase.verifyTrue(isequal(bits(shared), bits(byStruct)));
+            % One member given as np-by-1 is shared too.
+            one = phasecont.ensemble(m, 0.5, [2; 4], [0 2], Backend = "cpu", ...
+                Precision = "double", Rtol = 1e-10, Atol = 1e-12);
+            testCase.verifySize(one.P, [2 1]);
+            % refine of a subset of a shared run reruns it with that set, and of a
+            % run with a set per member takes the columns of the members.
+            f = shared.refine([2 4]);
+            testCase.verifySize(f.P, [2 1]);
+            testCase.verifyTrue(isequal(bits(f), ...
+                typecast(reshape(shared.States(:, :, [2 4]), [], 1), "uint64")));
+            sets = [1 2 3; 4 5 6];
+            g = phasecont.ensemble(m, zeros(1, 3), sets, [0 1], Backend = "cpu", ...
+                Precision = "double", Rtol = 1e-10, Atol = 1e-12);
+            h = g.refine([3 1]);
+            testCase.verifyEqual(h.P, sets(:, [3 1]));
         end
 
         function aStructChangesNamedParametersOnly(testCase)
             m = testCase.model(testCase.TwoPar);
             r = phasecont.ensemble(m, zeros(1, 2), struct("b", 6), [0 50], ...
                 Backend = "cpu", Precision = "double", Rtol = 1e-10, Atol = 1e-12);
-            testCase.verifyEqual(r.P, repmat([1; 6], 1, 2));
+            testCase.verifyEqual(r.P, [1; 6]);
             testCase.verifyEqual(r.Final, [6 6], "AbsTol", 1e-8);
         end
 
