@@ -143,7 +143,8 @@ fn thin_mask_cancel(data: &[f64], w: usize, tol: f64, cancel: &AtomicBool) -> Ve
 /// together with the rows next to it. Between those, a Ramer-Douglas-Peucker search on an
 /// explicit stack drops every row of a segment that the linear interpolation in t between the
 /// segment ends reproduces within `tol` times the span of each column, and otherwise keeps
-/// the worst row and searches the two halves.
+/// the worst row, or the midpoint when the worst row is in the outer quarters of the segment,
+/// and searches the two halves.
 ///
 /// `cancelled` reports the cancel flag. It is read once at the start. If it is already set
 /// then, the search runs in full. Otherwise it is read at each stack pop and every
@@ -226,12 +227,20 @@ fn thin_mask_counted(
             }
         }
         if !pass {
-            keep[worst_k] = true;
-            if worst_k > a + 1 {
-                stack.push((a, worst_k));
+            // Keep the worst row when it lies in the middle half of the segment, else the
+            // midpoint, so each half has at most 3/4 of the rows and the depth is O(log n).
+            let quarter = (b - a).div_ceil(4);
+            let m = if worst_k >= a + quarter && worst_k <= b - quarter {
+                worst_k
+            } else {
+                a + (b - a) / 2
+            };
+            keep[m] = true;
+            if m > a + 1 {
+                stack.push((a, m));
             }
-            if b > worst_k + 1 {
-                stack.push((worst_k, b));
+            if b > m + 1 {
+                stack.push((m, b));
             }
         }
     }
@@ -494,5 +503,135 @@ mod tests {
         let a = thin_mask_cancel(&full, 3, 1e-3, &flag);
         let (b, _) = thin_mask_counted(&full, 3, 1e-3, &mut || false);
         assert_eq!(a, b);
+    }
+
+    /// Rows `[k, x_k]` for a list of x values.
+    fn column(x: &[f64]) -> Vec<f64> {
+        x.iter()
+            .enumerate()
+            .flat_map(|(k, &v)| [k as f64, v])
+            .collect()
+    }
+
+    fn kept_indices(keep: &[bool]) -> Vec<usize> {
+        (0..keep.len()).filter(|&k| keep[k]).collect()
+    }
+
+    #[test]
+    fn a_worst_row_outside_the_middle_half_splits_at_the_midpoint() {
+        // Nine rows t = 0..8, x = 0 except x_1 = 1. The span of x is 1 and tol is 1e-3.
+        //   (0,8): L = 8, the worst row is 1, the middle half is rows 2..=6, so row 1 is
+        //     outside and the split row is 0 + 8/2 = 4.
+        //   (0,4): L = 4, the worst row is 1, the middle half is rows 1..=3, so keep 1.
+        //   (4,8): all zero, passes, rows 5, 6, 7 are dropped.
+        //   (0,1): no interior. (1,4): L = 3, chord 1 to 0, errors 2/3 at row 2 and 1/3 at
+        //     row 3, the worst row is 2, the middle half is rows 2..=3, so keep 2.
+        //   (2,4): chord 0 to 0, row 3 is 0, passes and is dropped.
+        // Kept: 0, 1, 2, 4, 8. The rule of 1.0.0 would keep 0, 1, 2, 8.
+        let d = column(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let (keep, _) = thin_mask_counted(&d, 2, 1e-3, &mut || false);
+        assert_eq!(kept_indices(&keep), vec![0, 1, 2, 4, 8]);
+        // Five rows, x_1 = 1: L = 4, middle half rows 1..=3, so keep 1. (1,4): L = 3, the
+        // worst row is 2, in the middle half 2..=3, keep 2. (2,4): row 3 is on the chord.
+        let d = column(&[0.0, 1.0, 0.0, 0.0, 0.0]);
+        let (keep, _) = thin_mask_counted(&d, 2, 1e-3, &mut || false);
+        assert_eq!(kept_indices(&keep), vec![0, 1, 2, 4]);
+        // L = 2: the only interior row is the midpoint.
+        let d = column(&[0.0, 1.0, 0.0]);
+        let (keep, _) = thin_mask_counted(&d, 2, 1e-3, &mut || false);
+        assert_eq!(kept_indices(&keep), vec![0, 1, 2]);
+    }
+
+    /// `n` rows of a slowly decaying oscillation with a period of about 50 rows. Its worst
+    /// row on a segment sits near one end of the segment, which is the case that made the
+    /// 1.0.0 split cost grow with the square of the rows.
+    fn decaying_oscillation(n: usize) -> Vec<f64> {
+        let mut d = Vec::with_capacity(3 * n);
+        for k in 0..n {
+            let s = (-5.0 * k as f64 / n as f64).exp();
+            d.extend([
+                k as f64,
+                s * (0.125 * k as f64).sin(),
+                s * (0.125 * k as f64).cos(),
+            ]);
+        }
+        d
+    }
+
+    #[test]
+    fn the_scan_count_grows_like_n_log_n() {
+        // Each split keeps a row in the middle half of its segment, so a child has at most
+        // 3/4 of the rows of its parent and the depth is at most ceil(log_{4/3} n). The
+        // segments of one level are disjoint, so a level scans at most n interior rows.
+        // Tolerance 1e-7 keeps every row (the deepest search); 1e-2 drops rows.
+        for tol in [1e-7, 1e-2] {
+            let mut ratios = Vec::new();
+            for n in [10_000usize, 100_000, 1_000_000] {
+                let d = decaying_oscillation(n);
+                let (keep, scanned) = thin_mask_counted(&d, 3, tol, &mut || false);
+                let depth = ((n as f64).ln() / (4.0f64 / 3.0).ln()).ceil();
+                let bound = 4.0 * n as f64 * depth;
+                assert!(
+                    (scanned as f64) <= bound,
+                    "tol {tol}, n {n}: scanned {scanned}, bound {bound}"
+                );
+                if tol > 1e-4 {
+                    assert!(keep.iter().any(|&k| !k), "tol {tol}, n {n}");
+                }
+                ratios.push(scanned as f64 / (n as f64 * (n as f64).log2()));
+            }
+            assert!(
+                ratios[2] <= 1.5 * ratios[0],
+                "tol {tol}: scans over n log2 n: {ratios:?}"
+            );
+        }
+    }
+
+    /// A linear congruential generator, so the signals are the same on every run.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64) / ((1u64 << 53) as f64)
+        }
+    }
+
+    #[test]
+    fn the_new_split_keeps_the_guarantee_and_the_bits_on_varied_signals() {
+        let mut g = Lcg(12345);
+        for round in 0..6 {
+            let n = 500 + 700 * round;
+            // Pseudo-random columns on an increasing time grid with uneven steps.
+            let mut t = 0.0;
+            let mut rnd = Vec::new();
+            for _ in 0..n {
+                t += 0.5 + g.next();
+                rnd.extend([t, g.next(), g.next() * 100.0 - 50.0]);
+            }
+            // A growing oscillation, a decaying one and a spiral with a quadratic column.
+            let mut osc = Vec::new();
+            let mut dec = Vec::new();
+            let mut spiral = Vec::new();
+            for k in 0..n {
+                let t = k as f64 * 0.03 + (k % 5) as f64 * 1e-4;
+                osc.extend([t, (1.0 + 0.01 * t) * (3.0 * t).sin(), (0.2 * t).cos()]);
+                dec.extend([t, (-0.03 * t).exp() * (7.0 * t).sin(), t.sqrt()]);
+                spiral.extend([t, (-0.05 * t).exp() * t.cos(), (-0.05 * t).exp() * t.sin()]);
+            }
+            // The same with non-finite rows added.
+            let mut bad = osc.clone();
+            for at in [n / 7, n / 3, n / 2 + 1, n - 5] {
+                bad[at * 3 + 1] = f64::NAN;
+            }
+            bad[(n / 5) * 3 + 2] = f64::INFINITY;
+            for data in [&rnd, &osc, &dec, &spiral, &bad] {
+                for tol in [1e-1, 1e-2, 1e-4, 1e-8] {
+                    assert_guarantee(data, 3, tol);
+                }
+            }
+        }
     }
 }
