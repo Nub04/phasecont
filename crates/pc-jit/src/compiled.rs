@@ -1,9 +1,13 @@
 //! Lazy compilation of model entries, cached per model.
 
-use crate::module::{clear_call_error, take_call_error};
+use crate::module::{MAX_FRAME, clear_call_error, take_call_error};
 use crate::{Dims, DirFn, JitEntries, JitError, PlainFn, compile_with_calls};
-use pc_ir::{EntryKind, IrModel};
+use pc_ir::dag::Dag;
+use pc_ir::{Entry, EntryKind, IrModel};
 use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A compiled entry point. The pointer is valid only while the [`CompiledModel`] that
 /// returned it is alive.
@@ -37,17 +41,127 @@ impl PartialEq for EntryFn {
     }
 }
 
+/// The most entries that one [`EntryCache`] keeps. A model has four plain kinds and the
+/// directional kinds of the normal forms, which are few; the bound keeps the code and the call
+/// snapshots of a model that asks for many different directions from piling up.
+pub const MAX_CACHED: usize = 16;
+
+/// One compiled entry with the code that it runs, kept alive by the value.
+pub(crate) struct Shared {
+    /// Dropping this frees the code pages and the table copies. It is never read through a
+    /// shared reference: everything that a caller needs is copied out below.
+    _code: JitEntries,
+    hit: Hit,
+    /// The stack frame of the entry, in bytes (see [`JitEntries::frame`]).
+    frame: u32,
+}
+
+// SAFETY: a `Shared` is a `JitEntries` that nothing reads through a reference, plus plain
+// data, so what the auto traits cannot see is whether the `JitEntries` may move to another
+// thread and whether the code it holds may run on several threads at once.
+//
+// Send: the module is a `JITModule`, which cranelift-jit 0.137 builds from `Send` parts (its
+// memory provider and symbol lookups are bound by `Send`, and the one raw pointer type
+// inside is wrapped for `Send` by the crate). `free_memory` unmaps anonymous pages, which any
+// thread may do. The fields that stop the auto trait are raw addresses of code and tables
+// that the value itself owns, so they stay valid wherever the value goes. The images of the
+// call helper are `Arc`s of a DAG that is never written.
+//
+// Sync: no `&JitEntries` is ever formed from a `&Shared`, so the `RefCell` inside the module
+// is never touched from two threads. The code that the pointer in `hit` names reads its
+// inputs, the model's table copies and the call images, all read only after the compile, and
+// it writes only the output array of its caller and its own stack frame. The helper that it
+// calls for recursive functions keeps its error and its buffers in thread locals, so a call
+// on one thread cannot show an error to a call on another.
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+/// Compiled entries of one lowered model, kept for every [`CompiledModel`] built from it, so
+/// that a second run of the same model finds the code of the first and skips Cranelift.
+///
+/// An entry is published after its compile succeeded and never changes. A compile that fails
+/// leaves nothing here. Each kind is compiled once: the compile runs under the lock, and a
+/// thread that wants the same kind waits for it. A model drops its share of the code with
+/// itself, and the code is freed when the last model and the cache have dropped theirs, so a
+/// run that is still going when its model handle is freed keeps its code.
+///
+/// Every model of one cache must have been lowered from the same IR, since the entries are
+/// found by kind alone.
+#[derive(Default)]
+pub struct EntryCache {
+    slots: Mutex<HashMap<EntryKind, Arc<Shared>>>,
+    compiles: AtomicUsize,
+}
+
+impl EntryCache {
+    pub fn new() -> EntryCache {
+        EntryCache::default()
+    }
+
+    /// The number of compiles that this cache has run and that succeeded, entries that did
+    /// not fit under [`MAX_CACHED`] included.
+    pub fn compiles(&self) -> usize {
+        self.compiles.load(Ordering::Relaxed)
+    }
+
+    /// The number of entries kept.
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<EntryKind, Arc<Shared>>> {
+        // An entry goes in only after its compile returned, so a thread that panicked inside
+        // the lock left the map as it was.
+        self.slots.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The entry of `kind`: the kept one, or the result of `compile`, kept when there is room.
+    fn get_or_compile(
+        &self,
+        kind: &EntryKind,
+        compile: impl FnOnce() -> Result<Shared, JitError>,
+    ) -> Result<Arc<Shared>, JitError> {
+        let mut slots = self.lock();
+        if let Some(s) = slots.get(kind) {
+            return Ok(Arc::clone(s));
+        }
+        let s = Arc::new(compile()?);
+        self.compiles.fetch_add(1, Ordering::Relaxed);
+        if slots.len() < MAX_CACHED {
+            slots.insert(kind.clone(), Arc::clone(&s));
+        }
+        Ok(s)
+    }
+}
+
+impl std::fmt::Debug for EntryCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntryCache")
+            .field("entries", &self.len())
+            .field("compiles", &self.compiles())
+            .finish()
+    }
+}
+
 /// A model with its entries compiled on first use. Each kind gets its own
-/// [`JitEntries`]; dropping the model frees all of them.
+/// [`JitEntries`]; dropping the model frees all of them, except the ones that an
+/// [`EntryCache`] still holds or another model of the cache still runs.
 pub struct CompiledModel {
     pub(crate) ir: IrModel,
-    pub(crate) sets: Vec<JitEntries>,
+    pub(crate) sets: Vec<Arc<Shared>>,
+    cache: Option<Arc<EntryCache>>,
     /// The function, the output length and whether the code calls recursive functions, of F,
     /// Aux, JacU and JacP, by [`plain_slot`]. A model evaluates these in its inner loops, so
     /// they are found by index.
     plain: [Option<Hit>; 4],
     /// The same for each directional kind.
     dirs: HashMap<EntryKind, Hit>,
+    /// Keeps the model on the thread that built it, as when it alone owned its code.
+    _local: PhantomData<*const ()>,
 }
 
 /// A compiled entry: its function, its output length and whether its code calls the helper
@@ -65,13 +179,46 @@ fn plain_slot(kind: &EntryKind) -> Option<usize> {
     }
 }
 
+/// Compiles the entry `e` of `kind` into a value that owns its code.
+fn compile_entry(kind: &EntryKind, e: &Entry, dag: &Dag, dims: Dims) -> Result<Shared, JitError> {
+    let set = compile_with_calls(&[(kind.clone(), e)], dag, dims)?;
+    let f = match kind {
+        EntryKind::Dir(_) => set.dir(kind).map(EntryFn::Dir),
+        _ => set.plain(kind).map(EntryFn::Plain),
+    };
+    let Some(f) = f else {
+        return Err(JitError::Cranelift("compiled entry missing".into()));
+    };
+    let hit = (f, e.outputs.len(), set.has_calls());
+    let frame = set.frame();
+    Ok(Shared {
+        _code: set,
+        hit,
+        frame,
+    })
+}
+
 impl CompiledModel {
     pub fn new(ir: IrModel) -> CompiledModel {
         CompiledModel {
             ir,
             sets: Vec::new(),
+            cache: None,
             plain: [None; 4],
             dirs: HashMap::new(),
+            _local: PhantomData,
+        }
+    }
+
+    /// Like [`CompiledModel::new`], with the entries shared through `cache`: an entry that
+    /// the cache holds is not compiled again, and one that this model compiles goes into the
+    /// cache for the next model. The model still builds each entry's expression on its own
+    /// copy of the IR in the order of its requests, so a request fails or succeeds as it does
+    /// without a cache. `ir` must be the IR that every other model of `cache` was built from.
+    pub fn with_cache(ir: IrModel, cache: Arc<EntryCache>) -> CompiledModel {
+        CompiledModel {
+            cache: Some(cache),
+            ..CompiledModel::new(ir)
         }
     }
 
@@ -107,16 +254,17 @@ impl CompiledModel {
             n: self.ir.n(),
             n_p: self.ir.n_p(),
         };
-        let set = compile_with_calls(&[(kind.clone(), &e)], &self.ir.dag, dims)?;
-        let f = match kind {
-            EntryKind::Dir(_) => set.dir(kind).map(EntryFn::Dir),
-            _ => set.plain(kind).map(EntryFn::Plain),
+        let shared = match self.cache.as_ref().map(Arc::clone) {
+            None => Arc::new(compile_entry(kind, &e, &self.ir.dag, dims)?),
+            Some(cache) => {
+                cache.get_or_compile(kind, || compile_entry(kind, &e, &self.ir.dag, dims))?
+            }
         };
-        let Some(f) = f else {
-            return Err(JitError::Cranelift("compiled entry missing".into()));
-        };
-        let hit = (f, e.outputs.len(), set.has_calls());
-        self.sets.push(set);
+        // A compile on this thread leaves its frame in the mark; so does a hit, as if this
+        // thread had compiled the entry.
+        MAX_FRAME.with(|m| m.set(m.get().max(shared.frame)));
+        let hit = shared.hit;
+        self.sets.push(shared);
         match slot {
             Some(i) => self.plain[i] = Some(hit),
             None => {

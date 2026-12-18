@@ -15,7 +15,7 @@ mod module;
 #[cfg(test)]
 mod tests;
 
-pub use compiled::{CompiledModel, EntryFn};
+pub use compiled::{CompiledModel, EntryCache, EntryFn, MAX_CACHED};
 pub use module::JitEntries;
 
 /// The largest `frame_to_fp_offset` (bytes) among the functions compiled on the calling

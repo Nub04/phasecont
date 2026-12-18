@@ -1330,6 +1330,46 @@ mod tests {
     }
 
     #[test]
+    fn a_second_run_and_the_model_thread_find_their_code_in_the_handle() {
+        let id = registry::insert(handle_of(VDP));
+        let h = registry::get::<ModelHandle>(id).unwrap();
+        let cache = Arc::clone(h.lowered.jit_cache());
+        assert_eq!(cache.compiles(), 0);
+        h.compile(Build::Jit).unwrap();
+        // The model thread ran `F` once, which compiled it into the handle.
+        assert_eq!(cache.compiles(), 1);
+        let problem = std::ffi::CString::new(r#"{"type":"IVP","tspan":[0,1]}"#).unwrap();
+        let (u0, p) = ([2.0, 0.0], [1.5]);
+        let run_once = || {
+            let mut run = 0u64;
+            // SAFETY: the pointers and lengths describe the arrays above, and `run` is writable.
+            let rc = unsafe {
+                crate::api::run_start(
+                    id,
+                    problem.as_ptr(),
+                    u0.as_ptr(),
+                    2,
+                    p.as_ptr(),
+                    1,
+                    &mut run,
+                )
+            };
+            assert_eq!(rc, 0);
+            // Freeing the run waits for its worker.
+            assert_eq!(crate::api::free_handle(run), 0);
+        };
+        // The run reads `F` from the handle, so the run compiles nothing; the model thread's
+        // evaluator and the run share one `F`.
+        run_once();
+        run_once();
+        assert_eq!(cache.compiles(), 1);
+        // Compiling again on the model thread finds it too.
+        h.compile(Build::Jit).unwrap();
+        assert_eq!(cache.compiles(), 1);
+        assert_eq!(crate::api::free_handle(id), 0);
+    }
+
+    #[test]
     fn a_refused_fallback_build_parses_no_tree() {
         // A formula table that reads a parameter is refused for every evaluator, and a
         // delay model that reads `t` too; neither refusal needs the tree.

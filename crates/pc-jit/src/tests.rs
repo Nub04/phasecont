@@ -1561,3 +1561,321 @@ mod call_helper {
         assert!(compile_with_calls(&[(EntryKind::F, &entry)], &dag, dims).is_ok());
     }
 }
+
+/// Entries that models of one lowered model share through an [`crate::EntryCache`]: each kind
+/// is compiled once, a hit has the bits of a compile of its own, the code outlives whoever
+/// compiled it, and nothing that a call leaves behind crosses threads.
+mod shared_cache {
+    use crate::{CompiledModel, EntryCache, JitError, module};
+    use pc_ir::machine::EvalError;
+    use pc_ir::{EntryKind, IrModel, Slot, lower};
+    use pc_ode::{MapLoader, SourceMap, load};
+    use std::sync::{Arc, Barrier};
+
+    fn ir(src: &str) -> IrModel {
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", src);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        lower(&l.expanded, &l.info).expect("lowers")
+    }
+
+    const SIMPLE: &str = "par a=1.3, b=0.7\ninit x=0.4, y=0.3\naux s=x*y+a\n\
+        x'=a*x*y-x^3+b*y^2-x\ny'=x^2*y-y^4+a*b*x\ndone\n";
+    const SUM: &str = "par k=3\nsum(n)=if(n<1)then(0)else(n+sum(n-1))\nx'=sum(k)\ndone\n";
+
+    fn kinds() -> Vec<EntryKind> {
+        vec![
+            EntryKind::F,
+            EntryKind::Aux,
+            EntryKind::JacU,
+            EntryKind::JacP,
+            EntryKind::Dir(vec![Slot::U]),
+            EntryKind::Dir(vec![Slot::U, Slot::U]),
+            EntryKind::Dir(vec![Slot::Full, Slot::P]),
+            EntryKind::Dir(vec![Slot::U, Slot::P, Slot::Full]),
+        ]
+    }
+
+    /// Output length and `v` length of a kind of the SIMPLE model (n = 2, n_p = 2, n_aux = 1).
+    fn lens(kind: &EntryKind) -> (usize, usize) {
+        match kind {
+            EntryKind::F => (2, 0),
+            EntryKind::Aux => (1, 0),
+            EntryKind::JacU => (4, 0),
+            EntryKind::JacP => (4, 0),
+            EntryKind::Dir(s) => (2, s.iter().map(|s| s.len(2, 2)).sum()),
+        }
+    }
+
+    /// The bits of `kind` at a fixed point.
+    fn bits(cm: &mut CompiledModel, kind: &EntryKind) -> Vec<u64> {
+        let (out_len, v_len) = lens(kind);
+        let v: Vec<f64> = (0..v_len).map(|i| 0.25 + 0.5 * i as f64).collect();
+        let mut out = vec![f64::NAN; out_len];
+        cm.call(kind, &[0.4, 0.3], &[1.3, 0.7, 0.0], &v, &mut out)
+            .expect("call");
+        out.iter().map(|x| x.to_bits()).collect()
+    }
+
+    fn fresh_bits(kind: &EntryKind) -> Vec<u64> {
+        bits(&mut CompiledModel::new(ir(SIMPLE)), kind)
+    }
+
+    #[test]
+    fn each_kind_compiles_once_for_every_model_of_a_cache() {
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SIMPLE);
+        for round in 0..3 {
+            let mut cm = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+            for k in kinds() {
+                cm.entry(&k).expect("entry");
+            }
+            assert_eq!(cache.compiles(), kinds().len(), "round {round}");
+            assert_eq!(cache.len(), kinds().len());
+        }
+    }
+
+    #[test]
+    fn a_hit_has_the_bits_of_a_compile_of_its_own_in_any_request_order() {
+        let ks = kinds();
+        let want: Vec<Vec<u64>> = ks.iter().map(fresh_bits).collect();
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SIMPLE);
+        let n = ks.len();
+        let forward: Vec<usize> = (0..n).collect();
+        let backward: Vec<usize> = (0..n).rev().collect();
+        let rotated: Vec<usize> = (0..n).map(|i| (i + n / 2) % n).collect();
+        // The first model fills the cache in one order, the next ones read it in others.
+        for order in [&forward, &backward, &rotated, &forward] {
+            let mut cm = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+            for &i in order {
+                assert_eq!(bits(&mut cm, &ks[i]), want[i], "{:?}", ks[i]);
+            }
+        }
+        // A cache that was filled in the opposite order gives the same bits.
+        let other = Arc::new(EntryCache::new());
+        let mut cm = CompiledModel::with_cache(base.clone(), Arc::clone(&other));
+        for &i in &backward {
+            bits(&mut cm, &ks[i]);
+        }
+        let mut cm = CompiledModel::with_cache(base, other);
+        for &i in &forward {
+            assert_eq!(bits(&mut cm, &ks[i]), want[i], "{:?}", ks[i]);
+        }
+    }
+
+    #[test]
+    fn the_code_outlives_the_model_that_compiled_it_and_the_cache() {
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SIMPLE);
+        let freed = module::FREED.with(|c| c.get());
+        let mut a = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+        for k in kinds() {
+            a.entry(&k).expect("entry");
+        }
+        let mut b = CompiledModel::with_cache(base, Arc::clone(&cache));
+        let ks = kinds();
+        let want: Vec<Vec<u64>> = ks.iter().map(|k| bits(&mut b, k)).collect();
+        drop(a);
+        drop(cache);
+        // The model that compiled it and the cache are gone; `b` still holds the code.
+        assert_eq!(module::FREED.with(|c| c.get()), freed);
+        for (k, w) in ks.iter().zip(&want) {
+            assert_eq!(&bits(&mut b, k), w);
+        }
+        drop(b);
+        assert_eq!(module::FREED.with(|c| c.get()), freed + ks.len());
+    }
+
+    #[test]
+    fn a_failed_compile_caches_nothing_and_the_next_request_compiles() {
+        let cache = Arc::new(EntryCache::new());
+        let mut cm = CompiledModel::with_cache(ir(SIMPLE), Arc::clone(&cache));
+        module::FAIL_AFTER_NEW.with(|x| x.set(true));
+        let r = cm.entry(&EntryKind::F);
+        module::FAIL_AFTER_NEW.with(|x| x.set(false));
+        assert!(matches!(r, Err(JitError::Cranelift(_))));
+        assert_eq!((cache.len(), cache.compiles()), (0, 0));
+        cm.entry(&EntryKind::F).expect("retry");
+        assert_eq!((cache.len(), cache.compiles()), (1, 1));
+        // An error of the IR is not cached either.
+        assert!(matches!(
+            cm.entry(&EntryKind::Dir(vec![])),
+            Err(JitError::Ir(_))
+        ));
+        assert_eq!((cache.len(), cache.compiles()), (1, 1));
+    }
+
+    #[test]
+    fn a_cache_keeps_a_bounded_number_of_entries() {
+        let slots = [Slot::U, Slot::P, Slot::Full];
+        let mut many = Vec::new();
+        for &a in &slots {
+            many.push(EntryKind::Dir(vec![a]));
+            for &b in &slots {
+                many.push(EntryKind::Dir(vec![a, b]));
+                for &c in &slots {
+                    many.push(EntryKind::Dir(vec![a, b, c]));
+                }
+            }
+        }
+        assert!(many.len() > crate::MAX_CACHED);
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SIMPLE);
+        let mut a = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+        let want: Vec<Vec<u64>> = many.iter().map(|k| bits(&mut a, k)).collect();
+        assert_eq!(cache.len(), crate::MAX_CACHED);
+        assert_eq!(cache.compiles(), many.len());
+        // The kinds that did not fit compile again for the next model; the others hit.
+        let mut b = CompiledModel::with_cache(base, Arc::clone(&cache));
+        for (k, w) in many.iter().zip(&want) {
+            assert_eq!(&bits(&mut b, k), w, "{k:?}");
+        }
+        assert_eq!(
+            cache.compiles(),
+            many.len() + (many.len() - crate::MAX_CACHED)
+        );
+        assert_eq!(cache.len(), crate::MAX_CACHED);
+    }
+
+    #[test]
+    fn a_hit_counts_in_the_frame_mark_of_the_thread_that_reads_it() {
+        // Many products stay live to the end, so the entry spills to a frame of some size.
+        let mut base = ir("init x=0.3\nx'=x\ndone\n");
+        let x = base.dag.var(0);
+        let prods: Vec<_> = (1..=1500)
+            .map(|i| {
+                let c = base.dag.konst(f64::from(i) + 0.5);
+                base.dag.mul(x, c)
+            })
+            .collect();
+        let mut acc = prods[0];
+        for &p in &prods[1..] {
+            acc = base.dag.add(acc, p);
+        }
+        for &p in prods.iter().rev() {
+            acc = base.dag.sub(acc, p);
+        }
+        base.f[0] = acc;
+        let cache = Arc::new(EntryCache::new());
+        let mut a = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+        let ks = vec![EntryKind::F];
+        for k in &ks {
+            a.entry(k).expect("entry");
+        }
+        // On a fresh thread the mark starts at 0. After the same requests it is what a
+        // compile on that thread would have left, whether the thread compiled or hit.
+        let own = {
+            let base = base.clone();
+            let ks = ks.clone();
+            std::thread::spawn(move || {
+                let mut cm = CompiledModel::new(base);
+                for k in &ks {
+                    cm.entry(k).expect("entry");
+                }
+                crate::max_frame()
+            })
+            .join()
+            .unwrap()
+        };
+        let hit = std::thread::spawn(move || {
+            assert_eq!(crate::max_frame(), 0);
+            let mut cm = CompiledModel::with_cache(base, cache);
+            for k in &ks {
+                cm.entry(k).expect("entry");
+            }
+            crate::max_frame()
+        })
+        .join()
+        .unwrap();
+        assert!(own > 0);
+        assert_eq!(hit, own);
+    }
+
+    #[test]
+    fn models_on_many_threads_share_one_compile_and_agree() {
+        let ks = kinds();
+        let want: Vec<Vec<u64>> = ks.iter().map(fresh_bits).collect();
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SIMPLE);
+        let start = Arc::new(Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|t| {
+                let (cache, base, start) = (Arc::clone(&cache), base.clone(), Arc::clone(&start));
+                let (ks, want) = (ks.clone(), want.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    for round in 0..40 {
+                        let mut cm = CompiledModel::with_cache(base.clone(), Arc::clone(&cache));
+                        // Each thread walks the kinds from its own offset.
+                        for j in 0..ks.len() {
+                            let i = (j + t + round) % ks.len();
+                            assert_eq!(bits(&mut cm, &ks[i]), want[i], "{:?}", ks[i]);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().unwrap();
+        }
+        assert_eq!(cache.compiles(), ks.len());
+    }
+
+    fn run_f(m: &mut CompiledModel, k: f64) -> Result<f64, JitError> {
+        let mut out = [f64::NAN];
+        m.call(&EntryKind::F, &[0.0], &[k, 0.0], &[], &mut out)?;
+        Ok(out[0])
+    }
+
+    #[test]
+    fn a_call_error_stays_on_the_thread_that_met_it() {
+        let cache = Arc::new(EntryCache::new());
+        let base = ir(SUM);
+        let start = Arc::new(Barrier::new(2));
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // One thread runs into the cap on active calls on every call (a few calls, since each
+        // one recurses a million deep), the other never does and keeps calling until the first
+        // is done, on the same compiled code.
+        let bad = {
+            let (cache, base, start, over) = (
+                Arc::clone(&cache),
+                base.clone(),
+                Arc::clone(&start),
+                Arc::clone(&over),
+            );
+            std::thread::spawn(move || {
+                let mut cm = CompiledModel::with_cache(base, cache);
+                start.wait();
+                for _ in 0..4 {
+                    match run_f(&mut cm, 1_000_000.0) {
+                        Err(JitError::Eval(EvalError::Depth { .. })) => {}
+                        other => panic!("bad thread: {other:?}"),
+                    }
+                }
+                over.store(true, std::sync::atomic::Ordering::Release);
+            })
+        };
+        let good = {
+            let (cache, base, start, over) = (Arc::clone(&cache), base, start, over);
+            std::thread::spawn(move || {
+                let mut cm = CompiledModel::with_cache(base, cache);
+                start.wait();
+                let mut calls = 0;
+                while calls < 300 || !over.load(std::sync::atomic::Ordering::Acquire) {
+                    assert_eq!(run_f(&mut cm, 4.0).unwrap(), 10.0);
+                    calls += 1;
+                }
+            })
+        };
+        bad.join().unwrap();
+        good.join().unwrap();
+        assert_eq!(cache.compiles(), 1);
+    }
+
+    #[test]
+    fn the_shared_types_are_send_and_sync() {
+        fn both<T: Send + Sync>() {}
+        both::<EntryCache>();
+    }
+}
