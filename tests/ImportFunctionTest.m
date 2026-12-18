@@ -159,7 +159,7 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
             testCase.oracle(m, @ifn_loop, 3, []);
         end
 
-        function aForLoopWithAStateDependentBoundIsRefusedWithAPosition(testCase)
+        function aForLoopBoundThatMayBeFractionalIsRefusedWithAPosition(testCase)
             f = testCase.write("ifn_dynloop.m", [
                 "function dydt = ifn_dynloop(t, y)"
                 "s = 0;"
@@ -170,10 +170,146 @@ classdef ImportFunctionTest < matlab.unittest.TestCase
                 "end"]);
             fcn = @() phasecont.Model.fromFile(f, Init = 1, StateNames = "u");
             testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
-            testCase.verifyTrue(contains(testCase.messageOf(fcn), "line 3"));
+            msg = testCase.messageOf(fcn);
+            testCase.verifyTrue(contains(msg, "line 3"));
+            testCase.verifyTrue(contains(msg, "floor"));
         end
 
-        % L4: your own functions
+        % L3: loops whose trip count depends on the state, t or a parameter
+
+        function aWhileLoopOnTheStateHalvesUntilItStops(testCase, Evaluator)
+            f = testCase.write("ifn_halve.m", [
+                "function dydt = ifn_halve(t, y)"
+                "z = abs(y(1)) + 1;"
+                "k = 0;"
+                "while z > 1.5"
+                "    z = z/2;"
+                "    k = k + 1;"
+                "end"
+                "dydt = [z; k + y(2)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 0], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.verifyTrue(contains(m.Source, "lp1v1"));
+            testCase.oracle(m, @ifn_halve, 2, []);
+        end
+
+        function aForLoopWithAWholeStateBoundMatchesMatlab(testCase, Evaluator)
+            f = testCase.write("ifn_forbound.m", [
+                "function dydt = ifn_forbound(t, y)"
+                "s = 0;"
+                "for i = 1:ceil(abs(y(1))*3)"
+                "    s = s + y(2)/i;"
+                "end"
+                "dydt = [s; i0(y)];"
+                "end"
+                "function r = i0(y)"
+                "r = -y(1);"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 1], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.oracle(m, @ifn_forbound, 2, []);
+        end
+
+        function breakAndContinueUnderAStateConditionMatchMatlab(testCase, Evaluator)
+            f = testCase.write("ifn_brk.m", [
+                "function dydt = ifn_brk(t, y)"
+                "s = 0;"
+                "for i = 1:8"
+                "    if s > abs(y(1))"
+                "        break"
+                "    end"
+                "    if y(2) < 0.1*i"
+                "        continue"
+                "    end"
+                "    s = s + 0.25*i;"
+                "end"
+                "dydt = [s; y(2)];"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 1], ...
+                StateNames = ["u" "v"], Evaluator = Evaluator));
+            testCase.oracle(m, @ifn_brk, 2, []);
+        end
+
+        function aCarriedVectorAndTimeInTheConditionMatchMatlab(testCase, Evaluator)
+            f = testCase.write("ifn_vecloop.m", [
+                "function dydt = ifn_vecloop(t, y, p)"
+                "r = [abs(y(1)) + 0.5; 1];"
+                "while r(1)*r(1) < 2 + t"
+                "    r = [r(1)*p(1); r(2) + 1];"
+                "end"
+                "dydt = r;"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = [1; 1], ...
+                Params = struct(g = 1.5), StateNames = ["u" "v"], ...
+                Evaluator = Evaluator));
+            testCase.oracle(m, @ifn_vecloop, 2, 1.5);
+        end
+
+        function aLoopThatDoesNotEndIsAnEngineErrorNotAHang(testCase, Evaluator)
+            f = testCase.write("ifn_spin.m", [
+                "function dydt = ifn_spin(t, y)"
+                "r = y(1);"
+                "while r > 0"
+                "    r = r + 1;"
+                "end"
+                "dydt = r;"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = 1, ...
+                StateNames = "u", Evaluator = Evaluator));
+            fcn = @() m.rhs(1, [], 0);
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:engine:numeric");
+            testCase.verifyEqual(m.rhs(-1, [], 0), -1);
+        end
+
+        function aNaNInTheConditionIsAnEngineError(testCase, Evaluator)
+            f = testCase.write("ifn_nancond.m", [
+                "function dydt = ifn_nancond(t, y)"
+                "r = floor(abs(y(1)));"
+                "while r"
+                "    r = r - 1;"
+                "end"
+                "dydt = r + y(1);"
+                "end"]);
+            m = testCase.track(phasecont.Model.fromFile(f, Init = 1, ...
+                StateNames = "u", Evaluator = Evaluator));
+            testCase.verifyEqual(m.rhs(2.5, [], 0), 2.5);
+            fcn = @() m.rhs(NaN, [], 0);
+            testCase.verifyNotEqual(testCase.idOf(fcn), "");
+        end
+
+        function ReturnInsideARunTimeLoopIsRefusedWithAPosition(testCase)
+            f = testCase.write("ifn_retloop.m", [
+                "function dydt = ifn_retloop(t, y)"
+                "r = 0;"
+                "while r < abs(y(1))"
+                "    r = r + 1;"
+                "    if r > 2"
+                "        return"
+                "    end"
+                "end"
+                "dydt = r;"
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(f, Init = 1, StateNames = "u");
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            testCase.verifyTrue(contains(testCase.messageOf(fcn), "line 6"));
+        end
+
+        function moreThanNineCarriedValuesAreRefused(testCase)
+            names = "a" + (1:10);
+            body = [names(:) + " = 0;"
+                "while a1 < abs(y(1))"
+                names(:) + " = " + names(:) + " + 1;"
+                "end"
+                "dydt = " + strjoin(names, " + ") + ";"];
+            f = testCase.write("ifn_wide.m", [
+                "function dydt = ifn_wide(t, y)"
+                body
+                "end"]);
+            fcn = @() phasecont.Model.fromFile(f, Init = 1, StateNames = "u");
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:import:unsupported");
+            testCase.verifyTrue(contains(testCase.messageOf(fcn), "10"));
+        end
 
         function aFunctionOnThePathIsReadAsText(testCase)
             testCase.write("ifn_sat.m", [
