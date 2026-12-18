@@ -146,7 +146,8 @@ fn missing_initial_value_is_not_defaulted() {
 fn refusal_with_a_position_carries_line_and_col() {
     let text = "function dydt = f(t, y)\n\
                 dydt = zeros(1, 1);\n\
-                for i = 1:3\n\
+                switch 1\n\
+                case 1\n\
                 dydt(1) = dydt(1) - y(1);\n\
                 end\n\
                 end\n";
@@ -299,4 +300,147 @@ fn every_failure_kind_has_an_import_id() {
         assert_eq!(e["kind"], kind, "{text}: {e}");
         assert_eq!(e["id"], format!("phasecont:import:{kind}"));
     }
+}
+
+#[test]
+fn matlab_functions_entry_and_captured_as_params_parse() {
+    let text = "function d = f(t, y)\n d = sq(y(1))*k;\nend\n";
+    let opts = json!({
+        "captures": [{"name": "k", "value": 0.5}, {"name": "A", "value": [1, 2], "orient": "row"}],
+        "functions": [{"name": "sq", "kind": "file", "file": "sq.m",
+                       "text": "function r = sq(x)\n r = x*x;\nend\n"}],
+        "entry": "f",
+        "captured_as_params": true,
+        "state_names": "x",
+        "init": 1.0
+    });
+    let (rc, v) = matlab(text, opts);
+    assert_eq!(rc, 0, "{}", last_error());
+    let v = v.unwrap();
+    let ode = v["ode"].as_str().unwrap();
+    assert!(ode.contains("par k=0.5"), "{ode}");
+    assert_eq!(parses(ode), 0, "{ode}");
+
+    // A list of names, a handle that was captured, and an alias.
+    let opts = json!({
+        "captures": {"name": "n", "value": 2.0, "class": "logical"},
+        "functions": [
+            {"name": "g", "kind": "anonymous", "text": "@(x) c*x",
+             "captures": {"name": "c", "value": 3.0}},
+            {"name": "h", "kind": "alias", "target": "g"}
+        ],
+        "captured_as_params": ["g_c"],
+        "state_names": "x",
+        "init": 1.0
+    });
+    let (rc, v) = matlab("@(t,x) h(x(1)) + n", opts);
+    assert_eq!(rc, 0, "{}", last_error());
+    assert!(v.unwrap()["ode"].as_str().unwrap().contains("par g_c=3"));
+}
+
+#[test]
+fn an_error_in_one_of_your_own_files_carries_the_file() {
+    let opts = json!({
+        "functions": [{"name": "h", "kind": "file", "file": "h.m",
+                       "text": "function r = h(x)\n r = 1;\n r = r + wat(x);\nend\n"}],
+        "state_names": "x",
+        "init": 1.0
+    });
+    let (rc, v) = matlab("@(t,x) h(x(1))", opts);
+    assert_eq!(rc, MODEL);
+    let e = &v.unwrap()["error"];
+    assert_eq!(e["kind"], "unsupported");
+    assert_eq!(e["file"], "h.m");
+    assert_eq!(e["line"], 3);
+    assert!(e["message"].as_str().unwrap().contains("wat"));
+}
+
+#[test]
+fn bad_new_keys_are_bad_arg_and_the_unknown_key_message_lists_them() {
+    let bad = [
+        json!({"functions": [{"name": "h", "kind": "file"}]}),
+        json!({"functions": [{"kind": "file", "text": "x"}]}),
+        json!({"functions": [{"name": "h", "kind": "weird", "text": "x"}]}),
+        json!({"functions": [{"name": "h", "kind": "alias"}]}),
+        json!({"functions": [{"name": "h", "kind": "file", "text": "x", "nope": 1}]}),
+        json!({"functions": 5}),
+        json!({"captured_as_params": 3}),
+        json!({"captured_as_params": [1]}),
+        json!({"entry": 4}),
+        json!({"captures": {"name": "a", "value": 1, "orient": "diag"}}),
+        json!({"captures": {"name": "a", "value": 1, "class": "int8"}}),
+    ];
+    for opts in bad {
+        let (rc, v) = matlab("@(t,x) -x(1)", opts.clone());
+        assert_eq!(rc, BAD_ARG, "{opts}");
+        assert!(v.is_none(), "{opts}");
+    }
+    let (rc, _) = matlab("@(t,x) -x(1)", json!({"nope": 1}));
+    assert_eq!(rc, BAD_ARG);
+    let msg = last_error();
+    for key in ["entry", "captured_as_params", "functions"] {
+        assert!(msg.contains(key), "{msg}");
+    }
+}
+
+#[test]
+fn oversize_options_are_bad_arg() {
+    let big = format!("{{\"title\":\"{}\"}}", "a".repeat(9 << 20));
+    assert_eq!(matlab_raw("@(t,x) -x(1)", &big).0, BAD_ARG);
+}
+
+#[test]
+fn a_request_without_the_new_keys_gives_the_1_0_0_text() {
+    let opts = json!({"captures": {"name": "a", "value": 1.5}, "state_names": "x", "init": 2.0});
+    let (rc, v) = matlab("@(t,x) -a*x(1)", opts);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        v.unwrap()["ode"].as_str().unwrap(),
+        "# imported from MATLAB\ninit x=2\nx'=((-1.5)*x)\ndone\n"
+    );
+}
+
+/// Depths multiply: a call at the left leaf of a long sum, many calls deep, under nested `if`s.
+/// Each limit alone is tested in pc-import. Here the whole shape runs on the import thread, and
+/// the result is an import or a `tooLarge` refusal, never an aborted process.
+#[test]
+fn combined_depth_gives_an_answer_and_does_not_overflow_the_stack() {
+    let n = 24;
+    let sum = " + 1".repeat(190);
+    let mut funcs = Vec::new();
+    for i in 1..=n {
+        let body = if i < n {
+            format!("c{}(x){sum}", i + 1)
+        } else {
+            format!("x{sum}")
+        };
+        let text = format!(
+            "function r = c{i}(x)\n if x > {i}\n  if x > {}\n   r = {body};\n  else\n   r = {body};\n  end\n else\n  r = {body};\n end\nend\n",
+            i + 1
+        );
+        funcs.push(json!({"name": format!("c{i}"), "kind": "file", "file": format!("c{i}.m"), "text": text}));
+    }
+    let opts = json!({"functions": funcs, "state_names": "x", "init": 1.0});
+    let (rc, v) = matlab("@(t,y) c1(y(1))", opts);
+    if rc != 0 {
+        assert_eq!(rc, MODEL, "{}", last_error());
+        assert_eq!(v.unwrap()["error"]["kind"], "tooLarge");
+    }
+}
+
+#[test]
+fn duplicate_function_names_in_the_request_are_refused() {
+    let f = json!({"name": "g", "kind": "file", "file": "g.m",
+                   "text": "function r = g(x)\n r = x;\nend\n"});
+    let opts = json!({"functions": [f.clone(), f], "state_names": "x", "init": 1.0});
+    let (rc, v) = matlab("@(t,x) g(x(1))", opts);
+    assert_eq!(rc, MODEL, "{}", last_error());
+    let v = v.unwrap();
+    assert_eq!(v["error"]["kind"], "mismatch");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("more than once")
+    );
 }

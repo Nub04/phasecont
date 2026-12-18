@@ -3,7 +3,7 @@
 mod common;
 
 use common::load;
-use pc_import::{FunctionInput, Kind, from_function};
+use pc_import::{CapturedAsParams, FunctionInput, Kind, from_function};
 
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
@@ -207,44 +207,6 @@ fn state_name_count_must_match() {
 }
 
 #[test]
-fn control_flow_is_refused_with_a_position() {
-    let text = "function dydt = f(t, y)\n\
-                dydt = zeros(1, 1);\n\
-                for i = 1:3\n\
-                dydt(1) = dydt(1) - y(1);\n\
-                end\n\
-                end\n";
-    let err = from_function(&FunctionInput {
-        text,
-        state_names: Some(&s(&["a"])),
-        init: &[1.0],
-        ..Default::default()
-    })
-    .unwrap_err();
-    assert_eq!(err.kind, Kind::Unsupported, "{err}");
-    assert!(err.line.is_some(), "{err}");
-}
-
-#[test]
-fn if_is_refused() {
-    let text = "function dydt = f(t, y)\n\
-                if y(1) > 0\n\
-                dydt = -y(1);\n\
-                else\n\
-                dydt = y(1);\n\
-                end\n\
-                end\n";
-    let err = from_function(&FunctionInput {
-        text,
-        state_names: Some(&s(&["a"])),
-        init: &[1.0],
-        ..Default::default()
-    })
-    .unwrap_err();
-    assert_eq!(err.kind, Kind::Unsupported, "{err}");
-}
-
-#[test]
 fn mod_is_refused_by_name() {
     let err = from_function(&FunctionInput {
         text: "@(t,x) mod(x(1), 2)",
@@ -396,4 +358,1218 @@ fn longest_allowed_chain_still_loads() {
         }
     }
     assert!(accepted >= 100, "only {accepted} terms accepted");
+}
+
+// ---- L1 to L5: control flow, loops, calls to your own functions, captured parameters ----------
+
+fn run(text: &str, names: &[&str], init: &[f64]) -> pc_import::Imported {
+    from_function(&FunctionInput {
+        text,
+        state_names: Some(&s(names)),
+        init,
+        ..Default::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}\n{text}"))
+}
+
+fn fail(text: &str, names: &[&str], init: &[f64]) -> pc_import::ImportError {
+    from_function(&FunctionInput {
+        text,
+        state_names: Some(&s(names)),
+        init,
+        ..Default::default()
+    })
+    .expect_err("the import should fail")
+}
+
+/// Value of the right side at `x`, t = 0.
+fn at(text: &str, names: &[&str], init: &[f64], x: &[f64]) -> Vec<f64> {
+    let imp = run(text, names, init);
+    load(&imp.ode).f(x, &[], 0.0)
+}
+
+fn scalar(expr: &str, x: f64) -> f64 {
+    at(&format!("@(t,x) {expr}"), &["x"], &[0.0], &[x])[0]
+}
+
+mod flow {
+    use super::*;
+
+    #[test]
+    fn if_else_on_a_state_gives_this_text() {
+        let text = "function dydt = f(t, y, p)\n\
+                    a = p(1)*y(1);\n\
+                    if y(1) > 0\n\
+                    a = -y(1);\n\
+                    end\n\
+                    dydt = [y(2); a - y(2)];\n\
+                    end\n";
+        let params = [("k".to_string(), 2.0)];
+        let imp = from_function(&FunctionInput {
+            text,
+            params: &params,
+            state_names: Some(&s(&["u", "v"])),
+            init: &[1.0, 0.0],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\npar k=2\ninit u=1,v=0\na=(k*u)\na_2=(-u)\n\
+             a_3=(if((u>0))then(a_2)else(a))\nu'=v\nv'=(a_3-v)\ndone\n"
+        );
+        let mut m = load(&imp.ode);
+        let f = m.f(&[0.5, 1.0], &[2.0], 0.0);
+        assert_eq!(f, vec![1.0, -0.5 - 1.0]);
+        let f = m.f(&[-0.5, 1.0], &[2.0], 0.0);
+        assert_eq!(f, vec![1.0, -1.0 - 1.0]);
+    }
+
+    #[test]
+    fn elseif_chain() {
+        let text = "function d = f(t, y)\n\
+                    if y(1) < -1\n d = 1;\n elseif y(1) < 1\n d = 2;\n else\n d = 3;\n end\n\
+                    end\n";
+        for (x, want) in [(-2.0, 1.0), (0.0, 2.0), (5.0, 3.0), (-1.0, 2.0), (1.0, 3.0)] {
+            assert_eq!(at(text, &["a"], &[0.0], &[x]), vec![want], "x = {x}");
+        }
+    }
+
+    #[test]
+    fn a_known_condition_keeps_one_branch() {
+        let text = "function d = f(t, y)\n\
+                    if 2 > 1\n d = y(1);\n else\n d = -y(1);\n end\n\
+                    end\n";
+        let imp = run(text, &["a"], &[1.0]);
+        assert!(!imp.ode.contains("if("), "{}", imp.ode);
+        assert_eq!(load(&imp.ode).f(&[3.0], &[], 0.0), vec![3.0]);
+    }
+
+    #[test]
+    fn a_value_set_in_one_arm_only_is_an_error_when_read() {
+        let text = "function d = f(t, y)\n\
+                    if y(1) > 0\n z = 1;\n end\n\
+                    d = z;\n\
+                    end\n";
+        let e = fail(text, &["a"], &[1.0]);
+        assert_eq!(e.kind, Kind::Undeclared, "{e}");
+        assert_eq!(e.line, Some(5), "{e}");
+        assert!(
+            e.message.contains("`z`") && e.message.contains("line 2"),
+            "{e}"
+        );
+        // Never read: fine.
+        let ok = "function d = f(t, y)\n\
+                  if y(1) > 0\n z = 1;\n end\n\
+                  d = y(1);\n\
+                  end\n";
+        assert_eq!(at(ok, &["a"], &[1.0], &[4.0]), vec![4.0]);
+    }
+
+    #[test]
+    fn a_vector_with_a_different_length_in_each_arm_is_a_mismatch() {
+        let text = "function d = f(t, y)\n\
+                    if y(1) > 0\n v = [1 2];\n else\n v = [1 2 3];\n end\n\
+                    d = v(1);\n\
+                    end\n";
+        let e = fail(text, &["a"], &[1.0]);
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert!(e.message.contains("`v`"), "{e}");
+    }
+
+    #[test]
+    fn a_vector_condition_needs_every_element() {
+        let text = "function d = f(t, y)\n\
+                    if y > 0\n d = [1; 1];\n else\n d = [0; 0];\n end\n\
+                    end\n";
+        assert_eq!(
+            at(text, &["a", "b"], &[1.0, 1.0], &[1.0, 2.0]),
+            vec![1.0, 1.0]
+        );
+        assert_eq!(
+            at(text, &["a", "b"], &[1.0, 1.0], &[1.0, -2.0]),
+            vec![0.0, 0.0]
+        );
+        let empty = "function d = f(t, y)\n if [] \n d = 1;\n else\n d = 2;\n end\n end\n";
+        assert_eq!(at(empty, &["a"], &[1.0], &[0.0]), vec![2.0]);
+    }
+
+    #[test]
+    fn short_circuit_operators_give_zero_or_one() {
+        assert_eq!(scalar("(x(1) || 5) + 0*x(1)", 0.0), 1.0);
+        assert_eq!(scalar("(x(1) || 5) + 0*x(1)", 2.0), 1.0);
+        assert_eq!(scalar("(x(1) && 5) + 0*x(1)", 2.0), 1.0);
+        assert_eq!(scalar("(x(1) && 5) + 0*x(1)", 0.0), 0.0);
+        assert_eq!(scalar("(3 && 0) + 0*x(1)", 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_ode_logical_operators_give_zero_or_one_for_a_nan_operand() {
+        // x(1)/0*0 is NaN at x = 1.
+        assert_eq!(scalar("(0 & (x(1)/0*0)) + 0", 1.0), 0.0);
+        assert_eq!(scalar("((x(1)/0*0) | 1) + 0", 1.0), 1.0);
+    }
+
+    #[test]
+    fn a_known_nan_condition_is_a_mismatch() {
+        let text = "function d = f(t, y)\n if 0/0\n d = 1;\n else\n d = 2;\n end\n end\n";
+        let e = fail(text, &["a"], &[1.0]);
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert!(e.message.contains("NaN"), "{e}");
+    }
+
+    #[test]
+    fn early_return_in_an_if_arm() {
+        let text = "function dydt = f(t, y)\n\
+                    if y(1) < 0\n dydt = [0; 0];\n return\n end\n\
+                    dydt = [y(2); -y(1)];\n\
+                    end\n";
+        let imp = run(text, &["x1", "x2"], &[1.0, 0.0]);
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[-1.0, 5.0], &[], 0.0), vec![0.0, 0.0]);
+        assert_eq!(m.f(&[2.0, 5.0], &[], 0.0), vec![5.0, -2.0]);
+    }
+
+    #[test]
+    fn many_sequential_returns_stay_small() {
+        let mut text = String::from("function d = f(t, y)\n d = 0;\n");
+        for i in 0..40 {
+            text.push_str(&format!(
+                "if y(1) > {i}\n if y(1) < {}\n d = {i};\n return\n end\n end\n",
+                i + 1
+            ));
+        }
+        text.push_str("d = -1;\nend\n");
+        let imp = run(&text, &["a"], &[0.0]);
+        assert!(imp.ode.len() < 20_000, "{} bytes", imp.ode.len());
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[7.5], &[], 0.0), vec![7.0]);
+        assert_eq!(m.f(&[-3.0], &[], 0.0), vec![-1.0]);
+    }
+
+    #[test]
+    fn return_under_a_state_dependent_condition_inside_a_loop_is_refused() {
+        let text = "function d = f(t, y)\n d = 0;\n for i = 1:3\n if y(1) > i\n return\n end\n end\n end\n";
+        let e = fail(text, &["a"], &[1.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("return"), "{e}");
+        assert_eq!(e.line, Some(5), "{e}");
+    }
+
+    #[test]
+    fn precedence_follows_matlab() {
+        assert_eq!(scalar("2^-3^2 + 0*x(1)", 0.0), 0.015625);
+        assert_eq!(scalar("-2^2 + 0*x(1)", 0.0), -4.0);
+        assert_eq!(scalar("2^3^2 + 0*x(1)", 0.0), 64.0);
+        assert_eq!(scalar("(~x(1) == 0) + 0", 0.0), 0.0);
+        assert_eq!(scalar("(~x(1) == 0) + 0", 1.0), 1.0);
+        assert_eq!(scalar("(1 | x(1) & 0) + 0", 0.0), 1.0);
+        assert_eq!(scalar("(x(1) > 0+1) + 0", 3.0), 1.0);
+        assert_eq!(scalar("(0 || 1 && 0) + 0*x(1)", 3.0), 0.0);
+        assert_eq!(scalar("-x(1)'^2", 3.0), -9.0);
+    }
+
+    #[test]
+    fn a_tainted_condition_stays_a_run_time_if() {
+        let caps = [("k".to_string(), vec![0.3])];
+        let text = "function d = f(t, y)\n\
+                    if k > 0.5\n d = 1;\n else\n d = 2;\n end\n\
+                    end\n";
+        let imp = from_function(&FunctionInput {
+            text,
+            captures: &caps,
+            state_names: Some(&s(&["a"])),
+            init: &[0.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(imp.ode.contains("par k=0.3"), "{}", imp.ode);
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[0.0], &[0.3], 0.0), vec![2.0]);
+        assert_eq!(m.f(&[0.0], &[0.9], 0.0), vec![1.0]);
+    }
+
+    #[test]
+    fn switch_and_try_stay_refused_by_name() {
+        let e = fail(
+            "function d = f(t, y)\n switch 1\n case 1\n d = 1;\n end\n end\n",
+            &["a"],
+            &[0.0],
+        );
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("switch"), "{e}");
+        assert_eq!(e.line, Some(2), "{e}");
+    }
+}
+
+mod loops {
+    use super::*;
+
+    #[test]
+    fn for_loop_unrolls_into_this_text() {
+        let text = "function dydt = f(t, y, p)\n\
+                    dydt = zeros(3, 1);\n\
+                    for i = 1:3\n dydt(i) = -p(1)*y(i);\n end\n\
+                    end\n";
+        let params = [("k".to_string(), 0.5)];
+        let imp = from_function(&FunctionInput {
+            text,
+            params: &params,
+            init: &[1.0, 2.0, 3.0],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\npar k=0.5\ninit y1=1,y2=2,y3=3\n\
+             y1'=((-k)*y1)\ny2'=((-k)*y2)\ny3'=((-k)*y3)\ndone\n"
+        );
+    }
+
+    #[test]
+    fn steps_negative_steps_and_empty_ranges() {
+        let acc = |range: &str| {
+            let text = format!(
+                "function d = f(t, y)\n s = 0;\n for i = {range}\n s = s*10 + i;\n end\n d = s;\n end\n"
+            );
+            at(&text, &["a"], &[0.0], &[0.0])[0]
+        };
+        assert_eq!(acc("1:3"), 123.0);
+        assert_eq!(acc("1:2:7"), 1357.0);
+        assert_eq!(acc("5:-2:1"), 531.0);
+        assert_eq!(acc("1:0"), 0.0);
+        assert_eq!(acc("[]"), 0.0);
+        assert_eq!(acc("[4 5 6]"), 456.0);
+        assert_eq!(acc("7"), 7.0);
+    }
+
+    #[test]
+    fn the_bound_is_read_once() {
+        let text = "function d = f(t, y)\n n = 3;\n c = 0;\n for i = 1:n\n n = 10;\n c = c + 1;\n end\n d = c;\n end\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[0.0]), vec![3.0]);
+        let text = "function d = f(t, y)\n v = [1 2];\n c = 0;\n for a = v\n v = [5 6 7];\n c = c + 1;\n end\n d = c;\n end\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[0.0]), vec![2.0]);
+    }
+
+    #[test]
+    fn the_loop_variable_keeps_its_last_value_and_reading_an_empty_one_is_refused() {
+        let text = "function d = f(t, y)\n for i = 1:4\n end\n d = i;\n end\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[0.0]), vec![4.0]);
+        let text = "function d = f(t, y)\n for i = 1:0\n end\n d = i;\n end\n";
+        let e = fail(text, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Undeclared, "{e}");
+        assert!(e.message.contains("zero times"), "{e}");
+        assert_eq!(e.line, Some(4), "{e}");
+    }
+
+    #[test]
+    fn symbolic_row_vectors_iterate_their_elements() {
+        let text = "function d = f(t, y)\n s = 0;\n for v = y.'\n s = s + v^2;\n end\n d = [s; s];\n end\n";
+        assert_eq!(
+            at(text, &["a", "b"], &[0.0, 0.0], &[3.0, 4.0]),
+            vec![25.0, 25.0]
+        );
+    }
+
+    #[test]
+    fn columns_matrices_and_non_integer_ranges_are_refused_by_name() {
+        let col = "function d = f(t, y)\n for v = [1; 2]\n end\n d = 1;\n end\n";
+        let e = fail(col, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("column"), "{e}");
+        assert_eq!(e.line, Some(2), "{e}");
+        let frac = "function d = f(t, y)\n for v = 0:0.5:2\n end\n d = 1;\n end\n";
+        let e = fail(frac, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("non-integer"), "{e}");
+        let inf = "function d = f(t, y)\n for v = 1:1/0\n end\n d = 1;\n end\n";
+        assert_eq!(fail(inf, &["a"], &[0.0]).kind, Kind::Unsupported);
+    }
+
+    #[test]
+    fn a_state_dependent_bound_is_refused() {
+        let text = "function d = f(t, y)\n for i = 1:y(1)\n end\n d = 1;\n end\n";
+        let e = fail(text, &["a"], &[1.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("known"), "{e}");
+        assert_eq!(e.line, Some(2), "{e}");
+    }
+
+    #[test]
+    fn a_loop_over_more_than_the_cap_is_too_large() {
+        let text =
+            "function d = f(t, y)\n s = 0;\n for i = 1:20000\n s = s + 1;\n end\n d = s;\n end\n";
+        let e = fail(text, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+    }
+
+    #[test]
+    fn nested_loops_accumulate_a_double_sum() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = 1:10\n for j = 1:10\n s = s + i*j*y(1);\n end\n end\n d = s;\n end\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[2.0]), vec![55.0 * 55.0 * 2.0]);
+    }
+
+    #[test]
+    fn break_and_continue_with_known_conditions() {
+        let text = "function d = f(t, y)\n s = 0;\n for i = 1:10\n if i == 3\n continue\n end\n if i > 5\n break\n end\n s = s + i;\n end\n d = s;\n end\n";
+        assert_eq!(
+            at(text, &["a"], &[0.0], &[0.0]),
+            vec![1.0 + 2.0 + 4.0 + 5.0]
+        );
+        let dynamic = "function d = f(t, y)\n s = 0;\n for i = 1:10\n if y(1) > i\n break\n end\n s = s + 1;\n end\n d = s;\n end\n";
+        let e = fail(dynamic, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("break"), "{e}");
+    }
+
+    #[test]
+    fn end_forms_and_index_errors() {
+        let text = "function d = f(t, y)\n p = [10 20 30];\n d = [y(end); y(end-1); y(min(end,5)); p(end)];\n end\n";
+        let got = at(
+            text,
+            &["a", "b", "c", "d"],
+            &[0.0; 4],
+            &[1.0, 2.0, 3.0, 4.0],
+        );
+        assert_eq!(got, vec![4.0, 3.0, 4.0, 30.0]);
+        let bad = |idx: &str| {
+            fail(
+                &format!("function d = f(t, y)\n p = [1 2 3];\n d = p({idx});\n end\n"),
+                &["a"],
+                &[0.0],
+            )
+        };
+        let e = bad("0");
+        assert_eq!((e.kind, e.line), (Kind::Mismatch, Some(3)), "{e}");
+        assert!(e.message.contains("start at 1"), "{e}");
+        assert_eq!(bad("5").kind, Kind::Mismatch);
+        assert_eq!(bad("1.5").kind, Kind::Mismatch);
+        assert_eq!(bad("2>1").kind, Kind::Unsupported);
+        let e = fail("function d = f(t, y)\n d = end;\n end\n", &["a"], &[0.0]);
+        assert!(matches!(e.kind, Kind::Syntax | Kind::Unsupported), "{e}");
+    }
+
+    #[test]
+    fn matrix_literals_follow_the_blank_rule() {
+        let two = at(
+            "function d = f(t, y)\n d = [y(1) y(1)*2];\n end\n",
+            &["a", "b"],
+            &[0.0; 2],
+            &[3.0, 0.0],
+        );
+        assert_eq!(two, vec![3.0, 6.0]);
+        let one = at(
+            "function d = f(t, y)\n d = [1 - 2] + 0*y(1);\n end\n",
+            &["a"],
+            &[0.0],
+            &[3.0],
+        );
+        assert_eq!(one, vec![-1.0]);
+        let rows = at(
+            "function d = f(t, y)\n d = [y(2)\n y(1)];\n end\n",
+            &["a", "b"],
+            &[0.0; 2],
+            &[3.0, 4.0],
+        );
+        assert_eq!(rows, vec![4.0, 3.0]);
+        // A blank before a sign and none after is a new element; the importer refuses to guess.
+        let e = fail("@(t,x) [x(2) -x(1)]", &["a", "b"], &[1.0, 0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        let cont = at(
+            "function d = f(t, y)\n d = [y(1), ...\n 5];\n end\n",
+            &["a", "b"],
+            &[0.0; 2],
+            &[3.0, 0.0],
+        );
+        assert_eq!(cont, vec![3.0, 5.0]);
+        let blk = "function d = f(t, y)\n%{\n d = 7;\n%}\n d = y(1);\n end\n";
+        assert_eq!(at(blk, &["a"], &[0.0], &[3.0]), vec![3.0]);
+    }
+
+    #[test]
+    fn matrix_traps_are_refused() {
+        for (body, word) in [
+            ("[1 2] + [1; 2]", "orientation"),
+            ("[y(1) y(1)] / [1 2]", "divisor"),
+            ("[y(1) y(1)] ^ 2", "power"),
+            ("zeros(3)", "matrix"),
+            ("[y(1) y(1)] * [y(1); y(1)]", "product"),
+        ] {
+            let text = format!("function d = f(t, y)\n d = {body};\n end\n");
+            let e = fail(&text, &["a", "b"], &[0.0, 0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{body}: {e}");
+            assert!(e.message.contains(word), "{body}: {e}");
+            assert_eq!(e.line, Some(2), "{body}: {e}");
+        }
+        let text = "function d = f(t, y)\n p = [1 2 3];\n d = p(1, 2);\n end\n";
+        assert_eq!(fail(text, &["a"], &[0.0]).kind, Kind::Unsupported);
+        let two = "function d = f(t, y)\n d = [1 2 3] + [1 2];\n end\n";
+        assert_eq!(fail(two, &["a"], &[0.0]).kind, Kind::Mismatch);
+    }
+
+    #[test]
+    fn indexed_assignment_grows_by_one_and_gaps_are_errors() {
+        let ok =
+            "function d = f(t, y)\n x = [];\n x(1) = y(1);\n x(end+1) = 2*y(1);\n d = x;\n end\n";
+        assert_eq!(at(ok, &["a", "b"], &[0.0; 2], &[3.0, 0.0]), vec![3.0, 6.0]);
+        let gap = "function d = f(t, y)\n x = [];\n x(3) = 1;\n d = x;\n end\n";
+        assert_eq!(fail(gap, &["a"], &[0.0]).kind, Kind::Mismatch);
+    }
+
+    #[test]
+    fn reassignment_uses_ssa_names() {
+        let text = "function d = f(t, y)\n a = 1;\n a = a + y(1);\n d = a;\n end\n";
+        let imp = run(text, &["u"], &[0.0]);
+        assert!(imp.ode.contains("a=1\na_2=(a+u)\n"), "{}", imp.ode);
+        assert_eq!(load(&imp.ode).f(&[4.0], &[], 0.0), vec![5.0]);
+        // A state alias is dropped, a later reassignment gets a new name.
+        let text = "function d = f(t, y)\n u = y(1);\n u = u*2;\n d = u;\n end\n";
+        let imp = run(text, &["u"], &[0.0]);
+        assert!(imp.ode.contains("u_2=(u*2)"), "{}", imp.ode);
+        assert!(!imp.ode.contains("\nu=u"), "{}", imp.ode);
+    }
+
+    #[test]
+    fn deep_nesting_and_huge_loops_give_errors_not_aborts() {
+        let mut text = String::from("function d = f(t, y)\n d = 0;\n");
+        for _ in 0..100 {
+            text.push_str("if y(1) > 0\n");
+        }
+        text.push_str("d = 1;\n");
+        for _ in 0..100 {
+            text.push_str("end\n");
+        }
+        text.push_str("end\n");
+        assert_eq!(fail(&text, &["a"], &[0.0]).kind, Kind::TooLarge);
+        let big = "function d = f(t, y)\n s = 0;\n for i = 1:1000\n for j = 1:1000\n s = s + 1;\n end\n end\n d = s;\n end\n";
+        assert_eq!(fail(big, &["a"], &[0.0]).kind, Kind::TooLarge);
+    }
+}
+
+mod calls {
+    use super::*;
+    use pc_import::{FunctionSource, SourceKind};
+
+    fn file(name: &str, text: &str) -> FunctionSource {
+        FunctionSource {
+            name: name.to_string(),
+            kind: SourceKind::File,
+            file: format!("{name}.m"),
+            text: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn with(
+        text: &str,
+        funcs: &[FunctionSource],
+    ) -> Result<pc_import::Imported, pc_import::ImportError> {
+        from_function(&FunctionInput {
+            text,
+            functions: funcs,
+            state_names: Some(&s(&["a"])),
+            init: &[0.0],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn local_functions_are_inlined() {
+        let text = "function d = f(t, y)\n d = sat(y(1), -1, 1);\n end\n\
+                    function r = sat(x, lo, hi)\n r = min(max(x, lo), hi);\n end\n";
+        let imp = with(text, &[]).unwrap();
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[5.0], &[], 0.0), vec![1.0]);
+        assert_eq!(m.f(&[-5.0], &[], 0.0), vec![-1.0]);
+        assert_eq!(m.f(&[0.25], &[], 0.0), vec![0.25]);
+    }
+
+    #[test]
+    fn files_on_the_path_come_from_the_request() {
+        let helper = file("sq", "function r = sq(x)\n r = x*x;\n end\n");
+        let imp = with(
+            "function d = f(t, y)\n d = sq(y(1)) + sq(2);\n end\n",
+            &[helper],
+        )
+        .unwrap();
+        assert_eq!(load(&imp.ode).f(&[3.0], &[], 0.0), vec![13.0]);
+    }
+
+    #[test]
+    fn a_function_with_a_loop_and_several_outputs_is_inlined() {
+        let helper = file(
+            "stats",
+            "function [s, m] = stats(v)\n s = 0;\n for i = 1:numel(v)\n s = s + v(i);\n end\n m = s/numel(v);\n end\n",
+        );
+        let text = "function d = f(t, y)\n [s, m] = stats([y(1); 2; 3]);\n d = s*10 + m;\n end\n";
+        let imp = with(text, &[helper]).unwrap();
+        let x: f64 = 4.0;
+        assert_eq!(
+            load(&imp.ode).f(&[x], &[], 0.0),
+            vec![(x + 5.0) * 10.0 + (x + 5.0) / 3.0]
+        );
+    }
+
+    #[test]
+    fn nargin_defaults_and_ignored_outputs() {
+        let helper = file(
+            "g",
+            "function [a, b, c] = g(x, k)\n if nargin < 2\n k = 10;\n end\n a = x*k;\n b = 1;\n c = 2;\n end\n",
+        );
+        let text = "function d = f(t, y)\n [a, ~, c] = g(y(1));\n [e, ~, ~] = g(y(1), 3);\n d = a + c + e;\n end\n";
+        let imp = with(text, &[helper]).unwrap();
+        assert_eq!(load(&imp.ode).f(&[2.0], &[], 0.0), vec![20.0 + 2.0 + 6.0]);
+    }
+
+    #[test]
+    fn call_site_mistakes_are_named() {
+        let helper = file("sq", "function r = sq(x)\n r = x*x;\n end\n");
+        let e = with(
+            "function d = f(t, y)\n d = sq(1, 2);\n end\n",
+            std::slice::from_ref(&helper),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert_eq!(e.line, Some(2), "{e}");
+        let e = with(
+            "function d = f(t, y)\n [a, b] = sq(1);\n d = a;\n end\n",
+            std::slice::from_ref(&helper),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        let unset = file("bad", "function r = bad(x)\n q = x;\n end\n");
+        let e = with("function d = f(t, y)\n d = bad(1);\n end\n", &[unset]).unwrap_err();
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+    }
+
+    #[test]
+    fn unknown_functions_and_callee_errors_carry_names_and_files() {
+        let e = with("function d = f(t, y)\n d = nothere(y(1));\n end\n", &[]).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("nothere"), "{e}");
+        let helper = file("h", "function r = h(x)\n r = 1;\n r = r + wat(x);\n end\n");
+        let e = with("function d = f(t, y)\n d = h(y(1));\n end\n", &[helper]).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert_eq!(e.file.as_deref(), Some("h.m"), "{e}");
+        assert_eq!(e.line, Some(3), "{e}");
+        assert!(e.to_string().contains("(h.m, line 3, column"), "{e}");
+    }
+
+    #[test]
+    fn recursion_becomes_an_ode_function() {
+        let helper = file(
+            "fact",
+            "function r = fact(n)\n if n <= 1\n r = 1;\n else\n r = n*fact(n-1);\n end\n end\n",
+        );
+        let imp = with(
+            "function d = f(t, y)\n d = fact(5) + 0*y(1);\n end\n",
+            std::slice::from_ref(&helper),
+        )
+        .unwrap();
+        assert!(
+            imp.ode
+                .contains("fact(arg1)=(if((arg1<=1))then(1)else((arg1*fact((arg1-1)))))"),
+            "{}",
+            imp.ode
+        );
+        assert_eq!(load(&imp.ode).f(&[0.0], &[], 0.0), vec![120.0]);
+        // The state decides the depth: only a call, so it stays a call.
+        let imp = with(
+            "function d = f(t, y)\n d = fact(floor(y(1)));\n end\n",
+            &[helper],
+        )
+        .unwrap();
+        assert_eq!(load(&imp.ode).f(&[4.5], &[], 0.0), vec![24.0]);
+    }
+
+    #[test]
+    fn a_call_in_a_false_arm_does_not_run() {
+        let helper = file(
+            "down",
+            "function r = down(n)\n if n <= 0\n r = 0;\n else\n r = 1 + down(n-1);\n end\n end\n",
+        );
+        let text = "function d = f(t, y)\n if y(1) > 0\n z = down(y(1));\n else\n z = -1;\n end\n d = z;\n end\n";
+        let imp = with(text, &[helper]).unwrap();
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[3.0], &[], 0.0), vec![3.0]);
+        assert_eq!(m.f(&[-3.0], &[], 0.0), vec![-1.0]);
+    }
+
+    #[test]
+    fn mutual_recursion() {
+        let even = file(
+            "iseven",
+            "function r = iseven(n)\n if n == 0\n r = 1;\n else\n r = isodd(n-1);\n end\n end\n\
+             function r = isodd(n)\n if n == 0\n r = 0;\n else\n r = iseven(n-1);\n end\n end\n",
+        );
+        let imp = with(
+            "function d = f(t, y)\n d = iseven(y(1)) + 0;\n end\n",
+            &[even],
+        )
+        .unwrap();
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[10.0], &[], 0.0), vec![1.0]);
+        assert_eq!(m.f(&[7.0], &[], 0.0), vec![0.0]);
+    }
+
+    #[test]
+    fn the_entry_cannot_call_itself() {
+        let e = with("function d = f(t, y)\n d = f(t, y);\n end\n", &[]).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("itself") || e.message.contains("entry"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn user_function_names_that_are_ode_words_are_renamed() {
+        let helper = file("max", "function r = max(a, b)\n r = a - b;\n end\n");
+        let imp = with(
+            "function d = f(t, y)\n d = max(y(1), 2);\n end\n",
+            &[helper],
+        )
+        .unwrap();
+        assert!(
+            imp.warnings.iter().any(|w| w.contains("max")),
+            "{:?}",
+            imp.warnings
+        );
+        assert_eq!(load(&imp.ode).f(&[5.0], &[], 0.0), vec![3.0]);
+    }
+
+    #[test]
+    fn closures_capture_by_value() {
+        let text = "function d = f(t, y)\n k = 3;\n g = @(x) k*x.^2;\n k = 100;\n d = g(y(1)) + g(2);\n end\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[2.0]), vec![12.0 + 12.0]);
+        let named = "function d = f(t, y)\n h = @sin;\n d = h(y(1));\n end\n";
+        assert_eq!(at(named, &["a"], &[0.0], &[0.5]), vec![0.5f64.sin()]);
+        let chained = "function d = f(t, y)\n g = @(x) @(z) x;\n d = g(1)(2);\n end\n";
+        assert_eq!(fail(chained, &["a"], &[0.0]).kind, Kind::Unsupported);
+        let apply = "function d = f(t, y)\n d = arrayfun(@(x) x, y(1));\n end\n";
+        let e = fail(apply, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("arrayfun"), "{e}");
+    }
+
+    #[test]
+    fn captured_handles_come_from_the_request() {
+        let g = FunctionSource {
+            name: "g".to_string(),
+            kind: SourceKind::Anonymous,
+            file: "(captured handle g)".to_string(),
+            text: "@(x) k*x.^2".to_string(),
+            captures: vec![("k".to_string(), vec![4.0])],
+            ..Default::default()
+        };
+        let imp = with("@(t,y) g(y(1)) + 0", &[g]).unwrap();
+        assert_eq!(load(&imp.ode).f(&[3.0], &[], 0.0), vec![36.0]);
+    }
+
+    #[test]
+    fn nested_functions_stay_refused() {
+        let text =
+            "function d = f(t, y)\n d = y(1);\n function r = inner(x)\n r = x;\n end\n end\n";
+        let e = fail(text, &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("nested"), "{e}");
+    }
+
+    #[test]
+    fn end_less_and_end_style_files_both_parse() {
+        let endless = "function d = f(t, y)\n d = sq(y(1));\nfunction r = sq(x)\n r = x*x;\n";
+        assert_eq!(at(endless, &["a"], &[0.0], &[3.0]), vec![9.0]);
+        let styled =
+            "function d = f(t, y)\n d = sq(y(1));\nend\nfunction r = sq(x)\n r = x*x;\nend\n";
+        assert_eq!(at(styled, &["a"], &[0.0], &[3.0]), vec![9.0]);
+    }
+}
+
+mod builtins {
+    use super::*;
+
+    #[test]
+    fn exact_builtins() {
+        assert_eq!(scalar("abs(x(1)) + 0", -2.5), 2.5);
+        assert_eq!(scalar("fix(x(1)) + 0", -2.5), -2.0);
+        assert_eq!(scalar("fix(x(1)) + 0", 2.5), 2.0);
+        assert_eq!(scalar("round(x(1)) + 0", -2.5), -3.0);
+        assert_eq!(scalar("round(x(1)) + 0", 2.5), 3.0);
+        assert_eq!(scalar("round(x(1)) + 0", 0.49999999999999994), 0.0);
+        assert_eq!(scalar("power(x(1), 3) + 0", 2.0), 8.0);
+        assert_eq!(scalar("(isnan(x(1)) + 0)", 1.0), 0.0);
+        assert_eq!(scalar("sum([x(1) 2 3]) + 0", 1.0), 6.0);
+        assert_eq!(scalar("prod([x(1) 2 3]) + 0", 2.0), 12.0);
+        assert_eq!(scalar("max([x(1) 2 3]) + 0", 7.0), 7.0);
+        assert_eq!(scalar("dot([x(1) 2], [3 4]) + 0", 1.0), 11.0);
+        assert_eq!(scalar("mean([x(1) 3]) + 0", 1.0), 2.0);
+        assert_eq!(scalar("numel([x(1) 3 5]) + 0*x(1)", 1.0), 3.0);
+        assert_eq!(scalar("(true + false*x(1))", 1.0), 1.0);
+        assert_eq!(scalar("eps + 0*x(1)", 1.0), 2f64.powi(-52));
+    }
+
+    #[test]
+    fn names_without_an_exact_form_are_refused_with_advice() {
+        for name in [
+            "hypot(1,2)",
+            "norm([1 2])",
+            "log1p(1)",
+            "expm1(1)",
+            "log2(8)",
+        ] {
+            let e = fail(&format!("@(t,x) {name} + x(1)"), &["x"], &[0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{name}: {e}");
+            assert!(
+                e.message.contains(name.split('(').next().unwrap()),
+                "{name}: {e}"
+            );
+        }
+        let e = fail("@(t,x) mod(x(1), 2)", &["x"], &[0.0]);
+        assert!(e.message.contains("mod"), "{e}");
+        let e = fail("@(t,x) max(1, 2, 3) + x(1)", &["x"], &[0.0]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+    }
+}
+
+mod captured_params {
+    use super::*;
+
+    fn caps() -> Vec<(String, Vec<f64>)> {
+        vec![
+            ("k".to_string(), vec![0.3]),
+            ("A".to_string(), vec![2.0, 5.0]),
+            ("n".to_string(), vec![3.0]),
+        ]
+    }
+
+    fn run_with(
+        text: &str,
+        mode: CapturedAsParams,
+    ) -> Result<pc_import::Imported, pc_import::ImportError> {
+        let c = caps();
+        let params = [("w".to_string(), 1.5)];
+        from_function(&FunctionInput {
+            text,
+            captures: &c,
+            params: &params,
+            state_names: Some(&s(&["x"])),
+            init: &[1.0],
+            captured_as_params: mode,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn captured_numbers_become_parameters_in_order_of_first_read() {
+        let imp = run_with(
+            "@(t,x,p) -k*x(1) + A(2) - p(1)*0 + A(1)",
+            CapturedAsParams::All,
+        )
+        .unwrap();
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\npar w=1.5,k=0.3,A_2=5,A_1=2\ninit x=1\n\
+             x'=(((((-k)*x)+A_2)-(w*0))+A_1)\ndone\n"
+        );
+    }
+
+    #[test]
+    fn the_default_keeps_constants() {
+        let imp = run_with("@(t,x,p) -k*x(1) + A(2)", CapturedAsParams::No).unwrap();
+        assert!(imp.ode.contains("par w=1.5\n"), "{}", imp.ode);
+        assert!(
+            imp.ode.contains("0.3") && imp.ode.contains("5"),
+            "{}",
+            imp.ode
+        );
+        assert!(!imp.ode.contains("A_2"), "{}", imp.ode);
+    }
+
+    #[test]
+    fn a_name_list_converts_only_those() {
+        let imp = run_with(
+            "@(t,x,p) -k*x(1) + A(2)",
+            CapturedAsParams::Names(vec!["k".to_string()]),
+        )
+        .unwrap();
+        assert!(imp.ode.contains("par w=1.5,k=0.3\n"), "{}", imp.ode);
+        assert!(imp.ode.contains("x'="), "{}", imp.ode);
+        assert!(!imp.ode.contains("A_2"), "{}", imp.ode);
+    }
+
+    #[test]
+    fn an_unknown_name_in_the_list_is_an_error() {
+        let e = run_with(
+            "@(t,x,p) -k*x(1)",
+            CapturedAsParams::Names(vec!["nope".to_string()]),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert!(e.message.contains("nope"), "{e}");
+    }
+
+    #[test]
+    fn a_name_in_the_list_that_is_never_read_is_a_warning() {
+        let imp = run_with(
+            "@(t,x,p) -k*x(1)",
+            CapturedAsParams::Names(vec!["k".to_string(), "A".to_string()]),
+        )
+        .unwrap();
+        assert!(
+            imp.warnings
+                .iter()
+                .any(|w| w.contains("`A`") && w.contains("never read")),
+            "{:?}",
+            imp.warnings
+        );
+    }
+
+    #[test]
+    fn a_value_used_as_a_bound_stays_a_constant_and_warns() {
+        let text = "function d = f(t, y, p)\n s = 0;\n for i = 1:n\n s = s + y(1);\n end\n d = s*k;\n end\n";
+        let imp = run_with(text, CapturedAsParams::All).unwrap();
+        assert!(imp.ode.contains("par w=1.5,k=0.3\n"), "{}", imp.ode);
+        assert!(
+            imp.warnings
+                .iter()
+                .any(|w| w.contains("`n`") && w.contains("does not change")),
+            "{:?}",
+            imp.warnings
+        );
+        near(load(&imp.ode).f(&[2.0], &[1.5, 0.3], 0.0)[0], 6.0 * 0.3);
+    }
+
+    #[test]
+    fn a_collision_with_a_params_field_or_a_state_is_a_name_collision() {
+        let c = vec![("w".to_string(), vec![2.0])];
+        let params = [("w".to_string(), 1.5)];
+        let e = from_function(&FunctionInput {
+            text: "@(t,x,p) -w*x(1)",
+            captures: &c,
+            params: &params,
+            state_names: Some(&s(&["x"])),
+            init: &[1.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::NameCollision, "{e}");
+        let c = vec![("x".to_string(), vec![2.0])];
+        let e = from_function(&FunctionInput {
+            text: "@(t,y) -x*y(1)",
+            captures: &c,
+            state_names: Some(&s(&["x"])),
+            init: &[1.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::NameCollision, "{e}");
+    }
+
+    #[test]
+    fn non_finite_and_logical_captures() {
+        let c = vec![
+            ("q".to_string(), vec![f64::NAN]),
+            ("b".to_string(), vec![1.0]),
+        ];
+        let meta = [pc_import::CaptureMeta {
+            name: "b".to_string(),
+            row: false,
+            logical: true,
+        }];
+        let imp = from_function(&FunctionInput {
+            text: "@(t,x) b*x(1)",
+            captures: &c,
+            capture_meta: &meta,
+            state_names: Some(&s(&["x"])),
+            init: &[1.0],
+            captured_as_params: CapturedAsParams::All,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(imp.ode.contains("par b=1"), "{}", imp.ode);
+        assert!(
+            imp.warnings.iter().any(|w| w.contains("`q`")),
+            "{:?}",
+            imp.warnings
+        );
+    }
+}
+
+mod limits {
+    use super::*;
+    use pc_import::{FunctionSource, SourceKind};
+
+    #[test]
+    fn nesting_past_the_limits_is_too_large_and_does_not_abort() {
+        // 65 parentheses.
+        let deep = format!("@(t,x) {}x(1){}", "(".repeat(65), ")".repeat(65));
+        assert_eq!(fail(&deep, &["x"], &[1.0]).kind, Kind::TooLarge);
+        // 33 nested `if`.
+        let mut text = String::from("function d = f(t, y)\n d = 0;\n");
+        for _ in 0..33 {
+            text.push_str("if y(1) > 0\n");
+        }
+        text.push_str("d = 1;\n");
+        for _ in 0..33 {
+            text.push_str("end\n");
+        }
+        text.push_str("end\n");
+        assert_eq!(fail(&text, &["a"], &[0.0]).kind, Kind::TooLarge);
+        // 25 calls deep: each function calls the next.
+        let funcs: Vec<FunctionSource> = (1..=26)
+            .map(|i| FunctionSource {
+                name: format!("c{i}"),
+                kind: SourceKind::File,
+                file: format!("c{i}.m"),
+                text: if i < 26 {
+                    format!("function r = c{i}(x)\n r = c{}(x) + 1;\nend\n", i + 1)
+                } else {
+                    "function r = c26(x)\n r = x;\nend\n".to_string()
+                },
+                ..Default::default()
+            })
+            .collect();
+        let e = from_function(&FunctionInput {
+            text: "@(t,x) c1(x(1))",
+            functions: &funcs,
+            state_names: Some(&s(&["x"])),
+            init: &[0.0],
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        // Far more than 32 functions.
+        let many: Vec<FunctionSource> = (0..40)
+            .map(|i| FunctionSource {
+                name: format!("m{i}"),
+                text: format!("function r = m{i}(x)\n r = x;\nend\n"),
+                ..Default::default()
+            })
+            .collect();
+        let e = from_function(&FunctionInput {
+            text: "@(t,x) m0(x(1))",
+            functions: &many,
+            state_names: Some(&s(&["x"])),
+            init: &[0.0],
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+    }
+
+    #[test]
+    fn a_loop_at_the_trip_limit_works_and_one_more_does_not() {
+        let text = |n: usize| {
+            format!("function d = f(t, y)\n for i = 1:{n}\n end\n d = i + 0*y(1);\n end\n")
+        };
+        assert_eq!(at(&text(10_000), &["a"], &[0.0], &[0.0]), vec![10_000.0]);
+        assert_eq!(fail(&text(10_001), &["a"], &[0.0]).kind, Kind::TooLarge);
+    }
+
+    #[test]
+    fn a_long_accumulation_chain_is_too_large_and_a_short_one_loads() {
+        let text = |n: usize| {
+            format!(
+                "function d = f(t, y)\n s = 0;\n for i = 1:{n}\n s = s + y(1);\n end\n d = s;\n end\n"
+            )
+        };
+        assert_eq!(at(&text(100), &["a"], &[0.0], &[2.0]), vec![200.0]);
+        let e = fail(&text(2000), &["a"], &[0.0]);
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        assert!(e.message.contains("chain"), "{e}");
+    }
+
+    #[test]
+    fn a_name_that_ends_in_a_digit_and_a_tick_in_the_state_names_still_load() {
+        // `x1` read as a state while the function also has a local `x2`.
+        let text = "function d = f(t, x)\n x2 = x(1);\n d = x2;\n end\n";
+        let imp = from_function(&FunctionInput {
+            text,
+            init: &[1.0],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(
+            load(&imp.ode).f(&[2.0], &[], 0.0) == vec![2.0],
+            "{}",
+            imp.ode
+        );
+    }
+
+    mod no_panic {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(512))]
+
+            #[test]
+            fn file_shaped_text_never_panics(body in "[-a-z0-9+*/^()\\[\\];,.:' \n&|~<>=%@{}]{0,200}") {
+                let text = format!("function d = f(t, y, p)\n{body}\nend\n");
+                let _ = from_function(&FunctionInput {
+                    text: &text,
+                    params: &[("a".to_string(), 1.0)],
+                    state_names: Some(&["x".to_string()]),
+                    init: &[1.0],
+                    ..Default::default()
+                });
+            }
+
+            #[test]
+            fn statements_never_panic(
+                cond in "[-a-z0-9+*()<>=~&| ]{0,20}",
+                a in "[-a-z0-9+*/^()' ]{0,20}",
+                b in "[-a-z0-9+*/^()' ]{0,20}",
+            ) {
+                let text = format!(
+                    "function d = f(t, y, p)\nif {cond}\nd = {a};\nelse\nd = {b};\nend\nfor i = 1:3\nd = d + {a};\nend\nend\n"
+                );
+                let _ = from_function(&FunctionInput {
+                    text: &text,
+                    params: &[("a".to_string(), 1.0)],
+                    state_names: Some(&["x".to_string()]),
+                    init: &[1.0],
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
+mod review_fixes {
+    use super::*;
+    use pc_import::{FunctionSource, SourceKind};
+
+    fn file(name: &str, text: &str) -> FunctionSource {
+        FunctionSource {
+            name: name.to_string(),
+            kind: SourceKind::File,
+            file: format!("{name}.m"),
+            text: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_transpose_chain_is_too_large_and_does_not_abort() {
+        let text = format!("@(t,x) x(1){}", "'".repeat(300_000));
+        assert_eq!(fail(&text, &["x"], &[1.0]).kind, Kind::TooLarge);
+    }
+
+    #[test]
+    fn a_long_known_false_elseif_chain_does_not_recurse() {
+        let mut text = String::from("function d = f(t, y)\n d = 0;\n if 0\n d = 1;\n");
+        for _ in 0..40_000 {
+            text.push_str(" elseif 0\n d = 1;\n");
+        }
+        text.push_str(" else\n d = y(1);\n end\nend\n");
+        assert!(text.len() < 1 << 20);
+        let v = at(&text, &["a"], &[0.0], &[7.0]);
+        assert_eq!(v, vec![7.0]);
+    }
+
+    #[test]
+    fn a_call_after_a_state_dependent_return_is_not_hoisted_where_it_runs_always() {
+        // `down` recurses. When y(1) > 0 the function returns before the call, so the call must
+        // stay inside the `if` that guards it (lazy), and the value is right on both sides.
+        let text = "function d = f(t, y)\n\
+                    if y(1) > 0\n d = 1;\n return\n end\n\
+                    z = down(y(1) + 3);\n d = z;\nend\n";
+        let down = file(
+            "down",
+            "function r = down(n)\n if n > 0\n r = down(n - 1) + 1;\n else\n r = 0;\n end\nend\n",
+        );
+        let imp = from_function(&FunctionInput {
+            text,
+            state_names: Some(&s(&["a"])),
+            init: &[0.0],
+            functions: &[down],
+            ..Default::default()
+        })
+        .unwrap();
+        let mut m = load(&imp.ode);
+        assert_eq!(m.f(&[2.0], &[], 0.0), vec![1.0]);
+        assert_eq!(m.f(&[-1.0], &[], 0.0), vec![2.0]);
+        // The call is not a fixed quantity of its own: it sits behind the return flag.
+        assert!(!imp.ode.contains("\nz=down"), "{}", imp.ode);
+    }
+
+    #[test]
+    fn column_vectors_stack_and_a_lone_column_keeps_its_shape() {
+        let text =
+            "function d = f(t, y)\n u = y(1:2);\n d = [u; y(3)] + [y(1); y(2); y(3)];\nend\n";
+        assert_eq!(
+            at(text, &["a", "b", "c"], &[0.0; 3], &[1.0, 2.0, 3.0]),
+            vec![2.0, 4.0, 6.0]
+        );
+        let text = "function d = f(t, y)\n u = y(1:2);\n d = [u];\nend\n";
+        assert_eq!(
+            at(text, &["a", "b"], &[0.0; 2], &[1.0, 2.0]),
+            vec![1.0, 2.0]
+        );
+    }
+
+    #[test]
+    fn looping_over_an_empty_array_with_columns_is_refused() {
+        for z in ["zeros(0,3)", "zeros(0,1)"] {
+            let text =
+                format!("function d = f(t, y)\n d = y(1);\n for k = {z}\n d = 5;\n end\nend\n");
+            let e = fail(&text, &["a"], &[0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{z}: {e}");
+        }
+        // 1 by 0 and 0 by 0 run no trips, as in MATLAB.
+        let text = "function d = f(t, y)\n d = y(1);\n for k = zeros(1,0)\n d = 5;\n end\nend\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[3.0]), vec![3.0]);
+    }
+
+    #[test]
+    fn zeros_of_one_element_is_unset_like_the_longer_vectors() {
+        let text = "function d = f(t, y)\n a = zeros(1,1);\n d = a + y(1);\nend\n";
+        assert_eq!(fail(text, &["a"], &[0.0]).kind, Kind::Mismatch);
+        let text = "function d = f(t, y)\n a = zeros(2,1);\n d = a(1) + y(1);\nend\n";
+        assert_eq!(fail(text, &["a"], &[0.0]).kind, Kind::Mismatch);
+        let text = "function d = f(t, y)\n a = zeros(1,1);\n a(1) = 4;\n d = a + y(1);\nend\n";
+        assert_eq!(at(text, &["a"], &[0.0], &[1.0]), vec![5.0]);
+    }
+
+    #[test]
+    fn duplicate_function_names_are_refused() {
+        let g = file("g", "function r = g(x)\n r = x;\nend\n");
+        let e = from_function(&FunctionInput {
+            text: "@(t,x) g(x(1))",
+            state_names: Some(&s(&["x"])),
+            init: &[0.0],
+            functions: &[g.clone(), g],
+            ..Default::default()
+        })
+        .expect_err("two functions called g");
+        assert_eq!(e.kind, Kind::Mismatch);
+        assert!(e.to_string().contains("more than once"), "{e}");
+    }
+
+    #[test]
+    fn indexed_assignment_into_a_poisoned_variable_is_refused() {
+        let text =
+            "function d = f(t, y)\n if y(1) > 0\n w = 1;\n end\n w(1) = 2;\n d = y(1);\nend\n";
+        assert_eq!(fail(text, &["a"], &[0.0]).kind, Kind::Undeclared);
+    }
+
+    #[test]
+    fn deep_elements_become_quantities_and_shallow_ones_keep_the_1_0_0_text() {
+        // A shallow element stays inline, as in 1.0.0.
+        let imp = run("@(t,x) [x(2); -x(1)]", &["a", "b"], &[1.0, 0.0]);
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\ninit a=1,b=0\na'=b\nb'=(-a)\ndone\n"
+        );
+        // An element built by many accumulations is split into quantities.
+        let text = "function d = f(t, y)\n s = y(1);\n v = [0 0];\n v(1) = y(1);\n \
+                    for k = 1:30\n v(1) = v(1) + y(1);\n end\n d = [v(1); y(1)];\nend\n";
+        let imp = run(text, &["a", "b"], &[0.0, 0.0]);
+        assert!(imp.ode.contains("v_2="), "{}", imp.ode);
+        assert_eq!(load(&imp.ode).f(&[1.0, 0.0], &[], 0.0), vec![31.0, 1.0]);
+    }
 }
