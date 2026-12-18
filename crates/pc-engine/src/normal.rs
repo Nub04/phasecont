@@ -109,6 +109,10 @@ fn conj(a: &Cv) -> Cv {
     (a.0.clone(), a.1.iter().map(|x| -x).collect())
 }
 
+/// Relative size below which `<p,q>` of unit left and right eigenvectors counts as zero: the
+/// matrix is within rounding of a Jordan block. The cusp coefficient uses the same 1e-12.
+const NEAR_DEFECTIVE: f64 = 1e-12;
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -133,7 +137,10 @@ pub fn fold_coefficient(
     let mut q = first(null_right(&a, n, n, 1)?)?;
     let mut p = first(null_left(&a, n, n, 1)?)?;
     let pq = dot(&p, &q);
-    if pq == 0.0 || !pq.is_finite() {
+    // Relative bound, as for the cusp coefficient: unit null vectors with `|p^T q|` below
+    // 1e-12 belong to a matrix within rounding of a Jordan block, and the scaling by `1/pq`
+    // would make the coefficient noise.
+    if !pq.is_finite() || pq.abs() <= NEAR_DEFECTIVE * dot(&p, &p).sqrt() * dot(&q, &q).sqrt() {
         return Err(EngineError::Singular(
             "left and right null vectors are orthogonal".into(),
         ));
@@ -183,7 +190,11 @@ fn pair_eigenvectors(a: &[f64], n: usize, lambda: (f64, f64)) -> Result<(Cv, Cv)
     let p0 = eigvec(&at_mat, n, (lambda.0, -lambda.1))?;
     let (dr, di) = herm(&p0, &q);
     let d2 = dr * dr + di * di;
-    if !(d2.is_finite() && d2 > 0.0) {
+    // `q` has norm 1, so `|<p0,q>| <= |p0|`. A pair with `|<p0,q>| <= 1e-12 |p0|` comes from
+    // a matrix within rounding of a Jordan block; scaling by `1/<p0,q>` would give noise.
+    let np0 = p0.0.iter().chain(&p0.1).map(|v| v * v).sum::<f64>().sqrt();
+    let bound = NEAR_DEFECTIVE * np0;
+    if !(d2.is_finite() && bound.is_finite() && d2 > bound * bound) {
         return Err(EngineError::Singular("<p,q> is zero".into()));
     }
     // p = s p0 gives <p,q> = conj(s) d, so conj(s) = 1/d and s = d / |d|^2.

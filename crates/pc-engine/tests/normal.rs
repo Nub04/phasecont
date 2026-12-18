@@ -236,3 +236,110 @@ fn fold_sign_follows_the_alpha_orientation() {
         assert!((a + 1.0).abs() < 1e-12, "{which:?}: a = {a}");
     }
 }
+
+// ---- Near-defective guards (math audit item 5, test A12) ----
+
+/// `A = [[0, 1], [-e^2, 0]]`, column-major, with eigenvalues +-i e.
+fn near_jordan_hopf(e: f64) -> Vec<f64> {
+    vec![0.0, -e * e, 1.0, 0.0]
+}
+
+/// `<p, q> = conj(p)^T q`, as (re, im).
+fn herm_pq(p: &(Vec<f64>, Vec<f64>), q: &(Vec<f64>, Vec<f64>)) -> (f64, f64) {
+    let (mut re, mut im) = (0.0, 0.0);
+    for i in 0..q.0.len() {
+        re += p.0[i] * q.0[i] + p.1[i] * q.1[i];
+        im += p.0[i] * q.1[i] - p.1[i] * q.0[i];
+    }
+    (re, im)
+}
+
+/// For `A = [[0,1],[-e^2,0]]` the right eigenvector of `+ie` is `q = (1, ie)/n` and the
+/// left one of `A^T p = -ie p` is `p = (-ie, 1)/n` (hand derivation: row 1 of `A q` is
+/// `ie`, row 2 is `-e^2`, and `ie * ie = -e^2`; `p^T A = (-e^2, -ie)`, and `-ie * p`
+/// matches). With `n^2 = 1 + e^2` the unscaled product `<p, q>` has modulus `2e/(1+e^2)`.
+/// Up to e = 1e-9 that is far above rounding, so the pair stays usable: the normalization
+/// `<p,q> = 1` and both eigen equations hold to 1e-12.
+#[test]
+fn hopf_pair_of_a_near_jordan_block_keeps_its_equations() {
+    for e in [1e-3, 1e-6, 1e-9] {
+        let a = near_jordan_hopf(e);
+        let (q, p) = hopf_eigenvectors(&a, 2, e).unwrap();
+        let (pr, pi) = herm_pq(&p, &q);
+        assert!(
+            (pr - 1.0).abs() < 1e-12 && pi.abs() < 1e-12,
+            "e={e}: <p,q> = ({pr}, {pi})"
+        );
+        // A q - i e q and A^T p + i e p, in the norm of q (1) and of p (about 1/(2e)).
+        for i in 0..2 {
+            let aq_r: f64 = (0..2).map(|j| a[i + 2 * j] * q.0[j]).sum();
+            let aq_i: f64 = (0..2).map(|j| a[i + 2 * j] * q.1[j]).sum();
+            assert!((aq_r + e * q.1[i]).abs() < 1e-12, "e={e}: Aq re {i}");
+            assert!((aq_i - e * q.0[i]).abs() < 1e-12, "e={e}: Aq im {i}");
+            let atp_r: f64 = (0..2).map(|j| a[j + 2 * i] * p.0[j]).sum();
+            let atp_i: f64 = (0..2).map(|j| a[j + 2 * i] * p.1[j]).sum();
+            let pn = p.0.iter().chain(&p.1).map(|v| v * v).sum::<f64>().sqrt();
+            assert!((atp_r - e * p.1[i]).abs() < 1e-12 * pn, "e={e}: Atp re {i}");
+            assert!((atp_i + e * p.0[i]).abs() < 1e-12 * pn, "e={e}: Atp im {i}");
+        }
+    }
+}
+
+/// At e = 1e-13 the unit eigenvectors have `|<p,q>| = 2e/(1+e^2) = 2e-13`, below the
+/// relative bound 1e-12 that the cusp coefficient already uses (codim2.rs). The pair is
+/// refused instead of scaled by 5e12. A Jordan block (`e = 0`) is refused too.
+#[test]
+fn hopf_pair_refuses_a_nearly_defective_matrix() {
+    let a = near_jordan_hopf(1e-13);
+    let r = hopf_eigenvectors(&a, 2, 1e-13);
+    assert!(
+        matches!(r, Err(pc_engine::EngineError::Singular(_))),
+        "{r:?}"
+    );
+    // The Jordan block [[0,1],[0,0]]: p = (0,1), q = (1,0), <p,q> = 0.
+    let jordan = vec![0.0, 0.0, 1.0, 0.0];
+    let r = hopf_eigenvectors(&jordan, 2, 1e-3);
+    assert!(
+        matches!(r, Err(pc_engine::EngineError::Singular(_))),
+        "{r:?}"
+    );
+}
+
+fn near_fold(which: Evaluator) -> Box<dyn ModelEval> {
+    let (model, info) = common::load_in("tests/models-ref", "near_fold");
+    build(&model, &info, which).unwrap()
+}
+
+/// `x' = y, y' = d y + a + x^2` at the origin: `A = [[0,1],[0,d]]`, `q = (1,0)`,
+/// `p ~ (-d, 1)`, `p^T q = -d / sqrt(1+d^2)` in unit vectors, `F_alpha = (0,1)`. With
+/// `p^T q = 1` and `p^T F_alpha > 0` the coefficient is `a = (1/2) p^T B(q,q) = 1/d` for
+/// `B(q,q) = (0, 2)`. At d = 1e-6 the product is far above the guard and `a = 1e6`;
+/// at d = 1e-13 the null vectors are within 1e-12 of orthogonal and the fold is refused.
+#[test]
+fn fold_coefficient_near_a_jordan_block() {
+    for which in BOTH {
+        let mut m = near_fold(which.clone());
+        let a = fold_coefficient(m.as_mut(), &[0.0, 1e-6], 0, &[0.0, 0.0], 0.0).unwrap();
+        assert!(((a - 1e6) / 1e6).abs() < 1e-6, "{which:?}: a = {a}");
+        let mut m = near_fold(which.clone());
+        let r = fold_coefficient(m.as_mut(), &[0.0, 1e-13], 0, &[0.0, 0.0], 0.0);
+        assert!(
+            matches!(r, Err(pc_engine::EngineError::Singular(_))),
+            "{which:?}: {r:?}"
+        );
+    }
+}
+
+/// Further `l1 = 2c` values (SPEC test, closed form of `hopf_c`: with `z = x + iy` the
+/// system is `z' = (al + i) z + c z |z|^2`, and for `q = (1, -i)/sqrt 2` the cubic term
+/// gives `c1 = 2c` and `l1 = Re c1 / omega = 2c` at `omega = 1`).
+#[test]
+fn hopf_c_l1_at_more_values_of_c() {
+    for which in BOTH {
+        for c in [-2.0, -0.5, 0.25] {
+            let b = hopf_run("hopf_c", c, which.clone());
+            let (l1, _) = coefficient(&b, "H");
+            assert!((l1 - 2.0 * c).abs() < 1e-9, "{which:?} c={c}: l1 = {l1}");
+        }
+    }
+}

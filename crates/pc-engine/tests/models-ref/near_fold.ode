@@ -1,0 +1,7 @@
+# Fold point with a nearly defective zero eigenvalue. At x=y=0, a=0 the Jacobian is
+# [[0,1],[0,d]], so the right null vector is (1,0) and the left one is (-d,1).
+par a=0,d=1e-6
+x'=y
+y'=d*y+a+x^2
+init x=0,y=0
+done
