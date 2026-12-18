@@ -3797,8 +3797,8 @@ impl<'a> Interp<'a> {
                 "the {what} at line {line}, column {col} has a trip count that depends on the \
                  state, `t` or a parameter, so it is written as the `.ode` functions {} (one for \
                  each variable it changes; each runs the whole loop, so it costs one run per \
-                 variable that is used afterwards). The model runs on the JIT only: AOT C refuses \
-                 recursion and the GPU stack holds 4096 trips. A loop that does not end stops with \
+                 variable that is used afterwards). The model has no AOT C route, since that refuses \
+                 recursion, and the GPU stack holds 4096 trips. A loop that does not end stops with \
                  an engine error after 1000000 trips, and a NaN in its condition or range is an \
                  engine error where MATLAB raises its own",
                 names.join(", ")
