@@ -2,6 +2,18 @@
 
 use crate::error::EngineError;
 use pc_linalg::Lu;
+use std::cell::RefCell;
+
+/// Largest bordered matrix whose LU buffers a thread keeps between `bordered_solve` calls
+/// (512 by 512 is 2 MiB). A larger one is factored into the thread's workspace and the
+/// workspace is released after the solve.
+const WORKSPACE_MAX_N: usize = 512;
+
+thread_local! {
+    /// The LU of the last bordered matrix that `bordered_solve` factored on this thread, kept
+    /// so that the next Newton iteration of the same size reuses its buffers.
+    static BORDERED_WORKSPACE: RefCell<Lu> = RefCell::new(Lu::default());
+}
 
 /// A continuation problem: `dim()` unknowns x and `dim() - 1` equations F(x) = 0, whose
 /// solution set is a curve.
@@ -123,10 +135,37 @@ pub trait Problem {
                 "bordered_solve: wrong lengths".into(),
             ));
         }
-        let lu = dense_bordered_lu(n, jac, border)?;
-        sol.copy_from_slice(rhs);
-        lu.solve(sol)?;
-        Ok(lu.det())
+        if n == 0 || jac.len() != (n - 1) * n || border.len() != n {
+            return Err(EngineError::BadProblem(
+                "bordered_solve: wrong lengths".into(),
+            ));
+        }
+        // The same matrix and the same faer calls as `dense_bordered_lu`, into the buffers of
+        // the thread's workspace. A call from inside a solve (none exists) gets a fresh LU.
+        BORDERED_WORKSPACE.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut lu) => {
+                lu.refactor_from_fn(n, |i, j| {
+                    if i + 1 < n {
+                        jac[(n - 1) * j + i]
+                    } else {
+                        border[j]
+                    }
+                })?;
+                sol.copy_from_slice(rhs);
+                lu.solve(sol)?;
+                let det = lu.det();
+                if n > WORKSPACE_MAX_N {
+                    *lu = Lu::default();
+                }
+                Ok(det)
+            }
+            Err(_) => {
+                let lu = dense_bordered_lu(n, jac, border)?;
+                sol.copy_from_slice(rhs);
+                lu.solve(sol)?;
+                Ok(lu.det())
+            }
+        })
     }
 }
 
@@ -250,5 +289,59 @@ mod tests {
             return;
         }
         assert_eq!(got, BORDERED_PINS.to_vec());
+    }
+
+    /// A problem of dimension `n` that keeps the default `bordered_solve`.
+    struct Dim(usize);
+
+    impl Problem for Dim {
+        fn dim(&self) -> usize {
+            self.0
+        }
+        fn residual(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Ok(())
+        }
+        fn jacobian(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Ok(())
+        }
+    }
+
+    /// The default `bordered_solve` works in the thread's LU workspace. Its solution and
+    /// determinant are the bits of `dense_bordered_lu`, whatever the sizes of the calls before it
+    /// and after an error.
+    #[test]
+    fn bordered_solve_in_the_workspace_matches_dense_bordered_lu_bit_for_bit() {
+        let mut k = 0u64;
+        let mut check = |n: usize| {
+            k += 1;
+            let mut s = 0xFEED_0000 + k;
+            let jac: Vec<f64> = (0..(n - 1) * n).map(|_| splitmix(&mut s)).collect();
+            let border: Vec<f64> = (0..n).map(|_| splitmix(&mut s)).collect();
+            let rhs: Vec<f64> = (0..n).map(|_| splitmix(&mut s)).collect();
+            let lu = dense_bordered_lu(n, &jac, &border).unwrap();
+            let mut want = rhs.clone();
+            lu.solve(&mut want).unwrap();
+            let mut got = vec![0.0; n];
+            let det = Dim(n)
+                .bordered_solve(&jac, &border, &rhs, &mut got)
+                .unwrap();
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&got), bits(&want), "n = {n}: solution");
+            assert_eq!(det.to_bits(), lu.det().to_bits(), "n = {n}: det");
+        };
+        for n in [3, 3, 10, 10, 64, 3, 129, 129, 2, 600, 600, 5] {
+            check(n);
+        }
+        // A singular matrix is an error and leaves the workspace usable.
+        let n = 4;
+        let jac = vec![0.0; (n - 1) * n];
+        let border = vec![1.0; n];
+        let mut sol = vec![0.0; n];
+        assert!(matches!(
+            Dim(n).bordered_solve(&jac, &border, &[0.0; 4], &mut sol),
+            Err(EngineError::Singular(_))
+        ));
+        check(4);
+        check(7);
     }
 }

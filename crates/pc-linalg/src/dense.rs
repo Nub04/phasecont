@@ -1,6 +1,6 @@
 //! Error type and dense LU with partial pivoting.
 
-use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
 use faer::linalg::lu::partial_pivoting::solve::{
     solve_in_place_scratch, solve_in_place_with_conj, solve_transpose_in_place_scratch,
@@ -9,6 +9,7 @@ use faer::linalg::lu::partial_pivoting::solve::{
 use faer::mat::MatMut;
 use faer::perm::PermRef;
 use faer::{Conj, Mat, get_global_parallelism};
+use std::cell::RefCell;
 
 /// Failure of a dense linear algebra call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +80,46 @@ fn ldexp_saturating(m: f64, e: i64) -> f64 {
     }
 }
 
+/// Number of cycles of the permutation `p` (given as the image of each index). `seen` is a bit
+/// set of the visited indices; it is cleared and sized here, and allocates only when it grows.
+fn permutation_cycles(p: &[usize], seen: &mut Vec<u64>) -> usize {
+    let n = p.len();
+    seen.clear();
+    seen.resize(n.div_ceil(64), 0);
+    let mut cycles = 0usize;
+    for start in 0..n {
+        if (seen[start >> 6] >> (start & 63)) & 1 == 0 {
+            cycles += 1;
+            let mut j = start;
+            while (seen[j >> 6] >> (j & 63)) & 1 == 0 {
+                seen[j >> 6] |= 1u64 << (j & 63);
+                j = p[j];
+            }
+        }
+    }
+    cycles
+}
+
+thread_local! {
+    /// Scratch memory of faer's factor and solve routines, kept per thread so that a Newton
+    /// iteration does not allocate it again. It only grows.
+    static SCRATCH: RefCell<MemBuffer> = RefCell::new(MemBuffer::new(StackReq::EMPTY));
+}
+
+/// Runs `f` on a scratch stack that holds `req`. A call from inside `f` (which faer never
+/// makes) gets a fresh buffer.
+fn with_scratch<R>(req: StackReq, f: impl FnOnce(&mut MemStack) -> R) -> R {
+    SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut buf) => {
+            if !MemStack::new(&mut buf).can_hold(req) {
+                *buf = MemBuffer::new(req);
+            }
+            f(MemStack::new(&mut buf))
+        }
+        Err(_) => f(MemStack::new(&mut MemBuffer::new(req))),
+    })
+}
+
 /// LU factorization with partial (row) pivoting of a square matrix.
 ///
 /// The factors are kept packed in one faer `Mat`: L below the diagonal with an implicit
@@ -89,8 +130,17 @@ pub struct Lu {
     lu: Mat<f64>,
     perm_fwd: Box<[usize]>,
     perm_bwd: Box<[usize]>,
+    /// Visited-index bit set of the cycle count, kept so that a refactor allocates nothing.
+    seen: Vec<u64>,
     det: f64,
     min_pivot: f64,
+}
+
+/// The empty factorization (n = 0), the starting value of a workspace for `refactor_from_fn`.
+impl Default for Lu {
+    fn default() -> Self {
+        Lu::empty()
+    }
 }
 
 impl Lu {
@@ -139,28 +189,47 @@ impl Lu {
             lu: Mat::zeros(0, 0),
             perm_fwd: Box::new([]),
             perm_bwd: Box::new([]),
+            seen: Vec::new(),
             det: 1.0,
             min_pivot: f64::INFINITY,
         }
     }
 
-    fn factor(mut m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
+    fn factor(m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
+        let mut lu = Lu {
+            n,
+            lu: m,
+            perm_fwd: vec![0usize; n].into_boxed_slice(),
+            perm_bwd: vec![0usize; n].into_boxed_slice(),
+            seen: Vec::new(),
+            det: 1.0,
+            min_pivot: f64::INFINITY,
+        };
+        lu.factor_in_place()?;
+        Ok(lu)
+    }
+
+    /// Factors the entries in `self.lu` and sets the permutations, `det` and `min_pivot`. The
+    /// permutation arrays are cleared first, as a new factorization has them.
+    fn factor_in_place(&mut self) -> Result<(), LinalgError> {
+        let n = self.n;
         let par = get_global_parallelism();
-        let mut perm_fwd = vec![0usize; n];
-        let mut perm_bwd = vec![0usize; n];
-        lu_in_place(
-            m.as_mut(),
-            &mut perm_fwd,
-            &mut perm_bwd,
-            par,
-            MemStack::new(&mut MemBuffer::new(lu_in_place_scratch::<usize, f64>(
-                n,
-                n,
-                par,
-                Default::default(),
-            ))),
-            Default::default(),
+        self.perm_fwd.fill(0);
+        self.perm_bwd.fill(0);
+        with_scratch(
+            lu_in_place_scratch::<usize, f64>(n, n, par, Default::default()),
+            |stack| {
+                lu_in_place(
+                    self.lu.as_mut(),
+                    &mut self.perm_fwd,
+                    &mut self.perm_bwd,
+                    par,
+                    stack,
+                    Default::default(),
+                );
+            },
         );
+        let m = &self.lu;
         let mut umin = f64::INFINITY;
         let mut umax = 0.0_f64;
         for i in 0..n {
@@ -187,29 +256,57 @@ impl Lu {
         }
         let mut det = ldexp_saturating(mant, exp);
         // Sign of the row permutation: (-1)^(n - number of cycles).
-        let mut seen = vec![false; n];
-        let mut cycles = 0usize;
-        for start in 0..n {
-            if !seen[start] {
-                cycles += 1;
-                let mut j = start;
-                while !seen[j] {
-                    seen[j] = true;
-                    j = perm_fwd[j];
-                }
-            }
-        }
+        let cycles = permutation_cycles(&self.perm_fwd, &mut self.seen);
         if (n - cycles) % 2 == 1 {
             det = -det;
         }
-        Ok(Lu {
-            n,
-            lu: m,
-            perm_fwd: perm_fwd.into_boxed_slice(),
-            perm_bwd: perm_bwd.into_boxed_slice(),
-            det,
-            min_pivot: umin,
-        })
+        self.det = det;
+        self.min_pivot = umin;
+        Ok(())
+    }
+
+    /// Factors the n-by-n matrix whose entry (i, j) is `f(i, j)` into this value, reusing its
+    /// matrix and permutation buffers when `n` has not changed. The result, including every
+    /// error, is the one `Lu::from_fn(n, f)` gives, and `f` is called once per entry in
+    /// column-major order. After an error `self` holds no factorization (it is the n = 0 one).
+    pub fn refactor_from_fn(
+        &mut self,
+        n: usize,
+        mut f: impl FnMut(usize, usize) -> f64,
+    ) -> Result<(), LinalgError> {
+        if n == 0 {
+            *self = Lu::empty();
+            return Ok(());
+        }
+        if self.n != n {
+            return match Lu::from_fn(n, f) {
+                Ok(lu) => {
+                    *self = lu;
+                    Ok(())
+                }
+                Err(e) => {
+                    *self = Lu::empty();
+                    Err(e)
+                }
+            };
+        }
+        let mut finite = true;
+        for j in 0..n {
+            for i in 0..n {
+                let v = f(i, j);
+                finite &= v.is_finite();
+                self.lu[(i, j)] = v;
+            }
+        }
+        let r = if finite {
+            self.factor_in_place()
+        } else {
+            Err(LinalgError::NotFinite)
+        };
+        if r.is_err() {
+            *self = Lu::empty();
+        }
+        r
     }
 
     /// Overwrites `b` with A^-1 b. `BadShape` when `b.len() != n`.
@@ -219,16 +316,19 @@ impl Lu {
             let par = get_global_parallelism();
             // The packed matrix is both factors: the unit lower solve reads only the strict
             // lower triangle, the upper solve reads the diagonal and above.
-            solve_in_place_with_conj(
-                self.lu.as_ref(),
-                self.lu.as_ref(),
-                self.perm(),
-                Conj::No,
-                MatMut::from_column_major_slice_mut(b, self.n, 1),
-                par,
-                MemStack::new(&mut MemBuffer::new(solve_in_place_scratch::<usize, f64>(
-                    self.n, 1, par,
-                ))),
+            with_scratch(
+                solve_in_place_scratch::<usize, f64>(self.n, 1, par),
+                |stack| {
+                    solve_in_place_with_conj(
+                        self.lu.as_ref(),
+                        self.lu.as_ref(),
+                        self.perm(),
+                        Conj::No,
+                        MatMut::from_column_major_slice_mut(b, self.n, 1),
+                        par,
+                        stack,
+                    );
+                },
             );
         }
         Ok(())
@@ -239,17 +339,19 @@ impl Lu {
         self.check_rhs(b)?;
         if self.n > 0 {
             let par = get_global_parallelism();
-            solve_transpose_in_place_with_conj(
-                self.lu.as_ref(),
-                self.lu.as_ref(),
-                self.perm(),
-                Conj::No,
-                MatMut::from_column_major_slice_mut(b, self.n, 1),
-                par,
-                MemStack::new(&mut MemBuffer::new(solve_transpose_in_place_scratch::<
-                    usize,
-                    f64,
-                >(self.n, 1, par))),
+            with_scratch(
+                solve_transpose_in_place_scratch::<usize, f64>(self.n, 1, par),
+                |stack| {
+                    solve_transpose_in_place_with_conj(
+                        self.lu.as_ref(),
+                        self.lu.as_ref(),
+                        self.perm(),
+                        Conj::No,
+                        MatMut::from_column_major_slice_mut(b, self.n, 1),
+                        par,
+                        stack,
+                    );
+                },
             );
         }
         Ok(())
