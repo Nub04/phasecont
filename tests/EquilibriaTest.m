@@ -62,6 +62,37 @@ classdef EquilibriaTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function threeEquilibriaFromTheirClosedForm(testCase, Evaluator)
+            % x' = x^3 - x, y' = -y has equilibria (-1, 0), (0, 0) and (1, 0).
+            % J = diag(3 x^2 - 1, -1). At x = +-1, 3 x^2 - 1 = 2, so the
+            % eigenvalues are 2 and -1 (a saddle: T = 1, D = -2). At x = 0,
+            % 3 x^2 - 1 = -1, so both are -1 (J = -I: T = -2, D = 1, Disc = 0, a
+            % stable star). Newton from -2 goes to -1 (the first step gives
+            % -2 + 6/11 = -1.4545), from 2 to 1, and from 0.3 to 0 (the first
+            % step gives -0.074, then 8e-4, then quadratic). The groups are made
+            % in start order. Tolerance 1e-9: Newton stops at 1e-10.
+            txt = "init x=0.5, y=0.5" + newline + "x'=x^3-x" + newline + ...
+                "y'=-y" + newline + "done" + newline;
+            m = testCase.model(txt, Evaluator);
+            X0 = [-2 0.3 2; 0 0 0];
+            [pts, raw] = phasecont.equilibria(m, X0);
+            testCase.assertNumElements(pts, 3);
+            want = [-1 0 1];
+            for g = 1:3
+                testCase.verifyEqual(pts(g).U, [want(g); 0], AbsTol = 1e-9);
+                ev = sort(real(pts(g).Eigenvalues), "descend");
+                if want(g) == 0
+                    testCase.verifyEqual(ev, [-1; -1], AbsTol = 1e-9);
+                    testCase.verifyEqual(pts(g).Type, "stable star");
+                else
+                    testCase.verifyEqual(ev, [2; -1], AbsTol = 1e-9);
+                    testCase.verifyEqual(pts(g).Type, "saddle");
+                end
+            end
+            testCase.verifyEqual(raw.Group, [1 2 3]);
+            testCase.verifyEqual(raw.Converged, true(1, 3));
+        end
+
         function gridOfStartsOnABistableModel(testCase, Evaluator)
             m = testCase.model(testCase.Bistable, Evaluator);
             [X, Y] = meshgrid(linspace(-1.5, 1.5, 5));
