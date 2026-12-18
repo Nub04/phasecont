@@ -394,9 +394,11 @@ classdef Model < handle
             % functions of the file, private functions and functions on the
             % path (read as text, never run), and anonymous functions or
             % function handles the handle captured. A recursive function
-            % becomes a recursive .ode function. A while loop, a for loop
-            % with state-dependent bounds, a matrix product, a nested
-            % function and any other unknown call raise
+            % becomes a recursive .ode function. A while loop, or a for loop
+            % whose bounds depend on the state, t or a parameter, also
+            % becomes recursive .ode functions (no AOT C or GPU). A matrix product,
+            % a nested function, a return inside such a loop and any other
+            % unknown call raise
             % phasecont:import:unsupported with their position; a position in
             % one of your own files names that file.
             %
