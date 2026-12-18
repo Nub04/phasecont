@@ -58,6 +58,40 @@ fn err(src: &str, at: usize, kind: Kind, msg: impl Into<String>) -> ImportError 
     ImportError::at(kind, msg, l, c)
 }
 
+/// The error for a `.` that starts none of `...`, `.*`, `./`, `.^`, `.'` or a number. After a
+/// name or a closing bracket and before a letter or `(` it is a struct field, a dotted call
+/// such as `pkg.fn(...)` or a dynamic field: valid MATLAB that is not translated. Any other
+/// dot is a syntax error.
+fn dot_error(src: &str, at: usize, prev: Option<&T>, next: Option<u8>) -> ImportError {
+    let b = src.as_bytes();
+    let after_value = matches!(prev, Some(T::Id(_) | T::RParen | T::RBrack));
+    match next {
+        Some(n) if after_value && (n.is_ascii_alphabetic() || n == b'(') => {
+            let left = match prev {
+                Some(T::Id(name)) => name.as_str(),
+                _ => "",
+            };
+            let msg = if n == b'(' {
+                format!(
+                    "a dynamic struct field (`{left}.(...)`) is not part of the translated subset"
+                )
+            } else {
+                let mut j = at + 1;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                    j += 1;
+                }
+                format!(
+                    "a struct field or a dotted function name (`{left}.{}`) is not part of the \
+                     translated subset",
+                    &src[at + 1..j]
+                )
+            };
+            err(src, at, Kind::Unsupported, msg)
+        }
+        _ => err(src, at, Kind::Syntax, "unexpected `.`"),
+    }
+}
+
 pub fn lex(src: &str) -> Result<Vec<Tok>> {
     let b = src.as_bytes();
     let mut out: Vec<Tok> = Vec::new();
@@ -137,7 +171,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     });
                     i += 2;
                 }
-                _ => return Err(err(src, at, Kind::Syntax, "unexpected `.`")),
+                _ => return Err(dot_error(src, at, out.last().map(|t| &t.t), next)),
             },
             b'a'..=b'z' | b'A'..=b'Z' => {
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
@@ -221,6 +255,14 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     (b'&', _) => (T::And, 1),
                     (b'|', Some(b'|')) => (T::OrOr, 2),
                     (b'|', _) => (T::Or, 1),
+                    (b'{', _) => {
+                        return Err(err(
+                            src,
+                            at,
+                            Kind::Unsupported,
+                            "a cell array (`{...}`) is not part of the translated subset",
+                        ));
+                    }
                     _ => {
                         let ch = src[at..].chars().next().unwrap_or('?');
                         return Err(err(

@@ -1453,10 +1453,14 @@ mod review_fixes {
         }
     }
 
+    /// A run of transposes is read by parity, as 1.0.0 read it, so it cannot be too deep and
+    /// cannot overflow the stack. (The first 1.0.1 build refused it as `tooLarge`.)
     #[test]
-    fn a_transpose_chain_is_too_large_and_does_not_abort() {
+    fn a_long_transpose_run_is_read_by_parity_and_does_not_abort() {
         let text = format!("@(t,x) x(1){}", "'".repeat(300_000));
-        assert_eq!(fail(&text, &["x"], &[1.0]).kind, Kind::TooLarge);
+        assert_eq!(at(&text, &["x"], &[1.0], &[3.0]), vec![3.0]);
+        let text = format!("@(t,x) x(1){}", "'".repeat(300_001));
+        assert_eq!(at(&text, &["x"], &[1.0], &[3.0]), vec![3.0]);
     }
 
     #[test]
@@ -1571,5 +1575,278 @@ mod review_fixes {
         let imp = run(text, &["a", "b"], &[0.0, 0.0]);
         assert!(imp.ode.contains("v_2="), "{}", imp.ode);
         assert_eq!(load(&imp.ode).f(&[1.0, 0.0], &[], 0.0), vec![31.0, 1.0]);
+    }
+}
+
+/// Inputs the released 1.0.0 translated, with the text it wrote (taken from a 1.0.0 run on
+/// Windows MATLAB R2026b), and the defects of the 2026-12-18 verifier report.
+mod release_1_0_1 {
+    use super::*;
+
+    fn plain(text: &str, init: &[f64]) -> pc_import::Imported {
+        from_function(&FunctionInput {
+            text,
+            init,
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| panic!("{e}\n{text}"))
+    }
+
+    fn refused(text: &str, init: &[f64]) -> pc_import::ImportError {
+        from_function(&FunctionInput {
+            text,
+            init,
+            ..Default::default()
+        })
+        .expect_err("the import should fail")
+    }
+
+    /// `((y1+y1)+y1)...` with `n` terms, the way the printer writes a left-nested sum.
+    fn sum_text(n: usize) -> String {
+        let mut e = "y1".to_string();
+        for _ in 1..n {
+            e = format!("({e}+y1)");
+        }
+        e
+    }
+
+    // ---- 1.0.0 text ------------------------------------------------------------------------
+
+    #[test]
+    fn a_scalar_output_is_not_a_quantity_of_its_own() {
+        let imp = plain("function d = f(t, y)\n d = -y(1);\nend\n", &[0.5]);
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\ninit y1=0.5\ny1'=(-y1)\ndone\n"
+        );
+        let text = "function d = f(t, y)\n b1 = y(1)*1;\n b2 = y(1)*2;\n d = b2 + b1;\nend\n";
+        assert_eq!(
+            plain(text, &[0.5]).ode,
+            "# imported from MATLAB\ninit y1=0.5\nb1=(y1*1)\nb2=(y1*2)\ny1'=(b2+b1)\ndone\n"
+        );
+        // A scalar written as a one-element vector, and an output named like a state.
+        let text = "function y1 = f(t, y)\n y1 = [-y(1)];\nend\n";
+        assert_eq!(
+            plain(text, &[0.5]).ode,
+            "# imported from MATLAB\ninit y1=0.5\ny1'=(-y1)\ndone\n"
+        );
+    }
+
+    #[test]
+    fn a_deep_output_element_stays_inline() {
+        let deep = sum_text(30);
+        let want =
+            format!("# imported from MATLAB\ninit y1=0.5,y2=0.1\ny1'={deep}\ny2'=y2\ndone\n");
+        let sum = vec!["y(1)"; 30].join(" + ");
+        let lit = format!("function d = f(t, y)\n d = [{sum}; y(2)];\nend\n");
+        assert_eq!(plain(&lit, &[0.5, 0.1]).ode, want);
+        let idx =
+            format!("function d = f(t, y)\n d = zeros(2,1);\n d(1) = {sum};\n d(2) = y(2);\nend\n");
+        assert_eq!(plain(&idx, &[0.5, 0.1]).ode, want);
+        let local = format!("function d = f(t, y)\n a = {sum};\n d = [a; y(2)];\nend\n");
+        assert!(plain(&local, &[0.5, 0.1]).ode.contains("a="));
+    }
+
+    #[test]
+    fn a_reserved_local_name_gets_a_trailing_underscore_and_a_warning() {
+        let text =
+            "function d = f(t, y)\n done = y(1)*2;\n then = 8;\n d = [done + then; y(2)];\nend\n";
+        let imp = plain(text, &[0.5, 0.1]);
+        assert_eq!(
+            imp.ode,
+            "# imported from MATLAB\ninit y1=0.5,y2=0.1\ndone_=(y1*2)\nthen_=8\n\
+             y1'=(done_+then_)\ny2'=y2\ndone\n"
+        );
+        assert!(
+            imp.warnings
+                .iter()
+                .any(|w| w.contains("`done` is written as `done_`")),
+            "{:?}",
+            imp.warnings
+        );
+    }
+
+    // ---- limits that 1.0.0 did not have --------------------------------------------------
+
+    #[test]
+    fn nesting_counts_one_level_for_each_bracket_call_or_sign_as_in_1_0_0() {
+        type Shape = fn(usize) -> String;
+        let shapes: [(&str, Shape); 5] = [
+            ("parentheses", |n| {
+                format!("{}y(1){}", "(".repeat(n), ")".repeat(n))
+            }),
+            ("calls", |n| {
+                format!("{}y(1){}", "sin(".repeat(n), ")".repeat(n))
+            }),
+            ("right nest", |n| {
+                format!("{}y(1){}", "(y(1) + ".repeat(n), ")".repeat(n))
+            }),
+            ("minus", |n| format!("{}y(1)", "-".repeat(n))),
+            ("not", |n| format!("{}y(1)", "~".repeat(n))),
+        ];
+        for (what, shape) in shapes {
+            let ok = format!("function d = f(t, y)\n d = {};\nend\n", shape(64));
+            from_function(&FunctionInput {
+                text: &ok,
+                init: &[0.5],
+                ..Default::default()
+            })
+            .unwrap_or_else(|e| panic!("{what} 64: {e}"));
+            let bad = format!("function d = f(t, y)\n d = {};\nend\n", shape(65));
+            assert_eq!(refused(&bad, &[0.5]).kind, Kind::TooLarge, "{what} 65");
+        }
+    }
+
+    #[test]
+    fn nested_handles_stay_bounded() {
+        let text = format!("@(t,x) {}x(1)", "@(x) ".repeat(5000));
+        let e = from_function(&FunctionInput {
+            text: &text,
+            init: &[0.5],
+            ..Default::default()
+        })
+        .expect_err("refused");
+        assert!(matches!(e.kind, Kind::TooLarge | Kind::Unsupported), "{e}");
+    }
+
+    #[test]
+    fn a_run_of_transposes_is_not_an_expression_depth() {
+        for quotes in [1usize, 2, 3, 200, 201, 300_000] {
+            let text = format!(
+                "function d = f(t, y)\n d = y(1){};\nend\n",
+                "'".repeat(quotes)
+            );
+            let imp = plain(&text, &[0.5]);
+            assert_eq!(
+                imp.ode, "# imported from MATLAB\ninit y1=0.5\ny1'=y1\ndone\n",
+                "{quotes} quotes"
+            );
+        }
+        let vec = "function d = f(t, y)\n d = [y(2) y(1)]'';\nend\n";
+        assert_eq!(
+            plain(vec, &[0.5, 0.1]).ode,
+            "# imported from MATLAB\ninit y1=0.5,y2=0.1\ny1'=y2\ny2'=y1\ndone\n"
+        );
+    }
+
+    #[test]
+    fn varargin_is_refused_where_it_is_read_and_not_where_it_is_declared() {
+        let unused = "function d = f(t, y, varargin)\n d = -y(1);\nend\n";
+        assert_eq!(
+            plain(unused, &[0.5]).ode,
+            "# imported from MATLAB\ninit y1=0.5\ny1'=(-y1)\ndone\n"
+        );
+        let used = "function d = f(t, y, varargin)\n d = -y(1)*varargin(1);\nend\n";
+        let e = refused(used, &[0.5]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("varargin"), "{e}");
+        assert_eq!(e.line, Some(2), "{e}");
+    }
+
+    // ---- D2: valid MATLAB the importer does not translate is `unsupported` ------------------
+
+    #[test]
+    fn a_struct_field_a_dotted_call_and_a_cell_are_unsupported_with_a_position() {
+        let field = "function d = f(t, y)\n s.k = 3;\n d = [s.k*y(1); y(2)];\nend\n";
+        let e = refused(field, &[0.5, 0.1]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("s.k"), "{e}");
+        assert_eq!((e.line, e.col), (Some(2), Some(3)), "{e}");
+        let call = "function d = f(t, y)\n d = [pkg.fn(y(1)); y(2)];\nend\n";
+        let e = refused(call, &[0.5, 0.1]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("pkg.fn"), "{e}");
+        assert_eq!((e.line, e.col), (Some(2), Some(10)), "{e}");
+        let cell = "function d = f(t, y)\n c = {1, 2};\n d = y(1);\nend\n";
+        let e = refused(cell, &[0.5]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("cell"), "{e}");
+        assert_eq!((e.line, e.col), (Some(2), Some(6)), "{e}");
+        // A handle reads the same way.
+        let e = refused("@(t,x) sx.k*x(1)", &[0.5]);
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(e.message.contains("sx.k"), "{e}");
+        // A dot that is not a field access stays a syntax error.
+        let e = refused("function d = f(t, y)\n d = y(1) . 2;\nend\n", &[0.5]);
+        assert_eq!(e.kind, Kind::Syntax, "{e}");
+    }
+
+    // ---- D3: a counter known when the function is translated -----------------------------
+
+    #[test]
+    fn a_known_counter_folds_to_a_constant() {
+        let text = |n: usize| {
+            format!(
+                "function d = f(t, y)\n c = 0;\n for i = 1:{n}\n c = c + 1;\n end\n d = [c*y(1); y(2)];\nend\n"
+            )
+        };
+        for n in [300usize, 400, 5000, 9000] {
+            let imp = plain(&text(n), &[0.5, 0.1]);
+            assert_eq!(
+                load(&imp.ode).f(&[2.0, 0.0], &[], 0.0),
+                vec![2.0 * n as f64, 0.0],
+                "{n} trips"
+            );
+            assert!(!imp.ode.contains("c_400"), "{}", imp.ode);
+        }
+        // A sum with a known part and a state part: only the state part forms a chain.
+        let mixed = "function d = f(t, y)\n c = 0;\n s = 0;\n for i = 1:50\n c = c + 2;\n s = s + y(1);\n end\n d = c + s;\nend\n";
+        let imp = plain(mixed, &[0.5]);
+        assert_eq!(load(&imp.ode).f(&[3.0], &[], 0.0), vec![100.0 + 150.0]);
+    }
+
+    #[test]
+    fn a_state_dependent_accumulator_keeps_the_chain_limit() {
+        let text = |n: usize| {
+            format!(
+                "function d = f(t, y)\n s = 0;\n for i = 1:{n}\n s = s + y(1)*i*1e-3;\n end\n d = s;\nend\n"
+            )
+        };
+        let e = refused(&text(2000), &[0.5]);
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        assert!(e.message.contains("chain"), "{e}");
+    }
+
+    #[test]
+    fn a_known_value_outside_a_loop_keeps_its_1_0_0_text() {
+        let text =
+            "function d = f(t, y)\n a1 = 1;\n a2 = -2;\n a3 = a1 + a2;\n d = a3*y(1);\nend\n";
+        assert_eq!(
+            plain(text, &[0.5]).ode,
+            "# imported from MATLAB\ninit y1=0.5\na1=1\na2=(-2)\na3=(a1+a2)\ny1'=(a3*y1)\ndone\n"
+        );
+    }
+
+    // ---- the engine's depth is the limit of a chain ---------------------------------------
+
+    fn chain(n: usize, step: &str) -> String {
+        let mut t = String::from("function d = f(t, y)\n a1 = y(1);\n");
+        for k in 2..=n {
+            t.push_str(&format!(
+                " a{k} = {};\n",
+                step.replace('P', &format!("a{}", k - 1))
+            ));
+        }
+        t.push_str(&format!(" d = a{n};\nend\n"));
+        t
+    }
+
+    /// 1.0.0 loaded exactly these many links on Windows MATLAB R2026b (jit and fallback), and
+    /// refused one more. The importer's refusal falls on the same link.
+    #[test]
+    fn chains_that_1_0_0_loaded_still_pass_the_importer_and_one_more_does_not() {
+        for (step, last) in [
+            ("P + y(1)", 500usize),
+            ("P*1.0001", 500),
+            ("sin(P)", 500),
+            ("P", 999),
+            ("(P + y(1))*2", 333),
+            ("sin(sin(P))", 333),
+        ] {
+            plain(&chain(last, step), &[0.5]);
+            let e = refused(&chain(last + 1, step), &[0.5]);
+            assert_eq!(e.kind, Kind::TooLarge, "{step} {}: {e}", last + 1);
+            assert!(e.message.contains("chain"), "{step}: {e}");
+        }
     }
 }

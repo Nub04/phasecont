@@ -29,9 +29,11 @@ pub const MAX_USER_FUNCTIONS: usize = 32;
 /// Most fixed quantities.
 pub const MAX_FIXED: usize = 50_000;
 /// Longest chain of fixed quantities that read each other, counted in expression depth. The
-/// engine reads such a chain as one formula and stops at a depth of 1000 (a loop that adds to
-/// one variable 500 times is that long, measured).
-pub const MAX_CHAIN: u32 = 800;
+/// engine reads such a chain as one formula and refuses one deeper than 1000 (`MAX_DEPTH` in
+/// `pc-ir`). The count here is the engine's: 1.0.0 loaded 500 links of `a = a + y(1)` and
+/// refused 501, 999 links of `a = b` and 333 links of `a = (b + y(1))*2`, which are 1000
+/// levels each. Any lower value would refuse a function that 1.0.0 loaded.
+pub const MAX_CHAIN: u32 = 1000;
 /// Total bytes of supplied function text.
 pub const MAX_FUNCTION_TEXT: usize = 4 << 20;
 /// Deepest nesting of unknown `if` statements the merge walks.
@@ -232,6 +234,9 @@ pub struct Interp<'a> {
     fdepth: HashMap<String, u32>,
     /// Nesting of `eval` and `exec` calls now on the stack, so combined depths stay bounded.
     budget: u32,
+    /// Fixed quantities made for the output variable of the entry function. One that only the
+    /// equation reads is put back into the equation, so a scalar output prints as in 1.0.0.
+    out_fixed: HashSet<String>,
 }
 
 fn is_cmp(op: Bi) -> bool {
@@ -297,6 +302,7 @@ impl<'a> Interp<'a> {
             suffix: HashMap::new(),
             fdepth: HashMap::new(),
             budget: 0,
+            out_fixed: HashSet::new(),
         };
         let main_caps = Rc::new(caps_from(input.captures, input.capture_meta, None));
         let main = it.add_src(String::new(), input.text.to_string(), main_caps)?;
@@ -456,7 +462,12 @@ impl<'a> Interp<'a> {
     /// A name for a new quantity. A source name keeps its spelling the first time it is used.
     fn fresh(&mut self, base: &str, own: bool) -> String {
         let lc = base.to_ascii_lowercase();
-        if own && !self.used.contains(&lc) && !is_reserved(&lc) {
+        if own && !self.used.contains(&lc) {
+            // A reserved name keeps its spelling here: the namer writes it with a trailing `_`
+            // and warns, as 1.0.0 did, and the renamed spelling is taken too.
+            if is_reserved(&lc) {
+                self.used.insert(format!("{lc}_"));
+            }
             self.used.insert(lc);
             return base.to_string();
         }
@@ -492,6 +503,18 @@ impl<'a> Interp<'a> {
         if !own && atomic(&sc.e) {
             return Ok(sc);
         }
+        // Inside a loop, a value that is known when the function is translated (a counter, a
+        // running total of constants) is that number and not a quantity that reads the last
+        // one, so a long loop does not build a chain. A value from a captured parameter keeps
+        // its name, since it can change.
+        if !f.loops.is_empty()
+            && sc.tn.is_none()
+            && let Some(k) = sc.k
+            && k.is_finite()
+        {
+            let e = Expr::num(k).map_err(|er| self.locate(f, at, er))?;
+            return Ok(Sc { e, ..sc });
+        }
         if (f.dyn_depth > 0 || f.ret.is_some() || f.ret_pending) && sc.e.has_call() {
             return Ok(sc);
         }
@@ -508,6 +531,9 @@ impl<'a> Interp<'a> {
             return Err(self.chain_error(f, at, base, d));
         }
         let name = self.fresh(base, own);
+        if !merge && !f.in_fn && f.depth == 0 && f.outs.iter().any(|o| o == base) {
+            self.out_fixed.insert(name.clone());
+        }
         self.fdepth.insert(name.clone(), d);
         self.fixed.push(Fixed {
             name: name.clone(),
@@ -518,6 +544,49 @@ impl<'a> Interp<'a> {
             e: Expr::var(name),
             ..sc
         })
+    }
+
+    /// Puts back into the equations the quantities made for the output variable that nothing
+    /// else reads. `d = expr` then prints as `y1'=expr`, as in 1.0.0, while a loop that adds
+    /// to the output still builds its chain of quantities first.
+    fn inline_outputs(&mut self, results: &mut [Expr]) {
+        if self.out_fixed.is_empty() {
+            return;
+        }
+        let mut reads: HashMap<String, usize> = HashMap::new();
+        {
+            let names = &self.out_fixed;
+            let mut count = |e: &Expr| {
+                e.visit_vars(&mut |v| {
+                    if names.contains(v) {
+                        *reads.entry(v.to_string()).or_default() += 1;
+                    }
+                })
+            };
+            results.iter().for_each(&mut count);
+            self.fixed.iter().for_each(|q| count(&q.expr));
+            self.functions.iter().for_each(|fun| count(&fun.body));
+        }
+        let mut removed: HashSet<String> = HashSet::new();
+        for r in results.iter_mut() {
+            while let Node::Var(n) = &r.node {
+                if !self.out_fixed.contains(n) || reads.get(n) != Some(&1) || removed.contains(n) {
+                    break;
+                }
+                let Some(q) = self.fixed.iter().find(|q| &q.name == n) else {
+                    break;
+                };
+                let (name, expr) = (q.name.clone(), q.expr.clone());
+                *r = expr;
+                removed.insert(name);
+            }
+        }
+        if !removed.is_empty() {
+            self.fixed.retain(|q| !removed.contains(&q.name));
+            for n in &removed {
+                self.fdepth.remove(n);
+            }
+        }
     }
 
     /// Depth of `e` counted through the fixed quantities it reads.
@@ -539,7 +608,7 @@ impl<'a> Interp<'a> {
             format!(
                 "`{base}` depends on a chain of earlier quantities {d} levels deep, past the limit \
                  of {MAX_CHAIN}; the engine reads such a chain as one formula (a loop that adds \
-                 to one variable more than about 400 times is too long)"
+                 to one variable more than about 500 times is too long)"
             ),
         )
     }
@@ -3397,6 +3466,8 @@ impl<'a> Interp<'a> {
                 }
             }
         };
+        let mut results = results;
+        self.inline_outputs(&mut results);
         for (i, e) in results.iter().enumerate() {
             let d = self.chain_depth(e);
             if d > MAX_CHAIN {

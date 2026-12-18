@@ -9,7 +9,9 @@ use std::rc::Rc;
 use super::lex::{T, Tok, lex};
 use crate::error::{ImportError, Kind, Result, line_col};
 
-/// Deepest nesting of brackets, calls and prefix operators.
+/// Deepest nesting of brackets, calls and prefix operators. The index of a state or parameter
+/// inside them (`y(1)`) is one level more and is allowed, as in 1.0.0, so 64 brackets around
+/// `y(1)` and 64 nested calls with `y(1)` inside translate and 65 do not.
 pub const MAX_NEST: u32 = 64;
 /// Deepest nesting of `if`, `for` and `while` blocks.
 pub const MAX_STMT_NEST: u32 = 32;
@@ -234,7 +236,7 @@ impl P<'_> {
 
     fn enter(&mut self) -> Result<()> {
         self.nest += 1;
-        if self.nest > MAX_NEST {
+        if self.nest > MAX_NEST + 1 {
             return Err(self.err(
                 self.pos,
                 Kind::TooLarge,
@@ -371,13 +373,6 @@ impl P<'_> {
                     match self.peek().clone() {
                         T::Id(n) => {
                             self.bump();
-                            if n == "varargin" {
-                                return Err(self.err(
-                                    self.pos - 1,
-                                    Kind::Unsupported,
-                                    "`varargin` is not translated",
-                                ));
-                            }
                             params.push(Some(n));
                         }
                         T::Not => {
@@ -403,7 +398,24 @@ impl P<'_> {
             return Err(self.err(at, Kind::Unsupported, "`varargout` is not translated"));
         }
         let stops: &[&str] = if end_style { &["end"] } else { &["function"] };
+        let first = self.pos;
         let body = self.block(stops)?;
+        // 1.0.0 took a last argument `varargin` as the parameter vector and never read it. A
+        // function that does not use it still translates; one that reads it is refused here,
+        // because `varargin` is a cell array in MATLAB.
+        if params
+            .last()
+            .is_some_and(|p| p.as_deref() == Some("varargin"))
+            && let Some(k) =
+                (first..self.pos).find(|&k| matches!(&self.toks[k].t, T::Id(w) if w == "varargin"))
+        {
+            return Err(self.err(
+                k,
+                Kind::Unsupported,
+                "`varargin` is a cell array and is not translated; name the parameters \
+                 instead (`function d = f(t, y, p)`)",
+            ));
+        }
         if end_style {
             if self.word() != Some("end") {
                 return Err(self.err(self.pos, Kind::Syntax, "the function never ends with `end`"));
@@ -664,11 +676,11 @@ impl P<'_> {
 
     // ---- expressions ---------------------------------------------------------------------
 
+    /// One expression. It does not count a nesting level itself: every construct that nests
+    /// (a bracket, a call, a sign, a matrix, a handle) counts its own, so one level costs one,
+    /// as in 1.0.0.
     pub fn expr(&mut self) -> Result<Ex> {
-        self.enter()?;
-        let r = self.oror();
-        self.leave();
-        r
+        self.oror()
     }
 
     fn binary(&self, op: Bi, a: Ex, b: Ex) -> Result<Ex> {
@@ -905,7 +917,16 @@ impl P<'_> {
                     };
                 }
                 T::Quote => {
-                    self.bump();
+                    // A run of transposes is read by parity, as 1.0.0 did for any length: two
+                    // transposes give the value back, so a long run is not a deep expression.
+                    let mut quotes = 0usize;
+                    while matches!(self.peek(), T::Quote) {
+                        self.bump();
+                        quotes += 1;
+                    }
+                    if quotes.is_multiple_of(2) {
+                        continue;
+                    }
                     let at = e.at;
                     let depth = e.depth + 1;
                     if depth > MAX_AST_DEPTH {
@@ -1096,7 +1117,9 @@ impl P<'_> {
         }
         let saved = (std::mem::replace(&mut self.mat, false), self.idx);
         self.idx = 0;
+        self.enter()?;
         let body = self.expr();
+        self.leave();
         self.mat = saved.0;
         self.idx = saved.1;
         Ok(Rc::new(Anon {
