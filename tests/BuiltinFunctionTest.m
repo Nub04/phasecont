@@ -97,26 +97,17 @@ classdef BuiltinFunctionTest < matlab.unittest.TestCase
             testCase.checkGrid("aot");
         end
 
-        function jitFallbackAndAotAgreeBitForBit(testCase)
+        function jitAndFallbackAgreeBitForBit(testCase)
             % maxulp 0 and the same sign of every zero, for every column of
-            % every function, including the pinned deviations (all three
+            % every function, including the pinned deviations (all
             % evaluators give the same bits there). y*0 is the one function
             % left out (see the header).
+            testCase.checkSameBits("fallback");
+        end
+
+        function jitAndAotAgreeBitForBit(testCase)
             testCase.assumeTrue(testCase.HaveAot, "no mex C compiler is selected");
-            for nm = testCase.Ref.Names
-                a = testCase.Store.jit.(nm);
-                for ev = ["fallback" "aot"]
-                    b = testCase.Store.(ev).(nm);
-                    testCase.verifyEqual(b.raised, a.raised, ...
-                        sprintf("%s: raised columns differ, jit vs %s", nm, ev));
-                    both = ~a.raised & ~b.raised;
-                    ba = typecast(a.got(both), "uint64");
-                    bb = typecast(b.got(both), "uint64");
-                    nbad = nnz(ba ~= bb);
-                    testCase.verifyEqual(nbad, 0, ...
-                        sprintf("%s: %d columns differ in the last bit or in the sign of a zero, jit vs %s", nm, nbad, ev));
-                end
-            end
+            testCase.checkSameBits("aot");
         end
 
         function documentedValuesOnJit(testCase)
@@ -225,6 +216,21 @@ classdef BuiltinFunctionTest < matlab.unittest.TestCase
                 testCase.verifyFalse(any(badRaise), BuiltinFunctionTest.where(nm, ev, "raised where MATLAB is finite", badRaise, X));
                 testCase.verifyFalse(any(silent), BuiltinFunctionTest.where(nm, ev, "finite where MATLAB is not finite", silent, X));
                 testCase.verifyFalse(any(bad), BuiltinFunctionTest.where(nm, ev, "differs from MATLAB by more than 1e-12 relative", bad, X));
+            end
+        end
+
+        function checkSameBits(testCase, ev)
+            for nm = testCase.Ref.Names
+                a = testCase.Store.jit.(nm);
+                b = testCase.Store.(ev).(nm);
+                testCase.verifyEqual(b.raised, a.raised, ...
+                    sprintf("%s: raised columns differ, jit vs %s", nm, ev));
+                both = ~a.raised & ~b.raised;
+                ba = typecast(a.got(both), "uint64");
+                bb = typecast(b.got(both), "uint64");
+                nbad = nnz(ba ~= bb);
+                testCase.verifyEqual(nbad, 0, ...
+                    sprintf("%s: %d columns differ in the last bit or in the sign of a zero, jit vs %s", nm, nbad, ev));
             end
         end
 
