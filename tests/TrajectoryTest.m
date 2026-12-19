@@ -52,6 +52,7 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
             testCase.assumeTrue( ...
                 isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
@@ -565,6 +566,74 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             tr = phasecont.simulate(m, x0, [0 300]);
             testCase.verifyEqual(tr.Stop, "End");
             testCase.verifyLessThan(norm(tr.X(end, :) - ref.X(end, :), Inf), 1e-3);
+        end
+
+        % ---- cancel and hook errors (hardening item B5) ----
+
+        % The hook fixture cancels the run at the first running poll that has
+        % 1000 rows, as Ctrl+C would (a cancel before the first row reaches
+        % MATLAB is a separate defect, see the B5 notes).
+        % References: the closed solution cos(t), -sin(t) for the next run,
+        % and the same call made before the cancelled run.
+        function aCancelledRunKeepsItsRowsAndTheNextRunIsUnchanged(testCase)
+            m = testCase.model(testCase.Rotation);
+            before = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            cancelled = false;
+            tr = [];
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyWarning(@runLong, "phasecont:simulate:stoppedEarly");
+            phasecont.internal.pollHook([]);
+            testCase.assertTrue(cancelled, "the run ended before the first poll");
+            testCase.verifyEqual(tr.Stop, "Cancelled");
+            testCase.verifyGreaterThanOrEqual(numel(tr.T), 1);
+            testCase.verifyEqual(size(tr.X, 1), numel(tr.T));
+            testCase.verifyLessThan(tr.T(end), 1e9);
+
+            after = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.verifyEqual(after.Stop, "End");
+            testCase.verifyEqual(after.T, before.T, AbsTol = 0);
+            testCase.verifyEqual(after.X, before.X, AbsTol = 0);
+            exact = [cos(after.T), -sin(after.T)];
+            testCase.verifyLessThan(max(abs(after.X - exact), [], "all"), 1e-6);
+
+            function runLong()
+                tr = phasecont.simulate(m, [1 0], [0 1e9], RelTol = 1e-12, ...
+                    AbsTol = 1e-14, MaxSteps = 1e9);
+            end
+            function hook(run, st)
+                if ~cancelled && st.state == "running" && ~isempty(st.branches) ...
+                        && st.branches(1).points >= 1000
+                    cancelled = true;
+                    run.cancel();
+                end
+            end
+        end
+
+        function aHookErrorKeepsItsIdentifierFreesTheRunAndTheNextRunIsUnchanged(testCase)
+            m = testCase.model(testCase.Rotation);
+            before = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            id = uint64(0);
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyError(@() phasecont.simulate(m, [1 0], [0 1e9], ...
+                RelTol = 1e-12, AbsTol = 1e-14, MaxSteps = 1e9), ...
+                "TrajectoryTest:hookBoom");
+            phasecont.internal.pollHook([]);
+            testCase.assertNotEqual(id, uint64(0));
+            testCase.verifyError(@() pckern("run_poll", id), ...
+                "phasecont:engine:badHandle");
+
+            after = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.verifyEqual(after.T, before.T, AbsTol = 0);
+            testCase.verifyEqual(after.X, before.X, AbsTol = 0);
+            exact = [cos(after.T), -sin(after.T)];
+            testCase.verifyLessThan(max(abs(after.X - exact), [], "all"), 1e-6);
+
+            function hook(run, ~)
+                id = run.Id;
+                error("TrajectoryTest:hookBoom", "hook boom");
+            end
         end
     end
 end

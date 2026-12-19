@@ -251,6 +251,10 @@ end
 polls = 0;
 while true
     st = ens.poll();
+    hook = phasecont.internal.pollHook();
+    if ~isempty(hook)
+        hook(ens, st);
+    end
     if st.state ~= "running"
         break
     end
