@@ -709,7 +709,7 @@ pub unsafe extern "C" fn model_equilibrium_many(
             h.evaluator().ok_or_else(|| bad_arg(NOT_COMPILED))?;
             return Ok(());
         }
-        let workers = equilibrium_workers(k, pc_ensemble::cpu_threads());
+        let workers = equilibrium_workers(k, n, pc_ensemble::cpu_threads());
         let starts = h.equilibrium_many(u0, p, opts, iterate, workers)?;
         if starts.len() != k {
             return Err(Error::Internal(format!(

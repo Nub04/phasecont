@@ -124,15 +124,35 @@ pub(crate) enum Start {
     Failed(f64),
 }
 
-/// The least number of starts one worker of `model_equilibrium_many` gets, the M of SPEC
-/// 8ai-2. On the bistable test ODE a start costs about 2 us and building a JIT evaluator
-/// for a worker about 0.5 ms, so a worker pays off from a few hundred starts; STATUS has
-/// the timing.
-pub(crate) const MIN_STARTS_PER_WORKER: usize = 500;
+/// Cost of one start of `model_equilibrium_many` on `n` variables, in nanoseconds:
+/// 1000 n plus 25 n^2. It is a two-point fit. The bistable ODE (n = 2) takes about 2.1 us
+/// per start (STATUS, 8ai-2 timing) and hopfK20 (n = 40) about 70 us per start
+/// (opt2/par.md S1); the formula gives 2.1 us and 80 us. It does not see the size of the
+/// right-hand side.
+fn start_cost_ns(n: usize) -> u128 {
+    let n = n as u128;
+    1000 * n + 25 * n * n
+}
 
-/// The number of workers for `k` starts: min(T, ceil(k / M)), at least 1 (SPEC 8ai-2).
-pub(crate) fn equilibrium_workers(k: usize, threads: usize) -> usize {
-    threads.min(k.div_ceil(MIN_STARTS_PER_WORKER)).max(1)
+/// What one more worker costs, in nanoseconds: 8 ms. The first extra worker measured
+/// 3.5 to 4 ms in Windows MATLAB with the evaluator cache (opt2/par.md S1, n = 2, K = 500
+/// to 501, medians and minima), and 6 to 8 ms without it. The factor 2 is a margin for the
+/// two-point fit of `start_cost_ns`, so a worker is added only when it saves twice what it
+/// costs.
+const WORKER_COST_NS: u128 = 8_000_000;
+
+/// The number of workers for `k` starts of `n` variables on a pool of `threads` threads
+/// (SPEC 8ai-2): the largest w up to `threads` with w (w - 1) C <= k s(n), where C is
+/// `WORKER_COST_NS` and s(n) is `start_cost_ns`, and at least 1. Going from w - 1 to w
+/// workers saves k s / (w (w - 1)) and costs C. The rule reads no clock, so W is the same
+/// for the same inputs. The results do not depend on W (SPEC 8ai-2, Bits).
+pub(crate) fn equilibrium_workers(k: usize, n: usize, threads: usize) -> usize {
+    let budget = k as u128 * start_cost_ns(n);
+    let mut w = 1;
+    while w < threads && ((w + 1) as u128) * (w as u128) * WORKER_COST_NS <= budget {
+        w += 1;
+    }
+    w
 }
 
 /// Test hook of `model_equilibrium_many`: a panic or a model error at chosen starts.
@@ -2134,14 +2154,80 @@ done\n";
 
     #[test]
     fn the_worker_count_follows_the_spec() {
-        // W = min(T, ceil(k / M)), at least 1 (SPEC 8ai-2).
-        let m = MIN_STARTS_PER_WORKER;
-        assert_eq!(equilibrium_workers(0, 16), 1);
-        assert_eq!(equilibrium_workers(1, 16), 1);
-        assert_eq!(equilibrium_workers(m, 16), 1);
-        assert_eq!(equilibrium_workers(m + 1, 16), 2);
-        assert_eq!(equilibrium_workers(1000 * m, 16), 16);
-        assert_eq!(equilibrium_workers(1000 * m, 0), 1);
+        // W = largest w <= T with w (w - 1) C <= k s(n), at least 1 (SPEC 8ai-2), with
+        // s(2) = 2100 ns, s(40) = 80000 ns and C = 8 ms.
+        assert_eq!(equilibrium_workers(0, 2, 16), 1);
+        assert_eq!(equilibrium_workers(1, 2, 16), 1);
+        assert_eq!(equilibrium_workers(7619, 2, 16), 1);
+        assert_eq!(equilibrium_workers(7620, 2, 16), 2);
+        assert_eq!(equilibrium_workers(100, 40, 16), 1);
+        assert_eq!(equilibrium_workers(199, 40, 16), 1);
+        assert_eq!(equilibrium_workers(200, 40, 16), 2);
+        assert_eq!(equilibrium_workers(599, 40, 16), 2);
+        assert_eq!(equilibrium_workers(600, 40, 16), 3);
+        assert_eq!(equilibrium_workers(1199, 40, 16), 3);
+        assert_eq!(equilibrium_workers(1200, 40, 16), 4);
+        assert_eq!(equilibrium_workers(2000, 40, 16), 5);
+        // The pool size caps W, and an empty pool still gives one worker.
+        assert_eq!(equilibrium_workers(usize::MAX, 40, 16), 16);
+        assert_eq!(equilibrium_workers(usize::MAX, 2, 3), 3);
+        assert_eq!(equilibrium_workers(1000 * 1000, 2, 0), 1);
+        // Never fewer workers for more starts or for a costlier start.
+        for threads in [1, 2, 14] {
+            let mut last = 1;
+            for k in (0..60000).step_by(37) {
+                let w = equilibrium_workers(k, 2, threads);
+                assert!(w >= last && w <= threads.max(1), "k {k}: {w} after {last}");
+                last = w;
+            }
+            for n in 1..60 {
+                assert!(
+                    equilibrium_workers(3000, n + 1, threads)
+                        >= equilibrium_workers(3000, n, threads)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_rule_worker_count_gives_the_bits_of_one_worker() {
+        // SPEC 8ai-2, Bits: 40000 starts make W = 3 on 14 threads and W = 14 on a huge pool,
+        // and every start has the bits it has at W = 1 (and at the odd W = 7).
+        let u0 = box_starts(200);
+        let k = u0.len() / 2;
+        let w_rule = equilibrium_workers(k, 2, 14);
+        assert!(w_rule > 1, "{w_rule}");
+        let h = handle_of(BISTABLE);
+        h.compile(Build::Jit).unwrap();
+        let opts = newton_opts(50);
+        let one = h
+            .equilibrium_many(u0.clone(), vec![], opts.clone(), 1, 1)
+            .unwrap();
+        for w in [w_rule, 7] {
+            let got = h
+                .equilibrium_many(u0.clone(), vec![], opts.clone(), 1, w)
+                .unwrap();
+            assert_eq!(got.len(), one.len());
+            for (j, (a, b)) in one.iter().zip(&got).enumerate() {
+                match (a, b) {
+                    (Start::Done(ea, ra), Start::Done(eb, rb)) => {
+                        let bits = |e: &Equilibrium| -> Vec<u64> {
+                            e.u.iter()
+                                .copied()
+                                .chain(eig_bits(&e.eig))
+                                .map(f64::to_bits)
+                                .collect()
+                        };
+                        assert_eq!(bits(ea), bits(eb), "W {w}, start {j}");
+                        assert_eq!(ra.to_bits(), rb.to_bits(), "W {w}, start {j}");
+                    }
+                    (Start::Failed(ra), Start::Failed(rb)) => {
+                        assert_eq!(ra.to_bits(), rb.to_bits(), "W {w}, start {j}");
+                    }
+                    _ => panic!("W {w}, start {j}: converged at one W only"),
+                }
+            }
+        }
     }
 
     #[test]

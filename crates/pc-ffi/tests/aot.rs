@@ -594,8 +594,8 @@ fn check_many(m: &Id, n: usize, u0: &[f64], p: &[f64], opts: Option<&str>) -> us
 
 /// `model_equilibrium_many` with an AOT evaluator gives the bits of `model_equilibrium` from
 /// every start (SPEC 8ai-2, test 1). Three starts run on the model thread (W = 1). 1600
-/// starts make up to four workers (M = 500) on a machine with two or more threads, so the
-/// workers open the library too. The Henon map runs at iterate 1 and 2.
+/// starts also make one worker under the rule of SPEC 8ai-2 (the many-worker case is the
+/// next test). The Henon map runs at iterate 1 and 2.
 #[test]
 fn equilibrium_many_with_the_aot_model_has_the_bits_of_single_calls() {
     let tmp = Temp::new("eq-many");
@@ -625,4 +625,21 @@ fn equilibrium_many_with_the_aot_model_has_the_bits_of_single_calls() {
         assert!(check_many(&h, 2, &u0[..6], &p, opts) > 0, "{opts:?}");
         assert!(check_many(&h, 2, &u0, &p, opts) > 0, "{opts:?}");
     }
+}
+
+/// 40000 starts of a 2-D model make three workers (SPEC 8ai-2: w (w - 1) * 8 ms <= k * 2.1 us)
+/// on a machine with three or more threads, so the workers open the AOT library too, and
+/// every column still has the bits of a single call.
+#[test]
+fn equilibrium_many_with_the_aot_model_and_many_workers_has_the_bits_of_single_calls() {
+    let tmp = Temp::new("eq-many-w");
+    let Some(m) = aot_model("x'=x-x^3\ny'=-y\ndone\n", &tmp) else {
+        return;
+    };
+    let k = 40000;
+    let u0: Vec<f64> = (0..k)
+        .flat_map(|j| [-1.5 + 3.0 * (j as f64) / (k as f64 - 1.0), 0.25])
+        .collect();
+    let converged = check_many(&m, 2, &u0, &[], None);
+    assert!(converged >= k / 2, "{converged} of {k} converged");
 }

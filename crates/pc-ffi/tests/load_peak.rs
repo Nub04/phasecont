@@ -185,8 +185,8 @@ fn heap_peak_of_each_load_step() {
 }
 
 /// `model_equilibrium_many` from zero columns at the declared parameter values, once for
-/// each count in `PC_LOAD_PEAK_STARTS` (separated by `,`; default 8000). A call starts one
-/// worker per 500 starts up to the CPU threads, each with its own evaluator.
+/// each count in `PC_LOAD_PEAK_STARTS` (separated by `,`; default 8000). A call starts the
+/// workers that SPEC 8ai-2 gives for its starts, each with its own evaluator.
 fn equilibrium_many(id: u64, evaluator: &str) {
     let counts = std::env::var("PC_LOAD_PEAK_STARTS").unwrap_or_else(|_| "8000".into());
     let mut out: *mut c_char = ptr::null_mut();
@@ -209,7 +209,6 @@ fn equilibrium_many(id: u64, evaluator: &str) {
         .split(',')
         .filter_map(|s| s.trim().parse::<usize>().ok())
     {
-        let workers = pc_ensemble::cpu_threads().min(k.div_ceil(500)).max(1);
         let u0 = vec![0.0; n * k];
         let mut u = vec![0.0; n * k];
         let mut eig = vec![0.0; 2 * n * k];
@@ -236,7 +235,7 @@ fn equilibrium_many(id: u64, evaluator: &str) {
         });
         if rc == 0 {
             let ok = status.iter().filter(|s| **s == 0).count();
-            println!("    rc 0, {workers} workers, n {n}, {ok} of {k} converged");
+            println!("    rc 0, n {n}, {ok} of {k} converged");
         } else {
             println!("    rc {rc} {}", last_error());
         }
