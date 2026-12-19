@@ -610,6 +610,37 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             end
         end
 
+        % A run cancelled before its first row comes back with the stoppedEarly
+        % warning; 1.0.0 failed with MATLAB:badsubscript at tr.T(end). Whether
+        % the engine has written a row when the first poll runs is a race, so
+        % the run is repeated; each run must warn and give a consistent
+        % trajectory, and a run that came back with no row is counted.
+        function aRunCancelledBeforeItsFirstRowWarnsInsteadOfFailing(testCase)
+            m = testCase.model(testCase.Rotation);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            for k = 1:40
+                cancelled = false;
+                tr = [];
+                phasecont.internal.pollHook(@hook);
+                testCase.verifyWarning(@runLong, "phasecont:simulate:stoppedEarly");
+                phasecont.internal.pollHook([]);
+                testCase.assertTrue(cancelled, "the run ended before the first poll");
+                testCase.verifyEqual(tr.Stop, "Cancelled");
+                testCase.verifyEqual(size(tr.X, 1), numel(tr.T));
+            end
+
+            function runLong()
+                tr = phasecont.simulate(m, [1 0], [0 1e9], RelTol = 1e-12, ...
+                    AbsTol = 1e-14, MaxSteps = 1e9);
+            end
+            function hook(run, ~)
+                if ~cancelled
+                    cancelled = true;
+                    run.cancel();
+                end
+            end
+        end
+
         function aHookErrorKeepsItsIdentifierFreesTheRunAndTheNextRunIsUnchanged(testCase)
             m = testCase.model(testCase.Rotation);
             before = phasecont.simulate(m, [1 0], [0 20]);
