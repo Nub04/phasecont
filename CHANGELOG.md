@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (unreleased)
+## 1.0.1 (2026-12-19)
 
 This release changes speed, fixes the classification of equilibria, the nullclines of the phase-plane app and the translation of MATLAB functions, and lets an equilibrium solve return a point with a singular Jacobian in some cases where 1.0.0 stopped with an error. A result that 1.0.0 produced is the same bit for bit unless an entry below says how it changed.
 
