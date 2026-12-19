@@ -42,6 +42,7 @@ This release changes speed, fixes the classification of equilibria, the nullclin
 ### Known limits
 
 - The known limit on the speed of `Thin` in 1.0.0 (below) is fixed in 1.0.1 by the change above. The text of the 1.0.0 section is left as it was released.
+- The look-ahead of `Point.classify` takes no Newton step where F evaluates to exactly 0 at the stop point, for example a fold whose F is flat to rounding (`x' = sin(x) - 1`), so the label of 1.0.0 stays there. The cusp `x' = y, y' = x^2` has a look-ahead ratio of exactly 4 at its stop point, so it reads "zero eigenvalue" from some starts and "saddle" (the label of 1.0.0) from others.
 
 ## 1.0.0 (2026-12-17)
 

@@ -170,8 +170,10 @@ classdef Point
             %
             %   C = classify(PT, Tol = TOL) replaces c (and the 1e-9 of a map)
             %   by TOL, a finite real double with 0 <= TOL < 1; the default []
-            %   uses c. C.Tol is the value used. See SPEC section 8ac for the
-            %   known limits of the rule.
+            %   uses c. C.Tol is the value used. TOL sets the band of the
+            %   matrix rule only. It does not reach the Newton look-ahead,
+            %   and TOL = 0 does not switch the look-ahead off. See SPEC
+            %   section 8ac for the known limits of the rule.
             %
             %   classify raises phasecont:point:noJacobian for a Point whose
             %   Label is not "EP", with no Model or a deleted one, of a delay or
