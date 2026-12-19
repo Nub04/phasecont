@@ -329,6 +329,145 @@ classdef SessionFormatTest < matlab.unittest.TestCase
             end
         end
 
+        function aDeeplyNestedFileIsBadFileAndFast(testCase)
+            tmp = testCase.tempFolder();
+            depth = 5000;
+            cases = {
+                "{""a"":" + string(repmat('[', 1, depth)) + string(repmat(']', 1, depth)) + "}", ...
+                "{""a"":" + strjoin(repmat("{""a"":", 1, depth), "") + "1" ...
+                    + string(repmat('}', 1, depth)) + "}", ...
+                string(repmat('[', 1, depth)) + string(repmat(']', 1, depth))};
+            for k = 1:numel(cases)
+                file = fullfile(tmp, sprintf("deep%d.json", k));
+                testCase.writeText(file, cases{k});
+                tic
+                try
+                    phasecont.internal.sessionCodec.readFile(file);
+                    testCase.verifyFail(sprintf("readFile accepted deep file %d", k));
+                catch err
+                    testCase.verifyEqual(string(err.identifier), ...
+                        "phasecont:session:badFile", sprintf("deep file %d", k));
+                end
+                testCase.verifyLessThan(toc, 2, sprintf("deep file %d", k));
+            end
+        end
+
+        function aMillionNestedObjectsIsBadFileAndMatlabSurvives(testCase)
+            % Passed first in a MATLAB process of its own (1e6 levels ended
+            % jsondecode before the depth check).
+            d = 1e6;
+            file = fullfile(testCase.tempFolder(), "million.json");
+            testCase.writeText(file, "{""a"":" + strjoin(repmat("{""a"":", 1, d), "") ...
+                + "1" + string(repmat('}', 1, d)) + "}");
+            testCase.verifyError(@() phasecont.internal.sessionCodec.readFile(file), ...
+                "phasecont:session:badFile");
+        end
+
+        function bracketsInStringsDoNotCountAsDepth(testCase)
+            % 300 brackets inside strings, one with an escaped quote in
+            % front of it, and a real depth of 100: the refusal is about the
+            % format, not the depth.
+            tmp = testCase.tempFolder();
+            text = "{""s"":""" + string(repmat('[', 1, 300)) + "\""" ...
+                + string(repmat('[', 1, 300)) + "\\"",""a"":" ...
+                + string(repmat('[', 1, 100)) + string(repmat(']', 1, 100)) + "}";
+            file = fullfile(tmp, "strings.json");
+            testCase.writeText(file, text);
+            try
+                phasecont.internal.sessionCodec.readFile(file);
+                testCase.verifyFail("readFile accepted a file that is not a session");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:session:badFile");
+                testCase.verifyFalse(contains(err.message, "deeper"), err.message);
+            end
+        end
+
+        function aFileThatDoesNotStartWithABraceIsBadFile(testCase)
+            tmp = testCase.tempFolder();
+            texts = ["" "   " "[1]" "7" """x"""];
+            for k = 1:numel(texts)
+                file = fullfile(tmp, sprintf("start%d.json", k));
+                testCase.writeText(file, texts(k));
+                try
+                    phasecont.internal.sessionCodec.readFile(file);
+                    testCase.verifyFail(sprintf("readFile accepted text %d", k));
+                catch err
+                    testCase.verifyEqual(string(err.identifier), ...
+                        "phasecont:session:badFile", sprintf("text %d", k));
+                    testCase.verifySubstring(err.message, "must start with", ...
+                        sprintf("text %d", k));
+                end
+            end
+        end
+
+        function aDeepStatusStringIsBadFile(testCase)
+            v = testCase.fixtureStruct();
+            depth = 5000;
+            v.runs{2}.status = char("{""a"":" + string(repmat('[', 1, depth)) ...
+                + string(repmat(']', 1, depth)) + "}");
+            tic
+            testCase.verifyError(@() phasecont.internal.sessionCodec.parse(v), ...
+                "phasecont:session:badFile");
+            testCase.verifyLessThan(toc, 2);
+        end
+
+        function pointsThatAreNotACountAreBadFile(testCase)
+            bad = {"null", "[1,2]", "{}", """25""", "-1", "2.5"};
+            for k = 1:numel(bad)
+                v = testCase.fixtureStruct();
+                v.runs{2}.status = strrep(v.runs{2}.status, """points"":25", ...
+                    """points"":" + string(bad{k}));
+                testCase.verifyError(@() phasecont.internal.sessionCodec.parse(v), ...
+                    "phasecont:session:badFile", sprintf("points %s", bad{k}));
+            end
+        end
+
+        function aFileThatIsNotUtf8IsBadFile(testCase)
+            tmp = testCase.tempFolder();
+            bytes = fileread(testCase.fixture(), Encoding = "latin1");
+            at = strfind(bytes, "morris_lecar") ;
+            bytes(at(1)) = char(233);
+            file = fullfile(tmp, "latin1.pcsession.json");
+            fid = fopen(file, "w");
+            fwrite(fid, uint8(bytes), "uint8");
+            fclose(fid);
+            testCase.verifyError(@() phasecont.internal.sessionCodec.readFile(file), ...
+                "phasecont:session:badFile");
+            % The same bytes as UTF-8 (the two-byte form of U+00E9) load.
+            ok = fullfile(tmp, "utf8.pcsession.json");
+            fid = fopen(ok, "w");
+            fwrite(fid, [uint8(bytes(1:at(1)-1)) uint8([195 169]) uint8(bytes(at(1)+1:end))], "uint8");
+            fclose(fid);
+            S = phasecont.internal.sessionCodec.readFile(ok);
+            testCase.verifyTrue(startsWith(S.Model.Name, string(char(233)) + "orris"));
+        end
+
+        function theCountsOfARecordMustMatchTheModel(testCase)
+            check = @(S, nv, np, isMap) ...
+                phasecont.internal.sessionCodec.checkModelCounts(S, nv, np, isMap);
+            S = phasecont.internal.sessionCodec.parse(testCase.fixtureStruct());
+            check(S, 2, 13, false);                  % the fixture itself passes
+            testCase.verifyError(@() check(S, 3, 13, false), "phasecont:session:badFile");
+            testCase.verifyError(@() check(S, 2, 12, false), "phasecont:session:badFile");
+            testCase.verifyError(@() check(S, 2, 13, true), "phasecont:session:badFile");
+            for n = [0 1 3]
+                T = S;
+                T.Records{3} = testCase.changed(S.Records{3}, struct("N", n));
+                testCase.verifyError(@() check(T, 2, 13, false), ...
+                    "phasecont:session:badFile", sprintf("n = %d", n));
+            end
+            T = S;
+            T.Records{3} = testCase.changed(S.Records{3}, struct("U0", [1; 2; 3]));
+            testCase.verifyError(@() check(T, 2, 13, false), "phasecont:session:badFile");
+            T = S;
+            T.Records{1} = testCase.changed(S.Records{1}, struct("Result", ...
+                struct("U", [1; 2; 3], "Eigenvalues", complex([1; 2], [0; 0]))));
+            testCase.verifyError(@() check(T, 2, 13, false), "phasecont:session:badFile");
+            T = S;
+            T.Records{3} = testCase.changed(S.Records{3}, struct("Type", "ITER"));
+            testCase.verifyError(@() check(T, 2, 13, false), "phasecont:session:badFile");
+        end
+
         function aMissingOrCorruptFileIsBadFile(testCase)
             tmp = testCase.tempFolder();
             testCase.verifyError(@() phasecont.internal.sessionCodec.readFile( ...
@@ -504,6 +643,12 @@ classdef SessionFormatTest < matlab.unittest.TestCase
                 "Matlab", S.Matlab);
             phasecont.internal.sessionCodec.writeFile(file, header, S.Model, ...
                 S.Records, S.Items);
+        end
+
+        function writeText(~, file, text)
+            fid = fopen(file, "w");
+            fwrite(fid, unicode2native(char(text), "UTF-8"), "uint8");
+            fclose(fid);
         end
 
         function rec = changed(~, rec, change)
