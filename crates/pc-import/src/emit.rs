@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::error::{ImportError, Kind, Result};
 use crate::expr::Expr;
-use crate::names::{Namer, TIME};
+use crate::names::{Namer, TIME, formal_index};
 
 /// Largest `.ode` text the emitter returns. The engine reads up to 16 MiB.
 pub const MAX_OUTPUT: usize = 8 << 20;
@@ -36,12 +36,17 @@ pub struct Fixed {
 }
 
 /// A function of the `.ode` text: `name(arg1,...,argK)=body`. The body reads the formals as
-/// `arg1` to `argK`, constants, parameters and other functions.
+/// `arg1` to `argK`, constants, parameters and other functions. The body names the formals with
+/// [`crate::names::formal`], which prints as `argK` and is never a model name.
 #[derive(Debug, Clone)]
 pub struct OdeFunction {
     pub name: String,
     pub nparams: usize,
     pub body: Expr,
+    /// The body may also read the states, `t` and the fixed quantities. True for the functions
+    /// that stand for a loop (`lp1v1`): the loop reads what is around it, and the engine reads
+    /// those names inside a function body.
+    pub globals: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -119,8 +124,15 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
     for s in &m.states {
         namer.declare(&s.name)?;
     }
+    let outside: HashSet<&str> = m
+        .states
+        .iter()
+        .map(|s| s.name.as_str())
+        .chain(m.fixed.iter().map(|(n, _)| n.as_str()))
+        .chain(std::iter::once(TIME))
+        .collect();
     for fun in &m.functions {
-        check_function(fun, &m.params)?;
+        check_function(fun, &m.params, &outside)?;
     }
 
     // Names an expression may read.
@@ -217,14 +229,19 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
 }
 
 /// A function body reads its formals, the parameters and other functions, nothing else.
-fn check_function(fun: &OdeFunction, params: &[(String, f64)]) -> Result<()> {
+fn check_function(
+    fun: &OdeFunction,
+    params: &[(String, f64)],
+    outside: &HashSet<&str>,
+) -> Result<()> {
     let mut bad: Option<String> = None;
     fun.body.visit_vars(&mut |v| {
-        let formal = v
-            .strip_prefix("arg")
-            .and_then(|k| k.parse::<usize>().ok())
-            .is_some_and(|k| (1..=fun.nparams).contains(&k));
-        if bad.is_none() && !formal && !params.iter().any(|(n, _)| n == v) {
+        let formal = formal_index(v).is_some_and(|k| (1..=fun.nparams).contains(&k));
+        if bad.is_none()
+            && !formal
+            && !params.iter().any(|(n, _)| n == v)
+            && !(fun.globals && outside.contains(v))
+        {
             bad = Some(v.to_string());
         }
     });

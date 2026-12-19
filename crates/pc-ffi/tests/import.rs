@@ -444,3 +444,120 @@ fn duplicate_function_names_in_the_request_are_refused() {
             .contains("more than once")
     );
 }
+
+/// A Newton square root whose trip count depends on the state.
+fn newton_request() -> (Value, &'static str) {
+    let f = json!({"name": "nsqrt", "kind": "file", "file": "nsqrt.m",
+        "text": "function r = nsqrt(a)\n r = a + 1;\n while abs(r*r - a) > 1e-13*a\n  r = 0.5*(r + a/r);\n end\nend\n"});
+    (
+        json!({"functions": [f], "state_names": ["x", "y"], "init": [2.0, 0.0]}),
+        "@(t,x) [nsqrt(x(1)^2 + 1); -x(2)]",
+    )
+}
+
+fn compile_jit(ode: &str) -> u64 {
+    let mut id = 0u64;
+    let mut diag: *mut c_char = ptr::null_mut();
+    let rc = unsafe { (api().model_from_ode)(ode.as_ptr().cast(), ode.len(), &mut id, &mut diag) };
+    take_string(diag);
+    assert_eq!(rc, 0, "{ode}\n{}", last_error());
+    let o = CString::new(r#"{"evaluator":"jit"}"#).unwrap();
+    assert_eq!(
+        unsafe { (api().model_compile)(id, o.as_ptr()) },
+        0,
+        "{}",
+        last_error()
+    );
+    id
+}
+
+fn rhs(id: u64, x: [f64; 2]) -> (i32, [f64; 2]) {
+    let mut out = [f64::NAN; 2];
+    let rc =
+        unsafe { (api().model_rhs_t)(id, 0.0, x.as_ptr(), 2, ptr::null(), 0, out.as_mut_ptr(), 2) };
+    (rc, out)
+}
+
+#[test]
+fn a_loop_with_a_state_dependent_trip_count_imports_and_runs_through_the_abi() {
+    let (opts, handle) = newton_request();
+    let (rc, v) = matlab(handle, opts);
+    assert_eq!(rc, 0, "{}", last_error());
+    let v = v.unwrap();
+    let ode = v["ode"].as_str().unwrap();
+    let warnings = v["warnings"].to_string();
+    assert!(warnings.contains("lp1v1"), "{warnings}");
+    assert!(warnings.contains("1000000"), "{warnings}");
+    let id = compile_jit(ode);
+    for x in [0.5f64, 1.0, 3.0, 10.0] {
+        let (rc, out) = rhs(id, [x, 0.25]);
+        assert_eq!(rc, 0, "{}", last_error());
+        let want = (x * x + 1.0).sqrt();
+        assert!(
+            (out[0] - want).abs() <= 1e-12 * want,
+            "x={x}: {} vs {want}",
+            out[0]
+        );
+        assert_eq!(out[1], -0.25);
+    }
+    assert_eq!((api().free_handle)(id), 0);
+}
+
+#[test]
+fn the_jacobian_of_an_imported_dynamic_loop_matches_central_differences() {
+    let (opts, handle) = newton_request();
+    let (rc, v) = matlab(handle, opts);
+    assert_eq!(rc, 0, "{}", last_error());
+    let v = v.unwrap();
+    let id = compile_jit(v["ode"].as_str().unwrap());
+    let u = [1.7f64, -0.4];
+    let mut jac = [f64::NAN; 4];
+    let rc = unsafe {
+        (api().model_jacobian)(
+            id,
+            u.as_ptr(),
+            2,
+            ptr::null(),
+            0,
+            ptr::null(),
+            jac.as_mut_ptr(),
+            4,
+        )
+    };
+    assert_eq!(rc, 0, "{}", last_error());
+    // Column-major: d(f1)/dx, d(f2)/dx, d(f1)/dy, d(f2)/dy. The loop stops on the same
+    // trip at both ends of the difference, so the central difference is smooth.
+    let h = 1e-5;
+    let (_, hi) = rhs(id, [u[0] + h, u[1]]);
+    let (_, lo) = rhs(id, [u[0] - h, u[1]]);
+    let d = (hi[0] - lo[0]) / (2.0 * h);
+    let exact = u[0] / (u[0] * u[0] + 1.0).sqrt();
+    assert!((jac[0] - exact).abs() < 1e-6, "{} vs {exact}", jac[0]);
+    assert!((jac[0] - d).abs() < 1e-6, "{} vs {d}", jac[0]);
+    assert_eq!(jac[1], 0.0);
+    assert_eq!(jac[2], 0.0);
+    assert_eq!(jac[3], -1.0);
+    assert_eq!((api().free_handle)(id), 0);
+}
+
+#[test]
+fn a_loop_that_does_not_end_is_an_engine_error_through_the_abi() {
+    let f = json!({"name": "spin", "kind": "file", "file": "spin.m",
+        "text": "function r = spin(a)\n r = a;\n while r > 0\n  r = r + 1;\n end\nend\n"});
+    let opts = json!({"functions": [f], "state_names": ["x", "y"], "init": [1.0, 0.0]});
+    let (rc, v) = matlab("@(t,x) [spin(x(1)); -x(2)]", opts);
+    assert_eq!(rc, 0, "{}", last_error());
+    let id = compile_jit(v.unwrap()["ode"].as_str().unwrap());
+    let (rc, _) = rhs(id, [1.0, 0.0]);
+    assert_ne!(rc, 0);
+    assert!(
+        last_error().to_lowercase().contains("recurs"),
+        "{}",
+        last_error()
+    );
+    // A state that skips the loop still evaluates.
+    let (rc, out) = rhs(id, [-1.0, 2.0]);
+    assert_eq!(rc, 0, "{}", last_error());
+    assert_eq!(out, [-1.0, -2.0]);
+    assert_eq!((api().free_handle)(id), 0);
+}

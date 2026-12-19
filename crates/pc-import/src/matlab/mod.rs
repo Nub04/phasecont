@@ -144,7 +144,15 @@ pub fn translate(input: &FunctionInput<'_>) -> Result<(OdeModel, Vec<String>)> {
 
     // Merge quantities that nothing reads are dropped (they would only mark the model as
     // non-smooth), and so are captured parameters that never reach the equations.
-    let fixed = drop_dead_merges(&it.fixed, &rhs, &it.functions);
+    let mut functions = std::mem::take(&mut it.functions);
+    let all_fixed: Vec<(String, Expr)> = it
+        .fixed
+        .iter()
+        .map(|q| (q.name.clone(), q.expr.clone()))
+        .collect();
+    drop_dead_loops(&mut functions, &it.loop_fns, &rhs, &all_fixed);
+    let fixed = drop_dead_merges(&it.fixed, &rhs, &functions);
+    drop_dead_loops(&mut functions, &it.loop_fns, &rhs, &fixed);
     let mut used: HashSet<String> = HashSet::new();
     let mut collect = |e: &Expr| {
         e.visit_vars(&mut |v| {
@@ -153,7 +161,7 @@ pub fn translate(input: &FunctionInput<'_>) -> Result<(OdeModel, Vec<String>)> {
     };
     rhs.iter().for_each(&mut collect);
     fixed.iter().for_each(|(_, e)| collect(e));
-    it.functions.iter().for_each(|f| collect(&f.body));
+    functions.iter().for_each(|f| collect(&f.body));
     let mut params = input.params.to_vec();
     for (n, v) in &it.cparams {
         if used.contains(n) {
@@ -211,7 +219,7 @@ pub fn translate(input: &FunctionInput<'_>) -> Result<(OdeModel, Vec<String>)> {
         params,
         fixed,
         states,
-        functions: std::mem::take(&mut it.functions),
+        functions,
     };
     Ok((model, warnings))
 }
@@ -237,6 +245,42 @@ fn check_names(input: &FunctionInput<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Drops the functions a loop was written as that nothing reads: a carried variable that is not
+/// used after the loop, or a loop whose result a dropped quantity held.
+fn drop_dead_loops(
+    functions: &mut Vec<crate::emit::OdeFunction>,
+    loop_fns: &HashSet<String>,
+    rhs: &[Expr],
+    fixed: &[(String, Expr)],
+) {
+    if loop_fns.is_empty() {
+        return;
+    }
+    let mut called: HashSet<String> = HashSet::new();
+    let mut work: Vec<String> = Vec::new();
+    let add = |e: &Expr, called: &mut HashSet<String>, work: &mut Vec<String>| {
+        e.visit_user_calls(&mut |n| {
+            if called.insert(n.to_string()) {
+                work.push(n.to_string());
+            }
+        })
+    };
+    rhs.iter().for_each(|e| add(e, &mut called, &mut work));
+    fixed
+        .iter()
+        .for_each(|(_, e)| add(e, &mut called, &mut work));
+    // Functions that are not loops are kept, so their calls count too.
+    for fun in functions.iter().filter(|f| !loop_fns.contains(&f.name)) {
+        add(&fun.body, &mut called, &mut work);
+    }
+    while let Some(n) = work.pop() {
+        if let Some(fun) = functions.iter().find(|f| f.name == n) {
+            add(&fun.body, &mut called, &mut work);
+        }
+    }
+    functions.retain(|f| !loop_fns.contains(&f.name) || called.contains(&f.name));
 }
 
 fn drop_dead_merges(

@@ -220,6 +220,28 @@ impl Expr {
         })
     }
 
+    /// Calls `f` with the name of every emitted function the expression calls.
+    pub fn visit_user_calls(&self, f: &mut dyn FnMut(&str)) {
+        match &self.node {
+            Node::Num(_) | Node::Var(_) => {}
+            Node::Neg(e) | Node::Not(e) => e.visit_user_calls(f),
+            Node::Bin(_, a, b) => {
+                a.visit_user_calls(f);
+                b.visit_user_calls(f);
+            }
+            Node::Call(_, args) => args.iter().for_each(|a| a.visit_user_calls(f)),
+            Node::UserCall(n, args, _) => {
+                f(n);
+                args.iter().for_each(|a| a.visit_user_calls(f));
+            }
+            Node::If(c, a, b) => {
+                c.visit_user_calls(f);
+                a.visit_user_calls(f);
+                b.visit_user_calls(f);
+            }
+        }
+    }
+
     /// Calls `f` with every variable name, in reading order.
     pub fn visit_vars(&self, f: &mut dyn FnMut(&str)) {
         match &self.node {

@@ -13,6 +13,9 @@ use crate::error::{ImportError, Kind, Result};
 /// never reads as time.
 pub const TIME: &str = "\u{1}time";
 
+/// First character of the key of a function input, see [`formal`].
+const FORMAL: char = '\u{2}';
+
 /// Words the `.ode` reader treats as statements when they start a line.
 const STATEMENT_WORDS: [&str; 10] = [
     "number", "set", "options", "only", "special", "solv", "export", "volt", "hom_bcs", "done",
@@ -26,9 +29,28 @@ pub fn is_reserved(key: &str) -> bool {
         || STATEMENT_WORDS.contains(&key)
 }
 
+/// True for `arg1` to `arg9`, and for the spellings with leading zeros (`arg01`). The `.ode`
+/// checker takes only `arg1` to `arg9` as positional, but the lowering reads any name that is
+/// `arg` and a number from 1 to 9 as that position, so the importer renames all of them.
 fn is_arg(key: &str) -> bool {
-    key.strip_prefix("arg")
-        .is_some_and(|r| r.len() == 1 && matches!(r.as_bytes()[0], b'1'..=b'9'))
+    key.strip_prefix("arg").is_some_and(|r| {
+        let digits = r.trim_start_matches('0');
+        r.bytes().all(|b| b.is_ascii_digit())
+            && digits.len() == 1
+            && matches!(digits.as_bytes()[0], b'1'..=b'9')
+    })
+}
+
+/// The key of input number `k` of an emitted `.ode` function. It starts with a control
+/// character, which no source name can hold, so it never equals a model name spelled `arg1`.
+/// The namer writes that model name with a trailing `_`, and this key still prints as `arg1`.
+pub fn formal(k: usize) -> String {
+    format!("{FORMAL}arg{k}")
+}
+
+/// `k` when `key` is the key of input number `k`.
+pub fn formal_index(key: &str) -> Option<usize> {
+    key.strip_prefix(FORMAL)?.strip_prefix("arg")?.parse().ok()
 }
 
 #[derive(Debug, Default)]
@@ -100,6 +122,8 @@ impl Namer {
     pub fn print_name(&self, source: &str) -> String {
         if source == TIME {
             "t".to_string()
+        } else if let Some(k) = formal_index(source) {
+            format!("arg{k}")
         } else {
             self.lookup(source).unwrap_or(source).to_string()
         }
@@ -107,5 +131,45 @@ impl Namer {
 
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_of_the_inputs_are_reserved_with_and_without_leading_zeros() {
+        for k in ["arg1", "arg5", "arg9", "arg01", "arg009"] {
+            assert!(is_reserved(k), "{k}");
+        }
+        for k in [
+            "arg", "arg0", "arg00", "arg10", "arg1x", "arg1_", "xarg1", "arg-1",
+        ] {
+            assert!(!is_reserved(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_model_name_spelled_like_an_input_gets_a_trailing_underscore() {
+        let mut n = Namer::new();
+        assert_eq!(n.declare("arg1").unwrap(), "arg1_");
+        assert_eq!(n.declare("ARG02").unwrap(), "ARG02_");
+        assert_eq!(n.print_name("arg1"), "arg1_");
+        assert!(n.declare("arg1_").is_err(), "arg1 is already written arg1_");
+    }
+
+    #[test]
+    fn an_input_prints_as_itself_whatever_the_model_names_are() {
+        let mut n = Namer::new();
+        n.declare("arg1").unwrap();
+        n.declare("arg2").unwrap();
+        for k in 1..=9 {
+            assert_eq!(n.print_name(&formal(k)), format!("arg{k}"));
+            assert_eq!(formal_index(&formal(k)), Some(k));
+        }
+        assert_eq!(formal_index("arg1"), None);
+        assert_eq!(formal_index("\u{2}argx"), None);
+        assert_ne!(formal(1), "arg1");
     }
 }

@@ -19,6 +19,17 @@ impl Loaded {
         self.eval.n_p()
     }
 
+    /// Like [`Loaded::f`], and the engine's error text instead of a panic.
+    pub fn try_f(&mut self, x: &[f64], par: &[f64], t: f64) -> Result<Vec<f64>, String> {
+        let mut p = par.to_vec();
+        p.push(t);
+        let mut out = vec![0.0; self.eval.n()];
+        self.eval
+            .eval(&EntryKind::F, x, &p, &[], &mut out)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(out)
+    }
+
     /// The right-hand side at `x` with parameters `par` (declaration order) and time `t`.
     pub fn f(&mut self, x: &[f64], par: &[f64], t: f64) -> Vec<f64> {
         let mut p = par.to_vec();
@@ -33,6 +44,11 @@ impl Loaded {
 
 /// Parses `ode`, fails the test on any error diagnostic and builds the fallback evaluator.
 pub fn load(ode: &str) -> Loaded {
+    load_with(ode, Evaluator::Fallback)
+}
+
+/// Like [`load`], with the evaluator of your choice.
+pub fn load_with(ode: &str, which: Evaluator) -> Loaded {
     let mut map = SourceMap::new();
     let id = map.add("imported.ode", ode.to_string());
     let mut loader = MapLoader::new();
@@ -44,7 +60,7 @@ pub fn load(ode: &str) -> Loaded {
         .map(|d| d.message.clone())
         .collect();
     assert!(errors.is_empty(), "errors {errors:?} in:\n{ode}");
-    let eval = build_allowing_t(&loaded.expanded, &loaded.info, Evaluator::Fallback)
+    let eval = build_allowing_t(&loaded.expanded, &loaded.info, which)
         .unwrap_or_else(|e| panic!("build failed: {e:?} in:\n{ode}"));
     Loaded { eval }
 }
