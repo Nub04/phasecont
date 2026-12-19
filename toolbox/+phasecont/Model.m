@@ -428,6 +428,11 @@ classdef Model < handle
                 options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            % Indexing drops a zero imaginary part, so test Init as given.
+            if ~isreal(options.Init)
+                error("phasecont:model:badValue", ...
+                    "Init must hold finite real numbers.");
+            end
             [text, opts, skipped] = phasecont.internal.importRequest(h, ...
                 options.Init(:), options.Params, options.StateNames(:), "", ...
                 options.CapturedAsParams);
@@ -465,6 +470,11 @@ classdef Model < handle
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                % Indexing drops a zero imaginary part, so test Init as given.
+                if ~isreal(options.Init)
+                    error("phasecont:model:badValue", ...
+                        "Init must hold finite real numbers.");
+                end
                 [text, opts, skipped] = phasecont.internal.importRequest( ...
                     file, options.Init(:), options.Params, ...
                     options.StateNames(:), "");

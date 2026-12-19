@@ -63,7 +63,7 @@ else
     if ~isfile(file)
         error("phasecont:import:file", "Cannot find the file %s.", file);
     end
-    text = string(fileread(file, "Encoding", "UTF-8"));
+    text = stripBom(string(fileread(file, "Encoding", "UTF-8")));
     fns = phasecont.internal.resolveCalls(text, string(fileparts(file)), ...
         strings(0, 1), fns);
 end
@@ -96,7 +96,7 @@ if ~isempty(stateNames)
     parts(end+1) = """state_names"":[" + join(quoted.', ",") + "]";
 end
 if ~isempty(init)
-    if ~all(isfinite(init))
+    if ~isreal(init) || ~all(isfinite(init))
         error("phasecont:model:badValue", ...
             "Init must hold finite real numbers.");
     end
@@ -187,7 +187,7 @@ switch string(info.type)
                 "compiled and encrypted functions cannot be imported.", ...
                 func2str(h));
         end
-        text = string(fileread(file, "Encoding", "UTF-8"));
+        text = stripBom(string(fileread(file, "Encoding", "UTF-8")));
         folder = string(fileparts(file));
         if string(info.type) == "scopedfunction"
             entry = string(extractAfter(string(info.function), ">"));
@@ -428,4 +428,12 @@ if ~all(isfinite(v), "all")
 end
 s = string(sprintf("%.17g,", v(:)));
 s = "[" + extractBefore(s, strlength(s)) + "]";
+end
+
+function text = stripBom(text)
+% A UTF-8 byte order mark reads as U+FEFF; drop it so the file builds the
+% same model as without it.
+if startsWith(text, char(65279))
+    text = extractAfter(text, 1);
+end
 end

@@ -32,7 +32,7 @@ function r = replay(file, options)
 %
 % The error phasecont:session:hashMismatch means the stored source does not
 % match its stored SHA-256, and phasecont:session:badFile means the file is
-% not a version 1 session file.
+% not a session file of version 1 or 2.
 arguments
     file (1,1) string
     options.Tol (1,1) double {mustBePositive, mustBeFinite} = 1e-8

@@ -21,6 +21,8 @@ classdef sessionCodec
     properties (Constant)
         % The newest session version this build reads and writes.
         Version = 2
+        % The deepest JSON nesting a file may have (the limit of pc-cli).
+        MaxDepth = 128
     end
 
     methods (Static)
@@ -208,11 +210,22 @@ classdef sessionCodec
                     "Cannot read ""%s"": no such file.", file);
             end
             try
-                text = fileread(file, Encoding = "UTF-8");
+                fid = fopen(file, "r");
+                closer = onCleanup(@() fclose(fid));
+                bytes = fread(fid, Inf, "*uint8").';
+                clear closer
+                text = native2unicode(bytes, "UTF-8");
             catch err
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": %s", file, err.message);
             end
+            % native2unicode turns a byte that is not UTF-8 into U+FFFD, so
+            % the text encodes back to other bytes unless the file was UTF-8.
+            if ~isequal(unicode2native(text, "UTF-8"), bytes)
+                phasecont.internal.displayError("phasecont:session:badFile", ...
+                    "Cannot read ""%s"": the file is not valid UTF-8.", file);
+            end
+            phasecont.internal.sessionCodec.checkJsonText(text, "A session file");
             try
                 v = jsondecode(text);
             catch err
@@ -220,6 +233,72 @@ classdef sessionCodec
                     "Not valid JSON: %s", err.message);
             end
             S = phasecont.internal.sessionCodec.parse(v);
+        end
+
+        function checkJsonText(text, what)
+            % Refuse TEXT before jsondecode when it is not an object or when
+            % it nests deeper than MaxDepth levels (the limit of the Rust
+            % reader). jsondecode recurses once per level, so a file of a
+            % million open brackets ends MATLAB. Brackets inside strings do
+            % not count. The scan has no loop over the characters.
+            import phasecont.internal.sessionCodec
+            c = char(text);
+            first = find(~isspace(c), 1);
+            if isempty(first) || c(first) ~= '{'
+                sessionCodec.fail("%s must start with a JSON object (""{"").", what);
+            end
+            n = numel(c);
+            pos = 1:n;
+            % A quote starts or ends a string unless an odd number of
+            % backslashes comes right before it.
+            slash = c == '\';
+            lastOther = cummax(pos .* ~slash);
+            before = [0, pos(1:n-1) - lastOther(1:n-1)];
+            quote = (c == '"') & (mod(before, 2) == 0);
+            inString = mod(cumsum(quote), 2) == 1;
+            open = (c == '[' | c == '{') & ~inString;
+            close = (c == ']' | c == '}') & ~inString;
+            depth = cumsum(int32(open) - int32(close));
+            if max(depth) > sessionCodec.MaxDepth
+                sessionCodec.fail("%s is nested deeper than %d levels.", ...
+                    what, sessionCodec.MaxDepth);
+            end
+        end
+
+        function checkModelCounts(S, nVars, nPars, isMap)
+            % Check the sizes of the records of the session S against the
+            % rebuilt model: NVARS variables, NPARS parameters, a map or
+            % not. Every error is phasecont:session:badFile and names the
+            % field.
+            import phasecont.internal.sessionCodec
+            for k = 1:numel(S.Records)
+                rec = S.Records{k};
+                ctx = sprintf("runs[%d]", k - 1);
+                if rec.N ~= nVars
+                    sessionCodec.fail("%s.n is %d but the model has %d variables.", ...
+                        ctx, rec.N, nVars);
+                end
+                if numel(rec.P) ~= nPars
+                    sessionCodec.fail("%s.p has %d entries but the model has %d parameters.", ...
+                        ctx, numel(rec.P), nPars);
+                end
+                if rec.Kind ~= "continuation" && numel(rec.U0) ~= nVars
+                    sessionCodec.fail("%s.u0 has %d entries but the model has %d variables.", ...
+                        ctx, numel(rec.U0), nVars);
+                end
+                if rec.Kind == "equilibrium" && numel(rec.Result.U) ~= nVars
+                    sessionCodec.fail("%s.result.u has %d entries but the model has %d variables.", ...
+                        ctx, numel(rec.Result.U), nVars);
+                end
+                if rec.Kind == "simulate" && (rec.Type == "ITER") ~= isMap
+                    if isMap
+                        sessionCodec.fail("%s.type is ""%s"" but the model is a map; expected ""ITER"".", ...
+                            ctx, rec.Type);
+                    else
+                        sessionCodec.fail("%s.type is ""ITER"" but the model is not a map.", ctx);
+                    end
+                end
+            end
         end
 
         function S = parse(v)
@@ -338,6 +417,7 @@ classdef sessionCodec
                 return
             end
             f.Json = sessionCodec.str(r, "status", ctx);
+            sessionCodec.checkJsonText(f.Json, ctx + ".status");
             try
                 st = phasecont.internal.Run.decode(char(f.Json));
             catch
@@ -349,6 +429,11 @@ classdef sessionCodec
                 sessionCodec.fail("%s.status: missing stride, kind, n, state or branch fields.", ctx);
             end
             for b = 1:numel(st.branches)
+                pts = st.branches(b).points;
+                if ~(isnumeric(pts) && isscalar(pts) && isfinite(pts) && pts >= 0 ...
+                        && pts == fix(pts))
+                    sessionCodec.fail("%s.status: branch %d needs a count of points.", ctx, b);
+                end
                 sessionCodec.checkLabels(st.branches(b).specials, ctx, b);
             end
             rows = sessionCodec.blocks(r, "rows", ctx, version);
@@ -497,6 +582,8 @@ classdef sessionCodec
                     "The model source in the file hashes to %s but the file records %s.", ...
                     m.SourceSha256, S.Model.Sha256);
             end
+            phasecont.internal.sessionCodec.checkModelCounts(S, numel(m.Variables), ...
+                numel(m.Parameters), m.IsMap);
         end
     end
 
