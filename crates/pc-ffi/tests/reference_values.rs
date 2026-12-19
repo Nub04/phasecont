@@ -13,6 +13,7 @@ const NUMERIC: i32 = 8;
 
 const CUBIC: &str = "x'=x^3-x\ny'=-y\ndone\n";
 const CIRCLE: &str = "x'=x^2+y^2-1\ny'=-y\ndone\n";
+const TWO_TIMESCALE: &str = "par k=1e-11, g=1e8\nx'=k*(1-x)\ny'=-g*(y-1)\ndone\n";
 const DEGENERATE: &str = "x'=x^3\ny'=-y\ndone\n";
 /// `f(x) = -log(x)` has the root x = 1 and `f'(x) = -1/x`; from x = 3 the Newton step
 /// `x - f/f'` is `3 - 3 ln 3 = -0.2958`, outside the domain of `log`.
@@ -262,4 +263,34 @@ fn a_far_start_runs_out_of_steps_before_the_pivot_test_fires() {
     );
     let res: f64 = msg.rsplit(' ').next().unwrap().parse().unwrap();
     assert!(res < 1e-20, "{msg}");
+}
+
+/// Verify D1 of the 1.0.1 night run. `x' = k (1 - x)`, `y' = -g (y - 1)` with `k = 1e-11`
+/// and `g = 1e8` has `|F| = 1e-11` at (0, 1), below `tol_f`, and a Jacobian whose pivots
+/// differ by 1e-19. The only equilibrium is (1, 1), so the start must not come back as an
+/// equilibrium: the call is a numeric error, as in v1.0.0.
+#[test]
+fn a_badly_scaled_start_with_a_small_residual_is_not_an_equilibrium() {
+    let m = compiled(TWO_TIMESCALE);
+    let u0 = [0.0, 1.0];
+    let params = [1e-11, 1e8];
+    let o = CString::new(r#"{"max_newton":50}"#).unwrap();
+    let mut u = [f64::NAN; 2];
+    let mut eig = [f64::NAN; 4];
+    let rc = unsafe {
+        (api().model_equilibrium)(
+            m.0,
+            u0.as_ptr(),
+            2,
+            params.as_ptr(),
+            2,
+            o.as_ptr(),
+            u.as_mut_ptr(),
+            2,
+            eig.as_mut_ptr(),
+            4,
+        )
+    };
+    assert_eq!(rc, NUMERIC, "{u:?} {}", last_error());
+    assert!(last_error().contains("singular"), "{}", last_error());
 }

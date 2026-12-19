@@ -232,12 +232,17 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false)
 }
 
-/// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian at a point
-/// with `|F| <= tol_f` is a degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`):
-/// Newton reaches it only linearly, and the pivot ratio of the LU factorization falls below
-/// its threshold before `|dx| <= tol_x`. The point comes back as converged. A singular
-/// Jacobian with a larger residual is still `Singular`. `equilibrium` keeps the error, since
-/// a branch must not start at a singular point without a start tangent.
+/// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian is a
+/// degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`) in two cases. Newton reaches
+/// such a point only linearly, and the pivot ratio of the LU factorization falls below its
+/// threshold before `|dx| <= tol_x`. The point comes back as converged when `F` is exactly
+/// zero at it, or when at least one Newton step has been taken, the last step lowered the
+/// largest `|F|` and that value is at most `tol_f`. A singular Jacobian at the start with a
+/// nonzero `F`, or with a larger residual, is still `Singular`: the pivot test is relative
+/// and `tol_f` is absolute, so a badly scaled Jacobian at a start with a small `F` says
+/// nothing about an equilibrium. The step size is not tested, so the point can be farther
+/// from the equilibrium than `tol_x`. `equilibrium` keeps the error, since a branch must not
+/// start at a singular point without a start tangent.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -260,19 +265,28 @@ fn newton_equilibrium(
     let mut f = vec![0.0; n];
     let mut jac = vec![0.0; n * n];
     let mut res = f64::INFINITY;
-    for _ in 0..opts.max_newton {
+    // Largest |F| at the iterate before the last completed step; infinite before a step.
+    let mut before = f64::INFINITY;
+    // `steps` is the number of completed Newton steps: every earlier iteration took one.
+    for steps in 0..opts.max_newton {
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
+        let finite = f.iter().all(|v| v.is_finite());
+        let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         let lu = match Lu::new(&jac, n) {
             Ok(lu) => lu,
-            // See `equilibrium_degenerate`: `F` is within `tol_f` at the current `u`.
+            // See `equilibrium_degenerate` for the rule.
             Err(LinalgError::Singular)
-                if accept_degenerate && f.iter().all(|v| v.abs() <= opts.tol_f) =>
+                if accept_degenerate
+                    && finite
+                    && (f.iter().all(|v| *v == 0.0)
+                        || (steps >= 1 && fmax <= opts.tol_f && fmax < before)) =>
             {
                 return Ok(u);
             }
             Err(e) => return Err(e.into()),
         };
+        before = fmax;
         for fi in f.iter_mut() {
             *fi = -*fi;
         }

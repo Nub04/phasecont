@@ -1,0 +1,3 @@
+# x' = x^3 at exactly x = 0: F is 0 and the Jacobian is 0.
+x'=x^3
+done

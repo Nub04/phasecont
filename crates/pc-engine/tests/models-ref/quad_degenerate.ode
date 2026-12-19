@@ -1,0 +1,6 @@
+# x' = x^2 has a double zero at x = 0 and Newton halves x each step. y' = -y gives the
+# second state a pivot of size 1.
+x'=x^2
+y'=-y
+init x=0.01,y=0.5
+done

@@ -1,0 +1,7 @@
+# x' = k (1 - x) with k = 1e-11 and y' = -g (y - 1) with g = 1e8. The only equilibrium is
+# (1, 1). At (0, 1) F = (1e-11, 0) is below tol_f, but the pivots of the Jacobian differ
+# by 1e-19, so the LU factorization calls it singular before any Newton step.
+x'=1e-11*(1-x)
+y'=-1e8*(y-1)
+init x=0,y=1
+done
