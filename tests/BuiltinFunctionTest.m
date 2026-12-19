@@ -270,9 +270,10 @@ classdef BuiltinFunctionTest < matlab.unittest.TestCase
         function m = build(ev, text)
             lastwarn("");
             evalc('m = phasecont.Model.fromSource(text, Evaluator=ev);');
-            [~, wid] = lastwarn;
+            [wmsg, wid] = lastwarn;
             if ev == "aot" && wid == "phasecont:aot:compile"
-                error("BuiltinFunctionTest:aotFellBack", "the AOT compile fell back to the JIT");
+                error("BuiltinFunctionTest:aotFellBack", ...
+                    "the AOT compile fell back to the JIT: %s", wmsg);
             end
         end
 
