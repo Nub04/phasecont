@@ -151,8 +151,8 @@ classdef NullclineTest < matlab.unittest.TestCase
             onY = abs(V(:, 1)) <= testCase.bound(1, 0.02);
             testCase.verifyTrue(all(onX | onY));
             % Each axis is covered over at least 95 percent of 2.
-            testCase.verifyGreaterThanOrEqual(range(V(onX, 1)), 1.9);
-            testCase.verifyGreaterThanOrEqual(range(V(onY, 2)), 1.9);
+            testCase.verifyGreaterThanOrEqual(max(V(onX, 1)) - min(V(onX, 1)), 1.9);
+            testCase.verifyGreaterThanOrEqual(max(V(onY, 2)) - min(V(onY, 2)), 1.9);
         end
 
         function crossingDiagonalsAreBothDrawn(testCase)
@@ -171,8 +171,8 @@ classdef NullclineTest < matlab.unittest.TestCase
                 testCase.bound(2, 0.02));
             up = abs(V(:, 1) - V(:, 2)) <= 1e-9;
             dn = abs(V(:, 1) + V(:, 2)) <= 1e-9;
-            testCase.verifyGreaterThanOrEqual(range(V(up, 1)), 1.9);
-            testCase.verifyGreaterThanOrEqual(range(V(dn, 1)), 1.9);
+            testCase.verifyGreaterThanOrEqual(max(V(up, 1)) - min(V(up, 1)), 1.9);
+            testCase.verifyGreaterThanOrEqual(max(V(dn, 1)) - min(V(dn, 1)), 1.9);
         end
 
         function poleIsNotANullcline(testCase)
@@ -573,7 +573,7 @@ classdef NullclineTest < matlab.unittest.TestCase
             onLine = abs(V(:, 1) - (3 - 2 * V(:, 2))) <= tolX;
             testCase.verifyTrue(all(onAxis | onLine));
             testCase.verifyTrue(any(onLine));
-            testCase.verifyGreaterThanOrEqual(range(V(onLine, 2)), 0.95 * 1.5);
+            testCase.verifyGreaterThanOrEqual(max(V(onLine, 2)) - min(V(onLine, 2)), 0.95 * 1.5);
             % The axis x = 0 is the window boundary: record the outcome.
             testCase.verifyTrue(any(onAxis), "x = 0 on the window edge is not drawn");
             W = testCase.verts(app, "y");
