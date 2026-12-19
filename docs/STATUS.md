@@ -21,7 +21,7 @@ Branch `release-1.0.1`, from main 8a732bc3. The owner chose this content on 2026
 
 Advisor rulings of this round (advisor ruling, not owner approval): only one worktree builds at a time; in variant C a cancel that is already set when the thinning starts thins in full, so a run cancelled during its integration never hands back its full rows. The rows of a run cancelled during the thinning can be partly thinned or not thinned, and no shipped consumer reads them.
 
-Open for the owner: a session saved by 1.0.0 with a thinned run fails `session.replay` with `Pass = false` when the new rule keeps different rows (loading is fine). Options: document only (done in CHANGELOG.md and SPEC 8af-2), a note in the `pc-cli` replay message, or a rule revision key in the problem JSON so old sessions replay bit for bit (needs both rules in the engine, and a change of the problem keys).
+A session saved by 1.0.0 with a thinned run replays in 1.0.1 with `Pass = true`: the problem key `thin_rule` names the split rule (1 is the rule of 1.0.0, 2 the rule of 1.0.1), and replay sends `"thin_rule":1` for a stored problem that has `thin` and no `thin_rule` (CHANGELOG 1.0.1 Fixed and SPEC 8af-2). A session that 1.0.1 saved with a thinned run cannot be replayed by 1.0.0, which does not know the key. The kept-row ratio of 1.0.1 against 1.0.0 is in the Ratio bullet of SPEC 8af-2.
 
 ## Done
 
