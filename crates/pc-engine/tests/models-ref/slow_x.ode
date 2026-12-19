@@ -1,0 +1,5 @@
+# x' = k (1-x) y, y' = -g (y-1); y large at start makes J nonsingular, after one step y=1 and J has pivot ratio 1e-19
+x'=1e-11*(1-x)*y
+y'=-1e8*(y-1)
+init x=0,y=1
+done

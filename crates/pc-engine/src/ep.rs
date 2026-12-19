@@ -240,13 +240,16 @@ pub fn equilibrium(
 /// degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`) in two cases. Newton reaches
 /// such a point only linearly, and the pivot ratio of the LU factorization falls below its
 /// threshold before `|dx| <= tol_x`. The point comes back as converged when `F` is exactly
-/// zero at it, or when at least one Newton step has been taken, the last step lowered the
-/// largest `|F|` and that value is at most `tol_f`. A singular Jacobian at the start with a
-/// nonzero `F`, or with a larger residual, is still `Singular`: the pivot test is relative
-/// and `tol_f` is absolute, so a badly scaled Jacobian at a start with a small `F` says
-/// nothing about an equilibrium. The step size is not tested, so the point can be farther
-/// from the equilibrium than `tol_x`. `equilibrium` keeps the error, since a branch must not
-/// start at a singular point without a start tangent.
+/// zero at it, or when at least two Newton steps have been taken, the last step lowered the
+/// largest `|F|`, that value is at most `tol_f`, and the largest `|dx|` of the last step is
+/// smaller than that of the step before it. Anything else at a singular Jacobian is
+/// `Singular`: the pivot test is relative and `tol_f` is absolute, so a badly scaled
+/// Jacobian with a small `F` says nothing about an equilibrium, at the start or after one
+/// step (`x' = 1e-11 (1 - x) y`, `y' = -1e8 (y - 1)` from (0, 1e4)). No rule here proves
+/// closeness: the point can be farther from the equilibrium than `tol_x` (`x' = x^3` is
+/// accepted about 1e-8 away), and the rule closes the known probes only. `equilibrium`
+/// keeps the error, since a branch must not start at a singular point without a start
+/// tangent.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -271,6 +274,9 @@ fn newton_equilibrium(
     let mut res = f64::INFINITY;
     // Largest |F| at the iterate before the last completed step; infinite before a step.
     let mut before = f64::INFINITY;
+    // Largest |dx| of the last completed step and of the one before it; infinite before a step.
+    let mut last_step = f64::INFINITY;
+    let mut prev_step = f64::INFINITY;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
@@ -284,7 +290,10 @@ fn newton_equilibrium(
                 if accept_degenerate
                     && finite
                     && (f.iter().all(|v| *v == 0.0)
-                        || (steps >= 1 && fmax <= opts.tol_f && fmax < before)) =>
+                        || (steps >= 2
+                            && fmax <= opts.tol_f
+                            && fmax < before
+                            && last_step < prev_step)) =>
             {
                 return Ok(u);
             }
@@ -300,6 +309,8 @@ fn newton_equilibrium(
             *ui += d;
             dxn = dxn.max(d.abs());
         }
+        prev_step = last_step;
+        last_step = dxn;
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {

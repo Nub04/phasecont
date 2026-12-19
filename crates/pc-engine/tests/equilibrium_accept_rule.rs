@@ -74,3 +74,38 @@ fn an_exact_zero_of_f_at_a_singular_jacobian_is_returned() {
         }
     }
 }
+
+/// (e) `x' = 1e-11 (1 - x) y`, `y' = -1e8 (y - 1)` has the one equilibrium (1, 1). From
+/// (0, y0) with a large y0 the first step sets y to 1 and the pivot ratio falls to 1e-19
+/// while |F| = 1e-11 <= tol_f, with x still 1 away. The degenerate accept must refuse it
+/// (verify defect 1 of the 1.0.1 night run).
+#[test]
+fn a_badly_scaled_jacobian_after_one_step_is_not_accepted() {
+    for y0 in [1e4, 5e3, 1e5, 1e3] {
+        for which in BOTH {
+            let mut m = model("slow_x", which.clone());
+            let setup = EpSetup::new(0, vec![], vec![0.0, y0]);
+            let r = equilibrium_degenerate(m.as_mut(), &setup, &opts());
+            assert!(
+                matches!(r, Err(EngineError::Singular(_))),
+                "y0 = {y0} {which:?}: {r:?}"
+            );
+        }
+    }
+}
+
+/// (f) `x' = x^3` from (0.01, 0.5): the bits that `equilibrium_degenerate` returned before
+/// the rule of defect 1 changed (x = 1.030142232e-08).
+const CUBE_BITS: [u64; 2] = [4487308456945952533, 0];
+
+#[test]
+fn x_cubed_from_the_classification_start_keeps_its_bits() {
+    for which in BOTH {
+        let mut m = model("cubic_degenerate", which.clone());
+        let setup = EpSetup::new(0, vec![], vec![0.01, 0.5]);
+        let u = equilibrium_degenerate(m.as_mut(), &setup, &opts()).unwrap();
+        let bits: Vec<u64> = u.iter().map(|v| v.to_bits()).collect();
+        eprintln!("CUBEBITS {which:?} {bits:?} {u:?}");
+        assert_eq!(bits, CUBE_BITS.to_vec(), "{which:?}: {u:?}");
+    }
+}
