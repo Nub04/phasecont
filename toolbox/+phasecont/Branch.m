@@ -275,7 +275,8 @@ classdef Branch < handle
             %   stability.
             %
             %   [TBL, J] = classify(BR) also returns the Jacobians, n-by-n-by-N.
-            %   classify(BR, Tol = TOL) sets the tolerance as Point.classify.
+            %   classify(BR, Tol = TOL) replaces the automatic tolerance as
+            %   Point.classify does (default [], the rule of SPEC section 8ac).
             %
             %   The Jacobian at row i is the one of the model at BR.U(i,:) with
             %   BR.P whose free entry is BR.Alpha(i) (of F^K on a map, with
@@ -285,10 +286,10 @@ classdef Branch < handle
             %   whose Jacobian has NaN or Inf entries.
             arguments
                 br (1,1) phasecont.Branch
-                options.Tol (1,1) {mustBeA(options.Tol, "double"), mustBeReal} = 1e-9
+                options.Tol {mustBeA(options.Tol, "double"), mustBeReal, mustBeScalarOrEmpty} = []
             end
             tol = options.Tol;
-            if ~(isfinite(tol) && tol >= 0 && tol < 1)
+            if ~isempty(tol) && ~(isfinite(tol) && tol >= 0 && tol < 1)
                 error("phasecont:branch:badOption", ...
                     "Tol must be a finite real number with 0 <= Tol < 1.");
             end
@@ -359,7 +360,7 @@ classdef Branch < handle
             %   lines, markers and texts as a column vector.
             arguments
                 br (1,1) phasecont.Branch
-                options.Tol (1,1) {mustBeA(options.Tol, "double"), mustBeReal} = 1e-9
+                options.Tol {mustBeA(options.Tol, "double"), mustBeReal, mustBeScalarOrEmpty} = []
                 options.Parent = []
             end
             if br.Type == "EP" && br.stateCount() ~= 2

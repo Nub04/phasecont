@@ -8,8 +8,9 @@ function linearType(tc, inst, obj, options)
 %   tau^2 - 4 Delta > 0, a spiral when it is < 0. Rows within a fixed band
 %   of 5e-7 of a type boundary (Delta and tau^2 - 4 Delta relative to the
 %   squared Frobenius norm s2 of J, tau relative to sqrt(s2)) are not
-%   checked for type and are counted on a figproof-skip line. The band holds
-%   classify's own band (1e-9), so a mismatch can only cause a false fail.
+%   checked for type and are counted on a figproof-skip line. The band is wider than
+%   each band of classify (SPEC 8ac, c = 200*eps times a bound of each quantity),
+%   so a mismatch can only cause a false fail.
 %   A skipped row fails the type check unless AllowSkip = true, and a check
 %   with every row skipped fails (ruling 30).
 arguments

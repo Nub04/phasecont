@@ -334,6 +334,26 @@ classdef AppTest < matlab.unittest.TestCase
                 testCase.verifyTrue(any(~isnan(h(k).XData)), ...
                     "nullcline " + string(h(k).UserData) + " is empty");
             end
+            % The nullclines cross at the equilibrium (nullcline refinement
+            % in the P7b list of docs/SPEC.md). Each finite vertex of the
+            % nullcline of variable k has f_k = 0 to the bisection error
+            % G h 2^-34, with G h <= 1.04 for v' and 2.0e-3 for w' (the
+            % derivation is in NullclineTest.morrisLecarNullclines...):
+            % the bounds are 1.5 times that, 9.1e-11 and 1.8e-13.
+            % The nearest vertex to the Newton equilibrium is within two
+            % cells (window fractions: 2/100).
+            pt = app.findEquilibrium(-20, 0.1);
+            E = pt.U(:);
+            GH = [1.04 2.0e-3];
+            for k = 1:numel(h)
+                v = find(app.Model.Variables == string(h(k).UserData));
+                V = [h(k).XData(:) h(k).YData(:)];
+                V = V(all(isfinite(V), 2), :);
+                F = app.Model.rhs(V.', app.Params);
+                testCase.verifyLessThan(max(abs(F(v, :))), 1.5 * GH(v) * 2^-34);
+                d = hypot((V(:, 1) - E(1)) / 140, (V(:, 2) - E(2)) / 1);
+                testCase.verifyLessThan(min(d), 2 / 100);
+            end
         end
 
         function parameterChangeRemovesRunsAndRedrawsTheField(testCase)
@@ -506,6 +526,58 @@ classdef AppTest < matlab.unittest.TestCase
             app.findEquilibrium(0.1, 0.1);
             testCase.verifyTrue(contains(app.Status, ...
                 "Type: stable spiral, counterclockwise."), app.Status);
+        end
+
+        function clickStatusWordComesFromTheClassification(testCase)
+            % The word after the colon is the one of classify: "stable" or
+            % "unstable" when the point is hyperbolic and "marginal
+            % (non-hyperbolic)" when it is not. A center has largest real
+            % part 0, which the old rule read as "unstable".
+            % x' = y, y' = -x: eigenvalues +-i, a center, so the word is
+            % "marginal (non-hyperbolic)" and no bare "unstable" is in the text.
+            app = testCase.makeApp(testCase.Rotation);
+            app.findEquilibrium(0.3, 0.2);
+            testCase.verifyTrue(contains(app.Status, ...
+                ": marginal (non-hyperbolic), largest real part"), app.Status);
+            testCase.verifyTrue(contains(app.Status, "Type: center"), app.Status);
+            testCase.verifyFalse(contains(app.Status, "unstable"), app.Status);
+            % x' = x, y' = -y: eigenvalues 1 and -1, a saddle.
+            app = testCase.makeApp(testCase.Saddle);
+            app.findEquilibrium(0.2, -0.1);
+            testCase.verifyTrue(contains(app.Status, ": unstable, largest real part"), ...
+                app.Status);
+            % x' = -x + y, y' = -x - y: eigenvalues -1 +- i, a stable spiral.
+            app = testCase.makeApp(testCase.Spiral);
+            app.findEquilibrium(0.1, 0.1);
+            testCase.verifyTrue(contains(app.Status, ": stable, largest real part"), ...
+                app.Status);
+            testCase.verifyFalse(contains(app.Status, "unstable"), app.Status);
+            % x' = -x, y' = -2y, z' = -3z: a stable node in three dimensions.
+            app = testCase.makeApp(testCase.Three);
+            app.findEquilibrium(0.1, 0.1);
+            testCase.verifyTrue(contains(app.Status, ": stable, largest real part"), ...
+                app.Status);
+        end
+
+        function aMarginalPointHasAnOpenMarker(testCase)
+            % The marker agrees with the status word. x' = -1e-15 x - y,
+            % y' = x has the eigenvalues -5e-16 +- i (real part below 0, so the
+            % engine's eigenvalues alone would give a filled marker), but the
+            % trace -1e-15 is inside the band c s = 6e-14 of the classification:
+            % a center, status "marginal (non-hyperbolic)", open marker. The
+            % exact center x' = y, y' = -x is open too.
+            near = "x'=-1e-15*x-y" + newline + "y'=x" + newline + ...
+                "init x=1,y=0" + newline + "done" + newline;
+            for text = [near, testCase.Rotation]
+                app = testCase.makeApp(text);
+                app.findEquilibrium(0.3, 0.2);
+                testCase.verifyTrue(contains(app.Status, ": marginal (non-hyperbolic),"), ...
+                    app.Status);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 0);
+                testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 1);
+                h = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
+                testCase.verifyEqual(h.MarkerFaceColor, 'none');
+            end
         end
 
         function threeStateClickShowsTypeAndJacobian(testCase)

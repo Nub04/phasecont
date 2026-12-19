@@ -21,7 +21,9 @@ classdef EnsembleResult < handle
     % Properties
     %   Model       the phasecont.Model the run used
     %   X0          start states, n-by-M
-    %   P           parameters, np-by-M (a shared set is repeated)
+    %   P           parameters: np-by-1 when every member has the same set
+    %               (given as np-by-1, a struct, [] or for one member), np-by-M
+    %               when each member has its own
     %   Times       output times, S-by-1 (just t1 when no sample times were given)
     %   States      n-by-S-by-M; States(:, s, k) is member k at Times(s)
     %   Status      M-by-1 string: "ok", "bounds", "stepTooSmall",
@@ -116,8 +118,12 @@ classdef EnsembleResult < handle
                     "Atol", j.Atol, "Hmax", j.Hmax}];
             end
             % A map (Method "iter") takes no method option and no MaxSteps.
+            p = obj.P;
+            if size(p, 2) > 1
+                p = p(:, idx);
+            end
             r = phasecont.ensemble(obj.Model, obj.X0(:, idx), ...
-                obj.P(:, idx), j.TSpan, args{:});
+                p, j.TSpan, args{:});
         end
     end
 end

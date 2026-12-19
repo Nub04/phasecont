@@ -59,8 +59,9 @@ classdef PhasePlane < handle
     % pc-equilibrium-unstable, pc-equilibrium-unknown, pc-eigenvector
     % (the eigenvectors of a 2D saddle, unit direction in UserData), pc-field,
     % pc-nullcline (one line per variable, with the variable name in
-    % UserData), and in the cobweb view pc-cobweb, pc-cobweb-graph and
-    % pc-cobweb-diagonal.
+    % UserData; its vertices are refined on the true right-hand side, and
+    % a pole or a jump draws no line), and in the cobweb view pc-cobweb,
+    % pc-cobweb-graph and pc-cobweb-diagonal.
     %
     % Methods
     %   clickAt, addTrajectory, findEquilibrium, setParameter, setSlice,
@@ -243,11 +244,7 @@ classdef PhasePlane < handle
             app.Items{end+1} = pt;
             app.drawItem(pt);
             top = max(real(pt.Eigenvalues));
-            if top < 0
-                kind = "stable";
-            else
-                kind = "unstable";
-            end
+            kind = statusWord(pt, top < 0);
             app.setStatus(sprintf( ...
                 "Equilibrium at (%.6g, %.6g): %s, largest real part %.3g.", ...
                 pt.U(app.XIndex), pt.U(app.YIndex), kind, top) + app.typeText(pt));
@@ -398,6 +395,12 @@ classdef PhasePlane < handle
 
         function showNullclines(app, on)
             % SHOWNULLCLINES(APP, TF) draws or removes the nullclines.
+            % The zero level of each plotted right-hand side is found on a
+            % 101-by-101 grid, and every vertex is then moved to the root of
+            % the true right-hand side on its grid edge by bisection. A sign
+            % change through a pole or a jump is not a root and draws no
+            % line. A zero set that never changes sign (a double root) and a
+            % closed curve inside one cell are not found.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 on (1,1) logical
@@ -715,11 +718,7 @@ classdef PhasePlane < handle
                 return
             end
             top = max(abs(ev));
-            if all(abs(ev) < 1)
-                kind = "stable";
-            else
-                kind = "unstable";
-            end
+            kind = statusWord(pt, all(abs(ev) < 1));
             if app.View == "cobweb"
                 app.setStatus(sprintf("Fixed point at x = %.6g: %s, |multiplier| %.3g.", ...
                     pt.U(1), kind, top) + app.typeText(pt));
@@ -883,6 +882,15 @@ classdef PhasePlane < handle
                     stable = all(real(ev) < 0);
                 end
                 if stable
+                    % A point the classification calls non-hyperbolic (a center
+                    % whose eigenvalues carry rounding of the real part) is
+                    % not drawn as stable beside a "marginal" status.
+                    c = classifyOrEmpty(it);
+                    if ~isempty(c) && ~c.Hyperbolic
+                        stable = false;
+                    end
+                end
+                if stable
                     tag = "pc-equilibrium-stable";
                     face = [0 0 0];
                 else
@@ -952,24 +960,50 @@ classdef PhasePlane < handle
         end
 
         function drawNullclines(app)
+            % The zero sets of the two plotted right-hand sides. The grid
+            % finds the crossings and every vertex is then refined on the
+            % true right-hand side, so a pole or a jump draws no line
+            % (nullcline refinement in the P7b list of docs/SPEC.md).
             ax = app.Axes;
             [F, X, ~, S] = app.gridRhs(app.NullclineGrid, app.NullclineGrid);
             xs = linspace(app.Window(1), app.Window(2), app.NullclineGrid);
             ys = linspace(app.Window(3), app.Window(4), app.NullclineGrid);
             idx = [app.XIndex app.YIndex];
             colors = [0.85 0.33 0.10; 0.00 0.45 0.74];
+            Z = cell(1, 2);
             for k = 1:2
                 G = F(idx(k), :);
                 if app.View == "map"
                     % Where the map leaves the variable unchanged.
                     G = G - S(idx(k), :);
                 end
-                Z = reshape(G, size(X));
-                xy = nullclineLines(xs, ys, Z);
-                h = line(ax, xy(:, 1), xy(:, 2), Color = colors(k, :), ...
+                Z{k} = reshape(G, size(X));
+            end
+            xy = nullclineLines(xs, ys, Z, @app.nullclineValues);
+            for k = 1:2
+                h = line(ax, xy{k}(:, 1), xy{k}(:, 2), Color = colors(k, :), ...
                     LineWidth = 1.2, Tag = "pc-nullcline", ...
                     UserData = app.Model.Variables(idx(k)), PickableParts = "none");
                 app.sendToBottom(h);
+            end
+        end
+
+        function v = nullclineValues(app, px, py, w)
+            % The function of nullcline W (1 for the x variable, 2 for the
+            % y variable) at the points (PX, PY), other variables at the
+            % slice values, through the path of the grid; NaN where it is
+            % not finite.
+            m = numel(px);
+            S = repmat(app.Slice, 1, m);
+            S(app.XIndex, :) = px(:).';
+            S(app.YIndex, :) = py(:).';
+            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            idx = [app.XIndex app.YIndex];
+            row = reshape(idx(w), 1, []);
+            lin = sub2ind(size(F), row, 1:m);
+            v = F(lin).';
+            if app.View == "map"
+                v = v - S(lin).';
             end
         end
 
@@ -1253,9 +1287,23 @@ notes(end+1, 1) = "@ " + lo + " and @ " + hi + " need two numbers with " + lo ..
     + " < " + hi + "; using the default range.";
 end
 
-function xy = nullclineLines(xs, ys, Z)
-% Points of the zero level of Z on the grid xs by ys, one polyline after
-% the other with NaN rows between them.
+function xy = nullclineLines(xs, ys, Z, evalAt)
+% The zero lines of the two arrays Z{1} and Z{2} on the grid XS by YS, as a
+% 1-by-2 cell of N-by-2 arrays, one polyline after the other with NaN rows
+% between them. contourc finds the candidate crossings and every vertex is
+% refined on the true function (nullcline refinement in the P7b list of
+% docs/SPEC.md).
+% EVALAT(PX, PY, W) returns the function W (1 or 2) at the points (PX, PY),
+% NaN where it is not finite.
+raw = cell(1, 2);
+for k = 1:2
+    raw{k} = contourLines(xs, ys, Z{k});
+end
+xy = refineVertices(xs, ys, Z, raw, evalAt);
+end
+
+function xy = contourLines(xs, ys, Z)
+% The vertices of the zero level of Z, polylines separated by NaN rows.
 xy = [NaN NaN];
 try
     C = contourc(xs, ys, Z, [0 0]);
@@ -1271,6 +1319,154 @@ while k < size(C, 2)
 end
 if ~isempty(parts)
     xy = vertcat(parts{:});
+end
+end
+
+function out = refineVertices(xs, ys, Z, raw, evalAt)
+% Moves every vertex to the root of the true function on its grid edge, or
+% turns it into a break of the polyline when the edge holds a pole or a
+% jump. contourc puts each vertex on a grid line (a vertex on a node is on
+% two). The edge has the nodes a and b, where the function has opposite
+% signs. K = 34 bisection steps shrink the bracket to h * 2^-34 = 5.8e-11 h,
+% which is below 1e-12 of the window since h = W / 100. Each step is one
+% batch evaluation of all vertices of both curves.
+%
+% The test that tells a root from a pole or a jump is the trend of
+% M_k = max(|f(lo_k)|, |f(hi_k)|), the larger end value of the bracket after
+% step k (M_0 is the larger end value of the edge). Bisection halves the
+% bracket, so for a function that is linear on the bracket M_k halves too:
+% with d the distance of the root to the farther end, M_k = |f'| d and
+% |f'| L_k / 2 <= M_k <= |f'| L_k for the bracket length L_k = h 2^-k, so
+% M_(k+m) / M_k <= 2^-m / (1/2) = 2^(1-m). At a pole both end values only
+% grow (each end moves toward the pole), and at a jump they stay at the
+% one-sided limits, so neither passes. A vertex is kept when the last
+% NSTEP steps show the halving, M_K <= RHO * M_(K-NSTEP) with
+% RHO = 2^(2-NSTEP) (the linear bound with a factor 2 for curvature and
+% rounding), or when the end values are already below RATIO times M_0: a
+% root whose M_k has reached the rounding noise of f (or the spacing of
+% doubles in the coordinate) stops halving, and a residual that small
+% against the cell shifts a jump or a pole by less than RATIO of a cell
+% anyway. A vertex on a node is kept when the value there is zero or at
+% most RATIO times the largest neighbouring value.
+K = 34;
+NSTEP = 8;
+RHO = 2^(2 - NSTEP);
+RATIO = 1e-6;
+TOL = 1e-9;                 % of a cell: a vertex this close is on the line
+nx = numel(xs);
+ny = numel(ys);
+hx = xs(2) - xs(1);
+hy = ys(2) - ys(1);
+Zall = cat(3, Z{1}, Z{2});
+rows = cell(1, 2);
+for k = 1:2
+    rows{k} = find(isfinite(raw{k}(:, 1)));
+end
+P = [raw{1}(rows{1}, :); raw{2}(rows{2}, :)];
+W = [ones(numel(rows{1}), 1); 2 * ones(numel(rows{2}), 1)];
+n = size(P, 1);
+fx = (P(:, 1) - xs(1)) / hx;
+fy = (P(:, 2) - ys(1)) / hy;
+ix = min(max(round(fx), 0), nx - 1);
+iy = min(max(round(fy), 0), ny - 1);
+dx = abs(fx - ix);
+dy = abs(fy - iy);
+node = dx <= TOL & dy <= TOL;
+vert = ~node & dx < dy;          % on a vertical grid line: the edge runs in y
+horz = ~node & ~vert;
+% Edge end nodes (column i, row j) of every vertex; a node has a = b.
+i0 = ix + 1;
+j0 = iy + 1;
+i1 = i0;
+j1 = j0;
+j0(vert) = min(max(floor(fy(vert)) + 1, 1), ny - 1);
+j1(vert) = j0(vert) + 1;
+i0(horz) = min(max(floor(fx(horz)) + 1, 1), nx - 1);
+i1(horz) = i0(horz) + 1;
+ia = sub2ind(size(Zall), j0, i0, W);
+ib = sub2ind(size(Zall), j1, i1, W);
+fa = Zall(ia);
+fb = Zall(ib);
+keep = false(n, 1);
+% A vertex on a node: zero there, or small against the neighbours.
+iN = find(node);
+if ~isempty(iN)
+    Zp = NaN(ny + 2, nx + 2, 2);
+    Zp(2:end-1, 2:end-1, :) = Zall;
+    nb = NaN(numel(iN), 4);
+    shifts = [1 0; -1 0; 0 1; 0 -1];
+    for q = 1:4
+        nb(:, q) = abs(Zp(sub2ind(size(Zp), j0(iN) + 1 + shifts(q, 1), ...
+            i0(iN) + 1 + shifts(q, 2), W(iN))));
+    end
+    z = abs(fa(iN));
+    keep(iN) = z == 0 | z <= RATIO * max(nb, [], 2, "omitnan");
+    P(iN, 1) = xs(i0(iN));
+    P(iN, 2) = ys(j0(iN));
+end
+% An edge with a zero at an end node: the vertex is that node.
+edge = ~node;
+zA = edge & fa == 0;
+zB = edge & ~zA & fb == 0;
+P(zA, 1) = xs(i0(zA));  P(zA, 2) = ys(j0(zA));
+P(zB, 1) = xs(i1(zB));  P(zB, 2) = ys(j1(zB));
+keep(zA | zB) = true;
+% The remaining edges: bisection on the true function.
+b = find(edge & ~zA & ~zB & isfinite(fa) & isfinite(fb));
+if ~isempty(b)
+    Ax = xs(i0(b)).';  Ay = ys(j0(b)).';
+    Dx = xs(i1(b)).' - Ax;  Dy = ys(j1(b)).' - Ay;
+    Ax = Ax(:);  Ay = Ay(:);  Dx = Dx(:);  Dy = Dy(:);
+    wb = W(b);
+    sa = sign(fa(b));
+    ne = numel(b);
+    fl = fa(b);                  % f at the end of the bracket with sign sa
+    fh = fb(b);                  % f at the other end
+    Mk = zeros(ne, K + 1);       % column k + 1 holds M_k
+    Mk(:, 1) = max(abs(fl), abs(fh));
+    lo = zeros(ne, 1);
+    hi = ones(ne, 1);
+    s = 0.5 * ones(ne, 1);
+    alive = true(ne, 1);
+    for step = 1:K
+        a = find(alive);
+        if isempty(a)
+            break
+        end
+        s(a) = (lo(a) + hi(a)) / 2;
+        v = evalAt(Ax(a) + Dx(a) .* s(a), Ay(a) + Dy(a) .* s(a), wb(a));
+        v = v(:);
+        bad = ~isfinite(v);
+        alive(a(bad)) = false;
+        same = sign(v) == sa(a);
+        up = same & ~bad;
+        dn = ~same & ~bad;
+        lo(a(up)) = s(a(up));
+        fl(a(up)) = v(up);
+        hi(a(dn)) = s(a(dn));
+        fh(a(dn)) = v(dn);
+        Mk(a, step + 1) = max(abs(fl(a)), abs(fh(a)));
+    end
+    halved = Mk(:, K + 1) <= RHO * Mk(:, K + 1 - NSTEP);
+    small = Mk(:, K + 1) <= RATIO * Mk(:, 1);
+    ok = alive & (halved | small);
+    P(b(ok), 1) = Ax(ok) + Dx(ok) .* s(ok);
+    P(b(ok), 2) = Ay(ok) + Dy(ok) .* s(ok);
+    keep(b(ok)) = true;
+end
+P(~keep, :) = NaN;
+out = cell(1, 2);
+at = 0;
+for k = 1:2
+    xy = raw{k};
+    r = rows{k};
+    xy(r, :) = P(at + (1:numel(r)), :);
+    at = at + numel(r);
+    % One NaN row between polylines.
+    gap = isnan(xy(:, 1));
+    drop = gap & [false; gap(1:end-1)];
+    xy(drop, :) = [];
+    out{k} = xy;
 end
 end
 
@@ -1308,6 +1504,27 @@ function msg = cobwebOnlyText()
 % cobweb view.
 msg = "The cobweb view draws no direction field or nullclines. The fixed " ...
     + "points lie where the graph crosses the diagonal.";
+end
+
+function word = statusWord(pt, stable)
+% The word of a click status: the classification decides (SPEC 8ac), so a
+% center or a point with a zero eigenvalue is "marginal (non-hyperbolic)", not
+% "unstable". STABLE is the answer from the eigenvalues, used only when
+% classify refuses the point.
+c = classifyOrEmpty(pt);
+if isempty(c)
+    if stable
+        word = "stable";
+    else
+        word = "unstable";
+    end
+elseif ~c.Hyperbolic
+    word = "marginal (non-hyperbolic)";
+elseif c.Stable
+    word = "stable";
+else
+    word = "unstable";
+end
 end
 
 function c = classifyOrEmpty(pt)

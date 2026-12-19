@@ -113,7 +113,8 @@ classdef Point
             %CLASSIFY The Jacobian and the type of an equilibrium or a fixed point.
             %   C = classify(PT) evaluates the Jacobian J of the model at PT.U
             %   and PT.P (of F^K with K = PT.Iterate on a map) and classifies
-            %   the point from eig(J). C is a struct with the fields
+            %   the point from eig(J) (of the balanced J for an ODE with 3 or more
+            %   states). C is a struct with the fields
             %     Type        the type, for example "saddle" or "stable spiral"
             %     Stable      true or false, or empty when the linearization
             %                 does not decide
@@ -128,14 +129,49 @@ classdef Point
             %                 inside, outside and on the unit circle)
             %     Borderline  names of the tolerance tests that fired:
             %                 zeroD, zeroT, zeroDisc, zeroRe, unitCircle
-            %     Tol         the tolerance used
+            %     Tol         the tolerance used (c, or TOL when given)
             %     Jacobian    J
             %
-            %   C = classify(PT, Tol = TOL) sets the relative tolerance of the
-            %   tests (default 1e-9), a finite real double with 0 <= TOL < 1.
-            %   With s the Frobenius norm of J, zeroD is |D| <= TOL s^2, zeroT
-            %   is |T| <= TOL s, zeroDisc is |Disc| <= TOL s^2, zeroRe is
-            %   |Re lambda| <= TOL s and unitCircle is ||mu| - 1| <= TOL.
+            %   For an ODE with two or more states the Jacobian is balanced
+            %   first (a diagonal similarity) and T, D and Disc come from the
+            %   balanced matrix [a b; g d], with Disc = (a-d)^2 + 4 b g. With
+            %   c = 100 n eps each test compares its quantity with c times a
+            %   band of its own: zeroD is |D| <= c (m (|a| + |d|) + |b g|)
+            %   with m = max(|a|, |d|), zeroT is |T| <= c max(|a| + |d|, w)
+            %   with w = norm(B, "fro") for b g < 0 and w = sqrt(|D|) for
+            %   b g >= 0, zeroDisc is |Disc| <= c ((a-d)^2 + 4 |b g|), and a
+            %   2D star needs norm(J - T/2 I) <= c (|a| + |d|). So a test
+            %   fires when the quantity cancels, a large off-diagonal entry of
+            %   a triangular matrix does not turn a small eigenvalue into a
+            %   zero one, a center whose trace is rounding residue stays a
+            %   center, and a diagonal entry of at most c m is the residue of a
+            %   zero eigenvalue (the equilibrium of x' = x^3, y' = -y is
+            %   non-hyperbolic); a diagonal rate more than 1/c times smaller
+            %   than the largest one reads as zero too. For an ODE, classify also
+            %   takes one Newton step s = -J \ F from the point with the
+            %   parameters fixed and reads a real eigenvalue as zero when the
+            %   step would move it by at least a quarter of its size
+            %   (|lambda| <= 4 |dlambda|, dlambda from first order perturbation
+            %   theory). Newton's method converges only linearly at a singular
+            %   equilibrium, so the point it stops at has a Jacobian entry of
+            %   about 1e-10 (x' = x^2, y' = -y stops at x of about 7e-11, a zero
+            %   eigenvalue and not a saddle). The step is skipped, and the
+            %   matrix decides alone, for a map, when J is singular to working
+            %   precision, when the step is above 1e-3 max(1, max|U|), and for
+            %   a Point that is not an equilibrium of its model. A linear model
+            %   is not changed by it. For n >= 3 the nonzero
+            %   pattern of the balanced matrix is cut into irreducible blocks.
+            %   The eigenvalue of a 1 by 1 block is its diagonal entry b and
+            %   zeroRe fires for |b| <= c max_i |B_ii|; for a block of 2 or
+            %   more, zeroRe is |Re lambda| <= c norm(B, "fro"). In one dimension
+            %   only J = 0 is a zero eigenvalue by the matrix rule (the look-ahead
+            %   above can add one). A multiplier of a map is on
+            %   the unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
+            %
+            %   C = classify(PT, Tol = TOL) replaces c (and the 1e-9 of a map)
+            %   by TOL, a finite real double with 0 <= TOL < 1; the default []
+            %   uses c. C.Tol is the value used. See SPEC section 8ac for the
+            %   known limits of the rule.
             %
             %   classify raises phasecont:point:noJacobian for a Point whose
             %   Label is not "EP", with no Model or a deleted one, of a delay or
@@ -143,15 +179,18 @@ classdef Point
             %   of variables, or whose Jacobian has NaN or Inf entries.
             arguments
                 obj (1,1) phasecont.Point
-                options.Tol (1,1) {mustBeA(options.Tol, "double"), mustBeReal} = 1e-9
+                options.Tol {mustBeA(options.Tol, "double"), mustBeReal, mustBeScalarOrEmpty} = []
             end
             tol = options.Tol;
-            if ~(isfinite(tol) && tol >= 0 && tol < 1)
+            if ~isempty(tol) && ~(isfinite(tol) && tol >= 0 && tol < 1)
                 error("phasecont:point:badOption", ...
                     "Tol must be a finite real number with 0 <= Tol < 1.");
             end
             J = jacobianAt(obj);
-            c = phasecont.internal.classifyJacobian(J, obj.Model.IsMap, tol);
+            % The Jacobian one Newton step on, for the look-ahead (empty on a
+            % map, and where the step is not small or not finite).
+            J2 = phasecont.internal.lookaheadJacobian(obj.Model, obj.U, obj.P, J);
+            c = phasecont.internal.classifyJacobian(J, obj.Model.IsMap, tol, J2);
         end
     end
 
