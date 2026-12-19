@@ -240,26 +240,41 @@ classdef sessionCodec
             % it nests deeper than MaxDepth levels (the limit of the Rust
             % reader). jsondecode recurses once per level, so a file of a
             % million open brackets ends MATLAB. Brackets inside strings do
-            % not count. The scan has no loop over the characters.
+            % not count. The scan has no loop over the characters and keeps
+            % arrays only for the quotes, backslashes and brackets, so its
+            % temporaries are as long as their count and not as the text.
             import phasecont.internal.sessionCodec
             c = char(text);
             first = find(~isspace(c), 1);
             if isempty(first) || c(first) ~= '{'
                 sessionCodec.fail("%s must start with a JSON object (""{"").", what);
             end
-            n = numel(c);
-            pos = 1:n;
+            q = find(c == '"');
+            bs = find(c == '\');
             % A quote starts or ends a string unless an odd number of
-            % backslashes comes right before it.
-            slash = c == '\';
-            lastOther = cummax(pos .* ~slash);
-            before = [0, pos(1:n-1) - lastOther(1:n-1)];
-            quote = (c == '"') & (mod(before, 2) == 0);
-            inString = mod(cumsum(quote), 2) == 1;
-            open = (c == '[' | c == '{') & ~inString;
-            close = (c == ']' | c == '}') & ~inString;
-            depth = cumsum(int32(open) - int32(close));
-            if max(depth) > sessionCodec.MaxDepth
+            % backslashes comes right before it. A run of backslashes ends
+            % at the last position of bs before a gap; the quote after a
+            % run of odd length is escaped.
+            if ~isempty(q) && ~isempty(bs)
+                runStart = [1, find(diff(bs) > 1) + 1];
+                runEnd = [runStart(2:end) - 1, numel(bs)];
+                runLen = bs(runEnd) - bs(runStart) + 1;
+                [hit, at] = ismember(q - 1, bs(runEnd));
+                escaped = hit;
+                escaped(hit) = bitand(runLen(at(hit)), 1) == 1;
+                q = q(~escaped);
+            end
+            % A bracket is outside a string when an even number of real
+            % quotes comes before it (edges 0, q..., n+1 make bin k hold
+            % k-1 quotes). The low bits of the code tell an opening bracket
+            % from a closing one: [ and { end in binary 1011, ] and } in
+            % 1101, so bitand(code, 2) is 2 for an opening bracket and 0
+            % for a closing one.
+            br = find(c == '[' | c == '{' | c == ']' | c == '}');
+            outside = bitand(discretize(br, [0; q(:); numel(c) + 1]), 1) == 1;
+            br = br(outside);
+            step = bitand(double(c(br)), 2) - 1;
+            if max(cumsum(step)) > sessionCodec.MaxDepth
                 sessionCodec.fail("%s is nested deeper than %d levels.", ...
                     what, sessionCodec.MaxDepth);
             end
