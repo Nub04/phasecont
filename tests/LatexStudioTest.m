@@ -98,6 +98,24 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyEqual(back, bytes);
         end
 
+        function bomFileKeepsItsBytesThroughOpenAndSave(testCase)
+            % 1.0.0 read the file with fileread and kept a leading byte order
+            % mark (bytes EF BB BF); the bytes must be the same after save.
+            bytes = [uint8([239 187 191]), uint8(char("\end{document}")), uint8(char(newline))];
+            src = fullfile(testCase.Dir, "bom.tex");
+            fid = fopen(src, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(src);
+            out = fullfile(testCase.Dir, "bom_out.tex");
+            app.saveFile(out);
+            fid = fopen(out, "r");
+            back = fread(fid, Inf, "*uint8")';
+            fclose(fid);
+            testCase.verifyEqual(back, bytes);
+        end
+
         function openMissingFileFails(testCase)
             app = testCase.makeApp();
             testCase.verifyError( ...

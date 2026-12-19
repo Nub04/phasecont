@@ -210,7 +210,7 @@ classdef ModelEditor < handle
                         error("phasecont:import:file", ...
                             "Cannot open the file %s.", file);
                     end
-                    ode = phasecont.internal.readText(file);
+                    ode = phasecont.internal.readText(file, KeepBom=true);
                 else
                     ode = phasecont.internal.importText("sbml", ...
                         phasecont.internal.readSbml(file));
