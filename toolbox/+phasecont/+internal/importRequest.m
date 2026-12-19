@@ -50,7 +50,7 @@ else
     if ~isfile(file)
         error("phasecont:import:file", "Cannot find the file %s.", file);
     end
-    text = string(fileread(file, "Encoding", "UTF-8"));
+    text = stripBom(string(fileread(file, "Encoding", "UTF-8")));
 end
 
 parts = strings(0, 1);
@@ -85,7 +85,7 @@ if ~isempty(stateNames)
     parts(end+1) = """state_names"":[" + join(quoted.', ",") + "]";
 end
 if ~isempty(init)
-    if ~all(isfinite(init))
+    if ~isreal(init) || ~all(isfinite(init))
         error("phasecont:model:badValue", ...
             "Init must hold finite real numbers.");
     end
@@ -123,7 +123,7 @@ switch string(info.type)
                 "compiled and encrypted functions cannot be imported.", ...
                 func2str(h));
         end
-        text = string(fileread(file, "Encoding", "UTF-8"));
+        text = stripBom(string(fileread(file, "Encoding", "UTF-8")));
     otherwise
         error("phasecont:import:unsupported", ...
             "Local and nested functions cannot be translated. Put the " + ...
@@ -144,5 +144,13 @@ if isscalar(v) && ~forceList
     s = items;
 else
     s = "[" + join(items, ",") + "]";
+end
+end
+
+function text = stripBom(text)
+% A UTF-8 byte order mark reads as U+FEFF; drop it so the file builds the
+% same model as without it.
+if startsWith(text, char(65279))
+    text = extractAfter(text, 1);
 end
 end

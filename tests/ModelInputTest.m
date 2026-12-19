@@ -425,6 +425,32 @@ classdef ModelInputTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.idOf(fcn), "phasecont:model:badValue");
         end
 
+        function aComplexInitIsRefused(testCase)
+            h = @(t, x) [x(2); -x(1)];
+            bad = "phasecont:model:badValue";
+            for init = {[1+2i; 0], [2i; 0], complex([1; 0], [0; 0])}
+                v = init{1};
+                testCase.verifyEqual(testCase.idOf(@() ...
+                    phasecont.Model.fromFunction(h, Init = v)), bad);
+            end
+        end
+
+        function aBomInAFunctionFileBuildsTheSameModel(testCase)
+            body = "function dydt = bom_rhs(t, y)" + newline + ...
+                "dydt = [y(2); -y(1)];" + newline + "end" + newline;
+            f0 = testCase.write("nobom_rhs.m", body);
+            f1 = fullfile(testCase.Dir, "bom_rhs.m");
+            fid = fopen(f1, "w");
+            fwrite(fid, [239 187 191], "uint8");
+            fwrite(fid, uint8(char(body)), "uint8");
+            fclose(fid);
+            a = testCase.track(phasecont.Model.fromFile(f0, Init = [1; 0]));
+            b = testCase.track(phasecont.Model.fromFile(f1, Init = [1; 0]));
+            x = [0.4; 0.9];
+            testCase.verifyEqual(b.rhs(x), a.rhs(x));
+            testCase.verifyEqual(b.Source, a.Source);
+        end
+
         % Route D: files
 
         function aFunctionFileWithLocalsAndIndexedAssignment(testCase)
