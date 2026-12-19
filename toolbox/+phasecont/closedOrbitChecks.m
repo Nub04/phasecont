@@ -142,12 +142,29 @@ end
 if doGradient
     r.Gradient = gradientCheck(J, X, tol);
 end
+pair = [];
+if lyapunov ~= "" && dulac ~= ""
+    % One auxiliary model for both expressions; [] when it cannot be used,
+    % and then each expression is built and checked on its own, which gives
+    % the errors in the order and wording of a single-expression call.
+    pair = pairValues(m, lyapunov, dulac, p, X);
+end
 if lyapunov ~= ""
-    [V, dV] = expressionValues(m, lyapunov, "Lyapunov", "V", p, X);
+    if isempty(pair)
+        [V, dV] = expressionValues(m, lyapunov, "Lyapunov", "V", p, X);
+    else
+        V = pair.V;
+        dV = pair.dV;
+    end
     r.Lyapunov = lyapunovCheck(V, dV, F, X, tol, lyapunov);
 end
 if dulac ~= ""
-    [G, dG] = expressionValues(m, dulac, "Dulac", "g", p, X);
+    if isempty(pair)
+        [G, dG] = expressionValues(m, dulac, "Dulac", "g", p, X);
+    else
+        G = pair.G;
+        dG = pair.dG;
+    end
     r.Dulac = dulacCheck(G, dG, J, F, X, tol, dulac);
 end
 if doTrapping
@@ -282,6 +299,53 @@ E = full(1, :);
 mustBeFiniteAt(E, X, sprintf("the %s function %s", option, symbol));
 dJ = jacobians(aux.Id, X, pa, sprintf("the gradient of %s", symbol));
 dE = dJ([1 3], :);   % row 1 of each Jacobian: (d e/dx, d e/dy)
+clear cleanup
+end
+
+function pair = pairValues(m, v, g, p, X)
+% V, G (1-by-K) and their gradients (2-by-K) from one auxiliary model with
+% x' = V and y' = G: row 1 of its Jacobian is the gradient of V and row 2
+% the gradient of G. The engine differentiates each entry on its own, so the
+% values are the ones two single-expression models give. Returns [] on any
+% refusal (bad expression, t, non-finite value), so the caller redoes the
+% work expression by expression and reports the error as before.
+pair = [];
+names = m.Variables;
+params = struct();
+for k = 1:numel(m.Parameters)
+    params.(m.Parameters(k)) = p(k);
+end
+init = struct(names(1), 0, names(2), 0);
+lines = [names(1) + "' = " + v; names(2) + "' = " + g];
+try
+    aux = phasecont.Model.fromEquations(lines, Params = params, Init = init, ...
+        Name = "Lyapunov+Dulac.ode");
+catch
+    return
+end
+cleanup = onCleanup(@() delete(aux));
+if ~aux.Autonomous || aux.IsDelay || aux.IsMap ...
+        || ~isequal(aux.Variables(:), names(:))
+    return
+end
+try
+    pa = aux.ParameterValues;
+    full = phasecont.internal.rhsGaps(aux, X, pa);
+    if ~all(isfinite(full), "all")
+        return
+    end
+    K = size(X, 2);
+    [J, bad] = phasecont.internal.gateway("model_jacobian_batch", aux.Id, ...
+        X, pa, '');
+    J = reshape(J, 4, K);
+catch
+    return
+end
+if bad > 0 || ~all(isfinite(J), "all")
+    return
+end
+pair = struct("V", full(1, :), "G", full(2, :), "dV", J([1 3], :), ...
+    "dG", J([2 4], :));
 clear cleanup
 end
 

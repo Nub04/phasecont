@@ -459,5 +459,58 @@ classdef ClosedOrbitTest < matlab.unittest.TestCase
                     "sqrt(x^2+y^2+x)"), "phasecont:orbit:nonfinite", opt);
             end
         end
+        function bothExpressionsGiveWhatEachGivesAlone(testCase)
+            % Lyapunov and Dulac together share one auxiliary model; each
+            % check must equal the one from a call that asks for it alone.
+            pairs = {
+                ["y" "-x"], "x^2+y^2", "1/(x*y+3)"
+                ["x*(2-x-y)" "y*(4*x-x^2-3)"], "x+y", "1/(x*y)"
+                ["-x" "-y"], "sqrt(x^2+y^2)", "sqrt(x^2+y^2)"
+                };
+            for k = 1:size(pairs, 1)
+                m = testCase.model(pairs{k, 1});
+                reg = [0.1 3 0.1 3];
+                both = phasecont.closedOrbitChecks(m, Region = reg, ...
+                    Grid = [7 6], Gradient = true, Trapping = true, ...
+                    Lyapunov = pairs{k, 2}, Dulac = pairs{k, 3});
+                v = phasecont.closedOrbitChecks(m, Region = reg, ...
+                    Grid = [7 6], Lyapunov = pairs{k, 2});
+                g = phasecont.closedOrbitChecks(m, Region = reg, ...
+                    Grid = [7 6], Dulac = pairs{k, 3});
+                testCase.verifyTrue(isequaln(both.Lyapunov, v.Lyapunov), ...
+                    sprintf("Lyapunov, case %d", k));
+                testCase.verifyTrue(isequaln(both.Dulac, g.Dulac), ...
+                    sprintf("Dulac, case %d", k));
+            end
+        end
+
+        function aBadExpressionAmongTwoIsStillNamed(testCase)
+            % With both expressions asked for, a failure names the
+            % expression that caused it and the quantity, in the order of a
+            % call that asks for them one at a time (V before g).
+            m = testCase.model(["-x" "-y"]);
+            reg = [-1 1 -1 1];
+            cases = {
+                "x^2+t", "x+y", "phasecont:orbit:badExpression", "Lyapunov"
+                "x+y", "1/(x*q)", "phasecont:orbit:badExpression", "Dulac"
+                "x^2+t", "1/(x*q)", "phasecont:orbit:badExpression", "Lyapunov"
+                "sqrt(x+1)", "1/x", "phasecont:orbit:nonfinite", "the gradient of V"
+                "x+y", "sqrt(x+1)", "phasecont:orbit:nonfinite", "the gradient of g"
+                "1/x", "x+y", "phasecont:orbit:nonfinite", "the Lyapunov function V"
+                "x+y", "1/x", "phasecont:orbit:nonfinite", "the Dulac function g"
+                };
+            for k = 1:size(cases, 1)
+                try
+                    phasecont.closedOrbitChecks(m, Region = reg, Grid = [3 3], ...
+                        Lyapunov = cases{k, 1}, Dulac = cases{k, 2});
+                    testCase.verifyFail(sprintf("case %d: no error", k));
+                catch err
+                    testCase.verifyEqual(string(err.identifier), cases{k, 3}, ...
+                        sprintf("case %d", k));
+                    testCase.verifySubstring(string(err.message), cases{k, 4});
+                end
+            end
+        end
+
     end
 end
