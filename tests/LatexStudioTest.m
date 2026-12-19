@@ -75,6 +75,29 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.File, file);
         end
 
+        function emojiFileKeepsItsBytesThroughOpenAndSave(testCase)
+            % U+1F600 is the UTF-8 bytes F0 9F 98 80 and the code units
+            % 55357 56832; fileread turned it into the code unit 26.
+            emoji = uint8([240 159 152 128]);
+            bytes = [uint8(char("% smile ")), emoji, uint8(char(newline)), uint8(char("\end{document}")), uint8(char(newline))];
+            src = fullfile(testCase.Dir, "emoji.tex");
+            fid = fopen(src, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(src);
+            units = double(char(app.Source));
+            at = strfind(units, [55357 56832]);
+            testCase.verifyNotEmpty(at);
+            testCase.verifyEmpty(find(units == 26, 1));
+            out = fullfile(testCase.Dir, "emoji_out.tex");
+            app.saveFile(out);
+            fid = fopen(out, "r");
+            back = fread(fid, Inf, "*uint8")';
+            fclose(fid);
+            testCase.verifyEqual(back, bytes);
+        end
+
         function openMissingFileFails(testCase)
             app = testCase.makeApp();
             testCase.verifyError( ...

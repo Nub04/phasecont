@@ -344,6 +344,25 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Model.SourceSha256, ref.SourceSha256);
         end
 
+        function openFileKeepsAnEmojiInAComment(testCase)
+            % U+1F600 is the UTF-8 bytes F0 9F 98 80 and the code units
+            % 55357 56832.
+            f = fullfile(testCase.Dir, "emoji.ode");
+            body = char(testCase.OscFile);
+            bytes = [uint8(char("# smile ")), uint8([240 159 152 128]), uint8(char(newline)), ...
+                uint8(body)];
+            fid = fopen(f, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(f);
+            units = double(char(app.Source));
+            testCase.verifyNotEmpty(strfind(units, [55357 56832]));
+            testCase.verifyEmpty(find(units == 26, 1));
+            testCase.verifyEqual(units(1:10), [double('# smile ') 55357 56832]);
+            testCase.verifyNotEmpty(app.Model);
+        end
+
         function openFileNamesAnOdeErrorByFile(testCase)
             f = testCase.write("bad.ode", "x' = -q*x" + newline);
             app = testCase.makeApp();

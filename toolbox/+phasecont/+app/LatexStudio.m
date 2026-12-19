@@ -144,7 +144,7 @@ classdef LatexStudio < handle
             if ~isfile(file)
                 error("phasecont:app:openFailed", "Cannot read %s.", file);
             end
-            text = string(fileread(file, Encoding = "UTF-8"));
+            text = phasecont.internal.readText(file);
             app.Ui.Src.Value = textLines(text);
             app.File = file;
             app.setStatus("Opened " + file);

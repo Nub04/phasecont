@@ -451,6 +451,20 @@ classdef ModelInputTest < matlab.unittest.TestCase
             testCase.verifyEqual(b.Source, a.Source);
         end
 
+        function aFunctionFileWithAnEmojiCommentImports(testCase)
+            % U+1F600 is the UTF-8 bytes F0 9F 98 80 in a comment. The import
+            % drops comments, so this guards the import, not the text.
+            f1 = fullfile(testCase.Dir, "emoji_rhs.m");
+            head = uint8(char("function dydt = emoji_rhs(t, y)" + newline + "% "));
+            tail = uint8(char(newline + "dydt = [y(2); -y(1)];" + newline + "end" + newline));
+            fid = fopen(f1, "w");
+            fwrite(fid, [head, uint8([240 159 152 128]), tail], "uint8");
+            fclose(fid);
+            m = testCase.track(phasecont.Model.fromFile(f1, Init = [1; 0]));
+            x = [0.4; 0.9];
+            testCase.verifyEqual(m.rhs(x), [x(2); -x(1)]);
+        end
+
         % Route D: files
 
         function aFunctionFileWithLocalsAndIndexedAssignment(testCase)
