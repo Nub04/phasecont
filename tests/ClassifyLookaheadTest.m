@@ -106,8 +106,7 @@ classdef ClassifyLookaheadTest < matlab.unittest.TestCase
         end
 
         function cubeAtTolOneEMinusEightReadsZeroEigenvalue(testCase)
-            % The staged engine of this worktree raises a singular-matrix
-            % error for x' = x^3 at the default Tol, so the test uses 1e-8.
+            % At Tol 1e-8. The default Tol is the next test.
             m = testCase.ode(["x^3" "-y"]);
             pt = phasecont.equilibrium(m, [0.01 0.5], Tol = 1e-8);
             c = pt.classify();
@@ -116,6 +115,20 @@ classdef ClassifyLookaheadTest < matlab.unittest.TestCase
             pt = phasecont.equilibrium(m3, [0.01 0.5 0.1], Tol = 1e-8);
             c = pt.classify();
             testCase.verifyEqual([c.NStable c.NUnstable c.NCenter], [2 0 1]);
+        end
+
+        function cubeAtTheDefaultTolReadsZeroEigenvalue(testCase)
+            % With the degenerate accept of the equilibrium solve (SPEC "A
+            % singular Jacobian") x' = x^3, y' = -y is returned at the
+            % default Tol, at x of about 1e-8 with J = diag(3.2e-16, -1).
+            % The matrix rule reads that diagonal entry as the residue of a
+            % zero eigenvalue (ClassifyTest, residueOfAZeroEigenvalue...).
+            m = testCase.ode(["x^3" "-y"]);
+            pt = phasecont.equilibrium(m, [0.01 0.5]);
+            c = pt.classify();
+            testCase.verifyEqual(c.Type, "zero eigenvalue");
+            testCase.verifyEqual([c.NStable c.NUnstable c.NCenter], [1 0 1]);
+            testCase.verifyEqual(c.Hyperbolic, false);
         end
 
         function twoSquaresAreBothZero(testCase)

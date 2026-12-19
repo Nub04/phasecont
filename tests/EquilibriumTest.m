@@ -94,6 +94,62 @@ classdef EquilibriumTest < matlab.unittest.TestCase
                 "phasecont:engine:numeric");
         end
 
+        function aCubicOriginIsAcceptedOnlyAsTheFinalRulePromises(testCase, Evaluator)
+            % SPEC "A singular Jacobian": a point with a singular Jacobian is
+            % returned when F is exactly 0 there, or after at least two
+            % shrinking Newton steps with |F| <= tol_f. x' = x^3 is accepted
+            % about 1e-8 from the origin. The test asserts the size of that
+            % distance and the eigenvalues, nothing about which start is
+            % accepted other than the ones the rule names.
+            m1 = testCase.model("init x=0" + newline + "x'=x^3" + newline + ...
+                "done" + newline, Evaluator);
+            pt = phasecont.equilibrium(m1, 0);
+            testCase.verifyEqual(pt.U, 0);
+            m2 = testCase.model("init x=0.01,y=0.5" + newline + "x'=x^3" + ...
+                newline + "y'=-y" + newline + "done" + newline, Evaluator);
+            pt = phasecont.equilibrium(m2, [0 0]);
+            testCase.verifyEqual(pt.U, [0; 0]);
+            pt = phasecont.equilibrium(m2, [0.01 0.5]);
+            testCase.verifyEqual(pt.Label, "EP");
+            testCase.verifyLessThanOrEqual(abs(pt.U(1)), 1e-7);
+            testCase.verifyEqual(pt.U(2), 0, AbsTol = 1e-12);
+            ev = sort(real(pt.Eigenvalues));
+            testCase.verifyEqual(ev(1), -1, AbsTol = 1e-9);
+            testCase.verifyLessThanOrEqual(abs(ev(2)), 1e-7);
+        end
+
+        function aBadlyScaledStartWithASmallResidualIsNotAnEquilibrium(testCase, Evaluator)
+            % x' = 1e-11 (1 - x), y' = -1e8 (y - 1) has the only equilibrium
+            % (1, 1). From (0, 1) the residual is 1e-11 and the pivots of
+            % the Jacobian differ by 1e-19, so a solve that accepted a
+            % singular Jacobian by the residual alone returned (0, 1). The
+            % rule refuses it, as 1.0.0 did.
+            txt = "par k=1e-11, g=1e8" + newline + "init x=0,y=1" + newline + ...
+                "x'=k*(1-x)" + newline + "y'=-g*(y-1)" + newline + ...
+                "done" + newline;
+            m = testCase.model(txt, Evaluator);
+            testCase.verifyError(@() phasecont.equilibrium(m, [0 1]), ...
+                "phasecont:engine:numeric");
+            % With g = 1 the Jacobian is not singular and (1, 1) is found.
+            pt = phasecont.equilibrium(m, [0 1], Params = struct(g = 1));
+            testCase.verifyEqual(pt.U, [1; 1], AbsTol = 1e-8);
+        end
+
+        function aSlowXModelIsRefusedFromFarStarts(testCase, Evaluator)
+            % x' = 1e-11 (1 - x) y, y' = -1e8 (y - 1), only equilibrium
+            % (1, 1). After the first step y = 1, the pivots then differ by
+            % 1e-19 with |F| = 1e-11, and x is still 1 away from the
+            % equilibrium. The rule asks for two shrinking steps and refuses
+            % these starts (an earlier rule returned x = 1e-4 from (0, 1e4)).
+            txt = "init x=0,y=1" + newline + "x'=1e-11*(1-x)*y" + newline + ...
+                "y'=-1e8*(y-1)" + newline + "done" + newline;
+            m = testCase.model(txt, Evaluator);
+            for y0 = [1e4 5e3 1e5 1e3]
+                testCase.verifyError(@() phasecont.equilibrium(m, [0 y0]), ...
+                    "phasecont:engine:numeric", "start (0, " + y0 + ")");
+            end
+        end
+
         function badLengthIsEngineBadArg(testCase)
             m = testCase.model(testCase.Lorenz, "jit");
             testCase.verifyError(@() phasecont.equilibrium(m, [1 2]), ...
