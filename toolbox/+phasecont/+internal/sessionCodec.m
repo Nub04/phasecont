@@ -290,13 +290,12 @@ classdef sessionCodec
                     sessionCodec.fail("%s.result.u has %d entries but the model has %d variables.", ...
                         ctx, numel(rec.Result.U), nVars);
                 end
-                if rec.Kind == "simulate" && (rec.Type == "ITER") ~= isMap
-                    if isMap
-                        sessionCodec.fail("%s.type is ""%s"" but the model is a map; expected ""ITER"".", ...
-                            ctx, rec.Type);
-                    else
-                        sessionCodec.fail("%s.type is ""ITER"" but the model is not a map.", ctx);
-                    end
+                % Only an "ITER" run on a model that is not a map is refused
+                % here. A run of another type on a map still loads, as in
+                % 1.0.0: such a session from before map support replays and
+                % fails run by run with the refusal of Section 8v.
+                if rec.Kind == "simulate" && rec.Type == "ITER" && ~isMap
+                    sessionCodec.fail("%s.type is ""ITER"" but the model is not a map.", ctx);
                 end
             end
         end

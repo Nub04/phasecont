@@ -449,7 +449,9 @@ classdef SessionFormatTest < matlab.unittest.TestCase
             check(S, 2, 13, false);                  % the fixture itself passes
             testCase.verifyError(@() check(S, 3, 13, false), "phasecont:session:badFile");
             testCase.verifyError(@() check(S, 2, 12, false), "phasecont:session:badFile");
-            testCase.verifyError(@() check(S, 2, 13, true), "phasecont:session:badFile");
+            % A simulate run that is not ITER on a map model loads, as in
+            % 1.0.0; replay refuses it run by run (SPEC 8v, MapRefusalTest).
+            check(S, 2, 13, true);
             for n = [0 1 3]
                 T = S;
                 T.Records{3} = testCase.changed(S.Records{3}, struct("N", n));
