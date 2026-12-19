@@ -110,6 +110,10 @@ pub(crate) enum Extra {
 pub struct CycleProblem<'a> {
     model: &'a mut dyn ModelEval,
     extras: Vec<Extra>,
+    /// The parameters of the `Extra::Param`s, once each, and for each extra its place in
+    /// that list (`usize::MAX` for `Extra::Other`).
+    jp_cols: Vec<usize>,
+    extra_slot: Vec<usize>,
     /// Parameters with t = 0 appended; the entries of the `Extra::Param`s are
     /// overwritten from x.
     p: Vec<f64>,
@@ -175,8 +179,11 @@ struct PointEvals {
     f: Vec<f64>,
     /// n n values per point, as the model writes F_u.
     jac_u: Vec<f64>,
-    /// n n_p values per point, as the model writes F_p.
+    /// n values per point for each column of F_p that an `Extra::Param` reads, in the order
+    /// of `CycleProblem::jp_cols`.
     jac_p: Vec<f64>,
+    /// Room for a model that has to evaluate the whole F_p to give one column.
+    scratch: Vec<f64>,
 }
 
 fn same_bits(a: &[f64], b: &[f64]) -> bool {
@@ -333,11 +340,24 @@ impl<'a> CycleProblem<'a> {
             bc[c + n * c] = 1.0;
             bc[c + n * (n + c)] = -1.0;
         }
+        let mut jp_cols: Vec<usize> = Vec::new();
+        let mut extra_slot = Vec::with_capacity(extras.len());
+        for e in &extras {
+            extra_slot.push(match e {
+                Extra::Param(a) => jp_cols.iter().position(|c| c == a).unwrap_or_else(|| {
+                    jp_cols.push(*a);
+                    jp_cols.len() - 1
+                }),
+                Extra::Other => usize::MAX,
+            });
+        }
         let mut p = setup.params.clone();
         p.push(0.0);
         let mut problem = CycleProblem {
             model,
             extras,
+            jp_cols,
+            extra_slot,
             p,
             basis: CollocationBasis::new(m)?,
             ntst,
@@ -358,6 +378,7 @@ impl<'a> CycleProblem<'a> {
                 f: Vec::new(),
                 jac_u: Vec::new(),
                 jac_p: Vec::new(),
+                scratch: Vec::new(),
             },
             assembled: None,
             condensed: false,
@@ -468,7 +489,8 @@ impl<'a> CycleProblem<'a> {
     /// the parameters, and runs the model only for the parts it lacks. The parameters of
     /// the `Extra::Param`s must already be read from x.
     fn fill_evals(&mut self, x: &[f64], want: u8) -> Result<(), EngineError> {
-        let (n, m, n_p) = (self.model.n(), self.basis.m(), self.model.n_p());
+        let (n, m) = (self.model.n(), self.basis.m());
+        let nx = self.jp_cols.len();
         let ev = &mut self.evals;
         if !(same_bits(&ev.x, x) && same_bits(&ev.mesh, &self.mesh) && same_bits(&ev.p, &self.p)) {
             ev.have = 0;
@@ -489,7 +511,7 @@ impl<'a> CycleProblem<'a> {
         }
         if need & HAVE_J != 0 {
             ev.jac_u.resize(pts * n * n, 0.0);
-            ev.jac_p.resize(pts * n * n_p, 0.0);
+            ev.jac_p.resize(pts * n * nx, 0.0);
         }
         let nm = n * m;
         let tcol = n * (m + 1);
@@ -515,12 +537,12 @@ impl<'a> CycleProblem<'a> {
                         &[],
                         &mut ev.jac_u[k * n * n..(k + 1) * n * n],
                     )?;
-                    self.model.eval(
-                        &EntryKind::JacP,
+                    self.model.eval_jac_p_cols(
+                        &self.jp_cols,
                         u,
                         p,
-                        &[],
-                        &mut ev.jac_p[k * n * n_p..(k + 1) * n * n_p],
+                        &mut ev.scratch,
+                        &mut ev.jac_p[k * n * nx..(k + 1) * n * nx],
                     )
                 });
                 if let Err(e) = run {
@@ -560,7 +582,8 @@ impl<'a> CycleProblem<'a> {
                 let k = j * m + i;
                 let f = &self.evals.f[k * n..(k + 1) * n];
                 let jac_u = &self.evals.jac_u[k * n * n..(k + 1) * n * n];
-                let jac_p = &self.evals.jac_p[k * n * self.model.n_p()..][..n * self.model.n_p()];
+                let jac_p =
+                    &self.evals.jac_p[k * n * self.jp_cols.len()..][..n * self.jp_cols.len()];
                 let blk = &mut self.blocks[j * size..(j + 1) * size];
                 for c in 0..n {
                     let row = i * n + c;
@@ -575,7 +598,7 @@ impl<'a> CycleProblem<'a> {
                     blk[row + nm * tcol] = -h * f[c];
                     for (e, extra) in self.extras.iter().enumerate() {
                         blk[row + nm * (tcol + 1 + e)] = match extra {
-                            Extra::Param(a) => -h * period * jac_p[a * n + c],
+                            Extra::Param(_) => -h * period * jac_p[self.extra_slot[e] * n + c],
                             Extra::Other => 0.0,
                         };
                     }
@@ -692,7 +715,8 @@ impl<'a> CycleProblem<'a> {
                 let p = &self.p;
                 let k = j * m + i;
                 let jac_u = &self.evals.jac_u[k * n * n..(k + 1) * n * n];
-                let jac_p = &self.evals.jac_p[k * n * n_p..(k + 1) * n * n_p];
+                let nx = self.jp_cols.len();
+                let jac_p = &self.evals.jac_p[k * n * nx..(k + 1) * n * nx];
                 // The derivative with respect to the orbit at this node, then spread over
                 // the base points of the interval.
                 v[..n].copy_from_slice(&qi);
@@ -722,7 +746,9 @@ impl<'a> CycleProblem<'a> {
                     self.model.eval(&up, u, p, &vp, &mut d2)?;
                     out[ext + 1 + e] -= h
                         * (0..n)
-                            .map(|c| wi[c] * (period * d2[c] + q_t * jac_p[a * n + c]))
+                            .map(|c| {
+                                wi[c] * (period * d2[c] + q_t * jac_p[self.extra_slot[e] * n + c])
+                            })
                             .sum::<f64>();
                 }
             }

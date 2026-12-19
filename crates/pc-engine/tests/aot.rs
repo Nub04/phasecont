@@ -865,3 +865,41 @@ fn aux_columns_of_ivp_and_iter_runs_match_between_aot_and_jit() {
         }
     }
 }
+
+/// The AOT library writes the whole `JacP`, and a request for columns checks only the columns
+/// it asked for, so a non-finite value in another column is not an error, as for the JIT.
+#[test]
+fn aot_columns_check_only_the_columns_asked_for() {
+    if gcc_version().is_none() {
+        println!("skip: no usable gcc, AOT column test not run");
+        return;
+    }
+    let src = "par a=1,b=0\ninit x=0\nx'=-a*x+sqrt(b)\ndone\n";
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load(top, &mut map, &mut pc_ode::MapLoader::new());
+    let mut ir = lower(&l.expanded, &l.info).expect("lower");
+    let tmp = Temp::new("cols");
+    let (c, tag, digest) = emit_all(&mut ir);
+    let so = compile(&tmp, &c).expect("compile");
+    let which = Evaluator::Aot {
+        lib: so,
+        tag,
+        digest,
+    };
+    let mut aot = build(&l.expanded, &l.info, which).expect("build aot");
+    let mut jit = build(&l.expanded, &l.info, Evaluator::Jit).expect("build jit");
+    let p = [1.0, 0.0, 0.0];
+    for m in [&mut *aot, &mut *jit] {
+        let mut all = [0.0; 2];
+        let whole = m.eval(&EntryKind::JacP, &[0.5], &p, &[], &mut all);
+        assert!(matches!(whole, Err(EngineError::NotFinite(_))), "{whole:?}");
+        let mut scratch = Vec::new();
+        let mut col = [0.0];
+        m.eval_jac_p_cols(&[0], &[0.5], &p, &mut scratch, &mut col)
+            .expect("the finite column");
+        assert_eq!(col[0].to_bits(), (-0.5f64).to_bits());
+        let bad = m.eval_jac_p_cols(&[1], &[0.5], &p, &mut scratch, &mut col);
+        assert!(matches!(bad, Err(EngineError::NotFinite(_))), "{bad:?}");
+    }
+}

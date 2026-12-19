@@ -69,4 +69,16 @@ impl ModelEval for MapAsRoot<'_> {
         }
         Ok(())
     }
+
+    /// `JacP` of the residual is that of the map, so the columns are the inner ones.
+    fn eval_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), EngineError> {
+        self.inner.eval_jac_p_cols(cols, x, p, scratch, out)
+    }
 }

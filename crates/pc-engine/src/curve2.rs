@@ -123,14 +123,11 @@ impl<'a> Model2<'a> {
 
     /// `[F_a1 F_a2]`, n by 2, column-major.
     pub(crate) fn f_a(&mut self, u: &[f64]) -> Result<Vec<f64>, EngineError> {
-        let mut all = vec![0.0; self.n * self.n_p];
-        self.model
-            .eval(&EntryKind::JacP, u, &self.p, &[], &mut all)?;
         let n = self.n;
-        let mut out = Vec::with_capacity(2 * n);
-        for f in self.free {
-            out.extend_from_slice(&all[f * n..(f + 1) * n]);
-        }
+        let mut out = vec![0.0; 2 * n];
+        let mut scratch = Vec::new();
+        self.model
+            .eval_jac_p_cols(&self.free, u, &self.p, &mut scratch, &mut out)?;
         Ok(out)
     }
 

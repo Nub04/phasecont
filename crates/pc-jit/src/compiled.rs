@@ -76,6 +76,14 @@ pub(crate) struct Shared {
 unsafe impl Send for Shared {}
 unsafe impl Sync for Shared {}
 
+/// What an [`EntryCache`] slot holds: an entry of a kind, or the entry of `JacP` that holds
+/// only a set of parameter columns, in the order requested.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Kind(EntryKind),
+    JacPCols(Vec<usize>),
+}
+
 /// Compiled entries of one lowered model, kept for every [`CompiledModel`] built from it, so
 /// that a second run of the same model finds the code of the first and skips Cranelift.
 ///
@@ -89,7 +97,7 @@ unsafe impl Sync for Shared {}
 /// found by kind alone.
 #[derive(Default)]
 pub struct EntryCache {
-    slots: Mutex<HashMap<EntryKind, Arc<Shared>>>,
+    slots: Mutex<HashMap<Key, Arc<Shared>>>,
     compiles: AtomicUsize,
 }
 
@@ -113,7 +121,7 @@ impl EntryCache {
         self.len() == 0
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<EntryKind, Arc<Shared>>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Key, Arc<Shared>>> {
         // An entry goes in only after its compile returned, so a thread that panicked inside
         // the lock left the map as it was.
         self.slots.lock().unwrap_or_else(|p| p.into_inner())
@@ -122,17 +130,17 @@ impl EntryCache {
     /// The entry of `kind`: the kept one, or the result of `compile`, kept when there is room.
     fn get_or_compile(
         &self,
-        kind: &EntryKind,
+        key: Key,
         compile: impl FnOnce() -> Result<Shared, JitError>,
     ) -> Result<Arc<Shared>, JitError> {
         let mut slots = self.lock();
-        if let Some(s) = slots.get(kind) {
+        if let Some(s) = slots.get(&key) {
             return Ok(Arc::clone(s));
         }
         let s = Arc::new(compile()?);
         self.compiles.fetch_add(1, Ordering::Relaxed);
         if slots.len() < MAX_CACHED {
-            slots.insert(kind.clone(), Arc::clone(&s));
+            slots.insert(key, Arc::clone(&s));
         }
         Ok(s)
     }
@@ -160,6 +168,9 @@ pub struct CompiledModel {
     plain: [Option<Hit>; 4],
     /// The same for each directional kind.
     dirs: HashMap<EntryKind, Hit>,
+    /// The column-set entries of `JacP` by the requested columns. `None` marks a set whose code
+    /// calls recursive functions, which reads the whole entry as before.
+    jac_p_cols: Vec<(Vec<usize>, Option<Hit>)>,
     /// Keeps the model on the thread that built it, as when it alone owned its code.
     _local: PhantomData<*const ()>,
 }
@@ -206,6 +217,7 @@ impl CompiledModel {
             cache: None,
             plain: [None; 4],
             dirs: HashMap::new(),
+            jac_p_cols: Vec::new(),
             _local: PhantomData,
         }
     }
@@ -256,9 +268,9 @@ impl CompiledModel {
         };
         let shared = match self.cache.as_ref().map(Arc::clone) {
             None => Arc::new(compile_entry(kind, &e, &self.ir.dag, dims)?),
-            Some(cache) => {
-                cache.get_or_compile(kind, || compile_entry(kind, &e, &self.ir.dag, dims))?
-            }
+            Some(cache) => cache.get_or_compile(Key::Kind(kind.clone()), || {
+                compile_entry(kind, &e, &self.ir.dag, dims)
+            })?,
         };
         // A compile on this thread leaves its frame in the mark; so does a hit, as if this
         // thread had compiled the entry.
@@ -290,34 +302,146 @@ impl CompiledModel {
             EntryKind::Dir(slots) => slots.iter().map(|s| s.len(n, n_p)).sum(),
             _ => 0,
         };
-        for (name, got, want) in [
-            ("x", x.len(), n),
-            ("p", p.len(), n_p + 1),
-            ("v", v.len(), v_len),
-            ("out", out.len(), out_len),
-        ] {
-            if got != want {
-                return Err(JitError::BadLength(format!(
-                    "{name} has {got} values, expected {want}"
-                )));
-            }
-        }
-        if calls {
-            clear_call_error();
-        }
+        check_lengths(n, n_p, v_len, out_len, x, p, v, out)?;
         // SAFETY: `f` came from a JitEntries in `self.sets`, which lives as long as
-        // `self`. The lengths were checked above against what the entry reads and
-        // writes, and `out` is a unique borrow, so it cannot alias x, p or v.
-        unsafe {
-            match f {
-                EntryFn::Plain(f) => f(x.as_ptr(), p.as_ptr(), out.as_mut_ptr()),
-                EntryFn::Dir(f) => f(x.as_ptr(), p.as_ptr(), v.as_ptr(), out.as_mut_ptr()),
+        // `self`, and the lengths were checked above.
+        unsafe { invoke(f, calls, x, p, v, out) }
+    }
+
+    /// The columns `cols` of `JacP` into `out` (n values each, in the order of `cols`),
+    /// compiling one entry that holds only those columns. A set whose code calls recursive
+    /// functions evaluates the whole entry into `scratch` instead, so that its errors and
+    /// frame are those of [`CompiledModel::call`].
+    pub fn call_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), JitError> {
+        let (n, n_p) = (self.ir.n(), self.ir.n_p());
+        if let Some(c) = cols.iter().find(|&&c| c >= n_p) {
+            return Err(JitError::BadLength(format!(
+                "column {c} is out of range for {n_p} parameters"
+            )));
+        }
+        if out.len() != n * cols.len() {
+            return Err(JitError::BadLength(format!(
+                "out has {} values, expected {}",
+                out.len(),
+                n * cols.len()
+            )));
+        }
+        if cols.is_empty() {
+            return Ok(());
+        }
+        let hit = match self.jac_p_cols.iter().find(|(c, _)| c == cols) {
+            Some((_, h)) => *h,
+            None => self.compile_jac_p_cols(cols)?,
+        };
+        match hit {
+            Some((f, out_len, calls)) => {
+                check_lengths(n, n_p, 0, out_len, x, p, &[], out)?;
+                // SAFETY: as in `call`, with the code in `self.sets`.
+                unsafe { invoke(f, calls, x, p, &[], out) }
+            }
+            None => {
+                scratch.resize(n * n_p, 0.0);
+                self.call(&EntryKind::JacP, x, p, &[], scratch)?;
+                for (k, &c) in cols.iter().enumerate() {
+                    out[k * n..(k + 1) * n].copy_from_slice(&scratch[c * n..(c + 1) * n]);
+                }
+                Ok(())
             }
         }
-        // The helper cannot return an error through the entry, so it left it for here.
-        match calls.then(take_call_error).flatten() {
-            Some(e) => Err(JitError::Eval(e)),
-            None => Ok(()),
+    }
+
+    fn compile_jac_p_cols(&mut self, cols: &[usize]) -> Result<Option<Hit>, JitError> {
+        // The whole entry is built first, as a request for it would, so that the DAG and its
+        // limits are those of a run that asks for `JacP`.
+        let e = self.ir.entry(&EntryKind::JacP).map_err(JitError::Ir)?;
+        let n = self.ir.n();
+        let dims = Dims {
+            n,
+            n_p: self.ir.n_p(),
+        };
+        let sub = Entry {
+            kind: EntryKind::JacP,
+            outputs: cols
+                .iter()
+                .flat_map(|&c| e.outputs[c * n..(c + 1) * n].iter().copied())
+                .collect(),
+        };
+        let shared = match self.cache.as_ref().map(Arc::clone) {
+            None => Arc::new(compile_entry(&EntryKind::JacP, &sub, &self.ir.dag, dims)?),
+            Some(cache) => cache.get_or_compile(Key::JacPCols(cols.to_vec()), || {
+                compile_entry(&EntryKind::JacP, &sub, &self.ir.dag, dims)
+            })?,
+        };
+        let hit = (!shared.hit.2).then_some(shared.hit);
+        if hit.is_some() {
+            MAX_FRAME.with(|m| m.set(m.get().max(shared.frame)));
+            self.sets.push(shared);
         }
+        self.jac_p_cols.push((cols.to_vec(), hit));
+        Ok(hit)
+    }
+}
+
+/// Checks the lengths of the arguments of an entry.
+#[allow(clippy::too_many_arguments)]
+fn check_lengths(
+    n: usize,
+    n_p: usize,
+    v_len: usize,
+    out_len: usize,
+    x: &[f64],
+    p: &[f64],
+    v: &[f64],
+    out: &[f64],
+) -> Result<(), JitError> {
+    for (name, got, want) in [
+        ("x", x.len(), n),
+        ("p", p.len(), n_p + 1),
+        ("v", v.len(), v_len),
+        ("out", out.len(), out_len),
+    ] {
+        if got != want {
+            return Err(JitError::BadLength(format!(
+                "{name} has {got} values, expected {want}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Runs the compiled function `f` and reads the error that the recursive-call helper left.
+///
+/// # Safety
+/// `f` must be live and the lengths must have passed [`check_lengths`] for its entry.
+unsafe fn invoke(
+    f: EntryFn,
+    calls: bool,
+    x: &[f64],
+    p: &[f64],
+    v: &[f64],
+    out: &mut [f64],
+) -> Result<(), JitError> {
+    if calls {
+        clear_call_error();
+    }
+    // SAFETY: the caller gives live code and checked lengths, and `out` is a unique borrow,
+    // so it cannot alias x, p or v.
+    unsafe {
+        match f {
+            EntryFn::Plain(f) => f(x.as_ptr(), p.as_ptr(), out.as_mut_ptr()),
+            EntryFn::Dir(f) => f(x.as_ptr(), p.as_ptr(), v.as_ptr(), out.as_mut_ptr()),
+        }
+    }
+    // The helper cannot return an error through the entry, so it left it for here.
+    match calls.then(take_call_error).flatten() {
+        Some(e) => Err(JitError::Eval(e)),
+        None => Ok(()),
     }
 }

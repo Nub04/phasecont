@@ -25,10 +25,65 @@ pub trait ModelEval {
         v: &[f64],
         out: &mut [f64],
     ) -> Result<(), EngineError>;
+    /// The columns `cols` of `JacP` at `x` and `p`, one request for the set at one `x`: column
+    /// `cols[k]` goes to `out[k * n..(k + 1) * n]`, so `out` has `n * cols.len()` values. A
+    /// column out of range, or an `out` of another length, is an error. The default evaluates
+    /// the whole entry once into `scratch` through [`ModelEval::eval`] and copies the
+    /// columns, so a non-finite value in any column is an error, as it was before the
+    /// columns were asked for alone. An evaluator that can build the columns alone overrides
+    /// it, and then a non-finite value, or a recursion-cap error, in a column that is not in
+    /// `cols` is not seen.
+    fn eval_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), EngineError> {
+        let (n, n_p) = (self.n(), self.n_p());
+        check_cols(n, n_p, cols, out)?;
+        if cols.is_empty() {
+            return Ok(());
+        }
+        scratch.resize(n * n_p, 0.0);
+        self.eval(&EntryKind::JacP, x, p, &[], scratch)?;
+        copy_cols(n, cols, scratch, out);
+        Ok(())
+    }
     /// True when `F` is the residual `F - x` of a map (see `MapAsRoot`), so that a fixed
     /// point solver reads the multipliers from `JacU + I`.
     fn map_residual(&self) -> bool {
         false
+    }
+}
+
+/// The checks of [`ModelEval::eval_jac_p_cols`] on its arguments.
+pub(crate) fn check_cols(
+    n: usize,
+    n_p: usize,
+    cols: &[usize],
+    out: &[f64],
+) -> Result<(), EngineError> {
+    if let Some(c) = cols.iter().find(|&&c| c >= n_p) {
+        return Err(EngineError::Model(format!(
+            "bad length: column {c} is out of range for {n_p} parameters"
+        )));
+    }
+    if out.len() != n * cols.len() {
+        return Err(EngineError::Model(format!(
+            "bad length: out has {} values, expected {}",
+            out.len(),
+            n * cols.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Copies the columns `cols` of the whole `JacP` in `all` to `out`, one block of `n` each.
+pub(crate) fn copy_cols(n: usize, cols: &[usize], all: &[f64], out: &mut [f64]) {
+    for (k, &c) in cols.iter().enumerate() {
+        out[k * n..(k + 1) * n].copy_from_slice(&all[c * n..(c + 1) * n]);
     }
 }
 
@@ -88,12 +143,29 @@ impl ModelEval for CompiledModel {
         self.call(kind, x, p, v, out)?;
         check_finite(kind, out)
     }
+
+    fn eval_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), EngineError> {
+        self.call_jac_p_cols(cols, x, p, scratch, out)?;
+        check_finite(&EntryKind::JacP, out)
+    }
 }
 
 /// [`Fallback`] with the sizes it was built for, so that lengths can be checked here
 /// (the fallback itself fills the output with NaN on a wrong length).
 struct FallbackEval {
     fb: Fallback,
+    /// The lowered model, shared with the front end that holds it, or owned when the build
+    /// came from a model alone. A copy of it is made, once, only when the interpreter fails
+    /// on columns that the DAG can still give (see `eval_jac_p_cols`).
+    ir: Arc<IrModel>,
+    rescue: Option<IrModel>,
     n: usize,
     n_p: usize,
     n_aux: usize,
@@ -131,6 +203,63 @@ impl ModelEval for FallbackEval {
         }
         self.fb.try_eval(kind, x, p, v, out)?;
         check_finite(kind, out)
+    }
+
+    /// The interpreter differentiates one column per pass, so it evaluates the columns of
+    /// `cols` alone and a non-finite value in another column is not seen. It still evaluates
+    /// `F` in every pass, so a call of a recursive function that passes the cap there fails
+    /// every column. When that happens and no requested column reaches a call in its
+    /// derivative (as in the JIT, whose entry for the columns then holds no call), the
+    /// columns come from the DAG of the model, as the JIT's entry does. A run that worked
+    /// before never takes that path, so its bits are those of the interpreter.
+    fn eval_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        _scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), EngineError> {
+        check_cols(self.n, self.n_p, cols, out)?;
+        if cols.is_empty() {
+            return Ok(());
+        }
+        for (name, got, want) in [("x", x.len(), self.n), ("p", p.len(), self.n_p + 1)] {
+            if got != want {
+                return Err(EngineError::Model(format!(
+                    "bad length: {name} has {got} values, expected {want}"
+                )));
+            }
+        }
+        match self.fb.try_jac_p_cols(cols, x, p, out) {
+            Err(e) if !self.rescue_cols(cols, x, p, out) => return Err(e.into()),
+            _ => {}
+        }
+        check_finite(&EntryKind::JacP, out)
+    }
+}
+
+impl FallbackEval {
+    /// The columns `cols` from the DAG when none of them reaches a call; false (and `out`
+    /// all NaN from the failed interpreter pass) otherwise.
+    fn rescue_cols(&mut self, cols: &[usize], x: &[f64], p: &[f64], out: &mut [f64]) -> bool {
+        let n = self.n;
+        let ir = self.rescue.get_or_insert_with(|| (*self.ir).clone());
+        let Ok(e) = ir.entry(&EntryKind::JacP) else {
+            return false;
+        };
+        let outputs: Vec<_> = cols
+            .iter()
+            .flat_map(|&c| e.outputs[c * n..(c + 1) * n].iter().copied())
+            .collect();
+        if outputs.iter().any(|&o| ir.dag.has_call(o)) {
+            return false;
+        }
+        let sub = pc_ir::Entry {
+            kind: EntryKind::JacP,
+            outputs,
+        };
+        pc_ir::eval::try_eval_entry(&ir.dag, &sub, x, p, &[], out).is_ok()
     }
 }
 
@@ -237,7 +366,7 @@ fn finish(
     require_autonomous: bool,
 ) -> Result<Box<dyn ModelEval>, EngineError> {
     let refusal = model_refusal(model, info, &ir, require_autonomous);
-    finish_ir(which, Cow::Owned(ir), refusal, None, |ir| {
+    finish_ir(which, Cow::Owned(ir), None, refusal, None, |ir| {
         Ok(Fallback::new(model, info, ir))
     })
 }
@@ -250,6 +379,7 @@ fn finish(
 fn finish_ir(
     which: Evaluator,
     ir: Cow<'_, IrModel>,
+    shared_ir: Option<&Arc<IrModel>>,
     refusal: Option<EngineError>,
     jit_cache: Option<&Arc<EntryCache>>,
     fallback: impl FnOnce(&IrModel) -> Result<Fallback, EngineError>,
@@ -279,11 +409,18 @@ fn finish_ir(
         Evaluator::Fallback => {
             ir.check_interpretable().map_err(EngineError::Model)?;
             let fb = fallback(&ir)?;
+            let (n, n_p, n_aux) = (ir.n(), ir.n_p(), ir.aux.len());
+            let ir = match shared_ir {
+                Some(a) => Arc::clone(a),
+                None => Arc::new(ir.into_owned()),
+            };
             Box::new(FallbackEval {
                 fb,
-                n: ir.n(),
-                n_p: ir.n_p(),
-                n_aux: ir.aux.len(),
+                ir,
+                rescue: None,
+                n,
+                n_p,
+                n_aux,
             })
         }
     })
@@ -383,6 +520,7 @@ impl Lowered {
         finish_ir(
             which,
             Cow::Borrowed(&*self.ir),
+            Some(&self.ir),
             refusal,
             Some(&self.jit),
             |ir| fallback_of(interp, ir),
@@ -406,6 +544,7 @@ impl Lowered {
         let eval = finish_ir(
             which,
             Cow::Borrowed(&*self.ir),
+            Some(&self.ir),
             refusal,
             Some(&self.jit),
             |ir| fallback_of(interp, ir),

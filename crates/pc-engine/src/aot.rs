@@ -6,7 +6,7 @@
 //! as the evaluator lives.
 
 use crate::error::EngineError;
-use crate::model::{ModelEval, check_finite, lengths};
+use crate::model::{ModelEval, check_cols, check_finite, copy_cols, lengths};
 use libloading::Library;
 use pc_ir::math::{MATH, MathTable};
 use pc_ir::{EntryKind, Slot};
@@ -290,5 +290,27 @@ impl ModelEval for AotEval {
     ) -> Result<(), EngineError> {
         self.call(kind, x, p, v, out)?;
         check_finite(kind, out)
+    }
+
+    /// The C entry writes the whole `JacP`, so no work is saved here; the columns of `cols`
+    /// are copied out of it and only they are checked for a non-finite value, as for the JIT
+    /// and the interpreter. (A model that calls a recursive function has no AOT library.)
+    fn eval_jac_p_cols(
+        &mut self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        scratch: &mut Vec<f64>,
+        out: &mut [f64],
+    ) -> Result<(), EngineError> {
+        let (n, n_p) = (self.n, self.n_p);
+        check_cols(n, n_p, cols, out)?;
+        if cols.is_empty() {
+            return Ok(());
+        }
+        scratch.resize(n * n_p, 0.0);
+        self.call(&EntryKind::JacP, x, p, &[], scratch)?;
+        copy_cols(n, cols, scratch, out);
+        check_finite(&EntryKind::JacP, out)
     }
 }

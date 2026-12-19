@@ -156,11 +156,15 @@ impl Problem for EpProblem<'_> {
         self.jac_u_ok = false;
         self.model
             .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
-        self.model
-            .eval(&EntryKind::JacP, &x[..n], &self.p, &[], &mut self.jac_p)?;
+        self.model.eval_jac_p_cols(
+            &[self.free],
+            &x[..n],
+            &self.p,
+            &mut self.jac_p,
+            &mut out[n * n..],
+        )?;
         self.remember_jac_u(x);
         out[..n * n].copy_from_slice(&self.jac_u);
-        out[n * n..].copy_from_slice(&self.jac_p[self.free * n..(self.free + 1) * n]);
         Ok(())
     }
 

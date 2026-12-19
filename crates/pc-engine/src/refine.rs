@@ -88,10 +88,11 @@ impl<'a> Ctx<'a> {
 
     /// The column of `JacP` for the free parameter.
     fn f_alpha(&mut self, u: &[f64]) -> Result<Vec<f64>, EngineError> {
-        let mut all = vec![0.0; self.n * self.n_p];
+        let mut col = vec![0.0; self.n];
+        let mut scratch = Vec::new();
         self.model
-            .eval(&EntryKind::JacP, u, &self.p, &[], &mut all)?;
-        Ok(all[self.free * self.n..(self.free + 1) * self.n].to_vec())
+            .eval_jac_p_cols(&[self.free], u, &self.p, &mut scratch, &mut col)?;
+        Ok(col)
     }
 
     /// `[A | F_alpha]`, n rows and n + 1 columns.

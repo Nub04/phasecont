@@ -1584,8 +1584,8 @@ impl Fallback {
                 copy_out(out, &aux);
                 Ok(())
             }
-            EntryKind::JacU => self.jac(x, p, out, self.n, true),
-            EntryKind::JacP => self.jac(x, p, out, self.n_p, false),
+            EntryKind::JacU => self.jac(x, p, out, 0..self.n, true),
+            EntryKind::JacP => self.jac(x, p, out, 0..self.n_p, false),
             EntryKind::Dir(slots) => match slots.len() {
                 1 => self.dir::<Dual<f64>>(slots, x, p, v, out),
                 2 => self.dir::<Dual<Dual<f64>>>(slots, x, p, v, out),
@@ -1600,13 +1600,40 @@ impl Fallback {
         }
     }
 
-    /// Columns of the Jacobian with respect to the states (`wrt_u`) or the parameters.
+    /// The columns `cols` of the Jacobian with respect to the parameters, `n` values each in
+    /// the order of `cols`, from one pass per column, so the bits of a column are those of
+    /// the same column of the `JacP` entry. A column out of range, or a wrong input length,
+    /// fills `out` with NaN. On an error every output is NaN.
+    pub fn try_jac_p_cols(
+        &self,
+        cols: &[usize],
+        x: &[f64],
+        p: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), EvalError> {
+        if x.len() < self.n
+            || p.len() <= self.n_p
+            || out.len() != self.n * cols.len()
+            || cols.iter().any(|&c| c >= self.n_p)
+        {
+            out.fill(f64::NAN);
+            return Ok(());
+        }
+        let r = self.jac(x, p, out, cols.iter().copied(), false);
+        if r.is_err() {
+            out.fill(f64::NAN);
+        }
+        r
+    }
+
+    /// Columns of the Jacobian with respect to the states (`wrt_u`) or the parameters:
+    /// column `cols[k]` goes to the k-th block of `n` values of `out`.
     fn jac(
         &self,
         x: &[f64],
         p: &[f64],
         out: &mut [f64],
-        cols: usize,
+        cols: impl Iterator<Item = usize>,
         wrt_u: bool,
     ) -> Result<(), EvalError> {
         out.fill(0.0);
@@ -1615,7 +1642,7 @@ impl Fallback {
         let mut ps: Vec<Dual<f64>> = p.iter().take(self.n_p + 1).map(|&v| c(v)).collect();
         let mut f = vec![c(0.0); self.n];
         let mut aux = vec![c(0.0); self.n_aux];
-        for j in 0..cols {
+        for (k, j) in cols.enumerate() {
             let slot = if wrt_u { xs.get_mut(j) } else { ps.get_mut(j) };
             if let Some(s) = slot {
                 s.eps = 1.0;
@@ -1626,7 +1653,7 @@ impl Fallback {
                 s.eps = 0.0;
             }
             for (i, fi) in f.iter().enumerate() {
-                if let Some(o) = out.get_mut(i + self.n * j) {
+                if let Some(o) = out.get_mut(i + self.n * k) {
                     // `+ 0.0`: a zero derivative is +0, as in `eval::eval_entry`.
                     *o = fi.eps + 0.0;
                 }
