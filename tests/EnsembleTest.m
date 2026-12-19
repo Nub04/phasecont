@@ -164,6 +164,27 @@ classdef EnsembleTest < matlab.unittest.TestCase
                 "phasecont:ensemble:badOption");
         end
 
+        function boundsAndMaxStepsRefuseWhatIsNotARealNumber(testCase)
+            % A logical, a char, a string or a complex number used to be
+            % converted to a double (traj D6).
+            m = testCase.model(testCase.Rotation);
+            go = @(varargin) phasecont.ensemble(m, [1; 0], [], [0 1], ...
+                "Precision", "double", "Dt", 0.01, varargin{:});
+            testCase.verifyError(@() go("Bounds", true), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", 1 + 2i), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", "5"), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", 'a'), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", "5"), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", true), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", 5 + 1i), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", 'a'), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", NaN), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", NaN), "phasecont:ensemble:badOption");
+            % Real numbers still go through: a rotation never leaves radius 2.
+            r = go("Bounds", 2, "MaxSteps", 1000);
+            testCase.verifyClass(r, "phasecont.EnsembleResult");
+        end
+
         function deviceNeedsAnExplicitBackend(testCase)
             m = testCase.model(testCase.Rotation);
             testCase.verifyError(@() phasecont.ensemble(m, [1; 0], [], [0 1], ...

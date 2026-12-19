@@ -632,7 +632,8 @@ end
 
 function s = parseAssignments(lines, label)
 % A struct from lines of `name = value`. Commas and semicolons separate
-% entries on one line, # and % start a comment, and a value is a number.
+% entries on one line, # and % start a comment, and a value is a number in
+% the form the .ode lexer reads (no sign +, hex, d exponent or underscore).
 s = struct();
 for k = 1:numel(lines)
     line = strtrim(regexprep(lines(k), '[%#].*$', ''));
@@ -640,13 +641,26 @@ for k = 1:numel(lines)
         continue
     end
     parts = strtrim(split(line, [",", ";"]));
-    parts = parts(parts ~= "");
+    % An empty entry between two separators is an error. One after the last
+    % separator is not, so a line may end with a comma.
+    if ~isempty(parts) && parts(end) == ""
+        parts(end) = [];
+    end
+    if any(parts == "")
+        error("phasecont:app:badAssignment", ...
+            "%s, line %d: an entry between two separators is empty.", label, k);
+    end
     for j = 1:numel(parts)
         tok = regexp(parts(j), '^([A-Za-z_]\w*)\s*=\s*(\S+)$', "tokens", "once");
         if isempty(tok)
             error("phasecont:app:badAssignment", ...
                 "%s, line %d: expected name = number, got ""%s"".", ...
                 label, k, parts(j));
+        end
+        if isempty(regexp(tok{2}, '^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$', "once"))
+            error("phasecont:app:badAssignment", ...
+                "%s, line %d: ""%s"" is not a number in the .ode form.", ...
+                label, k, tok{2});
         end
         v = str2double(tok{2});
         if ~isfinite(v)

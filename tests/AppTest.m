@@ -218,6 +218,41 @@ classdef AppTest < matlab.unittest.TestCase
             testCase.verifyEmpty(app.T);
         end
 
+        function charIsNotANumberInTheNumericMethods(testCase)
+            % setT refuses text with badValue; the other methods used to
+            % turn a char into its character codes (app DEF-2).
+            app = testCase.makeApp(testCase.Param);
+            win = app.Window;
+            par = app.Params;
+            slice = app.Slice;
+            testCase.verifyError(@() app.setWindow('abcd'), "phasecont:app:badValue");
+            testCase.verifyError(@() app.setParameter("a", 'x'), "phasecont:app:badValue");
+            testCase.verifyError(@() app.setSlice("x", 'x'), "phasecont:app:badValue");
+            testCase.verifyError(@() app.addTrajectory('a', 'b'), "phasecont:app:badValue");
+            testCase.verifyError(@() app.findEquilibrium('a', 'b'), "phasecont:app:badValue");
+            testCase.verifyError(@() app.clickAt('a', 'b'), "phasecont:app:badValue");
+            app.setClickMode("Equilibrium");
+            testCase.verifyError(@() app.clickAt('a', 'b'), "phasecont:app:badValue");
+            testCase.verifyEqual(app.Window, win);
+            testCase.verifyEqual(app.Params, par);
+            testCase.verifyEqual(app.Slice, slice);
+            testCase.verifyEmpty(app.Items);
+        end
+
+        function numbersStillWorkInTheNumericMethods(testCase)
+            app = testCase.makeApp(testCase.Param);
+            app.setWindow([-3 3 -2 2]);
+            testCase.verifyEqual(app.Window, [-3 3 -2 2]);
+            app.setParameter("a", -2);
+            testCase.verifyEqual(app.Params, -2);
+            app.setSlice("y", 0.5);
+            testCase.verifyEqual(app.Slice(2), 0.5);
+            app.setT(1);
+            tr = app.addTrajectory(1, 1);
+            % x' = -2x, y' = -y: closed forms at t = 1.
+            testCase.verifyEqual(tr(1).X(end, :), [exp(-2) exp(-1)], RelTol = 1e-6);
+        end
+
         function stableEquilibriumGetsAFilledMarker(testCase)
             app = testCase.makeApp(testCase.Spiral);
             pt = app.findEquilibrium(0.5, 0.5);

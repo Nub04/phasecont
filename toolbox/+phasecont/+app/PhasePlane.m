@@ -178,9 +178,12 @@ classdef PhasePlane < handle
             % error phasecont:app:missingTime means T is not set.
             arguments
                 app (1,1) phasecont.app.PhasePlane
-                x (1,1) double {mustBeReal, mustBeFinite}
-                y (1,1) double {mustBeReal, mustBeFinite}
+                x (1,1) {mustBeReal, mustBeFinite}
+                y (1,1) {mustBeReal, mustBeFinite}
             end
+            plainNumbers(x, y);
+            x = double(x);
+            y = double(y);
             if app.View ~= "ode"
                 tr = app.iterateFrom(x, y);
                 return
@@ -231,9 +234,12 @@ classdef PhasePlane < handle
             % failure to converge raises the engine error.
             arguments
                 app (1,1) phasecont.app.PhasePlane
-                x (1,1) double {mustBeReal, mustBeFinite}
-                y (1,1) double {mustBeReal, mustBeFinite}
+                x (1,1) {mustBeReal, mustBeFinite}
+                y (1,1) {mustBeReal, mustBeFinite}
             end
+            plainNumbers(x, y);
+            x = double(x);
+            y = double(y);
             if app.View ~= "ode"
                 pt = app.fixedPointFrom(x, y);
                 return
@@ -257,8 +263,10 @@ classdef PhasePlane < handle
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 name (1,1) string
-                value (1,1) double {mustBeReal, mustBeFinite}
+                value (1,1) {mustBeReal, mustBeFinite}
             end
+            plainNumbers(value);
+            value = double(value);
             idx = find(app.Model.Parameters == name, 1);
             if isempty(idx)
                 error("phasecont:app:unknownParameter", ...
@@ -281,8 +289,10 @@ classdef PhasePlane < handle
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 name (1,1) string
-                value (1,1) double {mustBeReal, mustBeFinite}
+                value (1,1) {mustBeReal, mustBeFinite}
             end
+            plainNumbers(value);
+            value = double(value);
             idx = app.variableIndex(name);
             app.Slice(idx) = value;
             app.refreshControls();
@@ -317,8 +327,10 @@ classdef PhasePlane < handle
             % the display only.
             arguments
                 app (1,1) phasecont.app.PhasePlane
-                window (1,4) double {mustBeReal, mustBeFinite}
+                window (1,4) {mustBeReal, mustBeFinite}
             end
+            plainNumbers(window);
+            window = double(window);
             if window(1) >= window(2) || window(3) >= window(4)
                 error("phasecont:app:badWindow", ...
                     "The view needs xlo < xhi and ylo < yhi.");
@@ -1536,5 +1548,15 @@ catch err
         rethrow(err)
     end
     c = [];
+end
+end
+
+function plainNumbers(varargin)
+% Refuses text in a place that takes numbers. An arguments block turns a
+% char into its character codes, so the check runs before the value is used.
+for k = 1:numel(varargin)
+    if ischar(varargin{k}) || isstring(varargin{k})
+        error("phasecont:app:badValue", "A number is needed, not text.");
+    end
 end
 end

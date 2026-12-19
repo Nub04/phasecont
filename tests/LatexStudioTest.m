@@ -127,6 +127,28 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Digits, 6);
         end
 
+        function digitsNaNIsATypedError(testCase)
+            % NaN used to raise MATLAB:string:CannotConvertMissingElementToChar
+            % (app DEF-3). The field keeps its last value.
+            app = testCase.makeApp();
+            app.setDigits(6);
+            testCase.verifyError(@() app.setDigits(NaN), "phasecont:latex:badDigits");
+            testCase.verifyEqual(app.Digits, 6);
+        end
+
+        function digitsRangeIsCheckedAtInsert(testCase)
+            testCase.assumeGateway();
+            app = testCase.makeApp();
+            app.setDigits(0);
+            testCase.verifyEqual(app.Digits, 0);
+            testCase.verifyError(@() app.insertTable(testCase.epBranch()), ...
+                "phasecont:latex:badDigits");
+            app.setDigits(18);
+            testCase.verifyEqual(app.Digits, 18);
+            testCase.verifyError(@() app.insertTable(testCase.epBranch()), ...
+                "phasecont:latex:badDigits");
+        end
+
         function insertNeedsDigits(testCase)
             app = testCase.makeApp();
             before = app.Source;

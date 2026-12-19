@@ -103,8 +103,8 @@ arguments
     options.Rtol = []
     options.Atol = []
     options.Hmax = []
-    options.MaxSteps double {mustBeScalarOrEmpty} = []
-    options.Bounds (1,1) double = Inf
+    options.MaxSteps {mustBeScalarOrEmpty} = []
+    options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
 end
@@ -164,16 +164,22 @@ elseif isempty(options.MaxSteps)
     maxSteps = 100000;
 else
     maxSteps = options.MaxSteps;
+    if ~isnumeric(maxSteps)
+        error("phasecont:ensemble:badOption", ...
+            "MaxSteps must be an integer from 1 to %d.", intmax("uint32"));
+    end
+    maxSteps = double(maxSteps);
     if ~(isreal(maxSteps) && maxSteps >= 1 && maxSteps == fix(maxSteps) ...
             && maxSteps <= double(intmax("uint32")))
         error("phasecont:ensemble:badOption", ...
             "MaxSteps must be an integer from 1 to %d.", intmax("uint32"));
     end
 end
-if ~(options.Bounds > 0)
+if ~(isnumeric(options.Bounds) && isreal(options.Bounds) && options.Bounds > 0)
     error("phasecont:ensemble:badOption", ...
         "Bounds must be positive; Inf turns the test off.");
 end
+options.Bounds = double(options.Bounds);
 stack = options.StackLayout;
 if ~any(stack == ["member" "warp" "auto"])
     error("phasecont:ensemble:badOption", ...
