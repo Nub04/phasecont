@@ -1074,6 +1074,52 @@ classdef ClassifyTest < matlab.unittest.TestCase
             testCase.verifyError(@() classify(bd), "phasecont:branch:noJacobian");
         end
 
+        function tdplotRefusesCycleCurveAndMapBranches(testCase)
+            % Branch.tdplot has no Jacobian along an LC branch or a curve, so
+            % it raises phasecont:branch:noJacobian and draws nothing. The
+            % Henon LP and PD curves are map branches.
+            m = testCase.model("par a=1,b=1.2" + newline + ...
+                "x'=a-(b+1)*x+x^2*y" + newline + "y'=b*x-x^2*y" + newline + ...
+                "done" + newline);
+            eq = phasecont.equilibrium(m, [1 1.2]);
+            ep = phasecont.continuation(m, eq, Free = "b", Bounds = [0.5 4]);
+            h = ep.points("H");
+            testCase.assertNotEmpty(h);
+            lc = phasecont.continuation(m, h(1), Type = "LC", Free = "b", ...
+                NTST = 20, NCOL = 4, Bounds = [1.5 3], MaxSteps = 10);
+            testCase.verifyEqual(lc.Type, "LC");
+            mh = testCase.model(testCase.Henon);
+            b = 0.3;
+            x = (-(1 - b) + sqrt((1 - b)^2 + 0.8)) / 0.4;
+            eh = phasecont.equilibrium(mh, [x b*x] + 0.01, ...
+                Params = struct(a = 0.2, b = b));
+            up = phasecont.continuation(mh, eh, Free = "a", Direction = 1, ...
+                Hmax = 0.05, MaxSteps = 1000, Bounds = [-1 0.5]);
+            down = phasecont.continuation(mh, eh, Free = "a", Direction = -1, ...
+                Hmax = 0.05, MaxSteps = 100);
+            lp = phasecont.continuation(mh, down.points("LP"), Type = "LP", ...
+                Free = ["a" "b"], Bounds = [0.1 0.6]);
+            pd = phasecont.continuation(mh, up.points("PD"), Type = "PD", ...
+                Free = ["a" "b"], Bounds = [0.1 0.6]);
+            md = testCase.model(testCase.Hutchinson);
+            bd = phasecont.continuation(md, 1, Free = "r", ...
+                Roots = struct(N = 30, ReMin = -0.5), Bounds = [1.2 2.0], ...
+                Direction = 1, Hmax = 0.05);
+            hc = phasecont.continuation(md, bd.points("H"), Type = "H", ...
+                Free = ["r" "tau"], Bounds = [0.5 3], Hmax = 0.05, Direction = 1);
+            branches = {lc, lp, pd, hc};
+            types = ["LC" "LP" "PD" "H"];
+            for k = 1:numel(branches)
+                testCase.verifyEqual(branches{k}.Type, types(k));
+                f = figure(Visible = "off");
+                testCase.addTeardown(@() close(f, "force"));
+                ax = axes(f);
+                testCase.verifyError(@() tdplot(branches{k}, Parent = ax), ...
+                    "phasecont:branch:noJacobian", types(k));
+                testCase.verifyEmpty(ax.Children, types(k));
+            end
+        end
+
         function branchBadTolIsRefused(testCase)
             br = testCase.henonBranch();
             for tol = [-1e-9 1 NaN Inf]

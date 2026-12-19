@@ -10,6 +10,32 @@ classdef PlotTest < matlab.unittest.TestCase
             "z'=x*y-b*z" + newline + "done" + newline
         Fold = "par a=-1" + newline + "x'=a+x^2" + newline + ...
             "init x=1" + newline + "done" + newline
+        Bautin = "par b1=-0.25,b2=1,g=0.5" + newline + ...
+            "x'=(b1+b2*(x^2+y^2)-(x^2+y^2)^2)*x-(1+g*(x^2+y^2))*y" + newline + ...
+            "y'=(1+g*(x^2+y^2))*x+(b1+b2*(x^2+y^2)-(x^2+y^2)^2)*y" + newline + ...
+            "init x=0.7,y=0" + newline + "done" + newline
+        Rossler = "par a=0.2,b=0.2,c=2.5" + newline + ...
+            "x'=-y-z" + newline + "y'=x+a*y" + newline + ...
+            "z'=b+z*(x-c)" + newline + "init x=0,y=0,z=0" + newline + ...
+            "done" + newline
+        Sandstede = "par a=-0.25,b=1,c=-2,mu=0,mut=0,alpha=0,beta=0,gamma=0" + newline + ...
+            "x'=a*x+b*y-a*x^2+(mut-alpha*z)*x*(2-3*x)" + newline + ...
+            "y'=b*x+a*y-1.5*b*x^2-1.5*a*x*y-2*y*(mut-alpha*z)" + newline + ...
+            "z'=c*z+mu*x+gamma*x*z+alpha*beta*(x^2*(1-x)-y^2)" + newline + ...
+            "init x=0,y=0,z=0" + newline + "done" + newline
+        Hutch = "par r=1.3,tau=1" + newline + ...
+            "x'=r*x*(1-delay(x,tau))" + newline + "done" + newline
+        Osc = "par mu=0.3, tau=1.3272372818926783" + newline + ...
+            "x'=-delay(x,tau)+mu*x*(1-x^2-delay(x,tau)^2)" + newline + ...
+            "done" + newline
+        OscTauH = 1.3272372818926783
+        OscOmegaH = 0.9539392014169457
+        Henon = "par a=1.4, b=0.3" + newline + "init x=0, y=0" + newline + ...
+            "x(t+1)=1-a*x^2+y" + newline + "y(t+1)=b*x" + newline + ...
+            "done" + newline
+        HenonAuto = "par a=0.69, b=0.5" + newline + "init x=0.3, y=0.3" + newline + ...
+            "x(t+1)=y" + newline + "y(t+1)=a-b*x-y^2" + newline + ...
+            "done" + newline
     end
 
     properties
@@ -64,6 +90,43 @@ classdef PlotTest < matlab.unittest.TestCase
             fig = figure(Visible = "off");
             testCase.addTeardown(@() close(fig, "force"));
             ax = axes(fig);
+        end
+
+        function m = modelFromSource(testCase, text)
+            m = phasecont.Model.fromSource(text, Evaluator = "jit");
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function ln = verifyCurveLine(testCase, br, type)
+            % The branch plots as one solid "pc-curve" line whose data are
+            % the two columns of Alpha, with the free names as axis labels.
+            testCase.verifyEqual(br.Type, type);
+            testCase.assertSize(br.Alpha, [size(br.Alpha, 1) 2]);
+            testCase.assertGreaterThan(size(br.Alpha, 1), 5);
+            testCase.assertLessThan(size(br.Alpha, 1), 1000);
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            ln = findobj(ax, "Tag", "pc-curve");
+            testCase.assertNumElements(ln, 1);
+            testCase.verifyEqual(ln.XData(:), br.Alpha(:, 1));
+            testCase.verifyEqual(ln.YData(:), br.Alpha(:, 2));
+            testCase.verifyEqual(string(ln.LineStyle), "-");
+            testCase.verifyEqual(string(ax.XLabel.String), br.Free(1));
+            testCase.verifyEqual(string(ax.YLabel.String), br.Free(2));
+        end
+
+        function verifyRunsCover(testCase, ax, alpha, y)
+            % Every vertex of the stability lines is a row (alpha, y) and
+            % every row is on some line. Runs share their end points.
+            ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
+            testCase.assertNotEmpty(ln);
+            pts = zeros(0, 2);
+            for k = 1:numel(ln)
+                pts = [pts; ln(k).XData(:) ln(k).YData(:)]; %#ok<AGROW>
+            end
+            rows = [alpha(:) y(:)];
+            testCase.verifyTrue(all(ismember(pts, rows, "rows")));
+            testCase.verifyTrue(all(ismember(rows, pts, "rows")));
         end
     end
 
@@ -275,6 +338,199 @@ classdef PlotTest < matlab.unittest.TestCase
             h = plot(phasecont.Branch(), Parent = ax);
             testCase.verifyEmpty(h);
             testCase.verifyEmpty(ax.Children);
+        end
+
+        % One test per branch type (hardening item B1). The reference of a
+        % curve is a closed form or a value from a pc-cli run kept in the
+        % older tests; the line data must equal the branch columns.
+
+        function plotLpcCurveOfTheBautinModel(testCase)
+            m = testCase.modelFromSource(testCase.Bautin);
+            eq = phasecont.equilibrium(m, [0 0]);
+            ep = phasecont.continuation(m, eq, Free = "b1", Bounds = [-1 1]);
+            h = ep.points("H");
+            testCase.assertNotEmpty(h);
+            lc = phasecont.continuation(m, h(1), Type = "LC", Free = "b1", ...
+                NTST = 40, NCOL = 4, Bounds = [-0.3 0.1], MaxSteps = 400);
+            lpc = lc.points("LPC");
+            testCase.assertNumElements(lpc, 1);
+            c = phasecont.continuation(m, lpc, Type = "LPC", Free = ["b1" "b2"], ...
+                Bounds = [0.5 1.5], Hmax = 0.05, MaxNewton = 15);
+            ln = testCase.verifyCurveLine(c, "LPC");
+            % The LPC curve of the Bautin model is b1 = -b2^2/4.
+            testCase.verifyLessThan(max(abs(ln.XData(:) + ln.YData(:).^2/4)), 1e-8);
+        end
+
+        function plotPdCurveOfTheRosslerSystem(testCase)
+            m = testCase.modelFromSource(testCase.Rossler);
+            eq = phasecont.equilibrium(m, [0 -0.08 0.08], ...
+                Params = struct(a = 0.01, b = 0.2, c = 2.5));
+            ep = phasecont.continuation(m, eq, Free = "a", Bounds = [0 0.4]);
+            h = ep.points("H");
+            testCase.assertNotEmpty(h);
+            lc = phasecont.continuation(m, h(1), Type = "LC", Free = "a", ...
+                NTST = 40, NCOL = 4, Bounds = [0.02 0.4], MaxSteps = 400);
+            flip = lc.points("PD");
+            testCase.assertNumElements(flip, 1);
+            pd = phasecont.continuation(m, flip, Type = "PD", Free = ["c" "a"], ...
+                Bounds = sort([0.25, 2*flip.P(1) - 0.25]), ...
+                Direction = sign(0.25 - flip.P(1)), MaxNewton = 15, Hmax = 0.05);
+            ln = testCase.verifyCurveLine(pd, "PD");
+            % The pc-cli value of the curve at a = 0.25 is c = 2.2814357594.
+            testCase.verifyEqual(ln.YData(end), 0.25, AbsTol = 1e-10);
+            testCase.verifyEqual(ln.XData(end), 2.2814357594, AbsTol = 1e-6);
+        end
+
+        function plotNsCurveOfTheAutoHenonMap(testCase)
+            m = testCase.modelFromSource(testCase.HenonAuto);
+            y = (-1.5 + sqrt(1.5^2 + 4*0.69)) / 2;
+            eq = phasecont.equilibrium(m, [y y] + 0.01);
+            br = phasecont.continuation(m, eq, Free = "b", Direction = 1, ...
+                Hmax = 0.05, MaxSteps = 1000, Bounds = [0 1.5]);
+            ns = br.points("NS");
+            testCase.assertNumElements(ns, 1);
+            c = phasecont.continuation(m, ns, Type = "NS", Free = ["b" "a"], ...
+                Bounds = [-0.5 2.5]);
+            ln = testCase.verifyCurveLine(c, "NS");
+            % The NS curve of x(t+1) = y, y(t+1) = a - b x - y^2 is b = 1.
+            testCase.verifyEqual(ln.XData(:), ones(numel(ln.XData), 1), AbsTol = 1e-8);
+        end
+
+        function plotHomCurveOfSandstedesModel(testCase)
+            m = testCase.modelFromSource(testCase.Sandstede);
+            % The orbit homoclinic to the origin at b = 1, mu = mut = alpha = 0:
+            % x = 1 - w^2, y = -w (1 - w^2), w' = (1 - w^2)(1 - a w)/2.
+            a = -0.25;
+            f = @(~, w) (1 - w.^2) .* (1 - a*w) / 2;
+            o = odeset(RelTol = 1e-12, AbsTol = 1e-14);
+            ts = linspace(0, 10, 2001).';
+            [~, wp] = ode45(f, ts, 0, o);
+            [~, wm] = ode45(f, -ts, 0, o);
+            t = [-flipud(ts(2:end)); ts];
+            w = [flipud(wm(2:end)); wp];
+            start = struct(t = t, x = [1 - w.^2, -w.*(1 - w.^2), zeros(size(w))], ...
+                p = struct(a = a, b = 1, c = -2));
+            hom = phasecont.continuation(m, start, Type = "HOM", ...
+                Free = ["mut" "a"], NTST = 160, NCOL = 4, ...
+                Bounds = [-0.26 0.26], Hmax = 0.05, MaxNewton = 15);
+            ln = testCase.verifyCurveLine(hom, "HOM");
+            % Along the curve mut stays at 0 (the model's own symmetry), and
+            % a runs to the bound 0.26.
+            testCase.verifyLessThan(max(abs(ln.XData)), 1e-6);
+            testCase.verifyEqual(abs(ln.YData(end)), 0.26, AbsTol = 1e-8);
+        end
+
+        function plotDelayEquilibriumBranch(testCase)
+            m = testCase.modelFromSource(testCase.Hutch);
+            br = phasecont.continuation(m, 1, Free = "r", ...
+                Roots = struct(N = 30, ReMin = -0.5), Bounds = [1.2 2.0], ...
+                Direction = 1, Hmax = 0.05);
+            testCase.assertEqual(br.Type, "EP");
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            % The equilibrium of x' = r x (1 - x(t-1)) is x = 1 for every r.
+            testCase.verifyRunsCover(ax, br.Alpha, br.U(:, 1));
+            ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
+            for k = 1:numel(ln)
+                testCase.verifyEqual(ln(k).YData, ones(size(ln(k).YData)), AbsTol = 1e-10);
+            end
+            % The Hopf point is r = pi/2, marked at (pi/2, 1).
+            mk = findobj(ax, "Tag", "pc-special");
+            tx = findobj(ax, "Tag", "pc-label");
+            testCase.assertNumElements(mk, 1);
+            testCase.verifyEqual(mk.XData, pi/2, AbsTol = 1e-9);
+            testCase.verifyEqual(mk.YData, 1, AbsTol = 1e-10);
+            testCase.verifyEqual(string(tx.String), br.Specials.Label);
+            testCase.verifyEqual(string(ax.XLabel.String), "r");
+            % Stable below the Hopf value and unstable above it. A run ends on
+            % the first point of the next run, at most one step (Hmax = 0.05) off.
+            st = findobj(ax, "Tag", "pc-stable");
+            un = findobj(ax, "Tag", "pc-unstable");
+            testCase.assertNotEmpty(st);
+            testCase.assertNotEmpty(un);
+            testCase.verifyLessThanOrEqual(max([st.XData]), pi/2 + 0.05);
+            testCase.verifyGreaterThanOrEqual(min([un.XData]), pi/2 - 0.05);
+        end
+
+        function plotDelayCycleBranch(testCase)
+            m = testCase.modelFromSource(testCase.Osc);
+            br = phasecont.continuation(m, 0, Type = "LC", Free = "tau", ...
+                Params = struct(mu = 0.3, tau = testCase.OscTauH), ...
+                Omega = testCase.OscOmegaH, NTST = 20, NCOL = 4, Eps = 0.05, ...
+                MaxNewton = 30, Hmax = 0.5, MaxSteps = 500, Direction = 1, ...
+                Bounds = [1 pi/2]);
+            testCase.assertEqual(br.Type, "LC");
+            testCase.assertGreaterThan(numel(br.Alpha), 3);
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            % One state: the max and the min of the orbit are those of U.
+            ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
+            testCase.assertNotEmpty(ln);
+            pts = zeros(0, 2);
+            for k = 1:numel(ln)
+                pts = [pts; ln(k).XData(:) ln(k).YData(:)]; %#ok<AGROW>
+            end
+            testCase.verifyTrue(all(ismember( ...
+                [br.Alpha max(br.U, [], 2)], pts, "rows")));
+            testCase.verifyTrue(all(ismember( ...
+                [br.Alpha min(br.U, [], 2)], pts, "rows")));
+            testCase.verifyTrue(all(ismember(pts, [ ...
+                [br.Alpha max(br.U, [], 2)]; [br.Alpha min(br.U, [], 2)]], "rows")));
+            % At tau = pi/2 the cycle is x = cos t, with max 1 and min -1.
+            testCase.verifyEqual(br.Alpha(end), pi/2, AbsTol = 1e-8);
+            testCase.verifyEqual(max(br.U(end, :)), 1, AbsTol = 1e-4);
+            testCase.verifyEqual(min(br.U(end, :)), -1, AbsTol = 1e-4);
+            testCase.verifyEqual(string(ax.XLabel.String), "tau");
+        end
+
+        function plotDelayHopfCurve(testCase)
+            m = testCase.modelFromSource(testCase.Hutch);
+            eq = phasecont.continuation(m, 1, Free = "r", ...
+                Roots = struct(N = 30, ReMin = -0.5), Bounds = [1.2 2.0], ...
+                Direction = 1, Hmax = 0.05);
+            c = phasecont.continuation(m, eq.points("H"), Type = "H", ...
+                Free = ["r" "tau"], Bounds = [0.5 3], Hmax = 0.05, Direction = 1);
+            ln = testCase.verifyCurveLine(c, "H");
+            % The Hopf curve of x' = r x (1 - x(t - tau)) is r tau = pi/2.
+            testCase.verifyEqual(ln.XData(:) .* ln.YData(:), ...
+                (pi/2) * ones(numel(ln.XData), 1), AbsTol = 1e-8);
+        end
+
+        function plotMapEquilibriumBranch(testCase)
+            m = testCase.modelFromSource(testCase.Henon);
+            b = 0.3;
+            x0 = (-(1 - b) + sqrt((1 - b)^2 + 0.8)) / 0.4;
+            eq = phasecont.equilibrium(m, [x0 b*x0] + 0.01, ...
+                Params = struct(a = 0.2, b = b));
+            br = phasecont.continuation(m, eq, Free = "a", Direction = 1, ...
+                Hmax = 0.05, MaxSteps = 1000, Bounds = [-1 0.5]);
+            testCase.assertEqual(br.Type, "EP");
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            % The fixed point solves a x^2 + (1 - b) x - 1 = 0.
+            a = br.Alpha;
+            x = (-(1 - b) + sqrt((1 - b)^2 + 4*a)) ./ (2*a);
+            testCase.verifyEqual(br.U(:, 1), x, AbsTol = 1e-8);
+            testCase.verifyRunsCover(ax, a, br.U(:, 1));
+            mk = findobj(ax, "Tag", "pc-special");
+            testCase.assertNumElements(mk, numel(br.Specials));
+        end
+
+        function plotMapLpCurve(testCase)
+            m = testCase.modelFromSource(testCase.Henon);
+            b = 0.3;
+            x0 = (-(1 - b) + sqrt((1 - b)^2 + 0.8)) / 0.4;
+            eq = phasecont.equilibrium(m, [x0 b*x0] + 0.01, ...
+                Params = struct(a = 0.2, b = b));
+            down = phasecont.continuation(m, eq, Free = "a", Direction = -1, ...
+                Hmax = 0.05, MaxSteps = 100);
+            lp = down.points("LP");
+            testCase.assertSize(lp, [1 1]);
+            c = phasecont.continuation(m, lp, Type = "LP", Free = ["a" "b"], ...
+                Bounds = [0.1 0.6]);
+            ln = testCase.verifyCurveLine(c, "LP");
+            % The fold curve of the Henon map is a = -(1 - b)^2/4.
+            testCase.verifyEqual(ln.XData(:), -(1 - ln.YData(:)).^2/4, AbsTol = 1e-8);
         end
     end
 end
