@@ -75,6 +75,47 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.File, file);
         end
 
+        function emojiFileKeepsItsBytesThroughOpenAndSave(testCase)
+            % U+1F600 is the UTF-8 bytes F0 9F 98 80 and the code units
+            % 55357 56832; fileread turned it into the code unit 26.
+            emoji = uint8([240 159 152 128]);
+            bytes = [uint8(char("% smile ")), emoji, uint8(char(newline)), uint8(char("\end{document}")), uint8(char(newline))];
+            src = fullfile(testCase.Dir, "emoji.tex");
+            fid = fopen(src, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(src);
+            units = double(char(app.Source));
+            at = strfind(units, [55357 56832]);
+            testCase.verifyNotEmpty(at);
+            testCase.verifyEmpty(find(units == 26, 1));
+            out = fullfile(testCase.Dir, "emoji_out.tex");
+            app.saveFile(out);
+            fid = fopen(out, "r");
+            back = fread(fid, Inf, "*uint8")';
+            fclose(fid);
+            testCase.verifyEqual(back, bytes);
+        end
+
+        function bomFileKeepsItsBytesThroughOpenAndSave(testCase)
+            % 1.0.0 read the file with fileread and kept a leading byte order
+            % mark (bytes EF BB BF); the bytes must be the same after save.
+            bytes = [uint8([239 187 191]), uint8(char("\end{document}")), uint8(char(newline))];
+            src = fullfile(testCase.Dir, "bom.tex");
+            fid = fopen(src, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(src);
+            out = fullfile(testCase.Dir, "bom_out.tex");
+            app.saveFile(out);
+            fid = fopen(out, "r");
+            back = fread(fid, Inf, "*uint8")';
+            fclose(fid);
+            testCase.verifyEqual(back, bytes);
+        end
+
         function openMissingFileFails(testCase)
             app = testCase.makeApp();
             testCase.verifyError( ...
@@ -102,6 +143,28 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyTrue(isnan(app.Digits));
             app.setDigits(6);
             testCase.verifyEqual(app.Digits, 6);
+        end
+
+        function digitsNaNIsATypedError(testCase)
+            % NaN used to raise MATLAB:string:CannotConvertMissingElementToChar
+            % (app DEF-3). The field keeps its last value.
+            app = testCase.makeApp();
+            app.setDigits(6);
+            testCase.verifyError(@() app.setDigits(NaN), "phasecont:latex:badDigits");
+            testCase.verifyEqual(app.Digits, 6);
+        end
+
+        function digitsRangeIsCheckedAtInsert(testCase)
+            testCase.assumeGateway();
+            app = testCase.makeApp();
+            app.setDigits(0);
+            testCase.verifyEqual(app.Digits, 0);
+            testCase.verifyError(@() app.insertTable(testCase.epBranch()), ...
+                "phasecont:latex:badDigits");
+            app.setDigits(18);
+            testCase.verifyEqual(app.Digits, 18);
+            testCase.verifyError(@() app.insertTable(testCase.epBranch()), ...
+                "phasecont:latex:badDigits");
         end
 
         function insertNeedsDigits(testCase)

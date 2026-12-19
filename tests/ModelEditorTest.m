@@ -129,6 +129,49 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Model.Init, [1; 0]);
         end
 
+        function valueBoxesRefuseWhatDotOdeRefuses(testCase)
+            % The .ode lexer refuses 0x10, +3 and 1d3 as numbers (model D7,
+            % probes T12, T12c, T12d), and an empty entry between two commas
+            % has no meaning. The value boxes give the same verdict, as
+            % phasecont:app:badAssignment.
+            for text = ["0x10" "+3" "1d3"]
+                src = "par w=" + text + newline + "x'=y" + newline + ...
+                    "y'=-w*x" + newline + "init x=1,y=0" + newline + "done" + newline;
+                testCase.verifyThat(@() phasecont.Model.fromSource(src), ...
+                    matlab.unittest.constraints.Throws(?MException), text);
+            end
+            bad = ["w = 0x10" "w = +3" "w = 1d3" "w = 2,,c = 0.1" "w = 1_0" ...
+                "w = 1.2.3" "w = 1e"];
+            for text = bad
+                app = testCase.filled();
+                app.setParameters(text);
+                testCase.verifyFalse(app.check(), text);
+                testCase.verifyEqual(testCase.idsOf(app), ...
+                    "phasecont:app:badAssignment", text);
+                app = testCase.filled();
+                app.setInitial(replace(text, "w", "x"));
+                testCase.verifyFalse(app.check(), text);
+                testCase.verifyEqual(testCase.idsOf(app), ...
+                    "phasecont:app:badAssignment", text);
+            end
+        end
+
+        function valueBoxesStillTakeOrdinaryNumbers(testCase)
+            good = ["w = 2" "w = -2" "w = .5" "w = 2." "w = 2e1" "w = 2E+1" ...
+                "w = 2e-1" "w = 1e-400"];
+            expected = [2 -2 0.5 2 20 20 0.2 0];
+            for k = 1:numel(good)
+                app = testCase.filled();
+                app.setParameters(good(k) + newline + "c = 0.1");
+                testCase.verifyTrue(app.check(), good(k));
+                testCase.verifyEqual(app.Model.ParameterValues(app.Model.Parameters == "w"), expected(k), good(k));
+            end
+            % A trailing separator is not an empty entry.
+            app = testCase.filled();
+            app.setParameters("w = 2, c = 0.1,");
+            testCase.verifyTrue(app.check());
+        end
+
         function aMissingInitialValueIsADiagnosticNotAZero(testCase)
             app = testCase.makeApp();
             app.setEquations(testCase.Equations);
@@ -342,6 +385,25 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             ref = phasecont.Model(f);
             testCase.addTeardown(@() delete(ref));
             testCase.verifyEqual(app.Model.SourceSha256, ref.SourceSha256);
+        end
+
+        function openFileKeepsAnEmojiInAComment(testCase)
+            % U+1F600 is the UTF-8 bytes F0 9F 98 80 and the code units
+            % 55357 56832.
+            f = fullfile(testCase.Dir, "emoji.ode");
+            body = char(testCase.OscFile);
+            bytes = [uint8(char("# smile ")), uint8([240 159 152 128]), uint8(char(newline)), ...
+                uint8(body)];
+            fid = fopen(f, "w");
+            fwrite(fid, bytes, "uint8");
+            fclose(fid);
+            app = testCase.makeApp();
+            app.openFile(f);
+            units = double(char(app.Source));
+            testCase.verifyNotEmpty(strfind(units, [55357 56832]));
+            testCase.verifyEmpty(find(units == 26, 1));
+            testCase.verifyEqual(units(1:10), [double('# smile ') 55357 56832]);
+            testCase.verifyNotEmpty(app.Model);
         end
 
         function openFileNamesAnOdeErrorByFile(testCase)

@@ -31,6 +31,7 @@ classdef EnsembleTest < matlab.unittest.TestCase
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
             testCase.assumeTrue( ...
                 isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
@@ -161,6 +162,27 @@ classdef EnsembleTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.ensemble(m, [1; 0], [], [0 1], ...
                 Precision = "double", Dt = 0.01, Bounds = -1), ...
                 "phasecont:ensemble:badOption");
+        end
+
+        function boundsAndMaxStepsRefuseWhatIsNotARealNumber(testCase)
+            % A logical, a char, a string or a complex number used to be
+            % converted to a double (traj D6).
+            m = testCase.model(testCase.Rotation);
+            go = @(varargin) phasecont.ensemble(m, [1; 0], [], [0 1], ...
+                "Precision", "double", "Dt", 0.01, varargin{:});
+            testCase.verifyError(@() go("Bounds", true), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", 1 + 2i), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", "5"), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", 'a'), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", "5"), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", true), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", 5 + 1i), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", 'a'), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("MaxSteps", NaN), "phasecont:ensemble:badOption");
+            testCase.verifyError(@() go("Bounds", NaN), "phasecont:ensemble:badOption");
+            % Real numbers still go through: a rotation never leaves radius 2.
+            r = go("Bounds", 2, "MaxSteps", 1000);
+            testCase.verifyClass(r, "phasecont.EnsembleResult");
         end
 
         function deviceNeedsAnExplicitBackend(testCase)
@@ -657,6 +679,76 @@ classdef EnsembleTest < matlab.unittest.TestCase
             f = testCase.verifyWarningFree(@() fast.refine(1));
             testCase.verifyEqual(f.Label.Math, "exact");
             testCase.verifyEqual(f.Label.Backend, "cpu");
+        end
+
+        % ---- cancel and hook errors (hardening item B5) ----
+
+        % The hook fixture cancels the run at its second poll, as Ctrl+C
+        % would. References: the call made before the cancelled run, and the
+        % closed form cos(t) of the rotation (RK4 with Dt = 1e-3 has a global
+        % error of order Dt^4 times t, far below 1e-9).
+        function aCancelOnTheSecondPollRaisesCancelledAndFreesTheRun(testCase)
+            m = testCase.model(testCase.Rotation);
+            small = @() phasecont.ensemble(m, [1 0 0.5; 0 1 -2], [], [0 1], ...
+                Backend = "cpu", Precision = "double", Dt = 1e-3);
+            before = small();
+            theta = linspace(0, 2 * pi, 20000);
+            x0 = [cos(theta); sin(theta)];
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            polls = 0;
+            cancelled = false;
+            id = uint64(0);
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyError(@() phasecont.ensemble(m, x0, [], [0 50], ...
+                Backend = "cpu", Precision = "double", Dt = 1e-3), ...
+                "phasecont:ensemble:cancelled");
+            phasecont.internal.pollHook([]);
+            testCase.assertTrue(cancelled, "the run ended before its second poll");
+            testCase.assertNotEqual(id, uint64(0));
+            testCase.verifyGreaterThanOrEqual(polls, 3);
+            testCase.verifyError(@() pckern("ens_poll", id), ...
+                "phasecont:engine:badHandle");
+
+            after = small();
+            testCase.verifyEqual(after.States, before.States, AbsTol = 0);
+            testCase.verifyEqual(after.Times, before.Times, AbsTol = 0);
+            testCase.verifyLessThan(abs(after.Final(1, 1) - cos(1)), 1e-9);
+            testCase.verifyLessThan(abs(after.Final(2, 1) + sin(1)), 1e-9);
+            testCase.verifyLessThan(abs(after.Final(1, 3) - (0.5 * cos(1) - 2 * sin(1))), 1e-9);
+            testCase.verifyLessThan(abs(after.Final(2, 3) - (-0.5 * sin(1) - 2 * cos(1))), 1e-9);
+
+            function hook(ens, st)
+                polls = polls + 1;
+                id = ens.Id;
+                if polls == 2 && st.state == "running"
+                    cancelled = true;
+                    ens.cancel();
+                end
+            end
+        end
+
+        function aHookErrorInAnEnsembleRunKeepsItsIdAndFreesTheRun(testCase)
+            m = testCase.model(testCase.Rotation);
+            small = @() phasecont.ensemble(m, [1 0; 0 1], [], [0 1], ...
+                Backend = "cpu", Precision = "double", Dt = 1e-3);
+            before = small();
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            id = uint64(0);
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyError(@() phasecont.ensemble(m, [1 0; 0 1], [], [0 50], ...
+                Backend = "cpu", Precision = "double", Dt = 1e-3), ...
+                "EnsembleTest:hookBoom");
+            phasecont.internal.pollHook([]);
+            testCase.assertNotEqual(id, uint64(0));
+            testCase.verifyError(@() pckern("ens_poll", id), ...
+                "phasecont:engine:badHandle");
+            after = small();
+            testCase.verifyEqual(after.States, before.States, AbsTol = 0);
+
+            function hook(ens, ~)
+                id = ens.Id;
+                error("EnsembleTest:hookBoom", "hook boom");
+            end
         end
     end
 end

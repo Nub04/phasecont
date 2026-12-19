@@ -130,6 +130,30 @@ classdef MapIterateTest < matlab.unittest.TestCase
                 "phasecont:engine:badProblem");
         end
 
+        % The most one run can iterate is 1e6 steps (1e6 + 1 rows); the
+        % rows at the start, the middle and the end equal a loop.
+        function theLargestRunEqualsALoopAtThreeRows(testCase)
+            m = testCase.model(MapRefusalTest.Logistic);
+            r = 3.99;
+            tr = phasecont.simulate(m, 0.2, [0 1e6], Params = struct("r", r));
+            testCase.verifyEqual(tr.Stop, "End");
+            testCase.verifySize(tr.X, [1e6 + 1, 1]);
+            x = 0.2;
+            mid = NaN;
+            for k = 1:1e6
+                x = (r * x) * (1 - x);
+                if k == 5e5
+                    mid = x;
+                end
+            end
+            testCase.verifyEqual(tr.X(1), 0.2);
+            testCase.verifyEqual(tr.X(5e5 + 1), mid);
+            testCase.verifyEqual(tr.X(end), x);
+            testCase.verifyError( ...
+                @() phasecont.simulate(m, 0.2, [0 1e6 + 1]), ...
+                "phasecont:engine:badProblem");
+        end
+
         function anOverflowStopsTheRunEarly(testCase)
             m = testCase.model(testCase.Square);
             lastwarn("");

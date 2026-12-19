@@ -17,6 +17,27 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             newline + "@ xp=x" + newline + "done" + newline
     end
 
+    properties (Constant)
+        % Models of the accuracy and edge tests (hardening item B4).
+        Logistic = "x'=x*(1-x)" + newline + "init x=0.01" + newline + ...
+            "done" + newline
+        Lotka = "par a=1,b=1,c=1,d=1" + newline + "x'=a*x-b*x*y" + ...
+            newline + "y'=-c*y+d*x*y" + newline + "init x=2,y=1" + ...
+            newline + "done" + newline
+        % Own model of the XPPAUT cross check, written for this test.
+        Vdp = "par mu=1" + newline + "x'=y" + newline + ...
+            "y'=mu*(1-x^2)*y-x" + newline + "init x=2,y=0" + newline + ...
+            "done" + newline
+        Growth = "x'=x" + newline + "init x=1" + newline + "done" + newline
+        AuxInverse = "x'=-x" + newline + "aux w=1/x" + newline + ...
+            "only t,x,w" + newline + "init x=0" + newline + "done" + newline
+        % Three-unit ring with a 601-point table for the hill function.
+        RingTable = "table hill % 601 0 8 6/(1+t^4)" + newline + ...
+            "x1'=-x1+hill(x3)" + newline + "x2'=-x2+hill(x1)" + newline + ...
+            "x3'=-x3+hill(x2)" + newline + "init x1=0.5,x2=1.5,x3=3" + ...
+            newline + "done" + newline
+    end
+
     properties
         Dir
     end
@@ -31,6 +52,7 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
             testCase.assumeTrue( ...
                 isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
@@ -367,6 +389,282 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             eq = phasecont.equilibrium(a, 0.5);
             testCase.verifyError(@() phasecont.simulate(b, eq, [0 1]), ...
                 "phasecont:model:badStart");
+        end
+
+        % ---- Hardening B4: accuracy of the default tolerances ----
+
+        function defaultToleranceRotationAtT10(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], [0 10]);
+            err = max(abs(tr.X - [cos(tr.T), -sin(tr.T)]), [], "all");
+            testCase.verifyLessThan(err, 5e-8);
+        end
+
+        function defaultToleranceLogisticAtT20(testCase)
+            m = testCase.model(testCase.Logistic);
+            tr = phasecont.simulate(m, 0.01, [0 20]);
+            exact = 1 ./ (1 + 99 * exp(-tr.T));
+            testCase.verifyLessThan(max(abs(tr.X - exact)), 1e-8);
+        end
+
+        function logisticErrorFollowsRelTol(testCase)
+            m = testCase.model(testCase.Logistic);
+            for rt = [1e-4 1e-6 1e-8 1e-10 1e-12]
+                tr = phasecont.simulate(m, 0.01, [0 20], RelTol = rt, ...
+                    AbsTol = rt / 100);
+                exact = 1 ./ (1 + 99 * exp(-tr.T));
+                testCase.verifyLessThan(max(abs(tr.X - exact)), 20 * rt, ...
+                    sprintf("RelTol %g", rt));
+            end
+        end
+
+        % RelTol bounds the local error, so the global error grows with T.
+        function theGlobalErrorGrowsWithTheSpan(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], [0 1000]);
+            err = max(abs(tr.X - [cos(tr.T), -sin(tr.T)]), [], "all");
+            testCase.verifyLessThan(err, 2e-6);
+            tight = phasecont.simulate(m, [1 0], [0 1000], RelTol = 1e-10, ...
+                AbsTol = 1e-12);
+            err = max(abs(tight.X - [cos(tight.T), -sin(tight.T)]), [], "all");
+            testCase.verifyLessThan(err, 2e-8);
+        end
+
+        function lotkaVolterraInvariantDriftAtT200(testCase)
+            m = testCase.model(testCase.Lotka);
+            tr = phasecont.simulate(m, [2 1], [0 200]);
+            h = tr.X(:, 1) - log(tr.X(:, 1)) + tr.X(:, 2) - log(tr.X(:, 2));
+            testCase.verifyLessThan(max(abs(h - h(1))), 1e-7);
+        end
+
+        function aVeryLongRunAtDefaultStopsAtMaxSteps(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = testCase.verifyWarning( ...
+                @() phasecont.simulate(m, [1 0], [0 10000]), ...
+                "phasecont:simulate:stoppedEarly");
+            testCase.verifyEqual(tr.Stop, "MaxSteps");
+            testCase.verifyLessThan(tr.T(end), 10000);
+        end
+
+        % DP5 is the only integrator, so a stiff model ends at MaxSteps.
+        function aStiffModelStopsAtMaxSteps(testCase)
+            m = testCase.model(testCase.Vdp);
+            tr = testCase.verifyWarning( ...
+                @() phasecont.simulate(m, [2 0], [0 3000], ...
+                Params = struct("mu", 1000)), ...
+                "phasecont:simulate:stoppedEarly");
+            testCase.verifyEqual(tr.Stop, "MaxSteps");
+            testCase.verifyGreaterThan(tr.T(end), 116 / 2);
+            testCase.verifyLessThan(tr.T(end), 116 * 2);
+        end
+
+        % XPPAUT 8.5.2, own .ode model, rungekutta dt=0.0005; the printed
+        % single-precision values are the reference.
+        function vanDerPolMatchesXppaut(testCase)
+            m = testCase.model(testCase.Vdp);
+            tr = phasecont.simulate(m, [2 0], [0 60], RelTol = 1e-12, ...
+                AbsTol = 1e-14);
+            testCase.verifyEqual(tr.X(end, :), [2.0069091 -0.079461351], ...
+                AbsTol = 5e-7);
+        end
+
+        % ---- Hardening B4: span and option edges ----
+
+        function aSingleSpanIsConvertedToDouble(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], single([0 0.1]));
+            testCase.verifyEqual(tr.T(end), double(single(0.1)));
+        end
+
+        function anIntegerSpanGivesADoubleRun(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], int32([0 10]));
+            testCase.verifyClass(tr.T, "double");
+            testCase.verifyEqual(tr.T(end), 10);
+        end
+
+        function aNegativeZeroStartKeepsItsSign(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], [-0 1]);
+            testCase.verifyEqual(1 / tr.T(1), -Inf);
+            testCase.verifyEqual(tr.T(end), 1);
+        end
+
+        function aSparseStartIsRefusedByTheEngine(testCase)
+            m = testCase.model(testCase.Rotation);
+            testCase.verifyError( ...
+                @() phasecont.simulate(m, sparse([1 0]), [0 1]), ...
+                "phasecont:engine:badArg");
+        end
+
+        function anEmptyParamsStructChangesNothing(testCase)
+            m = testCase.model(testCase.Decay);
+            a = phasecont.simulate(m, 1, [0 1]);
+            b = phasecont.simulate(m, 1, [0 1], Params = struct());
+            testCase.verifyEqual(b.T, a.T);
+            testCase.verifyEqual(b.X, a.X);
+        end
+
+        function aSpanBeyondTheTimeResolutionStopsAtOnce(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = testCase.verifyWarning( ...
+                @() phasecont.simulate(m, [1 0], [1e16 1e16 + 2]), ...
+                "phasecont:simulate:stoppedEarly");
+            testCase.verifyEqual(tr.Stop, "StepTooSmall");
+            testCase.verifyEqual(tr.T(1), 1e16);
+        end
+
+        function aHugeSpanStopsAtMaxSteps(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = testCase.verifyWarning( ...
+                @() phasecont.simulate(m, [1 0], [0 1e300], MaxSteps = 1000), ...
+                "phasecont:simulate:stoppedEarly");
+            testCase.verifyEqual(tr.Stop, "MaxSteps");
+        end
+
+        function aNonFiniteAuxValueIsKeptAndDoesNotStopTheRun(testCase)
+            m = testCase.model(testCase.AuxInverse);
+            tr = phasecont.simulate(m, 0, [0 1]);
+            testCase.verifyEqual(tr.Stop, "End");
+            testCase.verifyTrue(all(isinf(tr.Output.w)));
+            testCase.verifyEqual(tr.Output.w(1), Inf);
+        end
+
+        % AbsTol is an absolute tolerance, so a solution far below it is
+        % not resolved. Documented behaviour; a warning for it waits for
+        % OWNER-4 (harden/PLAN.md), which does not change these numbers.
+        function absTolIsAbsolute(testCase)
+            m = testCase.model(testCase.Growth);
+            exact = 1e-300 * exp(100);
+            coarse = phasecont.simulate(m, 1e-300, [0 100]);
+            testCase.verifyGreaterThan(abs(coarse.X(end) - exact) / exact, 1e-3);
+            fine = phasecont.simulate(m, 1e-300, [0 100], AbsTol = 1e-310);
+            testCase.verifyEqual(fine.X(end), exact, RelTol = 1e-6);
+        end
+
+        % RelTol is only required to be positive. Values below roundoff and
+        % above one are accepted; a floor waits for OWNER-3 (PLAN.md), and
+        % this test then changes with that decision.
+        function anExtremeRelTolIsAccepted(testCase)
+            m = testCase.model(testCase.Rotation);
+            tr = phasecont.simulate(m, [1 0], [0 10], RelTol = 1e-20);
+            testCase.verifyEqual(tr.Stop, "End");
+            err = max(abs(tr.X - [cos(tr.T), -sin(tr.T)]), [], "all");
+            testCase.verifyLessThan(err, 1e-8);
+            tr = phasecont.simulate(m, [1 0], [0 10], RelTol = 5);
+            testCase.verifyEqual(tr.Stop, "End");
+        end
+
+        % A piecewise-linear table limits the accuracy: 1e-3 is the contract
+        % at the default tolerances. Reference: the same model at RelTol
+        % 1e-13 (the table, not the analytic hill, defines the model).
+        function aTableRightHandSideMeetsTheDocumentedBound(testCase)
+            m = testCase.model(testCase.RingTable);
+            x0 = [0.5 1.5 3];
+            ref = phasecont.simulate(m, x0, [0 300], RelTol = 1e-13, ...
+                AbsTol = 1e-15, MaxSteps = 1e7);
+            tr = phasecont.simulate(m, x0, [0 300]);
+            testCase.verifyEqual(tr.Stop, "End");
+            testCase.verifyLessThan(norm(tr.X(end, :) - ref.X(end, :), Inf), 1e-3);
+        end
+
+        % ---- cancel and hook errors (hardening item B5) ----
+
+        % The hook fixture cancels the run at the first running poll that has
+        % 1000 rows, as Ctrl+C would (a cancel before the first row reaches
+        % MATLAB is a separate defect, see the B5 notes).
+        % References: the closed solution cos(t), -sin(t) for the next run,
+        % and the same call made before the cancelled run.
+        function aCancelledRunKeepsItsRowsAndTheNextRunIsUnchanged(testCase)
+            m = testCase.model(testCase.Rotation);
+            before = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            cancelled = false;
+            tr = [];
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyWarning(@runLong, "phasecont:simulate:stoppedEarly");
+            phasecont.internal.pollHook([]);
+            testCase.assertTrue(cancelled, "the run ended before the first poll");
+            testCase.verifyEqual(tr.Stop, "Cancelled");
+            testCase.verifyGreaterThanOrEqual(numel(tr.T), 1);
+            testCase.verifyEqual(size(tr.X, 1), numel(tr.T));
+            testCase.verifyLessThan(tr.T(end), 1e9);
+
+            after = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.verifyEqual(after.Stop, "End");
+            testCase.verifyEqual(after.T, before.T, AbsTol = 0);
+            testCase.verifyEqual(after.X, before.X, AbsTol = 0);
+            exact = [cos(after.T), -sin(after.T)];
+            testCase.verifyLessThan(max(abs(after.X - exact), [], "all"), 1e-6);
+
+            function runLong()
+                tr = phasecont.simulate(m, [1 0], [0 1e9], RelTol = 1e-12, ...
+                    AbsTol = 1e-14, MaxSteps = 1e9);
+            end
+            function hook(run, st)
+                if ~cancelled && st.state == "running" && ~isempty(st.branches) ...
+                        && st.branches(1).points >= 1000
+                    cancelled = true;
+                    run.cancel();
+                end
+            end
+        end
+
+        % A run cancelled before its first row comes back with the stoppedEarly
+        % warning; 1.0.0 failed with MATLAB:badsubscript at tr.T(end). Whether
+        % the engine has written a row when the first poll runs is a race, so
+        % the run is repeated; each run must warn and give a consistent
+        % trajectory, and a run that came back with no row is counted.
+        function aRunCancelledBeforeItsFirstRowWarnsInsteadOfFailing(testCase)
+            m = testCase.model(testCase.Rotation);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            for k = 1:40
+                cancelled = false;
+                tr = [];
+                phasecont.internal.pollHook(@hook);
+                testCase.verifyWarning(@runLong, "phasecont:simulate:stoppedEarly");
+                phasecont.internal.pollHook([]);
+                testCase.assertTrue(cancelled, "the run ended before the first poll");
+                testCase.verifyEqual(tr.Stop, "Cancelled");
+                testCase.verifyEqual(size(tr.X, 1), numel(tr.T));
+            end
+
+            function runLong()
+                tr = phasecont.simulate(m, [1 0], [0 1e9], RelTol = 1e-12, ...
+                    AbsTol = 1e-14, MaxSteps = 1e9);
+            end
+            function hook(run, ~)
+                if ~cancelled
+                    cancelled = true;
+                    run.cancel();
+                end
+            end
+        end
+
+        function aHookErrorKeepsItsIdentifierFreesTheRunAndTheNextRunIsUnchanged(testCase)
+            m = testCase.model(testCase.Rotation);
+            before = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            id = uint64(0);
+            phasecont.internal.pollHook(@hook);
+            testCase.verifyError(@() phasecont.simulate(m, [1 0], [0 1e9], ...
+                RelTol = 1e-12, AbsTol = 1e-14, MaxSteps = 1e9), ...
+                "TrajectoryTest:hookBoom");
+            phasecont.internal.pollHook([]);
+            testCase.assertNotEqual(id, uint64(0));
+            testCase.verifyError(@() pckern("run_poll", id), ...
+                "phasecont:engine:badHandle");
+
+            after = phasecont.simulate(m, [1 0], [0 20]);
+            testCase.verifyEqual(after.T, before.T, AbsTol = 0);
+            testCase.verifyEqual(after.X, before.X, AbsTol = 0);
+            exact = [cos(after.T), -sin(after.T)];
+            testCase.verifyLessThan(max(abs(after.X - exact), [], "all"), 1e-6);
+
+            function hook(run, ~)
+                id = run.Id;
+                error("TrajectoryTest:hookBoom", "hook boom");
+            end
         end
     end
 end

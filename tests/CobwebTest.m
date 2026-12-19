@@ -92,6 +92,30 @@ classdef CobwebTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+
+        function aBadStartIsATypedError(testCase)
+            % app GAP-30: each input gives phasecont:model:badStart.
+            m = testCase.model(testCase.Logistic);
+            ax = testCase.newAxes();
+            for x0 = {NaN, Inf, -Inf, [1 2], "a", [], {}}
+                testCase.verifyError(@() phasecont.cobweb(m, x0{1}, 5, Parent = ax), ...
+                    "phasecont:model:badStart");
+            end
+            testCase.verifyEmpty(ax.Children);
+        end
+
+        function aBadParamsIsATypedError(testCase)
+            m = testCase.model(testCase.Logistic);
+            ax = testCase.newAxes();
+            testCase.verifyError(@() phasecont.cobweb(m, 0.1, 5, Parent = ax, ...
+                Params = struct("q", 1)), "phasecont:model:unknownParameter");
+            testCase.verifyError(@() phasecont.cobweb(m, 0.1, 5, Parent = ax, ...
+                Params = [1 2]), "phasecont:model:badParameter");
+            testCase.verifyError(@() phasecont.cobweb(m, 0.1, 5, Parent = ax, ...
+                Params = NaN), "phasecont:model:badParameter");
+            testCase.verifyEmpty(ax.Children);
+        end
+
         function stepsGraphAndStartOfTheLogisticMap(testCase, Evaluator)
             m = testCase.model(testCase.Logistic, Evaluator);
             ax = testCase.newAxes();

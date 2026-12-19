@@ -618,5 +618,52 @@ classdef SessionTest < matlab.unittest.TestCase
             testCase.verifyTrue(all([r.LabelsMatch]));
             testCase.verifyTrue(all([r.StopMatch]));
         end
+
+        % Hardening item B5: a hook that throws during the second of three
+        % runs. The replay keeps going (phasecont:session:runFailed names the
+        % hook's message), frees the failed run and the next replay is whole.
+        function aHookErrorInOneRunOfAReplayLeavesTheOthersAndNoLiveRun(testCase)
+            m = testCase.model(testCase.Decay, "jit");
+            trs = {phasecont.simulate(m, 1, [0 2]), ...
+                phasecont.simulate(m, 2, [0 2]), phasecont.simulate(m, 3, [0 2])};
+            file = fullfile(testCase.Dir, "hook3.pcsession.json");
+            save(phasecont.Session(m, trs), file);
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "phasecont:session:runFailed"));
+            runs = 0;
+            last = "";
+            thrown = uint64(0);
+            phasecont.internal.pollHook(@hook);
+            lastwarn("");
+            r = phasecont.session.replay(file);
+            [msg, id] = lastwarn;
+            phasecont.internal.pollHook([]);
+            testCase.verifyEqual(string(id), "phasecont:session:runFailed");
+            testCase.verifySubstring(string(msg), "hook boom");
+            testCase.verifySize(r, [1 3]);
+            testCase.verifyEqual([r.Pass], [true false true]);
+            testCase.assertNotEqual(thrown, uint64(0));
+            testCase.verifyError(@() pckern("run_poll", thrown), ...
+                "phasecont:engine:badHandle");
+
+            again = phasecont.session.replay(file);
+            testCase.verifyTrue(all([again.Pass]));
+            testCase.verifyTrue(all([again.Identical]));
+
+            function hook(run, st)
+                % A new run starts when the last poll did not say running.
+                if last ~= "running"
+                    runs = runs + 1;
+                end
+                last = st.state;
+                if runs == 2
+                    thrown = run.Id;
+                    runs = 99;
+                    last = "";
+                    error("SessionTest:hookBoom", "hook boom");
+                end
+            end
+        end
     end
 end

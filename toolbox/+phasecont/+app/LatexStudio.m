@@ -127,10 +127,15 @@ classdef LatexStudio < handle
 
         function setDigits(app, n)
             % SETDIGITS(APP, N) sets the Digits field. The range 1 to 17 is
-            % checked when a figure or a table is inserted.
+            % checked when a figure or a table is inserted. NaN raises
+            % phasecont:latex:badDigits.
             arguments
                 app (1,1) phasecont.app.LatexStudio
                 n (1,1) double
+            end
+            if isnan(n)
+                error("phasecont:latex:badDigits", ...
+                    "Digits must be a whole number from 1 to 17, not NaN.");
             end
             app.Ui.Digits.Value = char(string(n));
         end
@@ -144,7 +149,7 @@ classdef LatexStudio < handle
             if ~isfile(file)
                 error("phasecont:app:openFailed", "Cannot read %s.", file);
             end
-            text = string(fileread(file, Encoding = "UTF-8"));
+            text = phasecont.internal.readText(file, KeepBom=true);
             app.Ui.Src.Value = textLines(text);
             app.File = file;
             app.setStatus("Opened " + file);

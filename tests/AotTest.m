@@ -114,6 +114,20 @@ classdef AotTest < matlab.unittest.TestCase
             testCase.verifyEqual(phasecont.config("Codegen"), "jit");
         end
 
+        function configRefusesEveryOtherValueAndName(testCase)
+            % app GAP-30: only the text "jit" and "aot", in lower case, set
+            % Codegen; every other name or value is a typed error and the
+            % option keeps its value.
+            for v = {1, "AOT", ["jit" "aot"], '', "", missing, {}, true, 'jit ', ...
+                    string(missing), "jit ", [], {"jit"}}
+                testCase.verifyError(@() phasecont.config("Codegen", v{1}), ...
+                    "phasecont:config:badValue");
+            end
+            testCase.verifyError(@() phasecont.config("codegen"), "phasecont:config:badName");
+            testCase.verifyError(@() phasecont.config(""), "phasecont:config:badName");
+            testCase.verifyEqual(phasecont.config("Codegen"), "jit");
+        end
+
         function jitModelHasEmptyAotInfo(testCase)
             m = phasecont.Model(testCase.write("l.ode", testCase.Lorenz));
             testCase.verifyEqual(m.Evaluator, "jit");
