@@ -139,11 +139,13 @@ XPPAUT is used only on this machine, to measure how XPPAUT reads `.ode` files. P
 
 | Item | Value |
 |---|---|
-| Binary | `/usr/local/sbin/xppaut`, dated 2026-09-08, not owned by any package. It was already installed; Phase 1 installed nothing. |
-| Version | `xppaut -version` prints `XPPAUT Version 8.0` |
+| Binary | `/usr/local/sbin/xppaut`, dated 2026-09-08 in Phase 1, not owned by any package. It was already installed; Phase 1 installed nothing. |
+| Version | `xppaut -version` printed `XPPAUT Version 8.0` in Phase 1 (the binary was replaced later, see below) |
 | Headless run | `xppaut file.ode -silent -outfile o.dat`, run from the file's folder. Each row of `o.dat` is `t`, the states, then the aux quantities. |
 | Output precision | The output file is written with float32 precision (`0.15` prints as `0.15000001`), so values carry about 7 significant digits. |
 | Quirk | A continued statement on the first line of a file fails to load, so probe files start with a `#` comment line. |
+
+The binary was replaced on 2026-12-16, and `xppaut -version` now prints `XPPAUT Version 8.5.2`. The speed and accuracy harness of `benches/RESULTS.md` (2026-12-17 run) used 8.5.2. The Phase 1 probes above ran against 8.0 (the binary of 2026-09-08), and the parser parity probes of November 2026 in `references/xpp-probes/` ran against 8.2.2.
 
 The probe files and their runner are in `references/xpp-probes/`.
 

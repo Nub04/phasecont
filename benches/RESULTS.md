@@ -1,6 +1,6 @@
 # Speed against XPPAUT
 
-These numbers compare `pc-cli cont` on an IVP problem with XPPAUT 8.0 run headless on the same model. They measure integration only. XPPAUT's AUTO cannot run headless, so continuation is not compared.
+These numbers compare `pc-cli cont` on an IVP problem with XPPAUT run headless on the same model (8.5.2 in the 2026-12-17 section, 8.0 in the earlier section). They measure integration only. XPPAUT's AUTO cannot run headless, so continuation is not compared.
 
 ## 2026-12-17: XPPAUT 8.5.2 and the 1.0.0 candidate
 
