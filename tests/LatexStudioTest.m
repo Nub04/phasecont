@@ -198,6 +198,89 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyError(@() app.openPdf(), "phasecont:app:noPdf");
         end
 
+        % ---- build folders of the studio ----------------------------------
+
+        function secondCompileRemovesTheFirstFolder(testCase)
+            stub = testCase.stubLatexmk();
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r1 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r1.Folder));
+            testCase.verifyTrue(r1.Ok);
+            testCase.verifyTrue(isfile(r1.Pdf));
+            r2 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r2.Folder));
+            testCase.verifyTrue(r2.Ok);
+            testCase.verifyNotEqual(r1.Folder, r2.Folder);
+            testCase.verifyFalse(isfolder(r1.Folder));
+            testCase.verifyTrue(isfolder(r2.Folder));
+            testCase.verifyTrue(isfile(r2.Pdf));
+            testCase.verifyTrue(isfile(app.Result.Pdf));
+        end
+
+        function deleteRemovesTheLastFolder(testCase)
+            stub = testCase.stubLatexmk();
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            app.setSource("x");
+            r = app.compile();
+            testCase.addTeardown(@() removeIfThere(r.Folder));
+            testCase.verifyTrue(isfolder(r.Folder));
+            delete(app);
+            testCase.verifyFalse(isfolder(r.Folder));
+        end
+
+        function failedCompileKeepsItsFolder(testCase)
+            % A run without a PDF keeps its folder, whose log the window shows.
+            stub = testCase.stubLatexmk();
+            fclose(fopen(stub + ".fail", "w"));
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r = app.compile();
+            testCase.addTeardown(@() removeIfThere(r.Folder));
+            testCase.verifyFalse(r.Ok);
+            testCase.verifyTrue(isfolder(r.Folder));
+        end
+
+        function failedFolderGoesAfterTheNextSuccess(testCase)
+            stub = testCase.stubLatexmk();
+            fclose(fopen(stub + ".fail", "w"));
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r1 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r1.Folder));
+            delete(stub + ".fail");
+            r2 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r2.Folder));
+            testCase.verifyTrue(r2.Ok);
+            testCase.verifyFalse(isfolder(r1.Folder));
+            testCase.verifyTrue(isfolder(r2.Folder));
+        end
+
+        function onlyOwnFoldersUnderTempdirMayGo(testCase)
+            keep = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            outside = fullfile(keep.Folder, "userdata");
+            mkdir(outside);
+            fclose(fopen(fullfile(outside, "main.tex"), "w"));
+            may = @phasecont.app.LatexStudio.mayRemove;
+            testCase.verifyFalse(may(string(outside)));
+            testCase.verifyFalse(may(string(tempdir)));
+            testCase.verifyFalse(may(string(fullfile(tempdir, "..", "x"))));
+            testCase.verifyFalse(may(""));
+            % a folder directly under tempdir that the studio did not make
+            % has no main.tex, so it stays too
+            other = string(tempname(tempdir));
+            mkdir(other);
+            testCase.addTeardown(@() removeIfThere(other));
+            testCase.verifyFalse(may(other));
+            fclose(fopen(fullfile(other, "main.tex"), "w"));
+            testCase.verifyTrue(may(other));
+            testCase.verifyTrue(isfolder(outside));
+        end
+
         function noPdfBeforeCompile(testCase)
             app = testCase.makeApp();
             testCase.verifyError(@() app.openPdf(), "phasecont:app:noPdf");
@@ -263,6 +346,29 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(app));
         end
 
+        function stub = stubLatexmk(testCase)
+            % Stands in for latexmk: it writes out/main.pdf unless a file named
+            % like the stub plus ".fail" exists. The -v probe writes nothing.
+            tmp = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            if ispc
+                stub = string(fullfile(tmp.Folder, "pcstublatexmk.bat"));
+                body = ["@echo off"; "if not ""%1""==""-pdf"" exit /b 0"; ...
+                    "if exist """ + stub + ".fail"" exit /b 1"; ...
+                    "mkdir out"; "echo x> out\main.pdf"; "exit /b 0"];
+            else
+                stub = string(fullfile(tmp.Folder, "pcstublatexmk"));
+                body = ["#!/bin/sh"; "[ ""$1"" = -pdf ] || exit 0"; ...
+                    "[ -e " + stub + ".fail ] && exit 1"; ...
+                    "mkdir out"; "echo x > out/main.pdf"; "exit 0"];
+            end
+            fid = fopen(stub, "w");
+            fprintf(fid, "%s\n", body);
+            fclose(fid);
+            if ~ispc
+                fileattrib(char(stub), "+x");
+            end
+        end
+
         function assumeGateway(testCase)
             testCase.assumeTrue(testCase.HasGateway, ...
                 "pckern has not been built (run buildtool mex)");
@@ -285,4 +391,10 @@ end
 function record(map, path)
 % Stands in for the system viewer: remember the path it was given.
 map("path") = path;
+end
+
+function removeIfThere(folder)
+if isfolder(folder)
+    rmdir(folder, "s");
+end
 end

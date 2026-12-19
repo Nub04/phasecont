@@ -63,6 +63,9 @@ classdef LatexStudio < handle
         Opener = []
         % The document text that the last Compile read.
         CompiledSource (1,1) string = ""
+        % The build folders that Compile got back from latex.build in this
+        % session and has not removed yet.
+        Made (1,:) string = string.empty(1, 0)
     end
 
     methods
@@ -222,6 +225,12 @@ classdef LatexStudio < handle
             end
             r = phasecont.latex.build(tex, args{:});
             clear idle
+            app.Made = [app.Made, string(r.Folder)];
+            if r.Ok
+                % The new PDF replaces the old one in the window, so the
+                % folders of earlier compiles are of no use any more.
+                app.removeMade(string(r.Folder));
+            end
             app.Result = r;
             app.CompiledSource = tex;
             app.showResult();
@@ -286,14 +295,62 @@ classdef LatexStudio < handle
         end
 
         function delete(app)
-            % Close the window.
+            % Close the window and remove the build folders it made.
             if ~isempty(app.Figure) && isvalid(app.Figure)
                 delete(app.Figure);
             end
+            app.removeMade("");
+        end
+    end
+
+    methods (Static, Hidden)
+        function tf = mayRemove(folder)
+            % TF = MAYREMOVE(FOLDER) is true for a folder that the studio may
+            % delete: a folder directly under tempdir that holds main.tex,
+            % which is what phasecont.latex.build makes. The path is read as
+            % text, and a "." or ".." part makes it false.
+            folder = string(folder);
+            tf = false;
+            if ~isscalar(folder) || folder == "" || ~isfolder(folder)
+                return
+            end
+            parts = split(replace(folder, "\", "/"), "/");
+            if any(parts == "." | parts == "..")
+                return
+            end
+            [parent, name] = fileparts(char(regexprep(folder, "[\\/]+$", "")));
+            base = regexprep(char(tempdir), "[\\/]+$", "");
+            if name == "" || isempty(parent)
+                return
+            end
+            if ispc
+                same = strcmpi(parent, base);
+            else
+                same = strcmp(parent, base);
+            end
+            tf = same && isfile(fullfile(folder, "main.tex"));
         end
     end
 
     methods (Access = private)
+        function removeMade(app, keep)
+            % Remove the folders of earlier compiles, all but KEEP. A folder
+            % that cannot be removed (a viewer holds its PDF) stays in the
+            % list for the next try.
+            left = string.empty(1, 0);
+            for folder = app.Made
+                if folder == keep
+                    left(end+1) = folder; %#ok<AGROW>
+                elseif phasecont.app.LatexStudio.mayRemove(folder)
+                    [ok, ~] = rmdir(folder, "s");
+                    if ~ok && isfolder(folder)
+                        left(end+1) = folder; %#ok<AGROW>
+                    end
+                end
+            end
+            app.Made = left;
+        end
+
         function d = digitsValue(app)
             % The Digits field as a number. An empty field gives NaN, which
             % the render call turns into phasecont:latex:missingDigits.
