@@ -279,6 +279,53 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             fclose(fopen(fullfile(other, "main.tex"), "w"));
             testCase.verifyTrue(may(other));
             testCase.verifyTrue(isfolder(outside));
+            % a real folder reached through ".." has no parent equal to
+            % tempdir as text, so the parent rule refuses it
+            via = string(tempname(tempdir));
+            mkdir(via);
+            testCase.addTeardown(@() removeIfThere(via));
+            [~, viaName] = fileparts(char(via));
+            fclose(fopen(fullfile(via, "main.tex"), "w"));
+            viaPath = fullfile(tempdir, viaName, "..", viaName);
+            testCase.verifyTrue(isfolder(viaPath));
+            testCase.verifyFalse(may(string(viaPath)));
+            % a folder one level deeper than tempdir, with main.tex
+            nested = fullfile(via, "b");
+            mkdir(nested);
+            fclose(fopen(fullfile(nested, "main.tex"), "w"));
+            testCase.verifyFalse(may(string(nested)));
+        end
+
+        function dotDotPartIsRefusedEvenWhenParentMatches(testCase)
+            % Shadow tempdir with a value that itself holds "..", so the
+            % text of the parent equals it and only the "." / ".." rule
+            % can refuse the folder.
+            keep = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            root = keep.Folder;
+            mkdir(fullfile(root, "x"));
+            mkdir(fullfile(root, "t", "made"));
+            fclose(fopen(fullfile(root, "t", "made", "main.tex"), "w"));
+            shadow = fullfile(root, "shadow");
+            mkdir(shadow);
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(shadow));
+            may = @phasecont.app.LatexStudio.mayRemove;
+            % control: a plain tempdir value accepts the folder
+            writeTempdir(shadow, fullfile(root, "t"));
+            rehash
+            testCase.assertEqual(string(tempdir), string(fullfile(root, "t")), ...
+                "the shadow tempdir is not in use");
+            testCase.verifyTrue(may(string(fullfile(root, "t", "made"))));
+            % same folder, named through ".." in both tempdir and the path
+            fake = fullfile(root, "x", "..", "t");
+            writeTempdir(shadow, fake);
+            rehash
+            testCase.assertEqual(string(tempdir), string(fake), ...
+                "the shadow tempdir is not in use");
+            via = string(fullfile(fake, "made"));
+            testCase.verifyTrue(isfolder(via));
+            testCase.verifyFalse(may(via));
         end
 
         function noPdfBeforeCompile(testCase)
@@ -397,4 +444,11 @@ function removeIfThere(folder)
 if isfolder(folder)
     rmdir(folder, "s");
 end
+end
+
+function writeTempdir(folder, value)
+% Write a tempdir.m into FOLDER that returns VALUE.
+fid = fopen(fullfile(folder, "tempdir.m"), "w");
+fprintf(fid, "function d = tempdir()\nd = '%s';\nend\n", value);
+fclose(fid);
 end
