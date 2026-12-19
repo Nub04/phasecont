@@ -1,4 +1,4 @@
-function c = classifyJacobian(J, isMap, tol)
+function c = classifyJacobian(J, isMap, tol, J2)
 %CLASSIFYJACOBIAN The type of a fixed point from its Jacobian.
 %   C = phasecont.internal.classifyJacobian(J, ISMAP, TOL) classifies the
 %   equilibrium (ISMAP false) or the fixed point of a map (ISMAP true) whose
@@ -12,12 +12,26 @@ function c = classifyJacobian(J, isMap, tol)
 %   SPEC 8ac); for a map, 1e-9 on the moduli of the multipliers. A TOL given
 %   replaces c (or the 1e-9 band of a map). C.Tol holds the value used. TOL
 %   is checked by the callers.
+%
+%   C = phasecont.internal.classifyJacobian(J, ISMAP, TOL, J2) with a J2 that
+%   is not empty adds the look-ahead of SPEC 8ac for an ODE: J2 is the
+%   Jacobian one Newton step from the point of J (see lookaheadJacobian),
+%   and a real eigenvalue of J is read as zero when that step moves it by at
+%   least a quarter of its size, |lambda| <= kappa |dlambda| with kappa = 4.
+%   An empty J2, a J2 equal to J and a map give the matrix rule alone.
 arguments
     J (:,:) double
     isMap (1,1) logical
     tol double {mustBeScalarOrEmpty}
+    J2 (:,:) double = []
 end
 n = size(J, 1);
+% The look-ahead needs a J2 of the size of J with finite entries and an ODE.
+% The constant kappa is a choice without a reference (SPEC 8ac).
+kappa = 4;
+if isMap || ~isequal(size(J2), size(J)) || ~all(isfinite(J2), "all")
+    J2 = zeros(0, 0);
+end
 if isempty(tol)
     if isMap
         tol = 1e-9;
@@ -61,8 +75,15 @@ if isMap
         c.Hyperbolic = false;
     end
 elseif n == 1
-    % |J| <= c |J| holds only for J == 0, so there is no band.
-    if J < 0
+    % |J| <= c |J| holds only for J == 0, so there is no band. The look-ahead
+    % reads a J that one Newton step would move by a quarter of itself as
+    % zero (x' = x^2 stops at J = 1e-10 and the step halves it).
+    if ~isempty(J2) && J ~= 0 && abs(J) <= kappa*abs(J2 - J)
+        c.Type = "zero eigenvalue";
+        c.Hyperbolic = false;
+        c.NCenter = 1;
+        flags = bitor(flags, bits(1));
+    elseif J < 0
         c.Type = "stable";
         c.Stable = true;
         c.NStable = 1;
@@ -79,7 +100,16 @@ else
     % A diagonal similarity: the eigenvalues, the trace and the
     % determinant are those of J, and the norm is not inflated by a bad
     % scale of the variables.
-    [~, B] = balance(J);
+    [Tb, B] = balance(J);
+    % Look-ahead (see the help text): ev are the eigenvalues of B and zl is
+    % true for a real one that the Newton step moves by at least |ev|/kappa.
+    % B2 is J2 in the coordinates of B, so the same similarity moves both.
+    % With no J2, or a J2 equal to J, zl is empty and nothing below changes.
+    ev = zeros(0, 1);
+    zl = false(0, 1);
+    if ~isempty(J2)
+        [ev, zl] = lookaheadZero(B, Tb\J2*Tb, kappa);
+    end
     if n == 2
         % B = [p q; r t]. Each quantity is tested against a band built from
         % its own formula, with c as the factor. A triangular B cannot be
@@ -187,6 +217,20 @@ else
                 c.NStable = double(T < 0);
                 c.NUnstable = double(T > 0);
             end
+        elseif any(zl)
+            % The matrix alone does not see a zero eigenvalue, but a Newton
+            % step would move a real one by a quarter of its size or more
+            % (x' = x^2, y' = -y at the point Newton stops at). Its test is
+            % zeroD. The eigenvalue that stays is counted by its own sign: T
+            % is not that eigenvalue, because the one read as zero is not
+            % zero (1.4e-10 beside a rate of -1e-10).
+            flags = bitor(flags, bits(1));
+            c.Type = "zero eigenvalue";
+            c.Hyperbolic = false;
+            c.NCenter = nnz(zl);
+            rest = real(ev(~zl));
+            c.NStable = nnz(rest < 0);
+            c.NUnstable = nnz(rest > 0);
         elseif D < 0
             c.Type = "saddle";
             c.Stable = false;
@@ -294,6 +338,11 @@ else
             pos = pos + m;
         end
         on = abs(real(lam)) <= tol*w;
+        if any(zl)
+            % lam holds the eigenvalues of B by block, ev the same set from
+            % eig(B) in another order: pair each with its nearest.
+            on = on | zl(nearestPairs(lam, ev));
+        end
         if any(on)
             flags = bitor(flags, bits(4));
         end
@@ -358,6 +407,76 @@ for i = 1:n
         idx = find(S(i, :));
         blocks{end+1} = idx; %#ok<AGROW>
         todo(idx) = false;
+    end
+end
+end
+
+function [ev, z] = lookaheadZero(B, B2, kappa)
+%LOOKAHEADZERO The real eigenvalues of B that a step to B2 moves by 1/kappa.
+%   EV = eig(B). For each eigenvalue lambda_i with right and left
+%   eigenvectors v_i and w_i, the first order change under B -> B2 is
+%       dlambda_i = (w_i' (B2 - B) v_i) / (w_i' v_i)
+%   (Golub and Van Loan, Matrix Computations, 4th ed., section 7.2.2; the
+%   same formula is in Wilkinson, The Algebraic Eigenvalue Problem, 1965,
+%   ch. 2). Z(i) is true when lambda_i is real, dlambda_i is finite and
+%   |lambda_i| <= kappa |dlambda_i|, and the change over the whole step
+%   agrees: |lambda_i| <= kappa |lambda_i - mu_i|, with mu_i the eigenvalue of
+%   B2 matched to it in order of real part and then imaginary part (not the
+%   nearest one: a step that halves two eigenvalues of 2e-10 and 4e-10 moves
+%   the first onto the second, and a prediction lambda_i + dlambda_i that is
+%   wrong can land on a third eigenvalue). A complex lambda_i is never
+%   widened. When B2 equals B, dlambda is 0 and EV and Z are empty, so the
+%   caller keeps its result, with no eig call.
+%   The formula has no rounding noise of its own (pairing eig(B) with eig(B2)
+%   alone differs by about eps ||B|| per eigenvalue even where B2 is B plus
+%   1e-300), but it is not valid for an eigenvalue that is defective or nearly
+%   so: w_i' v_i is about eps there, and a change of 1e-16 in an entry gives
+%   dlambda of order 1 where the eigenvalue moves by 1e-8 ([-1 1; 0 -1] with
+%   the (2,1) entry 1e-16). The paired change is the true one and is not
+%   noisy where the formula is, so the eigenvalue needs both.
+dB = B2 - B;
+if ~any(dB, "all")
+    ev = zeros(0, 1);
+    z = false(0, 1);
+    return
+end
+[V, D, W] = eig(B);
+ev = diag(D);
+den = sum(conj(W).*V, 1).';
+dl = sum(conj(W).*(dB*V), 1).' ./ den;
+z = imag(ev) == 0 & isfinite(dl) & abs(ev) <= kappa*abs(dl);
+if any(z)
+    ev2 = eig(B2);
+    % The eigenvalues of B and B2 are matched in order of (real part, imaginary
+    % part), which for real values is the matching of least total distance.
+    [~, o1] = sortrows([real(ev) imag(ev)]);
+    [~, o2] = sortrows([real(ev2) imag(ev2)]);
+    mu = zeros(size(ev));
+    mu(o1) = ev2(o2);
+    z = z & abs(ev) <= kappa*abs(ev - mu);
+end
+end
+
+function idx = nearestPairs(a, b)
+%NEARESTPAIRS A one-to-one pairing of the entries of a with those of b.
+%   IDX(k) is the index in b that a(k) is paired with: the closest pair of
+%   all is taken first, then the closest of the rest, and so on. a and b hold
+%   the same eigenvalues up to rounding, so a pair is a match.
+n = numel(a);
+[~, order] = sort(reshape(abs(a(:) - b(:).'), [], 1));
+idx = zeros(n, 1);
+usedB = false(n, 1);
+left = n;
+for e = order.'
+    i = mod(e - 1, n) + 1;
+    j = (e - i)/n + 1;
+    if idx(i) == 0 && ~usedB(j)
+        idx(i) = j;
+        usedB(j) = true;
+        left = left - 1;
+        if left == 0
+            break
+        end
     end
 end
 end

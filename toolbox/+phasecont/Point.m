@@ -147,12 +147,25 @@ classdef Point
             %   center, and a diagonal entry of at most c m is the residue of a
             %   zero eigenvalue (the equilibrium of x' = x^3, y' = -y is
             %   non-hyperbolic); a diagonal rate more than 1/c times smaller
-            %   than the largest one reads as zero too. For n >= 3 the nonzero
+            %   than the largest one reads as zero too. For an ODE, classify also
+            %   takes one Newton step s = -J \ F from the point with the
+            %   parameters fixed and reads a real eigenvalue as zero when the
+            %   step would move it by at least a quarter of its size
+            %   (|lambda| <= 4 |dlambda|, dlambda from first order perturbation
+            %   theory). Newton's method converges only linearly at a singular
+            %   equilibrium, so the point it stops at has a Jacobian entry of
+            %   about 1e-10 (x' = x^2, y' = -y stops at x of about 7e-11, a zero
+            %   eigenvalue and not a saddle). The step is skipped, and the
+            %   matrix decides alone, for a map, when J is singular to working
+            %   precision, when the step is above 1e-3 max(1, max|U|), and for
+            %   a Point that is not an equilibrium of its model. A linear model
+            %   is not changed by it. For n >= 3 the nonzero
             %   pattern of the balanced matrix is cut into irreducible blocks.
             %   The eigenvalue of a 1 by 1 block is its diagonal entry b and
             %   zeroRe fires for |b| <= c max_i |B_ii|; for a block of 2 or
             %   more, zeroRe is |Re lambda| <= c norm(B, "fro"). In one dimension
-            %   only J = 0 is a zero eigenvalue. A multiplier of a map is on
+            %   only J = 0 is a zero eigenvalue by the matrix rule (the look-ahead
+            %   above can add one). A multiplier of a map is on
             %   the unit circle (unitCircle) when ||mu| - 1| <= 1e-9.
             %
             %   C = classify(PT, Tol = TOL) replaces c (and the 1e-9 of a map)
@@ -174,7 +187,10 @@ classdef Point
                     "Tol must be a finite real number with 0 <= Tol < 1.");
             end
             J = jacobianAt(obj);
-            c = phasecont.internal.classifyJacobian(J, obj.Model.IsMap, tol);
+            % The Jacobian one Newton step on, for the look-ahead (empty on a
+            % map, and where the step is not small or not finite).
+            J2 = phasecont.internal.lookaheadJacobian(obj.Model, obj.U, obj.P, J);
+            c = phasecont.internal.classifyJacobian(J, obj.Model.IsMap, tol, J2);
         end
     end
 
