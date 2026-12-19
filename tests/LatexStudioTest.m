@@ -261,6 +261,136 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.verifyError(@() app.openPdf(), "phasecont:app:noPdf");
         end
 
+        % ---- build folders of the studio ----------------------------------
+
+        function secondCompileRemovesTheFirstFolder(testCase)
+            stub = testCase.stubLatexmk();
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r1 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r1.Folder));
+            testCase.verifyTrue(r1.Ok);
+            testCase.verifyTrue(isfile(r1.Pdf));
+            r2 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r2.Folder));
+            testCase.verifyTrue(r2.Ok);
+            testCase.verifyNotEqual(r1.Folder, r2.Folder);
+            testCase.verifyFalse(isfolder(r1.Folder));
+            testCase.verifyTrue(isfolder(r2.Folder));
+            testCase.verifyTrue(isfile(r2.Pdf));
+            testCase.verifyTrue(isfile(app.Result.Pdf));
+        end
+
+        function deleteRemovesTheLastFolder(testCase)
+            stub = testCase.stubLatexmk();
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            app.setSource("x");
+            r = app.compile();
+            testCase.addTeardown(@() removeIfThere(r.Folder));
+            testCase.verifyTrue(isfolder(r.Folder));
+            delete(app);
+            testCase.verifyFalse(isfolder(r.Folder));
+        end
+
+        function failedCompileKeepsItsFolder(testCase)
+            % A run without a PDF keeps its folder, whose log the window shows.
+            stub = testCase.stubLatexmk();
+            fclose(fopen(stub + ".fail", "w"));
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r = app.compile();
+            testCase.addTeardown(@() removeIfThere(r.Folder));
+            testCase.verifyFalse(r.Ok);
+            testCase.verifyTrue(isfolder(r.Folder));
+        end
+
+        function failedFolderGoesAfterTheNextSuccess(testCase)
+            stub = testCase.stubLatexmk();
+            fclose(fopen(stub + ".fail", "w"));
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = stub);
+            testCase.addTeardown(@() delete(app));
+            app.setSource("x");
+            r1 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r1.Folder));
+            delete(stub + ".fail");
+            r2 = app.compile();
+            testCase.addTeardown(@() removeIfThere(r2.Folder));
+            testCase.verifyTrue(r2.Ok);
+            testCase.verifyFalse(isfolder(r1.Folder));
+            testCase.verifyTrue(isfolder(r2.Folder));
+        end
+
+        function onlyOwnFoldersUnderTempdirMayGo(testCase)
+            keep = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            outside = fullfile(keep.Folder, "userdata");
+            mkdir(outside);
+            fclose(fopen(fullfile(outside, "main.tex"), "w"));
+            may = @phasecont.app.LatexStudio.mayRemove;
+            testCase.verifyFalse(may(string(outside)));
+            testCase.verifyFalse(may(string(tempdir)));
+            testCase.verifyFalse(may(string(fullfile(tempdir, "..", "x"))));
+            testCase.verifyFalse(may(""));
+            % a folder directly under tempdir that the studio did not make
+            % has no main.tex, so it stays too
+            other = string(tempname(tempdir));
+            mkdir(other);
+            testCase.addTeardown(@() removeIfThere(other));
+            testCase.verifyFalse(may(other));
+            fclose(fopen(fullfile(other, "main.tex"), "w"));
+            testCase.verifyTrue(may(other));
+            testCase.verifyTrue(isfolder(outside));
+            % a real folder reached through ".." has no parent equal to
+            % tempdir as text, so the parent rule refuses it
+            via = string(tempname(tempdir));
+            mkdir(via);
+            testCase.addTeardown(@() removeIfThere(via));
+            [~, viaName] = fileparts(char(via));
+            fclose(fopen(fullfile(via, "main.tex"), "w"));
+            viaPath = fullfile(tempdir, viaName, "..", viaName);
+            testCase.verifyTrue(isfolder(viaPath));
+            testCase.verifyFalse(may(string(viaPath)));
+            % a folder one level deeper than tempdir, with main.tex
+            nested = fullfile(via, "b");
+            mkdir(nested);
+            fclose(fopen(fullfile(nested, "main.tex"), "w"));
+            testCase.verifyFalse(may(string(nested)));
+        end
+
+        function dotDotPartIsRefusedEvenWhenParentMatches(testCase)
+            % Shadow tempdir with a value that itself holds "..", so the
+            % text of the parent equals it and only the "." / ".." rule
+            % can refuse the folder.
+            keep = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            root = keep.Folder;
+            mkdir(fullfile(root, "x"));
+            mkdir(fullfile(root, "t", "made"));
+            fclose(fopen(fullfile(root, "t", "made", "main.tex"), "w"));
+            shadow = fullfile(root, "shadow");
+            mkdir(shadow);
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(shadow));
+            may = @phasecont.app.LatexStudio.mayRemove;
+            % control: a plain tempdir value accepts the folder
+            writeTempdir(shadow, fullfile(root, "t"));
+            rehash
+            testCase.assertEqual(string(tempdir), string(fullfile(root, "t")), ...
+                "the shadow tempdir is not in use");
+            testCase.verifyTrue(may(string(fullfile(root, "t", "made"))));
+            % same folder, named through ".." in both tempdir and the path
+            fake = fullfile(root, "x", "..", "t");
+            writeTempdir(shadow, fake);
+            rehash
+            testCase.assertEqual(string(tempdir), string(fake), ...
+                "the shadow tempdir is not in use");
+            via = string(fullfile(fake, "made"));
+            testCase.verifyTrue(isfolder(via));
+            testCase.verifyFalse(may(via));
+        end
+
         function noPdfBeforeCompile(testCase)
             app = testCase.makeApp();
             testCase.verifyError(@() app.openPdf(), "phasecont:app:noPdf");
@@ -326,6 +456,29 @@ classdef LatexStudioTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(app));
         end
 
+        function stub = stubLatexmk(testCase)
+            % Stands in for latexmk: it writes out/main.pdf unless a file named
+            % like the stub plus ".fail" exists. The -v probe writes nothing.
+            tmp = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            if ispc
+                stub = string(fullfile(tmp.Folder, "pcstublatexmk.bat"));
+                body = ["@echo off"; "if not ""%1""==""-pdf"" exit /b 0"; ...
+                    "if exist """ + stub + ".fail"" exit /b 1"; ...
+                    "mkdir out"; "echo x> out\main.pdf"; "exit /b 0"];
+            else
+                stub = string(fullfile(tmp.Folder, "pcstublatexmk"));
+                body = ["#!/bin/sh"; "[ ""$1"" = -pdf ] || exit 0"; ...
+                    "[ -e " + stub + ".fail ] && exit 1"; ...
+                    "mkdir out"; "echo x > out/main.pdf"; "exit 0"];
+            end
+            fid = fopen(stub, "w");
+            fprintf(fid, "%s\n", body);
+            fclose(fid);
+            if ~ispc
+                fileattrib(char(stub), "+x");
+            end
+        end
+
         function assumeGateway(testCase)
             testCase.assumeTrue(testCase.HasGateway, ...
                 "pckern has not been built (run buildtool mex)");
@@ -348,4 +501,17 @@ end
 function record(map, path)
 % Stands in for the system viewer: remember the path it was given.
 map("path") = path;
+end
+
+function removeIfThere(folder)
+if isfolder(folder)
+    rmdir(folder, "s");
+end
+end
+
+function writeTempdir(folder, value)
+% Write a tempdir.m into FOLDER that returns VALUE.
+fid = fopen(fullfile(folder, "tempdir.m"), "w");
+fprintf(fid, "function d = tempdir()\nd = '%s';\nend\n", value);
+fclose(fid);
 end
