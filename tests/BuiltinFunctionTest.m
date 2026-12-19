@@ -71,10 +71,12 @@ classdef BuiltinFunctionTest < matlab.unittest.TestCase
                 testCase.DocStore.(ev) = BuiltinFunctionTest.docStore(ev, testCase.Doc);
             end
             if testCase.HaveAot
-                % The AOT compile budget is 120 s per batch: three batches.
-                for g = 1:2
+                % The AOT compile budget is 120 s per batch. A slow runner
+                % (macos-15-intel) used up a batch of half the functions, so
+                % each function gets its own batch.
+                for nm = names
                     clear aotCompileBudget
-                    testCase.Store = BuiltinFunctionTest.gridStore(testCase.Store, "aot", testCase.Ref, groups{g});
+                    testCase.Store = BuiltinFunctionTest.gridStore(testCase.Store, "aot", testCase.Ref, nm);
                 end
                 clear aotCompileBudget
                 testCase.DocStore.aot = BuiltinFunctionTest.docStore("aot", testCase.Doc);
