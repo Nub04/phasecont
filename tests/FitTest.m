@@ -624,6 +624,17 @@ classdef FitTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Iterations, 1);
         end
 
+        function aCostThatIsNotFiniteIsNotConvergence(testCase)
+            % Y = 1e300 squares to Inf in the cost (closed form: 0.5*sum of
+            % (x - 1e300)^2 overflows), so the fit cannot have converged.
+            m = testCase.model(testCase.Decay);
+            t = (1:6)';
+            c = testCase.options([], struct("GradTol", 1e-8, "StepTol", 1e-8));
+            r = phasecont.fit(m, 1, [], t, 1e300*ones(6, 1), c{:});
+            testCase.verifyFalse(isfinite(r.Cost));
+            testCase.verifyFalse(r.Converged);
+        end
+
         function aStartAtTheOptimumStopsWithoutAStep(testCase)
             m = testCase.model(testCase.TwoPar);
             ts = (0.5:0.5:4)';
