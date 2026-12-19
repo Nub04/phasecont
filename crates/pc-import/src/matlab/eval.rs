@@ -3869,8 +3869,8 @@ impl<'a> Interp<'a> {
                 }
                 _ => None,
             };
-            for i in 0..nfuns {
-                let call = Expr::user_call(names[i].clone(), next_args.clone(), true)
+            for (i, name) in names.iter().enumerate() {
+                let call = Expr::user_call(name.clone(), next_args.clone(), true)
                     .map_err(|e| loc(self, e))?;
                 // What the function returns when the loop leaves by `break`, and when the
                 // condition fails. The counter is the loop variable of the last trip.
@@ -3901,7 +3901,7 @@ impl<'a> Interp<'a> {
                     None => inner,
                 };
                 self.functions.push(OdeFunction {
-                    name: names[i].clone(),
+                    name: name.clone(),
                     nparams: nformals,
                     body: body_e,
                     globals: true,
