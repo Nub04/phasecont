@@ -78,6 +78,9 @@ classdef Studio < handle
         % The Run panel and the diagram, built with the plane (a
         % phasecont.app.RunPanel), or empty.
         Runner = []
+        % The Ensemble and Fit panels, built with the plane, or empty.
+        Ensembler = []
+        Fitter = []
     end
 
     properties (Constant)
@@ -255,6 +258,28 @@ classdef Studio < handle
             nSame = nnz([res.Identical]);
             app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
                 numel(res), nPass, nSame));
+        end
+
+        function txt = scriptText(app)
+            % TXT = scriptText(app) is the MATLAB code that repeats the
+            % plane runs and every branch of the diagram (see
+            % phasecont.app.StudioScript). Running it gives Branch objects
+            % with the same data bit for bit, except for a cancelled branch.
+            app.requireWindow();
+            if isempty(app.Plane) || ~isvalid(app.Plane)
+                error("phasecont:app:noPlane", ...
+                    "There is no phase plane, so there is nothing to write as a script.");
+            end
+            txt = phasecont.app.StudioScript.text(app);
+        end
+
+        function txt = copyScript(app)
+            % TXT = copyScript(app) puts scriptText on the clipboard and
+            % returns it. The toolbar button Copy as script calls this.
+            txt = app.scriptText();
+            clipboard("copy", char(txt));
+            app.setStatus(sprintf("Copied a script of %d lines to the clipboard.", ...
+                numel(splitlines(strtrim(txt)))));
         end
 
         function applyLayout(app)
@@ -546,6 +571,12 @@ classdef Studio < handle
             if ~isempty(app.Runner) && isvalid(app.Runner)
                 app.Runner.refreshTheme();
             end
+            if ~isempty(app.Ensembler) && isvalid(app.Ensembler)
+                app.Ensembler.refreshTheme();
+            end
+            if ~isempty(app.Fitter) && isvalid(app.Fitter)
+                app.Fitter.refreshTheme();
+            end
         end
 
         function attachRunner(app)
@@ -557,12 +588,24 @@ classdef Studio < handle
                 return
             end
             app.Runner = phasecont.app.RunPanel(app);
+            app.Ensembler = phasecont.app.EnsemblePanel(app);
+            app.Fitter = phasecont.app.FitPanel(app);
         end
 
         function detachRunner(app)
             % Delete the Run panel: it cancels a run that goes, frees the
             % engine run and its timer, and the panels get their notes back.
             r = app.Runner;
+            en = app.Ensembler;
+            ft = app.Fitter;
+            app.Ensembler = [];
+            app.Fitter = [];
+            if ~isempty(en) && isvalid(en)
+                delete(en);
+            end
+            if ~isempty(ft) && isvalid(ft)
+                delete(ft);
+            end
             app.Runner = [];
             if ~isempty(r) && isvalid(r)
                 delete(r);
@@ -574,6 +617,29 @@ classdef Studio < handle
             if ~isempty(app.Runner) && isvalid(app.Runner)
                 app.Runner.followPick();
             end
+        end
+
+        function host = panelHost(app, name)
+            % The tab of the Ensemble or Fit panel, for the panel to build into.
+            app.requireWindow();
+            host = struct(Tab = app.Panels.(name));
+        end
+
+        function panelGone(app, name)
+            % Put the note of the Ensemble or Fit tab back. The panel calls
+            % this when it is deleted.
+            if name == "Ensemble"
+                app.Ensembler = [];
+            else
+                app.Fitter = [];
+            end
+            if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
+                return
+            end
+            notes = struct(Ensemble = "Parameter sweeps and basin maps, on the CPU or a GPU.", ...
+                Fit = "Fit parameters of the model to data.");
+            delete(app.Panels.(name).Children);
+            app.note(app.Panels.(name), notes.(name));
         end
 
         function host = runHost(app)
@@ -723,6 +789,7 @@ classdef Studio < handle
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
             app.Ui.SaveSession.Enable = matlab.lang.OnOffSwitchState(live);
             app.Ui.Replay.Enable = matlab.lang.OnOffSwitchState(live);
+            app.Ui.CopyScript.Enable = matlab.lang.OnOffSwitchState(live);
         end
 
         function onOpenSession(app)
@@ -733,6 +800,14 @@ classdef Studio < handle
             end
             try
                 app.openSession(fullfile(d, f));
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
+        function onCopyScript(app)
+            try
+                app.copyScript();
             catch err
                 app.setStatus(string(err.message));
             end
@@ -821,15 +896,16 @@ classdef Studio < handle
         end
 
         function buildToolbar(app, root)
-            bar = uigridlayout(root, [1 7]);
+            bar = uigridlayout(root, [1 8]);
             bar.Layout.Row = 1;
-            bar.ColumnWidth = {80, 120, 80, 110, "1x", 60, 110};
+            bar.ColumnWidth = {80, 120, 80, 110, 120, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
             tips = ["Open a session file (runs and branches)" ...
                 "Save the runs of the plane and the branches of the diagram as a session" ...
-                "Run the runs of a session file again and compare" "Export the diagram as LaTeX"];
-            names = ["Open" "Save session" "Replay" "Export LaTeX"];
-            for k = 1:4
+                "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
+                "Copy MATLAB code that repeats the plane runs and the branches of the diagram"];
+            names = ["Open" "Save session" "Replay" "Export LaTeX" "Copy as script"];
+            for k = 1:5
                 b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k)));
                 b.Layout.Column = k;
                 b.Tag = "pc-tool-" + lower(replace(names(k), " ", "-"));
@@ -842,18 +918,21 @@ classdef Studio < handle
                 elseif k == 3
                     b.ButtonPushedFcn = @(~, ~) app.onReplay();
                     app.Ui.Replay = b;
-                else
+                elseif k == 4
                     app.Ui.ExportLatex = b;
+                else
+                    b.ButtonPushedFcn = @(~, ~) app.onCopyScript();
+                    app.Ui.CopyScript = b;
                 end
             end
             app.Ui.ModelLabel = uilabel(bar, Text = "Model: none", Tag = "pc-model-name");
-            app.Ui.ModelLabel.Layout.Column = 5;
+            app.Ui.ModelLabel.Layout.Column = 6;
             lbl = uilabel(bar, Text = "Theme", HorizontalAlignment = "right");
-            lbl.Layout.Column = 6;
+            lbl.Layout.Column = 7;
             app.Ui.ThemeBox = uidropdown(bar, Items = {'Auto', 'Light', 'Dark'}, ...
                 Value = 'Auto', Tag = "pc-theme", ...
                 ValueChangedFcn = @(src, ~) app.onTheme(src));
-            app.Ui.ThemeBox.Layout.Column = 7;
+            app.Ui.ThemeBox.Layout.Column = 8;
         end
 
         function buildLeft(app, main)

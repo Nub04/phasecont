@@ -1,0 +1,630 @@
+classdef EnsemblePanel < handle
+    % The Ensemble panel of phasecont.app.Studio.
+    %
+    % Studio builds one EnsemblePanel for the plane that is live in its
+    % window. Run starts phasecont.Run.ensemble(model, X0, P, TSPAN, ...) and
+    % returns at once; a timer polls the run, and the finished
+    % phasecont.EnsembleResult is drawn in the plane and summarized in a
+    % table. The panel holds no numerics.
+    %
+    % Fields
+    %   Grid        members per plotted axis: the start states are a regular
+    %               grid over the window of the plane (two axes), over the
+    %               window and the z range (three axes), or over the x range
+    %               (a map with one variable); the other variables take the
+    %               slice values. The panel starts with 10
+    %   T           the end time (the end iterate of a map); no default. The
+    %               start time is 0
+    %   Samples     number of output times after 0, spread evenly to T; empty
+    %               means the end time only (the end states)
+    %   Precision   "single" or "double"; no default
+    %   Dt, Rtol, Atol  the step rule: Dt, or Rtol and Atol; no defaults
+    %   Backend     "auto" (the API default), "cpu", "cuda", "opencl" or
+    %               "metal", and Device, the device index within the backend
+    %               (empty for the first). Devices lists what the engine found
+    %   More        further options as Name = value pairs (Hmax, MaxSteps,
+    %               Bounds, FastMath, StackLayout)
+    %   Show        "End states" (the states at T) or "Trajectories" (the
+    %               states at the output times, one line with breaks)
+    %
+    % The parameters are those of the plane, shared by every member. A result
+    % in single precision is labeled as such in the status line and is meant
+    % for screening: refine it in double precision before it feeds
+    % continuation (EnsembleResult.refine).
+    %
+    % Methods (what a click does)
+    %   setGrid, setT, setSamples, setPrecision, setDt, setRtol, setAtol,
+    %   setBackend, setDevice, setMore, setShow, start, cancel, waitRun,
+    %   clearMarks, devices
+    %
+    % Properties (read only)
+    %   Busy, Result, Members, Summary
+    %
+    % Tags in the plane axes: pc-ensemble-end (members that ended "ok"),
+    % pc-ensemble-stopped (the others) and pc-ensemble-traj. The ensemble
+    % does not report progress, so the status line shows the time since the
+    % start. Errors: phasecont:app:busy, phasecont:app:badOption, and the
+    % identifiers of phasecont.Run.ensemble.
+
+    properties (SetAccess = private)
+        Studio
+        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Busy (1,1) logical = false
+        % The EnsembleResult of the last run, or empty.
+        Result = []
+        % The start states of the last run, n-by-M.
+        X0 (:,:) double = zeros(0, 0)
+        % The table under the controls: Status, Members, mean x and y.
+        Summary = cell(0, 4)
+    end
+
+    properties (Dependent)
+        Members
+    end
+
+    properties (Access = private)
+        Ui (1,1) struct = struct()
+        Current = []
+        Timer = []
+        Started = []
+        InTick (1,1) logical = false
+        DevicesText (1,1) string = ""
+    end
+
+    properties (Constant, Hidden)
+        Ticks = 0.1
+        % Members of the grid the panel starts with, per axis.
+        DefaultGrid = 10
+        MaxMembers = 1e6
+    end
+
+    methods
+        function obj = EnsemblePanel(studio)
+            arguments
+                studio (1,1) phasecont.app.Studio
+            end
+            obj.Studio = studio;
+            obj.Model = studio.Model;
+            host = studio.panelHost("Ensemble");
+            obj.build(host);
+            obj.refreshControls();
+            obj.setStatus("Ensemble: set T, Precision and the step rule, then Run.");
+        end
+
+        function n = get.Members(obj)
+            n = 0;
+            if ~isempty(obj.Result)
+                n = obj.Result.Members;
+            end
+        end
+
+        function setGrid(obj, n)
+            obj.Ui.Grid.Value = char(string(n));
+        end
+
+        function setT(obj, t)
+            obj.Ui.T.Value = char(string(t));
+        end
+
+        function setSamples(obj, n)
+            obj.Ui.Samples.Value = char(string(n));
+        end
+
+        function setPrecision(obj, p)
+            arguments
+                obj
+                p (1,1) string {mustBeMember(p, ["" "single" "double"])}
+            end
+            obj.Ui.Precision.Value = char(p);
+        end
+
+        function setDt(obj, v)
+            obj.Ui.Dt.Value = char(string(v));
+        end
+
+        function setRtol(obj, v)
+            obj.Ui.Rtol.Value = char(string(v));
+        end
+
+        function setAtol(obj, v)
+            obj.Ui.Atol.Value = char(string(v));
+        end
+
+        function setBackend(obj, b)
+            arguments
+                obj
+                b (1,1) string {mustBeMember(b, ["auto" "cpu" "cuda" "opencl" "metal"])}
+            end
+            obj.Ui.Backend.Value = char(b);
+        end
+
+        function setDevice(obj, d)
+            obj.Ui.Device.Value = char(string(d));
+        end
+
+        function setMore(obj, text)
+            obj.Ui.More.Value = char(text);
+        end
+
+        function setShow(obj, what)
+            arguments
+                obj
+                what (1,1) string {mustBeMember(what, ["End states" "Trajectories"])}
+            end
+            obj.Ui.Show.Value = char(what);
+            obj.draw();
+        end
+
+        function t = devices(obj)
+            % T = devices(obj) lists the devices of phasecont.gpuDevices in
+            % the status line and returns the table. The first call loads
+            % the GPU libraries, which can take a moment, so it is not made
+            % when the window opens.
+            t = phasecont.gpuDevices();
+            parts = strings(height(t), 1);
+            for k = 1:height(t)
+                parts(k) = sprintf("%s:%d %s", t.Backend(k), t.Index(k), t.Name(k));
+            end
+            obj.DevicesText = strjoin(parts, "; ");
+            obj.setStatus("Devices: " + obj.DevicesText);
+        end
+
+        function start(obj)
+            % start(obj) starts phasecont.Run.ensemble with the settings of
+            % the panel and returns at once. A start while any run, ensemble
+            % or fit goes is phasecont:app:busy.
+            if obj.Busy
+                error("phasecont:app:busy", "The ensemble is running. Cancel it or wait for it to end.");
+            end
+            obj.Studio.requireIdle();
+            [m, x0, p, tspan, args] = obj.call();
+            run = phasecont.Run.ensemble(m, x0, p, tspan, args{:});
+            obj.Current = run;
+            obj.X0 = x0;
+            obj.Started = tic;
+            obj.Busy = true;
+            obj.Studio.claimBusy("ensemble");
+            obj.refreshControls();
+            obj.setStatus(sprintf("Ensemble running: %d members.", size(x0, 2)));
+            obj.startTimer();
+        end
+
+        function cancel(obj)
+            % cancel(obj) asks the engine to stop. A cancelled ensemble has
+            % no result and the marks of the last result stay.
+            if ~obj.Busy || isempty(obj.Current)
+                return
+            end
+            obj.Current.cancel();
+            obj.Ui.Cancel.Enable = "off";
+            obj.setStatus("Cancelling the ensemble.");
+        end
+
+        function tf = waitRun(obj, seconds)
+            % TF = waitRun(obj, SECONDS) drives the step the timer runs until
+            % the ensemble stops or SECONDS pass (default 60). For tests.
+            arguments
+                obj (1,1) phasecont.app.EnsemblePanel
+                seconds (1,1) double = 60
+            end
+            t0 = tic;
+            while obj.Busy && toc(t0) < seconds
+                obj.tick();
+                pause(0.01);
+            end
+            tf = ~obj.Busy;
+        end
+
+        function clearMarks(obj)
+            % clearMarks(obj) removes the ensemble marks from the plane and
+            % forgets the result.
+            if obj.Busy
+                return
+            end
+            obj.Result = [];
+            obj.Summary = cell(0, 4);
+            obj.draw();
+            obj.fillTable();
+            obj.setStatus("Cleared the ensemble marks.");
+        end
+
+        function delete(obj)
+            % Cancel a run that goes, free the engine run and the timer, and
+            % give the panel back to its note.
+            obj.stopTimer();
+            run = obj.Current;
+            obj.Current = [];
+            if ~isempty(run) && isvalid(run)
+                delete(run);
+            end
+            obj.Busy = false;
+            st = obj.Studio;
+            obj.Studio = [];
+            if ~isempty(st) && isvalid(st)
+                st.releaseBusy("ensemble");
+                obj.removeMarks(st);
+                st.panelGone("Ensemble");
+            end
+        end
+
+        function refreshTheme(obj)
+            obj.draw();
+        end
+    end
+
+    methods (Hidden)
+        function tick(obj)
+            % One step of the timer: poll the run and, when it has stopped,
+            % keep its result. A failure ends the run and goes to the status
+            % line.
+            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current)
+                return
+            end
+            obj.InTick = true;
+            try
+                st = obj.Current.poll();
+                if st.State == "running"
+                    obj.Ui.Progress.Text = sprintf('%.1f s', toc(obj.Started));
+                else
+                    obj.finish();
+                end
+            catch err
+                if isvalid(obj)
+                    obj.fail(err);
+                end
+            end
+            if isvalid(obj)
+                obj.InTick = false;
+            end
+        end
+
+        function id = engineIds(obj)
+            id = uint64.empty;
+            if ~isempty(obj.Current) && isvalid(obj.Current)
+                id = obj.Current.EngineId;
+            end
+        end
+    end
+
+    methods (Access = private)
+        function [m, x0, p, tspan, args] = call(obj)
+            % The arguments of phasecont.Run.ensemble from the fields.
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            m = obj.Model;
+            n = numel(m.Variables);
+            g = obj.number(obj.Ui.Grid.Value, "Grid");
+            if isnan(g) || g < 1 || g ~= fix(g)
+                error("phasecont:app:badOption", "Grid must be a whole number of 1 or more.");
+            end
+            t1 = obj.number(obj.Ui.T.Value, "T");
+            if isnan(t1)
+                error("phasecont:app:badOption", ...
+                    "T is required: the end time (the end iterate of a map). It has no default.");
+            end
+            ix = plane.XIndex;
+            iy = plane.YIndex;
+            iz = plane.ZIndex;
+            axesIdx = unique([ix iy iz(iz > 0)], "stable");
+            members = g ^ numel(axesIdx);
+            if members > obj.MaxMembers
+                error("phasecont:app:badOption", ...
+                    "%d members is more than the %d the panel starts. Lower Grid.", ...
+                    members, obj.MaxMembers);
+            end
+            w = plane.Window;
+            ranges = {w(1:2), w(3:4)};
+            if numel(axesIdx) == 1
+                ranges = {w(1:2)};
+            elseif numel(axesIdx) == 3
+                ranges = {w(1:2), w(3:4), plane.ZWindow};
+            end
+            axesVals = cell(1, numel(axesIdx));
+            for k = 1:numel(axesIdx)
+                axesVals{k} = linspace(ranges{k}(1), ranges{k}(2), g);
+            end
+            grids = cell(1, numel(axesIdx));
+            [grids{:}] = ndgrid(axesVals{:});
+            x0 = repmat(plane.Slice(:), 1, members);
+            for k = 1:numel(axesIdx)
+                x0(axesIdx(k), :) = grids{k}(:).';
+            end
+            if size(x0, 1) ~= n
+                error("phasecont:app:badOption", "The slice has %d values, not %d.", size(x0, 1), n);
+            end
+            p = plane.Params(:);
+            s = obj.number(obj.Ui.Samples.Value, "Samples");
+            if ~isnan(s) && (s < 0 || s ~= fix(s))
+                error("phasecont:app:badOption", "Samples must be a whole number of 0 or more.");
+            end
+            if isnan(s) || s == 0
+                tspan = [0 t1];
+            else
+                tspan = linspace(0, t1, s + 1);
+            end
+            args = {};
+            prec = string(obj.Ui.Precision.Value);
+            if prec ~= ""
+                args = [args, {"Precision", prec}];
+            end
+            for name = ["Dt" "Rtol" "Atol"]
+                v = obj.number(obj.Ui.(name).Value, name);
+                if ~isnan(v)
+                    args = [args, {char(name), v}]; %#ok<AGROW>
+                end
+            end
+            args = [args, {"Backend", string(obj.Ui.Backend.Value)}];
+            dev = obj.number(obj.Ui.Device.Value, "Device");
+            if ~isnan(dev)
+                args = [args, {"Device", dev}];
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, ...
+                phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
+        end
+
+        function v = number(~, text, name)
+            % The number in a field; NaN for an empty one. A field that is
+            % not a number is phasecont:app:badOption.
+            text = strtrim(string(text));
+            if text == ""
+                v = NaN;
+                return
+            end
+            v = str2double(text);
+            if isnan(v)
+                error("phasecont:app:badOption", "%s is not a number: ""%s"".", name, text);
+            end
+        end
+
+        function finish(obj)
+            run = obj.Current;
+            state = run.State;
+            res = run.result();
+            obj.stopTimer();
+            obj.Current = [];
+            delete(run);
+            obj.Busy = false;
+            obj.Studio.releaseBusy("ensemble");
+            obj.refreshControls();
+            if state == "cancelled"
+                obj.setStatus("The ensemble was cancelled. It has no result.");
+                return
+            end
+            obj.Result = res;
+            obj.draw();
+            obj.fillTable();
+            lab = res.Label;
+            text = sprintf("Ensemble: %d members on %s (%s), %s precision, %.1f s.", ...
+                res.Members, lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
+            nOk = nnz(res.Status == "ok");
+            text = text + sprintf(" %d ended ok.", nOk);
+            if lab.SinglePrecision
+                text = text + " Single precision is for screening: refine in double precision before continuation.";
+            end
+            obj.setStatus(text);
+        end
+
+        function fail(obj, err)
+            obj.stopTimer();
+            run = obj.Current;
+            obj.Current = [];
+            if ~isempty(run) && isvalid(run)
+                delete(run);
+            end
+            obj.Busy = false;
+            if ~isempty(obj.Studio) && isvalid(obj.Studio)
+                obj.Studio.releaseBusy("ensemble");
+                obj.refreshControls();
+                obj.setStatus("The ensemble failed: " + string(err.message));
+            end
+        end
+
+        function draw(obj)
+            % The marks of the result in the axes of the plane.
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            ax = plane.Axes;
+            if isempty(ax) || ~isgraphics(ax)
+                return
+            end
+            obj.removeMarks(obj.Studio);
+            res = obj.Result;
+            if isempty(res)
+                return
+            end
+            idx = unique([plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)], "stable");
+            if plane.XIndex ~= plane.YIndex
+                idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
+            end
+            ok = res.Status == "ok";
+            if string(obj.Ui.Show.Value) == "End states"
+                F = res.Final;
+                obj.dots(ax, F(idx, ok), "pc-ensemble-end", "o", [0.00 0.45 0.74]);
+                obj.dots(ax, F(idx, ~ok), "pc-ensemble-stopped", "x", [0.85 0.33 0.10]);
+            else
+                S = size(res.States, 2);
+                M = res.Members;
+                % One line: the start, the output times, then a break.
+                cols = cell(1, numel(idx));
+                for k = 1:numel(idx)
+                    block = [reshape(res.X0(idx(k), :), 1, M); ...
+                        reshape(res.States(idx(k), :, :), S, M); nan(1, M)];
+                    cols{k} = block(:);
+                end
+                color = [0.00 0.45 0.74];
+                line(ax, cols{:}, Color = [color 0.35], LineWidth = 0.75, ...
+                    Tag = "pc-ensemble-traj", PickableParts = "none", HitTest = "off");
+            end
+        end
+
+        function dots(~, ax, F, tag, marker, color)
+            if isempty(F)
+                return
+            end
+            c = num2cell(F, 2);
+            line(ax, c{:}, Marker = marker, MarkerSize = 4, LineStyle = "none", ...
+                Color = color, Tag = tag, PickableParts = "none", HitTest = "off");
+        end
+
+        function removeMarks(~, st)
+            if isempty(st) || ~isvalid(st) || isempty(st.Plane) || ~isvalid(st.Plane)
+                return
+            end
+            ax = st.Plane.Axes;
+            if ~isempty(ax) && isgraphics(ax)
+                delete(findobj(ax, "-regexp", "Tag", "^pc-ensemble-"));
+            end
+        end
+
+        function fillTable(obj)
+            res = obj.Result;
+            rows = cell(0, 4);
+            if ~isempty(res)
+                plane = obj.Studio.Plane;
+                F = res.Final;
+                for s = unique(res.Status, "stable")'
+                    sel = res.Status == s;
+                    rows(end+1, :) = {char(s), nnz(sel), ...
+                        mean(F(plane.XIndex, sel), "omitnan"), ...
+                        mean(F(plane.YIndex, sel), "omitnan")}; %#ok<AGROW>
+                end
+            end
+            obj.Summary = rows;
+            obj.Ui.Table.Data = rows;
+        end
+
+        function setStatus(obj, text)
+            obj.Studio.setStatus(text);
+        end
+
+        function startTimer(obj)
+            obj.stopTimer();
+            obj.Timer = timer(ExecutionMode = "fixedSpacing", Period = obj.Ticks, ...
+                BusyMode = "drop", Tag = "pc-ensemble-timer", ...
+                TimerFcn = @(~, ~) obj.tick(), ErrorFcn = @(~, ~) []);
+            start(obj.Timer);
+        end
+
+        function stopTimer(obj)
+            t = obj.Timer;
+            obj.Timer = [];
+            if ~isempty(t) && isvalid(t)
+                stop(t);
+                delete(t);
+            end
+        end
+
+        function refreshControls(obj)
+            on = matlab.lang.OnOffSwitchState(~obj.Busy);
+            for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
+                    "Backend" "Device" "More" "Show" "Devices" "Clear"]
+                obj.Ui.(name).Enable = on;
+            end
+            obj.Ui.Start.Enable = on;
+            obj.Ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
+            if ~obj.Busy
+                obj.Ui.Progress.Text = '';
+            end
+        end
+
+        function guard(obj, action)
+            try
+                action();
+            catch err
+                if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                    obj.setStatus(string(err.message));
+                    obj.refreshControls();
+                end
+            end
+        end
+
+        function build(obj, host)
+            tab = host.Tab;
+            delete(tab.Children);
+            root = uigridlayout(tab, [2 1]);
+            root.Padding = [4 2 4 2];
+            root.RowSpacing = 3;
+            root.RowHeight = {"fit", "1x"};
+            g = uigridlayout(root, [5 8]);
+            g.Padding = [0 0 0 0];
+            g.RowSpacing = 3;
+            g.ColumnSpacing = 3;
+            g.RowHeight = repmat({22}, 1, 5);
+            g.ColumnWidth = {34, "1x", 34, "1x", 34, "1x", 34, "1x"};
+            ui = struct();
+            ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
+                "Members per plotted axis: a regular grid of start states over the window");
+            ui.T = field(g, 1, 3, "T", "pc-ens-t", '', "End time (end iterate of a map). No default");
+            ui.Samples = field(g, 1, 5, "Samples", "pc-ens-samples", '', ...
+                "Output times after 0, evenly spread to T. Empty: the end time only");
+            ui.Show = uidropdown(g, Items = {'End states', 'Trajectories'}, Value = 'End states', ...
+                Tag = "pc-ens-show", Tooltip = "What the plane shows", ...
+                ValueChangedFcn = @(~, ~) obj.guard(@() obj.draw()));
+            ui.Show.Layout.Row = 1;
+            ui.Show.Layout.Column = [7 8];
+            lbl(g, 2, 1, "Prec.");
+            ui.Precision = uidropdown(g, Items = {'', 'double', 'single'}, Value = '', ...
+                Tag = "pc-ens-precision", Tooltip = "Required. Single precision is for screening");
+            ui.Precision.Layout.Row = 2;
+            ui.Precision.Layout.Column = 2;
+            ui.Dt = field(g, 2, 3, "Dt", "pc-ens-dt", '', "Step of Runge-Kutta 4 (or Rtol and Atol)");
+            ui.Rtol = field(g, 2, 5, "Rtol", "pc-ens-rtol", '', "Relative tolerance of Dormand-Prince 5(4)");
+            ui.Atol = field(g, 2, 7, "Atol", "pc-ens-atol", '', "Absolute tolerance of Dormand-Prince 5(4)");
+            lbl(g, 3, 1, "Dev.");
+            ui.Backend = uidropdown(g, Items = {'auto', 'cpu', 'cuda', 'opencl', 'metal'}, Value = 'auto', ...
+                Tag = "pc-ens-backend", Tooltip = "Backend of the ensemble");
+            ui.Backend.Layout.Row = 3;
+            ui.Backend.Layout.Column = 2;
+            ui.Device = field(g, 3, 3, "No.", "pc-ens-device", '', "Device index within the backend (empty: the first)");
+            lbl(g, 3, 5, "More");
+            ui.More = uieditfield(g, "text", Tag = "pc-ens-more", Placeholder = "Hmax = 0.5", ...
+                Tooltip = "Further options of phasecont.ensemble as Name = value pairs");
+            ui.More.Layout.Row = 3;
+            ui.More.Layout.Column = [6 8];
+            ui.Start = uibutton(g, Text = "Run", Tag = "pc-ens-start", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.start()));
+            ui.Start.Layout.Row = 4;
+            ui.Start.Layout.Column = [1 2];
+            ui.Cancel = uibutton(g, Text = "Cancel", Tag = "pc-ens-cancel", Enable = "off", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.cancel()));
+            ui.Cancel.Layout.Row = 4;
+            ui.Cancel.Layout.Column = [3 4];
+            ui.Devices = uibutton(g, Text = "Devices", Tag = "pc-ens-devices", ...
+                Tooltip = "List the devices of phasecont.gpuDevices in the status line", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.devices()));
+            ui.Devices.Layout.Row = 4;
+            ui.Devices.Layout.Column = [5 6];
+            ui.Clear = uibutton(g, Text = "Clear", Tag = "pc-ens-clear", ...
+                Tooltip = "Remove the ensemble marks from the plane", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearMarks()));
+            ui.Clear.Layout.Row = 4;
+            ui.Clear.Layout.Column = [7 8];
+            ui.Progress = uilabel(g, Text = '', Tag = "pc-ens-progress");
+            ui.Progress.Layout.Row = 5;
+            ui.Progress.Layout.Column = [1 8];
+            ui.Table = uitable(root, Data = cell(0, 4), ...
+                ColumnName = {'Status', 'Members', 'Mean x', 'Mean y'}, ...
+                ColumnWidth = {90, 70, 'auto', 'auto'}, RowName = {}, ...
+                Tag = "pc-ens-table", ColumnEditable = false);
+            ui.Table.Layout.Row = 2;
+            obj.Ui = ui;
+
+            function lbl(parent, row, col, text)
+                l = uilabel(parent, Text = char(text), HorizontalAlignment = "right");
+                l.Layout.Row = row;
+                l.Layout.Column = col;
+            end
+
+            function e = field(parent, row, col, text, tag, value, tip)
+                lbl(parent, row, col, text);
+                e = uieditfield(parent, "text", Value = value, Tag = tag, Tooltip = tip);
+                e.Layout.Row = row;
+                e.Layout.Column = col + 1;
+            end
+        end
+    end
+end

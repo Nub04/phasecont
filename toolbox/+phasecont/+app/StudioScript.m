@@ -1,0 +1,261 @@
+classdef StudioScript
+    % The text of "Copy as script" in phasecont.app.Studio.
+    %
+    %   txt = phasecont.app.StudioScript.text(studio)
+    %
+    % The script rebuilds the model from its source, restates the plane (the
+    % parameter values, the axes and the window, as comments and a struct),
+    % repeats each trajectory and equilibrium of the plane, and repeats the
+    % run of every branch of the diagram with the arguments of the call that
+    % made it. Running it gives Branch objects with the same data bit for
+    % bit: numbers are printed with 17 significant digits, and the start of a
+    % run that began at a special point of an earlier branch is written as
+    % that point (branches{k}.Specials(i)), not as numbers.
+    %
+    % A branch that was cancelled has no call that reproduces it, since the
+    % points depend on when the cancel came; the script says so and runs the
+    % call to its own end. A branch loaded from a session file has no stored
+    % call; the script says so and leaves its entry empty.
+    %
+    % value(x) is the MATLAB text of x for a double or integer array, a
+    % logical, a char row, a string (array) or a scalar struct of those. Any
+    % other type raises phasecont:app:scriptValue.
+
+    methods (Static)
+        function txt = text(st)
+            arguments
+                st (1,1) phasecont.app.Studio
+            end
+            plane = st.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", ...
+                    "There is no phase plane, so there is nothing to write as a script.");
+            end
+            m = st.Model;
+            runner = st.Runner;
+            val = @phasecont.app.StudioScript.value;
+            L = strings(0, 1);
+            L(end+1, 1) = "% PhaseCont Studio script: the model, the runs of the plane and the";
+            L(end+1, 1) = "% branches of the diagram. branches{k} is the k-th branch of the diagram.";
+            L(end+1, 1) = "";
+            L = [L; phasecont.app.StudioScript.modelLines(m)];
+            L(end+1, 1) = "";
+            L = [L; phasecont.app.StudioScript.planeLines(plane, m)];
+            branches = cell(1, 0);
+            calls = cell(1, 0);
+            runs = zeros(1, 0);
+            if ~isempty(runner) && isvalid(runner)
+                branches = runner.Branches;
+                calls = runner.BranchCalls;
+                runs = runner.BranchRuns;
+            end
+            L(end+1, 1) = "";
+            L(end+1, 1) = sprintf("branches = cell(1, %d);", numel(branches));
+            emitted = false(1, numel(branches));
+            done = zeros(1, 0);
+            for k = 1:numel(branches)
+                if isempty(calls{k})
+                    L(end+1, 1) = sprintf("%% Branch %d was loaded from a session file and has no stored call.", k); %#ok<AGROW>
+                    L(end+1, 1) = sprintf("%% Read it with phasecont.Session.load. branches{%d} stays empty here.", k); %#ok<AGROW>
+                    continue
+                end
+                id = runs(k);
+                if any(done == id)
+                    continue
+                end
+                done(end+1) = id; %#ok<AGROW>
+                mine = find(runs == id);
+                for j = mine
+                    if branches{j}.Stop == "Cancelled"
+                        L(end+1, 1) = sprintf("%% Branch %d was cancelled in Studio. Its points depend on when the cancel came,", j); %#ok<AGROW>
+                        L(end+1, 1) = "% so the call below runs to its own end and gives a longer branch."; %#ok<AGROW>
+                        break
+                    end
+                end
+                call = calls{k};
+                start = phasecont.app.StudioScript.startText(call{2}, branches, emitted);
+                args = call(3:end);
+                text = "phasecont.continuation(m, " + start;
+                for a = 1:2:numel(args)
+                    text = text + ", " + string(args{a}) + " = " + val(args{a+1});
+                end
+                text = text + ")";
+                if numel(mine) == 1
+                    L(end+1, 1) = sprintf("branches{%d} = %s;", mine, text); %#ok<AGROW>
+                else
+                    L(end+1, 1) = sprintf("run%d = %s;", id, text); %#ok<AGROW>
+                    for i = 1:numel(mine)
+                        L(end+1, 1) = sprintf("branches{%d} = run%d(%d);", mine(i), id, i); %#ok<AGROW>
+                    end
+                end
+                emitted(mine) = true;
+            end
+            txt = join(L, newline) + newline;
+        end
+
+        function s = value(x)
+            % The MATLAB text of X, exact to the last bit.
+            if isa(x, "double") || isa(x, "single") || (isnumeric(x) && isinteger(x)) ...
+                    || islogical(x)
+                if ~ismatrix(x)
+                    phasecont.app.StudioScript.badValue(x, "an array with more than two dimensions");
+                end
+                s = string(mat2str(x, 17));
+            elseif ischar(x)
+                if ~(isrow(x) || isempty(x)) || any(x < 32)
+                    phasecont.app.StudioScript.badValue(x, "a char array that is not one line");
+                end
+                s = "'" + replace(string(x), "'", "''") + "'";
+                if isempty(x) && ~isequal(size(x), [0 0])
+                    s = "char.empty(" + size(x, 1) + ", " + size(x, 2) + ")";
+                end
+            elseif isstring(x)
+                if ~(isscalar(x) || (isrow(x) && ~isempty(x))) || any(ismissing(x))
+                    phasecont.app.StudioScript.badValue(x, "a string array that is not a row");
+                end
+                parts = strings(1, numel(x));
+                for k = 1:numel(x)
+                    if any(double(char(x(k))) < 32)
+                        phasecont.app.StudioScript.badValue(x, "a string with control characters");
+                    end
+                    parts(k) = """" + replace(x(k), """", """""") + """";
+                end
+                if isscalar(x)
+                    s = parts;
+                else
+                    s = "[" + join(parts, " ") + "]";
+                end
+            elseif isstruct(x) && isscalar(x)
+                names = string(fieldnames(x))';
+                if isempty(names)
+                    s = "struct()";
+                    return
+                end
+                parts = strings(1, 2 * numel(names));
+                for k = 1:numel(names)
+                    parts(2*k-1) = """" + names(k) + """";
+                    parts(2*k) = phasecont.app.StudioScript.value(x.(names(k)));
+                end
+                s = "struct(" + join(parts, ", ") + ")";
+            else
+                phasecont.app.StudioScript.badValue(x, "a value of class " + class(x));
+            end
+        end
+    end
+
+    methods (Static, Access = private)
+        function badValue(~, why)
+            error("phasecont:app:scriptValue", ...
+                "Copy as script cannot write %s as MATLAB text.", why);
+        end
+
+        function L = modelLines(m)
+            val = @phasecont.app.StudioScript.value;
+            src = splitlines(string(m.Source));
+            L = strings(0, 1);
+            L(end+1, 1) = "% The model, from its source text.";
+            L(end+1, 1) = "src = [";
+            for k = 1:numel(src)
+                L(end+1, 1) = "    " + val(src(k)) + ";"; %#ok<AGROW>
+            end
+            L(end+1, 1) = "];";
+            ev = string(m.Evaluator);
+            if any(ev == ["jit" "fallback"])
+                L(end+1, 1) = "m = phasecont.Model.fromSource(join(src, newline), Evaluator = " + val(ev) + ");";
+            else
+                L(end+1, 1) = "% The model used the """ + ev + """ evaluator; phasecont.config(""Codegen"") decides here.";
+                L(end+1, 1) = "m = phasecont.Model.fromSource(join(src, newline));";
+            end
+        end
+
+        function L = planeLines(plane, m)
+            val = @phasecont.app.StudioScript.value;
+            L = strings(0, 1);
+            names = m.Parameters(:);
+            L(end+1, 1) = "% The plane: parameter values, axes and window.";
+            if isempty(names)
+                L(end+1, 1) = "params = struct();";
+            else
+                L(end+1, 1) = "params = " + val(cell2struct(num2cell(plane.Params(:)), cellstr(names), 1)) + ";";
+            end
+            vars = m.Variables;
+            L(end+1, 1) = "% Axes: x = " + vars(plane.XIndex) + ", y = " + vars(plane.YIndex) ...
+                + ". Window [xlo xhi ylo yhi] = " + val(plane.Window) + ".";
+            L(end+1, 1) = "slice = " + val(plane.Slice(:).') + ";  % values of the variables that are not plotted";
+            items = plane.Items;
+            nTr = nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), items));
+            nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), items));
+            L(end+1, 1) = sprintf("trajectories = cell(1, %d);", nTr);
+            L(end+1, 1) = sprintf("equilibria = cell(1, %d);", nEq);
+            if nTr > 0
+                L(end+1, 1) = "ws = warning(""off"", ""phasecont:simulate:stoppedEarly"");";
+            end
+            iTr = 0;
+            iEq = 0;
+            for k = 1:numel(items)
+                it = items{k};
+                pv = cell2struct(num2cell(it.P(:)), cellstr(names), 1);
+                if isa(it, "phasecont.Trajectory")
+                    iTr = iTr + 1;
+                    ts = it.TSpan;
+                    if it.Map
+                        extra = "";
+                    else
+                        extra = ", Hmax = " + val(abs(ts(2) - ts(1)) / 500);
+                    end
+                    L(end+1, 1) = sprintf("trajectories{%d} = phasecont.simulate(m, %s, %s, Params = %s%s);", ...
+                        iTr, val(it.X0(:).'), val(ts), val(pv), extra); %#ok<AGROW>
+                elseif isa(it, "phasecont.Point")
+                    iEq = iEq + 1;
+                    L(end+1, 1) = sprintf("equilibria{%d} = phasecont.equilibrium(m, %s, Params = %s);  %% started at the stored solution", ...
+                        iEq, val(it.U(:).'), val(pv)); %#ok<AGROW>
+                end
+            end
+            if nTr > 0
+                L(end+1, 1) = "warning(ws);";
+            end
+        end
+
+        function s = startText(start, branches, emitted)
+            % The text of the start argument of a run: a special point of
+            % an emitted branch, an emitted branch, a Point as numbers, or a
+            % state vector.
+            val = @phasecont.app.StudioScript.value;
+            if isa(start, "phasecont.Branch")
+                for j = find(emitted)
+                    if branches{j} == start
+                        s = sprintf("branches{%d}", j);
+                        return
+                    end
+                end
+                error("phasecont:app:scriptValue", ...
+                    "Copy as script cannot write the start of a run that began at a branch with no call.");
+            elseif isa(start, "phasecont.Point")
+                for j = find(emitted)
+                    sp = branches{j}.Specials;
+                    for i = 1:numel(sp)
+                        if isequaln(sp(i), start)
+                            s = sprintf("branches{%d}.Specials(%d)", j, i);
+                            return
+                        end
+                    end
+                end
+                s = "phasecont.Point(U = " + val(start.U(:)) + ", P = " + val(start.P(:)) ...
+                    + ", Eigenvalues = " + val(start.Eigenvalues(:)) ...
+                    + ", Label = " + val(start.Label);
+                if ~isnan(start.Index)
+                    s = s + ", Index = " + val(start.Index);
+                end
+                if ~isempty(fieldnames(start.Data))
+                    s = s + ", Data = " + val(start.Data);
+                end
+                if start.Iterate ~= 1
+                    s = s + ", Iterate = " + val(start.Iterate);
+                end
+                s = s + ", Model = m)";
+            else
+                s = val(start);
+            end
+        end
+    end
+end

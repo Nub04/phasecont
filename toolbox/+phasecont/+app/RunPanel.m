@@ -108,6 +108,11 @@ classdef RunPanel < handle
         % The Run.continuation call of each branch, {m, start, Name, Value,
         % ...}, in the order of Branches (a switched pair shares one call).
         BranchCalls (1,:) cell = cell(1, 0)
+        % The run each branch came from (a number, 0 for a branch loaded from a
+        % session file), in the order of Branches. A switched pair has one.
+        BranchRuns (1,:) double = zeros(1, 0)
+        % The branch the diagram picked last, or 0.
+        PickedBranch (1,1) double = 0
         % The arguments of the last Run.continuation call, {m, seed, Name,
         % Value, ...}. phasecont.continuation(LastCall{:}) gives the same
         % branch bit for bit.
@@ -148,6 +153,7 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        RunCount (1,1) double = 0
     end
 
     properties (Constant, Hidden)
@@ -634,6 +640,8 @@ classdef RunPanel < handle
             obj.requireIdle();
             obj.Branches = list;
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
+            obj.BranchRuns = zeros(1, numel(list));
+            obj.PickedBranch = 0;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.Pending = [];
@@ -673,6 +681,8 @@ classdef RunPanel < handle
             end
             obj.Branches = cell(1, 0);
             obj.BranchCalls = cell(1, 0);
+            obj.BranchRuns = zeros(1, 0);
+            obj.PickedBranch = 0;
             obj.View = "branches";
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
@@ -1434,10 +1444,13 @@ classdef RunPanel < handle
             delete(run);
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
+            obj.RunCount = obj.RunCount + 1;
             for k = 1:numel(br)
                 obj.Branches{end+1} = br(k);
                 obj.BranchCalls{end+1} = call;
+                obj.BranchRuns(end+1) = obj.RunCount;
             end
+            obj.PickedBranch = 0;
             if ~isempty(br) && phasecont.app.RunPanel.isCurveType(br(1).Type)
                 obj.View = obj.viewKeyFor(br(1).Free);
             else
@@ -1908,6 +1921,7 @@ classdef RunPanel < handle
             % what happened.
             br = obj.Branches{hit.Branch};
             plane = obj.Studio.Plane;
+            obj.PickedBranch = hit.Branch;
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
             label = "";

@@ -1,0 +1,429 @@
+classdef FitPanel < handle
+    % The Fit panel of phasecont.app.Studio.
+    %
+    % Studio builds one FitPanel for the plane that is live in its window.
+    % Fit calls phasecont.fit(model, X0, P, T, Y, Fit = ..., Observe = ...,
+    % ...) with the settings of the panel and shows the fitted values in a
+    % table, the cost and the stop reason in the status line, and the fitted
+    % trajectory in the plane. The panel holds no numerics and no defaults:
+    % every option that phasecont.fit requires is a field that starts empty,
+    % and phasecont.fit's own error names the one that is missing. A map is
+    % refused by phasecont.fit (phasecont:fit:mapModel).
+    %
+    % Fields
+    %   Data      a variable of the base workspace, or the path of a file.
+    %             The data is a matrix whose first column is the times T and
+    %             whose other columns are the observed values, one column per
+    %             name in Observe, in that order. A table works like a matrix.
+    %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
+    %             or is a .mat file with one numeric variable
+    %   Fit       the parameters to fit, names separated by commas or spaces
+    %   Observe   the variables the data belongs to
+    %   X0        the start state, numbers; "Use slice" copies the slice of the
+    %             plane into the field
+    %   Starts    optional, one column per start and one row per name in Fit,
+    %             rows separated by semicolons: 1 2 3; 0.5 1 1.5
+    %   Options   Name = value pairs of the other options of phasecont.fit:
+    %             T0, Dt (or Rtol and Atol), FdStep, FdScale, Tau, GradTol,
+    %             StepTol, MaxIter, MaxSteps
+    %
+    % The parameters of the plane are P: the start values of the fit and the
+    % fixed values of the parameters that are not fitted. phasecont.fit blocks
+    % and reports no progress (each iteration is a call of phasecont.ensemble
+    % inside it), so the window is busy until it returns and there is no
+    % Cancel; Ctrl+C in the MATLAB window stops it.
+    %
+    % The fitted trajectory is phasecont.ensemble on the CPU in double
+    % precision from X0 with the fitted parameters, the options of the fit
+    % and the output times T, drawn in the plane through the points at T (tag
+    % pc-fit-curve). When both variables of the plane axes are observed, the
+    % data points are drawn too (tag pc-fit-data).
+    %
+    % Methods (what a click does)
+    %   setData, setFit, setObserve, setX0, useSlice, setStarts, setOptions,
+    %   run, clearOverlay
+    %
+    % Properties (read only)
+    %   Result (a phasecont.FitResult or empty), Overlay (n-by-(S+1) states of
+    %   the fitted trajectory at T0 and T), Busy
+
+    properties (SetAccess = private)
+        Studio
+        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Busy (1,1) logical = false
+        Result = []
+        % The states of the fitted trajectory at T0 and the data times, n-by-(S+1).
+        Overlay (:,:) double = zeros(0, 0)
+        % The data of the last fit, [T Y].
+        Data (:,:) double = zeros(0, 0)
+    end
+
+    properties (Access = private)
+        Ui (1,1) struct = struct()
+    end
+
+    methods
+        function obj = FitPanel(studio)
+            arguments
+                studio (1,1) phasecont.app.Studio
+            end
+            obj.Studio = studio;
+            obj.Model = studio.Model;
+            host = studio.panelHost("Fit");
+            obj.build(host);
+            obj.setStatus("Fit: give the data, the parameters and the options, then Fit.");
+        end
+
+        function setData(obj, text)
+            obj.Ui.Data.Value = char(text);
+        end
+
+        function setFit(obj, text)
+            obj.Ui.Fit.Value = char(strjoin(string(text), ", "));
+        end
+
+        function setObserve(obj, text)
+            obj.Ui.Observe.Value = char(strjoin(string(text), ", "));
+        end
+
+        function setX0(obj, x)
+            obj.Ui.X0.Value = char(strjoin(compose("%.17g", x(:).'), " "));
+        end
+
+        function useSlice(obj)
+            % useSlice(obj) copies the slice of the plane (one value per
+            % variable) into the X0 field.
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            obj.setX0(plane.Slice);
+        end
+
+        function setStarts(obj, text)
+            obj.Ui.Starts.Value = char(text);
+        end
+
+        function setOptions(obj, text)
+            obj.Ui.Options.Value = char(text);
+        end
+
+        function r = run(obj)
+            % R = run(obj) fits with the settings of the panel and returns the
+            % phasecont.FitResult. The window is busy until it returns.
+            if obj.Busy
+                error("phasecont:app:busy", "A fit is going.");
+            end
+            obj.Studio.requireIdle();
+            [m, x0, p, t, Y, args] = obj.call();
+            obj.Busy = true;
+            obj.Studio.claimBusy("fit");
+            release = onCleanup(@() obj.release());
+            obj.Ui.Run.Enable = "off";
+            obj.setStatus("Fitting ... phasecont.fit blocks the window and reports no progress.");
+            drawnow;
+            r = phasecont.fit(m, x0, p, t, Y, args{:});
+            obj.Result = r;
+            obj.Data = [t(:) Y];
+            obj.makeOverlay(m, x0, t, r, args);
+            clear release
+            obj.fillTable();
+            obj.draw();
+            obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
+                r.Cost, r.Iterations, r.Stop, convergedText(r)));
+        end
+
+        function clearOverlay(obj)
+            obj.Result = [];
+            obj.Overlay = zeros(0, 0);
+            obj.draw();
+            obj.fillTable();
+            obj.setStatus("Cleared the fit overlay.");
+        end
+
+        function delete(obj)
+            st = obj.Studio;
+            obj.Studio = [];
+            obj.Busy = false;
+            if ~isempty(st) && isvalid(st)
+                st.releaseBusy("fit");
+                obj.removeMarks(st);
+                st.panelGone("Fit");
+            end
+        end
+
+        function refreshTheme(obj)
+            obj.draw();
+        end
+    end
+
+    methods (Static, Hidden)
+        function Q = parseStarts(text)
+            % The matrix of a Starts field: numbers separated by spaces or
+            % commas, rows by semicolons. An empty field is [].
+            text = strtrim(string(text));
+            if text == ""
+                Q = [];
+                return
+            end
+            text = erase(erase(text, "["), "]");
+            rows = strtrim(split(text, ";"));
+            rows = rows(rows ~= "");
+            Q = [];
+            for k = 1:numel(rows)
+                v = str2double(split(strtrim(regexprep(rows(k), "[,\s]+", " ")), " "));
+                if any(isnan(v))
+                    error("phasecont:app:badOption", "Starts holds a value that is not a number.");
+                end
+                if k > 1 && numel(v) ~= size(Q, 2)
+                    error("phasecont:app:badOption", "The rows of Starts have different lengths.");
+                end
+                Q(k, :) = v(:).'; %#ok<AGROW>
+            end
+        end
+
+        function [t, Y] = readData(text)
+            % The times and the values of a Data field (see the class help).
+            text = strtrim(string(text));
+            if text == ""
+                error("phasecont:app:badOption", "Data is required: a workspace variable or a file.");
+            end
+            if isvarname(text) && evalin("base", "exist('" + text + "', 'var')") == 1
+                D = evalin("base", char(text));
+            elseif isfile(text)
+                [~, ~, ext] = fileparts(text);
+                if lower(ext) == ".mat"
+                    S = load(text);
+                    names = string(fieldnames(S));
+                    isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
+                    if nnz(isNum) ~= 1
+                        error("phasecont:app:badOption", ...
+                            "A .mat data file must hold exactly one numeric variable or table.");
+                    end
+                    D = S.(names(isNum));
+                else
+                    D = readmatrix(text);
+                end
+            else
+                error("phasecont:app:badOption", ...
+                    "Data ""%s"" is neither a variable of the base workspace nor a file.", text);
+            end
+            if istable(D)
+                D = table2array(D);
+            end
+            if ~(isnumeric(D) && isreal(D) && ismatrix(D) && size(D, 2) >= 2)
+                error("phasecont:app:badOption", ...
+                    "The data must be a real matrix with the times in column 1 and one column per observed variable.");
+            end
+            D = double(D);
+            t = D(:, 1);
+            Y = D(:, 2:end);
+        end
+    end
+
+    methods (Access = private)
+        function [m, x0, p, t, Y, args] = call(obj)
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            m = obj.Model;
+            [t, Y] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
+            fitNames = names(obj.Ui.Fit.Value);
+            obsNames = names(obj.Ui.Observe.Value);
+            if isempty(fitNames)
+                error("phasecont:fit:missingFit", "Fit is required. It has no default.");
+            end
+            if isempty(obsNames)
+                error("phasecont:fit:missingObserve", "Observe is required. It has no default.");
+            end
+            x0 = phasecont.app.RunPanel.parseState(strtrim(string(obj.Ui.X0.Value)));
+            p = plane.Params(:);
+            args = {"Fit", fitNames, "Observe", obsNames};
+            Q = phasecont.app.FitPanel.parseStarts(obj.Ui.Starts.Value);
+            if ~isempty(Q)
+                args = [args, {"Starts", Q}];
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, ...
+                phasecont.app.RunPanel.parseMore(string(obj.Ui.Options.Value)));
+
+            function n = names(text)
+                n = strtrim(split(strtrim(string(text)), [",", " "]));
+                n = n(n ~= "");
+                n = reshape(n, 1, []);
+            end
+        end
+
+        function makeOverlay(obj, m, x0, t, r, args)
+            % The fitted trajectory at T0 and the data times: the call of
+            % phasecont.fit's iterations, once, at the fitted parameters.
+            names = string(args(1:2:end));
+            vals = args(2:2:end);
+            t0 = vals{names == "T0"};
+            opts = {};
+            for n = ["Dt" "Rtol" "Atol" "MaxSteps"]
+                k = find(names == n, 1);
+                if ~isempty(k)
+                    opts = [opts, {char(n), vals{k}}]; %#ok<AGROW>
+                end
+            end
+            e = phasecont.ensemble(m, x0(:), r.P, [t0; t(:)].', "Precision", "double", ...
+                "Backend", "cpu", opts{:});
+            obj.Overlay = [e.X0, reshape(e.States, numel(m.Variables), [])];
+        end
+
+        function release(obj)
+            obj.Busy = false;
+            if ~isempty(obj.Studio) && isvalid(obj.Studio)
+                obj.Studio.releaseBusy("fit");
+                obj.Ui.Run.Enable = "on";
+            end
+        end
+
+        function fillTable(obj)
+            r = obj.Result;
+            if isempty(r)
+                obj.Ui.Table.Data = cell(0, 2);
+                return
+            end
+            rows = cell(numel(r.Fit), 2);
+            for k = 1:numel(r.Fit)
+                rows(k, :) = {char(r.Fit(k)), r.Estimate(k)};
+            end
+            obj.Ui.Table.Data = rows;
+        end
+
+        function draw(obj)
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            ax = plane.Axes;
+            if isempty(ax) || ~isgraphics(ax)
+                return
+            end
+            obj.removeMarks(obj.Studio);
+            if isempty(obj.Result)
+                return
+            end
+            idx = [plane.XIndex plane.YIndex];
+            if plane.ZIndex > 0
+                idx = [idx plane.ZIndex];
+            end
+            c = num2cell(obj.Overlay(idx, :), 2);
+            line(ax, c{:}, Color = [0.85 0.33 0.10], LineWidth = 2, Marker = ".", ...
+                MarkerSize = 10, Tag = "pc-fit-curve", PickableParts = "none", HitTest = "off");
+            obs = obj.Result.Observe;
+            vars = obj.Model.Variables;
+            ix = find(vars(plane.XIndex) == obs, 1);
+            iy = find(vars(plane.YIndex) == obs, 1);
+            if ~isempty(ix) && ~isempty(iy) && plane.ZIndex == 0
+                Y = obj.Data(:, 2:end);
+                line(ax, Y(:, ix), Y(:, iy), Marker = "o", MarkerSize = 5, LineStyle = "none", ...
+                    Color = [0.30 0.30 0.30], Tag = "pc-fit-data", ...
+                    PickableParts = "none", HitTest = "off");
+            end
+        end
+
+        function removeMarks(~, st)
+            if isempty(st) || ~isvalid(st) || isempty(st.Plane) || ~isvalid(st.Plane)
+                return
+            end
+            ax = st.Plane.Axes;
+            if ~isempty(ax) && isgraphics(ax)
+                delete(findobj(ax, "-regexp", "Tag", "^pc-fit-"));
+            end
+        end
+
+        function setStatus(obj, text)
+            obj.Studio.setStatus(text);
+        end
+
+        function guard(obj, action)
+            try
+                action();
+            catch err
+                if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                    obj.setStatus(string(err.message));
+                end
+            end
+        end
+
+        function build(obj, host)
+            tab = host.Tab;
+            delete(tab.Children);
+            root = uigridlayout(tab, [2 1]);
+            root.Padding = [4 2 4 2];
+            root.RowSpacing = 3;
+            root.RowHeight = {"fit", "1x"};
+            g = uigridlayout(root, [6 4]);
+            g.Padding = [0 0 0 0];
+            g.RowSpacing = 3;
+            g.ColumnSpacing = 3;
+            g.RowHeight = repmat({22}, 1, 6);
+            g.ColumnWidth = {48, "1x", 48, "1x"};
+            ui = struct();
+            ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
+                "A workspace variable or a file: times in column 1, one column per observed variable");
+            lbl(g, 2, 1, "Fit");
+            ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...
+                Tooltip = "Parameters to fit");
+            ui.Fit.Layout.Row = 2;
+            ui.Fit.Layout.Column = 2;
+            lbl(g, 2, 3, "Observe");
+            ui.Observe = uieditfield(g, "text", Tag = "pc-fit-observe", Placeholder = "x, y", ...
+                Tooltip = "Variables the data belongs to, in the order of its columns");
+            ui.Observe.Layout.Row = 2;
+            ui.Observe.Layout.Column = 4;
+            lbl(g, 3, 1, "X0");
+            ui.X0 = uieditfield(g, "text", Tag = "pc-fit-x0", Placeholder = "x y", ...
+                Tooltip = "Start state of the model at T0");
+            ui.X0.Layout.Row = 3;
+            ui.X0.Layout.Column = [2 3];
+            ui.Slice = uibutton(g, Text = "Use slice", Tag = "pc-fit-slice", ...
+                Tooltip = "Copy the slice of the plane into X0", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.useSlice()));
+            ui.Slice.Layout.Row = 3;
+            ui.Slice.Layout.Column = 4;
+            ui.Starts = wide(g, 4, "Starts", "pc-fit-starts", ...
+                "Optional start values: one row per fitted parameter, one column per start, rows separated by ;");
+            ui.Options = wide(g, 5, "Options", "pc-fit-options", ...
+                "T0 = 0, Dt = 0.01, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, GradTol = 1e-8, StepTol = 1e-8, MaxIter = 100 (all required, no defaults)");
+            ui.Run = uibutton(g, Text = "Fit", Tag = "pc-fit-run", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.run()));
+            ui.Run.Layout.Row = 6;
+            ui.Run.Layout.Column = [1 2];
+            ui.Clear = uibutton(g, Text = "Clear", Tag = "pc-fit-clear", ...
+                Tooltip = "Remove the fit overlay from the plane", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearOverlay()));
+            ui.Clear.Layout.Row = 6;
+            ui.Clear.Layout.Column = [3 4];
+            ui.Table = uitable(root, Data = cell(0, 2), ColumnName = {'Parameter', 'Estimate'}, ...
+                ColumnWidth = {120, 'auto'}, RowName = {}, Tag = "pc-fit-table", ...
+                ColumnEditable = false);
+            ui.Table.Layout.Row = 2;
+            obj.Ui = ui;
+
+            function lbl(parent, row, col, text)
+                l = uilabel(parent, Text = char(text), HorizontalAlignment = "right");
+                l.Layout.Row = row;
+                l.Layout.Column = col;
+            end
+
+            function e = wide(parent, row, text, tag, tip)
+                lbl(parent, row, 1, text);
+                e = uieditfield(parent, "text", Tag = tag, Tooltip = tip);
+                e.Layout.Row = row;
+                e.Layout.Column = [2 4];
+            end
+        end
+    end
+end
+
+function s = convergedText(r)
+if r.Converged
+    s = ", converged";
+else
+    s = ", not converged";
+end
+end
