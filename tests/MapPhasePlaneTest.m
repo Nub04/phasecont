@@ -659,5 +659,21 @@ classdef MapPhasePlaneTest < matlab.unittest.TestCase
                 testCase.verifyEqual(h.Color, double(thm == "dark") * [1 1 1], thm + " graph");
             end
         end
+
+        function theCobwebViewHidesTheEquilibriumList(testCase)
+            app = testCase.makeApp(testCase.Logistic);
+            tbl = findobj(app.Figure, "Tag", "pc-auto-table");
+            testCase.assertNumElements(tbl, 1);
+            testCase.verifyFalse(logical(tbl.Visible), "no list on a cobweb");
+            testCase.verifyEmpty(tbl.Data);
+            % A map view of two variables shows it.
+            app2 = testCase.makeApp(testCase.Henon);
+            tbl2 = findobj(app2.Figure, "Tag", "pc-auto-table");
+            testCase.verifyTrue(logical(tbl2.Visible));
+            % A model that uses t has no search either.
+            app3 = testCase.makeApp(testCase.Forced);
+            tbl3 = findobj(app3.Figure, "Tag", "pc-auto-table");
+            testCase.verifyFalse(logical(tbl3.Visible));
+        end
     end
 end

@@ -1082,6 +1082,9 @@ classdef AppTest < matlab.unittest.TestCase
             app = testCase.makeApp("@ total=1" + newline + testCase.Lorenz);
             app.setZAxis("z");
             app.setSlice("z", 10);
+            % The box holds the point where the ray meets the plane.
+            app.setWindow([-20 20 -25 25]);
+            app.setZWindow([-10 20]);
             % The ray runs from (3, 4, 100) to (5, 8, -100). It meets z = 10
             % at the fraction 90 / 200 of the way.
             cp = [3 4 100; 5 8 -100];
@@ -1269,6 +1272,174 @@ classdef AppTest < matlab.unittest.TestCase
                 testCase.assertNumElements(h, 1);
                 testCase.verifyEqual(h.Color, fg, thm);
             end
+        end
+
+        function autoLabelsHaveNoBackgroundAndStayAboveTheRuns(testCase)
+            app = testCase.makeApp("@ total=5" + newline + testCase.Bistable);
+            app.setWindow([-2 2 -2 2]);
+            app.clickAt(0.5, 0.5);
+            app.clickAt(-0.5, 1);
+            labels = findobj(app.Axes, "Tag", "pc-auto-label");
+            testCase.assertNumElements(labels, 3);
+            for k = 1:numel(labels)
+                testCase.verifyEqual(string(labels(k).BackgroundColor), "none");
+                testCase.verifyEqual(string(labels(k).EdgeColor), "none");
+                testCase.verifyEqual(labels(k).Color, app.Axes.XColor);
+            end
+            testCase.verifyEqual(sort(unique(arrayfun(@(h) h.MarkerSize, ...
+                findobj(app.Axes, "Tag", "pc-auto-equilibrium")))), 9);
+            testCase.verifyTrue(testCase.autoOnTop(app));
+            % A run added later and a redraw of the items keep them on top.
+            app.clickAt(1.5, -1);
+            testCase.verifyTrue(testCase.autoOnTop(app));
+            app.setClickMode("Equilibrium");
+            app.clickAt(0.9, 0.1);
+            testCase.verifyTrue(testCase.autoOnTop(app));
+            app.setWindow([-3 3 -3 3]);
+            testCase.verifyTrue(testCase.autoOnTop(app));
+        end
+
+        function autoLabelsStayAboveTheRunsInThreeD(testCase)
+            app = testCase.makeApp("@ total=2" + newline + testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            app.clickAt3(1, 1, 1);
+            app.clickAt3(-5, 4, 30);
+            testCase.verifyTrue(testCase.autoOnTop(app));
+            labels = findobj(app.Axes, "Tag", "pc-auto-label");
+            testCase.assertNumElements(labels, 3);
+            for k = 1:3
+                testCase.verifyEqual(string(labels(k).BackgroundColor), "none");
+            end
+        end
+
+        function aClickRayOutsideTheBoxStartsAtTheNearestPointInTheBox(testCase)
+            app = testCase.makeApp("@ total=1" + newline + testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            app.setSlice("z", 1);
+            % The line from (0, 0, 50) towards (60, 0, 0) meets z = 1 at
+            % x = 58.8, outside the box. Inside the box it runs from
+            % t = 0 (z = 50, the top) to t = 1/3 (x = 20, the side); the
+            % end nearest the plane is (20, 0, 100/3).
+            tr = app.clickRay([0 0 50; 60 0 0]);
+            testCase.assertNumElements(tr, 1);
+            testCase.verifyEqual(tr.X0(:).', [20 0 100 / 3], AbsTol = 1e-12);
+            testCase.verifyTrue(contains(app.Status, "outside the box"));
+            % The same line from the other side of the box gives the same point.
+            tr = app.clickRay([60 0 0; 0 0 50]);
+            testCase.verifyEqual(tr.X0(:).', [20 0 100 / 3], AbsTol = 1e-12);
+            % A line that meets the plane inside the box starts there.
+            tr = app.clickRay([5 5 50; 5 5 -50]);
+            testCase.verifyEqual(tr.X0(:).', [5 5 1], AbsTol = 1e-12);
+            % A line that misses the box starts nothing and says so.
+            n = numel(app.Items);
+            tr = app.clickRay([100 0 50; 160 0 0]);
+            testCase.verifyEmpty(tr);
+            testCase.verifyEqual(numel(app.Items), n);
+            testCase.verifyTrue(contains(app.Status, "misses the box"));
+            testCase.verifyTrue(contains(app.Status, "Nothing was started"));
+            % A line through the box that is parallel to the plane still errors.
+            testCase.verifyError(@() app.clickRay([0 0 10; 5 5 10]), "phasecont:app:parallelRay");
+        end
+
+        function theListShowsTheHiddenCoordinatesOfATwoDViewOfThreeVariables(testCase)
+            text = "x'=-x" + newline + "y'=-y" + newline + "z'=z-3" + newline + ...
+                "init x=0.5,y=0.5,z=0" + newline + "done" + newline;
+            app = testCase.makeApp(text);
+            app.setWindow([-1 1 -1 1]);
+            testCase.assertNumElements(app.AutoEquilibria, 1);
+            tbl = findobj(app.Figure, "Tag", "pc-auto-table");
+            testCase.verifyEqual(size(tbl.Data), [1 3]);
+            type = string(tbl.Data{1, 3});
+            testCase.verifyTrue(contains(type, "z = 3"), type);
+            testCase.verifyTrue(startsWith(type, "z = 3; "), type);
+            testCase.verifyTrue(endsWith(type, app.AutoEquilibria.Type), type);
+            % Two variables: nothing to add.
+            app2 = testCase.makeApp(testCase.Bistable);
+            app2.setWindow([-2 2 -2 2]);
+            tbl2 = findobj(app2.Figure, "Tag", "pc-auto-table");
+            testCase.verifyFalse(any(contains(string(tbl2.Data(:, 3)), "=")));
+            % The 3D view has its own column, so the type stays plain.
+            app.setZAxis("z");
+            app.setZWindow([0 5]);
+            testCase.verifyEqual(size(tbl.Data), [1 4]);
+            testCase.verifyFalse(contains(string(tbl.Data{1, 4}), "="));
+        end
+
+        function aMouseZoomOfTheThreeDAxesTakesOverTheWindowOnce(testCase)
+            app = testCase.makeApp("@ total=1" + newline + testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            app.showField(true);
+            n0 = app.SearchCount;
+            ax = app.Axes;
+            % A zoom changes the limits frame after frame.
+            for s = 1:5
+                f = 1 - 0.1 * s;
+                ax.XLim = 20 * f * [-1 1];
+                ax.YLim = 25 * f * [-1 1];
+                ax.ZLim = [25 - 25 * f, 25 + 25 * f];
+            end
+            testCase.verifyEqual(app.SearchCount, n0, "no search while the limits move");
+            pause(1);
+            drawnow;
+            testCase.verifyEqual(app.Window, [-10 10 -12.5 12.5], AbsTol = 1e-12);
+            testCase.verifyEqual(app.ZWindow, [12.5 37.5], AbsTol = 1e-12);
+            testCase.verifyEqual(app.SearchCount, n0 + 1, "one search after the zoom");
+            testCase.verifyEqual(ax.XLim, [-10 10], AbsTol = 1e-12);
+            % The field was drawn again on the new box.
+            q = findobj(ax, "Tag", "pc-field");
+            testCase.assertNumElements(q, 1);
+            testCase.verifyEqual([min(q.XData(:)) max(q.XData(:))], [-10 10], AbsTol = 1e-12);
+            testCase.verifyEqual([min(q.ZData(:)) max(q.ZData(:))], [12.5 37.5], AbsTol = 1e-12);
+            % The fields show the box, and a code change does not trigger a rerun.
+            testCase.verifyEqual(findobj(app.Figure, "Tag", "pc-z-from").Value, 12.5);
+            app.setWindow([-5 5 -5 5]);
+            pause(1);
+            testCase.verifyEqual(app.SearchCount, n0 + 2);
+            % In the 2D view the listeners are gone.
+            app.setZAxis("(none)");
+            ax.XLim = [-1 1];
+            pause(1);
+            testCase.verifyEqual(app.Window, [-5 5 -5 5]);
+        end
+
+        function theStatusAreaHoldsTheLongestClickStatus(testCase)
+            ml = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox", "examples", "morris_lecar.ode");
+            m = phasecont.Model(ml);
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            app.setWindow([-80 60 -0.05 0.6]);
+            app.setClickMode("Equilibrium");
+            app.clickAt(-23.9, 0.1554);
+            lbl = findobj(app.Figure, "Type", "uilabel", "-and", "FontWeight", "bold");
+            testCase.assertNumElements(lbl, 1);
+            testCase.verifyEqual(string(lbl.Text), app.Status);
+            testCase.verifyEqual(string(lbl.Tooltip), app.Status);
+            % The row holds the wrapped text: about 44 bold characters a
+            % line at 330 px, 17 px a line.
+            row = lbl.Layout.Row;
+            left = lbl.Parent;
+            lines = ceil(strlength(app.Status) / 40);
+            testCase.verifyGreaterThanOrEqual(left.RowHeight{row}, 17 * lines);
+        end
+    end
+
+    methods
+        function ok = autoOnTop(~, app)
+            % True when every automatic marker and label comes before every
+            % other child of the axes (the first child is drawn last).
+            kids = app.Axes.Children;
+            isAuto = false(size(kids));
+            for k = 1:numel(kids)
+                isAuto(k) = isprop(kids(k), "Tag") && startsWith(string(kids(k).Tag), "pc-auto-");
+            end
+            ok = any(isAuto) && all(isAuto(1:nnz(isAuto)));
         end
     end
 end

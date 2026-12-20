@@ -60,7 +60,9 @@ classdef PhasePlane < handle
     % 25-by-25 grid of starts over the window, with the other variables at
     % the slice values, keeps the points inside the window and marks each
     % with its type: filled when stable, open otherwise, with a text label
-    % and a row in the list of the left panel. It runs again after a change
+    % (no background box, above the runs) and a row in the list of the left
+    % panel. The list also gives the variables that are not plotted, and it
+    % is hidden when the search does not apply. It runs again after a change
     % of parameter, slice, window or axes, never after a click. A failure
     % goes to the status line. It is off for a model that uses t and in the
     % cobweb view. Click mode "Equilibrium" is separate and unchanged.
@@ -75,8 +77,13 @@ classdef PhasePlane < handle
     % search starts Newton's method from a 9-by-9-by-9 grid over the box.
     % The nullclines are off. A click (a press and a release that stay put,
     % a drag rotates) starts where the line of sight meets the plane in
-    % which the z variable equals its slice value; clickAt(x, y) does the
-    % same on that plane and clickAt3(x, y, z) starts at a full point.
+    % which the z variable equals its slice value, when that point is in the
+    % box. Outside the box it starts at the point of the line inside the
+    % box nearest that plane, and a line that misses the box starts
+    % nothing and says so in the status line. clickAt(x, y) starts on the
+    % plane z = slice and clickAt3(x, y, z) at a full point. A mouse zoom
+    % of the 3D axes becomes the window and the z range once the limits
+    % have been still for 0.4 s, and the field and the search run again.
     % "(none)" brings back the 2D view. A map has no 3D view. The z choice
     % is not saved in a session, and @ zp only adds a note that names the
     % variable (the reader refuses @ zlo and @ zhi, so the z range is set in
@@ -150,6 +157,10 @@ classdef PhasePlane < handle
         % press in the 3D view; a click is a press and a release that
         % stay put, and a drag rotates.
         Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
+        % The listeners on the axes limits and the timer that waits for a
+        % mouse zoom to settle (3D view).
+        LimListeners = event.listener.empty
+        LimTimer = []
     end
 
     properties (Constant, Access = private)
@@ -163,6 +174,12 @@ classdef PhasePlane < handle
         HmaxDivisor = 500
         CobwebSamples = 401
         MaxIterates = 1e6
+        % Pixel height of the status area: room for the longest click status
+        % (an equilibrium of a 3-variable model with its Jacobian) at 330 px.
+        StatusHeight = 130
+        % Seconds the 3D axes limits must stay still before the field and the
+        % search run again after a mouse zoom.
+        LimitDelay = 0.4
     end
 
     methods
@@ -252,11 +269,16 @@ classdef PhasePlane < handle
         function tr = clickRay(app, cp)
             % TR = CLICKRAY(APP, CP) does what a click in the 3D view does
             % when the axes' CurrentPoint is CP, a 2-by-3 array holding two
-            % points of the line of sight (as Axes.CurrentPoint does). The
-            % run starts where that line meets the plane in which the z
-            % variable equals its slice value. The error
+            % points of the line of sight (as Axes.CurrentPoint does).
+            % The run starts where that line meets the plane in which the
+            % z variable equals its slice value, when that point is inside
+            % the box (the x and y window and the z range). When it is
+            % outside, the run starts at the point of the line inside the
+            % box that is nearest that plane (the line clipped to the
+            % box). A line that misses the box starts nothing: TR is empty
+            % and the status line says so. The error
             % phasecont:app:parallelRay means the line runs parallel to
-            % that plane.
+            % the plane.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 cp (2,3) {mustBeReal, mustBeFinite}
@@ -267,15 +289,51 @@ classdef PhasePlane < handle
             end
             cp = double(cp);
             z0 = app.Slice(app.ZIndex);
-            dz = cp(2, 3) - cp(1, 3);
-            if abs(dz) <= 1e-12 * max(1, max(abs(cp(:, 3))))
+            d = cp(2, :) - cp(1, :);
+            if abs(d(3)) <= 1e-12 * max(1, max(abs(cp(:, 3))))
                 error("phasecont:app:parallelRay", ...
                     "The line of sight runs parallel to the plane %s = %.6g. Rotate the view and click again.", ...
                     app.Model.Variables(app.ZIndex), z0);
             end
-            f = (z0 - cp(1, 3)) / dz;
-            p = cp(1, 1:2) + f * (cp(2, 1:2) - cp(1, 1:2));
-            tr = app.clickAt(p(1), p(2));
+            lo = [app.Window([1 3]) app.ZWindow(1)];
+            hi = [app.Window([2 4]) app.ZWindow(2)];
+            % The part of the line P(t) = cp(1,:) + t d inside the box.
+            t0 = -Inf;
+            t1 = Inf;
+            for k = 1:3
+                if d(k) == 0
+                    if cp(1, k) < lo(k) || cp(1, k) > hi(k)
+                        t0 = Inf;
+                    end
+                else
+                    ta = (lo(k) - cp(1, k)) / d(k);
+                    tb = (hi(k) - cp(1, k)) / d(k);
+                    t0 = max(t0, min(ta, tb));
+                    t1 = min(t1, max(ta, tb));
+                end
+            end
+            if ~(t0 <= t1)
+                tr = [];
+                app.setStatus(sprintf("The line of sight misses the box (x %.4g to %.4g, y %.4g to %.4g, " ...
+                    + "%s %.4g to %.4g). Nothing was started. Rotate the view or widen the ranges.", ...
+                    lo(1), hi(1), lo(2), hi(2), app.Model.Variables(app.ZIndex), lo(3), hi(3)));
+                return
+            end
+            t = (z0 - cp(1, 3)) / d(3);
+            clipped = t < t0 || t > t1;
+            t = min(max(t, t0), t1);
+            p = cp(1, :) + t * d;
+            if ~clipped
+                p(3) = z0;
+            end
+            % Rounding must not put the start outside the box.
+            p = min(max(p, lo), hi);
+            tr = app.clickAt3(p(1), p(2), p(3));
+            if clipped
+                app.setStatus(app.Status + " The line of sight meets the plane " ...
+                    + app.Model.Variables(app.ZIndex) + " = " + compose("%.6g", z0) ...
+                    + " outside the box, so the start is the point of the line inside the box nearest that plane.");
+            end
         end
 
         function tr = addTrajectory(app, x, y)
@@ -643,6 +701,7 @@ classdef PhasePlane < handle
 
         function delete(app)
             % Close the window and free a model that the app loaded itself.
+            app.stopLimWatch();
             if ~isempty(app.Figure) && isvalid(app.Figure)
                 delete(app.Figure);
             end
@@ -913,15 +972,21 @@ classdef PhasePlane < handle
                 if on
                     view(ax, 3);
                     ax.PlotBoxAspectRatio = [1 1 1];
+                    % Draw in child order, so the raised markers and labels are
+                    % drawn after the runs (depth sorting would mix them).
+                    ax.SortMethod = "childorder";
                     ax.Interactions = [rotateInteraction zoomInteraction];
                     ax.Toolbar.Visible = "on";
+                    app.startLimWatch();
                 else
                     view(ax, 2);
                     ax.PlotBoxAspectRatioMode = "auto";
+                    ax.SortMethod = "depth";
                     ax.ZLimMode = "auto";
                     zlabel(ax, "");
                     ax.Interactions = [];
                     ax.Toolbar.Visible = "off";
+                    app.stopLimWatch();
                 end
                 app.Shown3D = on;
             end
@@ -929,6 +994,68 @@ classdef PhasePlane < handle
                 ax.ZLim = app.ZWindow;
                 zlabel(ax, app.Model.Variables(app.ZIndex));
             end
+        end
+
+        function startLimWatch(app)
+            % Follow the axes limits in the 3D view: a mouse zoom or pan
+            % changes them without going through the app.
+            app.stopLimWatch();
+            ax = app.Axes;
+            app.LimListeners = [ ...
+                addlistener(ax, "XLim", "PostSet", @(~, ~) app.onLimits()), ...
+                addlistener(ax, "YLim", "PostSet", @(~, ~) app.onLimits()), ...
+                addlistener(ax, "ZLim", "PostSet", @(~, ~) app.onLimits())];
+        end
+
+        function stopLimWatch(app)
+            delete(app.LimListeners);
+            app.LimListeners = event.listener.empty;
+            if ~isempty(app.LimTimer) && isvalid(app.LimTimer)
+                stop(app.LimTimer);
+                delete(app.LimTimer);
+            end
+            app.LimTimer = [];
+        end
+
+        function onLimits(app)
+            % A limit changed. Wait until the limits stop changing, then
+            % take them over once (onLimitsSettled), not once per frame.
+            if app.ZIndex == 0 || app.limitsMatch()
+                return
+            end
+            if isempty(app.LimTimer) || ~isvalid(app.LimTimer)
+                app.LimTimer = timer(ExecutionMode = "singleShot", ...
+                    StartDelay = app.LimitDelay, ...
+                    TimerFcn = @(~, ~) app.onLimitsSettled());
+            else
+                stop(app.LimTimer);
+            end
+            start(app.LimTimer);
+        end
+
+        function same = limitsMatch(app)
+            ax = app.Axes;
+            same = isequal([ax.XLim ax.YLim], app.Window) && isequal(ax.ZLim, app.ZWindow);
+        end
+
+        function onLimitsSettled(app)
+            % The 3D axes limits are the view now: take them as the window
+            % and the z range, redraw the field and run the search again.
+            if ~isvalid(app) || app.ZIndex == 0 || app.limitsMatch()
+                return
+            end
+            ax = app.Axes;
+            app.guard(@() app.takeLimits(ax.XLim, ax.YLim, ax.ZLim));
+        end
+
+        function takeLimits(app, xl, yl, zl)
+            app.Window = [xl yl];
+            app.ZWindow = zl;
+            app.refreshControls();
+            app.redrawBackground();
+            app.setStatus(sprintf("View set by the mouse: x %.4g to %.4g, y %.4g to %.4g, %s %.4g to %.4g.", ...
+                xl, yl, app.Model.Variables(app.ZIndex), zl));
+            app.updateEquilibria(false);
         end
 
         function tr = integrateFrom(app, x0)
@@ -1133,6 +1260,7 @@ classdef PhasePlane < handle
             app.Status = text;
             if isfield(app.Ui, "Status") && isvalid(app.Ui.Status)
                 app.Ui.Status.Text = char(text);
+                app.Ui.Status.Tooltip = char(text);
             end
         end
 
@@ -1229,10 +1357,6 @@ classdef PhasePlane < handle
             ax = app.Axes;
             delete(findobj(ax, "-regexp", "Tag", "^pc-auto-(equilibrium|label)$"));
             fg = ax.XColor;
-            bg = ax.Color;
-            if ~(isnumeric(bg) && numel(bg) == 3)
-                bg = "none";
-            end
             for pt = app.AutoEquilibria
                 c = app.coords(pt.U);
                 stable = app.stableOf(pt);
@@ -1250,11 +1374,12 @@ classdef PhasePlane < handle
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
                 text(ax, c{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
-                    BackgroundColor = bg, Margin = 1, FontSize = 10, ...
+                    BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
+            app.raiseAuto();
         end
 
         function stable = stableOf(app, pt)
@@ -1311,6 +1436,10 @@ classdef PhasePlane < handle
             else
                 tbl.ColumnWidth = {70, 70, 'auto'};
             end
+            % The list shows only when the search applies (not on a
+            % cobweb, not for a model that uses t).
+            tbl.Visible = app.autoApplicable();
+            others = setdiff(1:numel(app.Model.Variables), idx, "stable");
             k = numel(app.AutoEquilibria);
             data = cell(k, nc + 1);
             for j = 1:k
@@ -1318,7 +1447,14 @@ classdef PhasePlane < handle
                 for c = 1:nc
                     data{j, c} = pt.U(idx(c));
                 end
-                data{j, nc + 1} = char(app.autoTypeOf(pt));
+                type = app.autoTypeOf(pt);
+                if ~isempty(others)
+                    % The coordinates that are not plotted, so that a point
+                    % such as (0, 0, 3) is not read as (0, 0) at the slice.
+                    type = strjoin(app.Model.Variables(others) ...
+                    + " = " + compose("%.4g", pt.U(others).'), ", ") + "; " + type;
+                end
+                data{j, nc + 1} = char(type);
             end
             tbl.Data = data;
         end
@@ -1349,11 +1485,35 @@ classdef PhasePlane < handle
             ax = app.Axes;
             delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|start|cobweb|eigenvector|equilibrium-.*)$"));
             for k = 1:numel(app.Items)
-                app.drawItem(app.Items{k});
+                app.drawItemBody(app.Items{k});
+            end
+            app.raiseAuto();
+        end
+
+        function raiseAuto(app)
+            % Put the automatic markers and labels above the runs, the
+            % start marks and the click markers, so a run never hides them.
+            ax = app.Axes;
+            kids = ax.Children;
+            if isempty(kids)
+                return
+            end
+            isAuto = false(size(kids));
+            for k = 1:numel(kids)
+                isAuto(k) = isprop(kids(k), "Tag") ...
+                    && any(string(kids(k).Tag) == ["pc-auto-equilibrium" "pc-auto-label"]);
+            end
+            if any(isAuto) && ~all(isAuto(1:nnz(isAuto)))
+                ax.Children = [kids(isAuto); kids(~isAuto)];
             end
         end
 
         function drawItem(app, it)
+            app.drawItemBody(it);
+            app.raiseAuto();
+        end
+
+        function drawItemBody(app, it)
             ax = app.Axes;
             if isa(it, "phasecont.Trajectory") && app.View == "cobweb"
                 % The staircase and the start marker, styled as
@@ -1663,7 +1823,7 @@ classdef PhasePlane < handle
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {80, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {100}, {28}, {64}, {48}];
+            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {100}, {28}, {64}, {app.StatusHeight}];
             left.Padding = [6 6 6 6];
             left.RowSpacing = 4;
             ui = struct();
@@ -1752,7 +1912,7 @@ classdef PhasePlane < handle
             ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
             place(ui.Note, 17, [1 2]);
             ui.Status = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
-                FontWeight = "bold");
+                FontWeight = "bold", Tooltip = "");
             place(ui.Status, 18, [1 2]);
             ui.Left = left;
 
@@ -1853,6 +2013,7 @@ classdef PhasePlane < handle
             ui.Left.RowHeight{13} = 90 * hasSlice;
             ui.Note.Text = char(strjoin(app.Notes, newline));
             ui.Status.Text = char(app.Status);
+            ui.Status.Tooltip = char(app.Status);
         end
 
         % ---- callbacks ----

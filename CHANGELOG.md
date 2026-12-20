@@ -10,6 +10,11 @@
 
 ### Fixed
 
+- The labels of the automatic equilibria in the phase-plane app are plain text with no background box. The box hid the marker (an open circle looked like a letter C), cut the nullclines and covered runs. The markers and labels are drawn above the runs, in 2D and in 3D.
+- A click in the 3D view whose line of sight meets the plane z = slice outside the box now starts at the point of the line inside the box nearest that plane, and a line that misses the box starts nothing and says so in the status line. Before, the run could start off the box with no warning.
+- The list of equilibria is hidden in the cobweb view and for a model that uses `t` (its header read "x | x | Type" above an empty list). In the 2D view of a model with more than two variables, the type cell starts with the values of the variables that are not plotted, such as "z = 3; ".
+- Zooming the 3D axes with the mouse takes the new limits as the window and the z range, and redraws the field and runs the search again once the limits have been still for 0.4 s. Before, the field and the search stayed on the old box.
+- The status area of the phase-plane app is taller (130 pixels), and the status is also its tooltip, so the longest click status is no longer cut off.
 - The phase-plane app drew the equilibrium markers, the saddle eigenvector lines and the graph of a cobweb in fixed black (gray for the eigenvectors), which vanished on a dark theme. They are now black on a light axes background and white on a dark one, and they follow a change of theme.
 - The direction field of the phase-plane app draws short arrows on axes whose ranges differ by orders of magnitude, such as Morris-Lecar with v from -80 to 60 and w from -0.05 to 0.6. `quiver` built its arrow heads in data units, so each head became a near-vertical line across the plot. The shafts are unchanged; the heads are now one line with Tag `pc-field-head`, each barb 0.3 of its shaft and 25 degrees off it in the metric where each axis is scaled by its range.
 
