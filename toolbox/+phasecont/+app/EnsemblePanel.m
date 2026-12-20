@@ -566,42 +566,42 @@ classdef EnsemblePanel < handle
                 ValueChangedFcn = @(~, ~) obj.guard(@() obj.draw()));
             ui.Show.Layout.Row = 1;
             ui.Show.Layout.Column = [7 8];
-            lbl(g, 2, 1, "Prec.");
+            lbl(g, 2, 7, "Prec.");
             ui.Precision = uidropdown(g, Items = {'', 'double', 'single'}, Value = '', ...
                 Tag = "pc-ens-precision", Tooltip = "Required. Single precision is for screening");
             ui.Precision.Layout.Row = 2;
-            ui.Precision.Layout.Column = 2;
-            ui.Dt = field(g, 2, 3, "Dt", "pc-ens-dt", '', "Step of Runge-Kutta 4 (or Rtol and Atol)");
-            ui.Rtol = field(g, 2, 5, "Rtol", "pc-ens-rtol", '', "Relative tolerance of Dormand-Prince 5(4)");
-            ui.Atol = field(g, 2, 7, "Atol", "pc-ens-atol", '', "Absolute tolerance of Dormand-Prince 5(4)");
-            lbl(g, 3, 1, "Dev.");
+            ui.Precision.Layout.Column = 8;
+            ui.Dt = field(g, 2, 1, "Dt", "pc-ens-dt", '', "Step of Runge-Kutta 4 (or Rtol and Atol)");
+            ui.Rtol = field(g, 2, 3, "Rtol", "pc-ens-rtol", '', "Relative tolerance of Dormand-Prince 5(4)");
+            ui.Atol = field(g, 2, 5, "Atol", "pc-ens-atol", '', "Absolute tolerance of Dormand-Prince 5(4)");
+            lbl(g, 4, 1, "Dev.");
             ui.Backend = uidropdown(g, Items = {'auto', 'cpu', 'cuda', 'opencl', 'metal'}, Value = 'auto', ...
                 Tag = "pc-ens-backend", Tooltip = "Backend of the ensemble");
-            ui.Backend.Layout.Row = 3;
-            ui.Backend.Layout.Column = 2;
-            ui.Device = field(g, 3, 3, "No.", "pc-ens-device", '', "Device index within the backend (empty: the first)");
-            lbl(g, 3, 5, "More");
+            ui.Backend.Layout.Row = 4;
+            ui.Backend.Layout.Column = [2 3];
+            ui.Device = field(g, 4, 4, "No.", "pc-ens-device", '', "Device index within the backend (empty: the first)");
+            lbl(g, 4, 6, "More");
             ui.More = uieditfield(g, "text", Tag = "pc-ens-more", Placeholder = "Hmax = 0.5", ...
                 Tooltip = "Further options of phasecont.ensemble as Name = value pairs");
-            ui.More.Layout.Row = 3;
-            ui.More.Layout.Column = [6 8];
+            ui.More.Layout.Row = 4;
+            ui.More.Layout.Column = [7 8];
             ui.Start = uibutton(g, Text = "Run", Tag = "pc-ens-start", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.start()));
-            ui.Start.Layout.Row = 4;
+            ui.Start.Layout.Row = 3;
             ui.Start.Layout.Column = [1 2];
             ui.Cancel = uibutton(g, Text = "Cancel", Tag = "pc-ens-cancel", Enable = "off", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.cancel()));
-            ui.Cancel.Layout.Row = 4;
+            ui.Cancel.Layout.Row = 3;
             ui.Cancel.Layout.Column = [3 4];
             ui.Devices = uibutton(g, Text = "Devices", Tag = "pc-ens-devices", ...
                 Tooltip = "List the devices of phasecont.gpuDevices in the status line", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.devices()));
-            ui.Devices.Layout.Row = 4;
+            ui.Devices.Layout.Row = 3;
             ui.Devices.Layout.Column = [5 6];
             ui.Clear = uibutton(g, Text = "Clear", Tag = "pc-ens-clear", ...
                 Tooltip = "Remove the ensemble marks from the plane", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearMarks()));
-            ui.Clear.Layout.Row = 4;
+            ui.Clear.Layout.Row = 3;
             ui.Clear.Layout.Column = [7 8];
             ui.Progress = uilabel(g, Text = '', Tag = "pc-ens-progress");
             ui.Progress.Layout.Row = 5;
