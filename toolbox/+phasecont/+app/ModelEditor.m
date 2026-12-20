@@ -21,7 +21,7 @@ classdef ModelEditor < handle
     % Open file reads .ode, .xml and .sbml (SBML) and .m (a MATLAB function
     % file, which needs Init, and often Params and StateNames). The result
     % is shown on the Source tab as .ode text, so you can read and edit what
-    % the importer made. Open in phase plane starts phasecont.app.PhasePlane
+    % the importer made. Open in plane starts phasecont.app.PhasePlane
     % on the last good model. Save as .ode writes that model's source text.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
@@ -300,6 +300,38 @@ classdef ModelEditor < handle
             pp = app.Studio.openModel(app.Model);
         end
 
+    end
+
+    methods (Hidden)
+        function showModel(app, m)
+            % showModel(app, M) shows the source of a model that did not come
+            % from this editor (Studio opened it from a model, a file or a
+            % session). The Source tab takes its .ode text and becomes the
+            % tab that shows. A model that the editor built itself is left
+            % alone. Studio calls this when it takes a model.
+            arguments
+                app (1,1) phasecont.app.ModelEditor
+                m (1,1) phasecont.Model
+            end
+            if ~isempty(app.Model) && app.Model == m
+                return
+            end
+            [~, stem] = fileparts(m.File);
+            if strlength(stem) > 0
+                app.SourceName = string(stem) + ".ode";
+            end
+            app.Model = m;
+            app.Source = m.Source;
+            app.setSource(m.Source);
+            app.selectTab("Source");
+            app.Diagnostics = emptyDiagnostics();
+            app.showDiagnostics();
+            app.setStatus("Showing the source of " + app.SourceName + ".");
+        end
+    end
+
+    methods
+
         function delete(app)
             % Close the window when the editor opened it, else take the
             % editor out of the Studio window.
@@ -447,7 +479,7 @@ classdef ModelEditor < handle
             % Build the editor into the model panel of the Studio window.
             host = app.Studio.claim("Model", app);
             root = host.Grid;
-            root.RowHeight = {"1x", 64, 90, 44};
+            root.RowHeight = {"1x", 64, 64, 40};
             ui = struct();
 
             ui.Group = host.Tabs;
@@ -458,26 +490,29 @@ classdef ModelEditor < handle
             end
 
             g = uigridlayout(ui.Tabs.Equations, [4 2]);
-            g.ColumnWidth = {"2x", "1x"};
+            g.ColumnWidth = {"1.5x", "1x"};
             g.RowHeight = {22, "1x", 22, "1x"};
-            place(uilabel(g, Text = "Equations (x' = ... or dx/dt = ...)"), 1, 1);
+            place(uilabel(g, Text = "Equations", ...
+                Tooltip = "One equation per line: x' = ... or dx/dt = ..."), 1, 1);
             ui.Eq = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Eq, [2 4], 1);
-            place(uilabel(g, Text = "Parameters (name = value)"), 1, 2);
+            place(uilabel(g, Text = "Parameters", ...
+                Tooltip = "One name = value per line"), 1, 2);
             ui.Par = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Par, 2, 2);
-            place(uilabel(g, Text = "Initial values (name = value)"), 3, 2);
+            place(uilabel(g, Text = "Initial", ...
+                Tooltip = "Initial values, one name = value per line"), 3, 2);
             ui.Ini = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
             t = uigridlayout(ui.Tabs.Table, [3 3]);
             t.ColumnWidth = {"1.6x", "1x", "1x"};
             t.RowHeight = {22, "1x", 28};
-            defs = {"States", "States (Name, Rhs, Init)", ...
+            defs = {"States", "States", ...
                     {'Name', 'Rhs', 'Init'}, {'char', 'char', 'numeric'}; ...
-                "Params", "Parameters (Name, Value)", ...
+                "Params", "Parameters", ...
                     {'Name', 'Value'}, {'char', 'numeric'}; ...
-                "Aux", "Aux (Name, Expr)", ...
+                "Aux", "Aux", ...
                     {'Name', 'Expr'}, {'char', 'char'}};
             for k = 1:3
                 key = defs{k, 1};
@@ -509,7 +544,7 @@ classdef ModelEditor < handle
                 ButtonPushedFcn = @(~, ~) app.onOpen());
             ui.Check = uibutton(buttons, Text = "Check", ...
                 ButtonPushedFcn = @(~, ~) app.onCheck());
-            ui.Phase = uibutton(buttons, Text = "Open in phase plane", ...
+            ui.Phase = uibutton(buttons, Text = "Open in plane", Tooltip = "Open the model in the phase plane", ...
                 ButtonPushedFcn = @(~, ~) app.onPhasePlane());
             ui.Save = uibutton(buttons, Text = "Save as .ode", ...
                 ButtonPushedFcn = @(~, ~) app.onSave());

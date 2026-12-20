@@ -174,8 +174,6 @@ classdef PhasePlane < handle
     end
 
     properties (Constant, Access = private)
-        % Pixel width of the control column of the plane.
-        SideWidth = 270
         FieldGrid = 20
         FieldGrid3 = 7
         AutoGrid = 25
@@ -750,6 +748,7 @@ classdef PhasePlane < handle
             if isprop(fig, "Theme") && isprop(app.Figure, "Theme")
                 fig.Theme = app.Figure.Theme.BaseColorStyle;
             end
+            app.Studio.adoptFigure(fig);
             ax = axes(fig, Box = "on");
             hold(ax, "on");
             kids = src.Children;
@@ -1388,6 +1387,7 @@ classdef PhasePlane < handle
             if isfield(app.Ui, "Status") && isvalid(app.Ui.Status)
                 app.Ui.Status.Text = char(text);
                 app.Ui.Status.Tooltip = char(text);
+                app.fitRows();
             end
         end
 
@@ -1942,12 +1942,12 @@ classdef PhasePlane < handle
             % 1.0.2 window had; the rows of the tables have height 0.
             host = app.Studio.claim("Plane", app);
             root = host.Grid;
-            root.ColumnWidth = {app.SideWidth, "1x"};
+            root.ColumnWidth = {app.Studio.sideWidth(), "1x"};
             left = uigridlayout(root, [18 2]);
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {0}, {22}, {0}, {28}, {44}, {app.StatusHeight}];
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {0}, {22}, {0}, {28}, {0}, {app.StatusHeight}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 3;
             left.Scrollable = "on";
@@ -2073,6 +2073,7 @@ classdef PhasePlane < handle
 
             app.Ui = ui;
             app.Axes = ax;
+            app.Studio.applyLayout();
         end
 
         function dropStudio(app)
@@ -2171,11 +2172,38 @@ classdef PhasePlane < handle
                 VariableNames = {'Slice', 'Value'});
             hasSlice = ~isempty(others);
             ui.SliceTable.Visible = hasSlice;
+            app.Studio.setSliceRoom(hasSlice);
             app.selectPlaneTab();
             ui.Note.Text = char(strjoin(app.Notes, newline));
             ui.Status.Text = char(app.Status);
             ui.Status.Tooltip = char(app.Status);
+            app.fitRows();
         end
+
+    end
+
+    methods (Hidden)
+        function g = controlGrid(app)
+            % The grid of the control column (for tests of the layout).
+            g = app.Ui.Left;
+        end
+
+        function fitRows(app)
+            % Size the note and status rows of the control column to their
+            % text, so the column needs no scroll bar when the text is short.
+            % Studio calls this when the width of the column changes.
+            if ~isfield(app.Ui, "Left") || ~isvalid(app.Ui.Left)
+                return
+            end
+            chars = max(12, floor(app.Studio.sideWidth() / 7.5));
+            rh = app.Ui.Left.RowHeight;
+            rh{17} = textHeight(strjoin(app.Notes, newline), chars, 0);
+            rh{18} = textHeight(app.Status, chars, 34);
+            app.Ui.Left.RowHeight = rh;
+        end
+    end
+
+    methods (Access = private)
 
         % ---- callbacks ----
 
@@ -2318,6 +2346,19 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function h = textHeight(text, chars, minimum)
+% Pixel height of TEXT wrapped at CHARS characters a line, 17 px a line,
+% or 0 for empty text when MINIMUM is 0.
+text = string(text);
+if strlength(text) == 0 && minimum == 0
+    h = 0;
+    return
+end
+lines = splitlines(text);
+n = sum(max(1, ceil(strlength(lines) / chars)));
+h = max(minimum, 17 * n + 6);
 end
 
 function c = inkOf(ax)

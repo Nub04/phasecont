@@ -44,8 +44,20 @@ classdef Studio < handle
     %   Status        the text of the status line
     %   Model         the model of the window, or empty
     %   Editor, Plane, Latex   the live panel objects, or empty
+    %   LayoutMode    "wide" or "narrow"
     %
-    % Methods: openModel, show, setTheme, setStatus, delete. The window
+    % Window size. In a window narrower than about 1450 pixels the right
+    % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
+    % next to Workspace, so the plane keeps most of the width; LayoutMode is
+    % "wide" or "narrow". applyLayout sets the columns from the window size
+    % and runs when the window is resized.
+    %
+    % Sessions. openSession(file) and saveSession(file) load and save the
+    % phase-plane session; the toolbar buttons Open and Save session call
+    % them. delete(app) also closes the pop-out figures of the plane.
+    %
+    % Methods: openModel, openSession, saveSession, show, setTheme,
+    % setStatus, applyLayout, delete. The window
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
@@ -58,6 +70,8 @@ classdef Studio < handle
         Editor = []
         Plane = []
         Latex = []
+        % "wide" (right column beside the plane) or "narrow" (in a tab).
+        LayoutMode (1,1) string = "wide"
     end
 
     properties (Constant)
@@ -70,10 +84,19 @@ classdef Studio < handle
         ActiveTheme
     end
 
+    properties (Hidden)
+        % Pixels the plane axes need before the right column stays beside it.
+        MinAxesWidth (1,1) double = 420
+    end
+
     properties (Access = private)
         Ui = struct()
         AutoTheme (1,1) string = "light"
         Live (1,:) string = string.empty(1, 0)
+        % Pop-out figures of the plane, closed with the window.
+        PopOuts = gobjects(0, 1)
+        % The width of the plane control column.
+        Side (1,1) double = 270
     end
 
     methods
@@ -122,12 +145,117 @@ classdef Studio < handle
                 m (1,1) phasecont.Model
             end
             app.requireWindow();
+            removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
+                removed = numel(app.Plane.Items);
                 delete(app.Plane);
             end
             app.setModel(m);
-            pp = phasecont.app.PhasePlane(m, Studio = app);
+            try
+                pp = phasecont.app.PhasePlane(m, Studio = app);
+            catch err
+                app.reportRemoved(removed);
+                rethrow(err);
+            end
             app.show("Plane");
+            app.reportRemoved(removed);
+        end
+
+        function openSession(app, file)
+            % openSession(app, FILE) loads a session file into the phase
+            % plane: the plane that is open takes the model and the items of
+            % the session, and a window without a plane opens one. The error
+            % phasecont:app:noPlane means the window was built without
+            % "Plane" in Live.
+            arguments
+                app
+                file (1,1) string
+            end
+            app.requireWindow();
+            if ~app.planeAutoOpens()
+                error("phasecont:app:noPlane", ...
+                    "This window has no phase plane, so it cannot open a session.");
+            end
+            if ~isempty(app.Plane) && isvalid(app.Plane)
+                app.Plane.openSession(file);
+            else
+                phasecont.app.PhasePlane(file, Studio = app);
+            end
+            app.show("Plane");
+        end
+
+        function saveSession(app, file)
+            % saveSession(app, FILE) saves the model and the items of the
+            % phase plane as a session file. The error
+            % phasecont:app:noPlane means no plane is open.
+            arguments
+                app
+                file (1,1) string
+            end
+            app.requireWindow();
+            if isempty(app.Plane) || ~isvalid(app.Plane)
+                error("phasecont:app:noPlane", ...
+                    "There is no phase plane, so there is nothing to save.");
+            end
+            app.Plane.saveSession(file);
+            app.setStatus("Saved the session to " + file + ".");
+        end
+
+        function applyLayout(app)
+            % applyLayout(app) sets the widths of the columns from the size
+            % of the window. The side columns have a minimum and grow with
+            % the window. When the plane would get less than MinAxesWidth
+            % pixels, the right column (Diagram, Run, Ensemble, Fit) moves
+            % into the tab "Diagram and runs" next to Workspace, and the
+            % left column and the plane controls get narrower. The window
+            % calls this when it is resized; a test that sets Position
+            % calls it too.
+            if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
+                return
+            end
+            ui = app.Ui;
+            pos = app.Figure.Position;
+            w = pos(3) - 24;
+            gap = 6;
+            left = min(340, max(250, round(0.22 * w)));
+            right = min(420, max(340, round(0.27 * w)));
+            side = 270;
+            axesWide = w - left - right - 2 * gap - side - 24;
+            if axesWide >= app.MinAxesWidth
+                mode = "wide";
+            else
+                mode = "narrow";
+                left = min(300, max(250, round(0.23 * w)));
+                right = 0;
+                if w - left - 2 * gap - side - 24 < 600
+                    side = 215;
+                end
+            end
+            app.LayoutMode = mode;
+            app.Side = side;
+            if mode == "narrow"
+                if ui.RightCol.Parent ~= ui.DiagTab
+                    ui.DiagTab.Parent = ui.ViewTabs;
+                    ui.ViewTabs.Children = ui.ViewTabs.Children( ...
+                        [find(ui.ViewTabs.Children == ui.WorkTab), ...
+                        find(ui.ViewTabs.Children == ui.DiagTab), ...
+                        find(ui.ViewTabs.Children == app.Panels.LaTeX)]);
+                    ui.RightCol.Parent = ui.DiagTab;
+                end
+            elseif ui.RightCol.Parent ~= ui.Main
+                ui.RightCol.Parent = ui.Main;
+                ui.RightCol.Layout.Column = 3;
+                ui.DiagTab.Parent = [];
+            end
+            ui.Main.ColumnWidth = {left, "1x", right};
+            h = pos(4);
+            ui.MidCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
+            if ~isempty(app.Plane) && isvalid(app.Plane)
+                ui.PlaneGrid.ColumnWidth = {side, "1x"};
+                app.Plane.fitRows();
+            else
+                ui.PlaneGrid.ColumnWidth = {0, "1x"};
+            end
         end
 
         function show(app, name)
@@ -144,7 +272,12 @@ classdef Studio < handle
                 app.Ui.ViewTabs.SelectedTab = app.Panels.LaTeX;
                 return
             end
-            app.Ui.ViewTabs.SelectedTab = app.Ui.WorkTab;
+            onRight = any(name == ["Diagram" "Run" "Ensemble" "Fit"]);
+            if onRight && app.LayoutMode == "narrow"
+                app.Ui.ViewTabs.SelectedTab = app.Ui.DiagTab;
+            else
+                app.Ui.ViewTabs.SelectedTab = app.Ui.WorkTab;
+            end
             if any(name == ["Run" "Ensemble" "Fit"])
                 app.Ui.RunTabs.SelectedTab = app.Panels.(name);
             end
@@ -180,6 +313,13 @@ classdef Studio < handle
         function delete(app)
             % Free the panels and the figure. Safe to call twice and from
             % the close callback.
+            pops = app.PopOuts;
+            app.PopOuts = gobjects(0, 1);
+            for k = 1:numel(pops)
+                if isvalid(pops(k))
+                    delete(pops(k));
+                end
+            end
             panels = {app.Plane, app.Editor, app.Latex};
             app.Plane = [];
             app.Editor = [];
@@ -232,6 +372,7 @@ classdef Studio < handle
                         Parameters = app.Panels.Parameters, Slice = app.Panels.Slice, ...
                         Points = app.Panels.Points);
                     app.Plane = obj;
+                    app.updateToolbar();
                 case "LaTeX"
                     delete(app.Panels.LaTeX.Children);
                     host = struct(Tab = app.Panels.LaTeX);
@@ -268,6 +409,8 @@ classdef Studio < handle
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
                     app.buildPlanePlaceholders();
+                    app.setSliceRoom(true);
+                    app.updateToolbar();
                 case "LaTeX"
                     if ~isequal(app.Latex, obj)
                         return
@@ -296,6 +439,9 @@ classdef Studio < handle
             app.Model = m;
             [~, nm, ext] = fileparts(m.File);
             app.Ui.ModelLabel.Text = char("Model: " + nm + ext);
+            if ~isempty(app.Editor) && isvalid(app.Editor)
+                app.Editor.showModel(m);
+            end
         end
 
         function setPlaneGridWidth(app, w)
@@ -307,6 +453,30 @@ classdef Studio < handle
             tf = ismember("Plane", app.Live);
         end
 
+        function setSliceRoom(app, needed)
+            % Give the Slice panel its height when the model has states that
+            % are not plotted, and a title bar when it has none.
+            if ~isfield(app.Ui, "LeftCol")
+                return
+            end
+            h = 36;
+            if needed
+                h = 90;
+            end
+            app.Ui.LeftCol.RowHeight = {"1x", 150, h};
+        end
+
+        function w = sideWidth(app)
+            % Pixel width of the control column of the plane.
+            w = app.Side;
+        end
+
+        function adoptFigure(app, fig)
+            % Close FIG with the window (the pop-out of the plane).
+            app.PopOuts(end+1, 1) = fig;
+            app.PopOuts = app.PopOuts(isvalid(app.PopOuts));
+        end
+
         function onFigureTheme(app)
             % Fired by the figure when its theme changes.
             if ~isempty(app.Plane) && isvalid(app.Plane)
@@ -316,6 +486,56 @@ classdef Studio < handle
     end
 
     methods (Access = private)
+        function reportRemoved(app, n)
+            % Say in the status line that a new model took the place of the
+            % old one and the runs of the old model went with it.
+            if n == 0
+                return
+            end
+            if n == 1
+                noun = "1 run (trajectory or equilibrium)";
+            else
+                noun = n + " runs (trajectories and equilibria)";
+            end
+            app.setStatus("The new model replaced the old one. Removed " + noun + ...
+                " of the old model.");
+        end
+
+        function updateToolbar(app)
+            if ~isfield(app.Ui, "OpenSession")
+                return
+            end
+            live = ~isempty(app.Plane) && isvalid(app.Plane);
+            app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
+            app.Ui.SaveSession.Enable = matlab.lang.OnOffSwitchState(live);
+        end
+
+        function onOpenSession(app)
+            [f, d] = uigetfile("*.json", "Open session");
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            try
+                app.openSession(fullfile(d, f));
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
+        function onSaveSession(app)
+            [f, d] = uiputfile("*.json", "Save session", "session.pcsession.json");
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            try
+                app.saveSession(fullfile(d, f));
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
         function requireWindow(app)
             if isempty(app.Figure) || ~isvalid(app.Figure)
                 error("phasecont:app:closed", "The Studio window is closed.");
@@ -326,6 +546,8 @@ classdef Studio < handle
             fig = uifigure(Visible = visible, Name = "PhaseCont Studio", ...
                 Position = [60 60 1400 850], Tag = "pc-studio");
             fig.CloseRequestFcn = @(~, ~) delete(app);
+            fig.AutoResizeChildren = "off";
+            fig.SizeChangedFcn = @(~, ~) app.applyLayout();
             app.Figure = fig;
             app.AutoTheme = string(fig.Theme.BaseColorStyle);
             if isprop(fig, "ThemeChangedFcn")
@@ -347,20 +569,27 @@ classdef Studio < handle
             app.Ui.WorkTab = work;
             app.Panels.LaTeX = latex;
             app.note(latex, "The LaTeX studio goes here.");
+            % The right column moves into this tab when the window is narrow.
+            diag = uitab(views, Title = "Diagram and runs", Tag = "pc-view-diagram");
+            app.Ui.DiagTab = diag;
 
             main = uigridlayout(work, [1 3]);
+            app.Ui.Main = main;
             main.ColumnWidth = {340, "1x", 400};
             main.Padding = [0 0 0 0];
             main.ColumnSpacing = 6;
             app.buildLeft(main);
             app.buildMiddle(main);
             app.buildRight(main);
+            diag.Parent = [];
 
             statusRow = uigridlayout(root, [1 1]);
             statusRow.Layout.Row = 3;
             statusRow.Padding = [4 0 4 0];
             app.Ui.StatusLabel = uilabel(statusRow, Text = "", Tag = "pc-status", ...
                 HorizontalAlignment = "left");
+            app.applyLayout();
+            app.updateToolbar();
         end
 
         function buildToolbar(app, root)
@@ -368,13 +597,23 @@ classdef Studio < handle
             bar.Layout.Row = 1;
             bar.ColumnWidth = {80, 120, 80, 110, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
-            tips = ["Open a model or a session" "Save the items as a session" ...
+            tips = ["Open a session file" "Save the items of the phase plane as a session" ...
                 "Replay a session" "Export the diagram as LaTeX"];
             names = ["Open" "Save session" "Replay" "Export LaTeX"];
             for k = 1:4
                 b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k) + " (not built yet)"));
                 b.Layout.Column = k;
                 b.Tag = "pc-tool-" + lower(replace(names(k), " ", "-"));
+                if k <= 2
+                    b.Tooltip = char(tips(k));
+                end
+                if k == 1
+                    b.ButtonPushedFcn = @(~, ~) app.onOpenSession();
+                    app.Ui.OpenSession = b;
+                elseif k == 2
+                    b.ButtonPushedFcn = @(~, ~) app.onSaveSession();
+                    app.Ui.SaveSession = b;
+                end
             end
             app.Ui.ModelLabel = uilabel(bar, Text = "Model: none", Tag = "pc-model-name");
             app.Ui.ModelLabel.Layout.Column = 5;
@@ -389,6 +628,7 @@ classdef Studio < handle
         function buildLeft(app, main)
             col = uigridlayout(main, [3 1]);
             col.Layout.Column = 1;
+            app.Ui.LeftCol = col;
             col.RowHeight = {"1x", 150, 90};
             col.Padding = [0 0 0 0];
             col.RowSpacing = 6;
@@ -421,6 +661,7 @@ classdef Studio < handle
         function buildMiddle(app, main)
             col = uigridlayout(main, [2 1]);
             col.Layout.Column = 2;
+            app.Ui.MidCol = col;
             col.RowHeight = {"3x", "1x"};
             col.Padding = [0 0 0 0];
             col.RowSpacing = 6;
@@ -471,6 +712,7 @@ classdef Studio < handle
         function buildRight(app, main)
             col = uigridlayout(main, [2 1]);
             col.Layout.Column = 3;
+            app.Ui.RightCol = col;
             col.RowHeight = {"1x", 250};
             col.Padding = [0 0 0 0];
             col.RowSpacing = 6;
