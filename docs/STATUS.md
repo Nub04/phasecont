@@ -6,6 +6,10 @@ On 2026-11-08 E8b was wired end to end on `main` (not pushed beyond b39c3a6): th
 
 The history was rewritten on 2026-11-04. CLAUDE.md and docs/KICKOFF.md were dropped from every commit, and the Windows user name in the spike files was replaced with `<user>`. The old GitHub repo was renamed and kept private, with PRs #1 to #3 and the old Actions runs, and a new public repo got the rewritten `main`. Every commit id in this file refers to the rewritten history.
 
+## 1.0.2 (2026-12-20)
+
+Branch `field-arrows-3d`, from main 6fa09753. The owner asked for it on 2026-12-19 and 2026-12-20: direction-field arrow heads in axis-range units, a 3D mode in the phase-plane app, automatic equilibria with their types, theme colors, and (after testing 3D) Euclidean, polar, cylindrical and spherical coordinates, both as model coordinates and as guide grids, with the spherical convention chosen by the user. Each change was checked by an independent review and rendered. Full MATLAB suite on 75a3f36e: 1756 total, 1730 passed, 0 failed, 26 incomplete. Version 1.0.2 in `buildfile.m` and `tests/PackageTest.m`.
+
 ## 1.0.1 (started 2026-12-17)
 
 Branch `release-1.0.1`, from main 8a732bc3. The owner chose this content on 2026-12-17:
