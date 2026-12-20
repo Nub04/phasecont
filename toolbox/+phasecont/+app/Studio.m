@@ -14,7 +14,9 @@ classdef Studio < handle
     % phasecont.app.ModelEditor, phasecont.app.PhasePlane and
     % phasecont.app.LatexStudio. A model that one panel loads is the model of
     % all: when the editor checks a model, the plane opens on it. The panels
-    % that are not built yet (Diagram, Run, Ensemble, Fit) hold a note.
+    % that are not built yet (Ensemble, Fit) hold a note. The Run panel and the
+    % diagram are a phasecont.app.RunPanel (Runner), built with the plane; Busy is
+    % true while its run goes.
     %
     % Live names the panels that are built when the window opens, any of
     % "Model", "Plane" and "LaTeX" (default: all three). A panel that is not
@@ -73,6 +75,9 @@ classdef Studio < handle
         Latex = []
         % "wide" (right column beside the plane) or "narrow" (in a tab).
         LayoutMode (1,1) string = "wide"
+        % The Run panel and the diagram, built with the plane (a
+        % phasecont.app.RunPanel), or empty.
+        Runner = []
     end
 
     properties (Constant)
@@ -86,6 +91,10 @@ classdef Studio < handle
         % The equilibrium picked in the Points list of the plane (a
         % phasecont.Point), or empty. It is the start of the next run.
         SelectedPoint
+        % True while a continuation run goes (the one Busy flag of the
+        % window): the controls that would change the model, the plane or
+        % the session are disabled until the run stops.
+        Busy
     end
 
     properties (Hidden)
@@ -101,6 +110,9 @@ classdef Studio < handle
         PopOuts = gobjects(0, 1)
         % The width of the plane control column.
         Side (1,1) double = 270
+        % The controls that setBusy disabled, and their old Enable values.
+        BusyHandles = gobjects(0, 1)
+        BusyValues = strings(0, 1)
     end
 
     methods
@@ -137,6 +149,10 @@ classdef Studio < handle
             else
                 p = app.Plane.SelectedPoint;
             end
+        end
+
+        function tf = get.Busy(app)
+            tf = ~isempty(app.Runner) && isvalid(app.Runner) && app.Runner.Busy;
         end
 
         function t = get.ActiveTheme(app)
@@ -325,6 +341,7 @@ classdef Studio < handle
         function delete(app)
             % Free the panels and the figure. Safe to call twice and from
             % the close callback.
+            app.detachRunner();
             pops = app.PopOuts;
             app.PopOuts = gobjects(0, 1);
             for k = 1:numel(pops)
@@ -417,6 +434,7 @@ classdef Studio < handle
                         return
                     end
                     app.Plane = [];
+                    app.detachRunner();
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
@@ -440,7 +458,10 @@ classdef Studio < handle
                 case "Model"
                     if isequal(app.Editor, obj), app.Editor = []; end
                 case "Plane"
-                    if isequal(app.Plane, obj), app.Plane = []; end
+                    if isequal(app.Plane, obj)
+                        app.Plane = [];
+                        app.detachRunner();
+                    end
                 case "LaTeX"
                     if isequal(app.Latex, obj), app.Latex = []; end
             end
@@ -493,6 +514,109 @@ classdef Studio < handle
             % Fired by the figure when its theme changes.
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.Plane.refreshTheme();
+            end
+            if ~isempty(app.Runner) && isvalid(app.Runner)
+                app.Runner.refreshTheme();
+            end
+        end
+
+        function attachRunner(app)
+            % Build the Run panel and the diagram for the plane that is
+            % live in the window. The plane calls this once it is built.
+            app.requireWindow();
+            app.detachRunner();
+            if isempty(app.Model) || isempty(app.Plane) || ~isvalid(app.Plane)
+                return
+            end
+            app.Runner = phasecont.app.RunPanel(app);
+        end
+
+        function detachRunner(app)
+            % Delete the Run panel: it cancels a run that goes, frees the
+            % engine run and its timer, and the panels get their notes back.
+            r = app.Runner;
+            app.Runner = [];
+            if ~isempty(r) && isvalid(r)
+                delete(r);
+            end
+        end
+
+        function planePicked(app)
+            % The plane picked a row of the Points list.
+            if ~isempty(app.Runner) && isvalid(app.Runner)
+                app.Runner.followPick();
+            end
+        end
+
+        function host = runHost(app)
+            % The containers the Run panel builds into.
+            app.requireWindow();
+            ui = app.Ui;
+            host = struct(Tab = app.Panels.Run, Panel = app.Panels.Diagram, ...
+                Axes = ui.DiagramAxes, VarBox = ui.DiagramVar, ...
+                ClearButton = ui.DiagramClear, Hint = ui.DiagramHint);
+        end
+
+        function runnerGone(app)
+            % Put the notes of the Run tab and the empty diagram back. The
+            % Run panel calls this when it is deleted.
+            if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
+                return
+            end
+            app.setBusy(false);
+            delete(app.Panels.Run.Children);
+            app.note(app.Panels.Run, "Start, cancel and watch a continuation run.");
+            ax = app.Ui.DiagramAxes;
+            cla(ax);
+            xlabel(ax, "parameter");
+            ylabel(ax, "state");
+            title(ax, "Bifurcation diagram");
+            app.Ui.DiagramVar.Items = {'-'};
+            app.Ui.DiagramVar.Enable = "off";
+            app.Ui.DiagramClear.Enable = "off";
+            app.Ui.DiagramHint.Text = '';
+        end
+
+        function setBusy(app, tf)
+            % Disable the controls that a running continuation must not
+            % meet (the editor, the plane controls, the parameter and slice
+            % tables, the Points list, the LaTeX tab and the session
+            % buttons) and give them back when the run stops. The Run panel
+            % and the diagram handle their own controls.
+            if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
+                return
+            end
+            if tf
+                if ~isempty(app.BusyHandles)
+                    return
+                end
+                roots = [app.Panels.Model, app.Panels.Parameters, app.Panels.Slice, ...
+                    app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid];
+                h = findall(roots, "-property", "Enable");
+                keep = false(size(h));
+                for k = 1:numel(h)
+                    keep(k) = ~isa(h(k), "matlab.ui.control.UIAxes") ...
+                        && ~isa(h(k), "matlab.ui.control.Label");
+                end
+                h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession];
+                h = h(:);
+                vals = strings(numel(h), 1);
+                for k = 1:numel(h)
+                    vals(k) = string(h(k).Enable);
+                    h(k).Enable = "off";
+                end
+                app.BusyHandles = h;
+                app.BusyValues = vals;
+            else
+                h = app.BusyHandles;
+                vals = app.BusyValues;
+                app.BusyHandles = gobjects(0, 1);
+                app.BusyValues = strings(0, 1);
+                for k = 1:numel(h)
+                    if isvalid(h(k))
+                        h(k).Enable = char(vals(k));
+                    end
+                end
             end
         end
     end
@@ -730,9 +854,32 @@ classdef Studio < handle
             col.RowSpacing = 6;
             dia = uipanel(col, Title = "Diagram", Tag = "pc-panel-Diagram");
             dia.Layout.Row = 1;
-            g = uigridlayout(dia, [1 1]);
+            g = uigridlayout(dia, [2 1]);
             g.Padding = [4 4 4 4];
+            g.RowSpacing = 4;
+            g.RowHeight = {24, "1x"};
+            % The row above the axes: the variable on the y axis, Clear and
+            % a hint. The Run panel fills them in when it is built.
+            tb = uigridlayout(g, [1 6]);
+            tb.Layout.Row = 1;
+            tb.Padding = [0 0 0 0];
+            tb.ColumnSpacing = 6;
+            tb.ColumnWidth = {0, 0, "fit", 96, 56, "1x"};
+            % Two empty columns first: the older tests find the plane controls by
+            % (row, column) over the whole window.
+            yl = uilabel(tb, Text = "y axis", HorizontalAlignment = "right");
+            yl.Layout.Column = 3;
+            app.Ui.DiagramVar = uidropdown(tb, Items = {'-'}, Enable = "off", ...
+                Tag = "pc-diagram-var", Tooltip = "Variable or norm drawn against the free parameter");
+            app.Ui.DiagramClear = uibutton(tb, Text = "Clear", Enable = "off", ...
+                Tag = "pc-diagram-clear", Tooltip = "Remove the branches from the diagram");
+            app.Ui.DiagramHint = uilabel(tb, Text = '', Tag = "pc-diagram-hint", ...
+                HorizontalAlignment = "left");
+            app.Ui.DiagramVar.Layout.Column = 4;
+            app.Ui.DiagramClear.Layout.Column = 5;
+            app.Ui.DiagramHint.Layout.Column = 6;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
+            app.Ui.DiagramAxes.Layout.Row = 2;
             app.Panels.Diagram = dia;
             tabs = uitabgroup(col, Tag = "pc-run-tabs");
             tabs.Layout.Row = 2;

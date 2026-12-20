@@ -100,11 +100,12 @@ classdef PhasePlane < handle
     % pc-cobweb-graph and pc-cobweb-diagonal.
     % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
     % table pc-auto-table; the ring of the picked point is pc-selected-point.
+    % moveTo draws pc-moved-state (a diamond) and pc-moved-cycle.
     %
     % Methods
     %   clickAt, clickAt3, clickRay, addTrajectory, findEquilibrium, setParameter, setSlice,
     %   setAxes, setWindow, setZAxis, setZWindow, setT, setDirection, setClickMode, showField,
-    %   showNullclines, showEquilibria, selectPoint, clear, saveSession, openSession, popOut, delete
+    %   showNullclines, showEquilibria, selectPoint, moveTo, clear, saveSession, openSession, popOut, delete
     %
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
@@ -176,6 +177,8 @@ classdef PhasePlane < handle
         % mouse zoom to settle (3D view).
         LimListeners = event.listener.empty
         LimTimer = []
+        % The state that moveTo marked, as struct(U, Orbit), or empty.
+        Moved = []
     end
 
     properties (Constant, Access = private)
@@ -235,7 +238,55 @@ classdef PhasePlane < handle
                 app.setStatus(sprintf("Point %d of %d: %s at %s.", k, ...
                     numel(app.AutoEquilibria), app.autoTypeOf(pt), ...
                     app.pointText(pt)));
+                if ~isempty(app.Studio) && isvalid(app.Studio)
+                    app.Studio.planePicked();
+                end
             end
+        end
+
+        function moveTo(app, name, value, u, orbit)
+            % MOVETO(APP, NAME, VALUE, U) sets parameter NAME to VALUE, the
+            % slice to the state U (one value per variable) and marks U in
+            % the plane with a diamond. The trajectories and equilibria
+            % computed with the old parameters are removed, as for
+            % setParameter, and the search for equilibria runs once. The
+            % bifurcation diagram of Studio calls this when a point of a
+            % branch is clicked. MOVETO(APP, NAME, VALUE, U, ORBIT) also
+            % draws ORBIT, a k-by-n matrix of states, as a line (the cycle
+            % of a clicked point of a branch of cycles; Tag pc-moved-cycle).
+            % The diamond has the Tag pc-moved-state. An unknown NAME is
+            % phasecont:app:unknownParameter and a U of the wrong length
+            % phasecont:app:badState.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                name (1,1) string
+                value (1,1) {mustBeReal, mustBeFinite}
+                u (:,1) double {mustBeReal}
+                orbit (:,:) double = zeros(0, 0)
+            end
+            plainNumbers(value);
+            idx = find(app.Model.Parameters == name, 1);
+            if isempty(idx)
+                error("phasecont:app:unknownParameter", ...
+                    "The model has no parameter named ""%s"".", name);
+            end
+            n = numel(app.Model.Variables);
+            if numel(u) ~= n || (~isempty(orbit) && size(orbit, 2) ~= n)
+                error("phasecont:app:badState", ...
+                    "The state needs %d values, one per variable.", n);
+            end
+            app.Params(idx) = double(value);
+            app.Slice = u;
+            removed = app.dropRuns();
+            app.Moved = struct("U", u, "Orbit", orbit);
+            app.refreshControls();
+            app.redraw();
+            msg = sprintf("%s = %.6g, state %s.", name, value, app.stateText(u));
+            if removed > 0
+                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
+            end
+            app.setStatus(msg);
+            app.updateEquilibria(false);
         end
 
         function app = PhasePlane(source, options)
@@ -284,6 +335,7 @@ classdef PhasePlane < handle
                 app.Studio = st;
                 st.setModel(m);
                 app.buildUi();
+                st.attachRunner();
             catch err
                 app.dropStudio();
                 rethrow(err);
@@ -467,6 +519,7 @@ classdef PhasePlane < handle
                     "The model has no parameter named ""%s"".", name);
             end
             app.Params(idx) = value;
+            app.Moved = [];
             removed = app.dropRuns();
             app.refreshControls();
             app.redraw();
@@ -490,6 +543,7 @@ classdef PhasePlane < handle
             value = double(value);
             idx = app.variableIndex(name);
             app.Slice(idx) = value;
+            app.Moved = [];
             app.refreshControls();
             app.redrawBackground();
             app.setStatus(sprintf("Slice value %s = %.6g.", name, value));
@@ -840,6 +894,7 @@ classdef PhasePlane < handle
                 init = zeros(n, 1);
             end
             app.Slice = init;
+            app.Moved = [];
 
             ix = 1;
             iy = 2;
@@ -1547,6 +1602,35 @@ classdef PhasePlane < handle
             app.raiseAuto();
         end
 
+        function text = stateText(app, u)
+            % The state U as "x = 1.5, y = 0" with 4 significant digits.
+            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u(:).'), ", ");
+        end
+
+        function drawMoved(app)
+            % The diamond that moveTo put at a state, and the cycle when it
+            % was given one. Both are drawn again from the stored state, so
+            % they follow a change of axes and of theme.
+            ax = app.Axes;
+            delete(findobj(ax, "-regexp", "Tag", "^pc-moved-(state|cycle)$"));
+            if isempty(app.Moved)
+                return
+            end
+            color = [0.80 0.20 0.65];
+            if ~isempty(app.Moved.Orbit)
+                idx = app.plottedIndices();
+                O = app.Moved.Orbit(:, idx);
+                c = num2cell(O, 1);
+                line(ax, c{:}, Color = color, LineWidth = 1.5, ...
+                    Tag = "pc-moved-cycle", PickableParts = "none", HitTest = "off");
+            end
+            c = app.coords(app.Moved.U);
+            line(ax, c{:}, Marker = "d", MarkerSize = 10, LineWidth = 1.5, ...
+                LineStyle = "none", Color = color, MarkerFaceColor = color, ...
+                Tag = "pc-moved-state", PickableParts = "none", HitTest = "off");
+            app.raiseAuto();
+        end
+
         function onPointRow(app, ev)
             % The user picked a cell of the Points list.
             if isempty(ev.Indices)
@@ -1646,12 +1730,14 @@ classdef PhasePlane < handle
             end
             app.redrawBackground();
             app.redrawItems();
+            app.drawMoved();
         end
 
         function redrawForTheme(app)
             app.redrawBackground();
             app.redrawItems();
             app.drawAuto();
+            app.drawMoved();
         end
 
         function redrawItems(app)
