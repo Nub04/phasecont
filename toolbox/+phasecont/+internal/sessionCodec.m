@@ -235,6 +235,54 @@ classdef sessionCodec
             S = phasecont.internal.sessionCodec.parse(v);
         end
 
+        function appendApp(file, app)
+            % Add the object "app" (the settings of the phase-plane app, a
+            % scalar struct) to a session file that writeFile wrote. The
+            % file keeps its version: readers of the session ignore fields
+            % they do not know, and a file without "app" is a file of the
+            % app in its default settings.
+            file = string(file);
+            fid = fopen(file, "r");
+            if fid < 0
+                phasecont.internal.displayError("phasecont:session:badFile", ...
+                    "Cannot read ""%s"".", file);
+            end
+            bytes = fread(fid, Inf, "*uint8").';
+            fclose(fid);
+            text = native2unicode(bytes, "UTF-8");
+            at = find(text == '}', 1, "last");
+            head = deblank(text(1:at-1));
+            block = string(jsonencode(app, PrettyPrint = true));
+            text = [head, ',', newline, '    "app": ', char(block), newline, '}', newline];
+            fid = fopen(file, "w");
+            closer = onCleanup(@() fclose(fid));
+            fwrite(fid, unicode2native(text, "UTF-8"), "uint8");
+        end
+
+        function app = readApp(file)
+            % The "app" object of a session file as a struct, or [] when the
+            % file has none (the app then opens with its default settings).
+            file = string(file);
+            fid = fopen(file, "r");
+            if fid < 0
+                app = [];
+                return
+            end
+            bytes = fread(fid, Inf, "*uint8").';
+            fclose(fid);
+            try
+                v = jsondecode(native2unicode(bytes, "UTF-8"));
+            catch
+                app = [];
+                return
+            end
+            if isstruct(v) && isscalar(v) && isfield(v, "app") && isstruct(v.app)
+                app = v.app;
+            else
+                app = [];
+            end
+        end
+
         function checkJsonText(text, what)
             % Refuse TEXT before jsondecode when it is not an object or when
             % it nests deeper than MaxDepth levels (the limit of the Rust

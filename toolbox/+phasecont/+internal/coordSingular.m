@@ -1,0 +1,133 @@
+function [out, axisLine] = coordSingular(sys, conv, Gfun, window, zwindow, scale)
+%COORDSINGULAR Equilibria on the singular set of a coordinate system.
+%   OUT = phasecont.internal.coordSingular(SYS, CONV, GFUN, WINDOW, ZWINDOW, SCALE)
+%   looks for the points where a model written in polar, cylindrical or
+%   spherical coordinates has a vanishing field in display space although
+%   its model equations are not defined there as an equilibrium: the origin
+%   (polar and spherical) and the polar axis (cylindrical and spherical).
+%   Such a point cannot be found by Newton's method on the model, since
+%   theta' is not the speed of anything at r = 0. Example: r' = r (1 - r^2),
+%   theta' = 1 has the display field x' = x (1 - r^2) - y, y' = y (1 - r^2) + x,
+%   which is zero at the origin.
+%
+%   GFUN(P) is the display field (one row per point of P, one column per
+%   display coordinate), NaN where the coordinates are singular. WINDOW is
+%   [xlo xhi ylo yhi], ZWINDOW [zlo zhi] (3D systems), SCALE the largest
+%   field length found on the plotted grid.
+%
+%   A candidate must have a field of length at most 1e-2 SCALE at every
+%   point of a ring (a circle of 16 points in 2D, 26 directions in 3D) of
+%   radius eps = 1e-4 R around it, where R is half the larger side of the
+%   window. The axis is scanned at 41 heights; a root of the mean axial
+%   component over a ring of 8 points is refined with fzero. The Jacobian of
+%   the display field is taken by central differences with step eps (the
+%   mean over the ring along the axis).
+%
+%   OUT is a struct array with the fields Display (1-by-d) and Jacobian
+%   (d-by-d). AXISLINE is true when the display field vanishes along the
+%   whole polar axis (at 5 or more of the 41 heights): the axis is then a line
+%   of equilibria, no point of it is returned, and the caller says so.
+%   Internal use.
+arguments
+    sys (1,1) string
+    conv (1,1) string
+    Gfun (1,1) function_handle
+    window (1,4) double
+    zwindow (1,2) double
+    scale (1,1) double
+end
+out = struct("Display", {}, "Jacobian", {});
+axisLine = false;
+if ~(isfinite(scale) && scale > 0) || sys == "euclidean"
+    return
+end
+d = phasecont.internal.coordMap.dimension(sys);
+R = max(window(2) - window(1), window(4) - window(3)) / 2;
+e = 1e-4 * R;
+thr = 1e-2 * scale;
+inX = window(1) <= 0 && window(2) >= 0 && window(3) <= 0 && window(4) >= 0;
+if ~inX
+    return
+end
+if (sys == "polar" || sys == "spherical") && (d == 2 || (zwindow(1) <= 0 && zwindow(2) >= 0))
+    G = Gfun(e * unitDirections(d));
+    if all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr
+        J = zeros(d);
+        for j = 1:d
+            step = zeros(1, d);
+            step(j) = e;
+            J(:, j) = ((Gfun(step) - Gfun(-step)) / (2 * e)).';
+        end
+        if all(isfinite(J), "all")
+            out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
+        end
+    end
+end
+if d == 3
+    ang = 2 * pi * (0:7).' / 8;
+    ring = @(z) [e * cos(ang), e * sin(ang), z * ones(8, 1)];
+    meanG = @(z) mean(Gfun(ring(z)), 1);
+    mz = @(z) axial(meanG(z));
+    zs = linspace(zwindow(1), zwindow(2), 41);
+    vals = arrayfun(mz, zs);
+    still = arrayfun(@(z) all(isfinite(Gfun(ring(z))), "all") ...
+        && max(vecnorm(Gfun(ring(z)), 2, 2)) <= thr, zs);
+    if nnz(still) >= 5
+        axisLine = true;
+        vals(:) = NaN;
+    end
+    roots = zeros(1, 0);
+    for k = 1:numel(zs) - 1
+        if ~all(isfinite(vals(k:k+1)))
+            continue
+        end
+        if vals(k) == 0
+            roots(end+1) = zs(k); %#ok<AGROW>
+        elseif vals(k) * vals(k + 1) < 0
+            try
+                roots(end+1) = fzero(mz, [zs(k) zs(k + 1)]); %#ok<AGROW>
+            catch
+            end
+        end
+    end
+    if numel(zs) > 1 && isfinite(vals(end)) && vals(end) == 0
+        roots(end+1) = zs(end);
+    end
+    for z = roots
+        G = Gfun(ring(z));
+        if ~(all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr)
+            continue
+        end
+        if any(arrayfun(@(o) norm(o.Display - [0 0 z]) <= 10 * e, out))
+            continue
+        end
+        J = zeros(3);
+        for j = 1:2
+            step = zeros(1, 3);
+            step(j) = e;
+            J(:, j) = ((Gfun([0 0 z] + step) - Gfun([0 0 z] - step)) / (2 * e)).';
+        end
+        J(:, 3) = ((meanG(z + e) - meanG(z - e)) / (2 * e)).';
+        if all(isfinite(J), "all")
+            out(end+1) = struct("Display", [0 0 z], "Jacobian", J); %#ok<AGROW>
+        end
+    end
+end
+end
+
+function v = axial(m)
+v = m(3);
+end
+
+function D = unitDirections(d)
+% The points of a ring: 16 angles in 2D, the 26 directions of {-1,0,1}^3 in 3D.
+if d == 2
+    a = 2 * pi * (0:15).' / 16;
+    D = [cos(a), sin(a)];
+else
+    [a, b, c] = ndgrid(-1:1);
+    D = [a(:), b(:), c(:)];
+    D(all(D == 0, 2), :) = [];
+    D = D ./ vecnorm(D, 2, 2);
+end
+end

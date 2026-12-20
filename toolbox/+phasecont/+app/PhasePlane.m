@@ -89,6 +89,20 @@ classdef PhasePlane < handle
     % variable (the reader refuses @ zlo and @ zhi, so the z range is set in
     % the app). The ranges of x and y are one row each: "x from" and "to".
     %
+    % Coordinates and grids (1.0.2). Coordinates = "euclidean" (default),
+    % "polar", "cylindrical" or "spherical" says that the model is written in
+    % those coordinates: the x, y and z axis variables are (r, theta),
+    % (r, theta, z) or the spherical triple of Convention "math" (rho, theta
+    % azimuth, phi polar) or "iso" (ISO 80000-2: r, theta polar, phi
+    % azimuth), in radians. The plot is Cartesian, Window and ZWindow are
+    % display ranges, clicks are display points, the direction field is
+    % pushed forward through the Jacobian of the map, and the automatic search
+    % also finds equilibria on the singular set (AutoSingular). Grid =
+    % "none" (default), "polar", "cylindrical" or "spherical" draws a guide
+    % grid on any model and ends the status of a click with its coordinates
+    % in that system. Options of the constructor: Coordinates=, Convention=,
+    % Grid=; methods setCoordinates, setGrid; session files keep them.
+    %
     % Graphics tags: pc-trajectory, pc-start, pc-equilibrium-stable,
     % pc-equilibrium-unstable, pc-equilibrium-unknown, pc-eigenvector
     % (the eigenvectors of a 2D saddle, unit direction in UserData), pc-field,
@@ -100,6 +114,7 @@ classdef PhasePlane < handle
     % table pc-auto-table.
     %
     % Methods
+    %   setCoordinates, setGrid,
     %   clickAt, clickAt3, clickRay, addTrajectory, findEquilibrium, setParameter, setSlice,
     %   setAxes, setWindow, setZAxis, setZWindow, setT, setDirection, setClickMode, showField,
     %   showNullclines, showEquilibria, clear, saveSession, openSession, delete
@@ -107,7 +122,7 @@ classdef PhasePlane < handle
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
     %   ClickMode, Notes, Status, Figure, Axes, EquilibriaOn, AutoEquilibria, ZIndex, ZWindow,
-    %   SearchCount
+    %   SearchCount, Coordinates, Convention, Grid, AutoSingular
 
     properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
@@ -140,6 +155,16 @@ classdef PhasePlane < handle
         % and the range [zlo zhi] of that axis (phase-plane app paragraph of SPEC, "3D view").
         ZIndex (1,1) double = 0
         ZWindow (1,2) double = [-1 1]
+        % The coordinate system of the model (A) and the guide grid (B) of the
+        % display, "Coordinates and grids" in the phase-plane app paragraph of
+        % SPEC. Window and ZWindow are display (Cartesian) ranges.
+        Coordinates (1,1) string = "euclidean"
+        Convention (1,1) string = "math"
+        Grid (1,1) string = "none"
+        % The equilibria on the singular set of the coordinates (the origin of
+        % polar coordinates, the axis of cylindrical ones), found from the
+        % display field. Fields Display, Jacobian, Eigenvalues, Type, Stable.
+        AutoSingular (1,:) struct = repmat(struct("Display", [], "Jacobian", [], "Eigenvalues", [], "Type", "", "Stable", false), 1, 0)
     end
 
     properties (Access = private)
@@ -161,6 +186,10 @@ classdef PhasePlane < handle
         % mouse zoom to settle (3D view).
         LimListeners = event.listener.empty
         LimTimer = []
+        % True while the guide grid has switched the Cartesian grid off.
+        GuideShown (1,1) logical = false
+        % True when the last search found the polar axis to be a line of equilibria.
+        AxisLine (1,1) logical = false
     end
 
     properties (Constant, Access = private)
@@ -189,8 +218,12 @@ classdef PhasePlane < handle
             arguments
                 source
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
+                options.Coordinates (1,1) string {mustBeMember(options.Coordinates, ["" "euclidean" "polar" "cylindrical" "spherical"])} = ""
+                options.Convention (1,1) string {mustBeMember(options.Convention, ["" "math" "iso"])} = ""
+                options.Grid (1,1) string {mustBeMember(options.Grid, ["" "none" "polar" "cylindrical" "spherical"])} = ""
             end
             items = cell(1, 0);
+            appFields = [];
             if isa(source, "phasecont.Model") && isscalar(source)
                 m = source;
                 owns = false;
@@ -199,6 +232,7 @@ classdef PhasePlane < handle
                 m = S.Model;
                 items = S.Items;
                 owns = true;
+                appFields = phasecont.internal.sessionCodec.readApp(string(source));
             else
                 error("phasecont:app:badSource", ...
                     "PhasePlane takes a phasecont.Model or the name of a session file.");
@@ -216,6 +250,14 @@ classdef PhasePlane < handle
             app.Items = items;
             app.View = view;
             app.resetToModel();
+            try
+                app.takeCoordinateOptions(appFields, options);
+            catch err
+                if owns
+                    delete(m);
+                end
+                rethrow(err);
+            end
             app.buildUi(options.Visible);
             app.refreshControls();
             app.redraw();
@@ -264,6 +306,7 @@ classdef PhasePlane < handle
             else
                 tr = app.integrateFrom(x0);
             end
+            app.appendReadout([double(x) double(y) double(z)]);
         end
 
         function tr = clickRay(app, cp)
@@ -288,12 +331,12 @@ classdef PhasePlane < handle
                     "clickRay needs the 3D view. Choose a variable in the z axis list first.");
             end
             cp = double(cp);
-            z0 = app.Slice(app.ZIndex);
+            z0 = app.planeZ();
             d = cp(2, :) - cp(1, :);
             if abs(d(3)) <= 1e-12 * max(1, max(abs(cp(:, 3))))
                 error("phasecont:app:parallelRay", ...
                     "The line of sight runs parallel to the plane %s = %.6g. Rotate the view and click again.", ...
-                    app.Model.Variables(app.ZIndex), z0);
+                    app.planeName(), z0);
             end
             lo = [app.Window([1 3]) app.ZWindow(1)];
             hi = [app.Window([2 4]) app.ZWindow(2)];
@@ -316,7 +359,7 @@ classdef PhasePlane < handle
                 tr = [];
                 app.setStatus(sprintf("The line of sight misses the box (x %.4g to %.4g, y %.4g to %.4g, " ...
                     + "%s %.4g to %.4g). Nothing was started. Rotate the view or widen the ranges.", ...
-                    lo(1), hi(1), lo(2), hi(2), app.Model.Variables(app.ZIndex), lo(3), hi(3)));
+                    lo(1), hi(1), lo(2), hi(2), app.planeName(), lo(3), hi(3)));
                 return
             end
             t = (z0 - cp(1, 3)) / d(3);
@@ -331,7 +374,7 @@ classdef PhasePlane < handle
             tr = app.clickAt3(p(1), p(2), p(3));
             if clipped
                 app.setStatus(app.Status + " The line of sight meets the plane " ...
-                    + app.Model.Variables(app.ZIndex) + " = " + compose("%.6g", z0) ...
+                    + app.planeName() + " = " + compose("%.6g", z0) ...
                     + " outside the box, so the start is the point of the line inside the box nearest that plane.");
             end
         end
@@ -355,6 +398,7 @@ classdef PhasePlane < handle
                 return
             end
             tr = app.integrateFrom(app.startState(x, y));
+            app.appendReadout(app.clickPoint(x, y));
         end
 
         function pt = findEquilibrium(app, x, y)
@@ -377,6 +421,7 @@ classdef PhasePlane < handle
                 return
             end
             pt = app.solveEquilibriumFrom(app.startState(x, y));
+            app.appendReadout(app.clickPoint(x, y));
         end
 
         function setParameter(app, name, value)
@@ -443,11 +488,17 @@ classdef PhasePlane < handle
             app.YIndex = iy;
             app.Window = app.defaultWindow(ix, iy);
             msg = sprintf("Plotting %s against %s.", yname, xname);
-            if app.ZIndex == ix || app.ZIndex == iy
+            if app.needsZ() && (app.ZIndex == ix || app.ZIndex == iy)
+                % Cylindrical and spherical coordinates need the z axis: it
+                % takes the first variable that is on no other axis.
+                app.ZIndex = app.freeVariable([ix iy]);
+                app.ZWindow = app.defaultZWindow(app.ZIndex);
+                msg = msg + sprintf(" The z axis takes %s.", app.Model.Variables(app.ZIndex));
+            elseif app.ZIndex == ix || app.ZIndex == iy
                 % The z variable is now on a plotted axis.
                 app.ZIndex = 0;
                 app.updateThreeDNote();
-                msg = msg + " The z axis is off, since that variable is on a plotted axis.";
+                msg = msg + " The z axis is off, since that variable is on a plotted axis." + app.dropWrongGrid();
             end
             app.refreshControls();
             app.redraw();
@@ -500,11 +551,20 @@ classdef PhasePlane < handle
                 if app.ZIndex == 0
                     return
                 end
+                if app.needsZ()
+                    error("phasecont:app:coordinates", ...
+                        "%s coordinates need the z axis. Choose Euclidean or polar coordinates for the 2D view.", ...
+                        app.Coordinates);
+                end
                 app.ZIndex = 0;
                 app.afterZChange("Back to the 2D view.");
                 return
             end
             app.requireThreeDPossible();
+            if app.Coordinates == "polar"
+                error("phasecont:app:coordinates", ...
+                    "Polar coordinates draw the 2D view. Choose another coordinate system for a 3D view.");
+            end
             idx = app.variableIndex(name);
             if idx == app.XIndex || idx == app.YIndex
                 error("phasecont:app:sameAxes", ...
@@ -621,6 +681,10 @@ classdef PhasePlane < handle
             app.NullclinesOn = on;
             app.refreshControls();
             app.redrawBackground();
+            if on && app.Coordinates ~= "euclidean"
+                v = app.Model.Variables([app.XIndex app.YIndex]);
+                app.setStatus(sprintf("Nullclines of the model, drawn in display space: %s' = 0 (orange) and %s' = 0 (blue).", v(1), v(2)));
+            end
         end
 
         function showEquilibria(app, on)
@@ -648,6 +712,65 @@ classdef PhasePlane < handle
             app.updateEquilibria(on);
         end
 
+        function setCoordinates(app, system, convention)
+            % SETCOORDINATES(APP, SYSTEM) or SETCOORDINATES(APP, SYSTEM,
+            % CONVENTION) sets the coordinate system in which the model is
+            % written ("Coordinates and grids" in the phase-plane app
+            % paragraph of SPEC). SYSTEM is "euclidean" (the default),
+            % "polar", "cylindrical" or "spherical".
+            %   polar        the x axis variable is r and the y axis variable
+            %                is theta; the display is x = r cos(theta),
+            %                y = r sin(theta). 2D view only.
+            %   cylindrical  x, y and z axis variables are r, theta and z.
+            %   spherical    x, y and z axis variables are the radius and two
+            %                angles. CONVENTION "math" (default): rho, theta
+            %                (azimuth), phi (polar angle), x = rho sin(phi)
+            %                cos(theta), y = rho sin(phi) sin(theta),
+            %                z = rho cos(phi). CONVENTION "iso" (ISO 80000-2):
+            %                r, theta (polar angle), phi (azimuth), x = r
+            %                sin(theta) cos(phi), y = r sin(theta) sin(phi),
+            %                z = r cos(theta). Radians.
+            % The engine still integrates in the model coordinates; the
+            % display converts. Window and ZWindow are display ranges. The
+            % view takes its default window for the new system, and the 3D
+            % systems switch to the 3D view (the z axis list takes the first
+            % variable that is on no other axis) and polar to the 2D view.
+            % The error phasecont:app:coordinates names a request the model
+            % cannot meet, phasecont:app:mapModel a map.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                system (1,1) string {mustBeMember(system, ["euclidean" "polar" "cylindrical" "spherical"])}
+                convention (1,1) string {mustBeMember(convention, ["" "math" "iso"])} = ""
+            end
+            msg = app.applyCoordinates(system, convention);
+            app.refreshControls();
+            app.redraw();
+            app.setStatus(msg);
+            app.updateEquilibria(false);
+        end
+
+        function setGrid(app, grid)
+            % SETGRID(APP, GRID) draws a guide grid on the display and gives
+            % the readout of a click in that system: "none" (default),
+            % "polar" (rings and spokes, 2D view), "cylindrical" or
+            % "spherical" (3D view). It works for any model, whatever its
+            % Coordinates. The status of a click then ends with the click
+            % point as (r, theta), (r, theta, z) or the spherical triple of
+            % Convention.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                grid (1,1) string {mustBeMember(grid, ["none" "polar" "cylindrical" "spherical"])}
+            end
+            app.applyGrid(grid);
+            app.refreshControls();
+            app.redrawBackground();
+            if grid == "none"
+                app.setStatus("Guide grid off.");
+            else
+                app.setStatus("Guide grid: " + grid + ". The status of a click gives its " + grid + " coordinates.");
+            end
+        end
+
         function clear(app)
             % CLEAR(APP) removes every item the app holds.
             count = numel(app.Items);
@@ -665,6 +788,9 @@ classdef PhasePlane < handle
             end
             s = phasecont.Session(app.Model, app.Items);
             save(s, file);
+            if app.Coordinates ~= "euclidean" || app.Grid ~= "none"
+                phasecont.internal.sessionCodec.appendApp(file, app.appFields());
+            end
             app.setStatus(sprintf("Saved %d items to %s.", numel(app.Items), file));
         end
 
@@ -693,6 +819,8 @@ classdef PhasePlane < handle
                 delete(old);
             end
             app.resetToModel();
+            app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
+                struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();
             app.redraw();
             app.setStatus(app.describeLoaded());
@@ -720,6 +848,10 @@ classdef PhasePlane < handle
             notes = strings(0, 1);
             o = m.Options;
             app.Params = m.ParameterValues;
+            app.Coordinates = "euclidean";
+            app.Convention = "math";
+            app.Grid = "none";
+            app.AutoSingular = app.AutoSingular(1, []);
             init = m.Init;
             if numel(init) ~= n
                 init = zeros(n, 1);
@@ -894,6 +1026,15 @@ classdef PhasePlane < handle
 
         function w = defaultWindow(app, ix, iy)
             w = app.windowFor(ix, iy, strings(0, 1));
+            if app.Coordinates ~= "euclidean"
+                % The display window: a square that holds r up to the
+                % larger end of the range of the radial variable.
+                R = max(abs(w(1:2)));
+                if R == 0
+                    R = 1;
+                end
+                w = [-R R -R R];
+            end
         end
 
         function idx = variableIndex(app, name)
@@ -926,6 +1067,10 @@ classdef PhasePlane < handle
             if app.ZIndex > 0
                 idx(end+1) = app.ZIndex;
             end
+            if app.Coordinates ~= "euclidean"
+                text = "(" + strjoin(app.Model.Variables(idx) + " = " + compose(fmt, u(idx).'), ", ") + ")";
+                return
+            end
             text = "(" + strjoin(compose(fmt, u(idx).'), ", ") + ")";
         end
 
@@ -940,6 +1085,10 @@ classdef PhasePlane < handle
             c = app.Slice(idx);
             r = max(1, abs(c));
             w = [c - r, c + r];
+            if app.Coordinates == "spherical"
+                R = max(abs(app.Window));
+                w = [-R R];
+            end
         end
 
         function afterZChange(app, msg)
@@ -949,6 +1098,7 @@ classdef PhasePlane < handle
                 app.NullclinesOn = false;
             end
             app.updateThreeDNote();
+            msg = msg + app.dropWrongGrid();
             app.refreshControls();
             app.redraw();
             app.setStatus(msg);
@@ -992,7 +1142,7 @@ classdef PhasePlane < handle
             end
             if on
                 ax.ZLim = app.ZWindow;
-                zlabel(ax, app.Model.Variables(app.ZIndex));
+                zlabel(ax, app.axisLabel(3));
             end
         end
 
@@ -1099,6 +1249,21 @@ classdef PhasePlane < handle
 
         function x0 = startState(app, x, y, z)
             x0 = app.Slice;
+            if app.Coordinates ~= "euclidean"
+                % The click is a display point; the run starts at its
+                % model coordinates.
+                P = [x y];
+                if app.ZIndex > 0
+                    if nargin > 3
+                        P(3) = z;
+                    else
+                        P(3) = app.planeZ();
+                    end
+                end
+                Q = phasecont.internal.coordMap.inverse(app.Coordinates, app.Convention, P);
+                x0(app.plottedIndices()) = Q;
+                return
+            end
             x0(app.XIndex) = x;
             x0(app.YIndex) = y;
             if nargin > 3
@@ -1200,6 +1365,9 @@ classdef PhasePlane < handle
             end
             if size(c.Jacobian, 1) <= 3
                 text = text + " J = " + string(mat2str(c.Jacobian, 4)) + ".";
+                if app.Coordinates ~= "euclidean"
+                    text = text + " (J is in the model coordinates.)";
+                end
             end
         end
 
@@ -1214,6 +1382,10 @@ classdef PhasePlane < handle
             end
             c = classifyOrEmpty(pt);
             if isempty(c) || c.Type ~= "saddle"
+                return
+            end
+            if app.Coordinates ~= "euclidean"
+                app.drawEigenvectorsMapped(pt, c);
                 return
             end
             [V, ~] = eig(c.Jacobian);
@@ -1285,17 +1457,27 @@ classdef PhasePlane < handle
             % labels and the list. A failure goes to the status line. With
             % ANNOUNCE the status says how many points were found.
             app.AutoEquilibria = phasecont.Point.empty;
+            app.AutoSingular = app.AutoSingular(1, []);
+            app.AxisLine = false;
             failure = "";
             if app.EquilibriaOn
                 app.SearchCount = app.SearchCount + 1;
                 try
                     app.AutoEquilibria = app.searchEquilibria();
+                    if app.Coordinates ~= "euclidean"
+                        app.AutoSingular = app.searchSingular();
+                        app.dropCovered();
+                    end
                 catch err
                     failure = string(err.message);
                 end
             end
             app.drawAuto();
             app.fillAutoTable();
+            app.updateCoordNote();
+            if isfield(app.Ui, "Note") && isvalid(app.Ui.Note)
+                app.Ui.Note.Text = char(strjoin(app.Notes, newline));
+            end
             if failure ~= ""
                 app.setStatus(app.Status + " Equilibrium search failed: " + failure);
             elseif announce
@@ -1304,7 +1486,7 @@ classdef PhasePlane < handle
                     what = "fixed points";
                 end
                 app.setStatus(sprintf("Found %d %s in the window.", ...
-                    numel(app.AutoEquilibria), what));
+                    numel(app.AutoEquilibria) + numel(app.AutoSingular), what));
             end
         end
 
@@ -1312,6 +1494,10 @@ classdef PhasePlane < handle
             % One phasecont.equilibria call from a grid of AutoGrid^2
             % starts over the window, the other variables at the slice
             % values. Only the points inside the window are kept.
+            if app.Coordinates ~= "euclidean"
+                pts = app.searchEquilibriaMapped();
+                return
+            end
             w = app.Window;
             if app.ZIndex > 0
                 % The 3D view: AutoGrid3^3 starts over the box.
@@ -1379,6 +1565,7 @@ classdef PhasePlane < handle
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
+            app.drawAutoSingular(fg);
             app.raiseAuto();
         end
 
@@ -1456,7 +1643,636 @@ classdef PhasePlane < handle
                 end
                 data{j, nc + 1} = char(type);
             end
+            data = [data; app.singularRows(idx, nc)];
             tbl.Data = data;
+        end
+
+        % ---- coordinates and guide grids (1.0.2) ----
+
+        function takeCoordinateOptions(app, f, o)
+            % The settings of a session file (F, from readApp, or empty) and
+            % then the constructor options O (empty text means not given).
+            if isstruct(f)
+                app.applyAppFields(f);
+            end
+            if o.Coordinates ~= "" || o.Convention ~= ""
+                sys = o.Coordinates;
+                if sys == ""
+                    sys = app.Coordinates;
+                end
+                app.applyCoordinates(sys, o.Convention);
+            end
+            if o.Grid ~= ""
+                app.applyGrid(o.Grid);
+            end
+        end
+
+        function applyAppFields(app, f)
+            % Take the "app" object of a session file. A field that does not
+            % fit this model is left out with a note.
+            vars = app.Model.Variables;
+            text = @(key) string(getfield_(f, key, ""));
+            sys = text("coordinates");
+            if sys == ""
+                sys = "euclidean";
+            end
+            try
+                if sys ~= "euclidean"
+                    ix = find(vars == text("x"), 1);
+                    iy = find(vars == text("y"), 1);
+                    iz = find(vars == text("z"), 1);
+                    if ~isempty(ix) && ~isempty(iy) && ix ~= iy
+                        app.XIndex = ix;
+                        app.YIndex = iy;
+                        if ~isempty(iz) && iz ~= ix && iz ~= iy && sys ~= "polar" ...
+                                && app.View == "ode" && numel(vars) >= 3
+                            app.ZIndex = iz;
+                        end
+                    end
+                    conv = text("convention");
+                    if ~any(conv == ["math" "iso"])
+                        conv = "";
+                    end
+                    app.applyCoordinates(sys, conv);
+                    w = double(getfield_(f, "window", []));
+                    if numel(w) == 4 && all(isfinite(w)) && w(1) < w(2) && w(3) < w(4)
+                        app.Window = w(:).';
+                    end
+                    zw = double(getfield_(f, "zwindow", []));
+                    if app.ZIndex > 0 && numel(zw) == 2 && all(isfinite(zw)) && zw(1) < zw(2)
+                        app.ZWindow = zw(:).';
+                    end
+                else
+                    conv = text("convention");
+                    if any(conv == ["math" "iso"])
+                        app.Convention = conv;
+                    end
+                end
+                grid = text("grid");
+                if any(grid == ["polar" "cylindrical" "spherical"])
+                    app.applyGrid(grid);
+                end
+            catch err
+                app.Notes(end+1, 1) = "The coordinate settings of the session were not applied: " + string(err.message);
+            end
+        end
+
+        function f = appFields(app)
+            % The settings that a session file keeps, as a struct.
+            f = struct("coordinates", char(app.Coordinates), ...
+                "convention", char(app.Convention), "grid", char(app.Grid));
+            if app.Coordinates ~= "euclidean"
+                vars = app.Model.Variables;
+                f.x = char(vars(app.XIndex));
+                f.y = char(vars(app.YIndex));
+                f.z = "";
+                if app.ZIndex > 0
+                    f.z = char(vars(app.ZIndex));
+                    f.zwindow = app.ZWindow;
+                end
+                f.window = app.Window;
+            end
+        end
+
+        function msg = applyCoordinates(app, system, convention)
+            % Set the coordinate system (state only) and return the status.
+            if convention == ""
+                convention = app.Convention;
+            end
+            if system ~= "euclidean"
+                if app.View ~= "ode"
+                    error("phasecont:app:mapModel", ...
+                        "Polar, cylindrical and spherical coordinates are for ODE models, and this model is a map.");
+                end
+                need = phasecont.internal.coordMap.dimension(system);
+                if numel(app.Model.Variables) < need
+                    error("phasecont:app:coordinates", ...
+                        "%s coordinates need a model with at least %d variables.", system, need);
+                end
+            end
+            changed = system ~= app.Coordinates ...
+                || (system == "spherical" && convention ~= app.Convention);
+            app.Coordinates = system;
+            app.Convention = convention;
+            msg = "Coordinates: " + system;
+            if system == "spherical"
+                msg = msg + " (" + convention + ")";
+            end
+            msg = msg + ".";
+            if system == "polar" && app.ZIndex > 0
+                app.ZIndex = 0;
+                msg = msg + " The 2D view is on.";
+            elseif app.needsZ() && app.ZIndex == 0
+                app.ZIndex = app.freeVariable([app.XIndex app.YIndex]);
+                app.ZWindow = app.defaultZWindow(app.ZIndex);
+                msg = msg + sprintf(" The 3D view is on, with %s on the z axis.", app.Model.Variables(app.ZIndex));
+            end
+            if changed
+                app.Window = app.defaultWindow(app.XIndex, app.YIndex);
+                if app.ZIndex > 0
+                    app.ZWindow = app.defaultZWindow(app.ZIndex);
+                end
+                msg = msg + " The view is reset to the default window.";
+            end
+            if app.ZIndex > 0
+                app.NullclinesOn = false;
+            end
+            app.updateThreeDNote();
+            msg = msg + app.dropWrongGrid();
+        end
+
+        function applyGrid(app, grid)
+            % Set the guide grid (state only), after checking the view.
+            if grid ~= "none"
+                if app.View == "cobweb"
+                    error("phasecont:app:mapModel", ...
+                        "The cobweb view has no guide grid. " + cobwebOnlyText());
+                end
+                if grid == "polar" && app.ZIndex > 0
+                    error("phasecont:app:coordinates", ...
+                        "The polar grid is for the 2D view. Choose cylindrical or spherical for the 3D view.");
+                elseif grid ~= "polar" && app.ZIndex == 0
+                    error("phasecont:app:coordinates", ...
+                        "The %s grid needs the 3D view. Choose a variable in the z axis list first.", grid);
+                end
+            end
+            app.Grid = grid;
+        end
+
+        function msg = dropWrongGrid(app)
+            % Turn the guide grid off when the view no longer fits it.
+            msg = "";
+            if (app.Grid == "polar" && app.ZIndex > 0) ...
+                    || (any(app.Grid == ["cylindrical" "spherical"]) && app.ZIndex == 0)
+                msg = " The " + app.Grid + " grid is off, since the view changed.";
+                app.Grid = "none";
+            end
+        end
+
+        function tf = needsZ(app)
+            tf = any(app.Coordinates == ["cylindrical" "spherical"]);
+        end
+
+        function v = freeVariable(app, taken)
+            % The first variable that is not in TAKEN.
+            free = setdiff(1:numel(app.Model.Variables), taken, "stable");
+            if isempty(free)
+                error("phasecont:app:coordinates", "The model has no variable left for the z axis.");
+            end
+            v = free(1);
+        end
+
+        function z = planeZ(app)
+            % The display height of the plane that a click on the 3D view
+            % starts in: the slice value of the z variable, and in the
+            % coordinate systems the Z of the slice state.
+            if app.Coordinates == "euclidean"
+                z = app.Slice(app.ZIndex);
+                return
+            end
+            P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, ...
+                app.Slice(app.plottedIndices()).');
+            z = P(3);
+        end
+
+        function name = planeName(app)
+            if app.Coordinates == "euclidean"
+                name = app.Model.Variables(app.ZIndex);
+            else
+                name = "Z";
+            end
+        end
+
+        function p = clickPoint(app, x, y)
+            % The display point of a click at (x, y): on the plane in 3D.
+            p = [x y];
+            if app.ZIndex > 0
+                p(3) = app.planeZ();
+            end
+        end
+
+        function appendReadout(app, P)
+            % Add the click point to the status: its display coordinates
+            % when the model has its own coordinates, and its coordinates in
+            % the guide grid system when there is one.
+            extra = "";
+            if app.Coordinates ~= "euclidean"
+                extra = extra + " Click at display (" + strjoin(compose("%.4g", P), ", ") + ").";
+            end
+            if app.Grid ~= "none"
+                d = phasecont.internal.coordMap.dimension(app.Grid);
+                Q = phasecont.internal.coordMap.inverse(app.Grid, app.Convention, P(1:d));
+                names = phasecont.internal.coordMap.roles(app.Grid, app.Convention);
+                extra = extra + " Click in " + app.Grid + " coordinates: " ...
+                    + strjoin(names + " = " + compose("%.4g", Q), ", ") + ".";
+            end
+            if extra ~= ""
+                app.setStatus(app.Status + extra);
+            end
+        end
+
+        function updateCoordNote(app)
+            % The note for the coordinate systems follows the axes.
+            app.Notes(startsWith(app.Notes, ["Model coordinates" "The polar axis"])) = [];
+            if app.Coordinates == "euclidean"
+                return
+            end
+            app.Notes(end+1, 1) = "Model coordinates (" + app.Coordinates + "). The window is the display window.";
+            if app.AxisLine
+                app.Notes(end+1, 1) = "The polar axis is a line of equilibria; none of it is marked.";
+            end
+        end
+
+        function s = axisLabel(app, k)
+            % The label of axis K: the variable, or in a coordinate system
+            % the display quantity.
+            idx = app.plottedIndices();
+            if app.Coordinates == "euclidean"
+                s = app.Model.Variables(idx(k));
+            else
+                L = phasecont.internal.coordMap.labels(app.Coordinates, app.Convention, ...
+                    app.Model.Variables(idx));
+                s = L(k);
+            end
+        end
+
+        function tol = singularTol(app)
+            % The length under which a point counts as on the singular set.
+            tol = 1e-9 * max([app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)]);
+        end
+
+        function G = mappedRhs(app, P)
+            % The display field at the display points P (one row each): the
+            % model field at the inverse point, pushed forward through the
+            % Jacobian of the map. NaN where the coordinates are singular.
+            cm = phasecont.internal.coordMap;
+            idx = app.plottedIndices();
+            Q = cm.inverse(app.Coordinates, app.Convention, P);
+            S = repmat(app.Slice, 1, size(P, 1));
+            S(idx, :) = Q.';
+            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            G = cm.pushForward(app.Coordinates, app.Convention, Q, F(idx, :).');
+            G(cm.singular(app.Coordinates, app.Convention, Q, app.singularTol()), :) = NaN;
+        end
+
+        function F = fieldAt(app, S)
+            % The right-hand side at the columns of S, whose plotted rows
+            % are display coordinates in a coordinate system. The plotted
+            % rows of F are the display field then; the other rows are NaN.
+            if app.Coordinates == "euclidean"
+                F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+                return
+            end
+            idx = app.plottedIndices();
+            F = NaN(size(S));
+            F(idx, :) = app.mappedRhs(S(idx, :).').';
+        end
+
+        function R = cornerRadius(app)
+            % The largest distance from the origin to a point of the display
+            % box (2D or 3D).
+            w = app.Window;
+            v = [max(abs(w(1:2))), max(abs(w(3:4)))];
+            if app.ZIndex > 0
+                v(3) = max(abs(app.ZWindow));
+            end
+            R = norm(v);
+        end
+
+        function pts = searchEquilibriaMapped(app)
+            % The automatic search in a coordinate system: Newton's method
+            % from a grid in the model coordinates (r in (0, R], one period
+            % of each angle, the polar angle in (0, pi)), the points kept
+            % when they lie in the model's domain (r >= 0, polar angle in
+            % [0, pi]) and in the display box, merged in display space.
+            cm = phasecont.internal.coordMap;
+            sys = app.Coordinates;
+            conv = app.Convention;
+            w = app.Window;
+            idx = app.plottedIndices();
+            R = app.cornerRadius();
+            if numel(idx) == 2
+                g = app.AutoGrid;
+                [A, B] = ndgrid(R * (1:g) / g, -pi + 2 * pi * (0:g-1) / g);
+                Q0 = [A(:) B(:)];
+            else
+                g = app.AutoGrid3;
+                r = R * (1:g) / g;
+                az = -pi + 2 * pi * (0:g-1) / g;
+                if sys == "cylindrical"
+                    [A, B, C] = ndgrid(r, az, linspace(app.ZWindow(1), app.ZWindow(2), g));
+                else
+                    pol = pi * ((1:g) - 0.5) / g;
+                    if conv == "iso"
+                        [A, B, C] = ndgrid(r, pol, az);
+                    else
+                        [A, B, C] = ndgrid(r, az, pol);
+                    end
+                end
+                Q0 = [A(:) B(:) C(:)];
+            end
+            X0 = repmat(app.Slice, 1, size(Q0, 1));
+            X0(idx, :) = Q0.';
+            pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
+            if isempty(pts)
+                return
+            end
+            U = [pts.U];
+            Qm = U(idx, :).';
+            ok = Qm(:, 1) >= -1e-12;
+            azCol = [];
+            if sys == "spherical"
+                polCol = 3;
+                azCol = 2;
+                if conv == "iso"
+                    polCol = 2;
+                    azCol = 3;
+                end
+                ok = ok & Qm(:, polCol) >= -1e-12 & Qm(:, polCol) <= pi + 1e-12;
+            elseif numel(idx) >= 2
+                azCol = 2;
+            end
+            P = cm.forward(sys, conv, Qm);
+            e = 1e-9 * [w(2) - w(1), w(4) - w(3)];
+            inside = P(:, 1) >= w(1) - e(1) & P(:, 1) <= w(2) + e(1) ...
+                & P(:, 2) >= w(3) - e(2) & P(:, 2) <= w(4) + e(2);
+            if numel(idx) == 3
+                ez = 1e-9 * (app.ZWindow(2) - app.ZWindow(1));
+                inside = inside & P(:, 3) >= app.ZWindow(1) - ez & P(:, 3) <= app.ZWindow(2) + ez;
+            end
+            keep = find(ok & inside);
+            % A point whose azimuth is already in (-pi, pi] is the one kept
+            % of a group that differs by whole turns.
+            inr = Qm(keep, azCol) > -pi & Qm(keep, azCol) <= pi;
+            [~, ord] = sort(double(~inr));
+            keep = keep(ord);
+            chosen = zeros(1, 0);
+            for i = keep.'
+                dup = false;
+                for j = chosen
+                    if max(abs(P(i, :) - P(j, :))) <= 1e-6 * max(1, max(abs(P(i, :))))
+                        dup = true;
+                        break
+                    end
+                end
+                if ~dup
+                    chosen(end+1) = i; %#ok<AGROW>
+                end
+            end
+            pts = pts(sort(chosen));
+        end
+
+        function out = searchSingular(app)
+            % The equilibria on the singular set, found from the display
+            % field (phasecont.internal.coordSingular) and classified with
+            % the Jacobian of that field.
+            out = app.AutoSingular(1, []);
+            idx = app.plottedIndices();
+            w = app.Window;
+            if numel(idx) == 2
+                g = app.FieldGrid;
+                [X, Y] = meshgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g));
+                P = [X(:) Y(:)];
+                zw = [0 0];
+            else
+                g = app.FieldGrid3;
+                zw = app.ZWindow;
+                [X, Y, Z] = meshgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g), ...
+                    linspace(zw(1), zw(2), g));
+                P = [X(:) Y(:) Z(:)];
+            end
+            scale = max(vecnorm(app.mappedRhs(P), 2, 2), [], "omitnan");
+            [found, app.AxisLine] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
+                @(Q) app.mappedRhs(Q), w, zw, scale);
+            for k = 1:numel(found)
+                J = found(k).Jacobian;
+                ev = eig(J);
+                c = phasecont.internal.classifyJacobian(J, false, []);
+                out(end+1) = struct("Display", found(k).Display, "Jacobian", J, ...
+                    "Eigenvalues", ev, "Type", string(c.Type), ...
+                    "Stable", all(real(ev) < 0) && c.Hyperbolic); %#ok<AGROW>
+            end
+        end
+
+        function dropCovered(app)
+            % A regular equilibrium that lies on a point found on the singular
+            % set is that point (Newton's method reached r = 0 with some
+            % angle): the display classification replaces it.
+            if isempty(app.AutoSingular) || isempty(app.AutoEquilibria)
+                return
+            end
+            idx = app.plottedIndices();
+            U = [app.AutoEquilibria.U];
+            P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, U(idx, :).');
+            tol = 1e-6 * max(1, app.cornerRadius());
+            covered = false(1, size(P, 1));
+            for s = app.AutoSingular
+                covered = covered | (max(abs(P - s.Display), [], 2) <= tol).';
+            end
+            app.AutoEquilibria = app.AutoEquilibria(~covered);
+        end
+
+        function drawAutoSingular(app, fg)
+            % Markers and labels of the equilibria on the singular set.
+            ax = app.Axes;
+            for s = app.AutoSingular
+                c = num2cell(s.Display);
+                face = "none";
+                if s.Stable
+                    face = fg;
+                end
+                line(ax, c{:}, Marker = "o", MarkerSize = 9, LineWidth = 1.5, ...
+                    LineStyle = "none", Color = fg, MarkerFaceColor = face, ...
+                    Tag = "pc-auto-equilibrium", PickableParts = "none");
+                label = strtrim(regexprep(s.Type, " \(.*\)$", ""));
+                text(ax, c{:}, "  " + label, Color = fg, ...
+                    BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
+                    HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
+                    HitTest = "off");
+            end
+        end
+
+        function rows = singularRows(app, idx, nc)
+            % The rows of the list for the equilibria on the singular set:
+            % the radius, 0, and a dash where the angle is not defined.
+            cm = phasecont.internal.coordMap;
+            k = numel(app.AutoSingular);
+            rows = cell(k, nc + 1);
+            others = setdiff(1:numel(app.Model.Variables), idx, "stable");
+            for j = 1:k
+                s = app.AutoSingular(j);
+                Q = cm.inverse(app.Coordinates, app.Convention, s.Display);
+                undefinedRole = false(1, nc);
+                if app.Coordinates == "spherical"
+                    if app.Convention == "iso"
+                        angles = [2 3];
+                        azimuth = 3;
+                    else
+                        angles = [2 3];
+                        azimuth = 2;
+                    end
+                    if Q(1) <= app.singularTol()
+                        undefinedRole(angles) = true;
+                    else
+                        undefinedRole(azimuth) = true;
+                    end
+                else
+                    undefinedRole(2) = true;
+                end
+                for c = 1:nc
+                    if undefinedRole(c)
+                        rows{j, c} = '-';
+                    else
+                        rows{j, c} = Q(c);
+                    end
+                end
+                type = "singular point: " + s.Type;
+                if ~isempty(others)
+                    type = strjoin(app.Model.Variables(others) ...
+                        + " = " + compose("%.4g", app.Slice(others).'), ", ") + "; " + type;
+                end
+                rows{j, nc + 1} = char(type);
+            end
+        end
+
+        function drawTrajectoryMapped(app, tr)
+            % A run of a model written in a coordinate system: the points
+            % are mapped to the display. One line with a start marker, as
+            % Trajectory.plot draws them.
+            ax = app.Axes;
+            idx = app.plottedIndices();
+            P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, tr.X(:, idx));
+            color = phasecont.internal.nextColor(ax);
+            c = num2cell(P, 1);
+            h = line(ax, c{:}, LineStyle = "-", Color = color, Tag = "pc-trajectory", ...
+                PickableParts = "none");
+            rows = (1:size(P, 1)).';
+            if numel(idx) == 2
+                phasecont.internal.drawThin(h, P(:, 1), P(:, 2), rows);
+            else
+                h.UserData = struct("PhaseContRows", rows);
+            end
+            s = num2cell(P(1, :));
+            line(ax, s{:}, Marker = "o", LineStyle = "none", MarkerSize = 5, ...
+                Color = color, MarkerFaceColor = color, Tag = "pc-start", PickableParts = "none");
+        end
+
+        function drawEigenvectorsMapped(app, pt, c)
+            % The eigenvector lines of a saddle of a polar model: the model
+            % directions pushed through the Jacobian of the map at the
+            % point, drawn as in drawEigenvectors. Nothing at r = 0.
+            cm = phasecont.internal.coordMap;
+            q = pt.U([app.XIndex app.YIndex]).';
+            if cm.singular(app.Coordinates, app.Convention, q, app.singularTol())
+                return
+            end
+            [V, ~] = eig(c.Jacobian);
+            J = cm.jacobian(app.Coordinates, app.Convention, q);
+            P = cm.forward(app.Coordinates, app.Convention, q);
+            range = [app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)];
+            for k = 1:2
+                d = (J(:, :, 1) * V([app.XIndex app.YIndex], k)).';
+                d = real(d) / norm(real(d));
+                half = 0.1 / norm(d ./ range);
+                line(app.Axes, P(1) + half * [-d(1) d(1)], P(2) + half * [-d(2) d(2)], ...
+                    LineStyle = "-", Color = inkOf(app.Axes), ...
+                    Tag = "pc-eigenvector", UserData = d, PickableParts = "none");
+            end
+        end
+
+        function drawNullclinesMapped(app)
+            % The model's own nullclines, x' = 0 and y' = 0 of the two plotted
+            % variables, found on a model-coordinate grid (r in [0, R], the
+            % angle over one period) and mapped to the display. Each line
+            % has DisplayName "<variable>' = 0", and a legend names them.
+            ax = app.Axes;
+            g = app.NullclineGrid;
+            R = app.cornerRadius();
+            rs = linspace(0, R, g);
+            ts = linspace(-pi, pi, g);
+            [RR, TT] = meshgrid(rs, ts);
+            S = repmat(app.Slice, 1, numel(RR));
+            S(app.XIndex, :) = RR(:).';
+            S(app.YIndex, :) = TT(:).';
+            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            idx = [app.XIndex app.YIndex];
+            colors = [0.85 0.33 0.10; 0.00 0.45 0.74];
+            Z = cell(1, 2);
+            for k = 1:2
+                Z{k} = reshape(F(idx(k), :), size(RR));
+            end
+            xy = nullclineLines(rs, ts, Z, @app.nullclineValues);
+            hs = gobjects(1, 2);
+            for k = 1:2
+                P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, xy{k});
+                name = app.Model.Variables(idx(k));
+                hs(k) = line(ax, P(:, 1), P(:, 2), Color = colors(k, :), ...
+                    LineWidth = 1.2, Tag = "pc-nullcline", UserData = name, ...
+                    DisplayName = char(name + "' = 0"), PickableParts = "none");
+                app.sendToBottom(hs(k));
+            end
+            lg = legend(ax, hs, Location = "northeast", Tag = "pc-coord-legend");
+            lg.AutoUpdate = "off";
+        end
+
+        function drawGuide(app)
+            % The guide grid (B): rings and spokes in 2D, the cylindrical or
+            % spherical guides in 3D. The Cartesian grid is off while it
+            % shows. Lines have the Tag pc-grid and sit under everything.
+            ax = app.Axes;
+            if app.Grid == "none"
+                if app.GuideShown
+                    grid(ax, "on");
+                    app.GuideShown = false;
+                end
+                return
+            end
+            if ~app.GuideShown
+                grid(ax, "off");
+                app.GuideShown = true;
+            end
+            gray = [0.6 0.6 0.6];
+            w = app.Window;
+            R = hypot(max(abs(w(1:2))), max(abs(w(3:4))));
+            t = linspace(0, 2 * pi, 181);
+            segs = cell(0, 1);
+            switch app.Grid
+                case "polar"
+                    for r = ringRadii(R)
+                        segs{end+1} = {r * cos(t), r * sin(t)}; %#ok<AGROW>
+                    end
+                    for a = (0:11) * pi / 6
+                        segs{end+1} = {[0 R * cos(a)], [0 R * sin(a)]}; %#ok<AGROW>
+                    end
+                case "cylindrical"
+                    z0 = app.ZWindow(1);
+                    z1 = app.ZWindow(2);
+                    radii = ringRadii(R);
+                    for r = radii
+                        segs{end+1} = {r * cos(t), r * sin(t), z0 + 0 * t}; %#ok<AGROW>
+                    end
+                    segs{end+1} = {radii(end) * cos(t), radii(end) * sin(t), z1 + 0 * t};
+                    for a = (0:11) * pi / 6
+                        segs{end+1} = {[0 R * cos(a)], [0 R * sin(a)], [z0 z0]}; %#ok<AGROW>
+                    end
+                    for a = (0:3) * pi / 2
+                        segs{end+1} = {radii(end) * [1 1] * cos(a), radii(end) * [1 1] * sin(a), [z0 z1]}; %#ok<AGROW>
+                    end
+                case "spherical"
+                    R3 = app.cornerRadius();
+                    for r = ringRadii(R3, 3)
+                        segs{end+1} = {r * cos(t), r * sin(t), 0 * t}; %#ok<AGROW>
+                        for a = (0:3) * pi / 4
+                            segs{end+1} = {r * cos(a) * cos(t), r * sin(a) * cos(t), r * sin(t)}; %#ok<AGROW>
+                        end
+                    end
+            end
+            for k = 1:numel(segs)
+                h = line(ax, segs{k}{:}, Color = gray, LineWidth = 0.5, Tag = "pc-grid", ...
+                    PickableParts = "none", HitTest = "off");
+                app.sendToBottom(h);
+            end
         end
 
         % ---- drawing ----
@@ -1465,11 +2281,11 @@ classdef PhasePlane < handle
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
-            xlabel(ax, app.Model.Variables(app.XIndex));
+            xlabel(ax, app.axisLabel(1));
             if app.View == "cobweb"
                 ylabel(ax, app.Model.Variables(1) + "(n+1)");
             else
-                ylabel(ax, app.Model.Variables(app.YIndex));
+                ylabel(ax, app.axisLabel(2));
             end
             app.redrawBackground();
             app.redrawItems();
@@ -1525,6 +2341,8 @@ classdef PhasePlane < handle
                 line(ax, it.X(1, 1), it.X(1, 1), Marker = "o", LineStyle = "none", ...
                     MarkerSize = 5, Color = color, MarkerFaceColor = color, ...
                     Tag = "pc-start", PickableParts = "none");
+            elseif isa(it, "phasecont.Trajectory") && app.Coordinates ~= "euclidean"
+                app.drawTrajectoryMapped(it);
             elseif isa(it, "phasecont.Trajectory")
                 h = plot(it, Parent = ax, Var = app.plottedIndices());
                 set(h, PickableParts = "none");
@@ -1581,6 +2399,11 @@ classdef PhasePlane < handle
             % The plotted coordinates of the state U as a cell, for
             % line(ax, c{:}): {x, y} or, in the 3D view, {x, y, z}.
             idx = app.plottedIndices();
+            if app.Coordinates ~= "euclidean"
+                c = num2cell(phasecont.internal.coordMap.forward( ...
+                    app.Coordinates, app.Convention, u(idx).'));
+                return
+            end
             c = num2cell(u(idx));
         end
 
@@ -1589,7 +2412,11 @@ classdef PhasePlane < handle
             app.syncView();
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|grid)$"));
+            if ~isempty(ax.Legend)
+                legend(ax, "off");
+            end
+            app.drawGuide();
             if app.View == "cobweb"
                 app.drawCobwebBackground();
                 return
@@ -1631,7 +2458,7 @@ classdef PhasePlane < handle
             S(ix, :) = X(:).';
             S(iy, :) = Y(:).';
             S(iz, :) = Z(:).';
-            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            F = app.fieldAt(S);
             s = [F(ix, :); F(iy, :); F(iz, :)] ./ r.';
             len = sqrt(sum(s .^ 2, 1));
             good = isfinite(len) & len > 0;
@@ -1744,6 +2571,10 @@ classdef PhasePlane < handle
             % finds the crossings and every vertex is then refined on the
             % true right-hand side, so a pole or a jump draws no line
             % (nullcline refinement in the P7b list of docs/SPEC.md).
+            if app.Coordinates ~= "euclidean"
+                app.drawNullclinesMapped();
+                return
+            end
             ax = app.Axes;
             [F, X, ~, S] = app.gridRhs(app.NullclineGrid, app.NullclineGrid);
             xs = linspace(app.Window(1), app.Window(2), app.NullclineGrid);
@@ -1797,7 +2628,7 @@ classdef PhasePlane < handle
             S = repmat(app.Slice, 1, numel(X));
             S(app.XIndex, :) = X(:).';
             S(app.YIndex, :) = Y(:).';
-            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            F = app.fieldAt(S);
         end
 
         function sendToBottom(app, h)
@@ -1819,20 +2650,22 @@ classdef PhasePlane < handle
             root = uigridlayout(fig, [1 2]);
             root.ColumnWidth = {330, "1x"};
             root.RowHeight = {"1x"};
-            left = uigridlayout(root, [18 2]);
+            left = uigridlayout(root, [21 2]);
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {80, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {100}, {28}, {64}, {app.StatusHeight}];
+            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {22}, {22}, {22}, {100}, {28}, {80}, {app.StatusHeight}];
             left.Padding = [6 6 6 6];
             left.RowSpacing = 4;
             ui = struct();
 
             ui.XDrop = uidropdown(left, ValueChangedFcn = @(~, ~) app.onAxesChanged());
-            place(uilabel(left, Text = "x axis"), 1, 1);
+            ui.XLab = uilabel(left, Text = "x axis");
+            place(ui.XLab, 1, 1);
             place(ui.XDrop, 1, 2);
             ui.YDrop = uidropdown(left, ValueChangedFcn = @(~, ~) app.onAxesChanged());
-            place(uilabel(left, Text = "y axis"), 2, 1);
+            ui.YLab = uilabel(left, Text = "y axis");
+            place(ui.YLab, 2, 1);
             place(ui.YDrop, 2, 2);
             ui.TField = uieditfield(left, "text", ...
                 ValueChangedFcn = @(~, ~) app.onTChanged());
@@ -1866,7 +2699,8 @@ classdef PhasePlane < handle
             end
             ui.ZDrop = uidropdown(left, Items = {char(app.NoZ)}, Tag = "pc-z-axis", ...
                 ValueChangedFcn = @(~, ~) app.onZAxis());
-            place(uilabel(left, Text = "z axis"), 8, 1);
+            ui.ZLab = uilabel(left, Text = "z axis");
+            place(ui.ZLab, 8, 1);
             place(ui.ZDrop, 8, 2);
             zrow = uigridlayout(left, [1 3]);
             zrow.ColumnWidth = {"1x", 22, "1x"};
@@ -1885,13 +2719,34 @@ classdef PhasePlane < handle
             ui.NullBox = uicheckbox(left, Text = "Nullclines", ...
                 ValueChangedFcn = @(~, ~) app.onNullclines());
             place(ui.NullBox, 11, [1 2]);
+            % Row 14: the coordinate system of the model, row 15 its spherical
+            % convention, row 16 the guide grid. They sit below the slice
+            % table (row 13), so the rows above keep their places.
+            place(uilabel(left, Text = "Coordinates"), 14, 1);
+            ui.CoordDrop = uidropdown(left, Tag = "pc-coordinates", ...
+                Items = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
+                Tooltip = "The coordinates the model is written in. The plot is Cartesian.", ...
+                ValueChangedFcn = @(~, ~) app.onCoordinates());
+            place(ui.CoordDrop, 14, 2);
+            ui.ConvDrop = uidropdown(left, Tag = "pc-convention", ...
+                Items = {'math', 'ISO 80000-2'}, ...
+                Tooltip = "Spherical: math is (rho, theta azimuth, phi polar); ISO 80000-2 is (r, theta polar, phi azimuth).", ...
+                ValueChangedFcn = @(~, ~) app.onConvention());
+            ui.GridDrop = uidropdown(left, Tag = "pc-grid-list", ...
+                Items = {'none', 'polar', 'cylindrical', 'spherical'}, ...
+                Tooltip = "Guide grid and click readout in these coordinates (any model).", ...
+                ValueChangedFcn = @(~, ~) app.onGrid());
+            place(uilabel(left, Text = "Spherical"), 15, 1);
+            place(ui.ConvDrop, 15, 2);
+            place(uilabel(left, Text = "Grid"), 16, 1);
+            place(ui.GridDrop, 16, 2);
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
-            place(ui.AutoBox, 14, [1 2]);
+            place(ui.AutoBox, 17, [1 2]);
             ui.AutoTable = uitable(left, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
                 ColumnWidth = {70, 70, 'auto'});
-            place(ui.AutoTable, 15, [1 2]);
+            place(ui.AutoTable, 18, [1 2]);
             ui.ParamTable = uitable(left, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onParamEdited(src, ev));
@@ -1902,7 +2757,7 @@ classdef PhasePlane < handle
             place(ui.SliceTable, 13, [1 2]);
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
-            place(buttons, 16, [1 2]);
+            place(buttons, 19, [1 2]);
             ui.Clear = uibutton(buttons, Text = "Clear", ...
                 ButtonPushedFcn = @(~, ~) app.onClear());
             ui.Save = uibutton(buttons, Text = "Save session", ...
@@ -1910,10 +2765,10 @@ classdef PhasePlane < handle
             ui.Open = uibutton(buttons, Text = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
             ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
-            place(ui.Note, 17, [1 2]);
+            place(ui.Note, 20, [1 2]);
             ui.Status = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
                 FontWeight = "bold", Tooltip = "");
-            place(ui.Status, 18, [1 2]);
+            place(ui.Status, 21, [1 2]);
             ui.Left = left;
 
             ax = uiaxes(root);
@@ -1936,6 +2791,7 @@ classdef PhasePlane < handle
             % in code does not call the callbacks.
             ui = app.Ui;
             m = app.Model;
+            app.updateCoordNote();
             vars = cellstr(m.Variables);
             ui.XDrop.Items = vars;
             ui.XDrop.Value = vars{app.XIndex};
@@ -1971,6 +2827,25 @@ classdef PhasePlane < handle
             ui.ZHi.Value = app.ZWindow(2);
             ui.ZLo.Enable = app.ZIndex > 0;
             ui.ZHi.Enable = app.ZIndex > 0;
+            ui.CoordDrop.Value = char(app.Coordinates);
+            ui.ConvDrop.Value = char(app.convText(app.Convention));
+            ui.ConvDrop.Enable = app.Coordinates == "spherical" || app.Grid == "spherical";
+            ui.GridDrop.Value = char(app.Grid);
+            ui.GridDrop.Enable = app.View ~= "cobweb";
+            ui.CoordDrop.Enable = app.View == "ode";
+            roles = phasecont.internal.coordMap.roles(app.Coordinates, app.Convention);
+            if app.Coordinates == "euclidean"
+                roles = ["x axis" "y axis" "z axis"];
+            else
+                roles = strrep(strrep(roles, " (azimuth)", " az"), " (polar)", " polar");
+            end
+            ui.XLab.Text = char(roles(1));
+            ui.YLab.Text = char(roles(2));
+            if numel(roles) >= 3
+                ui.ZLab.Text = char(roles(3));
+            else
+                ui.ZLab.Text = 'z axis';
+            end
             ui.FieldBox.Value = app.FieldOn;
             ui.NullBox.Value = app.NullclinesOn;
             ui.AutoBox.Value = app.EquilibriaOn;
@@ -2069,6 +2944,39 @@ classdef PhasePlane < handle
             end
         end
 
+        function text = convText(~, conv)
+            if conv == "iso"
+                text = "ISO 80000-2";
+            else
+                text = "math";
+            end
+        end
+
+        function conv = convFromUi(app)
+            conv = "math";
+            if string(app.Ui.ConvDrop.Value) == "ISO 80000-2"
+                conv = "iso";
+            end
+        end
+
+        function onCoordinates(app)
+            sys = string(app.Ui.CoordDrop.Value);
+            conv = "";
+            if sys == "spherical"
+                conv = app.convFromUi();
+            end
+            app.guard(@() app.setCoordinates(sys, conv));
+        end
+
+        function onConvention(app)
+            conv = app.convFromUi();
+            app.guard(@() app.setCoordinates(app.Coordinates, conv));
+        end
+
+        function onGrid(app)
+            app.guard(@() app.setGrid(string(app.Ui.GridDrop.Value)));
+        end
+
         function onZAxis(app)
             app.guard(@() app.setZAxis(string(app.Ui.ZDrop.Value)));
         end
@@ -2157,6 +3065,40 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function v = getfield_(s, key, default)
+% A field of the struct S, or DEFAULT when it is missing.
+if isfield(s, key)
+    v = s.(key);
+else
+    v = default;
+end
+end
+
+function r = ringRadii(R, count)
+% The radii of the rings of a guide grid up to R: multiples of a round step
+% (1, 2 or 5 times a power of ten) that gives about COUNT rings.
+if nargin < 2
+    count = 4;
+end
+if ~(R > 0)
+    r = zeros(1, 0);
+    return
+end
+x = R / count;
+e = 10 ^ floor(log10(x));
+m = x / e;
+if m < 1.5
+    step = e;
+elseif m < 3.5
+    step = 2 * e;
+elseif m < 7.5
+    step = 5 * e;
+else
+    step = 10 * e;
+end
+r = step * (1:ceil(R / step));
 end
 
 function c = inkOf(ax)
