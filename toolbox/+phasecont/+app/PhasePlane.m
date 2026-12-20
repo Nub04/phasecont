@@ -840,12 +840,13 @@ classdef PhasePlane < handle
             range = [app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)];
             x0 = pt.U(app.XIndex);
             y0 = pt.U(app.YIndex);
+            ax0 = app.Axes;
             for k = 1:2
                 d = [V(app.XIndex, k), V(app.YIndex, k)];
                 d = d / norm(d);
                 half = 0.1 / norm(d ./ range);
                 line(app.Axes, x0 + half * [-d(1) d(1)], y0 + half * [-d(2) d(2)], ...
-                    LineStyle = "-", Color = [0.4 0.4 0.4], ...
+                    LineStyle = "-", Color = inkOf(ax0), ...
                     Tag = "pc-eigenvector", UserData = d, PickableParts = "none");
             end
         end
@@ -1058,6 +1059,7 @@ classdef PhasePlane < handle
         end
 
         function redrawForTheme(app)
+            app.redrawBackground();
             app.redrawItems();
             app.drawAuto();
         end
@@ -1091,7 +1093,7 @@ classdef PhasePlane < handle
                     % No usable eigenvalues: say so with a cross, since an
                     % empty list would otherwise count as "all stable".
                     line(ax, it.U(app.XIndex), it.U(app.YIndex), Marker = "x", ...
-                        MarkerSize = 8, LineStyle = "none", Color = [0 0 0], ...
+                        MarkerSize = 8, LineStyle = "none", Color = inkOf(ax), ...
                         Tag = "pc-equilibrium-unknown", PickableParts = "none");
                     return
                 end
@@ -1112,13 +1114,13 @@ classdef PhasePlane < handle
                 end
                 if stable
                     tag = "pc-equilibrium-stable";
-                    face = [0 0 0];
+                    face = inkOf(ax);
                 else
                     tag = "pc-equilibrium-unstable";
                     face = "none";
                 end
                 line(ax, it.U(app.XIndex), it.U(app.YIndex), Marker = "o", ...
-                    MarkerSize = 8, LineStyle = "none", Color = [0 0 0], ...
+                    MarkerSize = 8, LineStyle = "none", Color = inkOf(ax), ...
                     MarkerFaceColor = face, Tag = tag, PickableParts = "none");
                 app.drawEigenvectors(it);
             end
@@ -1154,7 +1156,7 @@ classdef PhasePlane < handle
                 Color = [0.55 0.55 0.55], Tag = "pc-cobweb-diagonal", ...
                 PickableParts = "none");
             app.sendToBottom(hd);
-            hg = line(ax, gx, gy, LineStyle = "-", Color = [0 0 0], LineWidth = 1.2, ...
+            hg = line(ax, gx, gy, LineStyle = "-", Color = inkOf(ax), LineWidth = 1.2, ...
                 Tag = "pc-cobweb-graph", PickableParts = "none");
             app.sendToBottom(hg);
         end
@@ -1531,6 +1533,18 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function c = inkOf(ax)
+% Black on a light axes background and white on a dark one, for the marks
+% that the app draws in one strong color (equilibrium markers, eigenvector
+% lines, the graph of a cobweb).
+bg = ax.Color;
+if isnumeric(bg) && numel(bg) == 3 && mean(bg) < 0.5
+    c = [1 1 1];
+else
+    c = [0 0 0];
+end
 end
 
 function place(component, row, col)

@@ -968,5 +968,36 @@ classdef AppTest < matlab.unittest.TestCase
             fprintf("auto equilibria, Morris-Lecar, 25x25 starts: median %.0f ms\n", 1e3 * median(t));
             testCase.verifyLessThan(median(t), 1);
         end
+
+        function drawingsAreVisibleOnTheTheme(testCase)
+            % The click markers and the saddle eigenvectors are black on the
+            % light theme and white on the dark one, so they stay visible.
+            for thm = ["light" "dark"]
+                app = testCase.makeApp(testCase.SkewSaddle);
+                testCase.assumeTrue(isprop(app.Figure, "Theme"), ...
+                    "needs a uifigure with a Theme property");
+                theme(app.Figure, thm);
+                drawnow;
+                app.setClickMode("Equilibrium");
+                app.clickAt(0.2, 0.1);
+                fg = double(thm == "dark") * [1 1 1];
+                for tag = ["pc-equilibrium-unstable" "pc-eigenvector"]
+                    h = findobj(app.Axes, "Tag", tag);
+                    testCase.assertNotEmpty(h, tag);
+                    for k = 1:numel(h)
+                        testCase.verifyEqual(h(k).Color, fg, thm + " " + tag);
+                    end
+                end
+                app3 = testCase.makeApp(testCase.Decay);
+                theme(app3.Figure, thm);
+                drawnow;
+                app3.setClickMode("Equilibrium");
+                app3.clickAt(0.2, 0.1);
+                h = findobj(app3.Axes, "Tag", "pc-equilibrium-stable");
+                testCase.assertNumElements(h, 1);
+                testCase.verifyEqual(h.Color, double(thm == "dark") * [1 1 1], thm + " stable edge");
+                testCase.verifyEqual(h.MarkerFaceColor, double(thm == "dark") * [1 1 1], thm + " stable face");
+            end
+        end
     end
 end

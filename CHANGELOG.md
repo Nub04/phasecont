@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- The phase-plane app drew the equilibrium markers, the saddle eigenvector lines and the graph of a cobweb in fixed black (gray for the eigenvectors), which vanished on a dark theme. They are now black on a light axes background and white on a dark one, and they follow a change of theme.
 - The direction field of the phase-plane app draws short arrows on axes whose ranges differ by orders of magnitude, such as Morris-Lecar with v from -80 to 60 and w from -0.05 to 0.6. `quiver` built its arrow heads in data units, so each head became a near-vertical line across the plot. The shafts are unchanged; the heads are now one line with Tag `pc-field-head`, each barb 0.3 of its shaft and 25 degrees off it in the metric where each axis is scaled by its range.
 
 ## 1.0.1 (2026-12-19)

@@ -648,5 +648,16 @@ classdef MapPhasePlaneTest < matlab.unittest.TestCase
             testCase.verifyFalse(app2.EquilibriaOn);
             testCase.verifyError(@() app2.showEquilibria(true), "phasecont:app:nonAutonomous");
         end
+
+        function cobwebGraphIsVisibleOnTheTheme(testCase)
+            for thm = ["light" "dark"]
+                app = testCase.makeApp(testCase.Logistic);
+                theme(app.Figure, thm);
+                drawnow;
+                app.setWindow(app.Window);
+                h = testCase.line1(app, "pc-cobweb-graph");
+                testCase.verifyEqual(h.Color, double(thm == "dark") * [1 1 1], thm + " graph");
+            end
+        end
     end
 end
