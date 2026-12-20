@@ -228,28 +228,46 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
         end
 
         function theParameterTableKeepsThreeRowsInACoordinateMode(testCase)
-            % At 1100 x 700 with a parameter the table must still show its
-            % header and three rows (at least 88 px), the panel scrolls.
-            for sys = ["euclidean" "polar"]
-                if sys == "polar"
-                    body = "r'=mu*r*(1-r^2)" + newline + "theta'=1";
-                    init = "r=0.5,theta=0";
-                else
-                    body = "x'=y" + newline + "y'=mu*(1-x^2)*y-x";
-                    init = "x=1,y=0";
-                end
-                m = phasecont.Model.fromSource("@ total=3" + newline + "par mu=1" + newline + body + newline + ...
-                    "init " + init + newline + "done" + newline, Evaluator = "jit");
-                testCase.addTeardown(@() delete(m));
-                app = phasecont.app.PhasePlane(m, "Visible", "off", Coordinates = sys);
-                testCase.addTeardown(@() delete(app));
-                app.Figure.Position = [100 100 1100 700];
+            % In Studio the parameter table is in the Parameters panel, a
+            % fixed row of the left column; the plane's own control column
+            % holds the Coordinates, Grid and spherical-convention controls.
+            % In every coordinate mode and at 1100 x 700 and 1440 x 860 the
+            % panel, less its 8 px padding and 28 px title, must keep 88 px:
+            % a header and three rows of the table.
+            src = "@ total=3" + newline + "par mu=1" + newline + ...
+                "r'=mu*r*(1-r^2)" + newline + "theta'=1" + newline + "z'=-z" + newline + ...
+                "init r=0.5,theta=0,z=1" + newline + "done" + newline;
+            m = phasecont.Model.fromSource(src, Evaluator = "jit");
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            plane = st.Plane;
+            panel = findobj(st.Figure, "Tag", "pc-panel-Parameters");
+            testCase.assertNumElements(panel, 1);
+            grid = panel.Parent;
+            tbl = findobj(panel, "Type", "uitable");
+            testCase.assertNumElements(tbl, 1);
+            coord = findobj(plane.controlGrid(), "Tag", "pc-coordinates");
+            gridList = findobj(plane.controlGrid(), "Tag", "pc-grid-list");
+            conv = findobj(plane.controlGrid(), "Tag", "pc-convention");
+            testCase.assertNumElements(coord, 1);
+            testCase.assertNumElements(gridList, 1);
+            testCase.assertNumElements(conv, 1);
+            for sz = [1100 700; 1440 860]'
+                st.Figure.Position = [20 20 sz(1) sz(2)];
+                st.applyLayout();
                 drawnow;
-                app.setCoordinates(sys);
-                left = findobj(app.Figure, "Tag", "pc-auto-table").Parent;
-                h = left.RowHeight{12};
-                testCase.verifyTrue(isnumeric(h) && h >= 88, sys + ": row height " + string(h));
-                testCase.verifyEqual(left.Scrollable, matlab.lang.OnOffSwitchState.on);
+                for sys = ["euclidean" "polar" "cylindrical" "spherical"]
+                    plane.setCoordinates(sys);
+                    drawnow;
+                    where = sys + " at " + sz(1) + " x " + sz(2);
+                    h = grid.RowHeight{2};
+                    testCase.verifyTrue(isnumeric(h), where + ": the Parameters row has a fixed height");
+                    testCase.verifyGreaterThanOrEqual(h - 8 - 28, 88, where);
+                    testCase.verifyEqual(height(tbl.Data), 1, where);
+                    testCase.verifyEqual(string(coord.Value), sys, where);
+                    testCase.verifyEqual(logical(conv.Visible), sys == "spherical", where);
+                end
             end
         end
     end
