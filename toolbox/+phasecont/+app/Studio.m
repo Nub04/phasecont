@@ -282,6 +282,116 @@ classdef Studio < handle
                 numel(splitlines(strtrim(txt)))));
         end
 
+        function txt = exportLatex(app, file, options)
+            % TXT = exportLatex(app, FILE, Branch = k, Model = tf, Digits = d, Var = v)
+            % writes a LaTeX article to FILE and returns its text. The
+            % article holds the pgfplots figure and the table of special
+            % points of branch K of the diagram (the figures of
+            % phasecont.latex), and with Model = true the source of the model
+            % in a verbatim block. Branch 0 leaves the branch out. At least
+            % one of the two is needed (phasecont:app:badOption). Digits has
+            % no default and a branch needs it (phasecont:latex:missingDigits).
+            % Var is the variable of an EP or LC figure; it defaults to the
+            % y axis of the diagram, which must be a variable. A branch
+            % without special points has no table. The file is written last,
+            % so an error leaves no file. The text also goes into the LaTeX
+            % tab when it is open.
+            arguments
+                app (1,1) phasecont.app.Studio
+                file (1,1) string
+                options.Branch (1,1) double {mustBeInteger, mustBeNonnegative} = 0
+                options.Model (1,1) logical = false
+                options.Digits (1,1) double = NaN
+                options.Var = []
+            end
+            app.requireWindow();
+            k = options.Branch;
+            list = {};
+            if ~isempty(app.Runner) && isvalid(app.Runner)
+                list = app.Runner.Branches;
+            end
+            if k == 0 && ~options.Model
+                error("phasecont:app:badOption", ...
+                    "Choose a branch of the diagram or Model = true; there is nothing to export.");
+            end
+            if k > numel(list)
+                error("phasecont:app:badOption", ...
+                    "The diagram has %d branches, so branch %d does not exist.", numel(list), k);
+            end
+            if options.Model && isempty(app.Model)
+                error("phasecont:app:badOption", "The window has no model to export.");
+            end
+            lines = phasecont.app.LatexStudio.template();
+            if k > 0
+                br = list{k};
+                var = phasecont.app.LatexStudio.varFor(app, br, options.Var);
+                args = {};
+                if ~isempty(var)
+                    args = {"Var", var};
+                end
+                fig = phasecont.latex.pgfplots( ...
+                    phasecont.latex.figureFromBranch(br, args{:}), Digits = options.Digits);
+                lines = phasecont.app.LatexStudio.withBlock(lines, fig.Tex);
+                try
+                    tab = phasecont.latex.specialTable(br, Digits = options.Digits);
+                    lines = phasecont.app.LatexStudio.withBlock(lines, tab.Tex);
+                catch err
+                    if err.identifier ~= "phasecont:latex:emptyTable"
+                        rethrow(err);
+                    end
+                end
+            end
+            if options.Model
+                lines = phasecont.app.LatexStudio.withBlock(lines, ...
+                    phasecont.app.LatexStudio.modelBlock(app.Model));
+            end
+            txt = join(string(lines(:)), newline);
+            fid = fopen(file, "w", "n", "UTF-8");
+            if fid < 0
+                error("phasecont:app:saveFailed", "Cannot write %s.", file);
+            end
+            closer = onCleanup(@() fclose(fid));
+            fprintf(fid, "%s", char(txt));
+            clear closer
+            if ~isempty(app.Latex) && isvalid(app.Latex)
+                app.Latex.setSource(txt);
+            end
+            app.setStatus("Exported " + file + ".");
+        end
+
+        function txt = exportLatexTo(app, file)
+            % TXT = exportLatexTo(app, FILE) is the export of the toolbar
+            % button: the picked branch of the diagram (the last one when none
+            % is picked) and the model, with the Digits field of the LaTeX
+            % tab, which has no default. Without a branch only the model is
+            % written.
+            arguments
+                app (1,1) phasecont.app.Studio
+                file (1,1) string
+            end
+            app.requireWindow();
+            k = 0;
+            if ~isempty(app.Runner) && isvalid(app.Runner) && ~isempty(app.Runner.Branches)
+                k = app.Runner.PickedBranch;
+                if k < 1 || k > numel(app.Runner.Branches)
+                    k = numel(app.Runner.Branches);
+                end
+            end
+            d = NaN;
+            if ~isempty(app.Latex) && isvalid(app.Latex)
+                d = app.Latex.Digits;
+            end
+            txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
+        end
+
+        function diagramChanged(app)
+            % diagramChanged(app) tells the LaTeX tab that the branches of
+            % the diagram changed, so its Diagram menu is current.
+            if ~isempty(app.Latex) && isvalid(app.Latex)
+                app.Latex.refreshDiagram();
+            end
+        end
+
         function applyLayout(app)
             % applyLayout(app) sets the widths of the columns from the size
             % of the window. The side columns have a minimum and grow with
@@ -789,6 +899,7 @@ classdef Studio < handle
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
             app.Ui.SaveSession.Enable = matlab.lang.OnOffSwitchState(live);
             app.Ui.Replay.Enable = matlab.lang.OnOffSwitchState(live);
+            app.Ui.ExportLatex.Enable = matlab.lang.OnOffSwitchState(live);
             app.Ui.CopyScript.Enable = matlab.lang.OnOffSwitchState(live);
         end
 
@@ -821,6 +932,19 @@ classdef Studio < handle
             end
             try
                 app.replaySession(fullfile(d, f));
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
+        function onExportLatex(app)
+            [f, d] = uiputfile("*.tex", "Export LaTeX", "phasecont.tex");
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            try
+                app.exportLatexTo(fullfile(d, f));
             catch err
                 app.setStatus(string(err.message));
             end
@@ -919,6 +1043,7 @@ classdef Studio < handle
                     b.ButtonPushedFcn = @(~, ~) app.onReplay();
                     app.Ui.Replay = b;
                 elseif k == 4
+                    b.ButtonPushedFcn = @(~, ~) app.onExportLatex();
                     app.Ui.ExportLatex = b;
                 else
                     b.ButtonPushedFcn = @(~, ~) app.onCopyScript();

@@ -130,6 +130,7 @@ classdef LatexStudio < handle
             end
             app.newDocument();
             app.refreshBranches();
+            app.refreshDiagram();
             app.setStatus("Set Digits, then insert a figure or a table, or click Compile.");
         end
 
@@ -242,6 +243,71 @@ classdef LatexStudio < handle
             app.setStatus("Inserted a table.");
         end
 
+        function insertDiagramFigure(app, k, options)
+            % INSERTDIAGRAMFIGURE(APP, K) adds the pgfplots figure of branch K
+            % of the diagram (the Run panel of the window). Var is the
+            % variable of an EP or LC branch; it defaults to the y axis of
+            % the diagram, and a diagram that shows the norm needs Var. A
+            % curve takes no Var. The Digits field must hold a number.
+            arguments
+                app (1,1) phasecont.app.LatexStudio
+                k (1,1) double {mustBeInteger}
+                options.Var = []
+            end
+            br = app.diagramBranch(k);
+            var = phasecont.app.LatexStudio.varFor(app.Studio, br, options.Var);
+            app.insertFigure(br, Var = var);
+        end
+
+        function insertDiagramTable(app, k)
+            % INSERTDIAGRAMTABLE(APP, K) adds the table of special points of
+            % branch K of the diagram. A branch without special points raises
+            % phasecont:latex:emptyTable.
+            arguments
+                app (1,1) phasecont.app.LatexStudio
+                k (1,1) double {mustBeInteger}
+            end
+            app.insertTable(app.diagramBranch(k));
+        end
+
+        function insertModel(app, m)
+            % INSERTMODEL(APP, M) adds the source text of the model M in a
+            % verbatim block. There is no typeset form of the equations.
+            arguments
+                app (1,1) phasecont.app.LatexStudio
+                m (1,1) phasecont.Model
+            end
+            app.insertText(phasecont.app.LatexStudio.modelBlock(m));
+            app.setStatus("Inserted the model source.");
+        end
+
+        function refreshDiagram(app)
+            % REFRESHDIAGRAM(APP) lists the branches of the diagram in the
+            % Diagram menu. The window calls it when a run ends.
+            arguments
+                app (1,1) phasecont.app.LatexStudio
+            end
+            items = {'(no branch in the diagram)'};
+            data = {0};
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Runner) && isvalid(st.Runner)
+                list = st.Runner.Branches;
+                if ~isempty(list)
+                    items = cell(1, numel(list));
+                    data = cell(1, numel(list));
+                    for j = 1:numel(list)
+                        b = list{j};
+                        items{j} = sprintf('%d: %s in %s, %d points', j, b.Type, ...
+                            char(strjoin(b.Free, ", ")), size(b.Alpha, 1));
+                        data{j} = j;
+                    end
+                end
+            end
+            app.Ui.Diagram.ItemsData = {};
+            app.Ui.Diagram.Items = items;
+            app.Ui.Diagram.ItemsData = data;
+        end
+
         function result = compile(app)
             % RESULT = COMPILE(APP) builds the document with latexmk and
             % shows the outcome. A TeX error is part of RESULT and does not
@@ -342,6 +408,63 @@ classdef LatexStudio < handle
     end
 
     methods (Static, Hidden)
+        function lines = template()
+            % The lines of the new document: an article that loads pgfplots
+            % and booktabs.
+            lines = templateText();
+        end
+
+        function merged = withBlock(lines, tex)
+            % LINES with the text TEX on its own lines before the last
+            % \end{document} (at the end when there is none).
+            lines = string(lines(:));
+            block = splitlines(string(regexprep(char(tex), '\s+$', '')));
+            at = find(startsWith(strtrim(lines), "\end{document}"), 1, "last");
+            if isempty(at)
+                at = numel(lines) + 1;
+            end
+            merged = [lines(1:at-1); ""; block(:); ""; lines(at:end)];
+        end
+
+        function tex = modelBlock(m)
+            % The source text of a model (any object with a Source) in a
+            % verbatim block. Text that holds the end of the block cannot be
+            % written inside it and raises phasecont:latex:badInput.
+            src = string(m.Source);
+            if contains(src, "\end{verbatim}")
+                error("phasecont:latex:badInput", "%s", ...
+                    "The model source holds \end{verbatim}, which a verbatim block cannot contain.");
+            end
+            if ~endsWith(src, newline)
+                src = src + newline;
+            end
+            tex = "\noindent\textbf{Model source}" + newline + "\begin{verbatim}" ...
+                + newline + src + "\end{verbatim}";
+        end
+
+        function var = varFor(st, br, override)
+            % The Var of figureFromBranch for branch BR: none for a curve,
+            % OVERRIDE when given, else the y variable of the diagram. A
+            % diagram that shows the norm has no variable to use.
+            if ~any(br.Type == ["EP" "LC"])
+                var = [];
+                return
+            end
+            if ~isempty(override)
+                var = override;
+                return
+            end
+            y = "";
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Runner) && isvalid(st.Runner)
+                y = st.Runner.YAxis;
+            end
+            if ~any(y == st.Model.Variables)
+                error("phasecont:app:badOption", ...
+                    "The diagram shows ""%s"", which is not a variable. Choose a variable on its y axis or give Var.", y);
+            end
+            var = y;
+        end
+
         function tf = mayRemove(folder)
             % TF = MAYREMOVE(FOLDER) is true for a folder that the studio may
             % delete: a folder directly under tempdir that holds main.tex,
@@ -407,13 +530,7 @@ classdef LatexStudio < handle
         function insertText(app, tex)
             % Put TEX on its own lines before the last \end{document}.
             lines = string(app.Ui.Src.Value(:));
-            block = splitlines(string(regexprep(char(tex), '\s+$', '')));
-            at = find(startsWith(strtrim(lines), "\end{document}"), 1, "last");
-            if isempty(at)
-                at = numel(lines) + 1;
-            end
-            merged = [lines(1:at-1); ""; block(:); ""; lines(at:end)];
-            app.Ui.Src.Value = textLines(merged);
+            app.Ui.Src.Value = textLines(phasecont.app.LatexStudio.withBlock(lines, tex));
         end
 
         function showResult(app)
@@ -484,6 +601,19 @@ classdef LatexStudio < handle
             end
         end
 
+        function br = diagramBranch(app, k)
+            list = {};
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Runner) && isvalid(st.Runner)
+                list = st.Runner.Branches;
+            end
+            if k < 1 || k > numel(list)
+                error("phasecont:app:noBranch", ...
+                    "The diagram has %d branches, so %d is not one of them.", numel(list), k);
+            end
+            br = list{k};
+        end
+
         function setStatus(app, text)
             app.Status = text;
             if isfield(app.Ui, "StatusLabel") && isvalid(app.Ui.StatusLabel)
@@ -513,8 +643,8 @@ classdef LatexStudio < handle
         function buildUi(app)
             % Build the studio into the LaTeX tab of the Studio window.
             host = app.Studio.claim("LaTeX", app);
-            root = uigridlayout(host.Tab, [4 1]);
-            root.RowHeight = {32, "1x", 170, 36};
+            root = uigridlayout(host.Tab, [5 1]);
+            root.RowHeight = {32, 28, "1x", 170, 36};
             ui = struct();
 
             bar = uigridlayout(root, [1 11]);
@@ -540,10 +670,27 @@ classdef LatexStudio < handle
             uibutton(bar, Text = "Open PDF", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.openPdf()));
 
+            % The branches of the diagram in the Run panel of the window.
+            bar2 = uigridlayout(root, [1 6]);
+            bar2.Padding = [0 0 0 0];
+            bar2.ColumnWidth = {70, "1x", 100, 100, 100, 70};
+            bar2.Layout.Row = 2;
+            uilabel(bar2, Text = "Diagram", HorizontalAlignment = "right");
+            ui.Diagram = uidropdown(bar2, Items = {'(no branch in the diagram)'}, ...
+                ItemsData = {0}, Tag = "pc-latex-diagram");
+            uibutton(bar2, Text = "Insert figure", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertDiagram("figure")));
+            uibutton(bar2, Text = "Insert table", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertDiagram("table")));
+            uibutton(bar2, Text = "Insert model", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.onInsertModelButton()));
+            uibutton(bar2, Text = "Refresh", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.refreshDiagram()));
+
             body = uigridlayout(root, [1 2]);
             body.Padding = [0 0 0 0];
             body.ColumnWidth = {"3x", "2x"};
-            body.Layout.Row = 2;
+            body.Layout.Row = 3;
             ui.Src = uitextarea(body, FontName = "monospaced");
             ui.Src.Layout.Column = 1;
 
@@ -557,7 +704,7 @@ classdef LatexStudio < handle
             ui.Context = uitextarea(side, Editable = "off", FontName = "monospaced");
 
             tabs = uitabgroup(root);
-            tabs.Layout.Row = 3;
+            tabs.Layout.Row = 4;
             errTab = uitab(tabs, Title = "Errors");
             logTab = uitab(tabs, Title = "Log");
             eg = uigridlayout(errTab, [1 1]);
@@ -568,7 +715,7 @@ classdef LatexStudio < handle
 
             ui.StatusLabel = uilabel(root, Text = "", WordWrap = "on", ...
                 VerticalAlignment = "top", FontWeight = "bold");
-            ui.StatusLabel.Layout.Row = 4;
+            ui.StatusLabel.Layout.Row = 5;
 
             app.Ui = ui;
         end
@@ -631,6 +778,26 @@ classdef LatexStudio < handle
             else
                 app.insertTable(br);
             end
+        end
+
+        function onInsertDiagram(app, what)
+            k = app.Ui.Diagram.Value;
+            if isempty(k) || k == 0
+                error("phasecont:app:noBranch", ...
+                    "There is no branch in the diagram. Run one, then click Refresh.");
+            end
+            if what == "figure"
+                app.insertDiagramFigure(k);
+            else
+                app.insertDiagramTable(k);
+            end
+        end
+
+        function onInsertModelButton(app)
+            if isempty(app.Studio.Model)
+                error("phasecont:app:noModel", "The window has no model.");
+            end
+            app.insertModel(app.Studio.Model);
         end
 
         function onError(app, value)

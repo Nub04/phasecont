@@ -663,6 +663,7 @@ classdef RunPanel < handle
                 end
             end
             obj.refreshViews();
+            obj.Studio.diagramChanged();
             obj.showSeed();
             obj.refreshControls();
             obj.drawAll();
@@ -688,6 +689,7 @@ classdef RunPanel < handle
             obj.SeedIndex = 0;
             obj.Pending = [];
             obj.refreshViews();
+            obj.Studio.diagramChanged();
             obj.showSeed();
             obj.DiagramFree = "";
             obj.SeedAt = double.empty(1, 0);
@@ -1458,6 +1460,7 @@ classdef RunPanel < handle
             end
             obj.Busy = false;
             obj.Studio.setBusy(false);
+            obj.Studio.diagramChanged();
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
