@@ -194,6 +194,8 @@ classdef PhasePlane < handle
         GuideShown (1,1) logical = false
         % True when the last search found the polar axis to be a line of equilibria.
         AxisLine (1,1) logical = false
+        % The display points where the last search could not evaluate the model (NaN or Inf).
+        UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
         AspectSet (1,1) logical = false
     end
@@ -1518,6 +1520,7 @@ classdef PhasePlane < handle
             app.AutoSingular = app.AutoSingular(1, []);
             app.AxisLine = false;
             app.RoughPoints = zeros(0, 3);
+            app.UnevaluatedPoints = zeros(0, 3);
             failure = "";
             if app.EquilibriaOn
                 app.SearchCount = app.SearchCount + 1;
@@ -1950,7 +1953,7 @@ classdef PhasePlane < handle
 
         function updateCoordNote(app)
             % The note for the coordinate systems follows the axes.
-            app.Notes(startsWith(app.Notes, ["Model coordinates" "The polar axis" "The field vanishes at"])) = [];
+            app.Notes(startsWith(app.Notes, ["Model coordinates" "The polar axis" "The field vanishes at" "The model cannot be evaluated"])) = [];
             if app.Coordinates == "euclidean"
                 return
             end
@@ -1961,6 +1964,10 @@ classdef PhasePlane < handle
             for k = 1:size(app.RoughPoints, 1)
                 app.Notes(end+1, 1) = sprintf("The field vanishes at (%s) but is not differentiable there: the point is marked as an equilibrium and not classified.", ...
                     strjoin(compose("%.3g", app.RoughPoints(k, 1:numel(app.plottedIndices()))), ", "));
+            end
+            for k = 1:size(app.UnevaluatedPoints, 1)
+                app.Notes(end+1, 1) = sprintf("The model cannot be evaluated at (%s); check it by hand.", ...
+                    strjoin(compose("%.3g", app.UnevaluatedPoints(k, 1:numel(app.plottedIndices()))), ", "));
             end
         end
 
@@ -1982,35 +1989,26 @@ classdef PhasePlane < handle
             tol = 1e-9 * max([app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)]);
         end
 
-        function G = mappedRhs(app, P, mask, az)
+        function G = mappedRhs(app, P)
             % The display field at the display points P (one row each): the
             % model field at the inverse point, pushed forward through the
             % Jacobian of the map. NaN where the coordinates are singular.
-            % With MASK false the singular points are not masked (the field at
-            % the polar axis itself, as the limit of the model field).
-            % AZ (with MASK false, the 3D systems) is the azimuth used at the
-            % points on the polar axis, where the inverse map returns 0.
-            if nargin < 3
-                mask = true;
-            end
             cm = phasecont.internal.coordMap;
-            idx = app.plottedIndices();
             Q = cm.inverse(app.Coordinates, app.Convention, P);
-            if nargin >= 4 && numel(idx) == 3
-                col = 2;
-                if app.Coordinates == "spherical" && app.Convention == "iso"
-                    col = 3;
-                end
-                onAxis = hypot(P(:, 1), P(:, 2)) == 0;
-                Q(onAxis, col) = az;
-            end
-            S = repmat(app.Slice, 1, size(P, 1));
+            G = cm.pushForward(app.Coordinates, app.Convention, Q, app.modelField(Q));
+            G(cm.singular(app.Coordinates, app.Convention, Q, app.singularTol()), :) = NaN;
+        end
+
+        function F = modelField(app, Q)
+            % The model right-hand side of the plotted variables at the model
+            % points Q (one row each, the columns in the order of the roles),
+            % the other variables at their slice values. Not masked: a point
+            % on the singular set is evaluated as it is (r = 0 and so on).
+            idx = app.plottedIndices();
+            S = repmat(app.Slice, 1, size(Q, 1));
             S(idx, :) = Q.';
             F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
-            G = cm.pushForward(app.Coordinates, app.Convention, Q, F(idx, :).');
-            if mask
-                G(cm.singular(app.Coordinates, app.Convention, Q, app.singularTol()), :) = NaN;
-            end
+            F = F(idx, :).';
         end
 
         function F = fieldAt(app, S)
@@ -2140,8 +2138,8 @@ classdef PhasePlane < handle
                 P = [X(:) Y(:) Z(:)];
             end
             scale = max(vecnorm(app.mappedRhs(P), 2, 2), [], "omitnan");
-            [found, app.AxisLine, app.RoughPoints] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
-                @(Q) app.mappedRhs(Q), w, zw, scale, @(Q, az) app.mappedRhs(Q, false, az));
+            [found, app.AxisLine, app.RoughPoints, app.UnevaluatedPoints] = phasecont.internal.coordSingular( ...
+                app.Coordinates, app.Convention, @(Q) app.mappedRhs(Q), w, zw, scale, @(Q) app.modelField(Q));
             for k = 1:numel(found)
                 J = found(k).Jacobian;
                 if ~found(k).Classified
@@ -2320,16 +2318,24 @@ classdef PhasePlane < handle
                 xy{k}(abs(xy{k}(:, 2)) > pi + 1e-6, :) = NaN;   % the padding past the seam is not part of the model range
             end
             hs = gobjects(1, 2);
+            drawn = false(1, 2);
             for k = 1:2
                 P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, xy{k});
+                drawn(k) = any(all(isfinite(P), 2));
                 name = app.Model.Variables(idx(k));
                 hs(k) = line(ax, P(:, 1), P(:, 2), Color = colors(k, :), ...
                     LineWidth = 1.2, Tag = "pc-nullcline", UserData = name, ...
                     DisplayName = char(name + "' = 0"), PickableParts = "none");
                 app.sendToBottom(hs(k));
             end
-            lg = legend(ax, hs, Location = "northeast", Tag = "pc-coord-legend");
-            lg.AutoUpdate = "off";
+            % The legend names the curves that are drawn; a nullcline with
+            % no point in the box has no entry, and no curve means no legend.
+            if any(drawn)
+                lg = legend(ax, hs(drawn), Location = "northeast", Tag = "pc-coord-legend");
+                lg.AutoUpdate = "off";
+            else
+                legend(ax, "off");
+            end
         end
 
         function drawGuide(app)

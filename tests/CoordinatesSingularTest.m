@@ -1,7 +1,7 @@
 classdef CoordinatesSingularTest < matlab.unittest.TestCase
     % The singular set of the coordinate systems of phasecont.app.PhasePlane
     % (1.0.2, third pass): the linear-limit test of the Jacobian, the
-    % field-tends-to-zero test, the axis line against isolated axis
+    % exact evaluation of the model on the singular set, the axis line against isolated axis
     % equilibria, the removal of regular points on the singular set, and the
     % equal aspect of the guide grids. Each expected value follows from the
     % closed form stated in the test.
@@ -104,12 +104,10 @@ classdef CoordinatesSingularTest < matlab.unittest.TestCase
         end
 
         function aSlowlyVanishingFieldIsAnEquilibriumWithoutAType(testCase)
-            % r' = r^q, theta' = 1: the display field has length r^q
-            % (the rotation part is r, smaller), which goes to zero for q > 0
-            % at the origin. The sizes on the radii e, e/10, e/100 fall by
-            % 10^q at each step: p1 = p2 = q, a consistent power decay
-            % (accepted from q = 0.1). J(rad) grows like rad^(q-1), so the
-            % Jacobian limit does not exist: marked, not classified.
+            % r' = r^q, theta' = 1: at r = 0 the model gives r' = 0 (q > 0), so
+            % the display field is zero at the origin and the origin is an
+            % equilibrium. J(rad) grows like rad^(q-1), so the Jacobian limit
+            % does not exist: marked, not classified.
             for q = ["0.3" "0.2"]
                 label = "r' = r^" + q;
                 app = testCase.polarApp("r^" + q, "1");
@@ -123,9 +121,9 @@ classdef CoordinatesSingularTest < matlab.unittest.TestCase
         end
 
         function aConstantPushIsNoEquilibriumInPolarCoordinates(testCase)
-            % r' = c + r (1 - r), theta' = 1: the display field is the
-            % push c in the radial direction at every small radius, so the
-            % sizes fall by a factor close to 1 (p near 0): no equilibrium.
+            % r' = c + r (1 - r), theta' = 1: at r = 0 the model gives r' = c, so
+            % the display field is c (cos(theta), sin(theta)) there, not zero:
+            % no equilibrium.
             for c = ["0.002" "0.02" "0.0005"]
                 app = testCase.polarApp(c + "+r*(1-r)", "1");
                 testCase.verifyEmpty(app.AutoSingular, c);
@@ -235,6 +233,197 @@ classdef CoordinatesSingularTest < matlab.unittest.TestCase
             app.showEquilibria(true);
             testCase.verifyEmpty(app.AutoSingular);
             testCase.verifyEmpty(app.RoughPoints);
+        end
+
+        % ---- exact evaluation on the singular set (fifth pass) ----
+
+        function theOriginIsReadFromTheModelAtR0(testCase)
+            % r' = r (1 - r^2), theta' = 1: at r = 0 the model gives r' = 0
+            % at every azimuth and the display field is zero; x' = x (1 - r^2) - y,
+            % y' = y (1 - r^2) + x gives J = [1 -1; 1 1], eigenvalues 1 +- i.
+            app = testCase.polarApp("r*(1-r^2)", "1");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, [1 -1; 1 1], AbsTol = 1e-6);
+            testCase.verifyEqual(app.AutoSingular.Type, "unstable spiral");
+            testCase.verifyEmpty(app.RoughPoints);
+            testCase.verifyFalse(any(contains(app.Notes, "cannot be evaluated")));
+        end
+
+        function aPushOnASlowPowerIsNoEquilibrium(testCase)
+            % r' = r^q + c, theta' = 1: at r = 0 the model gives r' = c,
+            % which is not zero (the display field is c in every direction at
+            % the origin), so there is no equilibrium however slowly r^q
+            % falls. Each c is far above 1e3 eps S.
+            cases = ["r^0.3+0.05" "r^0.3+0.01" "r^0.5+1e-3" "r^0.3+1e-6" "r*(1-r)+0.002"];
+            for k = 1:numel(cases)
+                app = testCase.polarApp(cases(k), "1");
+                testCase.verifyEmpty(app.AutoSingular, cases(k));
+                testCase.verifyEmpty(app.RoughPoints, cases(k));
+                testCase.verifyFalse(any(contains(app.Notes, "cannot be evaluated")), cases(k));
+            end
+        end
+
+        function aModelThatCannotBeEvaluatedAtTheOriginIsNotMarked(testCase)
+            % r' = r sin(1/r) is bounded by r, but at r = 0 the model gives
+            % sin(1/0) = NaN, and theta' = 1/r gives Inf there. The point is
+            % not marked; a note says the model cannot be evaluated at (0, 0).
+            cases = ["r*sin(1/r)" "0"; "r*sin(1/r)" "1"; "r*cos(1/r)" "0"; "r*(1-r^2)" "1/r"];
+            for k = 1:size(cases, 1)
+                label = "r' = " + cases(k, 1) + ", theta' = " + cases(k, 2);
+                app = testCase.polarApp(cases(k, 1), cases(k, 2));
+                testCase.verifyEmpty(app.AutoSingular, label);
+                testCase.verifyEmpty(app.RoughPoints, label);
+                testCase.verifyEqual(nnz(contains(app.Notes, "The model cannot be evaluated at (0, 0); check it by hand.")), 1, label);
+            end
+        end
+
+        function aSlowPowerAloneStaysAnEquilibriumWithoutAType(testCase)
+            % r' = r^0.3, theta' = 1 is evaluated exactly at r = 0 (zero), so
+            % the origin is an equilibrium; the Jacobian limit does not exist.
+            app = testCase.polarApp("r^0.3", "1");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Type, testCase.NotClassified);
+            testCase.verifyEqual(app.RoughPoints, [0 0 0]);
+        end
+
+        function aCylindricalAxisWithAConstantAxialRateHasNoEquilibrium(testCase)
+            % r' = r^0.3, theta' = 1, z' = 0.01: on the axis z' = 0.01 is
+            % not zero at any height, so no point of the axis is an equilibrium.
+            app = testCase.makeApp("r'=r^0.3" + newline + "theta'=1" + newline + "z'=0.01", ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.setZWindow([-3 3]);
+            app.showEquilibria(true);
+            testCase.verifyEmpty(app.AutoSingular);
+            testCase.verifyEmpty(app.RoughPoints);
+            testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")));
+        end
+
+        function aCylindricalModelThatCannotBeEvaluatedOnTheAxisGivesOneNote(testCase)
+            % theta' = 1/r is Inf on the whole axis: one note for the axis, no point.
+            app = testCase.makeApp("r'=-r" + newline + "theta'=1/r" + newline + "z'=-z", ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.setZWindow([-3 3]);
+            app.showEquilibria(true);
+            testCase.verifyEmpty(app.AutoSingular);
+            testCase.verifyEqual(nnz(contains(app.Notes, "cannot be evaluated")), 1);
+        end
+
+        function anAxialDerivativeThatDependsOnTheAzimuthIsNotClassified(testCase)
+            % r' = -r, theta' = 1 and z' = z sin(theta): on the axis the
+            % field is z (0, 0, sin(theta)), zero only at z = 0, where it
+            % vanishes at every azimuth. The axial derivative is sin(theta),
+            % which depends on the azimuth: the point is marked, not classified.
+            app = testCase.cylApp("z*sin(theta)", [-2 2]);
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Type, testCase.NotClassified);
+            testCase.verifyEqual(app.AutoSingular.Display, [0 0 0], AbsTol = 1e-9);
+            testCase.verifyEqual(app.RoughPoints, [0 0 0]);
+            % z' = z (1 - z) (1 + sin(theta) / 2): roots z = 0 and z = 1, and
+            % the axial derivative there is (1 + sin(theta)/2) and -(1 + sin(theta)/2).
+            app = testCase.cylApp("z*(1-z)*(1+0.5*sin(theta))", [-1 2]);
+            testCase.assertNumElements(app.AutoSingular, 2);
+            testCase.verifyEqual([app.AutoSingular.Type], [testCase.NotClassified testCase.NotClassified]);
+            testCase.verifyEqual(sortrows(app.RoughPoints), [0 0 0; 0 0 1], AbsTol = 1e-9);
+        end
+
+        function aFieldThatIsZeroAtEightEquallySpacedAzimuthsIsNoLine(testCase)
+            % z' = sin(4 theta) is zero at the eight azimuths k pi/4 and has
+            % length 1 at theta = pi/8, so the axis is no line of equilibria;
+            % z' = sin(2 theta) is zero at the four azimuths k pi/2.
+            for body = ["sin(4*theta)" "sin(2*theta)"]
+                app = testCase.makeApp("r'=0" + newline + "theta'=0" + newline + "z'=" + body, ...
+                    "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+                app.setZWindow([-3 3]);
+                app.showEquilibria(true);
+                testCase.verifyEmpty(app.AutoSingular, body);
+                testCase.verifyEmpty(app.RoughPoints, body);
+                testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")), body);
+            end
+        end
+
+        function aSphericalOriginAndPolesAreReadFromTheModel(testCase)
+            % rho' = rho (1 - rho), theta' = 1, phi' = 0 (math) and the ISO
+            % model r' = r (1 - r), theta' = 0, phi' = 1: x' = (1 - rho) x - y,
+            % y' = (1 - rho) y + x, z' = (1 - rho) z. The origin has
+            % J = [1 -1 0; 1 1 0; 0 0 1]. At the poles (0, 0, +-1), rho = 1,
+            % the radial rate is 0, the rotation gives [0 -1; 1 0] and z' = (1 - rho) z
+            % has the derivative -1 in z (d/dz of z (1 - |z|) at 1): J = [0 -1 0; 1 0 0; 0 0 -1].
+            Jo = [1 -1 0; 1 1 0; 0 0 1];
+            Jp = [0 -1 0; 1 0 0; 0 0 -1];
+            a = testCase.makeApp("rho'=rho*(1-rho)" + newline + "theta'=1" + newline + "phi'=0", ...
+                "rho=0.5,theta=1,phi=1", Coordinates = "spherical");
+            b = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=0" + newline + "phi'=1", ...
+                "r=0.5,theta=1,phi=1", Coordinates = "spherical", Convention = "iso");
+            for app = {a, b}
+                app = app{1}; %#ok<FXSET>
+                app.setWindow([-2 2 -2 2]);
+                app.setZWindow([-2 2]);
+                app.showEquilibria(true);
+                testCase.assertNumElements(app.AutoSingular, 3);
+                D = reshape([app.AutoSingular.Display], 3, []).';
+                for k = 1:3
+                    if norm(D(k, :)) < 1e-6
+                        testCase.verifyEqual(app.AutoSingular(k).Jacobian, Jo, AbsTol = 1e-6);
+                    else
+                        testCase.verifyEqual(abs(D(k, :)), [0 0 1], AbsTol = 1e-9);
+                        testCase.verifyEqual(app.AutoSingular(k).Jacobian, Jp, AbsTol = 1e-6);
+                    end
+                end
+                testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")));
+            end
+        end
+
+        function aRotationInThePolarAngleHasOnlyAnUnclassifiedOrigin(testCase)
+            % Math rho' = 0, theta' = 0, phi' = 1 and ISO r' = 0, theta' = 1,
+            % phi' = 0: the field is rho times the unit vector of increasing
+            % polar angle, which is rho (cos(phi) cos(theta), cos(phi) sin(theta), -sin(phi)).
+            % It is zero at rho = 0 only: at a pole (0, 0, z) it is z
+            % (cos(theta), sin(theta), 0), not zero at any azimuth. The origin is
+            % an equilibrium without a linearization, and there is no line.
+            a = testCase.makeApp("rho'=0" + newline + "theta'=0" + newline + "phi'=1", ...
+                "rho=0.5,theta=1,phi=1", Coordinates = "spherical");
+            b = testCase.makeApp("r'=0" + newline + "theta'=1" + newline + "phi'=0", ...
+                "r=0.5,theta=1,phi=1", Coordinates = "spherical", Convention = "iso");
+            for app = {a, b}
+                app = app{1}; %#ok<FXSET>
+                app.setWindow([-2 2 -2 2]);
+                app.setZWindow([-2 2]);
+                app.showEquilibria(true);
+                testCase.assertNumElements(app.AutoSingular, 1);
+                testCase.verifyEqual(app.AutoSingular.Type, testCase.NotClassified);
+                testCase.verifyEqual(app.AutoSingular.Display, [0 0 0], AbsTol = 1e-9);
+                testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")));
+            end
+        end
+
+        function aSphericalRadialRateThatDependsOnTheAzimuthMarksNothing(testCase)
+            % rho' = sin(theta), theta' = 0, phi' = 0 (math): at rho = 0 and
+            % at the poles the display field is sin(theta) times the radial
+            % unit vector, not zero at theta = 1 (azimuth sample), so neither
+            % the origin nor a pole is an equilibrium and the axis is no line.
+            a = testCase.makeApp("rho'=sin(theta)" + newline + "theta'=0" + newline + "phi'=0", ...
+                "rho=0.5,theta=1,phi=1", Coordinates = "spherical");
+            a.setWindow([-2 2 -2 2]);
+            a.setZWindow([-2 2]);
+            a.showEquilibria(true);
+            testCase.verifyEmpty(a.AutoSingular);
+            testCase.verifyEmpty(a.RoughPoints);
+            testCase.verifyFalse(any(contains(a.Notes, "line of equilibria")));
+        end
+
+        function theNullclineLegendListsOnlyTheDrawnCurves(testCase)
+            % r' = r (1 - r^2), theta' = 1: theta' = 0 has no curve, so the
+            % legend names r' = 0 only. With r' = 1 and theta' = 1 no curve
+            % is drawn and there is no legend.
+            app = testCase.polarApp("r*(1-r^2)", "1");
+            app.showNullclines(true);
+            lg = findall(app.Figure, "Tag", "pc-coord-legend");
+            testCase.assertNumElements(lg, 1);
+            testCase.verifyEqual(string(lg.String), "r' = 0");
+            app = testCase.polarApp("1", "1");
+            app.showNullclines(true);
+            testCase.verifyEmpty(findall(app.Figure, "Tag", "pc-coord-legend"));
+            testCase.verifyNumElements(findobj(app.Axes, "Tag", "pc-nullcline"), 2);
         end
 
         % ---- R4: regular points on the singular set ----
