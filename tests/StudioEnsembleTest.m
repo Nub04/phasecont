@@ -65,6 +65,27 @@ classdef StudioEnsembleTest < matlab.unittest.TestCase
             testCase.verifyEqual(e.Members, 16);
         end
 
+        function theEnsembleAndFitPanelsSitBesideThePlaneInAWideWindow(testCase)
+            [st, ~, ~] = testCase.makeStudio(testCase.Sink);
+            st.Figure.Position = [20 20 1920 1080];
+            st.applyLayout();
+            drawnow;
+            testCase.verifyEqual(st.LayoutMode, "wide");
+            ax = getpixelposition(st.Panels.Plane, true);
+            fig = getpixelposition(st.Figure);
+            for name = ["Ensemble" "Fit"]
+                st.show(name);
+                drawnow;
+                p = getpixelposition(st.Panels.(name), true);
+                testCase.verifyGreaterThan(p(3), 150, name + " panel is too narrow");
+                testCase.verifyGreaterThan(p(4), 100, name + " panel is too short");
+                testCase.verifyGreaterThanOrEqual(p(1), ax(1) + ax(3) - 1, ...
+                    name + " panel overlaps the plane panel");
+                testCase.verifyLessThanOrEqual(p(1) + p(3), fig(3) + 1, ...
+                    name + " panel leaves the window");
+            end
+        end
+
         function theEndStatesAreDrawnInThePlaneAndSummarized(testCase)
             [st, e, ~] = testCase.makeStudio(testCase.Sink);
             testCase.fillSink(e);

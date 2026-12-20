@@ -115,7 +115,7 @@ classdef PhasePlane < handle
 
     properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
-        % Trajectory, Point and Branch objects the app holds, in the order
+        % Trajectory, Point objects the app holds (the Branch objects of a loaded session go to the diagram), in the order
         % they were added or loaded.
         Items (1,:) cell = cell(1, 0)
         Params (:,1) double = zeros(0, 1)

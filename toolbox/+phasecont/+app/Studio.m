@@ -14,7 +14,8 @@ classdef Studio < handle
     % phasecont.app.ModelEditor, phasecont.app.PhasePlane and
     % phasecont.app.LatexStudio. A model that one panel loads is the model of
     % all: when the editor checks a model, the plane opens on it. The panels
-    % that are not built yet (Ensemble, Fit) hold a note. The Run panel and the
+    % that were once notes (Ensemble, Fit) are panels of the Run tab group: phasecont.app.EnsemblePanel and
+    % phasecont.app.FitPanel. The Run panel and the
     % diagram are a phasecont.app.RunPanel (Runner), built with the plane; Busy is
     % true while its run goes.
     %
