@@ -21,7 +21,8 @@ classdef Studio < handle
     %
     % One run at a time. While a run, an ensemble, a fit or a replay goes
     % (Busy), the calls that read or change what it works on are refused with
-    % phasecont:app:busy: saveSession, openSession, scriptText and copyScript,
+    % phasecont:app:busy: openModel (and so the editor's Check), saveSession,
+    % openSession, scriptText and copyScript,
     % exportLatex, replaySession, PhasePlane.setParameter and moveTo, and a
     % second run of any kind. The calls that only change the display (axes,
     % window, theme) and Cancel are allowed.
@@ -190,6 +191,7 @@ classdef Studio < handle
                 m (1,1) phasecont.Model
             end
             app.requireWindow();
+            app.requireIdle();
             removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 removed = numel(app.Plane.Items);
@@ -461,6 +463,37 @@ classdef Studio < handle
             else
                 ui.PlaneGrid.ColumnWidth = {0, "1x"};
             end
+            if app.LayoutMode == "wide" && ~isempty(app.Plane) && isvalid(app.Plane)
+                app.settleLayout(ui.RightCol);
+            end
+        end
+
+        function settleLayout(app, rightItem)
+            % settleLayout(app, ITEM) waits until the grid layout of the
+            % window has placed ITEM (a panel of the right column) to the
+            % right of the plane panel. The layout of a uifigure is computed
+            % after the property change, not inside it, and one drawnow does
+            % not always flush it: a pixel position read right after a
+            % change can still be the one from before (the plane at its old
+            % place, the right column under it). Positions are only compared
+            % in the wide layout, where the right column sits beside the
+            % plane. The wait stops after 2 s and leaves the window as it is.
+            if app.LayoutMode ~= "wide" || isempty(app.Plane) || ~isvalid(app.Plane)
+                return
+            end
+            t0 = tic;
+            while true
+                drawnow;
+                a = getpixelposition(app.Panels.Plane, true);
+                b = getpixelposition(rightItem, true);
+                if a(3) > 0 && b(3) > 0 && b(1) >= a(1) + a(3) - 1
+                    return
+                end
+                if toc(t0) > 2
+                    return
+                end
+                pause(0.01);
+            end
         end
 
         function show(app, name)
@@ -485,6 +518,7 @@ classdef Studio < handle
             end
             if any(name == ["Run" "Ensemble" "Fit"])
                 app.Ui.RunTabs.SelectedTab = app.Panels.(name);
+                app.settleLayout(app.Panels.(name));
             end
         end
 

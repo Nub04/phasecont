@@ -285,6 +285,18 @@ classdef EnsemblePanel < handle
                     obj.draw();
                     obj.fillTable();
                     note = "The ensemble marks follow the new axes.";
+                    % The plane keeps its window limits per axis, so after a
+                    % swap the end states can lie outside it.
+                    F = obj.Result.Final;
+                    w = obj.Studio.Plane.Window;
+                    fx = F(obj.Studio.Plane.XIndex, :);
+                    fy = F(obj.Studio.Plane.YIndex, :);
+                    have = isfinite(fx) & isfinite(fy);
+                    out = have & (fx < w(1) | fx > w(2) | fy < w(3) | fy > w(4));
+                    if any(out)
+                        note = note + " " + nnz(out) + " of " + nnz(have) + ...
+                            " end states lie outside the window.";
+                    end
                 case "slice"
                     obj.draw();
                 case "params"
