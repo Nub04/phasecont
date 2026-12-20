@@ -209,6 +209,13 @@ o.Description = "PhaseCont reads XPP and XPPAUT .ode files into MATLAB. " + ...
 files = dir(fullfile(stage, "**", "*"));
 files = files(~[files.isdir]);
 o.ToolboxFiles = string(fullfile({files.folder}, {files.name}))';
+% The Apps tab runs one launcher file; it must also be in ToolboxFiles, and
+% it is, because every staged file is listed above. A root without the
+% launcher (the small roots of tests/PackageTest.m) gets no gallery entry;
+% tests/StudioTest.m checks that the repository package has it.
+if isfile(fullfile(stage, "PhaseContStudio.m"))
+    o.AppGalleryFiles = fullfile(stage, "PhaseContStudio.m");
+end
 o.ToolboxMatlabPath = [string(stage), string(fullfile(stage, "examples"))];
 o.SupportedPlatforms.Win64 = any(platforms == "win64");
 o.SupportedPlatforms.Glnxa64 = any(platforms == "glnxa64");

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+### Added
+
+- PhaseCont Studio, in progress. `phasecont.app.Studio` opens one window with the layout of the planned app: a toolbar, the Model, Parameters and Slice panels, the Plane (2D and 3D tabs) and Points panels, the Diagram, and Run, Ensemble and Fit tabs. The panels are empty for now. `Theme` is "auto", "light" or "dark" (`setTheme`), `Visible="off"` builds it hidden, and `delete` frees the window. The package registers the launcher `PhaseContStudio.m` in the Apps gallery through `AppGalleryFiles`; the gallery shows the generic app icon and the file name as the label. docs/SPEC.md section 8ao.
+
 ## 1.0.2 (unreleased)
 
 ### Added
