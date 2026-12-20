@@ -94,6 +94,9 @@ classdef RunPanel < handle
 
     properties (Constant, Hidden)
         Ticks = 0.1
+        % Most points a live line holds. A longer run is drawn with every
+        % k-th point (and the last); the Branch keeps every point.
+        LiveCap = 4000
         SpecialPixels = 16
         NearPixels = 80
     end
@@ -311,7 +314,7 @@ classdef RunPanel < handle
             obj.Studio.setBusy(true);
             obj.refreshControls();
             obj.prepareLive();
-            obj.setStatus(sprintf("%s run from %s: started.", obj.Type, obj.Seed.Label));
+            obj.setStatus(obj.runText(0));
             obj.startTimer();
         end
 
@@ -445,6 +448,7 @@ classdef RunPanel < handle
                     obj.finishRun();
                 else
                     obj.Ui.Progress.Text = sprintf('%d points', st.Points);
+                    obj.setStatus(obj.runText(st.Points));
                 end
             catch err
                 if isvalid(obj)
@@ -453,6 +457,24 @@ classdef RunPanel < handle
             end
             if isvalid(obj)
                 obj.InTick = false;
+            end
+        end
+    end
+
+    methods (Static, Hidden)
+        function idx = strideIndex(n, cap)
+            % IDX = strideIndex(N, CAP) are the rows of a line of N points
+            % that a display of at most about CAP points draws: all of them
+            % when N <= CAP, else every k-th row with k = ceil(N / CAP), and
+            % the last row. A column vector.
+            if n <= cap
+                idx = (1:n).';
+                return
+            end
+            k = ceil(n / cap);
+            idx = (1:k:n).';
+            if idx(end) ~= n
+                idx(end+1, 1) = n;
             end
         end
     end
@@ -771,6 +793,25 @@ classdef RunPanel < handle
             end
         end
 
+        function names = freeNames(obj)
+            % The free parameters of the run that the controls describe.
+            names = string(obj.Free);
+        end
+
+        function text = runText(obj, points)
+            % The status line while a run goes: what runs and how many
+            % points have arrived.
+            if isempty(obj.Seed)
+                from = "the start state";
+            elseif obj.Seed.Label == "EP"
+                from = "the picked equilibrium";
+            else
+                from = "the " + obj.Seed.Label + " point";
+            end
+            text = sprintf("%s run in %s from %s: %d points. Cancel stops it.", ...
+                obj.Type, strjoin(obj.freeNames(), ", "), from, points);
+        end
+
         function text = summary(obj, br, state)
             parts = strings(1, 0);
             for k = 1:numel(br)
@@ -811,6 +852,8 @@ classdef RunPanel < handle
             ylabel(ax, obj.yLabel(obj.Type == "LC"));
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
+            ax.XLimMode = "auto";
+            ax.YLimMode = "auto";
         end
 
         function drawLive(obj)
@@ -827,7 +870,8 @@ classdef RunPanel < handle
                     obj.Live(b) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
                         Tag = "pc-diagram-live", PickableParts = "none");
                 end
-                set(obj.Live(b), XData = c(b).X, YData = c(b).Y);
+                idx = phasecont.app.RunPanel.strideIndex(numel(c(b).X), obj.LiveCap);
+                set(obj.Live(b), XData = c(b).X(idx), YData = c(b).Y(idx));
             end
         end
 
@@ -897,7 +941,32 @@ classdef RunPanel < handle
                 cyc = any(cellfun(@(b) b.Type == "LC", obj.Branches( ...
                     cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
                 ylabel(ax, obj.yLabel(cyc));
+                obj.padLimits();
+            else
+                ax.XLimMode = "auto";
+                ax.YLimMode = "auto";
             end
+        end
+
+        function padLimits(obj)
+            % Room around the drawn branches for the labels of the special
+            % points: a label sits up and to the right of its point, so the
+            % limits leave 14 % of the y range above the data and 10 % of
+            % the x range to the right of it.
+            ax = obj.Ui.Axes;
+            x = zeros(0, 1);
+            y = zeros(0, 1);
+            for d = obj.Drawn
+                x = [x; d.X(:); d.SX(:)]; %#ok<AGROW>
+                y = [y; d.Y(:); d.Lo(:); d.SY(:)]; %#ok<AGROW>
+            end
+            x = x(isfinite(x));
+            y = y(isfinite(y));
+            if isempty(x) || isempty(y)
+                return
+            end
+            ax.XLim = padRange(min(x), max(x), 0.04, 0.10);
+            ax.YLim = padRange(min(y), max(y), 0.06, 0.14);
         end
 
         function drawBranch(obj, k)
@@ -1110,5 +1179,18 @@ for r = 1:numel(first)
     end
     h(end+1, 1) = line(ax, x(rows), y(rows), Color = color, LineStyle = style, ...
         LineWidth = 1.5, Tag = tag, PickableParts = "none"); %#ok<AGROW>
+    % Draw only the rows the axes can show (SPEC 8af-3); the Branch and the
+    % data the clicks use stay complete.
+    phasecont.internal.drawThin(h(end), x(rows), y(rows), rows(:));
 end
+end
+
+function lim = padRange(lo, hi, below, above)
+% [LO HI] widened by the fractions BELOW and ABOVE of the range; a flat range
+% is widened by one unit (or 10 % of the value).
+r = hi - lo;
+if r <= 0
+    r = max(abs(hi) * 0.1, 1);
+end
+lim = [lo - below * r, hi + above * r];
 end
