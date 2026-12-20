@@ -7,15 +7,24 @@ classdef StudioScript
     % parameter values, the axes and the window, as comments and a struct),
     % repeats each trajectory and equilibrium of the plane, and repeats the
     % run of every branch of the diagram with the arguments of the call that
-    % made it. Running it gives Branch objects with the same data bit for
-    % bit: numbers are printed with 17 significant digits, and the start of a
-    % run that began at a special point of an earlier branch is written as
+    % made it. The branches and the trajectories are the same bit for bit:
+    % numbers are printed with 17 significant digits, and the start
+    % of a run that began at a special point of an earlier branch is written as
     % that point (branches{k}.Specials(i)), not as numbers.
     %
+    % Equilibria are the exception: each is started at the stored solution, not at
+    % the click, so it is equal to rounding (about 1e-16), not bit for bit.
+    %
     % A branch that was cancelled has no call that reproduces it, since the
-    % points depend on when the cancel came; the script says so and runs the
-    % call to its own end. A branch loaded from a session file has no stored
-    % call; the script says so and leaves its entry empty.
+    % points depend on when the cancel came; the script writes its call as a
+    % comment, with a note, and its entry stays empty. A call that starts at
+    % such a branch, or at a loaded one, is left out the same way. A branch
+    % loaded from a session file has no stored call; the script says so and
+    % leaves its entry empty.
+    %
+    % The script silences phasecont:simulate:stoppedEarly and
+    % phasecont:simulate:ignoredOption around the trajectories, as the phase
+    % plane does.
     %
     % value(x) is the MATLAB text of x for a double or integer array, a
     % logical, a char row, a string (array) or a scalar struct of those. Any
@@ -65,15 +74,26 @@ classdef StudioScript
                 end
                 done(end+1) = id; %#ok<AGROW>
                 mine = find(runs == id);
+                cancelled = false;
                 for j = mine
                     if branches{j}.Stop == "Cancelled"
                         L(end+1, 1) = sprintf("%% Branch %d was cancelled in Studio. Its points depend on when the cancel came,", j); %#ok<AGROW>
-                        L(end+1, 1) = "% so the call below runs to its own end and gives a longer branch."; %#ok<AGROW>
+                        L(end+1, 1) = "% so the call below, if it ran, would go to its own end and give a longer branch."; %#ok<AGROW>
+                        L(end+1, 1) = sprintf("%% It is written as a comment: remove the %% to run it. branches{%d} stays empty.", j); %#ok<AGROW>
+                        cancelled = true;
                         break
                     end
                 end
                 call = calls{k};
-                start = phasecont.app.StudioScript.startText(call{2}, branches, emitted);
+                try
+                    start = phasecont.app.StudioScript.startText(call{2}, branches, emitted);
+                catch err
+                    if err.identifier ~= "phasecont:app:scriptValue"
+                        rethrow(err);
+                    end
+                    L(end+1, 1) = sprintf("%% Branch %d starts at a branch that has no call in this script, so its call is left out.", mine(1)); %#ok<AGROW>
+                    continue
+                end
                 args = call(3:end);
                 text = "phasecont.continuation(m, " + start;
                 for a = 1:2:numel(args)
@@ -81,13 +101,18 @@ classdef StudioScript
                 end
                 text = text + ")";
                 if numel(mine) == 1
-                    L(end+1, 1) = sprintf("branches{%d} = %s;", mine, text); %#ok<AGROW>
+                    code = string(sprintf("branches{%d} = %s;", mine, text));
                 else
-                    L(end+1, 1) = sprintf("run%d = %s;", id, text); %#ok<AGROW>
+                    code = string(sprintf("run%d = %s;", id, text));
                     for i = 1:numel(mine)
-                        L(end+1, 1) = sprintf("branches{%d} = run%d(%d);", mine(i), id, i); %#ok<AGROW>
+                        code(end+1) = string(sprintf("branches{%d} = run%d(%d);", mine(i), id, i)); %#ok<AGROW>
                     end
                 end
+                if cancelled
+                    L = [L; "% " + code(:)]; %#ok<AGROW>
+                    continue
+                end
+                L = [L; code(:)]; %#ok<AGROW>
                 emitted(mine) = true;
             end
             txt = join(L, newline) + newline;
@@ -188,7 +213,12 @@ classdef StudioScript
             L(end+1, 1) = sprintf("trajectories = cell(1, %d);", nTr);
             L(end+1, 1) = sprintf("equilibria = cell(1, %d);", nEq);
             if nTr > 0
-                L(end+1, 1) = "ws = warning(""off"", ""phasecont:simulate:stoppedEarly"");";
+                L(end+1, 1) = "ws = [warning(""off"", ""phasecont:simulate:stoppedEarly""), ...";
+                L(end+1, 1) = "    warning(""off"", ""phasecont:simulate:ignoredOption"")];";
+            end
+            if nEq > 0
+                L(end+1, 1) = "% Each equilibrium is started at the stored solution: it is equal to rounding";
+                L(end+1, 1) = "% (about 1e-16) to the one in the window, not bit for bit.";
             end
             iTr = 0;
             iEq = 0;

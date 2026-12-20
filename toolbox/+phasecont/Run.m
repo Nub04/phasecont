@@ -17,8 +17,13 @@ classdef Run < handle
     % for the same arguments, a phasecont.Branch (a 1-by-2 array with Switch),
     % bit for bit: the same engine run, the same rows and the same Finish code.
     %
+    % phasecont.Run.ensemble(m, x0, p, tspan, Name = Value, ...) does the same for
+    % phasecont.ensemble: Kind is "ensemble", the engine reports no progress
+    % (Points stays 0), and result returns the phasecont.EnsembleResult that the
+    % blocking call returns, bit for bit, or [] after cancel.
+    %
     % Properties (read only)
-    %   Kind     "continuation"
+    %   Kind     "continuation" or "ensemble" (phasecont.Run.ensemble)
     %   State    "running" while the engine works, then "done" (the run ended
     %            on its own, Branch.Stop says why), "cancelled" (cancel was
     %            called and the engine stopped; the points computed so far are
@@ -35,8 +40,11 @@ classdef Run < handle
     %   cancel    ask the engine to stop. The state changes to "cancelled" at
     %             the next poll that sees the worker stopped; result then
     %             returns the points computed so far
-    %   result    wait for the end and return the Branch (or the 1-by-2 array)
-    %   curve     the rows so far as the x and y of a diagram
+    %   result    wait for the end and return the Branch (or the 1-by-2 array) of
+    %             a continuation, or the phasecont.EnsembleResult of an ensemble
+    %             ([] after cancel: a cancelled ensemble has no partial result)
+    %   curve     the rows so far as the x and y of a diagram (a continuation;
+    %             an ensemble raises phasecont:run:badKind)
     %   delete    cancel the run if it still goes and free the engine run
     %
     % Events
@@ -233,10 +241,11 @@ classdef Run < handle
         end
 
         function br = result(r)
-            % BR = result(R) waits for the end of the run and returns the
-            % phasecont.Branch that phasecont.continuation returns for the
-            % same arguments (a 1-by-2 array with Switch). A cancelled run
-            % returns the points computed before the engine stopped.
+            % BR = result(R) waits for the end of the run and returns what the
+            % blocking call returns for the same arguments. A continuation gives
+            % the phasecont.Branch (a 1-by-2 array with Switch); a cancelled one
+            % returns the points computed before the engine stopped. An ensemble
+            % gives the phasecont.EnsembleResult, or [] after cancel.
             r.requireLive();
             r.wait();
             br = r.Branches;

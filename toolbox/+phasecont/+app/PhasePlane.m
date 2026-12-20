@@ -285,6 +285,7 @@ classdef PhasePlane < handle
                 error("phasecont:app:badState", ...
                     "The state needs %d values, one per variable.", n);
             end
+            app.requireStudioIdle();
             app.Params(idx) = double(value(:));
             app.Slice = u;
             removed = app.dropRuns();
@@ -296,6 +297,7 @@ classdef PhasePlane < handle
             if removed > 0
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
+            msg = msg + app.tellPanels("params");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -530,6 +532,7 @@ classdef PhasePlane < handle
                 error("phasecont:app:unknownParameter", ...
                     "The model has no parameter named ""%s"".", name);
             end
+            app.requireStudioIdle();
             app.Params(idx) = value;
             app.Moved = [];
             removed = app.dropRuns();
@@ -539,6 +542,7 @@ classdef PhasePlane < handle
             if removed > 0
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
+            msg = msg + app.tellPanels("params");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -558,6 +562,7 @@ classdef PhasePlane < handle
             app.Moved = [];
             app.refreshControls();
             app.redrawBackground();
+            app.tellPanels("slice");
             app.setStatus(sprintf("Slice value %s = %.6g.", name, value));
             app.updateEquilibria(false);
         end
@@ -588,6 +593,7 @@ classdef PhasePlane < handle
             end
             app.refreshControls();
             app.redraw();
+            msg = msg + app.tellPanels("view");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -790,7 +796,8 @@ classdef PhasePlane < handle
             count = numel(app.Items);
             app.Items = cell(1, 0);
             app.redrawItems();
-            app.setStatus(sprintf("Cleared %d items.", count));
+            note = app.tellPanels("clear");
+            app.setStatus(sprintf("Cleared %d items.", count) + note);
         end
 
         function saveSession(app, file)
@@ -841,7 +848,7 @@ classdef PhasePlane < handle
             % branches of the file.
             app.Studio.attachRunner();
             app.handBranches();
-            app.setStatus(app.describeLoaded());
+            app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
         end
 
@@ -1141,6 +1148,7 @@ classdef PhasePlane < handle
             app.updateThreeDNote();
             app.refreshControls();
             app.redraw();
+            msg = msg + app.tellPanels("view");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -1496,6 +1504,25 @@ classdef PhasePlane < handle
             list = app.Items(isBr);
             app.Items = app.Items(~isBr);
             app.Studio.Runner.loadBranches(list);
+        end
+
+        function requireStudioIdle(app)
+            % phasecont:app:busy while a run, ensemble, fit or replay holds
+            % the Studio window: a change of the parameters would leave the
+            % result of that job with the old values.
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.requireIdle();
+            end
+        end
+
+        function note = tellPanels(app, kind)
+            % Tell the Ensemble and Fit panels of the window that the plane
+            % changed (Studio.planeChanged). The answer is the sentence for
+            % the status line, with " " in front, or "".
+            note = "";
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                note = app.Studio.planeChanged(kind);
+            end
         end
 
         function removed = dropRuns(app)

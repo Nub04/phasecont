@@ -39,6 +39,13 @@ classdef FitPanel < handle
     % pc-fit-curve). When both variables of the plane axes are observed, the
     % data points are drawn too (tag pc-fit-data).
     %
+    % The overlay and the estimates belong to the parameters and the model of
+    % the fit. A change of the axes of the plane redraws the overlay in them;
+    % a change of a parameter, Clear on the plane and a new model remove the
+    % result, the overlay and the table, and the status line says so
+    % (planeChanged). Clear overlay on the panel does the same without a
+    % change of the plane.
+    %
     % Methods (what a click does)
     %   setData, setFit, setObserve, setX0, useSlice, setStarts, setOptions,
     %   run, clearOverlay
@@ -154,6 +161,31 @@ classdef FitPanel < handle
 
         function refreshTheme(obj)
             obj.draw();
+        end
+
+        function note = planeChanged(obj, kind)
+            % NOTE = planeChanged(obj, KIND) is what the plane tells the
+            % panel when it changes (see EnsemblePanel.planeChanged). "view"
+            % and "slice" redraw the overlay in the new axes, "params" and
+            % "clear" remove the result, the overlay and the table. NOTE is
+            % a sentence for the status line, or "" when nothing changed.
+            note = "";
+            if isempty(obj.Result)
+                return
+            end
+            switch kind
+                case "view"
+                    obj.draw();
+                    note = "The fit overlay follows the new axes.";
+                case "slice"
+                    obj.draw();
+                case "params"
+                    obj.dropResult();
+                    note = "Removed the fit overlay and the estimates: they were computed with the old values.";
+                case "clear"
+                    obj.dropResult();
+                    note = "Removed the fit overlay and the estimates with the cleared items.";
+            end
         end
     end
 
@@ -272,6 +304,14 @@ classdef FitPanel < handle
             obj.Overlay = [e.X0, reshape(e.States, numel(m.Variables), [])];
         end
 
+        function dropResult(obj)
+            obj.Result = [];
+            obj.Overlay = zeros(0, 0);
+            obj.Data = zeros(0, 0);
+            obj.draw();
+            obj.fillTable();
+        end
+
         function release(obj)
             obj.Busy = false;
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
@@ -358,9 +398,9 @@ classdef FitPanel < handle
             root.RowHeight = {"fit", "1x"};
             g = uigridlayout(root, [6 4]);
             g.Padding = [0 0 0 0];
-            g.RowSpacing = 3;
+            g.RowSpacing = 1;
             g.ColumnSpacing = 3;
-            g.RowHeight = repmat({22}, 1, 6);
+            g.RowHeight = repmat({20}, 1, 6);
             g.ColumnWidth = {48, "1x", 48, "1x"};
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...

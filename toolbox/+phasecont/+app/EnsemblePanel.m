@@ -12,7 +12,8 @@ classdef EnsemblePanel < handle
     %               grid over the window of the plane (two axes), over the
     %               window and the z range (three axes), or over the x range
     %               (a map with one variable); the other variables take the
-    %               slice values. The panel starts with 10
+    %               slice values. Grid = 1 is one start at the centre of the
+    %               window (of each range). The panel starts with 10
     %   T           the end time (the end iterate of a map); no default. The
     %               start time is 0
     %   Samples     number of output times after 0, spread evenly to T; empty
@@ -31,6 +32,15 @@ classdef EnsemblePanel < handle
     % in single precision is labeled as such in the status line and is meant
     % for screening: refine it in double precision before it feeds
     % continuation (EnsembleResult.refine).
+    %
+    % The result belongs to the parameters, the model and the axes it was made
+    % with. A change of the axes or the z axis of the plane redraws the marks
+    % and renames the table columns; a change of a parameter, Clear on the
+    % plane and a new model remove the marks and the result, and the status
+    % line says so (planeChanged). The table holds one row per status with
+    % the mean of the two plotted variables over the members of that status;
+    % "-" means no member of the row has a final state (members that stopped
+    % before T have none). The columns are named "Mean " plus the variable.
     %
     % Methods (what a click does)
     %   setGrid, setT, setSamples, setPrecision, setDt, setRtol, setAtol,
@@ -87,6 +97,7 @@ classdef EnsemblePanel < handle
             obj.Model = studio.Model;
             host = studio.panelHost("Ensemble");
             obj.build(host);
+            obj.refreshHeaders();
             obj.refreshControls();
             obj.setStatus("Ensemble: set T, Precision and the step rule, then Run.");
         end
@@ -250,6 +261,40 @@ classdef EnsemblePanel < handle
         function refreshTheme(obj)
             obj.draw();
         end
+
+        function note = planeChanged(obj, kind)
+            % NOTE = planeChanged(obj, KIND) is what the plane tells the
+            % panel when it changes. KIND is "view" (the axes or the z axis:
+            % the marks and the table follow them), "slice" (the plotted
+            % coordinates did not move: redraw only), "params" (the marks
+            % were computed with the old values: drop them) or "clear" (the
+            % items were cleared: drop the marks). NOTE is a sentence for the
+            % status line, or "" when nothing visible changed. A running
+            % ensemble is not touched: its marks are drawn when it ends, in
+            % the plane as it is then.
+            note = "";
+            if obj.Busy
+                return
+            end
+            obj.refreshHeaders();
+            if isempty(obj.Result)
+                return
+            end
+            switch kind
+                case "view"
+                    obj.draw();
+                    obj.fillTable();
+                    note = "The ensemble marks follow the new axes.";
+                case "slice"
+                    obj.draw();
+                case "params"
+                    obj.dropResult();
+                    note = "Removed the ensemble marks: they were computed with the old values.";
+                case "clear"
+                    obj.dropResult();
+                    note = "Removed the ensemble marks with the cleared items.";
+            end
+        end
     end
 
     methods (Hidden)
@@ -257,7 +302,7 @@ classdef EnsemblePanel < handle
             % One step of the timer: poll the run and, when it has stopped,
             % keep its result. A failure ends the run and goes to the status
             % line.
-            if obj.InTick || ~isvalid(obj) || ~obj.Busy || isempty(obj.Current)
+            if ~isvalid(obj) || obj.InTick || ~obj.Busy || isempty(obj.Current)
                 return
             end
             obj.InTick = true;
@@ -323,7 +368,13 @@ classdef EnsemblePanel < handle
             end
             axesVals = cell(1, numel(axesIdx));
             for k = 1:numel(axesIdx)
-                axesVals{k} = linspace(ranges{k}(1), ranges{k}(2), g);
+                if g == 1
+                    % One start: the centre of the window (linspace would
+                    % give the upper end).
+                    axesVals{k} = (ranges{k}(1) + ranges{k}(2)) / 2;
+                else
+                    axesVals{k} = linspace(ranges{k}(1), ranges{k}(2), g);
+                end
             end
             grids = cell(1, numel(axesIdx));
             [grids{:}] = ndgrid(axesVals{:});
@@ -489,12 +540,31 @@ classdef EnsemblePanel < handle
                 for s = unique(res.Status, "stable")'
                     sel = res.Status == s;
                     rows(end+1, :) = {char(s), nnz(sel), ...
-                        mean(F(plane.XIndex, sel), "omitnan"), ...
-                        mean(F(plane.YIndex, sel), "omitnan")}; %#ok<AGROW>
+                        meanOrDash(F(plane.XIndex, sel)), ...
+                        meanOrDash(F(plane.YIndex, sel))}; %#ok<AGROW>
                 end
             end
             obj.Summary = rows;
             obj.Ui.Table.Data = rows;
+            obj.refreshHeaders();
+        end
+
+        function refreshHeaders(obj)
+            % The column names of the two means are the plane variables.
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane)
+                return
+            end
+            vars = obj.Model.Variables;
+            obj.Ui.Table.ColumnName = {'Status', 'Members', ...
+                char("Mean " + vars(plane.XIndex)), char("Mean " + vars(plane.YIndex))};
+        end
+
+        function dropResult(obj)
+            obj.Result = [];
+            obj.Summary = cell(0, 4);
+            obj.draw();
+            obj.fillTable();
         end
 
         function setStatus(obj, text)
@@ -554,7 +624,7 @@ classdef EnsemblePanel < handle
             g.RowSpacing = 3;
             g.ColumnSpacing = 3;
             g.RowHeight = repmat({22}, 1, 5);
-            g.ColumnWidth = {34, "1x", 34, "1x", 34, "1x", 34, "1x"};
+            g.ColumnWidth = {34, "1x", 34, "1x", 54, "1x", 34, "1x"};
             ui = struct();
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
                 "Members per plotted axis: a regular grid of start states over the window");
@@ -627,4 +697,13 @@ classdef EnsemblePanel < handle
             end
         end
     end
+end
+
+function v = meanOrDash(x)
+% The mean of the finite values of X, or '-' when there is none (members that
+% stopped before the end have NaN final states).
+v = mean(x, "omitnan");
+if isnan(v)
+    v = '-';
+end
 end

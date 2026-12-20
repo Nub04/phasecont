@@ -19,6 +19,13 @@ classdef Studio < handle
     % diagram are a phasecont.app.RunPanel (Runner), built with the plane; Busy is
     % true while its run goes.
     %
+    % One run at a time. While a run, an ensemble, a fit or a replay goes
+    % (Busy), the calls that read or change what it works on are refused with
+    % phasecont:app:busy: saveSession, openSession, scriptText and copyScript,
+    % exportLatex, replaySession, PhasePlane.setParameter and moveTo, and a
+    % second run of any kind. The calls that only change the display (axes,
+    % window, theme) and Cancel are allowed.
+    %
     % Live names the panels that are built when the window opens, any of
     % "Model", "Plane" and "LaTeX" (default: all three). A panel that is not
     % live keeps its note. The plane is built when a model is set: by the
@@ -120,6 +127,9 @@ classdef Studio < handle
         % Who holds the Busy flag: "" (nobody), "run", "ensemble", "fit" or
         % "replay". Only the owner releases it.
         BusyOwner (1,1) string = ""
+        % What the panels dropped with the old model (a sentence for the
+        % status line that follows the new model), or "".
+        DropNote (1,1) string = ""
     end
 
     methods
@@ -229,6 +239,7 @@ classdef Studio < handle
                 file (1,1) string
             end
             app.requireWindow();
+            app.requireIdle();
             if isempty(app.Plane) || ~isvalid(app.Plane)
                 error("phasecont:app:noPlane", ...
                     "There is no phase plane, so there is nothing to save.");
@@ -267,6 +278,7 @@ classdef Studio < handle
             % phasecont.app.StudioScript). Running it gives Branch objects
             % with the same data bit for bit, except for a cancelled branch.
             app.requireWindow();
+            app.requireIdle();
             if isempty(app.Plane) || ~isvalid(app.Plane)
                 error("phasecont:app:noPlane", ...
                     "There is no phase plane, so there is nothing to write as a script.");
@@ -306,6 +318,7 @@ classdef Studio < handle
                 options.Var = []
             end
             app.requireWindow();
+            app.requireIdle();
             k = options.Branch;
             list = {};
             if ~isempty(app.Runner) && isvalid(app.Runner)
@@ -709,6 +722,17 @@ classdef Studio < handle
             r = app.Runner;
             en = app.Ensembler;
             ft = app.Fitter;
+            % A result of the old model does not carry over: say so once.
+            gone = strings(0, 1);
+            if ~isempty(en) && isvalid(en) && ~isempty(en.Result)
+                gone(end+1, 1) = "the ensemble marks";
+            end
+            if ~isempty(ft) && isvalid(ft) && ~isempty(ft.Result)
+                gone(end+1, 1) = "the fit overlay";
+            end
+            if ~isempty(gone)
+                app.DropNote = "Removed " + strjoin(gone, " and ") + " of the old model.";
+            end
             app.Ensembler = [];
             app.Fitter = [];
             if ~isempty(en) && isvalid(en)
@@ -720,6 +744,40 @@ classdef Studio < handle
             app.Runner = [];
             if ~isempty(r) && isvalid(r)
                 delete(r);
+            end
+        end
+
+        function note = planeChanged(app, kind)
+            % NOTE = planeChanged(app, KIND) tells the Ensemble and Fit
+            % panels that the plane changed: KIND is "view" (axes or z
+            % axis), "slice", "params" (a parameter value) or "clear". The
+            % panels redraw or drop their marks and the answer is the
+            % sentence for the status line (" " in front), or "".
+            note = "";
+            parts = strings(0, 1);
+            for p = {app.Ensembler, app.Fitter}
+                panel = p{1};
+                if ~isempty(panel) && isvalid(panel)
+                    s = panel.planeChanged(kind);
+                    if s ~= ""
+                        parts(end+1, 1) = s; %#ok<AGROW>
+                    end
+                end
+            end
+            if ~isempty(parts)
+                note = " " + strjoin(parts, " ");
+                app.setStatus(strjoin(parts, " "));
+            end
+        end
+
+        function note = takeDropNote(app)
+            % NOTE = takeDropNote(app) is what the panels dropped with the
+            % old model, as a sentence with " " in front, or "". The note is
+            % cleared, so it is said once.
+            note = "";
+            if app.DropNote ~= ""
+                note = " " + app.DropNote;
+                app.DropNote = "";
             end
         end
 
@@ -880,7 +938,11 @@ classdef Studio < handle
         function reportRemoved(app, n)
             % Say in the status line that a new model took the place of the
             % old one and the runs of the old model went with it.
+            note = app.takeDropNote();
             if n == 0
+                if note ~= ""
+                    app.setStatus(strip(note));
+                end
                 return
             end
             if n == 1
@@ -889,7 +951,7 @@ classdef Studio < handle
                 noun = n + " runs (trajectories and equilibria)";
             end
             app.setStatus("The new model replaced the old one. Removed " + noun + ...
-                " of the old model.");
+                " of the old model." + note);
         end
 
         function updateToolbar(app)
