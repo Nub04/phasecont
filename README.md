@@ -115,6 +115,13 @@ To find every equilibrium in a box, pass a matrix of starts, one per column. The
 raw.Group                                         % which Point each start reached, 0 if none
 ```
 
+You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned:
+
+```matlab
+pts = phasecont.equilibria(m, Window = [-3 3 -1 1]);                  % x and y free
+pts = phasecont.equilibria(m, Window = struct("x", [-3 3]), At = [0; 2]);
+```
+
 ## `@` options
 
 PhaseCont reads only a few of the `@` options in an `.ode` file, and only in the phase-plane app:

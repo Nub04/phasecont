@@ -9,6 +9,37 @@ function [pts, raw] = equilibria(m, X0, options)
 %   start of its group. When no start converges, PTS is empty and no error
 %   is raised.
 %
+%   PTS = phasecont.equilibria(M, Window = W) makes the starts itself, on a
+%   grid over a box of the free variables, and keeps the points inside the
+%   box. W is
+%     [xlo xhi ylo yhi]   a 1-by-4 row, the first two variables of the
+%                         model (or the two in Variables);
+%     [lo hi]             a 1-by-2 row, one free variable;
+%     K-by-2 matrix       one [lo hi] row per free variable;
+%     struct              one field per free variable, named like the
+%                         variable, each holding [lo hi].
+%   The free variables are the first K variables of the model, or the
+%   ones named in Variables (a string array in the order of the rows of W,
+%   which need not be the order of the model). Every other variable is
+%   fixed at its entry of At, an n-by-1 vector (the entries of the free
+%   variables are not used); the default is the initial state of the model,
+%   or zeros when the model has none.
+%
+%   The grid has G(i) points on free variable i, at linspace(lo, hi, G(i)),
+%   and the starts are all combinations in ndgrid order: the first free
+%   variable changes fastest. Grid is a scalar (the same G for every free
+%   variable) or a vector with one entry per free variable; each entry is
+%   an integer of at least 2, and the product may not exceed 2^20. The
+%   default G depends on the number K of free variables: 25 for K = 1 or 2,
+%   9 for K = 3, 5 for K = 4, 4 for K = 5 or 6, 3 for K = 7 and 2 for K =
+%   8 to 12, which is 25, 625, 729, 625, 1024, 4096, 2187 and at most 4096
+%   starts. More than 12 free variables need an explicit Grid. A point
+%   belongs to the box when each free coordinate lies within 1e-9 of the
+%   side of the box outside [lo, hi], relative to that side; a point on the
+%   edge counts, and a point that Newton's method reaches outside the
+%   box is dropped. The merge, MergeTol and the other options are those of
+%   the X0 form, and the merge sees the points outside the box too.
+%
 %   Merging takes the converged starts in start order. Start j joins the
 %   first group whose point v has max(abs(u - v)) <= MergeTol*max(1,
 %   max(abs(v))), where u is the point start j reached; otherwise it makes
@@ -22,9 +53,12 @@ function [pts, raw] = equilibria(m, X0, options)
 %                  solved; for a failed start the last Newton residual
 %                  when Newton ran out of iterations, else NaN
 %     Converged    1-by-K logical
-%     Group        1-by-K index into PTS, 0 for a start that failed
+%     Group        1-by-K index into PTS, 0 for a start that failed (and,
+%                  with Window, for a start that reached a point outside
+%                  the box; the groups inside are numbered from 1)
 %
 %   Name-value options
+%     Window, Variables, At, Grid  the box form, as above
 %     MergeTol  relative distance under which two points are the same
 %               equilibrium, a positive finite number (default 1e-6)
 %     Params, MaxIter, Tol, Iterate  as in phasecont.equilibrium
@@ -32,12 +66,26 @@ function [pts, raw] = equilibria(m, X0, options)
 %   See also phasecont.equilibrium.
 arguments
     m (1,1) phasecont.Model
-    X0 (:,:) {mustBeNumeric, mustBeReal}
+    X0 (:,:) {mustBeNumeric, mustBeReal} = []
+    options.Window = []
+    options.Variables = []
+    options.At = []
+    options.Grid = []
     options.MergeTol = 1e-6
     options.Params = []
     options.MaxIter (1,1) {mustBeNumeric, mustBeInteger, mustBePositive} = 50
     options.Tol (1,1) {mustBeNumeric, mustBeReal} = 1e-10
     options.Iterate = []
+end
+n = numel(m.Variables);
+useWindow = ~isempty(options.Window) || isstruct(options.Window);
+if useWindow
+    if ~isequal(size(X0), [0 0])
+        error("phasecont:model:badOption", "Give either X0 or Window, not both.");
+    end
+    [X0, free, box] = windowStarts(m, n, options);
+elseif ~isempty(options.Variables) || ~isempty(options.At) || ~isempty(options.Grid)
+    error("phasecont:model:badOption", "Variables, At and Grid need Window.");
 end
 mt = options.MergeTol;
 if ~(isnumeric(mt) && isreal(mt) && isscalar(mt) && isfinite(mt) && mt > 0)
@@ -90,6 +138,19 @@ for j = find(conv)
         group(j) = g;
     end
 end
+if useWindow && ~isempty(reps)
+    % Keep the groups whose free coordinates lie in the box, with a
+    % 1e-9 slack relative to each side: Newton lands on the origin as 1e-16,
+    % which an exact comparison with 0 drops.
+    x = U(free, reps);
+    e = 1e-9 * (box(:, 2) - box(:, 1));
+    keep = all(x >= box(:, 1) - e & x <= box(:, 2) + e, 1);
+    renumber = zeros(1, numel(reps));
+    renumber(keep) = 1:nnz(keep);
+    hit = group > 0;
+    group(hit) = renumber(group(hit));
+    reps = reps(keep);
+end
 if isempty(reps)
     pts = phasecont.Point.empty;
 else
@@ -111,4 +172,132 @@ if nargout > 1
     raw = struct("U", U, "Eigenvalues", E, "Residual", res, ...
         "Converged", conv, "Group", group);
 end
+end
+
+function [X0, free, box] = windowStarts(m, n, options)
+% The starts of the Window form: the ndgrid of linspace(lo, hi, G) over the
+% free variables, the other variables at At.
+bad = "phasecont:model:badOption";
+W = options.Window;
+vars = string(m.Variables(:));
+if isstruct(W)
+    if ~isscalar(W)
+        error(bad, "Window must be a numeric box or a scalar struct.");
+    end
+    names = string(fieldnames(W)).';
+    if ~isempty(options.Variables)
+        error(bad, "A struct Window names its variables; do not give Variables as well.");
+    end
+    box = zeros(numel(names), 2);
+    for i = 1:numel(names)
+        v = W.(names(i));
+        if ~(isnumeric(v) && numel(v) == 2)
+            error(bad, "Window field %s must be [lo hi].", names(i));
+        end
+        box(i, :) = double(v(:)).';
+    end
+    vnames = names;
+else
+    if ~(isnumeric(W) && isreal(W) && ismatrix(W))
+        error(bad, "Window must be a numeric box or a struct.");
+    end
+    if isequal(size(W), [1 4])
+        box = [W(1:2); W(3:4)];
+    elseif size(W, 2) == 2
+        box = double(W);
+    else
+        error(bad, "Window must be [xlo xhi ylo yhi], a K-by-2 matrix or a struct.");
+    end
+    box = double(box);
+    vnames = options.Variables;
+    if isempty(vnames)
+        k = size(box, 1);
+        if k > n
+            error(bad, "Window has %d rows but the model has %d variables.", k, n);
+        end
+        vnames = vars(1:k).';
+    else
+        vnames = string(vnames);
+        vnames = vnames(:).';
+    end
+end
+k = numel(vnames);
+if k < 1 || size(box, 1) ~= k
+    error(bad, "Window has %d rows but %d variables are named.", size(box, 1), k);
+end
+[tf, free] = ismember(vnames, vars);
+if ~all(tf)
+    error(bad, "Unknown variable %s in Window or Variables.", vnames(find(~tf, 1)));
+end
+if numel(unique(free)) ~= k
+    error(bad, "Variables names a variable twice.");
+end
+if ~all(isfinite(box), "all") || any(box(:, 1) >= box(:, 2))
+    error(bad, "Each row of Window must be finite with lo < hi.");
+end
+free = free(:).';
+% The values of the other variables.
+at = options.At;
+if isempty(at)
+    at = m.Init;
+    if numel(at) ~= n
+        at = zeros(n, 1);
+    end
+else
+    if ~(isnumeric(at) && isreal(at) && numel(at) == n && all(isfinite(at)))
+        error(bad, "At must be a finite real vector with %d entries, one per variable.", n);
+    end
+end
+at = double(at(:));
+% The grid.
+g = options.Grid;
+if isempty(g)
+    g = defaultGrid(k);
+else
+    if ~(isnumeric(g) && isreal(g) && all(isfinite(g), "all") && all(g >= 2) ...
+            && all(g == fix(g)) && (isscalar(g) || (isvector(g) && numel(g) == k)))
+        error(bad, "Grid must be an integer of at least 2, or %d of them, one per free variable.", k);
+    end
+    g = double(g(:)).';
+    if isscalar(g)
+        g = repmat(g, 1, k);
+    end
+    if prod(g) > 2^20
+        error(bad, "Grid asks for %g starts; the most is %d.", prod(g), 2^20);
+    end
+end
+axesPts = cell(1, k);
+for i = 1:k
+    axesPts{i} = linspace(box(i, 1), box(i, 2), g(i));
+end
+grids = cell(1, k);
+[grids{:}] = ndgrid(axesPts{:});
+K = prod(g);
+X0 = repmat(at, 1, K);
+for i = 1:k
+    X0(free(i), :) = grids{i}(:).';
+end
+end
+
+function g = defaultGrid(k)
+% G per free variable: 25 for K = 1, 2; 9, 5, 4, 4, 3 for K = 3 to 7 and 2 above,
+% so that the number of starts stays within 4096.
+if k > 12
+    error("phasecont:model:badOption", ...
+        "More than 12 free variables need an explicit Grid.");
+end
+if k <= 2
+    g = 25;
+elseif k == 3
+    g = 9;
+elseif k == 4
+    g = 5;
+elseif k <= 6
+    g = 4;
+elseif k == 7
+    g = 3;
+else
+    g = 2;
+end
+g = repmat(g, 1, k);
 end
