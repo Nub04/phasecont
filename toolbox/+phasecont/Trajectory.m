@@ -6,6 +6,7 @@ classdef Trajectory < handle
     %   plot(tr)                  % phase plane of the first two variables
     %   plot(tr, Var = "x")       % x against t
     %   plot(tr, Var = ["x" "y"]) % y against x
+    %   plot(tr, Var = ["x" "y" "z"]) % a 3-D path
     %
     % A Trajectory holds copied data and no engine handle, so it stays
     % valid after the Model is deleted. Rows are time points: N points give
@@ -127,7 +128,10 @@ classdef Trajectory < handle
             % variables, or x against t for a model with one variable.
             % PLOT(TR, Var = "x") draws that variable against t, and Var =
             % ["x" "y"] draws y against x. A variable is a name or an index
-            % into Model.Variables. PLOT(TR, Parent = AX) draws into AX
+            % into Model.Variables. Var = ["x" "y" "z"] (three different
+            % variables) draws a 3-D line with plot3, a marker at the start
+            % and a z label, and sets view(3) on axes that still show the
+            % 2-D view. PLOT(TR, Parent = AX) draws into AX
             % without resetting it. TR may be a 1-by-K array. Each path is
             % a line with Tag "pc-trajectory" and a marker at its start
             % (Tag "pc-start"). Without Parent the plot uses newplot, so
@@ -203,6 +207,10 @@ classdef Trajectory < handle
             else
                 idx = tr.variableIndex(var);
             end
+            if numel(idx) == 3
+                h = tr.drawThree(ax, idx);
+                return
+            end
             if isscalar(idx)
                 x = tr.T;
                 y = tr.X(:, idx);
@@ -244,8 +252,40 @@ classdef Trajectory < handle
             h = [line; mark];
         end
 
+        function h = drawThree(tr, ax, idx)
+            % Draw this trajectory as a 3-D line (plot3) with a marker at
+            % the start. The line is drawn exact: a 3-D view has no
+            % thinning (SPEC 8af-3). The dots of a map stay dots.
+            x = tr.X(:, idx(1));
+            y = tr.X(:, idx(2));
+            z = tr.X(:, idx(3));
+            wasHeld = ishold(ax);
+            hold(ax, "on");
+            [color, after] = phasecont.internal.nextColor(ax);
+            style = "-";
+            if tr.Map
+                style = ".";
+            end
+            line = plot3(ax, x, y, z, style, Color = color, Tag = "pc-trajectory");
+            line.UserData = struct("PhaseContRows", (1:numel(x)).');
+            mark = plot3(ax, x(1), y(1), z(1), "o", Color = color, ...
+                MarkerFaceColor = color, MarkerSize = 5, Tag = "pc-start");
+            ax.ColorOrderIndex = after;
+            if isequal(ax.View, [0 90])
+                view(ax, 3);
+            end
+            if ~wasHeld
+                hold(ax, "off");
+            end
+            xlabel(ax, tr.variableName(idx(1)));
+            ylabel(ax, tr.variableName(idx(2)));
+            zlabel(ax, tr.variableName(idx(3)));
+            h = [line; mark];
+        end
+
         function idx = variableIndex(tr, var)
-            % One or two indices into the variables, from names or numbers.
+            % One, two or three indices into the variables, from names or
+            % numbers. Three must differ from each other.
             names = tr.variableNames();
             n = numel(names);
             if isnumeric(var)
@@ -264,9 +304,13 @@ classdef Trajectory < handle
                     end
                 end
             end
-            if ~ok || ~any(numel(idx) == [1 2])
+            if ok && numel(idx) == 3
+                ok = numel(unique(idx)) == 3;
+            end
+            if ~ok || ~any(numel(idx) == [1 2 3])
                 error("phasecont:model:unknownVariable", ...
-                    "Var must be one or two of: %s.", strjoin(names, ", "));
+                    "Var must be one, two or three of: %s (three different ones).", ...
+                    strjoin(names, ", "));
             end
         end
 

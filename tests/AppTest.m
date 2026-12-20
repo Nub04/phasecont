@@ -39,6 +39,9 @@ classdef AppTest < matlab.unittest.TestCase
             "init x=0.5,y=0.5" + newline + "done" + newline
         Chain = "x'=-x" + newline + "y'=-2*y" + newline + "z'=z-z^3" + newline + ...
             "init x=0.2,y=0.2,z=0.5" + newline + "done" + newline
+        Lorenz = "par s=10,r=28,b=2.6666666666666665" + newline + ...
+            "x'=s*(y-x)" + newline + "y'=r*x-y-x*z" + newline + "z'=x*y-b*z" + newline + ...
+            "init x=1,y=1,z=1" + newline + "done" + newline
     end
 
     properties
@@ -80,6 +83,12 @@ classdef AppTest < matlab.unittest.TestCase
             % The length of (dx, dy) with each axis scaled by its range.
             w = app.Window;
             s = hypot(dx / (w(2) - w(1)), dy / (w(4) - w(3)));
+        end
+
+        function box = checkboxNamed(testCase, app, prefix)
+            hs = findall(app.Figure, "Type", "uicheckbox");
+            box = hs(arrayfun(@(h) startsWith(string(h.Text), prefix), hs));
+            testCase.assertNumElements(box, 1, "one check box " + prefix);
         end
 
         function n = count(~, app, tag)
@@ -997,6 +1006,268 @@ classdef AppTest < matlab.unittest.TestCase
                 testCase.assertNumElements(h, 1);
                 testCase.verifyEqual(h.Color, double(thm == "dark") * [1 1 1], thm + " stable edge");
                 testCase.verifyEqual(h.MarkerFaceColor, double(thm == "dark") * [1 1 1], thm + " stable face");
+            end
+        end
+
+        % ---- 3D mode (1.0.2) ----
+
+        function threeDControlsNeedThreeVariables(testCase)
+            app = testCase.makeApp(testCase.Lorenz);
+            dd = findobj(app.Figure, "Tag", "pc-z-axis");
+            testCase.assertNumElements(dd, 1);
+            testCase.verifyEqual(string(dd.Items), ["(none)" "z"]);
+            testCase.verifyEqual(string(dd.Value), "(none)");
+            testCase.verifyEqual(string(dd.Enable), "on");
+            testCase.verifyEqual(app.ZIndex, 0);
+            for tag = ["pc-z-from" "pc-z-to"]
+                f = findobj(app.Figure, "Tag", tag);
+                testCase.assertNumElements(f, 1);
+                testCase.verifyEqual(string(f.Enable), "off", tag);
+            end
+            two = testCase.makeApp(testCase.Saddle);
+            dd = findobj(two.Figure, "Tag", "pc-z-axis");
+            testCase.verifyEqual(string(dd.Enable), "off");
+            testCase.verifyError(@() two.setZAxis("x"), "phasecont:app:threeD");
+            testCase.verifyError(@() app.setZAxis("x"), "phasecont:app:sameAxes");
+            testCase.verifyError(@() app.setZAxis("q"), "phasecont:app:unknownVariable");
+        end
+
+        function aMapHasNoThreeDMode(testCase)
+            src = "x(t+1)=0.5*x" + newline + "y(t+1)=0.5*y" + newline ...
+                + "z(t+1)=0.5*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline;
+            app = testCase.makeApp(src);
+            dd = findobj(app.Figure, "Tag", "pc-z-axis");
+            testCase.verifyEqual(string(dd.Enable), "off");
+            testCase.verifyError(@() app.setZAxis("z"), "phasecont:app:threeD");
+        end
+
+        function zAxisShowsAThreeDViewAndNoneRestoresTheTwoDView(testCase)
+            app = testCase.makeApp(testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.showNullclines(true);
+            ax = app.Axes;
+            before = struct("view", ax.View, "xl", ax.XLim, "yl", ax.YLim, ...
+                "color", ax.Color, "inter", numel(ax.Interactions));
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            testCase.verifyEqual(app.ZIndex, 3);
+            testCase.verifyEqual(app.ZWindow, [0 50]);
+            testCase.verifyEqual(ax.View, [-37.5 30]);
+            testCase.verifyEqual(ax.ZLim, [0 50]);
+            testCase.verifyEqual(ax.XLim, [-20 20]);
+            testCase.verifyEqual(ax.YLim, [-25 25]);
+            testCase.verifyEqual(string([ax.XLabel.String ax.YLabel.String ax.ZLabel.String]), "xyz");
+            % The nullclines are off, and the box says why.
+            testCase.verifyEqual(testCase.count(app, "pc-nullcline"), 0);
+            box = testCase.checkboxNamed(app, "Nullclines");
+            testCase.verifyEqual(string(box.Enable), "off");
+            testCase.verifyTrue(any(contains(app.Notes, "3D")));
+            testCase.verifyError(@() app.showNullclines(true), "phasecont:app:threeD");
+            % Rotation is available.
+            testCase.verifyNotEmpty(ax.Interactions);
+            app.setZAxis("(none)");
+            testCase.verifyEqual(app.ZIndex, 0);
+            testCase.verifyEqual(ax.View, before.view);
+            testCase.verifyEqual(ax.XLim, before.xl);
+            testCase.verifyEqual(ax.YLim, before.yl);
+            testCase.verifyEqual(ax.Color, before.color);
+            testCase.verifyEqual(numel(ax.Interactions), before.inter);
+            testCase.verifyEmpty(char(ax.ZLabel.String));
+            testCase.verifyFalse(any(contains(app.Notes, "3D")));
+            testCase.verifyEqual(string(box.Enable), "on");
+            testCase.verifyEqual(string(findobj(app.Figure, "Tag", "pc-z-axis").Value), "(none)");
+        end
+
+        function aClickRayMeetsTheSlicePlane(testCase)
+            app = testCase.makeApp("@ total=1" + newline + testCase.Lorenz);
+            app.setZAxis("z");
+            app.setSlice("z", 10);
+            % The ray runs from (3, 4, 100) to (5, 8, -100). It meets z = 10
+            % at the fraction 90 / 200 of the way.
+            cp = [3 4 100; 5 8 -100];
+            tr = app.clickRay(cp);
+            testCase.assertNumElements(tr, 1);
+            f = 90 / 200;
+            testCase.verifyEqual(tr.X0(:).', [3 + f * 2, 4 + f * 4, 10], AbsTol = 1e-12);
+            % A ray parallel to the plane meets it nowhere.
+            testCase.verifyError(@() app.clickRay([0 0 10; 5 5 10]), "phasecont:app:parallelRay");
+            % The two-argument click keeps working: it starts on the plane.
+            tr = app.clickAt(1, 2);
+            testCase.verifyEqual(tr.X0(:).', [1 2 10]);
+            % A full 3D point starts where it says.
+            tr = app.clickAt3(1, 2, 3);
+            testCase.verifyEqual(tr.X0(:).', [1 2 3]);
+            % The Equilibrium mode takes the same starts.
+            app.setClickMode("Equilibrium");
+            pt = app.clickAt3(8, 8, 25);
+            testCase.verifyEqual(pt.U(3), 27, AbsTol = 1e-8);
+            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-unstable"), 1);
+            m = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
+            testCase.verifyEqual([m.XData m.YData m.ZData], pt.U(:).', AbsTol = 1e-12);
+        end
+
+        function aThreeDRunIsAThreeDLine(testCase)
+            app = testCase.makeApp("@ total=5" + newline + testCase.Lorenz);
+            app.setZAxis("z");
+            tr = app.clickAt3(1, 2, 3);
+            h = findobj(app.Axes, "Tag", "pc-trajectory");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEqual(h.XData(:), tr.X(:, 1));
+            testCase.verifyEqual(h.YData(:), tr.X(:, 2));
+            testCase.verifyEqual(h.ZData(:), tr.X(:, 3));
+            s = findobj(app.Axes, "Tag", "pc-start");
+            testCase.assertNumElements(s, 1);
+            testCase.verifyEqual([s.XData s.YData s.ZData], [1 2 3]);
+            % The run stays when the 2D view comes back, drawn in 2D.
+            app.setZAxis("(none)");
+            h = findobj(app.Axes, "Tag", "pc-trajectory");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyEmpty(h.ZData);
+            testCase.verifyEqual(h.YData(:), tr.X(:, 2));
+        end
+
+        function theThreeDFieldHasShortHeadsInTheScaledMetric(testCase)
+            app = testCase.makeApp(testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            app.showField(true);
+            q = findobj(app.Axes, "Tag", "pc-field");
+            testCase.assertNumElements(q, 1);
+            testCase.verifyEqual(string(q.ShowArrowHead), "off");
+            h = findobj(app.Axes, "Tag", "pc-field-head");
+            testCase.assertNumElements(h, 1);
+            r = [40 50 50];
+            X = q.XData(:); Y = q.YData(:); Z = q.ZData(:);
+            U = q.UData(:); V = q.VData(:); W = q.WData(:);
+            testCase.verifyEqual(numel(X), 343);
+            len = sqrt((U / r(1)).^2 + (V / r(2)).^2 + (W / r(3)).^2);
+            good = len > 0;
+            % The origin is a grid point and a zero of the field.
+            testCase.verifyEqual(nnz(good), 342);
+            L = 0.8 / 6;
+            testCase.verifyEqual(len(good), L * ones(342, 1), AbsTol = 1e-12);
+            % Along the Lorenz field: (s (y - x), r x - y - x z, x y - b z).
+            F = [10 * (Y - X), 28 * X - Y - X .* Z, X .* Y - (8 / 3) * Z];
+            % The field is normalized in the scaled metric, so the shaft is
+            % parallel to F / r, not to F.
+            Fs = F ./ r;
+            Us = [U V W] ./ r;
+            c = sum(Us .* Fs, 2) ./ (vecnorm(Us, 2, 2) .* vecnorm(Fs, 2, 2));
+            testCase.verifyGreaterThan(min(c(good)), 1 - 1e-9);
+            % Each arrow has 8 rows: barb, tip, barb, NaN, barb, tip, barb, NaN.
+            hx = reshape(h.XData, 8, []);
+            hy = reshape(h.YData, 8, []);
+            hz = reshape(h.ZData, 8, []);
+            testCase.assertEqual(size(hx, 2), 342);
+            testCase.verifyTrue(all(isnan(hx([4 8], :)), "all"));
+            tip = [hx(2, :); hy(2, :); hz(2, :)] ./ r.';
+            for k = [1 3 5 7]
+                b = [hx(k, :); hy(k, :); hz(k, :)] ./ r.';
+                barb = vecnorm(tip - b, 2, 1);
+                testCase.verifyEqual(barb, 0.3 * L * ones(size(barb)), AbsTol = 1e-12);
+            end
+            % The tip is the end of the shaft.
+            base = [X(good) Y(good) Z(good)];
+            shaft = [U(good) V(good) W(good)];
+            testCase.verifyEqual(tip.' , (base + shaft) ./ r, AbsTol = 1e-12);
+            % Barbs point back along the shaft.
+            b1 = ([hx(1, :); hy(1, :); hz(1, :)] ./ r.').';
+            back = sum((b1 - tip.') .* (-shaft ./ r), 2);
+            testCase.verifyGreaterThan(min(back), 0);
+            app.showField(false);
+            testCase.verifyEqual(testCase.count(app, "pc-field"), 0);
+            testCase.verifyEqual(testCase.count(app, "pc-field-head"), 0);
+        end
+
+        function theThreeDSearchFindsTheThreeLorenzEquilibria(testCase)
+            app = testCase.makeApp(testCase.Lorenz);
+            app.setWindow([-20 20 -25 25]);
+            app.setZAxis("z");
+            app.setZWindow([0 50]);
+            pts = app.AutoEquilibria;
+            testCase.assertNumElements(pts, 3);
+            c = sqrt(8 / 3 * 27);
+            U = sortrows([pts.U].', 1);
+            testCase.verifyEqual(U, [-c -c 27; 0 0 0; c c 27], AbsTol = 1e-8);
+            types = strings(1, 3);
+            for k = 1:3
+                p = pts(k);
+                cl = p.classify();
+                types(k) = cl.Type;
+                if norm(p.U) < 1e-6
+                    testCase.verifyTrue(startsWith(cl.Type, "saddle ("), cl.Type);
+                    testCase.verifyEqual(cl.Type, "saddle (2 stable, 1 unstable)");
+                else
+                    testCase.verifyTrue(startsWith(cl.Type, "saddle-focus"), cl.Type);
+                end
+            end
+            marks = findobj(app.Axes, "Tag", "pc-auto-equilibrium");
+            testCase.assertNumElements(marks, 3);
+            for k = 1:3
+                testCase.verifyNotEmpty(marks(k).ZData);
+            end
+            labels = findobj(app.Axes, "Tag", "pc-auto-label");
+            testCase.assertNumElements(labels, 3);
+            words = sort(string(arrayfun(@(t) strtrim(t.String), labels, UniformOutput = false)));
+            testCase.verifyEqual(words(:).', ["saddle" "saddle-focus" "saddle-focus"]);
+            for k = 1:3
+                testCase.verifyEqual(size(labels(k).Position), [1 3]);
+            end
+            tbl = findobj(app.Figure, "Tag", "pc-auto-table");
+            testCase.verifyEqual(size(tbl.Data), [3 4]);
+            testCase.verifyEqual(string(tbl.ColumnName(:)).', ["x" "y" "z" "Type"]);
+            % A window that leaves out the two foci keeps the origin only.
+            app.setWindow([-5 5 -5 5]);
+            testCase.verifyNumElements(app.AutoEquilibria, 1);
+            app.setZAxis("(none)");
+            testCase.verifyEqual(size(tbl.Data, 2), 3);
+        end
+
+        function aSessionKeepsTheRunsButNotTheZChoice(testCase)
+            app = testCase.makeApp("@ total=2" + newline + testCase.Lorenz);
+            app.setZAxis("z");
+            app.clickAt3(1, 2, 3);
+            file = fullfile(testCase.Dir, "lorenz.pcsession.json");
+            app.saveSession(file);
+            app.openSession(file);
+            testCase.verifyEqual(app.ZIndex, 0);
+            testCase.verifyEqual(app.Axes.View, [0 90]);
+            testCase.verifyEqual(testCase.count(app, "pc-trajectory"), 1);
+        end
+
+        function changingTheAxesDropsAZThatCollides(testCase)
+            app = testCase.makeApp(testCase.Lorenz);
+            app.setZAxis("z");
+            app.setAxes("x", "z");
+            testCase.verifyEqual(app.ZIndex, 0);
+            testCase.verifyEqual(app.Axes.View, [0 90]);
+            app.setAxes("x", "y");
+            app.setZAxis("z");
+            app.setAxes("y", "x");
+            testCase.verifyEqual(app.ZIndex, 3);
+        end
+
+        function zpNamesTheThirdVariableInANote(testCase)
+            app = testCase.makeApp("@ zp=z" + newline + testCase.Lorenz);
+            testCase.verifyEqual(app.ZIndex, 0);
+            testCase.verifyTrue(any(contains(app.Notes, "zp")));
+            testCase.verifyTrue(any(contains(app.Notes, "z axis")));
+        end
+
+        function threeDDrawsInTheThemeColors(testCase)
+            for thm = ["light" "dark"]
+                app = testCase.makeApp("@ total=1" + newline + testCase.Lorenz);
+                testCase.assumeTrue(isprop(app.Figure, "Theme"), "needs a Theme property");
+                theme(app.Figure, thm);
+                drawnow;
+                app.setZAxis("z");
+                app.setClickMode("Equilibrium");
+                app.clickAt3(8, 8, 25);
+                fg = double(thm == "dark") * [1 1 1];
+                h = findobj(app.Axes, "Tag", "pc-equilibrium-unstable");
+                testCase.assertNumElements(h, 1);
+                testCase.verifyEqual(h.Color, fg, thm);
             end
         end
     end

@@ -65,6 +65,23 @@ classdef PhasePlane < handle
     % goes to the status line. It is off for a model that uses t and in the
     % cobweb view. Click mode "Equilibrium" is separate and unchanged.
     %
+    % 3D view (phase-plane app paragraph of SPEC, "3D view"). For an ODE with three or more variables, the z axis
+    % list ("(none)" by default, or any variable not on the x or y axis) and
+    % the fields "z from" and "z to" switch the axes to view(3) with rotation
+    % (drag, or the axes toolbar). Runs are 3D lines with a start marker,
+    % equilibria sit at their 3D positions, the direction field is a
+    % 7-by-7-by-7 grid of normalized arrows whose heads are built in the
+    % metric where each axis is scaled by its range, and the automatic
+    % search starts Newton's method from a 9-by-9-by-9 grid over the box.
+    % The nullclines are off. A click (a press and a release that stay put,
+    % a drag rotates) starts where the line of sight meets the plane in
+    % which the z variable equals its slice value; clickAt(x, y) does the
+    % same on that plane and clickAt3(x, y, z) starts at a full point.
+    % "(none)" brings back the 2D view. A map has no 3D view. The z choice
+    % is not saved in a session, and @ zp only adds a note that names the
+    % variable (the reader refuses @ zlo and @ zhi, so the z range is set in
+    % the app). The ranges of x and y are one row each: "x from" and "to".
+    %
     % Graphics tags: pc-trajectory, pc-start, pc-equilibrium-stable,
     % pc-equilibrium-unstable, pc-equilibrium-unknown, pc-eigenvector
     % (the eigenvectors of a 2D saddle, unit direction in UserData), pc-field,
@@ -76,13 +93,13 @@ classdef PhasePlane < handle
     % table pc-auto-table.
     %
     % Methods
-    %   clickAt, addTrajectory, findEquilibrium, setParameter, setSlice,
-    %   setAxes, setWindow, setT, setDirection, setClickMode, showField,
+    %   clickAt, clickAt3, clickRay, addTrajectory, findEquilibrium, setParameter, setSlice,
+    %   setAxes, setWindow, setZAxis, setZWindow, setT, setDirection, setClickMode, showField,
     %   showNullclines, showEquilibria, clear, saveSession, openSession, delete
     %
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
-    %   ClickMode, Notes, Status, Figure, Axes, EquilibriaOn, AutoEquilibria,
+    %   ClickMode, Notes, Status, Figure, Axes, EquilibriaOn, AutoEquilibria, ZIndex, ZWindow,
     %   SearchCount
 
     properties (SetAccess = private)
@@ -112,6 +129,10 @@ classdef PhasePlane < handle
         AutoEquilibria (1,:) phasecont.Point = phasecont.Point.empty
         EquilibriaOn (1,1) logical = false
         SearchCount (1,1) double = 0
+        % The variable on the z axis of the 3D view, or 0 for the 2D view,
+        % and the range [zlo zhi] of that axis (phase-plane app paragraph of SPEC, "3D view").
+        ZIndex (1,1) double = 0
+        ZWindow (1,2) double = [-1 1]
     end
 
     properties (Access = private)
@@ -123,11 +144,21 @@ classdef PhasePlane < handle
         NullclinesOn (1,1) logical = false
         % "ode", "map" or "cobweb", from the model (SPEC 8z).
         View (1,1) string = "ode"
+        % True while the axes are set up for the 3D view.
+        Shown3D (1,1) logical = false
+        % The axes CurrentPoint and the figure point of the last button
+        % press in the 3D view; a click is a press and a release that
+        % stay put, and a drag rotates.
+        Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
     end
 
     properties (Constant, Access = private)
         FieldGrid = 20
+        FieldGrid3 = 7
         AutoGrid = 25
+        AutoGrid3 = 9
+        NoZ = "(none)"
+        ThreeDNote = "3D view: the nullclines are off. Drag to rotate; a click starts a run on the plane z = its slice value."
         NullclineGrid = 101
         HmaxDivisor = 500
         CobwebSamples = 401
@@ -191,6 +222,62 @@ classdef PhasePlane < handle
             end
         end
 
+        function tr = clickAt3(app, x, y, z)
+            % TR = CLICKAT3(APP, X, Y, Z) does what a click does in the 3D
+            % view, at the full point (X, Y, Z) of the three plotted
+            % variables: integrates in Click mode "Integrate" and returns
+            % the Trajectory objects, or finds an equilibrium in mode
+            % "Equilibrium" and returns the Point. The other variables take
+            % the slice values. The error phasecont:app:threeD means the
+            % app shows the 2D view.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                x (1,1) {mustBeReal, mustBeFinite}
+                y (1,1) {mustBeReal, mustBeFinite}
+                z (1,1) {mustBeReal, mustBeFinite}
+            end
+            plainNumbers(x, y, z);
+            if app.ZIndex == 0
+                error("phasecont:app:threeD", ...
+                    "clickAt3 needs the 3D view. Choose a variable in the z axis list first.");
+            end
+            x0 = app.startState(double(x), double(y), double(z));
+            if app.ClickMode == "Equilibrium"
+                tr = app.solveEquilibriumFrom(x0);
+            else
+                tr = app.integrateFrom(x0);
+            end
+        end
+
+        function tr = clickRay(app, cp)
+            % TR = CLICKRAY(APP, CP) does what a click in the 3D view does
+            % when the axes' CurrentPoint is CP, a 2-by-3 array holding two
+            % points of the line of sight (as Axes.CurrentPoint does). The
+            % run starts where that line meets the plane in which the z
+            % variable equals its slice value. The error
+            % phasecont:app:parallelRay means the line runs parallel to
+            % that plane.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                cp (2,3) {mustBeReal, mustBeFinite}
+            end
+            if app.ZIndex == 0
+                error("phasecont:app:threeD", ...
+                    "clickRay needs the 3D view. Choose a variable in the z axis list first.");
+            end
+            cp = double(cp);
+            z0 = app.Slice(app.ZIndex);
+            dz = cp(2, 3) - cp(1, 3);
+            if abs(dz) <= 1e-12 * max(1, max(abs(cp(:, 3))))
+                error("phasecont:app:parallelRay", ...
+                    "The line of sight runs parallel to the plane %s = %.6g. Rotate the view and click again.", ...
+                    app.Model.Variables(app.ZIndex), z0);
+            end
+            f = (z0 - cp(1, 3)) / dz;
+            p = cp(1, 1:2) + f * (cp(2, 1:2) - cp(1, 1:2));
+            tr = app.clickAt(p(1), p(2));
+        end
+
         function tr = addTrajectory(app, x, y)
             % TR = ADDTRAJECTORY(APP, X, Y) integrates from the point
             % (X, Y) in the plane, with the other variables at the slice
@@ -209,41 +296,7 @@ classdef PhasePlane < handle
                 tr = app.iterateFrom(x, y);
                 return
             end
-            if isempty(app.T)
-                error("phasecont:app:missingTime", ...
-                    "The model has no @ total. Enter the integration length T first.");
-            end
-            T = app.T;
-            switch app.Direction
-                case "Forward"
-                    spans = {[0 T]};
-                case "Backward"
-                    spans = {[0 -T]};
-                otherwise
-                    spans = {[0 T], [0 -T]};
-            end
-            x0 = app.startState(x, y);
-            % The notes name the ignored @ options and the status line the
-            % early stops, so simulate stays quiet here.
-            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
-                warning("off", "phasecont:simulate:ignoredOption")];
-            restore = onCleanup(@() warning(ws));
-            runs = cell(1, numel(spans));
-            for k = 1:numel(spans)
-                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, ...
-                    Params = app.Params, Hmax = T / app.HmaxDivisor);
-            end
-            tr = [runs{:}];
-            msg = sprintf("Integrated from (%.4g, %.4g) over |t| up to %.4g.", x, y, T);
-            for k = 1:numel(tr)
-                app.Items{end+1} = tr(k);
-                app.drawItem(tr(k));
-                if tr(k).Stop ~= "End"
-                    msg = msg + " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
-                        + " (" + tr(k).Stop + ").";
-                end
-            end
-            app.setStatus(msg);
+            tr = app.integrateFrom(app.startState(x, y));
         end
 
         function pt = findEquilibrium(app, x, y)
@@ -265,16 +318,7 @@ classdef PhasePlane < handle
                 pt = app.fixedPointFrom(x, y);
                 return
             end
-            app.requireAutonomous(true, "equilibrium search");
-            pt = phasecont.equilibrium(app.Model, app.startState(x, y), ...
-                Params = app.Params);
-            app.Items{end+1} = pt;
-            app.drawItem(pt);
-            top = max(real(pt.Eigenvalues));
-            kind = statusWord(pt, top < 0);
-            app.setStatus(sprintf( ...
-                "Equilibrium at (%.6g, %.6g): %s, largest real part %.3g.", ...
-                pt.U(app.XIndex), pt.U(app.YIndex), kind, top) + app.typeText(pt));
+            pt = app.solveEquilibriumFrom(app.startState(x, y));
         end
 
         function setParameter(app, name, value)
@@ -340,9 +384,16 @@ classdef PhasePlane < handle
             app.XIndex = ix;
             app.YIndex = iy;
             app.Window = app.defaultWindow(ix, iy);
+            msg = sprintf("Plotting %s against %s.", yname, xname);
+            if app.ZIndex == ix || app.ZIndex == iy
+                % The z variable is now on a plotted axis.
+                app.ZIndex = 0;
+                app.updateThreeDNote();
+                msg = msg + " The z axis is off, since that variable is on a plotted axis.";
+            end
             app.refreshControls();
             app.redraw();
-            app.setStatus(sprintf("Plotting %s against %s.", yname, xname));
+            app.setStatus(msg);
             app.updateEquilibria(false);
         end
 
@@ -369,6 +420,65 @@ classdef PhasePlane < handle
                     app.drawEigenvectors(app.Items{k});
                 end
             end
+            app.updateEquilibria(false);
+        end
+
+        function setZAxis(app, name)
+            % SETZAXIS(APP, NAME) shows the 3D view with the variable NAME
+            % on the z axis, or the 2D view for NAME = "(none)". The
+            % variable must differ from the two plotted ones, and the 3D
+            % view needs an ODE with three or more variables. In the 3D
+            % view the axes show view(3) with rotation, runs are 3D lines,
+            % the direction field is a 7-by-7-by-7 grid, the automatic
+            % equilibrium search uses a 9-by-9-by-9 grid of starts over the
+            % box, and the nullclines are off. The range of the z axis is
+            % Init +/- max(1, |Init|) of that variable until setZWindow
+            % sets it. The z choice is not saved in a session.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                name (1,1) string
+            end
+            if name == app.NoZ
+                if app.ZIndex == 0
+                    return
+                end
+                app.ZIndex = 0;
+                app.afterZChange("Back to the 2D view.");
+                return
+            end
+            app.requireThreeDPossible();
+            idx = app.variableIndex(name);
+            if idx == app.XIndex || idx == app.YIndex
+                error("phasecont:app:sameAxes", ...
+                    "The z axis needs a variable that is not on the x or y axis.");
+            end
+            if idx ~= app.ZIndex
+                app.ZWindow = app.defaultZWindow(idx);
+            end
+            app.ZIndex = idx;
+            app.afterZChange(sprintf("3D view with %s on the z axis.", name));
+        end
+
+        function setZWindow(app, range)
+            % SETZWINDOW(APP, [ZLO ZHI]) sets the range of the z axis of
+            % the 3D view. It changes the display only, and the automatic
+            % search looks in the box it makes.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                range (1,2) {mustBeReal, mustBeFinite}
+            end
+            plainNumbers(range);
+            range = double(range);
+            if range(1) >= range(2)
+                error("phasecont:app:badWindow", "The view needs zlo < zhi.");
+            end
+            if app.ZIndex == 0
+                error("phasecont:app:threeD", ...
+                    "There is no z range in the 2D view. Choose a variable in the z axis list first.");
+            end
+            app.ZWindow = range;
+            app.refreshControls();
+            app.redrawBackground();
             app.updateEquilibria(false);
         end
 
@@ -444,6 +554,10 @@ classdef PhasePlane < handle
             end
             if on && app.View == "cobweb"
                 error("phasecont:app:mapModel", cobwebOnlyText());
+            end
+            if on && app.ZIndex > 0
+                error("phasecont:app:threeD", ...
+                    "The 3D view has no nullclines. Choose (none) in the z axis list for them.");
             end
             app.requireAutonomous(on, "nullclines");
             app.NullclinesOn = on;
@@ -615,6 +729,18 @@ classdef PhasePlane < handle
                         + "The nullclines and the fixed points need an autonomous model.";
                 end
             end
+            % The 2D view is the start. @ zp names the variable of the z axis
+            % of XPP's 3D view; the app takes it from the list instead.
+            app.ZIndex = 0;
+            if app.View == "ode" && isfield(o, "zp") && n >= 3
+                hz = find(strcmpi(m.Variables, o.zp), 1);
+                if isempty(hz)
+                    notes(end+1, 1) = "@ zp = " + o.zp + " is not a variable.";
+                elseif hz ~= ix && hz ~= iy
+                    notes(end+1, 1) = "The model sets @ zp = " + o.zp ...
+                        + ". Choose " + m.Variables(hz) + " in the z axis list for the 3D view.";
+                end
+            end
             app.Notes = notes;
             app.FieldOn = false;
             app.NullclinesOn = false;
@@ -720,10 +846,137 @@ classdef PhasePlane < handle
             end
         end
 
-        function x0 = startState(app, x, y)
+        function pt = solveEquilibriumFrom(app, x0)
+            % Newton's method from the full start state X0, drawn and
+            % reported.
+            app.requireAutonomous(true, "equilibrium search");
+            pt = phasecont.equilibrium(app.Model, x0, Params = app.Params);
+            app.Items{end+1} = pt;
+            app.drawItem(pt);
+            top = max(real(pt.Eigenvalues));
+            kind = statusWord(pt, top < 0);
+            app.setStatus(sprintf( ...
+                "Equilibrium at %s: %s, largest real part %.3g.", ...
+                app.coordText(pt.U, "%.6g"), kind, top) + app.typeText(pt));
+        end
+
+        function text = coordText(app, u, fmt)
+            % "(x, y)" or "(x, y, z)" of the plotted variables of the
+            % state U, at 6 significant digits for a point and 4 for a start.
+            idx = [app.XIndex app.YIndex];
+            if app.ZIndex > 0
+                idx(end+1) = app.ZIndex;
+            end
+            text = "(" + strjoin(compose(fmt, u(idx).'), ", ") + ")";
+        end
+
+        function requireThreeDPossible(app)
+            if app.View ~= "ode" || numel(app.Model.Variables) < 3
+                error("phasecont:app:threeD", ...
+                    "The 3D view needs an ODE with three or more variables.");
+            end
+        end
+
+        function w = defaultZWindow(app, idx)
+            c = app.Slice(idx);
+            r = max(1, abs(c));
+            w = [c - r, c + r];
+        end
+
+        function afterZChange(app, msg)
+            % Redraw after the z axis changed: the nullclines go off in the
+            % 3D view, the notes follow the view, and the search runs again.
+            if app.ZIndex > 0
+                app.NullclinesOn = false;
+            end
+            app.updateThreeDNote();
+            app.refreshControls();
+            app.redraw();
+            app.setStatus(msg);
+            app.updateEquilibria(false);
+        end
+
+        function updateThreeDNote(app)
+            % The 3D note is in Notes while the 3D view is shown.
+            app.Notes(app.Notes == app.ThreeDNote) = [];
+            if app.ZIndex > 0
+                app.Notes(end+1, 1) = app.ThreeDNote;
+            end
+        end
+
+        function syncView(app)
+            % Set the axes up for the 2D or the 3D view when the view
+            % changed, and keep the z limits and label of the 3D view.
+            ax = app.Axes;
+            on = app.ZIndex > 0;
+            if on ~= app.Shown3D
+                if on
+                    view(ax, 3);
+                    ax.PlotBoxAspectRatio = [1 1 1];
+                    ax.Interactions = [rotateInteraction zoomInteraction];
+                    ax.Toolbar.Visible = "on";
+                else
+                    view(ax, 2);
+                    ax.PlotBoxAspectRatioMode = "auto";
+                    ax.ZLimMode = "auto";
+                    zlabel(ax, "");
+                    ax.Interactions = [];
+                    ax.Toolbar.Visible = "off";
+                end
+                app.Shown3D = on;
+            end
+            if on
+                ax.ZLim = app.ZWindow;
+                zlabel(ax, app.Model.Variables(app.ZIndex));
+            end
+        end
+
+        function tr = integrateFrom(app, x0)
+            % Integrate from the full start state X0 in the chosen
+            % direction and draw the path.
+            if isempty(app.T)
+                error("phasecont:app:missingTime", ...
+                    "The model has no @ total. Enter the integration length T first.");
+            end
+            T = app.T;
+            switch app.Direction
+                case "Forward"
+                    spans = {[0 T]};
+                case "Backward"
+                    spans = {[0 -T]};
+                otherwise
+                    spans = {[0 T], [0 -T]};
+            end
+            % The notes name the ignored @ options and the status line the
+            % early stops, so simulate stays quiet here.
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            runs = cell(1, numel(spans));
+            for k = 1:numel(spans)
+                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, ...
+                    Params = app.Params, Hmax = T / app.HmaxDivisor);
+            end
+            tr = [runs{:}];
+            msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
+            for k = 1:numel(tr)
+                app.Items{end+1} = tr(k);
+                app.drawItem(tr(k));
+                if tr(k).Stop ~= "End"
+                    msg = msg + " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
+                        + " (" + tr(k).Stop + ").";
+                end
+            end
+            app.setStatus(msg);
+        end
+
+        function x0 = startState(app, x, y, z)
             x0 = app.Slice;
             x0(app.XIndex) = x;
             x0(app.YIndex) = y;
+            if nargin > 3
+                x0(app.ZIndex) = z;
+            end
         end
 
         function tr = iterateFrom(app, x, y)
@@ -931,12 +1184,24 @@ classdef PhasePlane < handle
             % One phasecont.equilibria call from a grid of AutoGrid^2
             % starts over the window, the other variables at the slice
             % values. Only the points inside the window are kept.
-            g = app.AutoGrid;
             w = app.Window;
-            [X, Y] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g));
-            X0 = repmat(app.Slice, 1, g * g);
-            X0(app.XIndex, :) = X(:).';
-            X0(app.YIndex, :) = Y(:).';
+            if app.ZIndex > 0
+                % The 3D view: AutoGrid3^3 starts over the box.
+                g = app.AutoGrid3;
+                zw = app.ZWindow;
+                [X, Y, Z] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g), ...
+                    linspace(zw(1), zw(2), g));
+                X0 = repmat(app.Slice, 1, g ^ 3);
+                X0(app.XIndex, :) = X(:).';
+                X0(app.YIndex, :) = Y(:).';
+                X0(app.ZIndex, :) = Z(:).';
+            else
+                g = app.AutoGrid;
+                [X, Y] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g));
+                X0 = repmat(app.Slice, 1, g * g);
+                X0(app.XIndex, :) = X(:).';
+                X0(app.YIndex, :) = Y(:).';
+            end
             pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
             if isempty(pts)
                 return
@@ -944,7 +1209,16 @@ classdef PhasePlane < handle
             U = [pts.U];
             x = U(app.XIndex, :);
             y = U(app.YIndex, :);
-            pts = pts(x >= w(1) & x <= w(2) & y >= w(3) & y <= w(4));
+            % A point on the edge of the box counts as inside: Newton lands
+            % on the origin as 1e-16, which an exact comparison with 0 drops.
+            e = 1e-9 * [w(2) - w(1), w(4) - w(3)];
+            inside = x >= w(1) - e(1) & x <= w(2) + e(1) & y >= w(3) - e(2) & y <= w(4) + e(2);
+            if app.ZIndex > 0
+                z = U(app.ZIndex, :);
+                ez = 1e-9 * (app.ZWindow(2) - app.ZWindow(1));
+                inside = inside & z >= app.ZWindow(1) - ez & z <= app.ZWindow(2) + ez;
+            end
+            pts = pts(inside);
         end
 
         function drawAuto(app)
@@ -960,11 +1234,10 @@ classdef PhasePlane < handle
                 bg = "none";
             end
             for pt = app.AutoEquilibria
-                x = pt.U(app.XIndex);
-                y = pt.U(app.YIndex);
+                c = app.coords(pt.U);
                 stable = app.stableOf(pt);
                 if isempty(stable)
-                    line(ax, x, y, Marker = "x", MarkerSize = 9, LineWidth = 1.5, ...
+                    line(ax, c{:}, Marker = "x", MarkerSize = 9, LineWidth = 1.5, ...
                         LineStyle = "none", Color = fg, ...
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 else
@@ -972,11 +1245,11 @@ classdef PhasePlane < handle
                     if stable
                         face = fg;
                     end
-                    line(ax, x, y, Marker = "o", MarkerSize = 9, LineWidth = 1.5, ...
+                    line(ax, c{:}, Marker = "o", MarkerSize = 9, LineWidth = 1.5, ...
                         LineStyle = "none", Color = fg, MarkerFaceColor = face, ...
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
-                text(ax, x, y, "  " + app.autoLabelOf(pt), Color = fg, ...
+                text(ax, c{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
                     BackgroundColor = bg, Margin = 1, FontSize = 10, ...
                     HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
@@ -1029,15 +1302,23 @@ classdef PhasePlane < handle
             % The list in the left panel: the two plotted coordinates and
             % the type of each point.
             tbl = app.Ui.AutoTable;
-            tbl.ColumnName = {char(app.Model.Variables(app.XIndex)), ...
-                char(app.Model.Variables(app.YIndex)), 'Type'};
+            idx = app.plottedIndices();
+            nc = numel(idx);
+            names = cellstr(app.Model.Variables(idx));
+            tbl.ColumnName = [names(:).', {'Type'}];
+            if nc == 3
+                tbl.ColumnWidth = {55, 55, 55, 'auto'};
+            else
+                tbl.ColumnWidth = {70, 70, 'auto'};
+            end
             k = numel(app.AutoEquilibria);
-            data = cell(k, 3);
+            data = cell(k, nc + 1);
             for j = 1:k
                 pt = app.AutoEquilibria(j);
-                data{j, 1} = pt.U(app.XIndex);
-                data{j, 2} = pt.U(app.YIndex);
-                data{j, 3} = char(app.autoTypeOf(pt));
+                for c = 1:nc
+                    data{j, c} = pt.U(idx(c));
+                end
+                data{j, nc + 1} = char(app.autoTypeOf(pt));
             end
             tbl.Data = data;
         end
@@ -1085,14 +1366,15 @@ classdef PhasePlane < handle
                     MarkerSize = 5, Color = color, MarkerFaceColor = color, ...
                     Tag = "pc-start", PickableParts = "none");
             elseif isa(it, "phasecont.Trajectory")
-                h = plot(it, Parent = ax, Var = [app.XIndex app.YIndex]);
+                h = plot(it, Parent = ax, Var = app.plottedIndices());
                 set(h, PickableParts = "none");
             elseif isa(it, "phasecont.Point")
                 ev = it.Eigenvalues;
                 if isempty(ev) || ~all(isfinite(ev))
                     % No usable eigenvalues: say so with a cross, since an
                     % empty list would otherwise count as "all stable".
-                    line(ax, it.U(app.XIndex), it.U(app.YIndex), Marker = "x", ...
+                    c = app.coords(it.U);
+                    line(ax, c{:}, Marker = "x", ...
                         MarkerSize = 8, LineStyle = "none", Color = inkOf(ax), ...
                         Tag = "pc-equilibrium-unknown", PickableParts = "none");
                     return
@@ -1119,20 +1401,43 @@ classdef PhasePlane < handle
                     tag = "pc-equilibrium-unstable";
                     face = "none";
                 end
-                line(ax, it.U(app.XIndex), it.U(app.YIndex), Marker = "o", ...
+                c = app.coords(it.U);
+                line(ax, c{:}, Marker = "o", ...
                     MarkerSize = 8, LineStyle = "none", Color = inkOf(ax), ...
                     MarkerFaceColor = face, Tag = tag, PickableParts = "none");
                 app.drawEigenvectors(it);
             end
         end
 
+        function idx = plottedIndices(app)
+            % The variables on the axes: x and y, and z in the 3D view.
+            idx = [app.XIndex app.YIndex];
+            if app.ZIndex > 0
+                idx(end+1) = app.ZIndex;
+            end
+        end
+
+        function c = coords(app, u)
+            % The plotted coordinates of the state U as a cell, for
+            % line(ax, c{:}): {x, y} or, in the 3D view, {x, y, z}.
+            idx = app.plottedIndices();
+            c = num2cell(u(idx));
+        end
+
         function redrawBackground(app)
             ax = app.Axes;
+            app.syncView();
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
             delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal)$"));
             if app.View == "cobweb"
                 app.drawCobwebBackground();
+                return
+            end
+            if app.ZIndex > 0
+                if app.FieldOn
+                    app.drawField3();
+                end
                 return
             end
             if app.NullclinesOn
@@ -1141,6 +1446,76 @@ classdef PhasePlane < handle
             if app.FieldOn
                 app.drawField();
             end
+        end
+
+        function drawField3(app)
+            % The direction field of the 3D view: normalized arrows on a
+            % 7-by-7-by-7 grid of the box, the other variables at the slice
+            % values. The shafts are one quiver3 (Tag pc-field, no heads).
+            % The heads are one line (Tag pc-field-head) built in the
+            % metric where each axis is scaled by its range, as in the 2D
+            % field: each arrow has four barbs, each 0.3 of its shaft long
+            % and 25 degrees off it, in two planes at right angles, so the
+            % head reads from every azimuth. Rows per arrow: barb, tip,
+            % barb, NaN, barb, tip, barb, NaN.
+            ax = app.Axes;
+            g = app.FieldGrid3;
+            ix = app.XIndex;
+            iy = app.YIndex;
+            iz = app.ZIndex;
+            w = [app.Window app.ZWindow];
+            r = [w(2) - w(1), w(4) - w(3), w(6) - w(5)];
+            [X, Y, Z] = meshgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g), ...
+                linspace(w(5), w(6), g));
+            S = repmat(app.Slice, 1, numel(X));
+            S(ix, :) = X(:).';
+            S(iy, :) = Y(:).';
+            S(iz, :) = Z(:).';
+            F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
+            s = [F(ix, :); F(iy, :); F(iz, :)] ./ r.';
+            len = sqrt(sum(s .^ 2, 1));
+            good = isfinite(len) & len > 0;
+            u = zeros(3, numel(len));
+            u(:, good) = s(:, good) ./ len(good);
+            L = 0.8 / (g - 1);
+            shaft = u .* (L * r.');
+            h = quiver3(ax, X, Y, Z, reshape(shaft(1, :), size(X)), ...
+                reshape(shaft(2, :), size(X)), reshape(shaft(3, :), size(X)), ...
+                AutoScale = "off", ShowArrowHead = "off", Color = [0.55 0.55 0.55], ...
+                Tag = "pc-field", PickableParts = "none");
+            app.sendToBottom(h);
+            % A unit vector p normal to u, from the axis u points along least,
+            % and q = u x p, complete the frame of the head.
+            ug = u(:, good);
+            [~, least] = min(abs(ug), [], 1);
+            e = zeros(size(ug));
+            e(sub2ind(size(e), least, 1:size(ug, 2))) = 1;
+            p = e - sum(e .* ug, 1) .* ug;
+            p = p ./ sqrt(sum(p .^ 2, 1));
+            q = cross(ug, p, 1);
+            base = [X(:).'; Y(:).'; Z(:).'];
+            tip = base(:, good) + shaft(:, good);
+            a = 25;
+            dirs = {p, -p, q, -q};
+            hx = NaN(8, nnz(good));
+            hy = NaN(8, nnz(good));
+            hz = NaN(8, nnz(good));
+            for k = 1:4
+                row = [1 3 5 7];  % the barbs
+                b = -0.3 * L * (cosd(a) * ug + sind(a) * dirs{k});
+                pos = tip + b .* r.';
+                hx(row(k), :) = pos(1, :);
+                hy(row(k), :) = pos(2, :);
+                hz(row(k), :) = pos(3, :);
+            end
+            for k = [2 6]
+                hx(k, :) = tip(1, :);
+                hy(k, :) = tip(2, :);
+                hz(k, :) = tip(3, :);
+            end
+            hh = line(ax, hx(:), hy(:), hz(:), Color = [0.55 0.55 0.55], ...
+                Tag = "pc-field-head", PickableParts = "none");
+            app.sendToBottom(hh);
         end
 
         function drawCobwebBackground(app)
@@ -1312,14 +1687,38 @@ classdef PhasePlane < handle
                 ValueChangedFcn = @(~, ~) app.onClickMode());
             place(uilabel(left, Text = "Click"), 5, 1);
             place(ui.ModeDrop, 5, 2);
-            names = ["XLo" "XHi" "YLo" "YHi"];
-            texts = ["x from" "x to" "y from" "y to"];
-            for k = 1:4
-                ui.(names(k)) = uieditfield(left, "numeric", ...
+            % One row for each range (from, to), so the z axis list and
+            % the z range fit above the slice table, which stays in row 13.
+            ranges = {"x", 6, "XLo", "XHi", "pc-x-range"; ...
+                "y", 7, "YLo", "YHi", "pc-y-range"};
+            for k = 1:2
+                row = uigridlayout(left, [1 3]);
+                row.ColumnWidth = {"1x", 22, "1x"};
+                row.Padding = [0 0 0 0];
+                row.ColumnSpacing = 2;
+                place(row, ranges{k, 2}, 2);
+                place(uilabel(left, Text = ranges{k, 1} + " from"), ranges{k, 2}, 1);
+                ui.(ranges{k, 3}) = uieditfield(row, "numeric", ...
                     ValueChangedFcn = @(~, ~) app.onWindowChanged());
-                place(uilabel(left, Text = texts(k)), 5 + k, 1);
-                place(ui.(names(k)), 5 + k, 2);
+                uilabel(row, Text = "to", HorizontalAlignment = "center");
+                ui.(ranges{k, 4}) = uieditfield(row, "numeric", ...
+                    ValueChangedFcn = @(~, ~) app.onWindowChanged());
             end
+            ui.ZDrop = uidropdown(left, Items = {char(app.NoZ)}, Tag = "pc-z-axis", ...
+                ValueChangedFcn = @(~, ~) app.onZAxis());
+            place(uilabel(left, Text = "z axis"), 8, 1);
+            place(ui.ZDrop, 8, 2);
+            zrow = uigridlayout(left, [1 3]);
+            zrow.ColumnWidth = {"1x", 22, "1x"};
+            zrow.Padding = [0 0 0 0];
+            zrow.ColumnSpacing = 2;
+            place(zrow, 9, 2);
+            place(uilabel(left, Text = "z from"), 9, 1);
+            ui.ZLo = uieditfield(zrow, "numeric", Tag = "pc-z-from", ...
+                ValueChangedFcn = @(~, ~) app.onZWindowChanged());
+            uilabel(zrow, Text = "to", HorizontalAlignment = "center");
+            ui.ZHi = uieditfield(zrow, "numeric", Tag = "pc-z-to", ...
+                ValueChangedFcn = @(~, ~) app.onZWindowChanged());
             ui.FieldBox = uicheckbox(left, Text = "Direction field", ...
                 ValueChangedFcn = @(~, ~) app.onField());
             place(ui.FieldBox, 10, [1 2]);
@@ -1393,6 +1792,25 @@ classdef PhasePlane < handle
             ui.XHi.Value = app.Window(2);
             ui.YLo.Value = app.Window(3);
             ui.YHi.Value = app.Window(4);
+            % The z axis list: (none) and the variables off the x and y axes.
+            canZ = app.View == "ode" && numel(vars) >= 3;
+            zNames = vars(setdiff(1:numel(vars), [app.XIndex app.YIndex], "stable"));
+            ui.ZDrop.Items = [{char(app.NoZ)}, zNames(:).'];
+            if app.ZIndex > 0
+                ui.ZDrop.Value = vars{app.ZIndex};
+            else
+                ui.ZDrop.Value = char(app.NoZ);
+            end
+            ui.ZDrop.Enable = canZ;
+            if canZ
+                ui.ZDrop.Tooltip = "Choose a variable for a 3D view; (none) gives the 2D view.";
+            else
+                ui.ZDrop.Tooltip = "The 3D view needs an ODE with three or more variables.";
+            end
+            ui.ZLo.Value = app.ZWindow(1);
+            ui.ZHi.Value = app.ZWindow(2);
+            ui.ZLo.Enable = app.ZIndex > 0;
+            ui.ZHi.Enable = app.ZIndex > 0;
             ui.FieldBox.Value = app.FieldOn;
             ui.NullBox.Value = app.NullclinesOn;
             ui.AutoBox.Value = app.EquilibriaOn;
@@ -1407,7 +1825,12 @@ classdef PhasePlane < handle
             ui.XDrop.Enable = app.View ~= "cobweb";
             ui.YDrop.Enable = app.View ~= "cobweb";
             ui.FieldBox.Enable = ode && auto;
-            ui.NullBox.Enable = app.View ~= "cobweb" && auto;
+            ui.NullBox.Enable = app.View ~= "cobweb" && auto && app.ZIndex == 0;
+            if app.ZIndex > 0
+                ui.NullBox.Text = 'Nullclines (not in 3D)';
+            else
+                ui.NullBox.Text = 'Nullclines';
+            end
             ui.AutoBox.Enable = app.autoApplicable();
             if app.View == "cobweb"
                 ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
@@ -1451,7 +1874,47 @@ classdef PhasePlane < handle
 
         function onClick(app)
             cp = app.Axes.CurrentPoint;
+            if app.ZIndex > 0
+                % A press in the 3D view may start a rotation. Remember the
+                % ray and the pointer; the release decides.
+                app.Press = struct("Ray", cp, "Pixel", app.pointerPixel());
+                app.Figure.WindowButtonUpFcn = @(~, ~) app.onRelease();
+                return
+            end
             app.guard(@() app.clickAt(cp(1, 1), cp(1, 2)));
+        end
+
+        function onRelease(app)
+            % The release after a press in the 3D view: a click when the
+            % pointer stayed within 4 pixels, else a rotation.
+            if isempty(app.Figure) || ~isvalid(app.Figure)
+                return
+            end
+            app.Figure.WindowButtonUpFcn = [];
+            moved = norm(app.pointerPixel() - app.Press.Pixel);
+            if app.ZIndex > 0 && moved <= 4
+                ray = app.Press.Ray;
+                app.guard(@() app.clickRay(ray));
+            end
+        end
+
+        function p = pointerPixel(app)
+            % The pointer position in the figure, in pixels; [0 0] when the
+            % figure does not report it (a click then counts as a click).
+            p = [0 0];
+            try
+                p = double(app.Figure.CurrentPoint(1, 1:2));
+            catch
+            end
+        end
+
+        function onZAxis(app)
+            app.guard(@() app.setZAxis(string(app.Ui.ZDrop.Value)));
+        end
+
+        function onZWindowChanged(app)
+            ui = app.Ui;
+            app.guard(@() app.setZWindow([ui.ZLo.Value ui.ZHi.Value]));
         end
 
         function onAxesChanged(app)

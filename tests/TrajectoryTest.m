@@ -274,6 +274,46 @@ classdef TrajectoryTest < matlab.unittest.TestCase
             testCase.verifyEqual(ax.ColorOrderIndex, 3);
         end
 
+        function plotDrawsAThreeDLineForThreeNames(testCase)
+            m = testCase.model("x'=-x" + newline + "y'=-2*y" + newline + "z'=-3*z" ...
+                + newline + "init x=1,y=1,z=1" + newline + "done" + newline);
+            tr = phasecont.simulate(m, [1 2 3], [0 2]);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            ax = axes(f);
+            h = plot(tr, Var = ["x" "y" "z"], Parent = ax);
+            testCase.verifyNumElements(h, 2);
+            line = findobj(ax, "Tag", "pc-trajectory");
+            testCase.assertNumElements(line, 1);
+            testCase.verifyEqual(line.XData(:), tr.X(:, 1));
+            testCase.verifyEqual(line.YData(:), tr.X(:, 2));
+            testCase.verifyEqual(line.ZData(:), tr.X(:, 3));
+            start = findobj(ax, "Tag", "pc-start");
+            testCase.assertNumElements(start, 1);
+            testCase.verifyEqual([start.XData start.YData start.ZData], [1 2 3]);
+            testCase.verifyEqual(string([ax.XLabel.String ax.YLabel.String ax.ZLabel.String]), "xyz");
+            testCase.verifyEqual(ax.View, [-37.5 30]);
+            % Indices work too, and the order picks the axes.
+            delete(h);
+            h = plot(tr, Var = [3 1 2], Parent = ax);
+            line = findobj(ax, "Tag", "pc-trajectory");
+            testCase.verifyEqual(line.XData(:), tr.X(:, 3));
+            testCase.verifyEqual(line.ZData(:), tr.X(:, 2));
+        end
+
+        function plotRejectsThreeNamesThatAreNotThreeVariables(testCase)
+            m = testCase.model("x'=-x" + newline + "y'=-2*y" + newline + "z'=-3*z" ...
+                + newline + "init x=1,y=1,z=1" + newline + "done" + newline);
+            tr = phasecont.simulate(m, [1 2 3], [0 1]);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            ax = axes(f);
+            testCase.verifyError(@() plot(tr, Var = ["x" "y" "x"], Parent = ax), ...
+                "phasecont:model:unknownVariable");
+            testCase.verifyError(@() plot(tr, Var = ["x" "y" "z" "x"], Parent = ax), ...
+                "phasecont:model:unknownVariable");
+        end
+
         function plotRejectsAnUnknownVariable(testCase)
             m = testCase.model(testCase.Rotation);
             tr = phasecont.simulate(m, [1 0], [0 1]);
