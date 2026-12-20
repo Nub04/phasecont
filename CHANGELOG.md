@@ -4,7 +4,7 @@
 
 ### Added
 
-- PhaseCont Studio, in progress. `phasecont.app.Studio` opens one window with the layout of the planned app: a toolbar, the Model, Parameters and Slice panels, the Plane (2D and 3D tabs) and Points panels, the Diagram, and Run, Ensemble and Fit tabs. The panels are empty for now. `Theme` is "auto", "light" or "dark" (`setTheme`), `Visible="off"` builds it hidden, and `delete` frees the window. The package registers the launcher `PhaseContStudio.m` in the Apps gallery through `AppGalleryFiles`; the gallery shows the generic app icon and the file name as the label. docs/SPEC.md section 8ao.
+- PhaseCont Studio, in progress. `phasecont.app.Studio` opens one window with a toolbar, the Model, Parameters and Slice panels, the Plane (2D and 3D tabs) and Points panels, the Diagram, Run, Ensemble and Fit tabs, and a LaTeX tab. The model editor, the phase plane and the LaTeX studio are panels of it: `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` now open Studio on their panel, with the same methods and properties. A model that the editor checks opens in the plane of the same window. The 3D view has a "Pop out" button (`PhasePlane.popOut`) that copies it into a plain figure. The Diagram, Run, Ensemble and Fit panels are notes for now. `Theme` is "auto", "light" or "dark" (`setTheme`), `Visible="off"` builds it hidden, and `delete` frees the window. The package registers the launcher `PhaseContStudio.m` in the Apps gallery through `AppGalleryFiles`; the gallery shows the generic app icon and the file name as the label. docs/SPEC.md section 8ao.
 
 ## 1.0.2 (unreleased)
 

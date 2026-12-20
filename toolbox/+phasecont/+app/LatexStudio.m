@@ -53,11 +53,19 @@ classdef LatexStudio < handle
         % The file that Open or Save last used, or "".
         File (1,1) string = ""
         Status (1,1) string = ""
-        Figure = []
+    end
+
+    properties (Dependent, SetAccess = private)
+        % The uifigure of the Studio window.
+        Figure
     end
 
     properties (Access = private)
         Ui (1,1) struct = struct()
+        % The Studio window that holds the studio, and whether the studio
+        % made it (the command phasecont.app.LatexStudio does).
+        Studio = []
+        OwnsStudio (1,1) logical = false
         Executable (1,1) string = ""
         Timeout (1,1) double = Inf
         Opener = []
@@ -69,9 +77,19 @@ classdef LatexStudio < handle
     end
 
     methods
+        function f = get.Figure(app)
+            if isempty(app.Studio) || ~isvalid(app.Studio)
+                f = [];
+            else
+                f = app.Studio.Figure;
+            end
+        end
+
         function app = LatexStudio(options)
-            % APP = LatexStudio builds the window. Visible = "off" builds it
-            % without showing it. Executable is the path of latexmk, and
+            % APP = LatexStudio opens a phasecont.app.Studio with the LaTeX
+            % panel live and shown. Visible = "off" builds the window without
+            % showing it. Studio is for the Studio itself, which builds its
+            % own LaTeX panel into its window. Executable is the path of latexmk, and
             % Opener is a function handle that takes the PDF path, both for
             % tests and for a TeX install that is not on the path. Timeout is
             % the number of seconds that one Compile may take, Inf for no
@@ -81,6 +99,7 @@ classdef LatexStudio < handle
                 options.Executable (1,1) string = ""
                 options.Timeout (1,1) double {mustBePositive} = Inf
                 options.Opener = []
+                options.Studio = []
             end
             if ~isempty(options.Opener) && ~isa(options.Opener, "function_handle")
                 error("phasecont:app:badOpener", ...
@@ -93,7 +112,22 @@ classdef LatexStudio < handle
             else
                 app.Opener = options.Opener;
             end
-            app.buildUi(options.Visible);
+            if isempty(options.Studio)
+                st = phasecont.app.Studio(Visible = options.Visible, Live = string.empty(1, 0));
+                app.OwnsStudio = true;
+            else
+                st = options.Studio;
+            end
+            app.Studio = st;
+            try
+                app.buildUi();
+            catch err
+                app.dropStudio();
+                rethrow(err);
+            end
+            if app.OwnsStudio
+                st.show("LaTeX");
+            end
             app.newDocument();
             app.refreshBranches();
             app.setStatus("Set Digits, then insert a figure or a table, or click Compile.");
@@ -300,10 +334,9 @@ classdef LatexStudio < handle
         end
 
         function delete(app)
-            % Close the window and remove the build folders it made.
-            if ~isempty(app.Figure) && isvalid(app.Figure)
-                delete(app.Figure);
-            end
+            % Close the window when the studio opened it, else take the
+            % studio out of the Studio window. Remove the build folders it made.
+            app.dropStudio();
             app.removeMade("");
         end
     end
@@ -477,11 +510,10 @@ classdef LatexStudio < handle
 
         % ---- window ----
 
-        function buildUi(app, visible)
-            fig = uifigure(Visible = visible, Name = "PhaseCont LaTeX studio", ...
-                Position = [100 100 1100 720]);
-            fig.CloseRequestFcn = @(~, ~) delete(app);
-            root = uigridlayout(fig, [4 1]);
+        function buildUi(app)
+            % Build the studio into the LaTeX tab of the Studio window.
+            host = app.Studio.claim("LaTeX", app);
+            root = uigridlayout(host.Tab, [4 1]);
             root.RowHeight = {32, "1x", 170, 36};
             ui = struct();
 
@@ -539,7 +571,23 @@ classdef LatexStudio < handle
             ui.StatusLabel.Layout.Row = 4;
 
             app.Ui = ui;
-            app.Figure = fig;
+        end
+
+        function dropStudio(app)
+            % Leave the Studio window: close it when the studio opened it,
+            % else give the LaTeX panel back to its note.
+            st = app.Studio;
+            own = app.OwnsStudio;
+            app.Studio = [];
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            if own
+                st.unregister("LaTeX", app);
+                delete(st);
+            else
+                st.release("LaTeX", app);
+            end
         end
 
         % ---- callbacks ----

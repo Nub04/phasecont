@@ -48,11 +48,19 @@ classdef ModelEditor < handle
         % "Equations", "Table" or "Source"
         Tab (1,1) string = "Equations"
         Status (1,1) string = ""
-        Figure = []
+    end
+
+    properties (Dependent, SetAccess = private)
+        % The uifigure of the Studio window.
+        Figure
     end
 
     properties (Access = private)
         Ui (1,1) struct = struct()
+        % The Studio window that holds the editor, and whether the editor
+        % made it (the command phasecont.app.ModelEditor does).
+        Studio = []
+        OwnsStudio (1,1) logical = false
         % Name used in diagnostics for the Source tab.
         SourceName (1,1) string = "source.ode"
         % The uitable row of each row that the last build kept (a blank row
@@ -63,13 +71,36 @@ classdef ModelEditor < handle
     end
 
     methods
+        function f = get.Figure(app)
+            if isempty(app.Studio) || ~isvalid(app.Studio)
+                f = [];
+            else
+                f = app.Studio.Figure;
+            end
+        end
+
         function app = ModelEditor(options)
-            % APP = ModelEditor builds the window. Visible = "off" builds
-            % it without showing it.
+            % APP = ModelEditor opens a phasecont.app.Studio with the model
+            % panel live and builds the editor into it. Visible = "off"
+            % builds the window without showing it. Studio is for the
+            % Studio itself, which builds its own editor into its window.
             arguments
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
+                options.Studio = []
             end
-            app.buildUi(options.Visible);
+            if isempty(options.Studio)
+                st = phasecont.app.Studio(Visible = options.Visible, Live = string.empty(1, 0));
+                app.OwnsStudio = true;
+            else
+                st = options.Studio;
+            end
+            app.Studio = st;
+            try
+                app.buildUi();
+            catch err
+                app.dropStudio();
+                rethrow(err);
+            end
             app.setStatus("Enter equations, then click Check.");
         end
 
@@ -176,6 +207,7 @@ classdef ModelEditor < handle
             app.setStatus(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
                 numel(m.Variables), join(m.Variables, ", "), ...
                 numel(m.Parameters)));
+            app.shareModel(m);
             ok = true;
         end
 
@@ -249,9 +281,11 @@ classdef ModelEditor < handle
         end
 
         function pp = openPhasePlane(app, options)
-            % PP = OPENPHASEPLANE(APP) starts a phasecont.app.PhasePlane on
-            % the last good model. The phase plane keeps its own reference,
-            % so a later Check does not change it.
+            % PP = OPENPHASEPLANE(APP) opens the phase plane of the same
+            % Studio window on the last good model, and returns it. A plane
+            % that was open is closed. The plane keeps its own reference, so
+            % a later Check does not change it (unless the Studio has the plane
+            % live, where Check opens it on the new model).
             arguments
                 app (1,1) phasecont.app.ModelEditor
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
@@ -260,14 +294,16 @@ classdef ModelEditor < handle
                 error("phasecont:app:noModel", ...
                     "There is no model yet. Click Check first.");
             end
-            pp = phasecont.app.PhasePlane(app.Model, Visible = options.Visible);
+            if options.Visible == "on" && ~logical(app.Studio.Figure.Visible)
+                app.Studio.Figure.Visible = "on";
+            end
+            pp = app.Studio.openModel(app.Model);
         end
 
         function delete(app)
-            % Close the window.
-            if ~isempty(app.Figure) && isvalid(app.Figure)
-                delete(app.Figure);
-            end
+            % Close the window when the editor opened it, else take the
+            % editor out of the Studio window.
+            app.dropStudio();
         end
     end
 
@@ -407,21 +443,19 @@ classdef ModelEditor < handle
 
         % ---- controls ----
 
-        function buildUi(app, visible)
-            fig = uifigure(Visible = visible, Name = "PhaseCont model editor", ...
-                Position = [100 100 980 680]);
-            fig.CloseRequestFcn = @(~, ~) delete(app);
-            root = uigridlayout(fig, [4 1]);
-            root.RowHeight = {"1x", 30, 96, 40};
+        function buildUi(app)
+            % Build the editor into the model panel of the Studio window.
+            host = app.Studio.claim("Model", app);
+            root = host.Grid;
+            root.RowHeight = {"1x", 64, 90, 44};
             ui = struct();
 
-            ui.Group = uitabgroup(root, ...
-                SelectionChangedFcn = @(~, ev) app.onTab(ev));
-            ui.Group.Layout.Row = 1;
-            ui.Tabs = struct();
-            ui.Tabs.Equations = uitab(ui.Group, Title = "Equations", Tag = "Equations");
-            ui.Tabs.Table = uitab(ui.Group, Title = "Table", Tag = "Table");
-            ui.Tabs.Source = uitab(ui.Group, Title = "XPP .ode", Tag = "Source");
+            ui.Group = host.Tabs;
+            ui.Group.SelectionChangedFcn = @(~, ev) app.onTab(ev);
+            ui.Tabs = host.TabHosts;
+            for name = ["Equations" "Table" "Source"]
+                ui.Tabs.(name).Tag = char(name);
+            end
 
             g = uigridlayout(ui.Tabs.Equations, [4 2]);
             g.ColumnWidth = {"2x", "1x"};
@@ -466,8 +500,10 @@ classdef ModelEditor < handle
             s = uigridlayout(ui.Tabs.Source, [1 1]);
             ui.Src = uitextarea(s, ValueChangedFcn = @(~, ~) app.onTextEdited());
 
-            buttons = uigridlayout(root, [1 4]);
+            buttons = uigridlayout(root, [2 2]);
             buttons.Padding = [0 0 0 0];
+            buttons.RowHeight = {28, 28};
+            buttons.RowSpacing = 4;
             buttons.Layout.Row = 2;
             ui.OpenFile = uibutton(buttons, Text = "Open file", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
@@ -485,7 +521,41 @@ classdef ModelEditor < handle
             ui.Status.Layout.Row = 4;
 
             app.Ui = ui;
-            app.Figure = fig;
+        end
+
+        function shareModel(app, m)
+            % A model that builds is the model of the whole window. When the
+            % Studio has the plane live, the plane opens on it.
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            if ~st.planeAutoOpens()
+                st.setModel(m);
+                return
+            end
+            try
+                st.openModel(m);
+            catch err
+                st.setStatus(string(err.message));
+            end
+        end
+
+        function dropStudio(app)
+            % Leave the Studio window: close it when the editor opened it,
+            % else give the model panel back to its notes.
+            st = app.Studio;
+            own = app.OwnsStudio;
+            app.Studio = [];
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            if own
+                st.unregister("Model", app);
+                delete(st);
+            else
+                st.release("Model", app);
+            end
         end
 
         % ---- callbacks ----

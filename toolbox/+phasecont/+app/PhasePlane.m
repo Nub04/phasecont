@@ -1,5 +1,7 @@
 classdef PhasePlane < handle
     % An interactive phase plane of a model, in a uifigure.
+    % The plane is a panel of phasecont.app.Studio. This command opens a
+    % Studio window with only the plane live (docs/SPEC.md, section 8ao).
     %
     %   app = phasecont.app.PhasePlane(m)
     %   app = phasecont.app.PhasePlane("diagram.pcsession.json")
@@ -102,7 +104,7 @@ classdef PhasePlane < handle
     % Methods
     %   clickAt, clickAt3, clickRay, addTrajectory, findEquilibrium, setParameter, setSlice,
     %   setAxes, setWindow, setZAxis, setZWindow, setT, setDirection, setClickMode, showField,
-    %   showNullclines, showEquilibria, clear, saveSession, openSession, delete
+    %   showNullclines, showEquilibria, clear, saveSession, openSession, popOut, delete
     %
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
@@ -128,7 +130,6 @@ classdef PhasePlane < handle
         ClickMode (1,1) string = "Integrate"
         Notes (:,1) string = strings(0, 1)
         Status (1,1) string = ""
-        Figure = []
         Axes = []
         % The equilibria (fixed points of a map) the app found by itself in the
         % window, the check box "Find equilibria" (SPEC 8ai-2), and the number
@@ -142,8 +143,17 @@ classdef PhasePlane < handle
         ZWindow (1,2) double = [-1 1]
     end
 
+    properties (Dependent, SetAccess = private)
+        % The uifigure of the Studio window that holds the plane.
+        Figure
+    end
+
     properties (Access = private)
         Ui (1,1) struct = struct()
+        % The Studio window that holds the plane, and whether the plane made
+        % it (the command phasecont.app.PhasePlane does).
+        Studio = []
+        OwnsStudio (1,1) logical = false
         OwnsModel (1,1) logical = false
         % The pair of variables that @ xp, @ yp and the @ xlo.. range name.
         OptionPair (1,2) double = [1 2]
@@ -164,6 +174,8 @@ classdef PhasePlane < handle
     end
 
     properties (Constant, Access = private)
+        % Pixel width of the control column of the plane.
+        SideWidth = 270
         FieldGrid = 20
         FieldGrid3 = 7
         AutoGrid = 25
@@ -183,12 +195,23 @@ classdef PhasePlane < handle
     end
 
     methods
+        function f = get.Figure(app)
+            if isempty(app.Studio) || ~isvalid(app.Studio)
+                f = [];
+            else
+                f = app.Studio.Figure;
+            end
+        end
+
         function app = PhasePlane(source, options)
-            % APP = PhasePlane(M) or PhasePlane(FILE). Visible = "off"
-            % builds the window without showing it.
+            % APP = PhasePlane(M) or PhasePlane(FILE) opens a
+            % phasecont.app.Studio with the plane live on the model. Visible
+            % = "off" builds the window without showing it. Studio is for the
+            % Studio itself, which builds the plane into its own window.
             arguments
                 source
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
+                options.Studio = []
             end
             items = cell(1, 0);
             if isa(source, "phasecont.Model") && isscalar(source)
@@ -215,8 +238,21 @@ classdef PhasePlane < handle
             app.OwnsModel = owns;
             app.Items = items;
             app.View = view;
-            app.resetToModel();
-            app.buildUi(options.Visible);
+            try
+                app.resetToModel();
+                if isempty(options.Studio)
+                    st = phasecont.app.Studio(Visible = options.Visible, Live = string.empty(1, 0));
+                    app.OwnsStudio = true;
+                else
+                    st = options.Studio;
+                end
+                app.Studio = st;
+                st.setModel(m);
+                app.buildUi();
+            catch err
+                app.dropStudio();
+                rethrow(err);
+            end
             app.refreshControls();
             app.redraw();
             if ~isempty(items)
@@ -692,6 +728,7 @@ classdef PhasePlane < handle
             if ownedOld
                 delete(old);
             end
+            app.Studio.setModel(app.Model);
             app.resetToModel();
             app.refreshControls();
             app.redraw();
@@ -699,12 +736,54 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
         end
 
+        function fig = popOut(app)
+            % FIG = POPOUT(APP) copies the plot of the plane into a figure of
+            % its own and returns it. The copy is a snapshot: later clicks
+            % and edits do not change it. It is a plain figure with plain
+            % axes, so a 3D view rotates faster there than in the window.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+            end
+            src = app.Axes;
+            fig = figure(Name = "PhaseCont phase plane (copy)", Tag = "pc-pop-out-figure", ...
+                Visible = app.Figure.Visible);
+            if isprop(fig, "Theme") && isprop(app.Figure, "Theme")
+                fig.Theme = app.Figure.Theme.BaseColorStyle;
+            end
+            ax = axes(fig, Box = "on");
+            hold(ax, "on");
+            kids = src.Children;
+            % The first child is drawn last, and a new child goes to the front.
+            for k = numel(kids):-1:1
+                copyobj(kids(k), ax);
+            end
+            ax.SortMethod = src.SortMethod;
+            ax.XLim = src.XLim;
+            ax.YLim = src.YLim;
+            if app.ZIndex > 0
+                view(ax, 3);
+                ax.ZLim = src.ZLim;
+                ax.PlotBoxAspectRatio = src.PlotBoxAspectRatio;
+                ax.View = src.View;
+                zlabel(ax, src.ZLabel.String);
+            end
+            xlabel(ax, src.XLabel.String);
+            ylabel(ax, src.YLabel.String);
+            title(ax, src.Title.String);
+            grid(ax, "on");
+            hold(ax, "off");
+        end
+
+        function refreshTheme(app)
+            % Redraw with the colors of the theme that the figure shows. The
+            % Studio window calls this when its theme changes.
+            app.onTheme();
+        end
+
         function delete(app)
             % Close the window and free a model that the app loaded itself.
             app.stopLimWatch();
-            if ~isempty(app.Figure) && isvalid(app.Figure)
-                delete(app.Figure);
-            end
+            app.dropStudio();
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
                 delete(app.Model);
             end
@@ -963,12 +1042,60 @@ classdef PhasePlane < handle
             end
         end
 
+        function moveAxes(app, on)
+            % Put the axes in the 3D tab for the 3D view and back in the 2D
+            % tab otherwise, and show or hide the hint of the 3D tab.
+            ui = app.Ui;
+            if on
+                app.Axes.Parent = ui.Grid3;
+                app.Axes.Layout.Row = 1;
+            else
+                app.Axes.Parent = ui.Grid2;
+            end
+            ui.Hint3D.Visible = ~on;
+            ui.PopOut.Enable = on;
+            app.selectPlaneTab();
+        end
+
+        function selectPlaneTab(app)
+            % The tab follows the z axis. Setting the tab in code does not
+            % call the callback of the tab group.
+            ui = app.Ui;
+            if app.ZIndex > 0
+                ui.Tabs.SelectedTab = ui.Grid3.Parent;
+            else
+                ui.Tabs.SelectedTab = ui.Grid2.Parent;
+            end
+        end
+
+        function onPlaneTab(app, ev)
+            % A click on the 3D tab turns the 3D view on with the first
+            % variable that is not plotted; a click on the 2D tab turns it
+            % off.
+            want3 = ev.NewValue == app.Ui.Grid3.Parent;
+            if want3 == (app.ZIndex > 0)
+                return
+            end
+            if ~want3
+                app.guard(@() app.setZAxis(app.NoZ));
+                return
+            end
+            others = setdiff(1:numel(app.Model.Variables), [app.XIndex app.YIndex], "stable");
+            if isempty(others)
+                app.selectPlaneTab();
+                app.setStatus("The 3D view needs a model with three states or more.");
+                return
+            end
+            app.guard(@() app.setZAxis(app.Model.Variables(others(1))));
+        end
+
         function syncView(app)
             % Set the axes up for the 2D or the 3D view when the view
             % changed, and keep the z limits and label of the 3D view.
             ax = app.Axes;
             on = app.ZIndex > 0;
             if on ~= app.Shown3D
+                app.moveAxes(on);
                 if on
                     view(ax, 3);
                     ax.PlotBoxAspectRatio = [1 1 1];
@@ -1808,24 +1935,22 @@ classdef PhasePlane < handle
 
         % ---- controls ----
 
-        function buildUi(app, visible)
-            fig = uifigure(Visible = visible, Name = "PhaseCont phase plane", ...
-                Position = [100 100 1100 820]);
-            fig.CloseRequestFcn = @(~, ~) delete(app);
-            if isprop(fig, "ThemeChangedFcn")
-                % Colors taken from the axes are fixed when a line is drawn.
-                fig.ThemeChangedFcn = @(~, ~) app.onTheme();
-            end
-            root = uigridlayout(fig, [1 2]);
-            root.ColumnWidth = {330, "1x"};
-            root.RowHeight = {"1x"};
+        function buildUi(app)
+            % Build the controls and the axes into the plane panel of the
+            % Studio window. The three tables go to the Parameters, Slice and
+            % Points panels. The controls keep the rows and columns that the
+            % 1.0.2 window had; the rows of the tables have height 0.
+            host = app.Studio.claim("Plane", app);
+            root = host.Grid;
+            root.ColumnWidth = {app.SideWidth, "1x"};
             left = uigridlayout(root, [18 2]);
             left.Layout.Row = 1;
             left.Layout.Column = 1;
-            left.ColumnWidth = {80, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {100}, {28}, {64}, {app.StatusHeight}];
-            left.Padding = [6 6 6 6];
-            left.RowSpacing = 4;
+            left.ColumnWidth = {70, "1x"};
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {0}, {22}, {0}, {28}, {44}, {app.StatusHeight}];
+            left.Padding = [2 2 2 2];
+            left.RowSpacing = 3;
+            left.Scrollable = "on";
             ui = struct();
 
             ui.XDrop = uidropdown(left, ValueChangedFcn = @(~, ~) app.onAxesChanged());
@@ -1888,15 +2013,20 @@ classdef PhasePlane < handle
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
             place(ui.AutoBox, 14, [1 2]);
-            ui.AutoTable = uitable(left, ColumnEditable = false, Tag = "pc-auto-table", ...
+            pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
+            ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
                 ColumnWidth = {70, 70, 'auto'});
-            place(ui.AutoTable, 15, [1 2]);
-            ui.ParamTable = uitable(left, ColumnEditable = [false true], ...
+            paramGrid = uigridlayout(host.Parameters, [1 1], Padding = [4 4 4 4]);
+            ui.ParamTable = uitable(paramGrid, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onParamEdited(src, ev));
-            place(ui.ParamTable, 12, [1 2]);
-            ui.SliceTable = uitable(left, ColumnEditable = [false true], ...
+            % The slice table sits in row 13 of its own grid, as it did in the
+            % 1.0.2 controls; the rows above it have height 0.
+            sliceGrid = uigridlayout(host.Slice, [13 2], Padding = [4 4 4 4]);
+            sliceGrid.RowHeight = [repmat({0}, 1, 12), {"1x"}];
+            sliceGrid.RowSpacing = 0;
+            ui.SliceTable = uitable(sliceGrid, ColumnEditable = [false true], ...
                 ColumnName = {'Slice', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onSliceEdited(src, ev));
             place(ui.SliceTable, 13, [1 2]);
@@ -1905,9 +2035,9 @@ classdef PhasePlane < handle
             place(buttons, 16, [1 2]);
             ui.Clear = uibutton(buttons, Text = "Clear", ...
                 ButtonPushedFcn = @(~, ~) app.onClear());
-            ui.Save = uibutton(buttons, Text = "Save session", ...
+            ui.Save = uibutton(buttons, Text = "Save", Tooltip = "Save session", ...
                 ButtonPushedFcn = @(~, ~) app.onSave());
-            ui.Open = uibutton(buttons, Text = "Open session", ...
+            ui.Open = uibutton(buttons, Text = "Open", Tooltip = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
             ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
             place(ui.Note, 17, [1 2]);
@@ -1916,9 +2046,24 @@ classdef PhasePlane < handle
             place(ui.Status, 18, [1 2]);
             ui.Left = left;
 
-            ax = uiaxes(root);
-            ax.Layout.Row = 1;
-            ax.Layout.Column = 2;
+            % The axes sit in the 2D tab; the 3D view moves them to the 3D tab.
+            host.Tab3D.RowHeight = {"1x", 26};
+            ui.Hint3D = uilabel(host.Tab3D, Text = "Choose a z axis in the controls to see the 3D view.", ...
+                Tag = "pc-3d-hint", HorizontalAlignment = "center");
+            ui.Hint3D.Layout.Row = 1;
+            bar3 = uigridlayout(host.Tab3D, [1 2], Padding = [0 0 0 0]);
+            bar3.Layout.Row = 2;
+            bar3.ColumnWidth = {"1x", 100};
+            ui.PopOut = uibutton(bar3, Text = "Pop out", Tag = "pc-pop-out", Enable = "off", ...
+                Tooltip = "Copy the 3D view into its own figure", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.popOut()));
+            ui.PopOut.Layout.Column = 2;
+            ui.Grid2 = host.Tab2D;
+            ui.Grid3 = host.Tab3D;
+            ui.Tabs = host.Tabs;
+            host.Tabs.SelectionChangedFcn = @(~, ev) app.onPlaneTab(ev);
+
+            ax = uiaxes(host.Tab2D);
             ax.NextPlot = "add";
             ax.Box = "on";
             grid(ax, "on");
@@ -1927,8 +2072,24 @@ classdef PhasePlane < handle
             ax.ButtonDownFcn = @(~, ~) app.onClick();
 
             app.Ui = ui;
-            app.Figure = fig;
             app.Axes = ax;
+        end
+
+        function dropStudio(app)
+            % Leave the Studio window: close it when the plane opened it,
+            % else give the plane panel back to its notes.
+            st = app.Studio;
+            own = app.OwnsStudio;
+            app.Studio = [];
+            if isempty(st) || ~isvalid(st)
+                return
+            end
+            if own
+                st.unregister("Plane", app);
+                delete(st);
+            else
+                st.release("Plane", app);
+            end
         end
 
         function refreshControls(app)
@@ -2010,7 +2171,7 @@ classdef PhasePlane < handle
                 VariableNames = {'Slice', 'Value'});
             hasSlice = ~isempty(others);
             ui.SliceTable.Visible = hasSlice;
-            ui.Left.RowHeight{13} = 90 * hasSlice;
+            app.selectPlaneTab();
             ui.Note.Text = char(strjoin(app.Notes, newline));
             ui.Status.Text = char(app.Status);
             ui.Status.Tooltip = char(app.Status);
