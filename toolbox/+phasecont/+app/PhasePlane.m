@@ -165,9 +165,9 @@ classdef PhasePlane < handle
         % polar coordinates, the axis of cylindrical ones), found from the
         % display field. Fields Display, Jacobian, Eigenvalues, Type, Stable.
         AutoSingular (1,:) struct = repmat(struct("Display", [], "Jacobian", [], "Eigenvalues", [], "Type", "", "Stable", false), 1, 0)
-        % Points of the singular set (rows of display x, y, z) where the field is
-        % zero but not differentiable: they are not marked or classified, and a
-        % note names them.
+        % The unclassified points of AutoSingular (rows of display x, y, z): the
+        % field is zero there but its Jacobian limit is not shown to exist.
+        % They are marked, listed and named in a note, with no type.
         RoughPoints (:,3) double = zeros(0, 3)
     end
 
@@ -194,6 +194,8 @@ classdef PhasePlane < handle
         GuideShown (1,1) logical = false
         % True when the last search found the polar axis to be a line of equilibria.
         AxisLine (1,1) logical = false
+        % True while the axes have the equal data aspect of a polar or 3D guide.
+        AspectSet (1,1) logical = false
     end
 
     properties (Constant, Access = private)
@@ -1156,6 +1158,52 @@ classdef PhasePlane < handle
             end
         end
 
+        function applyAspect(app)
+            % Equal scales in the coordinate systems that have circles: 2D
+            % polar (coordinates or guide) with one unit the same length on
+            % both axes, cylindrical equal in x and y with the box of the
+            % window, spherical equal in x, y and z. Euclidean axes without a
+            % guide stay as they were.
+            ax = app.Axes;
+            want = "";
+            if app.View ~= "cobweb"
+                if app.ZIndex == 0 && (app.Coordinates == "polar" || app.Grid == "polar")
+                    want = "2d";
+                elseif app.ZIndex > 0 && (any(app.Coordinates == ["cylindrical" "spherical"]) ...
+                        || any(app.Grid == ["cylindrical" "spherical"]))
+                    want = "cylindrical";
+                    if any([app.Coordinates app.Grid] == "spherical")
+                        want = "spherical";
+                    end
+                end
+            end
+            if want == ""
+                if app.AspectSet
+                    ax.DataAspectRatioMode = "auto";
+                    if app.ZIndex > 0
+                        ax.PlotBoxAspectRatio = [1 1 1];
+                    else
+                        ax.PlotBoxAspectRatioMode = "auto";
+                    end
+                    app.AspectSet = false;
+                end
+                return
+            end
+            w = app.Window;
+            switch want
+                case "2d"
+                    ax.DataAspectRatio = [1 1 1];
+                case "spherical"
+                    ax.DataAspectRatio = [1 1 1];
+                otherwise
+                    % One unit of z as long as the x range over the z range
+                    % makes the box as tall as it is wide.
+                    ax.DataAspectRatio = [1 1 max(w(2) - w(1), w(4) - w(3)) / (app.ZWindow(2) - app.ZWindow(1))];
+            end
+            ax.PlotBoxAspectRatioMode = "auto";
+            app.AspectSet = true;
+        end
+
         function startLimWatch(app)
             % Follow the axes limits in the 3D view: a mouse zoom or pan
             % changes them without going through the app.
@@ -1911,7 +1959,7 @@ classdef PhasePlane < handle
                 app.Notes(end+1, 1) = "The polar axis is a line of equilibria; none of it is marked.";
             end
             for k = 1:size(app.RoughPoints, 1)
-                app.Notes(end+1, 1) = sprintf("The field vanishes at (%s) but is not differentiable there: the point is not marked or classified.", ...
+                app.Notes(end+1, 1) = sprintf("The field vanishes at (%s) but is not differentiable there: the point is marked as an equilibrium and not classified.", ...
                     strjoin(compose("%.3g", app.RoughPoints(k, 1:numel(app.plottedIndices()))), ", "));
             end
         end
@@ -1934,10 +1982,15 @@ classdef PhasePlane < handle
             tol = 1e-9 * max([app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)]);
         end
 
-        function G = mappedRhs(app, P)
+        function G = mappedRhs(app, P, mask)
             % The display field at the display points P (one row each): the
             % model field at the inverse point, pushed forward through the
             % Jacobian of the map. NaN where the coordinates are singular.
+            % With MASK false the singular points are not masked (the field at
+            % the polar axis itself, as the limit of the model field).
+            if nargin < 3
+                mask = true;
+            end
             cm = phasecont.internal.coordMap;
             idx = app.plottedIndices();
             Q = cm.inverse(app.Coordinates, app.Convention, P);
@@ -1945,7 +1998,9 @@ classdef PhasePlane < handle
             S(idx, :) = Q.';
             F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
             G = cm.pushForward(app.Coordinates, app.Convention, Q, F(idx, :).');
-            G(cm.singular(app.Coordinates, app.Convention, Q, app.singularTol()), :) = NaN;
+            if mask
+                G(cm.singular(app.Coordinates, app.Convention, Q, app.singularTol()), :) = NaN;
+            end
         end
 
         function F = fieldAt(app, S)
@@ -2076,9 +2131,16 @@ classdef PhasePlane < handle
             end
             scale = max(vecnorm(app.mappedRhs(P), 2, 2), [], "omitnan");
             [found, app.AxisLine, app.RoughPoints] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
-                @(Q) app.mappedRhs(Q), w, zw, scale);
+                @(Q) app.mappedRhs(Q), w, zw, scale, @(Q) app.mappedRhs(Q, false));
             for k = 1:numel(found)
                 J = found(k).Jacobian;
+                if ~found(k).Classified
+                    % An equilibrium whose Jacobian limit is not shown to exist.
+                    out(end+1) = struct("Display", found(k).Display, "Jacobian", J, ...
+                        "Eigenvalues", zeros(0, 1), "Type", "equilibrium, not classified (coordinate singularity)", ...
+                        "Stable", false); %#ok<AGROW>
+                    continue
+                end
                 ev = eig(J);
                 c = phasecont.internal.classifyJacobian(J, false, []);
                 out(end+1) = struct("Display", found(k).Display, "Jacobian", J, ...
@@ -2093,17 +2155,22 @@ classdef PhasePlane < handle
             % angle): the display classification replaces it. A
             % point where the field vanishes without a linearization covers
             % the same way, and is named in a note.
-            if isempty(app.AutoEquilibria) || (isempty(app.AutoSingular) && isempty(app.RoughPoints))
+            if isempty(app.AutoEquilibria)
                 return
             end
             idx = app.plottedIndices();
             U = [app.AutoEquilibria.U];
-            P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, U(idx, :).');
+            cm = phasecont.internal.coordMap;
+            P = cm.forward(app.Coordinates, app.Convention, U(idx, :).');
             tol = 1e-6 * max(1, app.cornerRadius());
-            covered = false(1, size(P, 1));
-            where = [reshape([app.AutoSingular.Display], numel(idx), []).'; app.RoughPoints(:, 1:numel(idx))];
-            for k = 1:size(where, 1)
-                covered = covered | (max(abs(P - where(k, :)), [], 2) <= tol).';
+            % A point of the singular set itself (r = 0, rho = 0, the polar
+            % axis) is left to the analysis of the singular set.
+            covered = cm.singular(app.Coordinates, app.Convention, U(idx, :).', app.singularTol()).';
+            if ~isempty(app.AutoSingular)
+                where = reshape([app.AutoSingular.Display], numel(idx), []).';
+                for k = 1:size(where, 1)
+                    covered = covered | (max(abs(P - where(k, :)), [], 2) <= tol).';
+                end
             end
             app.AutoEquilibria = app.AutoEquilibria(~covered);
         end
@@ -2451,6 +2518,7 @@ classdef PhasePlane < handle
             app.syncView();
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
+            app.applyAspect();
             delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|grid)$"));
             if ~isempty(ax.Legend)
                 legend(ax, "off");

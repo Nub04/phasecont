@@ -1,6 +1,6 @@
-function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow, scale)
+function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow, scale, GfunRaw)
 %COORDSINGULAR Equilibria on the singular set of a coordinate system.
-%   OUT = phasecont.internal.coordSingular(SYS, CONV, GFUN, WINDOW, ZWINDOW, SCALE)
+%   OUT = phasecont.internal.coordSingular(SYS, CONV, GFUN, WINDOW, ZWINDOW, SCALE, GFUNRAW)
 %   looks for the points where a model written in polar, cylindrical or
 %   spherical coordinates has a vanishing field in display space although
 %   its model equations are not defined there as an equilibrium: the origin
@@ -11,34 +11,57 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %   which is zero at the origin.
 %
 %   GFUN(P) is the display field (one row per point of P, one column per
-%   display coordinate), NaN where the coordinates are singular. WINDOW is
-%   [xlo xhi ylo yhi], ZWINDOW [zlo zhi] (3D systems), SCALE the largest
-%   field length found on the plotted grid.
+%   display coordinate), NaN where the coordinates are singular. GFUNRAW(P)
+%   is the same field without that mask: the model field at the point, pushed
+%   forward, so that it can be read on the polar axis itself (omitted: GFUN).
+%   WINDOW is [xlo xhi ylo yhi], ZWINDOW [zlo zhi] (3D systems), SCALE the
+%   largest field length found on the plotted grid. R is half the larger side
+%   of WINDOW, S is SCALE, e = 1e-3 R, and eps is the double precision unit.
 %
-%   A candidate must have a field of length at most 1e-2 SCALE at every
-%   point of a ring (a circle of 16 points in 2D, 26 directions in 3D) of
-%   radius eps = 1e-4 R around it, where R is half the larger side of the
-%   window. The axis is scanned at 41 heights; a root of the mean axial
-%   component over a ring of 8 points is refined with fzero. The Jacobian of
-%   the display field is fitted on rings of radius eps and eps/10 (central
-%   differences with that step, the mean over the ring along the axis) and
-%   extrapolated to radius 0 by J0 = J2 + (J2 - J1) / 9, since the fit on one
-%   ring has an error linear in the radius; entries of at most 1e-6 SCALE / R
-%   are read as zero. A field of degree 2 or more (r' = -r^2) has J0 = 0.
+%   Three rules decide what is reported; every number is listed in the owner
+%   items of the SPEC.
 %
-%   OUT is a struct array with the fields Display (1-by-d) and Jacobian
-%   (d-by-d). AXISLINE is true when the display field vanishes along the
-%   whole polar axis (at 5 or more of the 41 heights): the axis is then a line
-%   of equilibria, no point of it is returned, and the caller says so.
+%   Field tends to zero (R2). The longest field vector on a ring (16 angles
+%   in 2D, the 26 directions of {-1,0,1}^3 in 3D, 8 angles around the axis) of
+%   radius e, e/10 and e/100 gives n1, n2, n3. The point is an equilibrium of
+%   the display field when n1 is at most 1e3 eps S, or when n3 <= n2 <= n1 and
+%   n3 <= 0.1 n1 (or n3 is at most 1e3 eps S); the monotone steps may be off by
+%   1e3 eps S. A small constant push (r' = 0.002 + r (1 - r)) keeps n3 near n1
+%   and is no equilibrium.
 %
-%   A candidate is kept only when the field goes to zero with the radius (at
-%   a tenth of the radius it is at most half as long, or zero to rounding:
-%   a small constant push is no equilibrium) and when it is differentiable there (the
-%   deviation of the field from J0 times the point, divided by the radius, is
-%   at most half as large at a tenth of the radius, apart from 1e-6 SCALE / R). A candidate that fails the second test, such as the origin of
-%   r' = r (1 - r), theta' = sin(theta), has a field that is zero but has no
-%   linearization; its display point is a row of ROUGH (N-by-3, z = 0 in 2D)
-%   and the caller says so. It is neither marked nor classified.
+%   Linear limit (R1). The Jacobian is fitted on the three rings (central
+%   differences of step rad along each display axis, the mean over the ring
+%   along the polar axis, a least-squares fit for the columns along a masked
+%   axis): J(e), J(e/10), J(e/100). With D1 = J(e) - J(e/10) and
+%   D2 = J(e/10) - J(e/100), a Jacobian exists as a limit when D2 is at
+%   rounding level (rnd = max(1e7 eps S / R, 1e3 eps max|J|)), or when
+%   ||D1|| / ||D2|| is at least 7, the least a first-order error gives (a
+%   first-order error gives 10, a second-order one 100, as for
+%   r' = r (1 - r^2)). The limit is J0 = J(e/100) - D2 / (10^p - 1), p the
+%   order round(log10(||D1|| / ||D2||)) from 1 to 3 (Richardson). An entry of
+%   J0 is set to 0 only when it is at most ||D2|| + rnd (the error estimate).
+%   The field must also be differentiable there: the largest deviation of
+%   the field from J0 times the point, divided by the radius, must tend to
+%   zero in the sense of the previous paragraph. A point that fails either
+%   (r' = r^1.5, r^1.1, r sqrt(r); the direction-dependent r' = r (1 - r),
+%   theta' = sin(theta)) is still an equilibrium, listed as not classified
+%   (Classified false, Jacobian NaN) and also returned in ROUGH.
+%
+%   Axis (R3). On the polar axis of the 3D systems, the field at the axis
+%   itself (GFUNRAW) at the 41 sampled heights is at most 1e3 eps S at 5 or
+%   more consecutive heights: the axis is a line of equilibria (AXISLINE),
+%   nothing in the height range of such a run is returned, and the caller says
+%   so. Elsewhere the axial component of the mean field over a ring of
+%   radius e/100 is tested: sign changes are refined with fzero, and the local
+%   minima of its modulus (a double root such as z' = (z - 0.5)^2 has no sign
+%   change) with fminbnd on the square root of the modulus, TolX 1e-12. A
+%   candidate is kept when R2 holds there and is classified with R1; a root
+%   that came from a minimum has the further allowance 1e2 sqrt(eps) S / R
+%   in the zero test of J0.
+%
+%   OUT is a struct array with the fields Display (1-by-d), Jacobian (d-by-d,
+%   NaN when not classified) and Classified. ROUGH holds the display
+%   positions of the unclassified points (N-by-3, z = 0 in 2D).
 %   Internal use.
 arguments
     sys (1,1) string
@@ -47,8 +70,12 @@ arguments
     window (1,4) double
     zwindow (1,2) double
     scale (1,1) double
+    GfunRaw = []
 end
-out = struct("Display", {}, "Jacobian", {});
+if isempty(GfunRaw)
+    GfunRaw = Gfun;
+end
+out = struct("Display", {}, "Jacobian", {}, "Classified", {});
 axisLine = false;
 rough = zeros(0, 3);
 if ~(isfinite(scale) && scale > 0) || sys == "euclidean"
@@ -56,13 +83,12 @@ if ~(isfinite(scale) && scale > 0) || sys == "euclidean"
 end
 d = phasecont.internal.coordMap.dimension(sys);
 R = max(window(2) - window(1), window(4) - window(3)) / 2;
-e = 1e-4 * R;
-thr = 1e-2 * scale;
-jTol = 1e-6 * scale / R;
+e = 1e-3 * R;
 inX = window(1) <= 0 && window(2) >= 0 && window(3) <= 0 && window(4) >= 0;
 if ~inX
     return
 end
+tiny = 1e3 * eps * scale;
 if (sys == "polar" || sys == "spherical") && (d == 2 || (zwindow(1) <= 0 && zwindow(2) >= 0))
     D = unitDirections(d);
     G = Gfun(e * D);
@@ -71,105 +97,179 @@ if (sys == "polar" || sys == "spherical") && (d == 2 || (zwindow(1) <= 0 && zwin
     ok = all(isfinite(G), 2);
     if nnz(ok) >= size(D, 1) - 2
         D = D(ok, :);
-        G = G(ok, :);
     end
-    if all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr && tendsToZero(Gfun, e * D, G, scale)
+    ringAt = @(rad) rad * D;
+    if tendsToZero(Gfun, ringAt, e, tiny)
         Jat = @(rad) originJacobian(Gfun, rad * D, d, rad);
         resAt = @(rad, J) originResidual(Gfun, rad * D, J, rad);
-        [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol);
-        if ok && ~isRough
-            out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
-        elseif ok
-            rough(end+1, 1:3) = zeros(1, 3);
-        end
+        [J, classified] = limitJacobian(Jat, resAt, e, scale, R, tiny, 0);
+        [out, rough] = addPoint(out, rough, zeros(1, d), J, classified);
     end
 end
 if d == 3
     ang = 2 * pi * (0:7).' / 8;
     ringAt = @(z, rad) [rad * cos(ang), rad * sin(ang), z * ones(8, 1)];
-    ring = @(z) ringAt(z, e);
-    meanG = @(z) mean(Gfun(ring(z)), 1);
-    mz = @(z) axial(meanG(z));
     zs = linspace(zwindow(1), zwindow(2), 41);
-    vals = arrayfun(mz, zs);
-    still = arrayfun(@(z) all(isfinite(Gfun(ring(z))), "all") ...
-        && max(vecnorm(Gfun(ring(z)), 2, 2)) <= thr, zs);
-    if nnz(still) >= 5
-        axisLine = true;
-        vals(:) = NaN;
+    h = zs(2) - zs(1);
+    % The line test reads the field on the axis itself.
+    Graw = GfunRaw([zeros(numel(zs), 2), zs(:)]);
+    zeroAt = all(isfinite(Graw), 2) & max(abs(Graw), [], 2) <= tiny;
+    runs = runsOfAtLeast(zeroAt, 5);
+    axisLine = ~isempty(runs);
+    inLine = @(z) any(z >= zs(runs(:, 1)) - h & z <= zs(runs(:, 2)) + h);
+    % The axial component of the mean field over a ring of radius e/100.
+    rA = e / 100;
+    mz = @(z) axialMean(Gfun, ringAt(z, rA));
+    vals = zeros(size(zs));
+    for k = 1:numel(zs)
+        vals(k) = mz(zs(k));
     end
-    roots = zeros(1, 0);
+    cand = zeros(0, 2);
     for k = 1:numel(zs) - 1
         if ~all(isfinite(vals(k:k+1)))
             continue
         end
         if vals(k) == 0
-            roots(end+1) = zs(k); %#ok<AGROW>
+            cand(end+1, :) = [zs(k) 0]; %#ok<AGROW>
         elseif vals(k) * vals(k + 1) < 0
             try
-                roots(end+1) = fzero(mz, [zs(k) zs(k + 1)]); %#ok<AGROW>
+                cand(end+1, :) = [fzero(mz, [zs(k) zs(k + 1)]) 0]; %#ok<AGROW>
             catch
             end
         end
     end
-    if numel(zs) > 1 && isfinite(vals(end)) && vals(end) == 0
-        roots(end+1) = zs(end);
+    if isfinite(vals(end)) && vals(end) == 0
+        cand(end+1, :) = [zs(end) 0];
     end
-    for z = roots
-        G = Gfun(ring(z));
-        if ~(all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr)
+    g = abs(vals);
+    for k = 1:numel(zs)
+        lo = max(k - 1, 1);
+        hi = min(k + 1, numel(zs));
+        if ~isfinite(g(k)) || g(k) == 0 || ~all(isfinite(g([lo hi]))) ...
+                || g(k) > g(lo) || g(k) > g(hi)
+            continue
+        end
+        try
+            zm = fminbnd(@(z) sqrt(abs(mz(z))), zs(lo), zs(hi), optimset("TolX", 1e-12));
+            if isfinite(zm)
+                cand(end+1, :) = [zm 1]; %#ok<AGROW>
+            end
+        catch
+        end
+    end
+    for c = 1:size(cand, 1)
+        z = cand(c, 1);
+        if inLine(z)
             continue
         end
         known = [reshape([out.Display], 3, []).'; rough];
-        if ~isempty(known) && any(vecnorm(known - [0 0 z], 2, 2) <= 10 * e)
+        if ~isempty(known) && any(vecnorm(known - [0 0 z], 2, 2) <= e)
             continue
         end
-        if ~tendsToZero(Gfun, ringAt(z, e), G, scale, ringAt(z, e / 10))
+        if ~tendsToZero(Gfun, @(rad) ringAt(z, rad), e, tiny)
             continue
         end
         Jat = @(rad) axisJacobian(Gfun, z, rad, ang);
         resAt = @(rad, J) axisResidual(Gfun, z, rad, ang, J);
-        [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol);
-        if ~ok
-            continue
-        end
-        if ~isRough
-            out(end+1) = struct("Display", [0 0 z], "Jacobian", J); %#ok<AGROW>
-        else
-            rough(end+1, :) = [0 0 z]; %#ok<AGROW>
-        end
+        extra = cand(c, 2) * 1e2 * sqrt(eps) * scale / R;
+        [J, classified] = limitJacobian(Jat, resAt, e, scale, R, tiny, extra);
+        [out, rough] = addPoint(out, rough, [0 0 z], J, classified);
     end
     if axisLine
-        % The origin lies on the line of equilibria: it is part of it.
-        out = out([]);
-        rough = zeros(0, 3);
+        % Nothing on the line is marked, the origin included.
+        keep = true(1, numel(out));
+        for k = 1:numel(out)
+            keep(k) = ~inLine(out(k).Display(3));
+        end
+        out = out(keep);
+        keepR = true(size(rough, 1), 1);
+        for k = 1:size(rough, 1)
+            keepR(k) = ~inLine(rough(k, 3));
+        end
+        rough = rough(keepR, :);
     end
 end
 end
 
-function [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol)
-% The Jacobian at a point where the display field vanishes, as the limit of
-% the fit on a ring of radius rad when rad goes to zero. A fit on one ring
-% carries an error that is linear in rad (the next term of the field, of
-% degree 2 in the point, divided by rad), so the fits J1 on radius e and J2
-% on e/10 give the limit J0 = J2 + (J2 - J1) / 9. Entries of at most jTol
-% are read as zero. The point has no Jacobian (ISROUGH) when the deviation of
-% the field from J0 times the point, divided by the radius, does not shrink
-% by at least a half from e to e/10 (it is of order rad for a differentiable
-% field), apart from jTol.
+function [out, rough] = addPoint(out, rough, P, J, classified)
+% Add the point P, with its Jacobian or as an unclassified one.
+d = numel(P);
+if classified
+    out(end+1) = struct("Display", P, "Jacobian", J, "Classified", true);
+else
+    out(end+1) = struct("Display", P, "Jacobian", NaN(d), "Classified", false);
+    rough(end+1, 1:3) = [P zeros(1, 3 - d)];
+end
+end
+
+function runs = runsOfAtLeast(flags, n)
+% The first and last index of each run of at least N consecutive true values.
+runs = zeros(0, 2);
+k = 1;
+while k <= numel(flags)
+    if flags(k)
+        j = k;
+        while j < numel(flags) && flags(j + 1)
+            j = j + 1;
+        end
+        if j - k + 1 >= n
+            runs(end+1, :) = [k j]; %#ok<AGROW>
+        end
+        k = j + 1;
+    else
+        k = k + 1;
+    end
+end
+end
+
+function ok = tendsToZero(Gfun, ringAt, e, tiny)
+% R2: the longest field vector on the rings of radius e, e/10 and e/100
+% shrinks, and ends at most a tenth as long as it starts (or at rounding level).
+n = zeros(1, 3);
+for k = 1:3
+    G = Gfun(ringAt(e / 10^(k - 1)));
+    if ~all(isfinite(G), "all")
+        ok = false;
+        return
+    end
+    n(k) = max(vecnorm(G, 2, 2));
+end
+ok = n(1) <= tiny || (n(2) <= n(1) + tiny && n(3) <= n(2) + tiny ...
+    && (n(3) <= 0.1 * n(1) || n(3) <= tiny));
+end
+
+function [J0, classified] = limitJacobian(Jat, resAt, e, scale, R, tiny, extra)
+% R1: the Jacobian as the limit of the ring fits on radii e, e/10, e/100.
 J1 = Jat(e);
 J2 = Jat(e / 10);
-ok = all(isfinite(J1), "all") && all(isfinite(J2), "all");
-isRough = false;
-J = J2;
-if ~ok
+J3 = Jat(e / 100);
+J0 = J3;
+classified = false;
+if ~all(isfinite([J1(:); J2(:); J3(:)]))
     return
 end
-J = J2 + (J2 - J1) / 9;
-J(abs(J) <= jTol) = 0;
-r1 = resAt(e, J);
-r2 = resAt(e / 10, J);
-isRough = ~(isfinite(r1) && isfinite(r2) && r2 <= 0.5 * r1 + jTol);
+rnd = max(1e7 * eps * scale / R, 1e3 * eps * max(abs([J1(:); J2(:); J3(:)])));
+D1 = J1 - J2;
+D2 = J2 - J3;
+n1 = max(abs(D1(:)));
+n2 = max(abs(D2(:)));
+if n2 <= rnd
+    J0 = J3;
+elseif n1 >= 7 * n2
+    p = min(3, max(1, round(log10(n1 / n2))));
+    J0 = J3 - D2 / (10^p - 1);
+else
+    return
+end
+J0(abs(J0) <= n2 + rnd + extra) = 0;
+% Differentiable: the deviation from J0 times the point, over the radius,
+% goes to zero with the radius.
+r = [resAt(e, J0), resAt(e / 10, J0), resAt(e / 100, J0)];
+if ~all(isfinite(r))
+    return
+end
+classified = r(1) <= rnd || (r(2) <= r(1) + rnd && r(3) <= r(2) + rnd ...
+    && (r(3) <= 0.1 * r(1) || r(3) <= rnd));
 end
 
 function J = originJacobian(Gfun, P, d, rad)
@@ -196,8 +296,8 @@ function J = axisJacobian(Gfun, z, rad, ang)
 % The Jacobian at (0, 0, z): the two horizontal columns by central
 % differences of step rad, the axial one from the mean of the field over a
 % ring of radius rad at z +- rad.
-ringAt = @(h) [rad * cos(ang), rad * sin(ang), h * ones(numel(ang), 1)];
-meanG = @(h) mean(Gfun(ringAt(h)), 1);
+ringAt = @(hgt) [rad * cos(ang), rad * sin(ang), hgt * ones(numel(ang), 1)];
+meanG = @(hgt) mean(Gfun(ringAt(hgt)), 1);
 J = zeros(3);
 for j = 1:2
     step = zeros(1, 3);
@@ -213,19 +313,9 @@ miss = G - mean(G, 1) - rad * [cos(ang), sin(ang)] * J(:, 1:2).';
 r = max(vecnorm(miss, 2, 2)) / rad;
 end
 
-function ok = tendsToZero(Gfun, P, G, scale, P2)
-% True when the field shrinks with the distance: at a tenth of the radius it
-% is at most half as long, or it is zero to rounding. A constant push (a field
-% that is small but does not vanish) fails.
-if nargin < 5
-    P2 = P / 10;
-end
-G2 = Gfun(P2);
-ok = all(isfinite(G2), "all") && (max(vecnorm(G2, 2, 2)) <= 0.5 * max(vecnorm(G, 2, 2)) ...
-    || max(vecnorm(G, 2, 2)) <= 1e-9 * scale);
-end
-
-function v = axial(m)
+function v = axialMean(Gfun, P)
+% The axial component of the mean field over the ring P.
+m = mean(Gfun(P), 1);
 v = m(3);
 end
 

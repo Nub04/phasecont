@@ -1,0 +1,273 @@
+classdef CoordinatesSingularTest < matlab.unittest.TestCase
+    % The singular set of the coordinate systems of phasecont.app.PhasePlane
+    % (1.0.2, third pass): the linear-limit test of the Jacobian, the
+    % field-tends-to-zero test, the axis line against isolated axis
+    % equilibria, the removal of regular points on the singular set, and the
+    % equal aspect of the guide grids. Each expected value follows from the
+    % closed form stated in the test.
+
+    properties (Constant)
+        NotClassified = "equilibrium, not classified (coordinate singularity)"
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests", "hook-fixtures")));
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function app = makeApp(testCase, body, init, varargin)
+            m = phasecont.Model.fromSource("@ total=3" + newline + body + newline + ...
+                "init " + init + newline + "done" + newline, Evaluator = "jit");
+            testCase.addTeardown(@() delete(m));
+            app = phasecont.app.PhasePlane(m, "Visible", "off", varargin{:});
+            testCase.addTeardown(@() delete(app));
+        end
+
+        function app = polarApp(testCase, rbody, tbody)
+            app = testCase.makeApp("r'=" + rbody + newline + "theta'=" + tbody, ...
+                "r=0.5,theta=1", Coordinates = "polar");
+            app.showEquilibria(true);
+        end
+
+        function app = cylApp(testCase, zbody, zw)
+            app = testCase.makeApp("r'=-r" + newline + "theta'=1" + newline + "z'=" + zbody, ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.setZWindow(zw);
+            app.showEquilibria(true);
+        end
+    end
+
+    methods (Test)
+        % ---- R1: linear limit ----
+
+        function aNonIntegerPowerIsAnEquilibriumWithoutAType(testCase)
+            % x' = r^1.5 (cos, sin) and r^1.1 and r sqrt(r) with theta' = 1
+            % have a field that goes to zero but a fit J(rad) that moves
+            % like rad^0.5 or rad^0.1: the Jacobian limit is not shown to
+            % exist, so the origin is marked and not classified.
+            cases = ["r^1.5" "0"; "r^1.1" "0"; "r*sqrt(r)" "1"];
+            for k = 1:size(cases, 1)
+                label = cases(k, 1) + ", " + cases(k, 2);
+                app = testCase.polarApp(cases(k, 1), cases(k, 2));
+                testCase.assertNumElements(app.AutoSingular, 1, label);
+                s = app.AutoSingular;
+                testCase.verifyEqual(s.Type, testCase.NotClassified, label);
+                testCase.verifyTrue(all(isnan(s.Jacobian), "all"), label);
+                testCase.verifyEmpty(s.Eigenvalues, label);
+                testCase.verifyFalse(s.Stable, label);
+                testCase.verifyEqual(s.Display, [0 0], AbsTol = 1e-12);
+                testCase.verifyEmpty(app.AutoEquilibria, label);
+                testCase.verifyTrue(contains(app.Status, "Found 1 "), app.Status);
+            end
+        end
+
+        function aWeakRealPartIsNotErased(testCase)
+            % r' = 1e-3 r, theta' = 1000: x' = 1e-3 x - 1000 y,
+            % y' = 1000 x + 1e-3 y, an unstable spiral with J = [1e-3 -1000; 1000 1e-3].
+            app = testCase.polarApp("1e-3*r", "1000");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, [1e-3 -1000; 1000 1e-3], AbsTol = 1e-7);
+            testCase.verifyEqual(app.AutoSingular.Type, "unstable spiral");
+            testCase.verifyFalse(app.AutoSingular.Stable);
+        end
+
+        function aFieldOfDegreeTwoHasAZeroJacobianAndRotation(testCase)
+            % r' = -r^2, theta' = 1: the degree-2 part of x' drops out, the
+            % linear part is the rotation [0 -1; 1 0], a center.
+            app = testCase.polarApp("-r^2", "1");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, [0 -1; 1 0], AbsTol = 1e-9);
+            testCase.verifyEqual(app.AutoSingular.Display, [0 0], AbsTol = 1e-12);
+        end
+
+        function aDirectionDependentFieldOfDegreeOneHasNoType(testCase)
+            % r' = r^2 sin(theta), theta' = 0: x' = r^2 sin(theta) cos(theta) and
+            % so on is of degree 2, so J = 0 (non-hyperbolic); and
+            % r' = r (1 - r), theta' = sin(theta) is of degree 1 and depends
+            % on the direction: marked, not classified.
+            app = testCase.polarApp("r^2*sin(theta)", "0");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, zeros(2), AbsTol = 1e-9);
+            app = testCase.polarApp("r*(1-r)", "sin(theta)");
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Type, testCase.NotClassified);
+            testCase.verifyEqual(app.RoughPoints, [0 0 0]);
+        end
+
+        % ---- R3: isolated equilibria on the polar axis ----
+
+        function aCylindricalAxisPointOfDegreeTwoIsIsolated(testCase)
+            % r' = -r, theta' = 1, z' = -z^2: x' = -x - y, y' = x - y, z' = -z^2
+            % vanish only at the origin, where J = [-1 -1 0; 1 -1 0; 0 0 0].
+            % The root z = 0 is a sample height of [-3 3] and a double root.
+            testCase.checkAxis("-z^2", [-3 3], 0, [-1 -1 0; 1 -1 0; 0 0 0]);
+            % The window [-1.1 2.3] has no sample at 0.
+            testCase.checkAxis("-z^2", [-1.1 2.3], 0, [-1 -1 0; 1 -1 0; 0 0 0]);
+        end
+
+        function aCylindricalAxisPointOfDegreeThreeIsIsolated(testCase)
+            testCase.checkAxis("-z^3", [-3 3], 0, [-1 -1 0; 1 -1 0; 0 0 0]);
+            testCase.checkAxis("-z^3", [-1.1 2.3], 0, [-1 -1 0; 1 -1 0; 0 0 0]);
+        end
+
+        function aDoubleRootOffTheSamplesIsFound(testCase)
+            % z' = (z - 0.5)^2 never changes sign. The minimum of the axial
+            % field is refined with fminbnd; the height is found to about
+            % sqrt(eps) of its scale, 1e-6 is the tolerance here.
+            testCase.checkAxis("(z-0.5)^2", [-3 3], 0.5, [-1 -1 0; 1 -1 0; 0 0 0]);
+        end
+
+        function aSimpleAxisRootStaysClassified(testCase)
+            % z' = -(z - 1): z = 1 is a stable node in z, a focus in x, y.
+            testCase.checkAxis("-(z-1)", [-3 3], 1, [-1 -1 0; 1 -1 0; 0 0 -1]);
+        end
+
+        function aSphericalAxisPointOfDegreeTwoOrThreeIsIsolated(testCase)
+            % rho' = -rho^k, theta' = 1, phi' = 0 (math) and the ISO model
+            % r' = -r^k, theta' = 0, phi' = 1: the field is the rotation
+            % about the z axis plus a term of degree k in the point, so
+            % J = [0 -1 0; 1 0 0; 0 0 0] at the origin and nothing else vanishes.
+            J = [0 -1 0; 1 0 0; 0 0 0];
+            for k = ["2" "3"]
+                a = testCase.makeApp("rho'=-rho^" + k + newline + "theta'=1" + newline + "phi'=0", ...
+                    "rho=0.5,theta=1,phi=1", Coordinates = "spherical");
+                a.showEquilibria(true);
+                testCase.verifyIsolatedOrigin(a, J, "math " + k);
+                b = testCase.makeApp("r'=-r^" + k + newline + "theta'=0" + newline + "phi'=1", ...
+                    "r=0.5,theta=1,phi=1", Coordinates = "spherical", Convention = "iso");
+                b.showEquilibria(true);
+                testCase.verifyIsolatedOrigin(b, J, "iso " + k);
+            end
+        end
+
+        function aLineOfEquilibriaIsNotMarkedAndCountsAgree(testCase)
+            % r' = r (1 - r^2), theta' = sin(theta), z' = r (z - 1): the field
+            % is zero on the whole axis. Only (1, 0, 1) and (-1, 0, 1) are
+            % isolated equilibria: two points, the status counts two, the
+            % note says the axis is a line, and nothing lies on the axis.
+            app = testCase.makeApp("r'=r*(1-r^2)" + newline + "theta'=sin(theta)" + newline + "z'=r*(z-1)", ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.showEquilibria(true);
+            testCase.verifyEmpty(app.AutoSingular);
+            testCase.verifyNumElements(app.AutoEquilibria, 2);
+            testCase.verifyTrue(contains(app.Status, "Found 2 "), app.Status);
+            testCase.verifyTrue(any(contains(app.Notes, "line of equilibria")));
+            marks = findobj(app.Axes, "Tag", "pc-auto-equilibrium");
+            testCase.verifyNumElements(marks, 2);
+            U = [app.AutoEquilibria.U];
+            P = phasecont.internal.coordMap.forward("cylindrical", "math", U(1:3, :).');
+            testCase.verifyGreaterThan(min(hypot(P(:, 1), P(:, 2))), 0.5);
+        end
+
+        function aSphericalAxisLineIsNotMarked(testCase)
+            app = testCase.makeApp("rho'=0" + newline + "theta'=1" + newline + "phi'=0", ...
+                "rho=1,theta=0,phi=1", Coordinates = "spherical");
+            app.showEquilibria(true);
+            testCase.verifyEmpty(app.AutoSingular);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyTrue(any(contains(app.Notes, "line of equilibria")));
+            testCase.verifyTrue(contains(app.Status, "Found 0 "), app.Status);
+        end
+
+        function aSmallPushOnTheAxisIsNoEquilibriumAtZeroHeight(testCase)
+            % r' = 0.002 + r (1 - r^2), z' = -z: the axis field is the push
+            % 0.002 at every height and does not go to zero with the radius.
+            app = testCase.makeApp("r'=0.002+r*(1-r^2)" + newline + "theta'=1" + newline + "z'=-z", ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.showEquilibria(true);
+            testCase.verifyEmpty(app.AutoSingular);
+            testCase.verifyEmpty(app.RoughPoints);
+        end
+
+        % ---- R4: regular points on the singular set ----
+
+        function aRegularPointOnTheSingularSetIsDropped(testCase)
+            % r' = r (1 - r^2), theta' = 1: the solver reaches r = 0, which
+            % the singular analysis reports as one point; the unit circle
+            % is a cycle and no equilibrium. One point, status "Found 1".
+            app = testCase.polarApp("r*(1-r^2)", "1");
+            testCase.verifyNumElements(app.AutoSingular, 1);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyTrue(contains(app.Status, "Found 1 "), app.Status);
+            testCase.verifyNumElements(findobj(app.Axes, "Tag", "pc-auto-equilibrium"), 1);
+        end
+
+        % ---- E: equal aspect ----
+
+        function polarCoordinatesAndThePolarGridHaveRoundCircles(testCase)
+            app = testCase.makeApp("r'=r*(1-r^2)" + newline + "theta'=1", "r=0.5,theta=0", Coordinates = "polar");
+            testCase.verifyEqual(app.Axes.DataAspectRatio, [1 1 1]);
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "manual");
+            app.setCoordinates("euclidean");
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "auto");
+            app.setGrid("polar");
+            testCase.verifyEqual(app.Axes.DataAspectRatio, [1 1 1]);
+            app.setGrid("none");
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "auto");
+        end
+
+        function aEuclideanPlaneWithoutAGuideKeepsAutoAspect(testCase)
+            app = testCase.makeApp("x'=y" + newline + "y'=-x", "x=1,y=0");
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "auto");
+            testCase.verifyEqual(string(app.Axes.PlotBoxAspectRatioMode), "auto");
+        end
+
+        function cylindricalAndSphericalHaveEqualHorizontalScales(testCase)
+            app = testCase.makeApp("r'=0" + newline + "theta'=1" + newline + "z'=0", "r=1,theta=0,z=0", ...
+                Coordinates = "cylindrical");
+            d = app.Axes.DataAspectRatio;
+            testCase.verifyEqual(d(1), d(2));
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "manual");
+            app.setCoordinates("spherical");
+            d = app.Axes.DataAspectRatio;
+            testCase.verifyEqual(d, [1 1 1]);
+            app.setCoordinates("euclidean");
+            testCase.verifyEqual(string(app.Axes.DataAspectRatioMode), "auto");
+            testCase.verifyEqual(app.Axes.PlotBoxAspectRatio, [1 1 1]);
+        end
+
+        function theAxesLimitsStayTheWindowInThe3DEqualAspectView(testCase)
+            app = testCase.makeApp("r'=0" + newline + "theta'=1" + newline + "z'=0", "r=1,theta=0,z=0", ...
+                Coordinates = "cylindrical");
+            app.setZWindow([-1 3]);
+            drawnow;
+            pause(0.6);
+            drawnow;
+            testCase.verifyEqual([app.Axes.XLim app.Axes.YLim], app.Window);
+            testCase.verifyEqual(app.Axes.ZLim, app.ZWindow);
+            testCase.verifyEqual(app.ZWindow, [-1 3]);
+        end
+    end
+
+    methods
+        function checkAxis(testCase, zbody, zw, z0, J)
+            % The cylindrical model r' = -r, theta' = 1, z' = ZBODY has one
+            % singular-set equilibrium, at (0, 0, Z0), with Jacobian J.
+            app = testCase.cylApp(zbody, zw);
+            label = "z' = " + zbody + " on [" + join(string(zw), " ") + "]";
+            testCase.assertNumElements(app.AutoSingular, 1, label);
+            testCase.verifyEqual(app.AutoSingular.Display, [0 0 z0], label, AbsTol = 1e-6);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, J, label, AbsTol = 1e-5);
+            testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")), label);
+            testCase.verifyEmpty(app.AutoEquilibria, label);
+            testCase.verifyTrue(contains(app.Status, "Found 1 "), app.Status);
+        end
+
+        function verifyIsolatedOrigin(testCase, app, J, label)
+            testCase.assertNumElements(app.AutoSingular, 1, label);
+            testCase.verifyEqual(app.AutoSingular.Display, [0 0 0], label, AbsTol = 1e-9);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, J, label, AbsTol = 1e-6);
+            testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")), label);
+            testCase.verifyEmpty(app.AutoEquilibria, label);
+        end
+    end
+end

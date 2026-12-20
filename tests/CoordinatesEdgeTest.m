@@ -71,7 +71,9 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             % the point), so there is no Jacobian there.
             app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=sin(theta)", "r=0.5,theta=1", Coordinates = "polar");
             app.showEquilibria(true);
-            testCase.verifyEmpty(app.AutoSingular);
+            % Third pass: the point is an equilibrium and is marked, with no type.
+            testCase.verifyNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Type, "equilibrium, not classified (coordinate singularity)");
             testCase.verifyEqual(app.RoughPoints, [0 0 0]);
             testCase.verifyTrue(any(contains(app.Notes, "not differentiable")));
         end
@@ -86,8 +88,12 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.RoughPoints, [0 0 0]);
             % The poles (0, 0, +-1), where rho = 1 and phi = 0 or pi, are equilibria
             % of the model; nothing is reported at or next to the origin.
+            % Third pass: the origin is marked and not classified; the poles are the other points.
             D = reshape([app.AutoSingular.Display], 3, []).';
-            testCase.verifyGreaterThan(min(vecnorm(D, 2, 2)), 0.5);
+            types = [app.AutoSingular.Type];
+            testCase.verifyEqual(sum(vecnorm(D, 2, 2) < 1e-9), 1);
+            testCase.verifyEqual(sum(types == "equilibrium, not classified (coordinate singularity)"), 1);
+            testCase.verifyGreaterThan(min(vecnorm(D(vecnorm(D, 2, 2) > 1e-9, :), 2, 2)), 0.5);
         end
 
         function theOriginOfTheCylinderIsAtZeroHeight(testCase)
