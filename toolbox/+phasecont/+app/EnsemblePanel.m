@@ -13,7 +13,14 @@ classdef EnsemblePanel < handle
     %               window and the z range (three axes), or over the x range
     %               (a map with one variable); the other variables take the
     %               slice values. Grid = 1 is one start at the centre of the
-    %               window (of each range). The panel starts with 10
+    %               window (of each range). The panel starts with 10.
+    %               In polar, cylindrical and spherical coordinates the grid is
+    %               over the display window (x, y and z for 3D), and each grid
+    %               point is mapped to model coordinates by the inverse map
+    %               the plane uses for a click (theta in (-pi, pi]); points
+    %               the inverse cannot map are dropped and counted in the
+    %               status line. The end states and paths are drawn through
+    %               PhasePlane.toDisplay. Run.ensemble stays in model coordinates
     %   T           the end time (the end iterate of a map); no default. The
     %               start time is 0
     %   Samples     number of output times after 0, spread evenly to T; empty
@@ -64,6 +71,8 @@ classdef EnsemblePanel < handle
         Result = []
         % The start states of the last run, n-by-M.
         X0 (:,:) double = zeros(0, 0)
+        % Grid points of the last start the coordinate map could not place.
+        Dropped (1,1) double = 0
         % The table under the controls: Status, Members, mean x and y.
         Summary = cell(0, 4)
     end
@@ -196,7 +205,7 @@ classdef EnsemblePanel < handle
             obj.Busy = true;
             obj.Studio.claimBusy("ensemble");
             obj.refreshControls();
-            obj.setStatus(sprintf("Ensemble running: %d members.", size(x0, 2)));
+            obj.setStatus(sprintf("Ensemble running: %d members.", size(x0, 2)) + obj.droppedText());
             obj.startTimer();
         end
 
@@ -291,8 +300,11 @@ classdef EnsemblePanel < handle
                     % swap the end states can lie outside it.
                     F = obj.Result.Final;
                     w = obj.Studio.Plane.Window;
-                    fx = F(obj.Studio.Plane.XIndex, :);
-                    fy = F(obj.Studio.Plane.YIndex, :);
+                    pl = obj.Studio.Plane;
+                    pidx = [pl.XIndex pl.YIndex pl.ZIndex(pl.ZIndex > 0)];
+                    D = pl.toDisplay(F(pidx, :).').';
+                    fx = D(1, :);
+                    fy = D(2, :);
                     have = isfinite(fx) & isfinite(fy);
                     out = have & (fx < w(1) | fx > w(2) | fy < w(3) | fy > w(4));
                     if any(out)
@@ -357,12 +369,8 @@ classdef EnsemblePanel < handle
             if isempty(plane) || ~isvalid(plane)
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
-            if plane.Coordinates ~= "euclidean"
-                error("phasecont:app:coordinates", ...
-                    "The ensemble starts on a grid over the plane window, which is a box of plot coordinates; the plane is in %s coordinates, where that box is not a box of model states. Set Coordinates to euclidean to run an ensemble, or call phasecont.ensemble with start states in model coordinates.", ...
-                    plane.Coordinates);
-            end
             m = obj.Model;
+            obj.Dropped = 0;
             n = numel(m.Variables);
             g = obj.number(obj.Ui.Grid.Value, "Grid");
             if isnan(g) || g < 1 || g ~= fix(g)
@@ -409,6 +417,22 @@ classdef EnsemblePanel < handle
             if size(x0, 1) ~= n
                 error("phasecont:app:badOption", "The slice has %d values, not %d.", size(x0, 1), n);
             end
+            if plane.Coordinates ~= "euclidean"
+                % The grid is over the display window; each point is a
+                % display point, mapped to model coordinates by the inverse
+                % the plane uses for a click. Points the inverse cannot map
+                % are dropped and counted.
+                P = x0(axesIdx, :).';
+                Q = phasecont.internal.coordMap.inverse(plane.Coordinates, plane.Convention, P);
+                keep = all(isfinite(Q), 2);
+                obj.Dropped = nnz(~keep);
+                if ~any(keep)
+                    error("phasecont:app:badOption", ...
+                        "No grid point of the window maps to a state in %s coordinates.", plane.Coordinates);
+                end
+                x0 = repmat(plane.Slice(:), 1, nnz(keep));
+                x0(axesIdx, :) = Q(keep, :).';
+            end
             p = plane.Params(:);
             s = obj.number(obj.Ui.Samples.Value, "Samples");
             if ~isnan(s) && (s < 0 || s ~= fix(s))
@@ -437,6 +461,15 @@ classdef EnsemblePanel < handle
             end
             args = phasecont.app.RunPanel.mergePairs(args, ...
                 phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
+        end
+
+        function t = droppedText(obj)
+            % A sentence for the status line when grid points of the window
+            % had no model coordinates (a non-Euclidean plane), else "".
+            t = "";
+            if obj.Dropped > 0
+                t = sprintf(" %d grid points of the window had no model coordinates and were dropped.", obj.Dropped);
+            end
         end
 
         function v = number(~, text, name)
@@ -475,6 +508,7 @@ classdef EnsemblePanel < handle
                 res.Members, lab.Backend, lab.Device, lab.Precision, toc(obj.Started));
             nOk = nnz(res.Status == "ok");
             text = text + sprintf(" %d ended ok.", nOk);
+            text = text + obj.droppedText();
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end

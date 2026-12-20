@@ -2,8 +2,9 @@ classdef StudioCoordinatesTest < matlab.unittest.TestCase
     % Tests the coordinate systems of the phase-plane app (1.0.2) with the
     % plane inside the Studio window (1.1.0): the Coordinates list works on
     % a 2D and a 3D model and back, the status line and the points list keep
-    % working, the Ensemble panel refuses a non-Euclidean plane with a clear
-    % message and removes its marks on a change of coordinates, the diagram
+    % working, the Ensemble panel runs on a non-Euclidean plane (a grid over
+    % the display window, mapped by the inverse of the coordinates) and moves
+    % its marks on a change of coordinates, the diagram
     % click draws a cycle in plot coordinates, and a session, a script and
     % a pop-out keep the coordinates. The windows are hidden and every
     % ensemble runs on the CPU.
@@ -101,30 +102,105 @@ classdef StudioCoordinatesTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(p.ZIndex, 0);
         end
 
-        function theEnsembleRefusesANonEuclideanPlane(testCase)
+        function theEnsembleStartsEqualTheInverseOfTheDisplayGrid(testCase)
+            % On a polar plane the start grid is the grid the user sees,
+            % over the display window; each point is mapped to model
+            % coordinates by coordMap.inverse, as a click is.
             st = testCase.makeStudio(testCase.PolarSrc);
             e = st.Ensembler;
+            p = st.Plane;
             e.setGrid(3);
             e.setT(1);
             e.setPrecision("double");
             e.setRtol(1e-8);
             e.setAtol(1e-10);
             e.setBackend("cpu");
-            st.Plane.setCoordinates("polar");
-            testCase.verifyError(@() e.start(), "phasecont:app:coordinates");
-            try
-                e.start();
-            catch err
-                testCase.verifySubstring(string(err.message), "polar coordinates");
-                testCase.verifySubstring(string(err.message), "Set Coordinates to euclidean");
-            end
-            testCase.verifyFalse(st.Busy);
-            % The refusal is for the plane; the same panel runs again on a
-            % Euclidean plane.
-            st.Plane.setCoordinates("euclidean");
+            p.setCoordinates("polar");
             e.start();
-            testCase.verifyTrue(e.waitRun(60));
+            testCase.assertTrue(e.waitRun(60));
             testCase.verifyFalse(st.Busy);
+            w = p.Window;
+            [gx, gy] = ndgrid(linspace(w(1), w(2), 3), linspace(w(3), w(4), 3));
+            want = phasecont.internal.coordMap.inverse("polar", "math", [gx(:) gy(:)]).';
+            testCase.verifyEqual(e.X0(1:2, :), want, AbsTol = 1e-14);
+            testCase.verifyGreaterThan(min(e.X0(2, :)), -pi - 1e-12);
+            testCase.verifyLessThanOrEqual(max(e.X0(2, :)), pi);
+            testCase.verifyEqual(e.Dropped, 0);
+            testCase.verifyEqual(e.Members, 9);
+        end
+
+        function polarEndStatesOfTheLimitCycleLandOnTheUnitCircle(testCase)
+            % r' = r(1 - r^2), theta' = 1: every start with r > 0 ends on
+            % r = 1, which is the unit circle in the display.
+            st = testCase.makeStudio(testCase.PolarSrc);
+            e = st.Ensembler;
+            e.setGrid(4);
+            e.setT(8);
+            e.setPrecision("double");
+            e.setRtol(1e-10);
+            e.setAtol(1e-12);
+            e.setBackend("cpu");
+            st.Plane.setCoordinates("polar");
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            dots = findobj(st.Plane.Axes, "Tag", "pc-ensemble-end");
+            testCase.assertNotEmpty(dots);
+            r = hypot(dots.XData(:), dots.YData(:));
+            testCase.verifyEqual(numel(r), 16);
+            testCase.verifyEqual(r, ones(16, 1), AbsTol = 1e-6);
+            testCase.verifySubstring(st.Status, "16 members");
+        end
+
+        function aSphericalEnsembleRunsInThreeD(testCase)
+            src = "par mu=1" + newline + "rho'=mu*rho*(1-rho^2)" + newline + "theta'=1" + newline + ...
+                "phi'=0" + newline + "init rho=0.5,theta=0,phi=1" + newline + ...
+                "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + newline + "done" + newline;
+            st = testCase.makeStudio(src);
+            p = st.Plane;
+            e = st.Ensembler;
+            p.setCoordinates("spherical");
+            e.setGrid(4);
+            e.setT(8);
+            e.setPrecision("double");
+            e.setRtol(1e-10);
+            e.setAtol(1e-12);
+            e.setBackend("cpu");
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            testCase.verifyFalse(st.Busy);
+            testCase.verifyEqual(size(e.X0, 2) + e.Dropped, 64);
+            dots = findobj(p.Axes, "Tag", "pc-ensemble-end");
+            testCase.assertNotEmpty(dots);
+            rad = sqrt(dots.XData(:).^2 + dots.YData(:).^2 + dots.ZData(:).^2);
+            % phi' = 0 and rho -> 1: the end states lie on the unit sphere.
+            testCase.verifyEqual(rad, ones(numel(rad), 1), AbsTol = 1e-6);
+            testCase.verifyGreaterThan(numel(rad), 0);
+        end
+
+        function switchingCoordinatesAfterARunRedrawsTheMarks(testCase)
+            st = testCase.makeStudio(testCase.PolarSrc);
+            e = st.Ensembler;
+            p = st.Plane;
+            e.setGrid(3);
+            e.setT(1);
+            e.setPrecision("double");
+            e.setRtol(1e-8);
+            e.setAtol(1e-10);
+            e.setBackend("cpu");
+            p.setCoordinates("polar");
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            dots = findobj(p.Axes, "Tag", "pc-ensemble-end");
+            polarXY = [dots.XData(:) dots.YData(:)];
+            F = e.Result.Final.';
+            testCase.verifyEqual(polarXY, [F(:, 1) .* cos(F(:, 2)), F(:, 1) .* sin(F(:, 2))], AbsTol = 1e-12);
+            p.setCoordinates("euclidean");
+            dots = findobj(p.Axes, "Tag", "pc-ensemble-end");
+            testCase.verifyEqual([dots.XData(:) dots.YData(:)], F(:, 1:2), AbsTol = 1e-12);
+            testCase.verifySubstring(st.Status, "The ensemble marks follow the new plane coordinates.");
+            p.setCoordinates("polar");
+            dots = findobj(p.Axes, "Tag", "pc-ensemble-end");
+            testCase.verifyEqual([dots.XData(:) dots.YData(:)], polarXY, AbsTol = 1e-12);
         end
 
         function theEnsembleMarksFollowTheCoordinates(testCase)
@@ -177,13 +253,15 @@ classdef StudioCoordinatesTest < matlab.unittest.TestCase
             testCase.verifyEqual(left.RowHeight{15}, 22);
             testCase.verifyTrue(logical(conv.Visible));
             testCase.verifySubstring(st.Status, "The ensemble marks follow the new plane coordinates.");
-            testCase.verifyError(@() e.start(), "phasecont:app:coordinates");
+            e.start();
+            testCase.verifyTrue(e.waitRun(60));
             testCase.pick(conv, "ISO 80000-2");
             testCase.verifyEqual(p.Convention, "iso");
             testCase.pick(coord, "cylindrical");
             testCase.verifyEqual(p.Coordinates, "cylindrical");
             testCase.verifyEqual(left.RowHeight{15}, 0);
-            testCase.verifyError(@() e.start(), "phasecont:app:coordinates");
+            e.start();
+            testCase.verifyTrue(e.waitRun(60));
             testCase.pick(grid, "spherical");
             testCase.verifyEqual(p.Grid, "spherical");
             testCase.verifyEqual(left.RowHeight{15}, 22);
