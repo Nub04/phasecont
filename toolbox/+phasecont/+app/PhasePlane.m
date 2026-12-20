@@ -3130,7 +3130,7 @@ classdef PhasePlane < handle
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {0}, {0}, {22}, {0}, {22}, {0}, {28}, {0}, {app.StatusHeight}];
+            left.RowHeight = [repmat({22}, 1, 10), {0}, {0}, {22}, {22}, {0}, {22}, {0}, {28}, {0}, {app.StatusHeight}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 2;
             left.Scrollable = "on";
@@ -3190,35 +3190,39 @@ classdef PhasePlane < handle
             uilabel(zrow, Text = "to", HorizontalAlignment = "center");
             ui.ZHi = uieditfield(zrow, "numeric", Tag = "pc-z-to", ...
                 ValueChangedFcn = @(~, ~) app.onZWindowChanged());
-            ui.FieldBox = uicheckbox(left, Text = "Direction field", ...
+            % Direction field and Nullclines share row 10, so that the rows
+            % for the coordinate system (13) and the guide grid (14) fit the
+            % column without a scroll bar at 1100 x 700. Row 11 has no
+            % height. Row 15 is the spherical convention (no height unless
+            % it applies). The slice table (row 13 of its own grid) and the
+            % rows below keep their places.
+            checks = uigridlayout(left, [1 2]);
+            checks.Padding = [0 0 0 0];
+            checks.ColumnSpacing = 2;
+            place(checks, 10, [1 2]);
+            ui.FieldBox = uicheckbox(checks, Text = "Direction field", ...
                 ValueChangedFcn = @(~, ~) app.onField());
-            place(ui.FieldBox, 10, [1 2]);
-            ui.NullBox = uicheckbox(left, Text = "Nullclines", ...
+            ui.NullBox = uicheckbox(checks, Text = "Nullclines", ...
                 ValueChangedFcn = @(~, ~) app.onNullclines());
-            place(ui.NullBox, 11, [1 2]);
-            % Row 14: the coordinate system of the model and the guide grid, row
-            % 15 the spherical convention (no height unless it applies). They
-            % sit below the slice table (row 13), so the rows above keep their
-            % places.
-            place(uilabel(left, Text = "Coordinates"), 14, 1);
-            crow = uigridlayout(left, [1 3]);
-            crow.ColumnWidth = {"1x", 30, "1x"};
-            crow.Padding = [0 0 0 0];
-            crow.ColumnSpacing = 1;
-            place(crow, 14, 2);
+            place(uilabel(left, Text = "Coordinates"), 13, 1);
+            crow = uigridlayout(left, [1 1], Padding = [0 0 0 0]);
+            place(crow, 13, 2);
             ui.CoordDrop = uidropdown(crow, Tag = "pc-coordinates", ...
                 Items = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
                 Tooltip = "The coordinates the model is written in. The plot is Cartesian.", ...
                 ValueChangedFcn = @(~, ~) app.onCoordinates());
-            ui.GridLab = uilabel(crow, Text = "Grid", HorizontalAlignment = "center");
+            ui.GridLab = uilabel(left, Text = "Grid");
+            place(ui.GridLab, 14, 1);
+            grow = uigridlayout(left, [1 1], Padding = [0 0 0 0]);
+            place(grow, 14, 2);
+            ui.GridDrop = uidropdown(grow, Tag = "pc-grid-list", ...
+                Items = {'none', 'polar', 'cylindrical', 'spherical'}, ...
+                Tooltip = "Guide grid and click readout in these coordinates (any model).", ...
+                ValueChangedFcn = @(~, ~) app.onGrid());
             ui.ConvDrop = uidropdown(left, Tag = "pc-convention", ...
                 Items = {'math', 'ISO 80000-2'}, ...
                 Tooltip = "Spherical: math is (rho, theta azimuth, phi polar); ISO 80000-2 is (r, theta polar, phi azimuth).", ...
                 ValueChangedFcn = @(~, ~) app.onConvention());
-            ui.GridDrop = uidropdown(crow, Tag = "pc-grid-list", ...
-                Items = {'none', 'polar', 'cylindrical', 'spherical'}, ...
-                Tooltip = "Guide grid and click readout in these coordinates (any model).", ...
-                ValueChangedFcn = @(~, ~) app.onGrid());
             ui.ConvLab = uilabel(left, Text = "Spherical");
             place(ui.ConvLab, 15, 1);
             place(ui.ConvDrop, 15, 2);
@@ -3396,9 +3400,11 @@ classdef PhasePlane < handle
             ui.FieldBox.Enable = ode && auto;
             ui.NullBox.Enable = app.View ~= "cobweb" && auto && app.ZIndex == 0;
             if app.ZIndex > 0
-                ui.NullBox.Text = 'Nullclines (not in 3D)';
+                ui.NullBox.Text = 'Nullclines';
+                ui.NullBox.Tooltip = 'Nullclines are not drawn in the 3D view.';
             else
                 ui.NullBox.Text = 'Nullclines';
+                ui.NullBox.Tooltip = '';
             end
             ui.AutoBox.Enable = app.autoApplicable();
             if app.View == "cobweb"
