@@ -136,6 +136,8 @@ classdef RunPanel < handle
             "SX", {}, "SY", {}, "SK", {})
         % [x y] of the diagram point that is the seed, or empty.
         SeedAt (1,:) double = double.empty(1, 0)
+        % All parameter values of the seed point, for the parameter plane view.
+        SeedP (1,:) double = double.empty(1, 0)
         Live = gobjects(0, 1)
         % The text that goes with the seed in the Run tab.
         Origin (1,1) string = ""
@@ -189,6 +191,7 @@ classdef RunPanel < handle
             obj.clearStart();
             obj.Seed = pt;
             obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
             obj.Origin = "";
             obj.offerTypes(phasecont.app.RunPanel.typesFor(obj.Model, "", pt.Label));
             obj.showSeed();
@@ -631,6 +634,7 @@ classdef RunPanel < handle
             obj.showSeed();
             obj.DiagramFree = "";
             obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
             obj.drawAll();
             obj.setStatus("The diagram is empty.");
         end
@@ -951,6 +955,7 @@ classdef RunPanel < handle
             obj.SeedIndex = 0;
             obj.Pending = [];
             obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
             obj.offerTypes([]);
             obj.showSeed();
             obj.drawAll();
@@ -1442,7 +1447,7 @@ classdef RunPanel < handle
             for k = 1:numel(br)
                 labels = string({br(k).Specials.Label});
                 if isempty(labels)
-                    spec = "no special points";
+                    spec = "no special points on it";
                 else
                     spec = strjoin(labels, " ");
                 end
@@ -1599,9 +1604,16 @@ classdef RunPanel < handle
         end
 
         function drawSeedMark(obj)
-            % The ring around the diagram point that is the seed.
-            if ~isempty(obj.SeedAt)
-                line(obj.Ui.Axes, obj.SeedAt(1), obj.SeedAt(2), Marker = "o", MarkerSize = 15, ...
+            % The ring around the diagram point that is the seed. In the
+            % parameter plane it sits at the seed's two parameter values.
+            at = obj.SeedAt;
+            if obj.View ~= "branches" && ~isempty(obj.SeedP)
+                parts = split(obj.View, "|");
+                names = obj.Model.Parameters(:).';
+                at = [obj.SeedP(find(names == parts(1), 1)), obj.SeedP(find(names == parts(2), 1))];
+            end
+            if ~isempty(at)
+                line(obj.Ui.Axes, at(1), at(2), Marker = "o", MarkerSize = 15, ...
                     LineWidth = 2.5, LineStyle = "none", Color = [0.93 0.55 0.05], ...
                     MarkerFaceColor = "none", Tag = "pc-diagram-seed", ...
                     PickableParts = "none", HitTest = "off");
@@ -1873,8 +1885,10 @@ classdef RunPanel < handle
                 end
             end
             obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
             if special
                 obj.SeedAt = obj.specialAt(br, sp);
+                obj.SeedP = sp.P(:).';
             end
             if ~isempty(plane) && isvalid(plane)
                 plane.moveTo(br.Free, values, u, orbit);

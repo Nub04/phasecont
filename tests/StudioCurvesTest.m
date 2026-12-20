@@ -195,6 +195,37 @@ classdef StudioCurvesTest < matlab.unittest.TestCase
             testCase.verifyCurveDrawn(st, r.Branches{2});
         end
 
+
+        function seedRingFollowsTheViewOfTheBtModel(testCase)
+            m = testCase.model(CurveTest.Bt);
+            [st, r] = testCase.studio(m);
+            eq = phasecont.equilibrium(m, [-1 0], Params = struct(b1 = -1, b2 = 0.5, s = 1));
+            r.setSeed(eq);
+            r.setFree("b1");
+            r.setBounds([-1 1]);
+            testCase.runIt(r);
+            k = testCase.special(r, 1, "LP");
+            sp = r.Branches{1}.Specials(k);
+            r.pickSpecial(1, k);
+            r.setFree2("b2");
+            r.setDirection(-1);
+            r.setBounds([-0.5 1]);
+            testCase.runIt(r);
+            names = string(m.Parameters(:).');
+            ib1 = find(names == "b1", 1);
+            ib2 = find(names == "b2", 1);
+            % In the plane the ring is at the seed's (b1, b2), not at (b1, x).
+            r.setView("b1|b2");
+            ring = findobj(st.Figure, "Tag", "pc-diagram-seed");
+            testCase.assertNumElements(ring, 1);
+            testCase.verifyEqual([ring.XData ring.YData], reshape(sp.P([ib1 ib2]), 1, 2), AbsTol = 1e-12);
+            testCase.verifyGreaterThan(abs(ring.YData - sp.U(1)), 1e-3);
+            % Back in the branch view it is at the seed's point of that view.
+            r.setView("branches");
+            ring = findobj(st.Figure, "Tag", "pc-diagram-seed");
+            testCase.assertNumElements(ring, 1);
+            testCase.verifyEqual(ring.XData, sp.P(ib1), AbsTol = 1e-12);
+        end
         function hopfCurveFromTheHLabelOfTheBrusselator(testCase)
             m = testCase.model(CurveTest.Brusselator);
             [~, r] = testCase.studio(m);
