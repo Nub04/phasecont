@@ -244,7 +244,6 @@ try
 catch err
     throw(mapError(err));
 end
-cleanup = onCleanup(@() delete(ens)); %#ok<NASGU>
 if math == "fma"
     warning("phasecont:ensemble:fastMath", "%s", ...
         "FastMath is on: this run uses fused multiply-add on CUDA. Results are " ...
@@ -254,6 +253,15 @@ if math == "fma"
         + "states as input to continuation, a normal form or Floquet multipliers; " ...
         + "call refine first.");
 end
+if phasecont.internal.prepareEnsemble()
+    % phasecont.Run.ensemble: hand the started run to the caller, who
+    % polls it and calls Finish with the status of the finished run.
+    r = struct("Ens", ens, "RunError", @(~) [], "Finish", @(st) finishEnsemble( ...
+        ens, st, m, x0, pm, tspan, method, options, maxSteps, math, stack, ...
+        isMap, members, n));
+    return
+end
+cleanup = onCleanup(@() delete(ens)); %#ok<NASGU>
 polls = 0;
 while true
     st = ens.poll();
@@ -271,6 +279,14 @@ if st.state ~= "done"
     error("phasecont:ensemble:cancelled", "The ensemble run was cancelled.");
 end
 
+r = finishEnsemble(ens, st, m, x0, pm, tspan, method, options, maxSteps, ...
+    math, stack, isMap, members, n);
+end
+
+function r = finishEnsemble(ens, st, m, x0, pm, tspan, method, options, ...
+    maxSteps, math, stack, isMap, members, n)
+% The EnsembleResult of a finished run: copies the arrays out of the engine
+% run ENS, whose last status is ST. phasecont.Run.ensemble calls it too.
 S = st.samples;
 if st.members ~= members || st.n ~= n
     error("phasecont:engine:internal", ...

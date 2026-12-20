@@ -1,5 +1,5 @@
 classdef Run < handle
-    % A continuation run that does not block MATLAB.
+    % A continuation run or an ensemble that does not block MATLAB.
     %
     %   r = phasecont.Run.continuation(m, start, Name = Value, ...)
     %   while ~r.isDone()
@@ -118,17 +118,47 @@ classdef Run < handle
                 rethrow(err);
             end
         end
+
+        function r = ensemble(m, x0, p, tspan, varargin)
+            % R = phasecont.Run.ensemble(M, X0, P, TSPAN, Name = Value, ...)
+            % starts phasecont.ensemble(M, X0, P, TSPAN, ...) without
+            % waiting. result returns the phasecont.EnsembleResult that the
+            % blocking call returns, bit for bit. While the run goes, poll
+            % gives only the state: the engine reports no progress of an
+            % ensemble, so Points stays 0. A cancelled ensemble has no
+            % result (result returns []).
+            arguments
+                m (1,1) phasecont.Model
+                x0
+                p
+                tspan
+            end
+            arguments (Repeating)
+                varargin
+            end
+            r = phasecont.Run();
+            try
+                r.beginEnsemble(m, x0, p, tspan, varargin);
+            catch err
+                delete(r);
+                rethrow(err);
+            end
+        end
     end
 
     methods
         function st = poll(r)
             % ST = poll(R) copies the rows that arrived since the last poll.
             % ST has the fields State, Points and Branches (the number of
-            % branches so far).
+            % branches so far). For an ensemble Points and Branches are 0.
             r.requireLive();
             if r.State ~= "running"
                 r.rethrowFailure();
                 st = r.summary();
+                return
+            end
+            if r.Kind == "ensemble"
+                st = r.pollEnsemble();
                 return
             end
             try
@@ -228,6 +258,10 @@ classdef Run < handle
                 var = []
             end
             r.requireLive();
+            if r.Kind == "ensemble"
+                error("phasecont:run:badKind", ...
+                    "curve belongs to a continuation run; an ensemble has no diagram rows.");
+            end
             c = struct("X", cell(1, 0), "Y", cell(1, 0));
             pts = r.livePoints();
             lay = r.Layout;
@@ -277,6 +311,48 @@ classdef Run < handle
     end
 
     methods (Access = private)
+        function beginEnsemble(r, m, x0, p, tspan, args)
+            % Check the options through phasecont.ensemble in its
+            % prepare mode, which also starts the engine run.
+            prepared = phasecont.internal.prepareEnsemble();
+            phasecont.internal.prepareEnsemble(true);
+            restore = onCleanup(@() phasecont.internal.prepareEnsemble(prepared));
+            job = phasecont.ensemble(m, x0, p, tspan, args{:});
+            clear restore
+            r.Kind = "ensemble";
+            r.Job = job;
+            r.Call = [{m, x0, p, tspan}, args];
+            r.Model = m;
+            r.Engine = job.Ens;
+            r.EngineId = r.Engine.Id;
+        end
+
+        function st = pollEnsemble(r)
+            % One poll of an ensemble: the state, and on the end of a done
+            % run the EnsembleResult, copied before the engine run is freed.
+            try
+                s = r.Engine.poll();
+                r.Last = struct("branches", []);
+                if s.state ~= "running"
+                    if s.state == "done"
+                        r.Branches = r.Job.Finish(s);
+                        r.State = "done";
+                    else
+                        r.State = "cancelled";
+                    end
+                    r.release();
+                end
+            catch err
+                r.fail(err);
+                notify(r, "Finished");
+                r.rethrowFailure();
+            end
+            if r.State ~= "running"
+                notify(r, "Finished");
+            end
+            st = r.summary();
+        end
+
         function begin(r, m, start, args)
             % Check the options through phasecont.continuation in its
             % prepare-only mode, then start the engine run.
