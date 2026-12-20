@@ -554,7 +554,8 @@ classdef Studio < handle
             ui = app.Ui;
             host = struct(Tab = app.Panels.Run, Panel = app.Panels.Diagram, ...
                 Axes = ui.DiagramAxes, VarBox = ui.DiagramVar, ...
-                ClearButton = ui.DiagramClear, Hint = ui.DiagramHint);
+                ClearButton = ui.DiagramClear, Hint = ui.DiagramHint, ...
+                ViewBox = ui.DiagramView);
         end
 
         function runnerGone(app)
@@ -575,6 +576,10 @@ classdef Studio < handle
             app.Ui.DiagramVar.Enable = "off";
             app.Ui.DiagramClear.Enable = "off";
             app.Ui.DiagramHint.Text = '';
+            app.Ui.DiagramView.Items = {'Branches'};
+            app.Ui.DiagramView.ItemsData = {'branches'};
+            app.Ui.DiagramView.Value = 'branches';
+            app.Ui.DiagramView.Enable = "off";
         end
 
         function setBusy(app, tf)
@@ -860,11 +865,11 @@ classdef Studio < handle
             g.RowHeight = {24, "1x"};
             % The row above the axes: the variable on the y axis, Clear and
             % a hint. The Run panel fills them in when it is built.
-            tb = uigridlayout(g, [1 6]);
+            tb = uigridlayout(g, [1 7]);
             tb.Layout.Row = 1;
             tb.Padding = [0 0 0 0];
             tb.ColumnSpacing = 6;
-            tb.ColumnWidth = {0, 0, "fit", 96, 56, "1x"};
+            tb.ColumnWidth = {0, 0, "fit", 96, 112, 56, "1x"};
             % Two empty columns first: the older tests find the plane controls by
             % (row, column) over the whole window.
             yl = uilabel(tb, Text = "y axis", HorizontalAlignment = "right");
@@ -875,9 +880,13 @@ classdef Studio < handle
                 Tag = "pc-diagram-clear", Tooltip = "Remove the branches from the diagram");
             app.Ui.DiagramHint = uilabel(tb, Text = '', Tag = "pc-diagram-hint", ...
                 HorizontalAlignment = "left");
+            app.Ui.DiagramView = uidropdown(tb, Items = {'Branches'}, ItemsData = {'branches'}, ...
+                Value = 'branches', Enable = "off", Tag = "pc-diagram-view", ...
+                Tooltip = "Branches of one parameter, or the parameter plane of a curve");
             app.Ui.DiagramVar.Layout.Column = 4;
-            app.Ui.DiagramClear.Layout.Column = 5;
-            app.Ui.DiagramHint.Layout.Column = 6;
+            app.Ui.DiagramView.Layout.Column = 5;
+            app.Ui.DiagramClear.Layout.Column = 6;
+            app.Ui.DiagramHint.Layout.Column = 7;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
             app.Panels.Diagram = dia;
