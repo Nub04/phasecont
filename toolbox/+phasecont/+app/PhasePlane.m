@@ -2682,6 +2682,8 @@ classdef PhasePlane < handle
             fig = uifigure(Visible = visible, Name = "PhaseCont phase plane", ...
                 Position = [100 100 1100 820]);
             fig.CloseRequestFcn = @(~, ~) delete(app);
+            fig.AutoResizeChildren = "off";
+            fig.SizeChangedFcn = @(~, ~) app.onResize();
             if isprop(fig, "ThemeChangedFcn")
                 % Colors taken from the axes are fixed when a line is drawn.
                 fig.ThemeChangedFcn = @(~, ~) app.onTheme();
@@ -2831,6 +2833,12 @@ classdef PhasePlane < handle
             app.Axes = ax;
         end
 
+        function onResize(app)
+            if ~isempty(app.Ui) && isfield(app.Ui, "Left") && isvalid(app.Ui.Left)
+                app.fitLeft();
+            end
+        end
+
         function fitLeft(app)
             % The rows of the left panel that depend on the state: the
             % spherical convention shows only when it applies, and the note
@@ -2848,6 +2856,16 @@ classdef PhasePlane < handle
                 % 17 px a line at about 40 characters a line.
                 lines = sum(ceil(strlength(app.Notes) / 40));
                 ui.Left.RowHeight{19} = min(max(17 * lines, 34), 102);
+            end
+            % The parameter table keeps a header and three rows (88 px); the
+            % panel scrolls when the rest does not fit under it.
+            rows = ui.Left.RowHeight;
+            rows{12} = 0;
+            fixed = sum([rows{:}]) + 4 * (numel(rows) - 1) + 12;
+            if app.Figure.Position(4) - fixed >= 88
+                ui.Left.RowHeight{12} = "1x";
+            else
+                ui.Left.RowHeight{12} = 88;
             end
         end
 

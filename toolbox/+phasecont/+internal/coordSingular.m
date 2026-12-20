@@ -20,8 +20,11 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %   radius eps = 1e-4 R around it, where R is half the larger side of the
 %   window. The axis is scanned at 41 heights; a root of the mean axial
 %   component over a ring of 8 points is refined with fzero. The Jacobian of
-%   the display field is taken by central differences with step eps (the
-%   mean over the ring along the axis).
+%   the display field is fitted on rings of radius eps and eps/10 (central
+%   differences with that step, the mean over the ring along the axis) and
+%   extrapolated to radius 0 by J0 = J2 + (J2 - J1) / 9, since the fit on one
+%   ring has an error linear in the radius; entries of at most 1e-6 SCALE / R
+%   are read as zero. A field of degree 2 or more (r' = -r^2) has J0 = 0.
 %
 %   OUT is a struct array with the fields Display (1-by-d) and Jacobian
 %   (d-by-d). AXISLINE is true when the display field vanishes along the
@@ -30,9 +33,9 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %
 %   A candidate is kept only when the field goes to zero with the radius (at
 %   a tenth of the radius it is at most half as long, or zero to rounding:
-%   a small constant push is no equilibrium) and when it is linear there (on
-%   the ring it differs from the Jacobian term by at most 2 percent of its
-%   length). A candidate that fails the second test, such as the origin of
+%   a small constant push is no equilibrium) and when it is differentiable there (the
+%   deviation of the field from J0 times the point, divided by the radius, is
+%   at most half as large at a tenth of the radius, apart from 1e-6 SCALE / R). A candidate that fails the second test, such as the origin of
 %   r' = r (1 - r), theta' = sin(theta), has a field that is zero but has no
 %   linearization; its display point is a row of ROUGH (N-by-3, z = 0 in 2D)
 %   and the caller says so. It is neither marked nor classified.
@@ -55,7 +58,7 @@ d = phasecont.internal.coordMap.dimension(sys);
 R = max(window(2) - window(1), window(4) - window(3)) / 2;
 e = 1e-4 * R;
 thr = 1e-2 * scale;
-floorTol = 1e-12 * scale;
+jTol = 1e-6 * scale / R;
 inX = window(1) <= 0 && window(2) >= 0 && window(3) <= 0 && window(4) >= 0;
 if ~inX
     return
@@ -71,22 +74,13 @@ if (sys == "polar" || sys == "spherical") && (d == 2 || (zwindow(1) <= 0 && zwin
         G = G(ok, :);
     end
     if all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr && tendsToZero(Gfun, e * D, G, scale)
-        J = ((e * D) \ G).';   % least squares; the columns the axes allow are refined below
-        for j = 1:d
-            step = zeros(1, d);
-            step(j) = e;
-            Jj = ((Gfun(step) - Gfun(-step)) / (2 * e)).';
-            if all(isfinite(Jj))
-                J(:, j) = Jj;
-            end
-        end
-        if all(isfinite(J), "all")
-            miss = G - e * D * J.';
-            if max(vecnorm(miss, 2, 2)) <= 0.02 * max(vecnorm(G, 2, 2)) + floorTol
-                out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
-            else
-                rough(end+1, 1:3) = zeros(1, 3);
-            end
+        Jat = @(rad) originJacobian(Gfun, rad * D, d, rad);
+        resAt = @(rad, J) originResidual(Gfun, rad * D, J, rad);
+        [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol);
+        if ok && ~isRough
+            out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
+        elseif ok
+            rough(end+1, 1:3) = zeros(1, 3);
         end
     end
 end
@@ -133,19 +127,13 @@ if d == 3
         if ~tendsToZero(Gfun, ringAt(z, e), G, scale, ringAt(z, e / 10))
             continue
         end
-        J = zeros(3);
-        for j = 1:2
-            step = zeros(1, 3);
-            step(j) = e;
-            J(:, j) = ((Gfun([0 0 z] + step) - Gfun([0 0 z] - step)) / (2 * e)).';
-        end
-        J(:, 3) = ((meanG(z + e) - meanG(z - e)) / (2 * e)).';
-        if ~all(isfinite(J), "all")
+        Jat = @(rad) axisJacobian(Gfun, z, rad, ang);
+        resAt = @(rad, J) axisResidual(Gfun, z, rad, ang, J);
+        [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol);
+        if ~ok
             continue
         end
-        m0 = mean(G, 1);
-        miss = G - m0 - e * [cos(ang), sin(ang)] * J(:, 1:2).';
-        if max(vecnorm(miss, 2, 2)) <= 0.02 * max(vecnorm(G, 2, 2)) + floorTol
+        if ~isRough
             out(end+1) = struct("Display", [0 0 z], "Jacobian", J); %#ok<AGROW>
         else
             rough(end+1, :) = [0 0 z]; %#ok<AGROW>
@@ -153,10 +141,76 @@ if d == 3
     end
     if axisLine
         % The origin lies on the line of equilibria: it is part of it.
-        out = out(1, []);
+        out = out([]);
         rough = zeros(0, 3);
     end
 end
+end
+
+function [J, ok, isRough] = limitJacobian(Jat, resAt, e, jTol)
+% The Jacobian at a point where the display field vanishes, as the limit of
+% the fit on a ring of radius rad when rad goes to zero. A fit on one ring
+% carries an error that is linear in rad (the next term of the field, of
+% degree 2 in the point, divided by rad), so the fits J1 on radius e and J2
+% on e/10 give the limit J0 = J2 + (J2 - J1) / 9. Entries of at most jTol
+% are read as zero. The point has no Jacobian (ISROUGH) when the deviation of
+% the field from J0 times the point, divided by the radius, does not shrink
+% by at least a half from e to e/10 (it is of order rad for a differentiable
+% field), apart from jTol.
+J1 = Jat(e);
+J2 = Jat(e / 10);
+ok = all(isfinite(J1), "all") && all(isfinite(J2), "all");
+isRough = false;
+J = J2;
+if ~ok
+    return
+end
+J = J2 + (J2 - J1) / 9;
+J(abs(J) <= jTol) = 0;
+r1 = resAt(e, J);
+r2 = resAt(e / 10, J);
+isRough = ~(isfinite(r1) && isfinite(r2) && r2 <= 0.5 * r1 + jTol);
+end
+
+function J = originJacobian(Gfun, P, d, rad)
+% Least squares on the ring P, then the columns that central differences of
+% step rad give (the columns along a masked axis come from the fit).
+G = Gfun(P);
+J = (P \ G).';
+for j = 1:d
+    step = zeros(1, d);
+    step(j) = rad;
+    Jj = ((Gfun(step) - Gfun(-step)) / (2 * rad)).';
+    if all(isfinite(Jj))
+        J(:, j) = Jj;
+    end
+end
+end
+
+function r = originResidual(Gfun, P, J, rad)
+G = Gfun(P);
+r = max(vecnorm(G - P * J.', 2, 2)) / rad;
+end
+
+function J = axisJacobian(Gfun, z, rad, ang)
+% The Jacobian at (0, 0, z): the two horizontal columns by central
+% differences of step rad, the axial one from the mean of the field over a
+% ring of radius rad at z +- rad.
+ringAt = @(h) [rad * cos(ang), rad * sin(ang), h * ones(numel(ang), 1)];
+meanG = @(h) mean(Gfun(ringAt(h)), 1);
+J = zeros(3);
+for j = 1:2
+    step = zeros(1, 3);
+    step(j) = rad;
+    J(:, j) = ((Gfun([0 0 z] + step) - Gfun([0 0 z] - step)) / (2 * rad)).';
+end
+J(:, 3) = ((meanG(z + rad) - meanG(z - rad)) / (2 * rad)).';
+end
+
+function r = axisResidual(Gfun, z, rad, ang, J)
+G = Gfun([rad * cos(ang), rad * sin(ang), z * ones(numel(ang), 1)]);
+miss = G - mean(G, 1) - rad * [cos(ang), sin(ang)] * J(:, 1:2).';
+r = max(vecnorm(miss, 2, 2)) / rad;
 end
 
 function ok = tendsToZero(Gfun, P, G, scale, P2)

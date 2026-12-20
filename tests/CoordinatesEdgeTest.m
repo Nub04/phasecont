@@ -160,5 +160,91 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             testCase.verifyTrue(contains(app.Status, "theta cos(r)"));
             testCase.verifyTrue(contains(app.Status, "reset to the default window"));
         end
+
+        function anAxisLineWithRegularEquilibriaDoesNotFail(testCase)
+            % r' = r (1 - r^2), theta' = sin(theta), z' = r (z - 1): on the
+            % axis (r = 0) the display field is zero at every height, a line
+            % of equilibria, with no point of it to report. The regular
+            % equilibria are r = 1, sin(theta) = 0, z = 1: the display points
+            % (1, 0, 1) and (-1, 0, 1). The search must not fail and must
+            % keep them.
+            % (Newton also reaches points of the axis, which belong to the line; they are left out here.)
+            app = testCase.makeApp("r'=r*(1-r^2)" + newline + "theta'=sin(theta)" + newline + "z'=r*(z-1)", ...
+                "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+            app.showEquilibria(true);
+            testCase.verifyFalse(contains(app.Status, "failed"), app.Status);
+            testCase.verifyTrue(any(contains(app.Notes, "line of equilibria")));
+            testCase.verifyEmpty(app.AutoSingular);
+            U = [app.AutoEquilibria.U];
+            P = phasecont.internal.coordMap.forward("cylindrical", "math", U(1:3, :).');
+            P = sortrows(round(P(hypot(P(:, 1), P(:, 2)) > 0.5, :), 6));
+            testCase.verifyEqual(P, [-1 0 1; 1 0 1], AbsTol = 1e-6);
+        end
+
+        function aSphericalAxisLineDoesNotFail(testCase)
+            % rho' = 0, theta' = 0, phi' = sin(phi): every point of the z axis
+            % (phi = 0 or pi) is an equilibrium, a line, and the model has
+            % no other equilibrium. The search must not fail.
+            app = testCase.makeApp("rho'=0" + newline + "theta'=0" + newline + "phi'=sin(phi)", ...
+                "rho=1,theta=0,phi=1", Coordinates = "spherical");
+            app.showEquilibria(true);
+            testCase.verifyFalse(contains(app.Status, "failed"), app.Status);
+            testCase.verifyTrue(any(contains(app.Notes, "line of equilibria")));
+            testCase.verifyEmpty(app.AutoSingular);
+        end
+
+        function aDegenerateOriginHasTheTrueJacobian(testCase)
+            % The display field of r' = -r^2, theta' = 0 is x' = -|x| x
+            % (degree 2): the Jacobian at the origin is 0, not a multiple
+            % of the identity that grows with the step. The same holds for
+            % r' = -r^3 (degree 3). Both are non-hyperbolic.
+            bodies = ["r'=-r^2" "r'=-r^3"];
+            for b = bodies
+                app = testCase.makeApp(b + newline + "theta'=0", "r=0.5,theta=1", Coordinates = "polar");
+                app.showEquilibria(true);
+                testCase.assertNumElements(app.AutoSingular, 1, b);
+                testCase.verifyEqual(app.AutoSingular.Jacobian, zeros(2), b, AbsTol = 1e-12);
+                testCase.verifyTrue(contains(app.AutoSingular.Type, "non-hyperbolic") ...
+                    || contains(app.AutoSingular.Type, "zero"), b + ": " + app.AutoSingular.Type);
+            end
+        end
+
+        function theJacobianOfASlowlyGrowingFieldIsExact(testCase)
+            % r' = r (1 - r), theta' = r: x' = x (1 - r) - y r, y' = y (1 - r) + x r.
+            % The first-order terms are x and y: J = I (a star), not a spiral.
+            app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=r", "r=0.5,theta=1", Coordinates = "polar");
+            app.showEquilibria(true);
+            testCase.assertNumElements(app.AutoSingular, 1);
+            testCase.verifyEqual(app.AutoSingular.Jacobian, eye(2), AbsTol = 1e-9);
+            testCase.verifyFalse(contains(app.AutoSingular.Type, "spiral"), app.AutoSingular.Type);
+            testCase.verifyTrue(contains(app.AutoSingular.Type, "star") || contains(app.AutoSingular.Type, "node"), ...
+                app.AutoSingular.Type);
+        end
+
+        function theParameterTableKeepsThreeRowsInACoordinateMode(testCase)
+            % At 1100 x 700 with a parameter the table must still show its
+            % header and three rows (at least 88 px), the panel scrolls.
+            for sys = ["euclidean" "polar"]
+                if sys == "polar"
+                    body = "r'=mu*r*(1-r^2)" + newline + "theta'=1";
+                    init = "r=0.5,theta=0";
+                else
+                    body = "x'=y" + newline + "y'=mu*(1-x^2)*y-x";
+                    init = "x=1,y=0";
+                end
+                m = phasecont.Model.fromSource("@ total=3" + newline + "par mu=1" + newline + body + newline + ...
+                    "init " + init + newline + "done" + newline, Evaluator = "jit");
+                testCase.addTeardown(@() delete(m));
+                app = phasecont.app.PhasePlane(m, "Visible", "off", Coordinates = sys);
+                testCase.addTeardown(@() delete(app));
+                app.Figure.Position = [100 100 1100 700];
+                drawnow;
+                app.setCoordinates(sys);
+                left = findobj(app.Figure, "Tag", "pc-auto-table").Parent;
+                h = left.RowHeight{12};
+                testCase.verifyTrue(isnumeric(h) && h >= 88, sys + ": row height " + string(h));
+                testCase.verifyEqual(left.Scrollable, matlab.lang.OnOffSwitchState.on);
+            end
+        end
     end
 end
