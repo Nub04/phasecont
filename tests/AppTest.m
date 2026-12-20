@@ -342,6 +342,48 @@ classdef AppTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.count(app, "pc-field"), 0);
         end
 
+        function fieldHeadsStayShortOnUnequalAxisRanges(testCase)
+            % Morris-Lecar spans 140 in v and 0.65 in w. The arrow heads are
+            % built in the metric where each axis is scaled by its range, so
+            % each barb is a fixed fraction of its shaft there and points
+            % back along it. quiver builds heads in data units, where they
+            % turn into lines across the whole plot (fixed in 1.0.2).
+            text = "@ xp=v, yp=w, xlo=-80, xhi=60, ylo=-0.05, yhi=0.6" ...
+                + newline + testCase.MorrisLecar;
+            app = testCase.makeApp(text);
+            app.showField(true);
+            q = findobj(app.Axes, "Tag", "pc-field");
+            testCase.assertEqual(numel(q), 1);
+            testCase.verifyEqual(string(q.ShowArrowHead), "off");
+            h = findobj(app.Axes, "Tag", "pc-field-head");
+            testCase.assertEqual(numel(h), 1);
+            w = app.Window;
+            sx = w(2) - w(1);
+            sy = w(4) - w(3);
+            X = q.XData(:); Y = q.YData(:); U = q.UData(:); V = q.VData(:);
+            good = hypot(U, V) > 0;
+            testCase.assertGreaterThan(nnz(good), 300);
+            hx = reshape(h.XData, 4, []);
+            hy = reshape(h.YData, 4, []);
+            testCase.assertEqual(size(hx, 2), nnz(good));
+            testCase.verifyTrue(all(isnan(hx(4, :))) && all(isnan(hy(4, :))));
+            % The middle vertex of each head is the tip of its shaft.
+            testCase.verifyEqual(hx(2, :).', X(good) + U(good), AbsTol = 1e-9 * sx);
+            testCase.verifyEqual(hy(2, :).', Y(good) + V(good), AbsTol = 1e-9 * sy);
+            shaft = hypot(U(good) / sx, V(good) / sy).';
+            for k = [1 3]
+                bx = (hx(k, :) - hx(2, :)) / sx;
+                by = (hy(k, :) - hy(2, :)) / sy;
+                len = hypot(bx, by);
+                testCase.verifyEqual(len, 0.3 * shaft, RelTol = 1e-9);
+                % The barb points back along the shaft, 25 degrees off it.
+                c = -(bx .* U(good).' / sx + by .* V(good).' / sy) ./ (len .* shaft);
+                testCase.verifyEqual(c, cosd(25) * ones(size(c)), AbsTol = 1e-9);
+            end
+            app.showField(false);
+            testCase.verifyEqual(testCase.count(app, "pc-field-head"), 0);
+        end
+
         function nullclinesLieOnTheZeroSetsOfTheField(testCase, Evaluator)
             app = testCase.makeApp(testCase.Rotation, Evaluator);
             app.showNullclines(true);

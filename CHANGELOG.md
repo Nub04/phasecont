@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (unreleased)
+
+### Fixed
+
+- The direction field of the phase-plane app draws short arrows on axes whose ranges differ by orders of magnitude, such as Morris-Lecar with v from -80 to 60 and w from -0.05 to 0.6. `quiver` built its arrow heads in data units, so each head became a near-vertical line across the plot. The shafts are unchanged; the heads are now one line with Tag `pc-field-head`, each barb 0.3 of its shaft and 25 degrees off it in the metric where each axis is scaled by its range.
+
 ## 1.0.1 (2026-12-19)
 
 This release changes speed, fixes the classification of equilibria, the nullclines of the phase-plane app and the translation of MATLAB functions, and lets an equilibrium solve return a point with a singular Jacobian in some cases where 1.0.0 stopped with an error. A result that 1.0.0 produced is the same bit for bit unless an entry below says how it changed.

@@ -920,7 +920,7 @@ classdef PhasePlane < handle
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|nullcline|cobweb-graph|cobweb-diagonal)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal)$"));
             if app.View == "cobweb"
                 app.drawCobwebBackground();
                 return
@@ -966,9 +966,32 @@ classdef PhasePlane < handle
             dx = 0.8 * (w(2) - w(1)) / (app.FieldGrid - 1);
             dy = 0.8 * (w(4) - w(3)) / (app.FieldGrid - 1);
             h = quiver(ax, X, Y, reshape(u * dx, size(X)), reshape(v * dy, size(Y)), ...
-                AutoScale = "off", Color = [0.55 0.55 0.55], Tag = "pc-field", ...
-                PickableParts = "none");
+                AutoScale = "off", ShowArrowHead = "off", Color = [0.55 0.55 0.55], ...
+                Tag = "pc-field", PickableParts = "none");
             app.sendToBottom(h);
+            % quiver builds its heads in data units, so on axes whose
+            % ranges differ by orders of magnitude a barb becomes a line
+            % across the plot. The heads are built here instead, in the
+            % metric where each axis is scaled by its range (the metric of
+            % the shafts): each barb is 0.3 of its shaft and 25 degrees off
+            % it. One line holds every head as barb, tip, barb, NaN.
+            L = 0.8 / (app.FieldGrid - 1);
+            tipX = reshape(X(good), 1, []) + u(good) * dx;
+            tipY = reshape(Y(good), 1, []) + v(good) * dy;
+            hx = NaN(4, nnz(good));
+            hy = NaN(4, nnz(good));
+            hx(2, :) = tipX;
+            hy(2, :) = tipY;
+            for k = [1 3]
+                a = 25 * (k - 2);
+                bu = -0.3 * L * (cosd(a) * u(good) - sind(a) * v(good));
+                bv = -0.3 * L * (sind(a) * u(good) + cosd(a) * v(good));
+                hx(k, :) = tipX + bu * (w(2) - w(1));
+                hy(k, :) = tipY + bv * (w(4) - w(3));
+            end
+            hh = line(ax, hx(:), hy(:), Color = [0.55 0.55 0.55], ...
+                Tag = "pc-field-head", PickableParts = "none");
+            app.sendToBottom(hh);
         end
 
         function drawNullclines(app)
