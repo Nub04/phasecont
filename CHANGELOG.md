@@ -2,6 +2,10 @@
 
 ## 1.0.2 (unreleased)
 
+### Added
+
+- The phase-plane app finds the equilibria in the window by itself and labels each with its classification. One `phasecont.equilibria` call from a 25-by-25 grid of starts (the other variables at the slice values) runs when the app opens and after a change of parameter, slice, window or axes, never after a click. Each point has a marker (filled when stable, open otherwise, Tag `pc-auto-equilibrium`), a text label with its type (Tag `pc-auto-label`) and a row in a list in the left panel. On a map the points are fixed points. The check box "Find equilibria" turns it off; it is off and disabled for a model that uses `t` and in the cobweb view. New: `showEquilibria(app, tf)` and the read-only properties `EquilibriaOn`, `AutoEquilibria` and `SearchCount`. The left panel is 120 pixels taller.
+
 ### Fixed
 
 - The direction field of the phase-plane app draws short arrows on axes whose ranges differ by orders of magnitude, such as Morris-Lecar with v from -80 to 60 and w from -0.05 to 0.6. `quiver` built its arrow heads in data units, so each head became a near-vertical line across the plot. The shafts are unchanged; the heads are now one line with Tag `pc-field-head`, each barb 0.3 of its shaft and 25 degrees off it in the metric where each axis is scaled by its range.

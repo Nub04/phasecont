@@ -55,6 +55,16 @@ classdef PhasePlane < handle
     %   starts at its x value and draws the staircase of the iterates. The
     %   map must not use t, and there is no field or nullcline.
     %
+    % Find equilibria (check box, on by default for an autonomous ODE or a map
+    % with two or more variables). The app runs phasecont.equilibria from a
+    % 25-by-25 grid of starts over the window, with the other variables at
+    % the slice values, keeps the points inside the window and marks each
+    % with its type: filled when stable, open otherwise, with a text label
+    % and a row in the list of the left panel. It runs again after a change
+    % of parameter, slice, window or axes, never after a click. A failure
+    % goes to the status line. It is off for a model that uses t and in the
+    % cobweb view. Click mode "Equilibrium" is separate and unchanged.
+    %
     % Graphics tags: pc-trajectory, pc-start, pc-equilibrium-stable,
     % pc-equilibrium-unstable, pc-equilibrium-unknown, pc-eigenvector
     % (the eigenvectors of a 2D saddle, unit direction in UserData), pc-field,
@@ -62,15 +72,18 @@ classdef PhasePlane < handle
     % UserData; its vertices are refined on the true right-hand side, and
     % a pole or a jump draws no line), and in the cobweb view pc-cobweb,
     % pc-cobweb-graph and pc-cobweb-diagonal.
+    % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
+    % table pc-auto-table.
     %
     % Methods
     %   clickAt, addTrajectory, findEquilibrium, setParameter, setSlice,
     %   setAxes, setWindow, setT, setDirection, setClickMode, showField,
-    %   showNullclines, clear, saveSession, openSession, delete
+    %   showNullclines, showEquilibria, clear, saveSession, openSession, delete
     %
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
-    %   ClickMode, Notes, Status, Figure, Axes
+    %   ClickMode, Notes, Status, Figure, Axes, EquilibriaOn, AutoEquilibria,
+    %   SearchCount
 
     properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
@@ -93,6 +106,12 @@ classdef PhasePlane < handle
         Status (1,1) string = ""
         Figure = []
         Axes = []
+        % The equilibria (fixed points of a map) the app found by itself in the
+        % window, the check box "Find equilibria" (SPEC 8ai-2), and the number
+        % of searches it has run.
+        AutoEquilibria (1,:) phasecont.Point = phasecont.Point.empty
+        EquilibriaOn (1,1) logical = false
+        SearchCount (1,1) double = 0
     end
 
     properties (Access = private)
@@ -108,6 +127,7 @@ classdef PhasePlane < handle
 
     properties (Constant, Access = private)
         FieldGrid = 20
+        AutoGrid = 25
         NullclineGrid = 101
         HmaxDivisor = 500
         CobwebSamples = 401
@@ -156,6 +176,7 @@ classdef PhasePlane < handle
             else
                 app.setStatus("Click in the plot to start a run.");
             end
+            app.updateEquilibria(false);
         end
 
         function tr = clickAt(app, x, y)
@@ -281,6 +302,7 @@ classdef PhasePlane < handle
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
             app.setStatus(msg);
+            app.updateEquilibria(false);
         end
 
         function setSlice(app, name, value)
@@ -298,6 +320,7 @@ classdef PhasePlane < handle
             app.refreshControls();
             app.redrawBackground();
             app.setStatus(sprintf("Slice value %s = %.6g.", name, value));
+            app.updateEquilibria(false);
         end
 
         function setAxes(app, xname, yname)
@@ -320,6 +343,7 @@ classdef PhasePlane < handle
             app.refreshControls();
             app.redraw();
             app.setStatus(sprintf("Plotting %s against %s.", yname, xname));
+            app.updateEquilibria(false);
         end
 
         function setWindow(app, window)
@@ -345,6 +369,7 @@ classdef PhasePlane < handle
                     app.drawEigenvectors(app.Items{k});
                 end
             end
+            app.updateEquilibria(false);
         end
 
         function setT(app, value)
@@ -426,6 +451,31 @@ classdef PhasePlane < handle
             app.redrawBackground();
         end
 
+        function showEquilibria(app, on)
+            % SHOWEQUILIBRIA(APP, TF) turns the automatic search on or off.
+            % On, the app runs phasecont.equilibria from a 25-by-25 grid of
+            % starts over the window (the other variables at the slice
+            % values), merges the results by its MergeTol rule, keeps the
+            % points inside the window and marks each with its type
+            % (AutoEquilibria, Tags pc-auto-equilibrium and pc-auto-label).
+            % On a map the points are fixed points. The search runs again
+            % after a change of parameter, slice, window or axes, never
+            % after a click. The model must be autonomous, and the cobweb
+            % view has no search.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                on (1,1) logical
+            end
+            if on && app.View == "cobweb"
+                error("phasecont:app:mapModel", ...
+                    "The cobweb view finds no equilibria by itself. The fixed points lie where the graph crosses the diagonal.");
+            end
+            app.requireAutonomous(on, "equilibrium search");
+            app.EquilibriaOn = on;
+            app.refreshControls();
+            app.updateEquilibria(on);
+        end
+
         function clear(app)
             % CLEAR(APP) removes every item the app holds.
             count = numel(app.Items);
@@ -474,6 +524,7 @@ classdef PhasePlane < handle
             app.refreshControls();
             app.redraw();
             app.setStatus(app.describeLoaded());
+            app.updateEquilibria(false);
         end
 
         function delete(app)
@@ -567,6 +618,7 @@ classdef PhasePlane < handle
             app.Notes = notes;
             app.FieldOn = false;
             app.NullclinesOn = false;
+            app.EquilibriaOn = app.autoApplicable();
 
             % Show the parameters the stored runs used.
             drawn = app.Items(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
@@ -838,6 +890,157 @@ classdef PhasePlane < handle
             end
         end
 
+        % ---- automatic equilibria ----
+
+        function ok = autoApplicable(app)
+            % True when the search can run: an autonomous ODE or map in the
+            % plane view (not the cobweb view).
+            ok = app.View ~= "cobweb" && app.Model.Autonomous;
+        end
+
+        function updateEquilibria(app, announce)
+            % Run the search when it is on, then redraw the markers, the
+            % labels and the list. A failure goes to the status line. With
+            % ANNOUNCE the status says how many points were found.
+            app.AutoEquilibria = phasecont.Point.empty;
+            failure = "";
+            if app.EquilibriaOn
+                app.SearchCount = app.SearchCount + 1;
+                try
+                    app.AutoEquilibria = app.searchEquilibria();
+                catch err
+                    failure = string(err.message);
+                end
+            end
+            app.drawAuto();
+            app.fillAutoTable();
+            if failure ~= ""
+                app.setStatus(app.Status + " Equilibrium search failed: " + failure);
+            elseif announce
+                what = "equilibria";
+                if app.View == "map"
+                    what = "fixed points";
+                end
+                app.setStatus(sprintf("Found %d %s in the window.", ...
+                    numel(app.AutoEquilibria), what));
+            end
+        end
+
+        function pts = searchEquilibria(app)
+            % One phasecont.equilibria call from a grid of AutoGrid^2
+            % starts over the window, the other variables at the slice
+            % values. Only the points inside the window are kept.
+            g = app.AutoGrid;
+            w = app.Window;
+            [X, Y] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g));
+            X0 = repmat(app.Slice, 1, g * g);
+            X0(app.XIndex, :) = X(:).';
+            X0(app.YIndex, :) = Y(:).';
+            pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
+            if isempty(pts)
+                return
+            end
+            U = [pts.U];
+            x = U(app.XIndex, :);
+            y = U(app.YIndex, :);
+            pts = pts(x >= w(1) & x <= w(2) & y >= w(3) & y <= w(4));
+        end
+
+        function drawAuto(app)
+            % A marker (filled when stable, open otherwise, a cross when
+            % the eigenvalues are unusable) and a text label with the type
+            % of every automatic equilibrium. The colors come from the
+            % axes, so they read on a dark and on a light theme.
+            ax = app.Axes;
+            delete(findobj(ax, "-regexp", "Tag", "^pc-auto-(equilibrium|label)$"));
+            fg = ax.XColor;
+            bg = ax.Color;
+            if ~(isnumeric(bg) && numel(bg) == 3)
+                bg = "none";
+            end
+            for pt = app.AutoEquilibria
+                x = pt.U(app.XIndex);
+                y = pt.U(app.YIndex);
+                stable = app.stableOf(pt);
+                if isempty(stable)
+                    line(ax, x, y, Marker = "x", MarkerSize = 9, LineWidth = 1.5, ...
+                        LineStyle = "none", Color = fg, ...
+                        Tag = "pc-auto-equilibrium", PickableParts = "none");
+                else
+                    face = "none";
+                    if stable
+                        face = fg;
+                    end
+                    line(ax, x, y, Marker = "o", MarkerSize = 9, LineWidth = 1.5, ...
+                        LineStyle = "none", Color = fg, MarkerFaceColor = face, ...
+                        Tag = "pc-auto-equilibrium", PickableParts = "none");
+                end
+                text(ax, x, y, "  " + app.autoLabelOf(pt), Color = fg, ...
+                    BackgroundColor = bg, Margin = 1, FontSize = 10, ...
+                    HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
+                    HitTest = "off");
+            end
+        end
+
+        function stable = stableOf(app, pt)
+            % True when the point is stable (multipliers inside the unit
+            % circle on a map), false when it is not, [] when the
+            % eigenvalues are unusable. A point that classify calls
+            % non-hyperbolic is not stable.
+            ev = pt.Eigenvalues;
+            if isempty(ev) || ~all(isfinite(ev))
+                stable = [];
+                return
+            end
+            if app.View ~= "ode"
+                stable = all(abs(ev) < 1);
+            else
+                stable = all(real(ev) < 0);
+            end
+            if stable
+                c = classifyOrEmpty(pt);
+                if ~isempty(c) && ~c.Hyperbolic
+                    stable = false;
+                end
+            end
+        end
+
+        function type = autoTypeOf(~, pt)
+            % The word of the label: the classify type, or "equilibrium"
+            % when classify refuses the point.
+            c = classifyOrEmpty(pt);
+            if isempty(c)
+                type = "equilibrium";
+            else
+                type = c.Type;
+            end
+        end
+
+        function word = autoLabelOf(app, pt)
+            % The type without its parenthesis, which counts the eigenvalues
+            % and would run across the plot ("stable node (3 stable, 0
+            % unstable)").
+            word = strtrim(regexprep(app.autoTypeOf(pt), " \(.*\)$", ""));
+        end
+
+        function fillAutoTable(app)
+            % The list in the left panel: the two plotted coordinates and
+            % the type of each point.
+            tbl = app.Ui.AutoTable;
+            tbl.ColumnName = {char(app.Model.Variables(app.XIndex)), ...
+                char(app.Model.Variables(app.YIndex)), 'Type'};
+            k = numel(app.AutoEquilibria);
+            data = cell(k, 3);
+            for j = 1:k
+                pt = app.AutoEquilibria(j);
+                data{j, 1} = pt.U(app.XIndex);
+                data{j, 2} = pt.U(app.YIndex);
+                data{j, 3} = char(app.autoTypeOf(pt));
+            end
+            tbl.Data = data;
+        end
+
         % ---- drawing ----
 
         function redraw(app)
@@ -852,6 +1055,11 @@ classdef PhasePlane < handle
             end
             app.redrawBackground();
             app.redrawItems();
+        end
+
+        function redrawForTheme(app)
+            app.redrawItems();
+            app.drawAuto();
         end
 
         function redrawItems(app)
@@ -1065,16 +1273,20 @@ classdef PhasePlane < handle
 
         function buildUi(app, visible)
             fig = uifigure(Visible = visible, Name = "PhaseCont phase plane", ...
-                Position = [100 100 1100 700]);
+                Position = [100 100 1100 820]);
             fig.CloseRequestFcn = @(~, ~) delete(app);
+            if isprop(fig, "ThemeChangedFcn")
+                % Colors taken from the axes are fixed when a line is drawn.
+                fig.ThemeChangedFcn = @(~, ~) app.onTheme();
+            end
             root = uigridlayout(fig, [1 2]);
             root.ColumnWidth = {330, "1x"};
             root.RowHeight = {"1x"};
-            left = uigridlayout(root, [16 2]);
+            left = uigridlayout(root, [18 2]);
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {80, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {28}, {64}, {48}];
+            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {100}, {28}, {64}, {48}];
             left.Padding = [6 6 6 6];
             left.RowSpacing = 4;
             ui = struct();
@@ -1112,6 +1324,13 @@ classdef PhasePlane < handle
             ui.NullBox = uicheckbox(left, Text = "Nullclines", ...
                 ValueChangedFcn = @(~, ~) app.onNullclines());
             place(ui.NullBox, 11, [1 2]);
+            ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
+                ValueChangedFcn = @(~, ~) app.onAutoBox());
+            place(ui.AutoBox, 14, [1 2]);
+            ui.AutoTable = uitable(left, ColumnEditable = false, Tag = "pc-auto-table", ...
+                ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
+                ColumnWidth = {70, 70, 'auto'});
+            place(ui.AutoTable, 15, [1 2]);
             ui.ParamTable = uitable(left, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onParamEdited(src, ev));
@@ -1122,7 +1341,7 @@ classdef PhasePlane < handle
             place(ui.SliceTable, 13, [1 2]);
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
-            place(buttons, 14, [1 2]);
+            place(buttons, 16, [1 2]);
             ui.Clear = uibutton(buttons, Text = "Clear", ...
                 ButtonPushedFcn = @(~, ~) app.onClear());
             ui.Save = uibutton(buttons, Text = "Save session", ...
@@ -1130,10 +1349,10 @@ classdef PhasePlane < handle
             ui.Open = uibutton(buttons, Text = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
             ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
-            place(ui.Note, 15, [1 2]);
+            place(ui.Note, 17, [1 2]);
             ui.Status = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
                 FontWeight = "bold");
-            place(ui.Status, 16, [1 2]);
+            place(ui.Status, 18, [1 2]);
             ui.Left = left;
 
             ax = uiaxes(root);
@@ -1174,6 +1393,7 @@ classdef PhasePlane < handle
             ui.YHi.Value = app.Window(4);
             ui.FieldBox.Value = app.FieldOn;
             ui.NullBox.Value = app.NullclinesOn;
+            ui.AutoBox.Value = app.EquilibriaOn;
             auto = m.Autonomous;
             ode = app.View == "ode";
             if ode
@@ -1186,6 +1406,16 @@ classdef PhasePlane < handle
             ui.YDrop.Enable = app.View ~= "cobweb";
             ui.FieldBox.Enable = ode && auto;
             ui.NullBox.Enable = app.View ~= "cobweb" && auto;
+            ui.AutoBox.Enable = app.autoApplicable();
+            if app.View == "cobweb"
+                ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
+            elseif ~auto
+                ui.AutoBox.Text = 'Find equilibria (model uses t)';
+            elseif app.View == "map"
+                ui.AutoBox.Text = 'Find fixed points';
+            else
+                ui.AutoBox.Text = 'Find equilibria';
+            end
             ui.ParamTable.Data = table(m.Parameters(:), app.Params(:), ...
                 VariableNames = {'Parameter', 'Value'});
             others = setdiff(1:numel(vars), [app.XIndex app.YIndex], "stable");
@@ -1250,6 +1480,14 @@ classdef PhasePlane < handle
 
         function onNullclines(app)
             app.guard(@() app.showNullclines(logical(app.Ui.NullBox.Value)));
+        end
+
+        function onTheme(app)
+            app.guard(@() app.redrawForTheme());
+        end
+
+        function onAutoBox(app)
+            app.guard(@() app.showEquilibria(logical(app.Ui.AutoBox.Value)));
         end
 
         function onWindowChanged(app)

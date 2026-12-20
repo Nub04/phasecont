@@ -594,5 +594,59 @@ classdef MapPhasePlaneTest < matlab.unittest.TestCase
                 testCase.verifyEqual(testCase.count(loaded, "pc-equilibrium-unknown"), 0);
             end
         end
+
+        % ---- automatic fixed points ----
+
+        function autoFixedPointsOfTheHenonMap(testCase)
+            % a x^2 + (1 - b) x - 1 = 0 gives the fixed points, y = b x.
+            % The multipliers solve mu^2 + 2 a x mu - b = 0: one inside
+            % and one outside the unit circle at both.
+            app = testCase.makeApp(testCase.Henon);
+            app.setWindow([-2 2 -1 1]);
+            testCase.verifyTrue(app.EquilibriaOn);
+            pts = app.AutoEquilibria;
+            testCase.assertNumElements(pts, 2);
+            [~, o] = sort(arrayfun(@(p) p.U(1), pts));
+            pts = pts(o);
+            a = 1.4;
+            b = 0.3;
+            x = (-(1 - b) + [-1 1] * sqrt((1 - b)^2 + 4 * a)) / (2 * a);
+            testCase.verifyEqual([pts.U].', [x(:) b * x(:)], AbsTol = 1e-8);
+            testCase.verifyEqual([pts.Type], repmat("unstable (1 inside, 1 outside the unit circle)", 1, 2));
+            % The label drops the parenthesis.
+            labels = findobj(app.Axes, "Tag", "pc-auto-label");
+            testCase.verifyEqual(string({labels.String}), ["  unstable" "  unstable"]);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 2);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-label"), 2);
+            % A window that holds one of them keeps one.
+            app.setWindow([0 2 -1 1]);
+            testCase.assertNumElements(app.AutoEquilibria, 1);
+            testCase.verifyEqual(app.AutoEquilibria.U(1), x(2), AbsTol = 1e-8);
+        end
+
+        function autoFixedPointOfAContractionIsFilled(testCase)
+            text = "init x=1, y=1" + newline + "x(t+1)=0.5*x+0.1*y" + newline + ...
+                "y(t+1)=-0.1*x+0.5*y" + newline + "done" + newline;
+            app = testCase.makeApp(text);
+            app.setWindow([-2 2 -2 2]);
+            testCase.assertNumElements(app.AutoEquilibria, 1);
+            testCase.verifyEqual(app.AutoEquilibria.Type, "stable (2 inside the unit circle)");
+            h = testCase.line1(app, "pc-auto-equilibrium");
+            testCase.verifyNotEqual(string(h.MarkerFaceColor), "none");
+        end
+
+        function noAutoFixedPointsOnACobwebOrAMapThatUsesT(testCase)
+            app = testCase.makeApp(testCase.Logistic);
+            testCase.verifyFalse(app.EquilibriaOn);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyError(@() app.showEquilibria(true), "phasecont:app:mapModel");
+            box = findobj(app.Figure, "Tag", "pc-auto-box");
+            testCase.verifyEqual(string(box.Enable), "off");
+            testCase.verifyTrue(contains(string(box.Text), "cobweb"));
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 0);
+            app2 = testCase.makeApp(testCase.Forced);
+            testCase.verifyFalse(app2.EquilibriaOn);
+            testCase.verifyError(@() app2.showEquilibria(true), "phasecont:app:nonAutonomous");
+        end
     end
 end

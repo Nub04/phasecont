@@ -33,6 +33,12 @@ classdef AppTest < matlab.unittest.TestCase
         Forced = "x'=-x+sin(t)" + newline + "y'=-y" + newline + ...
             "init x=0,y=1" + newline + "done" + newline
         OneState = "x'=-x" + newline + "init x=1" + newline + "done" + newline
+        Bistable = "x'=x-x^3" + newline + "y'=-y" + newline + ...
+            "init x=0.5,y=0.5" + newline + "done" + newline
+        Cubic = "par c=0.5" + newline + "x'=x-c*x^3" + newline + "y'=-y" + newline + ...
+            "init x=0.5,y=0.5" + newline + "done" + newline
+        Chain = "x'=-x" + newline + "y'=-2*y" + newline + "z'=z-z^3" + newline + ...
+            "init x=0.2,y=0.2,z=0.5" + newline + "done" + newline
     end
 
     properties
@@ -757,6 +763,210 @@ classdef AppTest < matlab.unittest.TestCase
             delete(app2);
             testCase.verifyFalse(isvalid(fig));
             testCase.verifyFalse(isvalid(m2));
+        end
+
+        % ---- automatic equilibria ----
+
+        function autoEquilibriaOfABistableModel(testCase)
+            % x' = x - x^3, y' = -y: a saddle at 0 (J = diag(1, -1)) and
+            % stable nodes at (+-1, 0) (J = diag(-2, -1)).
+            app = testCase.makeApp(testCase.Bistable);
+            app.setWindow([-2 2 -2 2]);
+            testCase.verifyTrue(app.EquilibriaOn);
+            pts = app.AutoEquilibria;
+            testCase.assertNumElements(pts, 3);
+            [~, order] = sort(arrayfun(@(p) p.U(1), pts));
+            pts = pts(order);
+            testCase.verifyEqual([pts.U].', [-1 0; 0 0; 1 0], AbsTol = 1e-8);
+            testCase.verifyEqual([pts.Type], ["stable node" "saddle" "stable node"]);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 3);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-label"), 3);
+            % Filled when stable, open otherwise.
+            marks = findobj(app.Axes, "Tag", "pc-auto-equilibrium");
+            [~, o] = sort(arrayfun(@(h) h.XData, marks));
+            marks = marks(o);
+            testCase.verifyNotEqual(string(marks(1).MarkerFaceColor), "none");
+            testCase.verifyEqual(string(marks(2).MarkerFaceColor), "none");
+            testCase.verifyNotEqual(string(marks(3).MarkerFaceColor), "none");
+            labels = findobj(app.Axes, "Tag", "pc-auto-label");
+            [~, o] = sort(arrayfun(@(h) h.Position(1), labels));
+            labels = labels(o);
+            testCase.verifyTrue(contains(string(labels(2).String), "saddle"));
+            testCase.verifyTrue(contains(string(labels(1).String), "stable node"));
+            % The list in the left panel.
+            tbl = findobj(app.Figure, "Tag", "pc-auto-table");
+            testCase.assertNumElements(tbl, 1);
+            d = tbl.Data;
+            testCase.verifyEqual(size(d), [3 3]);
+            testCase.verifyEqual(sort(string(d(:, 3))).', sort([pts.Type]));
+        end
+
+        function autoEquilibriaOfAMorrisLecarRestState(testCase)
+            [app, m] = testCase.makeApp(testCase.MorrisLecar);
+            app.setWindow([-80 60 -0.05 0.6]);
+            pts = app.AutoEquilibria;
+            testCase.assertNumElements(pts, 1);
+            u = pts.U;
+            p = m.ParameterValues;
+            % An equilibrium: the right-hand side vanishes.
+            testCase.verifyLessThan(norm(m.rhs(u, p)), 1e-8);
+            % Its type from a Jacobian of central differences.
+            J = zeros(2);
+            for k = 1:2
+                h = 1e-5 * max(1, abs(u(k)));
+                e = zeros(2, 1);
+                e(k) = h;
+                J(:, k) = (m.rhs(u + e, p) - m.rhs(u - e, p)) / (2 * h);
+            end
+            ev = eig(J);
+            if all(real(ev) < 0)
+                testCase.verifyTrue(startsWith(pts.Type, "stable"));
+            elseif all(real(ev) > 0)
+                testCase.verifyTrue(startsWith(pts.Type, "unstable"));
+            else
+                testCase.verifyEqual(pts.Type, "saddle");
+            end
+            testCase.verifyTrue(all(u(1) >= -80 & u(1) <= 60 & u(2) >= -0.05 & u(2) <= 0.6));
+        end
+
+        function autoEquilibriaOfALinearCenterAndSpiral(testCase)
+            app = testCase.makeApp(testCase.Rotation);
+            app.setWindow([-2 2 -2 2]);
+            testCase.assertNumElements(app.AutoEquilibria, 1);
+            testCase.verifyEqual(app.AutoEquilibria.Type, "center");
+            testCase.verifyEqual(app.AutoEquilibria.U, [0; 0], AbsTol = 1e-9);
+            % A center is not drawn filled.
+            h = findobj(app.Axes, "Tag", "pc-auto-equilibrium");
+            testCase.verifyEqual(string(h.MarkerFaceColor), "none");
+            app2 = testCase.makeApp(testCase.Spiral);
+            app2.setWindow([-2 2 -2 2]);
+            testCase.assertNumElements(app2.AutoEquilibria, 1);
+            testCase.verifyEqual(app2.AutoEquilibria.Type, "stable spiral");
+            h = findobj(app2.Axes, "Tag", "pc-auto-equilibrium");
+            testCase.verifyNotEqual(string(h.MarkerFaceColor), "none");
+        end
+
+        function showEquilibriaTogglesTheSearch(testCase)
+            app = testCase.makeApp(testCase.Bistable);
+            app.setWindow([-2 2 -2 2]);
+            app.showEquilibria(false);
+            testCase.verifyFalse(app.EquilibriaOn);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 0);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-label"), 0);
+            tbl = findobj(app.Figure, "Tag", "pc-auto-table");
+            testCase.verifyEmpty(tbl.Data);
+            % Off stays off through a window change.
+            app.setWindow([-3 3 -3 3]);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            app.showEquilibria(true);
+            testCase.verifyTrue(app.EquilibriaOn);
+            testCase.verifyNumElements(app.AutoEquilibria, 3);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 3);
+        end
+
+        function autoEquilibriaRerunAfterChanges(testCase)
+            % x' = x - c x^3 has the equilibria 0 and +-1/sqrt(c).
+            app = testCase.makeApp(testCase.Cubic);
+            app.setWindow([-3 3 -2 2]);
+            n0 = app.SearchCount;
+            xs = @() sort(arrayfun(@(p) p.U(1), app.AutoEquilibria));
+            testCase.verifyEqual(xs(), [-sqrt(2) 0 sqrt(2)], AbsTol = 1e-8);
+            % A parameter change.
+            app.setParameter("c", 4);
+            testCase.verifyGreaterThan(app.SearchCount, n0);
+            testCase.verifyEqual(xs(), [-0.5 0 0.5], AbsTol = 1e-8);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 3);
+            % A window change keeps only the points inside.
+            n1 = app.SearchCount;
+            app.setWindow([0.25 3 -2 2]);
+            testCase.verifyGreaterThan(app.SearchCount, n1);
+            testCase.verifyEqual(xs(), 0.5, AbsTol = 1e-8);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 1);
+        end
+
+        function autoEquilibriaRerunAfterSliceAndAxes(testCase)
+            % x'=-x, y'=-2y, z'=z-z^3: the equilibria are (0, 0, z) for
+            % z = -1, 0, 1, whichever pair of variables is plotted.
+            app = testCase.makeApp(testCase.Chain);
+            app.setAxes("y", "z");
+            app.setWindow([-2 2 -2 2]);
+            testCase.verifyNumElements(app.AutoEquilibria, 3);
+            n0 = app.SearchCount;
+            app.setSlice("x", 0.1);
+            testCase.verifyGreaterThan(app.SearchCount, n0);
+            % x is still driven to 0, so the three equilibria remain.
+            testCase.verifyNumElements(app.AutoEquilibria, 3);
+            n1 = app.SearchCount;
+            app.setAxes("x", "y");
+            testCase.verifyGreaterThan(app.SearchCount, n1);
+            % Plotted in (x, y), z starts at its slice value 0.5 in every
+            % start, so Newton reaches one of z = +-1 and only that one.
+            testCase.assertNumElements(app.AutoEquilibria, 1);
+            u = app.AutoEquilibria.U;
+            testCase.verifyEqual(u(1:2), [0; 0], AbsTol = 1e-8);
+            testCase.verifyEqual(abs(u(3)), 1, AbsTol = 1e-8);
+        end
+
+        function aPlainClickDoesNotRerunTheSearch(testCase)
+            app = testCase.makeApp("@ total=2" + newline + testCase.Bistable);
+            app.setWindow([-2 2 -2 2]);
+            n0 = app.SearchCount;
+            before = app.AutoEquilibria;
+            app.clickAt(0.3, 0.3);
+            app.setClickMode("Equilibrium");
+            pt = app.clickAt(0.9, 0.2);
+            testCase.verifyEqual(app.SearchCount, n0);
+            testCase.verifyEqual(app.AutoEquilibria, before);
+            % The click mode still marks the point with its own tags.
+            testCase.verifyEqual(pt.U, [1; 0], AbsTol = 1e-8);
+            testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 1);
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 3);
+            app.clear();
+            testCase.verifyEqual(app.SearchCount, n0);
+        end
+
+        function aNonAutonomousModelHasNoAutoEquilibria(testCase)
+            app = testCase.makeApp(testCase.Forced);
+            testCase.verifyFalse(app.EquilibriaOn);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyEqual(app.SearchCount, 0);
+            testCase.verifyError(@() app.showEquilibria(true), ...
+                "phasecont:app:nonAutonomous");
+            box = findobj(app.Figure, "Tag", "pc-auto-box");
+            testCase.assertNumElements(box, 1);
+            testCase.verifyEqual(string(box.Enable), "off");
+            testCase.verifyTrue(contains(string(box.Text), "uses t"));
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 0);
+            % Turning it off is not an error.
+            app.showEquilibria(false);
+        end
+
+        function aFailedSearchGoesToTheStatusLine(testCase)
+            [app, m] = testCase.makeApp(testCase.Bistable);
+            % Free the engine handle but keep the object, so the next
+            % engine call fails.
+            phasecont.internal.gateway("free", m.Id);
+            app.setWindow([-3 3 -3 3]);
+            testCase.verifyEmpty(app.AutoEquilibria);
+            testCase.verifyTrue(contains(app.Status, "Equilibrium search failed"));
+            testCase.verifyEqual(testCase.count(app, "pc-auto-equilibrium"), 0);
+        end
+
+        function autoEquilibriaSearchIsFast(testCase)
+            [app, ~] = testCase.makeApp(testCase.MorrisLecar);
+            app.setWindow([-80 60 -0.05 0.6]);
+            app.showEquilibria(false);
+            app.showEquilibria(true);
+            t = zeros(1, 5);
+            for k = 1:5
+                app.showEquilibria(false);
+                tic;
+                app.showEquilibria(true);
+                t(k) = toc;
+            end
+            fprintf("auto equilibria, Morris-Lecar, 25x25 starts: median %.0f ms\n", 1e3 * median(t));
+            testCase.verifyLessThan(median(t), 1);
         end
     end
 end
