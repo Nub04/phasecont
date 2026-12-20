@@ -103,6 +103,36 @@ classdef CoordinatesSingularTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.RoughPoints, [0 0 0]);
         end
 
+        function aSlowlyVanishingFieldIsAnEquilibriumWithoutAType(testCase)
+            % r' = r^q, theta' = 1: the display field has length r^q
+            % (the rotation part is r, smaller), which goes to zero for q > 0
+            % at the origin. The sizes on the radii e, e/10, e/100 fall by
+            % 10^q at each step: p1 = p2 = q, a consistent power decay
+            % (accepted from q = 0.1). J(rad) grows like rad^(q-1), so the
+            % Jacobian limit does not exist: marked, not classified.
+            for q = ["0.3" "0.2"]
+                label = "r' = r^" + q;
+                app = testCase.polarApp("r^" + q, "1");
+                testCase.assertNumElements(app.AutoSingular, 1, label);
+                s = app.AutoSingular;
+                testCase.verifyEqual(s.Type, testCase.NotClassified, label);
+                testCase.verifyEqual(s.Display, [0 0], AbsTol = 1e-12);
+                testCase.verifyEqual(app.RoughPoints, [0 0 0], label);
+                testCase.verifyTrue(contains(app.Status, "Found 1 "), app.Status);
+            end
+        end
+
+        function aConstantPushIsNoEquilibriumInPolarCoordinates(testCase)
+            % r' = c + r (1 - r), theta' = 1: the display field is the
+            % push c in the radial direction at every small radius, so the
+            % sizes fall by a factor close to 1 (p near 0): no equilibrium.
+            for c = ["0.002" "0.02" "0.0005"]
+                app = testCase.polarApp(c + "+r*(1-r)", "1");
+                testCase.verifyEmpty(app.AutoSingular, c);
+                testCase.verifyEmpty(app.RoughPoints, c);
+            end
+        end
+
         % ---- R3: isolated equilibria on the polar axis ----
 
         function aCylindricalAxisPointOfDegreeTwoIsIsolated(testCase)
@@ -176,6 +206,25 @@ classdef CoordinatesSingularTest < matlab.unittest.TestCase
             testCase.verifyEmpty(app.AutoEquilibria);
             testCase.verifyTrue(any(contains(app.Notes, "line of equilibria")));
             testCase.verifyTrue(contains(app.Status, "Found 0 "), app.Status);
+        end
+
+        function aDirectionDependentAxisFieldIsNoLineOfEquilibria(testCase)
+            % r' = sin(theta), theta' = 0, z' = 0: on the axis the field is
+            % sin(theta) (cos(theta), sin(theta), 0), zero at theta = 0 and
+            % pi but not at theta = pi/2 (length 1). And r' = 0, theta' = 0,
+            % z' = sin(theta): zero at theta = 0, length 1 at pi/2. Neither
+            % axis is a line of equilibria and no point of it is a root.
+            bodies = ["r'=sin(theta)" + newline + "theta'=0" + newline + "z'=0"; ...
+                "r'=0" + newline + "theta'=0" + newline + "z'=sin(theta)"];
+            for k = 1:2
+                app = testCase.makeApp(bodies(k), "r=0.5,theta=1,z=0.5", Coordinates = "cylindrical");
+                app.setZWindow([-3 3]);
+                app.showEquilibria(true);
+                label = "case " + k;
+                testCase.verifyEmpty(app.AutoSingular, label);
+                testCase.verifyEmpty(app.RoughPoints, label);
+                testCase.verifyFalse(any(contains(app.Notes, "line of equilibria")), label);
+            end
         end
 
         function aSmallPushOnTheAxisIsNoEquilibriumAtZeroHeight(testCase)

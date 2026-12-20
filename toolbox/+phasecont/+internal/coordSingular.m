@@ -11,9 +11,10 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %   which is zero at the origin.
 %
 %   GFUN(P) is the display field (one row per point of P, one column per
-%   display coordinate), NaN where the coordinates are singular. GFUNRAW(P)
+%   display coordinate), NaN where the coordinates are singular. GFUNRAW(P, AZ)
 %   is the same field without that mask: the model field at the point, pushed
-%   forward, so that it can be read on the polar axis itself (omitted: GFUN).
+%   forward, with the azimuth AZ on the polar axis, so that it can be read on
+%   the axis itself (omitted: GFUN).
 %   WINDOW is [xlo xhi ylo yhi], ZWINDOW [zlo zhi] (3D systems), SCALE the
 %   largest field length found on the plotted grid. R is half the larger side
 %   of WINDOW, S is SCALE, e = 1e-3 R, and eps is the double precision unit.
@@ -24,10 +25,13 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %   Field tends to zero (R2). The longest field vector on a ring (16 angles
 %   in 2D, the 26 directions of {-1,0,1}^3 in 3D, 8 angles around the axis) of
 %   radius e, e/10 and e/100 gives n1, n2, n3. The point is an equilibrium of
-%   the display field when n1 is at most 1e3 eps S, or when n3 <= n2 <= n1 and
-%   n3 <= 0.1 n1 (or n3 is at most 1e3 eps S); the monotone steps may be off by
-%   1e3 eps S. A small constant push (r' = 0.002 + r (1 - r)) keeps n3 near n1
-%   and is no equilibrium.
+%   the display field when n1 is at most 1e3 eps S, or when n3 <= n2 <= n1 (the
+%   monotone steps may be off by 1e3 eps S) and either n3 is at most 1e3 eps S
+%   or the sizes fall like a power: p1 = log10(n1 / n2) and p2 = log10(n2 / n3)
+%   are both at least 0.1 and agree within a factor 2 (r' = r^q, theta' = 1
+%   gives p1 = p2 = q; the smallest exponent detected is 0.1). A small
+%   constant push (r' = 0.002 + r (1 - r)) keeps p2 near 0 and is no
+%   equilibrium.
 %
 %   Linear limit (R1). The Jacobian is fitted on the three rings (central
 %   differences of step rad along each display axis, the mean over the ring
@@ -48,7 +52,8 @@ function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow
 %   (Classified false, Jacobian NaN) and also returned in ROUGH.
 %
 %   Axis (R3). On the polar axis of the 3D systems, the field at the axis
-%   itself (GFUNRAW) at the 41 sampled heights is at most 1e3 eps S at 5 or
+%   itself (GFUNRAW, at the azimuths 0, pi/2, pi and 3 pi/2) at the 41 sampled
+%   heights is at most 1e3 eps S at all four azimuths at 5 or
 %   more consecutive heights: the axis is a line of equilibria (AXISLINE),
 %   nothing in the height range of such a run is returned, and the caller says
 %   so. Elsewhere the axial component of the mean field over a ring of
@@ -73,7 +78,7 @@ arguments
     GfunRaw = []
 end
 if isempty(GfunRaw)
-    GfunRaw = Gfun;
+    GfunRaw = @(P, ~) Gfun(P);
 end
 out = struct("Display", {}, "Jacobian", {}, "Classified", {});
 axisLine = false;
@@ -112,8 +117,13 @@ if d == 3
     zs = linspace(zwindow(1), zwindow(2), 41);
     h = zs(2) - zs(1);
     % The line test reads the field on the axis itself.
-    Graw = GfunRaw([zeros(numel(zs), 2), zs(:)]);
-    zeroAt = all(isfinite(Graw), 2) & max(abs(Graw), [], 2) <= tiny;
+    % It is read at four azimuths: a field that depends on the direction
+    % (r' = sin(theta)) is zero on the axis only where it is zero at all four.
+    zeroAt = true(numel(zs), 1);
+    for az = [0 pi/2 pi 3*pi/2]
+        Graw = GfunRaw([zeros(numel(zs), 2), zs(:)], az);
+        zeroAt = zeroAt & all(isfinite(Graw), 2) & max(abs(Graw), [], 2) <= tiny;
+    end
     runs = runsOfAtLeast(zeroAt, 5);
     axisLine = ~isempty(runs);
     inLine = @(z) any(z >= zs(runs(:, 1)) - h & z <= zs(runs(:, 2)) + h);
@@ -224,7 +234,7 @@ end
 
 function ok = tendsToZero(Gfun, ringAt, e, tiny)
 % R2: the longest field vector on the rings of radius e, e/10 and e/100
-% shrinks, and ends at most a tenth as long as it starts (or at rounding level).
+% shrinks like a power of the radius (or ends at rounding level).
 n = zeros(1, 3);
 for k = 1:3
     G = Gfun(ringAt(e / 10^(k - 1)));
@@ -235,7 +245,7 @@ for k = 1:3
     n(k) = max(vecnorm(G, 2, 2));
 end
 ok = n(1) <= tiny || (n(2) <= n(1) + tiny && n(3) <= n(2) + tiny ...
-    && (n(3) <= 0.1 * n(1) || n(3) <= tiny));
+    && (n(3) <= tiny || powerDecay(n)));
 end
 
 function [J0, classified] = limitJacobian(Jat, resAt, e, scale, R, tiny, extra)
@@ -330,4 +340,13 @@ else
     D(all(D == 0, 2), :) = [];
     D = D ./ vecnorm(D, 2, 2);
 end
+end
+
+function ok = powerDecay(n)
+% The sizes N at the radii e, e/10, e/100 fall like a power: with
+% p1 = log10(n1 / n2) and p2 = log10(n2 / n3), both are at least 0.1 (the
+% smallest exponent detected) and agree within a factor 2.
+p1 = log10(n(1) / n(2));
+p2 = log10(n(2) / n(3));
+ok = p1 >= 0.1 && p2 >= 0.1 && max(p1, p2) <= 2 * min(p1, p2);
 end

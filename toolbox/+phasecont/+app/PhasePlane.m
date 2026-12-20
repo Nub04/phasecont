@@ -1982,18 +1982,28 @@ classdef PhasePlane < handle
             tol = 1e-9 * max([app.Window(2) - app.Window(1), app.Window(4) - app.Window(3)]);
         end
 
-        function G = mappedRhs(app, P, mask)
+        function G = mappedRhs(app, P, mask, az)
             % The display field at the display points P (one row each): the
             % model field at the inverse point, pushed forward through the
             % Jacobian of the map. NaN where the coordinates are singular.
             % With MASK false the singular points are not masked (the field at
             % the polar axis itself, as the limit of the model field).
+            % AZ (with MASK false, the 3D systems) is the azimuth used at the
+            % points on the polar axis, where the inverse map returns 0.
             if nargin < 3
                 mask = true;
             end
             cm = phasecont.internal.coordMap;
             idx = app.plottedIndices();
             Q = cm.inverse(app.Coordinates, app.Convention, P);
+            if nargin >= 4 && numel(idx) == 3
+                col = 2;
+                if app.Coordinates == "spherical" && app.Convention == "iso"
+                    col = 3;
+                end
+                onAxis = hypot(P(:, 1), P(:, 2)) == 0;
+                Q(onAxis, col) = az;
+            end
             S = repmat(app.Slice, 1, size(P, 1));
             S(idx, :) = Q.';
             F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
@@ -2131,7 +2141,7 @@ classdef PhasePlane < handle
             end
             scale = max(vecnorm(app.mappedRhs(P), 2, 2), [], "omitnan");
             [found, app.AxisLine, app.RoughPoints] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
-                @(Q) app.mappedRhs(Q), w, zw, scale, @(Q) app.mappedRhs(Q, false));
+                @(Q) app.mappedRhs(Q), w, zw, scale, @(Q, az) app.mappedRhs(Q, false, az));
             for k = 1:numel(found)
                 J = found(k).Jacobian;
                 if ~found(k).Classified
