@@ -1,4 +1,4 @@
-function [out, axisLine] = coordSingular(sys, conv, Gfun, window, zwindow, scale)
+function [out, axisLine, rough] = coordSingular(sys, conv, Gfun, window, zwindow, scale)
 %COORDSINGULAR Equilibria on the singular set of a coordinate system.
 %   OUT = phasecont.internal.coordSingular(SYS, CONV, GFUN, WINDOW, ZWINDOW, SCALE)
 %   looks for the points where a model written in polar, cylindrical or
@@ -27,6 +27,15 @@ function [out, axisLine] = coordSingular(sys, conv, Gfun, window, zwindow, scale
 %   (d-by-d). AXISLINE is true when the display field vanishes along the
 %   whole polar axis (at 5 or more of the 41 heights): the axis is then a line
 %   of equilibria, no point of it is returned, and the caller says so.
+%
+%   A candidate is kept only when the field goes to zero with the radius (at
+%   a tenth of the radius it is at most half as long, or zero to rounding:
+%   a small constant push is no equilibrium) and when it is linear there (on
+%   the ring it differs from the Jacobian term by at most 2 percent of its
+%   length). A candidate that fails the second test, such as the origin of
+%   r' = r (1 - r), theta' = sin(theta), has a field that is zero but has no
+%   linearization; its display point is a row of ROUGH (N-by-3, z = 0 in 2D)
+%   and the caller says so. It is neither marked nor classified.
 %   Internal use.
 arguments
     sys (1,1) string
@@ -38,6 +47,7 @@ arguments
 end
 out = struct("Display", {}, "Jacobian", {});
 axisLine = false;
+rough = zeros(0, 3);
 if ~(isfinite(scale) && scale > 0) || sys == "euclidean"
     return
 end
@@ -45,27 +55,45 @@ d = phasecont.internal.coordMap.dimension(sys);
 R = max(window(2) - window(1), window(4) - window(3)) / 2;
 e = 1e-4 * R;
 thr = 1e-2 * scale;
+floorTol = 1e-12 * scale;
 inX = window(1) <= 0 && window(2) >= 0 && window(3) <= 0 && window(4) >= 0;
 if ~inX
     return
 end
 if (sys == "polar" || sys == "spherical") && (d == 2 || (zwindow(1) <= 0 && zwindow(2) >= 0))
-    G = Gfun(e * unitDirections(d));
-    if all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr
-        J = zeros(d);
+    D = unitDirections(d);
+    G = Gfun(e * D);
+    % The directions along the polar axis are masked in spherical coordinates:
+    % they are left out (at most two, the poles).
+    ok = all(isfinite(G), 2);
+    if nnz(ok) >= size(D, 1) - 2
+        D = D(ok, :);
+        G = G(ok, :);
+    end
+    if all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr && tendsToZero(Gfun, e * D, G, scale)
+        J = ((e * D) \ G).';   % least squares; the columns the axes allow are refined below
         for j = 1:d
             step = zeros(1, d);
             step(j) = e;
-            J(:, j) = ((Gfun(step) - Gfun(-step)) / (2 * e)).';
+            Jj = ((Gfun(step) - Gfun(-step)) / (2 * e)).';
+            if all(isfinite(Jj))
+                J(:, j) = Jj;
+            end
         end
         if all(isfinite(J), "all")
-            out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
+            miss = G - e * D * J.';
+            if max(vecnorm(miss, 2, 2)) <= 0.02 * max(vecnorm(G, 2, 2)) + floorTol
+                out(end+1) = struct("Display", zeros(1, d), "Jacobian", J);
+            else
+                rough(end+1, 1:3) = zeros(1, 3);
+            end
         end
     end
 end
 if d == 3
     ang = 2 * pi * (0:7).' / 8;
-    ring = @(z) [e * cos(ang), e * sin(ang), z * ones(8, 1)];
+    ringAt = @(z, rad) [rad * cos(ang), rad * sin(ang), z * ones(8, 1)];
+    ring = @(z) ringAt(z, e);
     meanG = @(z) mean(Gfun(ring(z)), 1);
     mz = @(z) axial(meanG(z));
     zs = linspace(zwindow(1), zwindow(2), 41);
@@ -98,7 +126,11 @@ if d == 3
         if ~(all(isfinite(G), "all") && max(vecnorm(G, 2, 2)) <= thr)
             continue
         end
-        if any(arrayfun(@(o) norm(o.Display - [0 0 z]) <= 10 * e, out))
+        known = [reshape([out.Display], 3, []).'; rough];
+        if ~isempty(known) && any(vecnorm(known - [0 0 z], 2, 2) <= 10 * e)
+            continue
+        end
+        if ~tendsToZero(Gfun, ringAt(z, e), G, scale, ringAt(z, e / 10))
             continue
         end
         J = zeros(3);
@@ -108,11 +140,35 @@ if d == 3
             J(:, j) = ((Gfun([0 0 z] + step) - Gfun([0 0 z] - step)) / (2 * e)).';
         end
         J(:, 3) = ((meanG(z + e) - meanG(z - e)) / (2 * e)).';
-        if all(isfinite(J), "all")
+        if ~all(isfinite(J), "all")
+            continue
+        end
+        m0 = mean(G, 1);
+        miss = G - m0 - e * [cos(ang), sin(ang)] * J(:, 1:2).';
+        if max(vecnorm(miss, 2, 2)) <= 0.02 * max(vecnorm(G, 2, 2)) + floorTol
             out(end+1) = struct("Display", [0 0 z], "Jacobian", J); %#ok<AGROW>
+        else
+            rough(end+1, :) = [0 0 z]; %#ok<AGROW>
         end
     end
+    if axisLine
+        % The origin lies on the line of equilibria: it is part of it.
+        out = out(1, []);
+        rough = zeros(0, 3);
+    end
 end
+end
+
+function ok = tendsToZero(Gfun, P, G, scale, P2)
+% True when the field shrinks with the distance: at a tenth of the radius it
+% is at most half as long, or it is zero to rounding. A constant push (a field
+% that is small but does not vanish) fails.
+if nargin < 5
+    P2 = P / 10;
+end
+G2 = Gfun(P2);
+ok = all(isfinite(G2), "all") && (max(vecnorm(G2, 2, 2)) <= 0.5 * max(vecnorm(G, 2, 2)) ...
+    || max(vecnorm(G, 2, 2)) <= 1e-9 * scale);
 end
 
 function v = axial(m)

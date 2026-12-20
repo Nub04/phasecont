@@ -165,6 +165,10 @@ classdef PhasePlane < handle
         % polar coordinates, the axis of cylindrical ones), found from the
         % display field. Fields Display, Jacobian, Eigenvalues, Type, Stable.
         AutoSingular (1,:) struct = repmat(struct("Display", [], "Jacobian", [], "Eigenvalues", [], "Type", "", "Stable", false), 1, 0)
+        % Points of the singular set (rows of display x, y, z) where the field is
+        % zero but not differentiable: they are not marked or classified, and a
+        % note names them.
+        RoughPoints (:,3) double = zeros(0, 3)
     end
 
     properties (Access = private)
@@ -499,6 +503,12 @@ classdef PhasePlane < handle
                 app.ZIndex = 0;
                 app.updateThreeDNote();
                 msg = msg + " The z axis is off, since that variable is on a plotted axis." + app.dropWrongGrid();
+            end
+            if app.Coordinates ~= "euclidean"
+                L = phasecont.internal.coordMap.labels(app.Coordinates, app.Convention, ...
+                    app.Model.Variables(app.plottedIndices()));
+                msg = msg + sprintf(" In %s coordinates the display axes are %s and %s; the view is reset to the default window.", ...
+                    app.Coordinates, L(1), L(2));
             end
             app.refreshControls();
             app.redraw();
@@ -1459,6 +1469,7 @@ classdef PhasePlane < handle
             app.AutoEquilibria = phasecont.Point.empty;
             app.AutoSingular = app.AutoSingular(1, []);
             app.AxisLine = false;
+            app.RoughPoints = zeros(0, 3);
             failure = "";
             if app.EquilibriaOn
                 app.SearchCount = app.SearchCount + 1;
@@ -1477,6 +1488,7 @@ classdef PhasePlane < handle
             app.updateCoordNote();
             if isfield(app.Ui, "Note") && isvalid(app.Ui.Note)
                 app.Ui.Note.Text = char(strjoin(app.Notes, newline));
+                app.fitLeft();
             end
             if failure ~= ""
                 app.setStatus(app.Status + " Equilibrium search failed: " + failure);
@@ -1676,11 +1688,18 @@ classdef PhasePlane < handle
             if sys == ""
                 sys = "euclidean";
             end
+            if ~any(sys == ["euclidean" "polar" "cylindrical" "spherical"])
+                app.Notes(end+1, 1) = "The session names the coordinates """ + sys + """, which this app does not know; Euclidean is used.";
+                sys = "euclidean";
+            end
             try
                 if sys ~= "euclidean"
                     ix = find(vars == text("x"), 1);
                     iy = find(vars == text("y"), 1);
                     iz = find(vars == text("z"), 1);
+                    if isempty(ix) || isempty(iy) || ix == iy
+                        app.Notes(end+1, 1) = "The session's axis variables (" + text("x") + ", " + text("y") + ") do not fit this model; the default axes are used.";
+                    end
                     if ~isempty(ix) && ~isempty(iy) && ix ~= iy
                         app.XIndex = ix;
                         app.YIndex = iy;
@@ -1690,6 +1709,9 @@ classdef PhasePlane < handle
                         end
                     end
                     conv = text("convention");
+                    if conv ~= "" && ~any(conv == ["math" "iso"])
+                        app.Notes(end+1, 1) = "The session's spherical convention """ + conv + """ is not known; the default is used.";
+                    end
                     if ~any(conv == ["math" "iso"])
                         conv = "";
                     end
@@ -1709,6 +1731,9 @@ classdef PhasePlane < handle
                     end
                 end
                 grid = text("grid");
+                if grid ~= "" && ~any(grid == ["none" "polar" "cylindrical" "spherical"])
+                    app.Notes(end+1, 1) = "The session's grid """ + grid + """ is not known; no grid is drawn.";
+                end
                 if any(grid == ["polar" "cylindrical" "spherical"])
                     app.applyGrid(grid);
                 end
@@ -1750,6 +1775,7 @@ classdef PhasePlane < handle
                         "%s coordinates need a model with at least %d variables.", system, need);
                 end
             end
+            oldConvention = app.Convention;
             changed = system ~= app.Coordinates ...
                 || (system == "spherical" && convention ~= app.Convention);
             app.Coordinates = system;
@@ -1759,6 +1785,9 @@ classdef PhasePlane < handle
                 msg = msg + " (" + convention + ")";
             end
             msg = msg + ".";
+            if ~changed && system ~= "spherical" && convention ~= oldConvention
+                msg = "The spherical convention is " + convention + "; it applies to spherical coordinates and the spherical grid, and the model coordinates stay " + system + ".";
+            end
             if system == "polar" && app.ZIndex > 0
                 app.ZIndex = 0;
                 msg = msg + " The 2D view is on.";
@@ -1873,13 +1902,17 @@ classdef PhasePlane < handle
 
         function updateCoordNote(app)
             % The note for the coordinate systems follows the axes.
-            app.Notes(startsWith(app.Notes, ["Model coordinates" "The polar axis"])) = [];
+            app.Notes(startsWith(app.Notes, ["Model coordinates" "The polar axis" "The field vanishes at"])) = [];
             if app.Coordinates == "euclidean"
                 return
             end
-            app.Notes(end+1, 1) = "Model coordinates (" + app.Coordinates + "). The window is the display window.";
+            app.Notes(end+1, 1) = "Model coordinates (" + app.Coordinates + ").";
             if app.AxisLine
                 app.Notes(end+1, 1) = "The polar axis is a line of equilibria; none of it is marked.";
+            end
+            for k = 1:size(app.RoughPoints, 1)
+                app.Notes(end+1, 1) = sprintf("The field vanishes at (%s) but is not differentiable there: the point is not marked or classified.", ...
+                    strjoin(compose("%.3g", app.RoughPoints(k, 1:numel(app.plottedIndices()))), ", "));
             end
         end
 
@@ -2042,7 +2075,7 @@ classdef PhasePlane < handle
                 P = [X(:) Y(:) Z(:)];
             end
             scale = max(vecnorm(app.mappedRhs(P), 2, 2), [], "omitnan");
-            [found, app.AxisLine] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
+            [found, app.AxisLine, app.RoughPoints] = phasecont.internal.coordSingular(app.Coordinates, app.Convention, ...
                 @(Q) app.mappedRhs(Q), w, zw, scale);
             for k = 1:numel(found)
                 J = found(k).Jacobian;
@@ -2057,8 +2090,10 @@ classdef PhasePlane < handle
         function dropCovered(app)
             % A regular equilibrium that lies on a point found on the singular
             % set is that point (Newton's method reached r = 0 with some
-            % angle): the display classification replaces it.
-            if isempty(app.AutoSingular) || isempty(app.AutoEquilibria)
+            % angle): the display classification replaces it. A
+            % point where the field vanishes without a linearization covers
+            % the same way, and is named in a note.
+            if isempty(app.AutoEquilibria) || (isempty(app.AutoSingular) && isempty(app.RoughPoints))
                 return
             end
             idx = app.plottedIndices();
@@ -2066,8 +2101,9 @@ classdef PhasePlane < handle
             P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, U(idx, :).');
             tol = 1e-6 * max(1, app.cornerRadius());
             covered = false(1, size(P, 1));
-            for s = app.AutoSingular
-                covered = covered | (max(abs(P - s.Display), [], 2) <= tol).';
+            where = [reshape([app.AutoSingular.Display], numel(idx), []).'; app.RoughPoints(:, 1:numel(idx))];
+            for k = 1:size(where, 1)
+                covered = covered | (max(abs(P - where(k, :)), [], 2) <= tol).';
             end
             app.AutoEquilibria = app.AutoEquilibria(~covered);
         end
@@ -2190,7 +2226,7 @@ classdef PhasePlane < handle
             g = app.NullclineGrid;
             R = app.cornerRadius();
             rs = linspace(0, R, g);
-            ts = linspace(-pi, pi, g);
+            ts = linspace(-pi - 0.5, pi + 0.5, g);   % past the seam, so a branch on theta = +-pi is whole
             [RR, TT] = meshgrid(rs, ts);
             S = repmat(app.Slice, 1, numel(RR));
             S(app.XIndex, :) = RR(:).';
@@ -2203,6 +2239,9 @@ classdef PhasePlane < handle
                 Z{k} = reshape(F(idx(k), :), size(RR));
             end
             xy = nullclineLines(rs, ts, Z, @app.nullclineValues);
+            for k = 1:2
+                xy{k}(abs(xy{k}(:, 2)) > pi + 1e-6, :) = NaN;   % the padding past the seam is not part of the model range
+            end
             hs = gobjects(1, 2);
             for k = 1:2
                 P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, xy{k});
@@ -2650,12 +2689,13 @@ classdef PhasePlane < handle
             root = uigridlayout(fig, [1 2]);
             root.ColumnWidth = {330, "1x"};
             root.RowHeight = {"1x"};
-            left = uigridlayout(root, [21 2]);
+            left = uigridlayout(root, [20 2]);
             left.Layout.Row = 1;
             left.Layout.Column = 1;
             left.ColumnWidth = {80, "1x"};
-            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {22}, {22}, {22}, {100}, {28}, {80}, {app.StatusHeight}];
+            left.RowHeight = [repmat({22}, 1, 11), {"1x"}, {90}, {22}, {0}, {22}, {100}, {28}, {64}, {app.StatusHeight}];
             left.Padding = [6 6 6 6];
+            left.Scrollable = "on";
             left.RowSpacing = 4;
             ui = struct();
 
@@ -2719,34 +2759,39 @@ classdef PhasePlane < handle
             ui.NullBox = uicheckbox(left, Text = "Nullclines", ...
                 ValueChangedFcn = @(~, ~) app.onNullclines());
             place(ui.NullBox, 11, [1 2]);
-            % Row 14: the coordinate system of the model, row 15 its spherical
-            % convention, row 16 the guide grid. They sit below the slice
-            % table (row 13), so the rows above keep their places.
+            % Row 14: the coordinate system of the model and the guide grid, row
+            % 15 the spherical convention (no height unless it applies). They
+            % sit below the slice table (row 13), so the rows above keep their
+            % places.
             place(uilabel(left, Text = "Coordinates"), 14, 1);
-            ui.CoordDrop = uidropdown(left, Tag = "pc-coordinates", ...
+            crow = uigridlayout(left, [1 3]);
+            crow.ColumnWidth = {"1x", 32, "1x"};
+            crow.Padding = [0 0 0 0];
+            crow.ColumnSpacing = 2;
+            place(crow, 14, 2);
+            ui.CoordDrop = uidropdown(crow, Tag = "pc-coordinates", ...
                 Items = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
                 Tooltip = "The coordinates the model is written in. The plot is Cartesian.", ...
                 ValueChangedFcn = @(~, ~) app.onCoordinates());
-            place(ui.CoordDrop, 14, 2);
+            ui.GridLab = uilabel(crow, Text = "Grid", HorizontalAlignment = "center");
             ui.ConvDrop = uidropdown(left, Tag = "pc-convention", ...
                 Items = {'math', 'ISO 80000-2'}, ...
                 Tooltip = "Spherical: math is (rho, theta azimuth, phi polar); ISO 80000-2 is (r, theta polar, phi azimuth).", ...
                 ValueChangedFcn = @(~, ~) app.onConvention());
-            ui.GridDrop = uidropdown(left, Tag = "pc-grid-list", ...
+            ui.GridDrop = uidropdown(crow, Tag = "pc-grid-list", ...
                 Items = {'none', 'polar', 'cylindrical', 'spherical'}, ...
                 Tooltip = "Guide grid and click readout in these coordinates (any model).", ...
                 ValueChangedFcn = @(~, ~) app.onGrid());
-            place(uilabel(left, Text = "Spherical"), 15, 1);
+            ui.ConvLab = uilabel(left, Text = "Spherical");
+            place(ui.ConvLab, 15, 1);
             place(ui.ConvDrop, 15, 2);
-            place(uilabel(left, Text = "Grid"), 16, 1);
-            place(ui.GridDrop, 16, 2);
             ui.AutoBox = uicheckbox(left, Text = "Find equilibria", Tag = "pc-auto-box", ...
                 ValueChangedFcn = @(~, ~) app.onAutoBox());
-            place(ui.AutoBox, 17, [1 2]);
+            place(ui.AutoBox, 16, [1 2]);
             ui.AutoTable = uitable(left, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
                 ColumnWidth = {70, 70, 'auto'});
-            place(ui.AutoTable, 18, [1 2]);
+            place(ui.AutoTable, 17, [1 2]);
             ui.ParamTable = uitable(left, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...
                 CellEditCallback = @(src, ev) app.onParamEdited(src, ev));
@@ -2757,7 +2802,7 @@ classdef PhasePlane < handle
             place(ui.SliceTable, 13, [1 2]);
             buttons = uigridlayout(left, [1 3]);
             buttons.Padding = [0 0 0 0];
-            place(buttons, 19, [1 2]);
+            place(buttons, 18, [1 2]);
             ui.Clear = uibutton(buttons, Text = "Clear", ...
                 ButtonPushedFcn = @(~, ~) app.onClear());
             ui.Save = uibutton(buttons, Text = "Save session", ...
@@ -2765,10 +2810,10 @@ classdef PhasePlane < handle
             ui.Open = uibutton(buttons, Text = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
             ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
-            place(ui.Note, 20, [1 2]);
+            place(ui.Note, 19, [1 2]);
             ui.Status = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
                 FontWeight = "bold", Tooltip = "");
-            place(ui.Status, 21, [1 2]);
+            place(ui.Status, 20, [1 2]);
             ui.Left = left;
 
             ax = uiaxes(root);
@@ -2784,6 +2829,26 @@ classdef PhasePlane < handle
             app.Ui = ui;
             app.Figure = fig;
             app.Axes = ax;
+        end
+
+        function fitLeft(app)
+            % The rows of the left panel that depend on the state: the
+            % spherical convention shows only when it applies, and the note
+            % takes room only when it has text.
+            ui = app.Ui;
+            showConv = app.Coordinates == "spherical" || app.Grid == "spherical";
+            ui.ConvLab.Visible = showConv;
+            ui.ConvDrop.Visible = showConv;
+            ui.Left.RowHeight{15} = 22 * showConv;
+            if isempty(app.Notes)
+                ui.Left.RowHeight{19} = 0;
+            elseif app.Coordinates == "euclidean"
+                ui.Left.RowHeight{19} = 64;
+            else
+                % 17 px a line at about 40 characters a line.
+                lines = sum(ceil(strlength(app.Notes) / 40));
+                ui.Left.RowHeight{19} = min(max(17 * lines, 34), 102);
+            end
         end
 
         function refreshControls(app)
@@ -2887,6 +2952,7 @@ classdef PhasePlane < handle
             ui.SliceTable.Visible = hasSlice;
             ui.Left.RowHeight{13} = 90 * hasSlice;
             ui.Note.Text = char(strjoin(app.Notes, newline));
+            app.fitLeft();
             ui.Status.Text = char(app.Status);
             ui.Status.Tooltip = char(app.Status);
         end
