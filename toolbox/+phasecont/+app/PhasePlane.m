@@ -254,34 +254,44 @@ classdef PhasePlane < handle
             % branch is clicked. MOVETO(APP, NAME, VALUE, U, ORBIT) also
             % draws ORBIT, a k-by-n matrix of states, as a line (the cycle
             % of a clicked point of a branch of cycles; Tag pc-moved-cycle).
-            % The diamond has the Tag pc-moved-state. An unknown NAME is
-            % phasecont:app:unknownParameter and a U of the wrong length
-            % phasecont:app:badState.
+            % NAME and VALUE can be vectors of the same length, for a point
+            % of a curve with two free parameters. The diamond has the Tag
+            % pc-moved-state. An unknown NAME is phasecont:app:unknownParameter
+            % and a U of the wrong length phasecont:app:badState.
             arguments
                 app (1,1) phasecont.app.PhasePlane
-                name (1,1) string
-                value (1,1) {mustBeReal, mustBeFinite}
+                name (1,:) string
+                value (1,:) {mustBeReal, mustBeFinite}
                 u (:,1) double {mustBeReal}
                 orbit (:,:) double = zeros(0, 0)
             end
             plainNumbers(value);
-            idx = find(app.Model.Parameters == name, 1);
-            if isempty(idx)
-                error("phasecont:app:unknownParameter", ...
-                    "The model has no parameter named ""%s"".", name);
+            if numel(name) ~= numel(value) || isempty(name)
+                error("phasecont:app:badValue", ...
+                    "NAME and VALUE need the same number of entries.");
+            end
+            idx = zeros(1, numel(name));
+            for k = 1:numel(name)
+                j = find(app.Model.Parameters == name(k), 1);
+                if isempty(j)
+                    error("phasecont:app:unknownParameter", ...
+                        "The model has no parameter named ""%s"".", name(k));
+                end
+                idx(k) = j;
             end
             n = numel(app.Model.Variables);
             if numel(u) ~= n || (~isempty(orbit) && size(orbit, 2) ~= n)
                 error("phasecont:app:badState", ...
                     "The state needs %d values, one per variable.", n);
             end
-            app.Params(idx) = double(value);
+            app.Params(idx) = double(value(:));
             app.Slice = u;
             removed = app.dropRuns();
             app.Moved = struct("U", u, "Orbit", orbit);
             app.refreshControls();
             app.redraw();
-            msg = sprintf("%s = %.6g, state %s.", name, value, app.stateText(u));
+            msg = strjoin(compose("%s = %.6g", name(:), double(value(:))), ", ") ...
+                + sprintf(", state %s.", app.stateText(u));
             if removed > 0
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
