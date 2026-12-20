@@ -185,6 +185,11 @@ classdef FitPanel < handle
                 case "clear"
                     obj.dropResult();
                     note = "Removed the fit overlay and the estimates with the cleared items.";
+                case "coordinates"
+                    % The estimates do not depend on the plane; only the
+                    % overlay was drawn in the old plane coordinates.
+                    obj.draw();
+                    note = "The fit overlay follows the new plane coordinates.";
             end
         end
     end
@@ -350,7 +355,8 @@ classdef FitPanel < handle
             if plane.ZIndex > 0
                 idx = [idx plane.ZIndex];
             end
-            c = num2cell(obj.Overlay(idx, :), 2);
+            % The fitted states are in model coordinates; the axes are Cartesian.
+            c = num2cell(plane.toDisplay(obj.Overlay(idx, :).').', 2);
             line(ax, c{:}, Color = [0.85 0.33 0.10], LineWidth = 2, Marker = ".", ...
                 MarkerSize = 10, Tag = "pc-fit-curve", PickableParts = "none", HitTest = "off");
             obs = obj.Result.Observe;
@@ -359,7 +365,8 @@ classdef FitPanel < handle
             iy = find(vars(plane.YIndex) == obs, 1);
             if ~isempty(ix) && ~isempty(iy) && plane.ZIndex == 0
                 Y = obj.Data(:, 2:end);
-                line(ax, Y(:, ix), Y(:, iy), Marker = "o", MarkerSize = 5, LineStyle = "none", ...
+                P = plane.toDisplay([Y(:, ix) Y(:, iy)]);
+                line(ax, P(:, 1), P(:, 2), Marker = "o", MarkerSize = 5, LineStyle = "none", ...
                     Color = [0.30 0.30 0.30], Tag = "pc-fit-data", ...
                     PickableParts = "none", HitTest = "off");
             end

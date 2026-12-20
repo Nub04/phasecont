@@ -905,6 +905,9 @@ classdef PhasePlane < handle
             msg = app.applyCoordinates(system, convention);
             app.refreshControls();
             app.redraw();
+            % The ensemble marks and the fit overlay were drawn in the old
+            % coordinates; they are removed, as for a change of parameter.
+            msg = msg + app.tellPanels("coordinates");
             app.setStatus(msg);
             app.updateEquilibria(false);
         end
@@ -1022,6 +1025,10 @@ classdef PhasePlane < handle
             ax.SortMethod = src.SortMethod;
             ax.XLim = src.XLim;
             ax.YLim = src.YLim;
+            if app.AspectSet
+                % The equal scales of a polar or 3D coordinate guide.
+                ax.DataAspectRatio = src.DataAspectRatio;
+            end
             if app.ZIndex > 0
                 view(ax, 3);
                 ax.ZLim = src.ZLim;
@@ -1944,7 +1951,7 @@ classdef PhasePlane < handle
             color = [0.80 0.20 0.65];
             if ~isempty(app.Moved.Orbit)
                 idx = app.plottedIndices();
-                O = app.Moved.Orbit(:, idx);
+                O = app.toDisplay(app.Moved.Orbit(:, idx));
                 c = num2cell(O, 1);
                 line(ax, c{:}, Color = color, LineWidth = 1.5, ...
                     Tag = "pc-moved-cycle", PickableParts = "none", HitTest = "off");
@@ -1961,7 +1968,16 @@ classdef PhasePlane < handle
             if isempty(ev.Indices)
                 return
             end
-            app.selectPoint(ev.Indices(1, 1));
+            k = ev.Indices(1, 1);
+            if k > numel(app.AutoEquilibria)
+                % A row of the coordinate singular set (origin, polar axis):
+                % it has no Point to start a run from.
+                app.SelectedIndex = 0;
+                app.drawSelection();
+                app.setStatus("Row " + k + " is on the coordinate singular set. It has no state to start a run from.");
+                return
+            end
+            app.selectPoint(k);
         end
 
         function stable = stableOf(app, pt)
@@ -3116,7 +3132,7 @@ classdef PhasePlane < handle
             left.ColumnWidth = {70, "1x"};
             left.RowHeight = [repmat({22}, 1, 11), {0}, {0}, {22}, {0}, {22}, {0}, {28}, {0}, {app.StatusHeight}];
             left.Padding = [2 2 2 2];
-            left.RowSpacing = 3;
+            left.RowSpacing = 2;
             left.Scrollable = "on";
             ui = struct();
 
@@ -3186,9 +3202,9 @@ classdef PhasePlane < handle
             % places.
             place(uilabel(left, Text = "Coordinates"), 14, 1);
             crow = uigridlayout(left, [1 3]);
-            crow.ColumnWidth = {"1x", 32, "1x"};
+            crow.ColumnWidth = {"1x", 30, "1x"};
             crow.Padding = [0 0 0 0];
-            crow.ColumnSpacing = 2;
+            crow.ColumnSpacing = 1;
             place(crow, 14, 2);
             ui.CoordDrop = uidropdown(crow, Tag = "pc-coordinates", ...
                 Items = {'euclidean', 'polar', 'cylindrical', 'spherical'}, ...
@@ -3415,6 +3431,18 @@ classdef PhasePlane < handle
     end
 
     methods (Hidden)
+        function P = toDisplay(app, M)
+            % P = toDisplay(app, M) maps the rows of M, the values of the
+            % plotted variables in model coordinates (one column per plotted
+            % variable), to the Cartesian coordinates of the axes. In a
+            % Euclidean plane it returns M. The Ensemble and Fit panels use it
+            % to draw their marks.
+            if app.Coordinates == "euclidean" || isempty(M)
+                P = M;
+            else
+                P = phasecont.internal.coordMap.forward(app.Coordinates, app.Convention, M);
+            end
+        end
 
         function g = controlGrid(app)
             % The grid of the control column (for tests of the layout).

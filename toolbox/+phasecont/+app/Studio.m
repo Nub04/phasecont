@@ -783,7 +783,7 @@ classdef Studio < handle
 
         function note = planeChanged(app, kind)
             % NOTE = planeChanged(app, KIND) tells the Ensemble and Fit
-            % panels that the plane changed: KIND is "view" (axes or z
+            % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
             % axis), "slice", "params" (a parameter value) or "clear". The
             % panels redraw or drop their marks and the answer is the
             % sentence for the status line (" " in front), or "".

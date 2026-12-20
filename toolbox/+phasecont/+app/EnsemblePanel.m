@@ -265,7 +265,9 @@ classdef EnsemblePanel < handle
         function note = planeChanged(obj, kind)
             % NOTE = planeChanged(obj, KIND) is what the plane tells the
             % panel when it changes. KIND is "view" (the axes or the z axis:
-            % the marks and the table follow them), "slice" (the plotted
+            % the marks and the table follow them), "coordinates" (the plane
+            % takes another coordinate system: the marks are drawn in it,
+            % `phasecont.app.PhasePlane.toDisplay`), "slice" (the plotted
             % coordinates did not move: redraw only), "params" (the marks
             % were computed with the old values: drop them) or "clear" (the
             % items were cleared: drop the marks). NOTE is a sentence for the
@@ -305,6 +307,11 @@ classdef EnsemblePanel < handle
                 case "clear"
                     obj.dropResult();
                     note = "Removed the ensemble marks with the cleared items.";
+                case "coordinates"
+                    % The end states are model states; the new system only
+                    % changes where they sit in the plot.
+                    obj.draw();
+                    note = "The ensemble marks follow the new plane coordinates.";
             end
         end
     end
@@ -349,6 +356,11 @@ classdef EnsemblePanel < handle
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 error("phasecont:app:noPlane", "There is no phase plane.");
+            end
+            if plane.Coordinates ~= "euclidean"
+                error("phasecont:app:coordinates", ...
+                    "The ensemble starts on a grid over the plane window, which is a box of plot coordinates; the plane is in %s coordinates, where that box is not a box of model states. Set Coordinates to euclidean to run an ensemble, or call phasecont.ensemble with start states in model coordinates.", ...
+                    plane.Coordinates);
             end
             m = obj.Model;
             n = numel(m.Variables);
@@ -518,16 +530,19 @@ classdef EnsemblePanel < handle
                         reshape(res.States(idx(k), :, :), S, M); nan(1, M)];
                     cols{k} = block(:);
                 end
+                cols = num2cell(plane.toDisplay([cols{:}]), 1);
                 color = [0.00 0.45 0.74];
                 line(ax, cols{:}, Color = [color 0.35], LineWidth = 0.75, ...
                     Tag = "pc-ensemble-traj", PickableParts = "none", HitTest = "off");
             end
         end
 
-        function dots(~, ax, F, tag, marker, color)
+        function dots(obj, ax, F, tag, marker, color)
             if isempty(F)
                 return
             end
+            % The end states are in model coordinates; the axes are Cartesian.
+            F = obj.Studio.Plane.toDisplay(F.').';
             c = num2cell(F, 2);
             line(ax, c{:}, Marker = marker, MarkerSize = 4, LineStyle = "none", ...
                 Color = color, Tag = tag, PickableParts = "none", HitTest = "off");

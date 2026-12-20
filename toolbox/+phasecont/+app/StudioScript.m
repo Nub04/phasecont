@@ -207,6 +207,14 @@ classdef StudioScript
             L(end+1, 1) = "% Axes: x = " + vars(plane.XIndex) + ", y = " + vars(plane.YIndex) ...
                 + ". Window [xlo xhi ylo yhi] = " + val(plane.Window) + ".";
             L(end+1, 1) = "slice = " + val(plane.Slice(:).') + ";  % values of the variables that are not plotted";
+            if plane.Coordinates ~= "euclidean"
+                how = plane.Coordinates;
+                if how == "spherical"
+                    how = how + ", convention " + plane.Convention;
+                end
+                L(end+1, 1) = "% Coordinates: the model is written in " + how ...
+                    + " coordinates; the plot of the plane is Cartesian and Window is in plot coordinates. The runs below use model coordinates.";
+            end
             items = plane.Items;
             nTr = nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), items));
             nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), items));
