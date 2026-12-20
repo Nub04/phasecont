@@ -3370,6 +3370,8 @@ Studio is one `uifigure` window that holds the model editor, the phase plane (2D
 - Live drawing. The status line reads "<Type> run in <free names> from <seed>: N points. Cancel stops it." A live line holds at most `RunPanel.LiveCap` = 4000 vertices (`strideIndex`, chosen by the panel); a finished run draws exact vertices through `phasecont.internal.drawThin`. The Branch is complete and bit identical either way. Limits are padded so labels stay inside the axes: x by 4 percent below and 10 percent above, y by 6 and 14 percent (the panel's choice, not owner-confirmed).
 - Memory. Measured on a Morris-Lecar EP run of 100000 points with `curve()` called on every tick: the Branch takes 97 bytes per point, the peak of extra MATLAB memory is about 840 bytes per point, and about 190 to 250 bytes per point stay while the Branch lives. The live path joins the blocks with `[a, b]` on every pull, so it costs O(n) per tick and O(n^2) over a run. An LC point holds n*(NTST*NCOL+1) doubles (about 10 KB for Morris-Lecar at NTST 160, NCOL 4; computed, not measured).
 - Tests: `tests/RunTypesTest.m` (one `phasecont.Run` test per type, `isequaln` against the blocking call), `tests/StudioCurvesTest.m` (the panel, one test per type), `tests/StudioRunLiveTest.m`. The reference models are those of CurveTest, CycleCurveTest, HomCurveTest, MapCurveTest and DelayBranchTest; the ODE NS test writes the project's `ns4.ode` model into the test (be = -c*al, from its header).
+
+**Earlier tests.**
 - Tests: `tests/EquilibriaTest.m` (Window form) and `tests/StudioTest.m` (Points panel).
 
 ## 9. Acceptance tests
