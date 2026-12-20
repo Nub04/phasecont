@@ -113,6 +113,9 @@ classdef Studio < handle
         % The controls that setBusy disabled, and their old Enable values.
         BusyHandles = gobjects(0, 1)
         BusyValues = strings(0, 1)
+        % Who holds the Busy flag: "" (nobody), "run", "ensemble", "fit" or
+        % "replay". Only the owner releases it.
+        BusyOwner (1,1) string = ""
     end
 
     methods
@@ -152,7 +155,7 @@ classdef Studio < handle
         end
 
         function tf = get.Busy(app)
-            tf = ~isempty(app.Runner) && isvalid(app.Runner) && app.Runner.Busy;
+            tf = app.BusyOwner ~= "" || (~isempty(app.Runner) && isvalid(app.Runner) && app.Runner.Busy);
         end
 
         function t = get.ActiveTheme(app)
@@ -200,6 +203,7 @@ classdef Studio < handle
                 file (1,1) string
             end
             app.requireWindow();
+            app.requireIdle();
             if ~app.planeAutoOpens()
                 error("phasecont:app:noPlane", ...
                     "This window has no phase plane, so it cannot open a session.");
@@ -227,6 +231,30 @@ classdef Studio < handle
             end
             app.Plane.saveSession(file);
             app.setStatus("Saved the session to " + file + ".");
+        end
+
+        function res = replaySession(app, file)
+            % RES = replaySession(app, FILE) runs every run of a session
+            % file again with phasecont.session.replay and shows the count
+            % of runs that passed in the status line. RES is the struct
+            % array that replay returns. The window is busy while it goes;
+            % replay is one blocking call, so there is no cancel.
+            arguments
+                app
+                file (1,1) string
+            end
+            app.requireWindow();
+            app.requireIdle();
+            app.claimBusy("replay");
+            release = onCleanup(@() app.releaseBusy("replay"));
+            app.setStatus("Replaying " + file + " ...");
+            drawnow;
+            res = phasecont.session.replay(file);
+            clear release
+            nPass = nnz([res.Pass]);
+            nSame = nnz([res.Identical]);
+            app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
+                numel(res), nPass, nSame));
         end
 
         function applyLayout(app)
@@ -583,50 +611,95 @@ classdef Studio < handle
         end
 
         function setBusy(app, tf)
-            % Disable the controls that a running continuation must not
-            % meet (the editor, the plane controls, the parameter and slice
-            % tables, the Points list, the LaTeX tab and the session
-            % buttons) and give them back when the run stops. The Run panel
-            % and the diagram handle their own controls.
+            % The Busy flag of a continuation run (owner "run"); see
+            % claimBusy.
+            if tf
+                app.claimBusy("run");
+            else
+                app.releaseBusy("run");
+            end
+        end
+
+        function requireIdle(app, who)
+            % Raise phasecont:app:busy when a run, an ensemble, a fit or a
+            % replay holds the window. WHO names the caller, which may
+            % start when the window is free or held by itself only.
+            arguments
+                app
+                who (1,1) string = ""
+            end
+            if app.BusyOwner ~= "" && app.BusyOwner ~= who
+                error("phasecont:app:busy", ...
+                    "A %s is going. Cancel it or wait for it to end.", app.BusyOwner);
+            end
+        end
+
+        function claimBusy(app, owner)
+            % Take the one Busy flag for OWNER ("run", "ensemble", "fit"
+            % or "replay"): disable the controls that a running job must
+            % not meet (the editor, the plane controls, the parameter and
+            % slice tables, the Points list, the Run, Ensemble and Fit
+            % tabs, the LaTeX tab and the toolbar buttons) and give them
+            % back at releaseBusy. The panel of the owner handles its own
+            % Cancel button. A second owner is phasecont:app:busy.
             if isempty(app.Figure) || ~isvalid(app.Figure) || ~isfield(app.Ui, "Main")
                 return
             end
-            if tf
-                if ~isempty(app.BusyHandles)
-                    return
-                end
-                roots = [app.Panels.Model, app.Panels.Parameters, app.Panels.Slice, ...
-                    app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid];
-                h = findall(roots, "-property", "Enable");
-                keep = false(size(h));
-                for k = 1:numel(h)
-                    keep(k) = ~isa(h(k), "matlab.ui.control.UIAxes") ...
-                        && ~isa(h(k), "matlab.ui.control.Label");
-                end
-                h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession];
-                h = h(:);
-                vals = strings(numel(h), 1);
-                for k = 1:numel(h)
-                    vals(k) = string(h(k).Enable);
-                    h(k).Enable = "off";
-                end
-                app.BusyHandles = h;
-                app.BusyValues = vals;
-            else
-                h = app.BusyHandles;
-                vals = app.BusyValues;
-                app.BusyHandles = gobjects(0, 1);
-                app.BusyValues = strings(0, 1);
-                for k = 1:numel(h)
-                    if isvalid(h(k))
-                        h(k).Enable = char(vals(k));
-                    end
+            if app.BusyOwner == owner
+                return
+            end
+            app.requireIdle();
+            app.BusyOwner = owner;
+            app.disableForBusy(owner);
+        end
+
+        function releaseBusy(app, owner)
+            % Give the Busy flag back. Nothing happens when OWNER does not
+            % hold it, so one panel cannot release another's flag.
+            if app.BusyOwner ~= owner
+                return
+            end
+            app.BusyOwner = "";
+            h = app.BusyHandles;
+            vals = app.BusyValues;
+            app.BusyHandles = gobjects(0, 1);
+            app.BusyValues = strings(0, 1);
+            for k = 1:numel(h)
+                if isvalid(h(k))
+                    h(k).Enable = char(vals(k));
                 end
             end
         end
     end
 
     methods (Access = private)
+        function disableForBusy(app, owner)
+            roots = [app.Panels.Model, app.Panels.Parameters, app.Panels.Slice, ...
+                app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid];
+            % The run tabs other than the owner's own.
+            for tab = ["Run" "Ensemble" "Fit"]
+                if lower(tab) ~= owner
+                    roots(end+1) = app.Panels.(tab); %#ok<AGROW>
+                end
+            end
+            h = findall(roots, "-property", "Enable");
+            keep = false(size(h));
+            for k = 1:numel(h)
+                keep(k) = ~isa(h(k), "matlab.ui.control.UIAxes") ...
+                    && ~isa(h(k), "matlab.ui.control.Label");
+            end
+            h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
+                app.Ui.Replay; app.Ui.ExportLatex];
+            h = h(:);
+            vals = strings(numel(h), 1);
+            for k = 1:numel(h)
+                vals(k) = string(h(k).Enable);
+                h(k).Enable = "off";
+            end
+                app.BusyHandles = h;
+                app.BusyValues = vals;
+        end
+
         function reportRemoved(app, n)
             % Say in the status line that a new model took the place of the
             % old one and the runs of the old model went with it.
@@ -649,6 +722,7 @@ classdef Studio < handle
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             app.Ui.OpenSession.Enable = matlab.lang.OnOffSwitchState(app.planeAutoOpens());
             app.Ui.SaveSession.Enable = matlab.lang.OnOffSwitchState(live);
+            app.Ui.Replay.Enable = matlab.lang.OnOffSwitchState(live);
         end
 
         function onOpenSession(app)
@@ -659,6 +733,19 @@ classdef Studio < handle
             end
             try
                 app.openSession(fullfile(d, f));
+            catch err
+                app.setStatus(string(err.message));
+            end
+        end
+
+        function onReplay(app)
+            [f, d] = uigetfile("*.json", "Replay session");
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            try
+                app.replaySession(fullfile(d, f));
             catch err
                 app.setStatus(string(err.message));
             end
@@ -738,22 +825,25 @@ classdef Studio < handle
             bar.Layout.Row = 1;
             bar.ColumnWidth = {80, 120, 80, 110, "1x", 60, 110};
             bar.Padding = [0 0 0 0];
-            tips = ["Open a session file" "Save the items of the phase plane as a session" ...
-                "Replay a session" "Export the diagram as LaTeX"];
+            tips = ["Open a session file (runs and branches)" ...
+                "Save the runs of the plane and the branches of the diagram as a session" ...
+                "Run the runs of a session file again and compare" "Export the diagram as LaTeX"];
             names = ["Open" "Save session" "Replay" "Export LaTeX"];
             for k = 1:4
-                b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k) + " (not built yet)"));
+                b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k)));
                 b.Layout.Column = k;
                 b.Tag = "pc-tool-" + lower(replace(names(k), " ", "-"));
-                if k <= 2
-                    b.Tooltip = char(tips(k));
-                end
                 if k == 1
                     b.ButtonPushedFcn = @(~, ~) app.onOpenSession();
                     app.Ui.OpenSession = b;
                 elseif k == 2
                     b.ButtonPushedFcn = @(~, ~) app.onSaveSession();
                     app.Ui.SaveSession = b;
+                elseif k == 3
+                    b.ButtonPushedFcn = @(~, ~) app.onReplay();
+                    app.Ui.Replay = b;
+                else
+                    app.Ui.ExportLatex = b;
                 end
             end
             app.Ui.ModelLabel = uilabel(bar, Text = "Model: none", Tag = "pc-model-name");

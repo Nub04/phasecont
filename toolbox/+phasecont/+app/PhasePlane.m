@@ -41,7 +41,8 @@ classdef PhasePlane < handle
     % 0 to -T (Backward) or both. Changing a parameter removes the
     % trajectories and equilibria, because they belong to the old values,
     % and redraws the field and the nullclines. Branches loaded from a
-    % session are kept and saved again but not drawn.
+    % session go to the diagram of the Run panel (Items holds the runs of
+    % the plane only), and saveSession writes them again with the runs.
     %
     % A map (x(t+1)=... or @ meth=discrete) opens one of two views (SPEC 8z).
     %   Map view, two or more variables. The T field is labeled N, the
@@ -346,6 +347,7 @@ classdef PhasePlane < handle
                 st.setModel(m);
                 app.buildUi();
                 st.attachRunner();
+                app.handBranches();
             catch err
                 app.dropStudio();
                 rethrow(err);
@@ -798,9 +800,10 @@ classdef PhasePlane < handle
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
             end
-            s = phasecont.Session(app.Model, app.Items);
+            items = [app.Items, app.diagramBranches()];
+            s = phasecont.Session(app.Model, items);
             save(s, file);
-            app.setStatus(sprintf("Saved %d items to %s.", numel(app.Items), file));
+            app.setStatus(sprintf("Saved %d items to %s.", numel(items), file));
         end
 
         function openSession(app, file)
@@ -810,6 +813,9 @@ classdef PhasePlane < handle
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
+            end
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.requireIdle();
             end
             S = phasecont.Session.load(file);
             try
@@ -831,6 +837,10 @@ classdef PhasePlane < handle
             app.resetToModel();
             app.refreshControls();
             app.redraw();
+            % The Run panel and the diagram belong to the new model, with the
+            % branches of the file.
+            app.Studio.attachRunner();
+            app.handBranches();
             app.setStatus(app.describeLoaded());
             app.updateEquilibria(false);
         end
@@ -1466,6 +1476,28 @@ classdef PhasePlane < handle
             end
         end
 
+        function list = diagramBranches(app)
+            % The branches of the diagram (the Run panel), or none.
+            list = cell(1, 0);
+            if ~isempty(app.Studio) && isvalid(app.Studio) ...
+                    && ~isempty(app.Studio.Runner) && isvalid(app.Studio.Runner)
+                list = app.Studio.Runner.Branches;
+            end
+        end
+
+        function handBranches(app)
+            % Give the Branch items of the plane to the Run panel, which
+            % draws them and keeps them for the next save. Each Branch has
+            % one owner.
+            isBr = cellfun(@(c) isa(c, "phasecont.Branch"), app.Items);
+            if ~any(isBr) || isempty(app.Studio.Runner) || ~isvalid(app.Studio.Runner)
+                return
+            end
+            list = app.Items(isBr);
+            app.Items = app.Items(~isBr);
+            app.Studio.Runner.loadBranches(list);
+        end
+
         function removed = dropRuns(app)
             % Remove the trajectories and equilibria; keep the branches.
             isRun = cellfun(@(c) isa(c, "phasecont.Trajectory") ...
@@ -1477,10 +1509,10 @@ classdef PhasePlane < handle
         function text = describeLoaded(app)
             nTr = sum(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
             nEq = sum(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
-            nBr = sum(cellfun(@(c) isa(c, "phasecont.Branch"), app.Items));
+            nBr = numel(app.diagramBranches());
             text = sprintf("Loaded %d trajectories and %d equilibria.", nTr, nEq);
             if nBr > 0
-                text = text + sprintf(" %d branches are kept and saved again but not drawn.", nBr);
+                text = text + sprintf(" %d branches are in the diagram.", nBr);
             end
         end
 

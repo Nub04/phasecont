@@ -475,6 +475,7 @@ classdef RunPanel < handle
                 error("phasecont:app:busy", ...
                     "A run is going. Cancel it or wait for it to end.");
             end
+            obj.Studio.requireIdle("run");
             [m, startArg, args] = obj.startCall();
             run = phasecont.Run.continuation(m, startArg, args{:});
             obj.Current = run;
@@ -616,6 +617,52 @@ classdef RunPanel < handle
             end
             obj.applyPick(struct("Branch", branch, "Index", sp(k).Index, "Special", k, ...
                 "Label", sp(k).Label));
+        end
+
+        function loadBranches(obj, list)
+            % loadBranches(obj, LIST) replaces the branches of the diagram
+            % with LIST, a cell array of phasecont.Branch objects of the
+            % model (the branches of a session file). They have no stored
+            % call, so a click on a BP or BPC label starts no switch. The
+            % diagram shows what the last run would have shown: the curves
+            % of the last branch when it is a curve, else the branches of its
+            % free parameter. Nothing runs.
+            arguments
+                obj (1,1) phasecont.app.RunPanel
+                list (1,:) cell
+            end
+            obj.requireIdle();
+            obj.Branches = list;
+            obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
+            obj.SeedBranch = 0;
+            obj.SeedIndex = 0;
+            obj.Pending = [];
+            obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
+            obj.View = "branches";
+            obj.DiagramFree = "";
+            if ~isempty(list)
+                last = list{end};
+                if phasecont.app.RunPanel.isCurveType(last.Type) && numel(last.Free) == 2
+                    obj.View = obj.viewKeyFor(last.Free);
+                end
+                for k = numel(list):-1:1
+                    b = list{k};
+                    if isscalar(b.Free) && any(b.Type == ["EP" "LC"])
+                        obj.DiagramFree = b.Free;
+                        break
+                    end
+                end
+            end
+            obj.refreshViews();
+            obj.showSeed();
+            obj.refreshControls();
+            obj.drawAll();
+            if isempty(list)
+                obj.setStatus("The diagram is empty.");
+            else
+                obj.setStatus(sprintf("Loaded %d branches into the diagram.", numel(list)));
+            end
         end
 
         function clearDiagram(obj)
@@ -1098,6 +1145,9 @@ classdef RunPanel < handle
             if obj.Busy
                 error("phasecont:app:busy", ...
                     "A run is going. Cancel it or wait for it to end.");
+            end
+            if ~isempty(obj.Studio) && isvalid(obj.Studio)
+                obj.Studio.requireIdle("run");
             end
         end
 
