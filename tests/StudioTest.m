@@ -26,6 +26,29 @@ classdef StudioTest < matlab.unittest.TestCase
         end
     end
 
+    properties (Constant)
+        Bistable = "init x=0.5, y=0.5" + newline + "x'=x-x^3" + newline + ...
+            "y'=-y" + newline + "done" + newline
+        Lorenz = "par s=10,r=28,b=2.6666666666666665" + newline + ...
+            "x'=s*(y-x)" + newline + "y'=r*x-y-x*z" + newline + "z'=x*y-b*z" + newline + ...
+            "init x=1,y=1,z=1" + newline + "done" + newline
+    end
+
+    methods
+        function st = pointsStudio(testCase, src)
+            % A hidden Studio on a model from source, with the engine loaded.
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(testCase.Root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            m = phasecont.Model.fromSource(src);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+    end
+
     methods (Test)
         function hiddenWindowHasEveryPanel(testCase)
             app = phasecont.app.Studio(Visible = "off");
@@ -236,6 +259,116 @@ classdef StudioTest < matlab.unittest.TestCase
             % callback resolves after installation.
             config = fileread(fullfile(folder, "metadata", "configuration.xml"));
             testCase.verifyTrue(contains(config, "<matlabPath>/</matlabPath>"));
+        end
+
+        % ---- Points panel: one search through phasecont.equilibria ----
+
+        function pointsPanelListsEveryPointWithItsType(testCase)
+            st = testCase.pointsStudio(testCase.Bistable);
+            pp = st.Plane;
+            pp.setWindow([-2 2 -2 2]);
+            tbl = findobj(st.Panels.Points, "Tag", "pc-auto-table");
+            testCase.verifyEqual(size(tbl.Data), [3 3]);
+            pts = pp.AutoEquilibria;
+            testCase.verifyNumElements(pts, 3);
+            for j = 1:3
+                testCase.verifyEqual(tbl.Data{j, 1}, pts(j).U(1));
+                testCase.verifyEqual(tbl.Data{j, 2}, pts(j).U(2));
+                testCase.verifyEqual(string(tbl.Data{j, 3}), pts(j).Type);
+            end
+            x = sort([tbl.Data{:, 1}]);
+            testCase.verifyEqual(x, [-1 0 1], AbsTol = 1e-9);
+            % (0, 0) has eigenvalues 1 and -1; (+-1, 0) have -2 and -1.
+            types = string(tbl.Data(:, 3));
+            at0 = abs([tbl.Data{:, 1}]) < 1e-6;
+            testCase.verifyEqual(types(at0), "saddle");
+            testCase.verifyTrue(all(startsWith(types(~at0), "stable node")));
+        end
+
+        function theSearchIsOnePublicCall(testCase)
+            % The plane makes the call phasecont.equilibria(m, Window = ...)
+            % that a script makes: 25 per axis in 2D, 9 per axis in 3D, the
+            % other variables at the slice, the parameters of the app.
+            st = testCase.pointsStudio(testCase.Lorenz);
+            pp = st.Plane;
+            pp.setZAxis("(none)");
+            pp.setWindow([-30 30 -30 30]);
+            pp.setSlice("z", 5);
+            want = phasecont.equilibria(pp.Model, Window = [-30 30 -30 30], ...
+                Variables = ["x" "y"], At = pp.Slice, Grid = 25, Params = pp.Params);
+            testCase.verifyTrue(isequaln(pp.AutoEquilibria, want));
+            pp.setZAxis("z");
+            pp.setZWindow([-5 60]);
+            want = phasecont.equilibria(pp.Model, Window = [-30 30; -30 30; -5 60], ...
+                Variables = ["x" "y" "z"], At = pp.Slice, Grid = 9, Params = pp.Params);
+            testCase.verifyNumElements(want, 3);
+            testCase.verifyTrue(isequaln(pp.AutoEquilibria, want));
+            testCase.verifyNumElements(findobj(st.Panels.Points, "Tag", "pc-auto-table").Data(:, 1), 3);
+        end
+
+        function selectingARowHighlightsThePointAndSeedsTheRun(testCase)
+            st = testCase.pointsStudio(testCase.Bistable);
+            pp = st.Plane;
+            pp.setWindow([-2 2 -2 2]);
+            testCase.verifyEqual(pp.SelectedIndex, 0);
+            testCase.verifyEmpty(pp.SelectedPoint);
+            testCase.verifyEmpty(st.SelectedPoint);
+            testCase.verifyEmpty(findobj(pp.Axes, "Tag", "pc-selected-point"));
+            tbl = findobj(st.Panels.Points, "Tag", "pc-auto-table");
+            % A click on a row of the table is the same as selectPoint.
+            tbl.CellSelectionCallback(tbl, struct("Indices", [2 1]));
+            testCase.verifyEqual(pp.SelectedIndex, 2);
+            testCase.verifySameHandle(pp.SelectedPoint.Model, pp.Model);
+            testCase.verifyEqual(pp.SelectedPoint.U, pp.AutoEquilibria(2).U);
+            testCase.verifyEqual(st.SelectedPoint.U, pp.AutoEquilibria(2).U);
+            h = findobj(pp.Axes, "Tag", "pc-selected-point");
+            testCase.verifyNumElements(h, 1);
+            testCase.verifyEqual([h.XData h.YData], pp.AutoEquilibria(2).U(:).');
+            testCase.verifyEqual(h.Parent, pp.Axes);
+            % The ring sits above the other marks.
+            testCase.verifyEqual(pp.Axes.Children(1), h);
+            % Another row moves it; the status line names the point.
+            pp.selectPoint(3);
+            h = findobj(pp.Axes, "Tag", "pc-selected-point");
+            testCase.verifyNumElements(h, 1);
+            testCase.verifyEqual([h.XData h.YData], pp.AutoEquilibria(3).U(:).');
+            testCase.verifyTrue(contains(pp.Status, "Point 3"));
+            % The ring follows the theme: it is redrawn and stays selected.
+            st.setTheme("dark");
+            testCase.verifyEqual(pp.SelectedIndex, 3);
+            testCase.verifyNumElements(findobj(pp.Axes, "Tag", "pc-selected-point"), 1);
+            % Zero clears; a row that is not there is an error.
+            pp.selectPoint(0);
+            testCase.verifyEqual(pp.SelectedIndex, 0);
+            testCase.verifyEmpty(findobj(pp.Axes, "Tag", "pc-selected-point"));
+            testCase.verifyError(@() pp.selectPoint(4), "phasecont:app:badPoint");
+            testCase.verifyError(@() pp.selectPoint(1.5), "MATLAB:validators:mustBeInteger");
+        end
+
+        function aNewSearchClearsTheSelection(testCase)
+            st = testCase.pointsStudio(testCase.Bistable);
+            pp = st.Plane;
+            pp.setWindow([-2 2 -2 2]);
+            pp.selectPoint(1);
+            pp.setWindow([-2.5 2.5 -2 2]);
+            testCase.verifyEqual(pp.SelectedIndex, 0);
+            testCase.verifyEmpty(st.SelectedPoint);
+            testCase.verifyEmpty(findobj(pp.Axes, "Tag", "pc-selected-point"));
+            % With the search off the list is empty and nothing can be picked.
+            pp.showEquilibria(false);
+            testCase.verifyError(@() pp.selectPoint(1), "phasecont:app:badPoint");
+        end
+
+        function selectingAPointIn3DMarksItInThreeDimensions(testCase)
+            st = testCase.pointsStudio(testCase.Lorenz);
+            pp = st.Plane;
+            pp.setWindow([-30 30 -30 30]);
+            pp.setZAxis("z");
+            pp.setZWindow([-5 60]);
+            pp.selectPoint(2);
+            h = findobj(pp.Axes, "Tag", "pc-selected-point");
+            testCase.verifyNumElements(h, 1);
+            testCase.verifyEqual([h.XData h.YData h.ZData], pp.AutoEquilibria(2).U(:).');
         end
     end
 end

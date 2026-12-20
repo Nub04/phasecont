@@ -99,17 +99,17 @@ classdef PhasePlane < handle
     % a pole or a jump draws no line), and in the cobweb view pc-cobweb,
     % pc-cobweb-graph and pc-cobweb-diagonal.
     % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
-    % table pc-auto-table.
+    % table pc-auto-table; the ring of the picked point is pc-selected-point.
     %
     % Methods
     %   clickAt, clickAt3, clickRay, addTrajectory, findEquilibrium, setParameter, setSlice,
     %   setAxes, setWindow, setZAxis, setZWindow, setT, setDirection, setClickMode, showField,
-    %   showNullclines, showEquilibria, clear, saveSession, openSession, popOut, delete
+    %   showNullclines, showEquilibria, selectPoint, clear, saveSession, openSession, popOut, delete
     %
     % Properties (read only)
     %   Model, Items, Params, Slice, XIndex, YIndex, Window, T, Direction,
     %   ClickMode, Notes, Status, Figure, Axes, EquilibriaOn, AutoEquilibria, ZIndex, ZWindow,
-    %   SearchCount
+    %   SearchCount, SelectedIndex, SelectedPoint
 
     properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
@@ -137,6 +137,9 @@ classdef PhasePlane < handle
         AutoEquilibria (1,:) phasecont.Point = phasecont.Point.empty
         EquilibriaOn (1,1) logical = false
         SearchCount (1,1) double = 0
+        % The row of the Points list that the user picked (0 for none). It is
+        % the start of the next run, and a ring in the axes shows it.
+        SelectedIndex (1,1) double = 0
         % The variable on the z axis of the 3D view, or 0 for the 2D view,
         % and the range [zlo zhi] of that axis (phase-plane app paragraph of SPEC, "3D view").
         ZIndex (1,1) double = 0
@@ -146,6 +149,8 @@ classdef PhasePlane < handle
     properties (Dependent, SetAccess = private)
         % The uifigure of the Studio window that holds the plane.
         Figure
+        % The picked equilibrium (a phasecont.Point), or empty.
+        SelectedPoint
     end
 
     properties (Access = private)
@@ -198,6 +203,38 @@ classdef PhasePlane < handle
                 f = [];
             else
                 f = app.Studio.Figure;
+            end
+        end
+
+        function p = get.SelectedPoint(app)
+            if app.SelectedIndex >= 1 && app.SelectedIndex <= numel(app.AutoEquilibria)
+                p = app.AutoEquilibria(app.SelectedIndex);
+            else
+                p = phasecont.Point.empty;
+            end
+        end
+
+        function selectPoint(app, k)
+            % SELECTPOINT(APP, K) picks row K of the Points list: a ring
+            % marks the point in the plane and SelectedPoint is the start of
+            % the next run. K = 0 clears the pick. A K beyond the list is the
+            % error phasecont:app:badPoint. A new search clears the pick.
+            arguments
+                app (1,1) phasecont.app.PhasePlane
+                k (1,1) {mustBeInteger, mustBeNonnegative}
+            end
+            if k > numel(app.AutoEquilibria)
+                error("phasecont:app:badPoint", ...
+                    "The list has %d points, so point %d does not exist.", ...
+                    numel(app.AutoEquilibria), k);
+            end
+            app.SelectedIndex = k;
+            app.drawSelection();
+            if k > 0
+                pt = app.AutoEquilibria(k);
+                app.setStatus(sprintf("Point %d of %d: %s at %s.", k, ...
+                    numel(app.AutoEquilibria), app.autoTypeOf(pt), ...
+                    app.pointText(pt)));
             end
         end
 
@@ -1412,6 +1449,7 @@ classdef PhasePlane < handle
             % labels and the list. A failure goes to the status line. With
             % ANNOUNCE the status says how many points were found.
             app.AutoEquilibria = phasecont.Point.empty;
+            app.SelectedIndex = 0;
             failure = "";
             if app.EquilibriaOn
                 app.SearchCount = app.SearchCount + 1;
@@ -1436,44 +1474,22 @@ classdef PhasePlane < handle
         end
 
         function pts = searchEquilibria(app)
-            % One phasecont.equilibria call from a grid of AutoGrid^2
-            % starts over the window, the other variables at the slice
-            % values. Only the points inside the window are kept.
+            % One phasecont.equilibria call with Window = the box of the
+            % plotted variables (AutoGrid starts per axis in 2D, AutoGrid3 in
+            % 3D) and the other variables at the slice values. The call keeps
+            % the points inside the box, so the list and the plane agree with
+            % the same call in a script.
             w = app.Window;
+            idx = app.plottedIndices();
+            box = [w(1:2); w(3:4)];
+            g = app.AutoGrid;
             if app.ZIndex > 0
-                % The 3D view: AutoGrid3^3 starts over the box.
+                box = [box; app.ZWindow];
                 g = app.AutoGrid3;
-                zw = app.ZWindow;
-                [X, Y, Z] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g), ...
-                    linspace(zw(1), zw(2), g));
-                X0 = repmat(app.Slice, 1, g ^ 3);
-                X0(app.XIndex, :) = X(:).';
-                X0(app.YIndex, :) = Y(:).';
-                X0(app.ZIndex, :) = Z(:).';
-            else
-                g = app.AutoGrid;
-                [X, Y] = ndgrid(linspace(w(1), w(2), g), linspace(w(3), w(4), g));
-                X0 = repmat(app.Slice, 1, g * g);
-                X0(app.XIndex, :) = X(:).';
-                X0(app.YIndex, :) = Y(:).';
             end
-            pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
-            if isempty(pts)
-                return
-            end
-            U = [pts.U];
-            x = U(app.XIndex, :);
-            y = U(app.YIndex, :);
-            % A point on the edge of the box counts as inside: Newton lands
-            % on the origin as 1e-16, which an exact comparison with 0 drops.
-            e = 1e-9 * [w(2) - w(1), w(4) - w(3)];
-            inside = x >= w(1) - e(1) & x <= w(2) + e(1) & y >= w(3) - e(2) & y <= w(4) + e(2);
-            if app.ZIndex > 0
-                z = U(app.ZIndex, :);
-                ez = 1e-9 * (app.ZWindow(2) - app.ZWindow(1));
-                inside = inside & z >= app.ZWindow(1) - ez & z <= app.ZWindow(2) + ez;
-            end
-            pts = pts(inside);
+            pts = phasecont.equilibria(app.Model, Window = box, ...
+                Variables = app.Model.Variables(idx), At = app.Slice, Grid = g, ...
+                Params = app.Params);
         end
 
         function drawAuto(app)
@@ -1506,7 +1522,37 @@ classdef PhasePlane < handle
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
+            app.drawSelection();
+        end
+
+        function text = pointText(app, pt)
+            % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
+            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", pt.U(:).'), ", ");
+        end
+
+        function drawSelection(app)
+            % A ring around the picked point, in a color that is the same
+            % on a dark and on a light axes and is not the foreground color
+            % of the markers.
+            ax = app.Axes;
+            delete(findobj(ax, "Tag", "pc-selected-point"));
+            pt = app.SelectedPoint;
+            if isempty(pt)
+                return
+            end
+            c = app.coords(pt.U);
+            line(ax, c{:}, Marker = "o", MarkerSize = 17, LineWidth = 2.5, ...
+                LineStyle = "none", Color = [0.93 0.55 0.05], MarkerFaceColor = "none", ...
+                Tag = "pc-selected-point", PickableParts = "none", HitTest = "off");
             app.raiseAuto();
+        end
+
+        function onPointRow(app, ev)
+            % The user picked a cell of the Points list.
+            if isempty(ev.Indices)
+                return
+            end
+            app.selectPoint(ev.Indices(1, 1));
         end
 
         function stable = stableOf(app, pt)
@@ -1626,12 +1672,18 @@ classdef PhasePlane < handle
                 return
             end
             isAuto = false(size(kids));
+            isRing = false(size(kids));
             for k = 1:numel(kids)
-                isAuto(k) = isprop(kids(k), "Tag") ...
-                    && any(string(kids(k).Tag) == ["pc-auto-equilibrium" "pc-auto-label"]);
+                if isprop(kids(k), "Tag")
+                    tag = string(kids(k).Tag);
+                    isAuto(k) = any(tag == ["pc-auto-equilibrium" "pc-auto-label"]);
+                    isRing(k) = tag == "pc-selected-point";
+                end
             end
-            if any(isAuto) && ~all(isAuto(1:nnz(isAuto)))
-                ax.Children = [kids(isAuto); kids(~isAuto)];
+            top = isAuto | isRing;
+            % The ring of the picked point is on top of the markers.
+            if any(top) && ~(all(top(1:nnz(top))) && all(isRing(1:nnz(isRing))))
+                ax.Children = [kids(isRing); kids(isAuto); kids(~top)];
             end
         end
 
@@ -2016,7 +2068,8 @@ classdef PhasePlane < handle
             pointsGrid = uigridlayout(host.Points, [1 1], Padding = [4 4 4 4]);
             ui.AutoTable = uitable(pointsGrid, ColumnEditable = false, Tag = "pc-auto-table", ...
                 ColumnName = {'x', 'y', 'Type'}, RowName = {}, ...
-                ColumnWidth = {70, 70, 'auto'});
+                ColumnWidth = {70, 70, 'auto'}, ...
+                CellSelectionCallback = @(~, ev) app.guard(@() app.onPointRow(ev)));
             paramGrid = uigridlayout(host.Parameters, [1 1], Padding = [4 4 4 4]);
             ui.ParamTable = uitable(paramGrid, ColumnEditable = [false true], ...
                 ColumnName = {'Parameter', 'Value'}, RowName = {}, ...

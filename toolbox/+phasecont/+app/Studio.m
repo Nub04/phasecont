@@ -45,6 +45,7 @@ classdef Studio < handle
     %   Model         the model of the window, or empty
     %   Editor, Plane, Latex   the live panel objects, or empty
     %   LayoutMode    "wide" or "narrow"
+    %   SelectedPoint the equilibrium picked in the Points list, or empty
     %
     % Window size. In a window narrower than about 1450 pixels the right
     % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
@@ -82,6 +83,9 @@ classdef Studio < handle
 
     properties (Dependent, SetAccess = private)
         ActiveTheme
+        % The equilibrium picked in the Points list of the plane (a
+        % phasecont.Point), or empty. It is the start of the next run.
+        SelectedPoint
     end
 
     properties (Hidden)
@@ -124,6 +128,14 @@ classdef Studio < handle
             catch err
                 delete(app);
                 rethrow(err);
+            end
+        end
+
+        function p = get.SelectedPoint(app)
+            if isempty(app.Plane) || ~isvalid(app.Plane)
+                p = phasecont.Point.empty;
+            else
+                p = app.Plane.SelectedPoint;
             end
         end
 
