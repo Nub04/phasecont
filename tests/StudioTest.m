@@ -264,9 +264,16 @@ classdef StudioTest < matlab.unittest.TestCase
             end
             % The root of the package is on the MATLAB path, so the
             % callback resolves after installation.
+            % R2026b writes the root as <matlabPath>/</matlabPath>; the
+            % R2025b packager writes it as an empty <matlabPath></matlabPath>
+            % (next to <matlabPath>/examples</matlabPath>), seen in CI run
+            % 50747095512. Releases are packaged on R2026b.
             config = fileread(fullfile(folder, "metadata", "configuration.xml"));
-            testCase.verifyTrue(contains(config, "<matlabPath>/</matlabPath>"), ...
-                "configuration.xml as written: " + newline + string(config));
+            root = contains(config, "<matlabPath>/</matlabPath>");
+            if isMATLABReleaseOlderThan("R2026b")
+                root = root || contains(config, "<matlabPath></matlabPath>");
+            end
+            testCase.verifyTrue(root, "configuration.xml as written: " + newline + string(config));
         end
 
         % ---- Points panel: one search through phasecont.equilibria ----
