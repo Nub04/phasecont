@@ -19,7 +19,7 @@ PhaseCont (working name) is a MATLAB toolbox for phase-plane and bifurcation ana
 - Run several continuations at the same time, one engine thread each (`phasecont.continuationBatch`), for both directions of a branch, several start points or a family of parameter values.
 - Write a branch as a pgfplots figure and its special points as a booktabs table, compile the document with `latexmk`, or edit it in the LaTeX studio app (`phasecont.latex`, `phasecont.app.LatexStudio`).
 - Save a model and its results to a session file, load it again, and replay every run to check the result (`phasecont.Session`, `phasecont.session.replay`).
-- Open PhaseCont Studio from the Apps tab (the app named PhaseContStudio, or `phasecont.app.Studio` at the command line): one window with panels for the model, the 2D and 3D phase plane, the diagram, runs, ensembles and fits, in a light or dark theme. In this version the window holds the model editor, the phase plane, the Run panel with the bifurcation diagram, and the LaTeX studio (every continuation type runs from the Run panel: a labeled point offers its valid curve types, two-parameter curves are drawn in a parameter plane chosen in the view box next to Clear, and a BP or BPC label re-runs its branch with Switch); the Ensemble panel (a grid of start states over the plane window, run without blocking MATLAB, end states or trajectories drawn in the plane, a table by status) and the Fit panel (data from a file or workspace variable, parameters to fit, Starts, a table of estimates and the fitted trajectory in the plane). To follow a branch, pick a row of the Points list (set the parameter first), choose Free, From, To and Steps in the Run tab and press Start: the branch is drawn while it runs, and Cancel keeps the points so far. Click a point of the diagram to move the plane to that parameter value and state; an H label starts a cycle run (Type LC). The same run is available in a script as `phasecont.Run.continuation`, which does not block MATLAB. In a window narrower than about 1450 pixels the right column (Diagram, Run, Ensemble, Fit) moves into a tab named "Diagram and runs" next to Workspace, so the plane keeps most of the width. The toolbar buttons Open and Save session load and save a phase-plane session; Replay runs a session file again and compares it, Export LaTeX writes an article with the figure and table of a branch and the model source, and Copy as script puts MATLAB code that repeats the plane runs and every branch on the clipboard. Sessions now hold the branches of the diagram. Until a plane is open the Run, Ensemble and Fit tabs hold a note. One run (continuation, ensemble, fit or replay) goes at a time, and while it goes saving, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. The ensemble marks and the fit overlay follow the axes of the plane; a parameter change, Clear or a new model removes them and the status line says so. In a script, `phasecont.Run.ensemble` runs an ensemble without blocking. The Apps gallery shows the generic app icon, because MATLAB gives no way to set one for an app in a toolbox package.
+- Open PhaseCont Studio from the Apps tab (the app named PhaseContStudio) or with `phasecont.app.Studio`: one window with the model editor, the 2D and 3D phase plane, the bifurcation diagram, runs of every continuation type, ensembles, fits, sessions, Copy as script and LaTeX export, in a light or dark theme. See "PhaseCont Studio" below. `phasecont.Run` runs a continuation or an ensemble without blocking MATLAB.
 - Explore a model in the phase-plane app, with direction field, nullclines, trajectories and equilibria (`phasecont.app.PhasePlane`). The app finds the equilibria in the window by itself and labels each with its type; on a map it finds the fixed points. For a model with three or more variables the z axis list switches the app to a 3D view with rotation, 3D runs, a 3D direction field and equilibria found in the box. The list "Coordinates" reads a model written in polar, cylindrical or spherical coordinates (spherical with `Convention="math"` or `Convention="iso"`, the ISO 80000-2 convention) and draws it in Cartesian space with the direction field pushed forward through the coordinate map; the list "Grid" adds a polar, cylindrical or spherical guide grid to any model and gives the click readout in those coordinates.
 - Test the hypotheses of the closed-orbit criteria of a planar ODE (gradient system, Lyapunov function, Dulac function, trapping region) at the samples of a rectangle, with exact derivatives (`phasecont.closedOrbitChecks`). A check that holds says so at the samples only.
 - Solve or invert a small real or complex linear system by Cramer's rule, the adjugate or Gauss-Jordan, with the determinants or row steps shown, and print complex numbers in the `3 - j4` form with engineering E notation such as `9.78E3` (`phasecont.ee.solve`, `phasecont.ee.inverse`, `phasecont.ee.jstr`).
@@ -62,6 +62,43 @@ Please also open an issue with the message, since nobody has installed PhaseCont
 ## Upgrading
 
 Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install 1.0.0. Then install the new `.mltbx`.
+
+## PhaseCont Studio
+
+Studio is one window for a whole analysis: the model, the phase plane, the bifurcation diagram, runs, ensembles, fits, sessions and LaTeX export. Everything it does is a call of the API below, and Copy as script writes those calls for you.
+
+1. Install the toolbox (see Install above) and start a new MATLAB.
+2. Open Studio from the Apps tab (the app named PhaseContStudio) or from the command line:
+
+   ```matlab
+   app = phasecont.app.Studio;                       % or Studio(Theme = "dark")
+   ```
+
+   The Apps gallery shows the generic app icon, because MATLAB gives no way to set one for an app in a toolbox package. `Theme` is "auto", "light" or "dark", and the Theme list in the toolbar changes it later. In a window narrower than about 1450 pixels the Diagram, Run, Ensemble and Fit panels move into a tab named "Diagram and runs" next to Workspace.
+3. Open a model. Type or load it in the Model panel (tabs Equations, Table and Source, and Check), or start from a model you already have:
+
+   ```matlab
+   m = phasecont.Model(fullfile(fileparts(which("morris_lecar_session_example")), "morris_lecar.ode"));
+   app = phasecont.app.Studio(Model = m);
+   ```
+
+   Until a plane is open, the Run, Ensemble and Fit tabs hold a note. The commands `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` open the same window on their own panel.
+4. Work in the plane and the Points list. The plane draws the direction field, the nullclines and the trajectories you start with a click. The window finds the equilibria in the plane by itself, marks each with its type and lists them in Points. The 3D tab shows three variables, and Pop out copies the view into a plain figure. Change a parameter in the Parameters panel and the search runs again.
+5. Run a continuation and read the diagram. Pick a row of the Points list, choose the curve type, the free parameter, From, To and Steps in the Run tab and press Start. MATLAB stays free: the branch is drawn while it runs, stable parts solid, unstable parts dashed, with its special points labeled. Cancel keeps the points so far. A labeled point offers its valid curve types (for example an H point offers LC, and a BP point offers its switch). Click a point of the diagram to move the plane to that parameter value and state. Two-parameter curves (LP, H, LPC, PD, NS, HOM) are drawn in a parameter plane that you choose in the view box next to Clear.
+6. Run an ensemble. The Ensemble tab starts a grid of start states over the plane window (10 per axis at first), without blocking MATLAB, and draws the end states or the trajectories in the plane, with a table by status.
+7. Fit parameters. The Fit tab takes data from a file or a workspace variable, the parameters to fit and their starts, and draws the fitted trajectory in the plane. It calls `phasecont.fit`.
+8. Change the coordinates. The Coordinates list in the plane controls reads a model written in polar, cylindrical or spherical coordinates, and the Grid list draws guide rings and spokes on any model. The Ensemble panel works in these planes: its start grid covers the display window, and points that cannot be mapped back to model coordinates are dropped and counted in the status line.
+9. Save a session. Save session writes the plane runs and the branches of the diagram to a `.json` file, Open loads one, and Replay runs a session file again and compares the result. From a script:
+
+   ```matlab
+   app.saveSession("ml.pcsession.json");
+   app.openSession("ml.pcsession.json");
+   res = app.replaySession("ml.pcsession.json");
+   ```
+
+10. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex")`).
+
+One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. `delete(app)` or the close button frees the window.
 
 ## First run
 
@@ -107,6 +144,18 @@ plot(brs{1}); hold on; plot(brs{2})
 ```
 
 `MaxConcurrent` caps the live runs and defaults to `maxNumCompThreads`. The ensemble and the cycle solver share one pool of worker threads, one per logical CPU. To use fewer, set `RAYON_NUM_THREADS` before you start MATLAB.
+
+To keep MATLAB free while a continuation runs, use `phasecont.Run`. It takes the arguments of `phasecont.continuation`, returns at once, and `result` gives the same `Branch` bit for bit:
+
+```matlab
+r = phasecont.Run.continuation(m, eq, Free = "a", Direction = 1, MaxSteps = 100, Bounds = [-5 5]);
+while ~r.isDone()
+    pause(0.05)                                   % draw, wait for a click, or do other work
+end
+br = r.result();                                  % r.cancel() stops early; r.curve() gives the rows so far
+```
+
+`phasecont.Run.ensemble(m, x0, p, tspan, ...)` does the same for `phasecont.ensemble`. `simulate` stays blocking.
 
 To find every equilibrium in a box, pass a matrix of starts, one per column. The Newton solves run on several CPU threads in one engine call, and the starts that reach the same point within `MergeTol` (default 1e-6) give one Point:
 
