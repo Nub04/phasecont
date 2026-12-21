@@ -265,7 +265,8 @@ classdef StudioTest < matlab.unittest.TestCase
             % The root of the package is on the MATLAB path, so the
             % callback resolves after installation.
             config = fileread(fullfile(folder, "metadata", "configuration.xml"));
-            testCase.verifyTrue(contains(config, "<matlabPath>/</matlabPath>"));
+            testCase.verifyTrue(contains(config, "<matlabPath>/</matlabPath>"), ...
+                "configuration.xml as written: " + newline + string(config));
         end
 
         % ---- Points panel: one search through phasecont.equilibria ----
