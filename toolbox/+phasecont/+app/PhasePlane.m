@@ -185,6 +185,19 @@ classdef PhasePlane < handle
         SelectedPoint
     end
 
+    properties (Constant, Hidden)
+        % Pixels the type label of an automatic equilibrium sits right of and
+        % above its point. The label is left and bottom aligned, so its lower
+        % left corner is this far from the point, plus the two spaces of its
+        % text. That is outside the orange selection ring (radius 8.5 pt
+        % marker + 1.25 pt line, about 13 px) and the start dot (3 px) that
+        % can share the point. The Margin of a text has no effect without a
+        % box, so the offset is in the position. In a 3D view the label
+        % moves up the z axis by LabelOffset3D of the z range instead.
+        LabelOffset = 10
+        LabelOffset3D = 0.07
+    end
+
     properties (Access = private)
         Ui (1,1) struct = struct()
         % The Studio window that holds the plane, and whether the plane made
@@ -234,6 +247,8 @@ classdef PhasePlane < handle
         % Pixel height of the status area: room for the longest click status
         % (an equilibrium of a 3-variable model with its Jacobian) at 330 px.
         StatusHeight = 130
+        % Least pixel height the note and status text keeps under the controls.
+        MinTextHeight = 40
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
@@ -1901,8 +1916,11 @@ classdef PhasePlane < handle
                         LineStyle = "none", Color = fg, MarkerFaceColor = face, ...
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
-                text(ax, c{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
+                anchor = [c{:}];
+                spot = num2cell(app.labelSpot(anchor));
+                text(ax, spot{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
+                    UserData = anchor, ...
                     HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
@@ -2544,8 +2562,11 @@ classdef PhasePlane < handle
                     LineStyle = "none", Color = fg, MarkerFaceColor = face, ...
                     Tag = "pc-auto-equilibrium", PickableParts = "none");
                 label = strtrim(regexprep(s.Type, " \(.*\)$", ""));
-                text(ax, c{:}, "  " + label, Color = fg, ...
+                anchor = [c{:}];
+                spot = num2cell(app.labelSpot(anchor));
+                text(ax, spot{:}, "  " + label, Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
+                    UserData = anchor, ...
                     HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
@@ -3126,14 +3147,29 @@ classdef PhasePlane < handle
             host = app.Studio.claim("Plane", app);
             root = host.Grid;
             root.ColumnWidth = {app.Studio.sideWidth(), "1x"};
-            left = uigridlayout(root, [20 2]);
+            % The column has two parts: the controls (rows 1 to 18, which fit the
+            % height the plane leaves at 1100 x 700 in every coordinate
+            % system) and, under them, the note and status text, which has its
+            % own scroll bar when the text is longer than the room left.
+            colg = uigridlayout(root, [2 1]);
+            colg.Layout.Row = 1;
+            colg.Layout.Column = 1;
+            colg.Padding = [0 0 0 0];
+            colg.RowSpacing = 2;
+            colg.RowHeight = {"1x", app.StatusHeight};
+            left = uigridlayout(colg, [18 2]);
             left.Layout.Row = 1;
-            left.Layout.Column = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 10), {0}, {0}, {22}, {22}, {0}, {22}, {0}, {28}, {0}, {app.StatusHeight}];
+            left.RowHeight = [repmat({22}, 1, 10), {0}, {0}, {22}, {22}, {0}, {22}, {0}, {28}];
             left.Padding = [2 2 2 2];
-            left.RowSpacing = 2;
+            left.RowSpacing = 1;
             left.Scrollable = "on";
+            textGrid = uigridlayout(colg, [2 1]);
+            textGrid.Layout.Row = 2;
+            textGrid.Padding = [2 0 2 0];
+            textGrid.RowSpacing = 2;
+            textGrid.RowHeight = {0, 34};
+            textGrid.Scrollable = "on";
             ui = struct();
 
             ui.XDrop = uidropdown(left, ValueChangedFcn = @(~, ~) app.onAxesChanged());
@@ -3256,12 +3292,14 @@ classdef PhasePlane < handle
                 ButtonPushedFcn = @(~, ~) app.onSave());
             ui.Open = uibutton(buttons, Text = "Open", Tooltip = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
-            ui.Note = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top");
-            place(ui.Note, 19, [1 2]);
-            ui.Status = uilabel(left, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
+            ui.Note = uilabel(textGrid, Text = "", WordWrap = "on", VerticalAlignment = "top");
+            ui.Note.Layout.Row = 1;
+            ui.Status = uilabel(textGrid, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
                 FontWeight = "bold", Tooltip = "");
-            place(ui.Status, 20, [1 2]);
+            ui.Status.Layout.Row = 2;
             ui.Left = left;
+            ui.ColumnGrid = colg;
+            ui.TextGrid = textGrid;
 
             % The axes sit in the 2D tab; the 3D view moves them to the 3D tab.
             host.Tab3D.RowHeight = {"1x", 26};
@@ -3287,6 +3325,9 @@ classdef PhasePlane < handle
             ax.Interactions = [];
             ax.Toolbar.Visible = "off";
             ax.ButtonDownFcn = @(~, ~) app.onClick();
+            % The labels are offset in pixels, so a new size of the axes moves them.
+            host.Tabs.AutoResizeChildren = "off";
+            host.Tabs.SizeChangedFcn = @(~, ~) relabel(app);
 
             app.Ui = ui;
             app.Axes = ax;
@@ -3463,10 +3504,59 @@ classdef PhasePlane < handle
                 return
             end
             chars = max(12, floor(app.Studio.sideWidth() / 7.5));
-            rh = app.Ui.Left.RowHeight;
-            rh{19} = textHeight(strjoin(app.Notes, newline), chars, 0);
-            rh{20} = textHeight(app.Status, chars, 34);
-            app.Ui.Left.RowHeight = rh;
+            noteH = textHeight(strjoin(app.Notes, newline), chars, 0);
+            statusH = textHeight(app.Status, chars, 34);
+            app.Ui.TextGrid.RowHeight = {noteH, statusH};
+            % The text area takes what it needs, but never so much that the
+            % controls lose their rows: it gets the height the plane leaves
+            % less the controls (at least MinTextHeight) and scrolls itself
+            % when its text is longer.
+            want = noteH + statusH + app.Ui.TextGrid.RowSpacing;
+            room = app.Studio.controlRoom() - app.controlsNeed() - app.Ui.ColumnGrid.RowSpacing;
+            app.Ui.ColumnGrid.RowHeight = {"1x", min(want, max(app.MinTextHeight, room))};
+        end
+    end
+
+    methods (Hidden)
+
+        function pos = labelSpot(app, anchor)
+            % Where the type label of the point ANCHOR (1-by-2 or 1-by-3, in
+            % the coordinates of the axes) is put: LabelOffset pixels right
+            % of and above it in a 2D view, so that the label is clear of
+            % the selection ring and of a start dot at the same point; in a
+            % 3D view a fraction of the z range up.
+            ax = app.Axes;
+            if numel(anchor) == 3
+                pos = anchor + [0 0 app.LabelOffset3D * diff(ax.ZLim)];
+                return
+            end
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            pos = anchor + app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
+        end
+
+        function placeLabels(app)
+            % Put the type labels at their offset again, for the size that
+            % the axes have now (the offset is in pixels).
+            ax = app.Axes;
+            if isempty(ax) || ~isvalid(ax)
+                return
+            end
+            for h = findobj(ax, "Tag", "pc-auto-label").'
+                if numel(h.UserData) >= 2
+                    h.Position = app.labelSpot(h.UserData);
+                end
+            end
+        end
+
+        function n = controlsNeed(app)
+            % Pixel height the rows of the control column need: the row
+            % heights, the spacing between rows and the padding.
+            g = app.Ui.Left;
+            h = [g.RowHeight{:}];
+            n = sum(h) + g.RowSpacing * (numel(h) - 1) + g.Padding(2) + g.Padding(4);
         end
     end
 
@@ -3704,6 +3794,13 @@ if isnumeric(bg) && numel(bg) == 3 && mean(bg) < 0.5
     c = [1 1 1];
 else
     c = [0 0 0];
+end
+end
+
+function relabel(app)
+% Size callback of the plane tabs: put the type labels at their pixel offset.
+if isvalid(app)
+    app.placeLabels();
 end
 end
 

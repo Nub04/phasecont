@@ -16,6 +16,13 @@ classdef RunRows < handle
         Chunks = cell(1, 0)
         Have = zeros(1, 0)
         Pts = cell(1, 0)
+        % Last column of each chunk, per branch (for sample).
+        Ends = cell(1, 0)
+    end
+
+    properties (Constant)
+        % Rows of one piece of a pull that has a time budget.
+        Piece = 25000
     end
 
     methods
@@ -23,21 +30,39 @@ classdef RunRows < handle
             obj.Live = live;
         end
 
-        function pts = pull(obj, run, st)
+        function pts = pull(obj, run, st, budget)
             % Copies the rows that arrived since the last pull. PTS is the
             % cell of joined rows when live is on, and empty otherwise.
+            % BUDGET (seconds, default Inf) bounds the time of the pull:
+            % the rows are copied in pieces of Piece rows, and the pull
+            % stops after the piece that passes the budget (it copies at
+            % least one piece, so a run always drains). The rest waits
+            % for the next pull (see drained), so a poll that a timer
+            % drives takes a short time however fast the run goes.
+            if nargin < 4
+                budget = Inf;
+            end
+            piece = Inf;
+            if isfinite(budget)
+                piece = obj.Piece;
+            end
+            clock = tic;
+            copied = false;
             nb = numel(st.branches);
             for b = 1:nb
                 if b > numel(obj.Chunks)
                     obj.Chunks{b} = {};
                     obj.Have(b) = 0;
+                    obj.Ends{b} = zeros(1, 0);
                     obj.Pts{b} = zeros(st.stride, 0);
                 end
                 avail = st.branches(b).points;
-                if avail > obj.Have(b)
-                    block = run.copy(b, 0, obj.Have(b) + 1, ...
-                        avail - obj.Have(b), st.stride);
-                    obj.Have(b) = avail;
+                while avail > obj.Have(b) && (~copied || toc(clock) < budget)
+                    take = min(avail - obj.Have(b), piece);
+                    copied = true;
+                    block = run.copy(b, 0, obj.Have(b) + 1, take, st.stride);
+                    obj.Have(b) = obj.Have(b) + take;
+                    obj.Ends{b}(end+1) = obj.Have(b);
                     if obj.Live
                         obj.Pts{b} = [obj.Pts{b}, block];
                     else
@@ -49,6 +74,60 @@ classdef RunRows < handle
                 pts = obj.Pts;
             else
                 pts = cell(1, 0);
+            end
+        end
+
+        function tf = drained(obj, st)
+            % True when every row the engine reports in ST has been copied.
+            tf = true;
+            for b = 1:min(numel(st.branches), numel(obj.Have))
+                if st.branches(b).points > obj.Have(b)
+                    tf = false;
+                    return
+                end
+            end
+            tf = tf && numel(obj.Have) >= numel(st.branches);
+        end
+
+        function pts = joined(obj)
+            % The rows copied so far, one matrix per branch, joined without
+            % changing the chunks (for a caller that needs them all).
+            pts = cell(1, numel(obj.Have));
+            for b = 1:numel(obj.Have)
+                if obj.Live
+                    pts{b} = obj.Pts{b};
+                else
+                    pts{b} = [obj.Chunks{b}{:}];
+                    if isempty(pts{b})
+                        pts{b} = zeros(size(obj.Pts{b}, 1), 0);
+                    end
+                end
+            end
+        end
+
+        function pts = sample(obj, idxFcn)
+            % PTS = sample(ROWS, IDXFCN) takes from each branch the columns
+            % that IDXFCN(N) names (an increasing column of indices into the
+            % N rows copied), without joining the chunks: the cost follows
+            % the number of columns taken and of chunks, not the run length. Needs a
+            % RunRows made with live off.
+            pts = cell(1, numel(obj.Have));
+            for b = 1:numel(obj.Have)
+                idx = idxFcn(obj.Have(b));
+                ends = obj.Ends{b};
+                out = zeros(size(obj.Pts{b}, 1), numel(idx));
+                if ~isempty(idx)
+                    [~, ~, bin] = histcounts(idx - 0.5, [0 ends]);
+                    for j = unique(bin(:)).'
+                        sel = bin == j;
+                        lo = 0;
+                        if j > 1
+                            lo = ends(j - 1);
+                        end
+                        out(:, sel) = obj.Chunks{b}{j}(:, idx(sel) - lo);
+                    end
+                end
+                pts{b} = out;
             end
         end
 

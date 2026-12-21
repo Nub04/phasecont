@@ -138,6 +138,13 @@ classdef RunPanel < handle
         % counts instead of looking for a live line.
         LiveDraws (1,1) double = 0
         LiveMost (1,1) double = 0
+        % Timing of the timer ticks of the run that goes or went last: how
+        % many ran, the longest in seconds, and the duration of each. A
+        % tick that holds MATLAB for long delays a click on Cancel, so a
+        % test reads the longest one.
+        TickCount (1,1) double = 0
+        TickMost (1,1) double = 0
+        TickLog (1,:) double = double.empty(1, 0)
     end
 
     properties (Access = private)
@@ -171,6 +178,12 @@ classdef RunPanel < handle
         % Most points a live line holds. A longer run is drawn with every
         % k-th point (and the last); the Branch keeps every point.
         LiveCap = 4000
+        % Most seconds one tick spends copying rows from the engine.
+        % A fast run makes hundreds of thousands of points a second; a tick
+        % that copied all of them (and joined them with the earlier ones)
+        % would hold MATLAB for seconds. A run that is ahead of the copy is caught
+        % up in the next ticks; the Branch keeps every point.
+        PullBudget = 0.04
         SpecialPixels = 16
         NearPixels = 80
     end
@@ -494,6 +507,7 @@ classdef RunPanel < handle
             obj.Studio.requireIdle("run");
             [m, startArg, args] = obj.startCall();
             run = phasecont.Run.continuation(m, startArg, args{:});
+            run.PullBudget = obj.PullBudget;
             obj.Current = run;
             obj.LastCall = run.Call;
             obj.Progress = 0;
@@ -761,6 +775,7 @@ classdef RunPanel < handle
                 return
             end
             obj.InTick = true;
+            tickStart = tic;
             try
                 st = obj.Current.poll();
                 obj.Progress = st.Points;
@@ -777,6 +792,10 @@ classdef RunPanel < handle
                 end
             end
             if isvalid(obj)
+                dt = toc(tickStart);
+                obj.TickCount = obj.TickCount + 1;
+                obj.TickMost = max(obj.TickMost, dt);
+                obj.TickLog(end+1) = dt;
                 obj.InTick = false;
             end
         end
@@ -1570,6 +1589,9 @@ classdef RunPanel < handle
             obj.Live = gobjects(0, 1);
             obj.LiveDraws = 0;
             obj.LiveMost = 0;
+            obj.TickCount = 0;
+            obj.TickMost = 0;
+            obj.TickLog = double.empty(1, 0);
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
         end
@@ -1585,11 +1607,11 @@ classdef RunPanel < handle
             ax = obj.axesHandle();
             curve = phasecont.app.RunPanel.isCurveType(obj.Type);
             if curve
-                c = run.curve();
+                c = run.liveCurve([], @(n) phasecont.app.RunPanel.strideIndex(n, obj.LiveCap));
                 parts = split(obj.View, "|");
                 swap = isscalar(parts) || ~isequal(parts(:), [obj.Free; obj.Free2]);
             else
-                c = run.curve(obj.YAxis);
+                c = run.liveCurve(obj.YAxis, @(n) phasecont.app.RunPanel.strideIndex(n, obj.LiveCap));
                 swap = false;
             end
             for b = 1:numel(c)
@@ -1598,9 +1620,8 @@ classdef RunPanel < handle
                     obj.Live(b) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
                         Tag = "pc-diagram-live", PickableParts = "none");
                 end
-                idx = phasecont.app.RunPanel.strideIndex(numel(c(b).X), obj.LiveCap);
-                x = c(b).X(idx);
-                y = c(b).Y(idx);
+                x = c(b).X;
+                y = c(b).Y;
                 if swap
                     [x, y] = deal(y, x);
                 end

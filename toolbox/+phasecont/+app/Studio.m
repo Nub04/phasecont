@@ -463,33 +463,46 @@ classdef Studio < handle
             else
                 ui.PlaneGrid.ColumnWidth = {0, "1x"};
             end
-            if app.LayoutMode == "wide" && ~isempty(app.Plane) && isvalid(app.Plane)
+            if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.settleLayout(ui.RightCol);
+                % A hidden window runs no SizeChangedFcn, so place the type
+                % labels again for the new size here.
+                app.Plane.placeLabels();
             end
         end
 
         function settleLayout(app, rightItem)
             % settleLayout(app, ITEM) waits until the grid layout of the
-            % window has placed ITEM (a panel of the right column) to the
-            % right of the plane panel. The layout of a uifigure is computed
-            % after the property change, not inside it, and one drawnow does
-            % not always flush it: a pixel position read right after a
-            % change can still be the one from before (the plane at its old
-            % place, the right column under it). Positions are only compared
-            % in the wide layout, where the right column sits beside the
-            % plane. The wait stops after 2 s and leaves the window as it is.
-            if app.LayoutMode ~= "wide" || isempty(app.Plane) || ~isvalid(app.Plane)
+            % window has placed the right column. The layout of a uifigure
+            % is computed after the property change, not inside it, and one
+            % drawnow does not always flush it: a pixel position or a size
+            % read right after a change can still be the one from before
+            % (the plane at its old place, the right column under it, the
+            % diagram axes at the 400 by 300 pixels that a new uiaxes has).
+            % In the wide layout ITEM (a panel of the right column) must
+            % lie to the right of the plane panel. In the narrow layout the
+            % right column sits in a tab, which is laid out only while it is
+            % shown, so the wait applies when that tab is selected. In both
+            % the diagram axes must have the size of their grid cell. The
+            % wait stops after 2 s and leaves the window as it is.
+            if isempty(app.Plane) || ~isvalid(app.Plane)
+                return
+            end
+            wide = app.LayoutMode == "wide";
+            if ~wide && ~(app.Ui.ViewTabs.SelectedTab == app.Ui.DiagTab ...
+                    && app.Ui.RightCol.Parent == app.Ui.DiagTab)
                 return
             end
             t0 = tic;
             while true
                 drawnow;
-                a = getpixelposition(app.Panels.Plane, true);
-                b = getpixelposition(rightItem, true);
-                if a(3) > 0 && b(3) > 0 && b(1) >= a(1) + a(3) - 1
-                    return
+                ok = app.diagramSettled();
+                if ok && wide
+                    a = getpixelposition(app.Panels.Plane, true);
+                    b = getpixelposition(rightItem, true);
+                    ok = a(3) > 0 && b(3) > 0 && b(1) >= a(1) + a(3) - 1;
                 end
-                if toc(t0) > 2
+                if ok || toc(t0) > 2
                     return
                 end
                 pause(0.01);
@@ -518,6 +531,8 @@ classdef Studio < handle
             end
             if any(name == ["Run" "Ensemble" "Fit"])
                 app.Ui.RunTabs.SelectedTab = app.Panels.(name);
+            end
+            if onRight
                 app.settleLayout(app.Panels.(name));
             end
         end
@@ -713,6 +728,42 @@ classdef Studio < handle
         function w = sideWidth(app)
             % Pixel width of the control column of the plane.
             w = app.Side;
+        end
+
+        function tf = diagramSettled(app)
+            % True when the diagram axes have the size that their grid
+            % gives them: the grid cell below the tool row, less the padding
+            % (a cell with no room, or a tool row whose height is not given
+            % in pixels, counts as settled).
+            tf = true;
+            if ~isfield(app.Ui, "DiagramAxes") || ~isvalid(app.Ui.DiagramAxes)
+                return
+            end
+            ax = app.Ui.DiagramAxes;
+            g = ax.Parent;
+            gp = getpixelposition(g, true);
+            if ~isnumeric(g.RowHeight{1})
+                return
+            end
+            want = [gp(3) - g.Padding(1) - g.Padding(3), ...
+                gp(4) - g.Padding(2) - g.Padding(4) - g.RowSpacing - g.RowHeight{1}];
+            have = ax.Position(3:4);
+            tf = all(want < 2 | abs(have - want) <= 2);
+        end
+
+        function h = controlRoom(app)
+            % Pixel height the plane panel leaves for its control column:
+            % the window less 158 px of toolbar, status line, tab header,
+            % paddings and panel title, and the Points row. Inf before the
+            % layout has set the height of the Points row.
+            h = Inf;
+            if ~isfield(app.Ui, "MidCol") || ~isvalid(app.Ui.MidCol)
+                return
+            end
+            points = app.Ui.MidCol.RowHeight{2};
+            if isnumeric(points)
+                h = app.Figure.Position(4) - 158 - points;
+            end
         end
 
         function adoptFigure(app, fig)

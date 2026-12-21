@@ -129,6 +129,79 @@ classdef StudioCoordinatesTest < matlab.unittest.TestCase
             testCase.verifyEqual(e.Members, 9);
         end
 
+        function gridPointsWithNoModelCoordinatesAreDroppedAndCounted(testCase)
+            % A window of +-realmax on a polar plane: the four corners of a
+            % 3 by 3 grid have hypot(x, y) = Inf, so the inverse gives no
+            % model coordinates there. They are dropped and counted, the
+            % other five points run, and the status line says so.
+            src = "par mu=1" + newline + "r'=0" + newline + "theta'=mu" + newline + ...
+                "init r=0.5,theta=0" + newline + "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + newline + "done" + newline;
+            st = testCase.makeStudio(src);
+            e = st.Ensembler;
+            p = st.Plane;
+            p.setCoordinates("polar");
+            p.setWindow([-realmax realmax -realmax realmax]);
+            e.setGrid(3);
+            e.setT(1);
+            e.setPrecision("double");
+            e.setRtol(1e-8);
+            e.setAtol(1e-10);
+            e.setBackend("cpu");
+            e.start();
+            testCase.verifySubstring(st.Status, "4 grid points of the window had no model coordinates and were dropped.");
+            testCase.assertTrue(e.waitRun(60));
+            testCase.verifyFalse(st.Busy);
+            testCase.verifyEqual(e.Dropped, 4);
+            testCase.verifyEqual(e.Members, 5);
+            testCase.verifyEqual(size(e.X0, 2), 5);
+            % The kept points are the ones on the axes and the origin, in
+            % grid order (x runs fastest): (0, -R), (-R, 0), (0, 0), (R, 0), (0, R).
+            testCase.verifyEqual(e.X0(1, :), [realmax realmax 0 realmax realmax]);
+            testCase.verifyEqual(e.X0(2, :), [-pi/2 pi 0 0 pi/2], AbsTol = 1e-15);
+            testCase.verifyTrue(all(isfinite(e.X0), "all"));
+            testCase.verifyEqual(string(e.Result.Status(:)).', repmat("ok", 1, 5));
+            % r' = 0: r is unchanged and theta' = 1 over T = 1.
+            testCase.verifyEqual(e.Result.Final(1, :), e.X0(1, :));
+            testCase.verifyEqual(e.Result.Final(2, :), e.X0(2, :) + 1, AbsTol = 1e-6);
+            testCase.verifyEqual(e.Summary(:, 1:2), {'ok', 5});
+            testCase.verifySubstring(st.Status, "5 members");
+            testCase.verifySubstring(st.Status, "4 grid points of the window had no model coordinates and were dropped.");
+            dots = findobj(p.Axes, "Tag", "pc-ensemble-end");
+            testCase.assertNumElements(dots, 1);
+            testCase.verifyNumElements(dots.XData, 5);
+            % A later run with every point mapped drops none.
+            p.setWindow([-2 2 -2 2]);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            testCase.verifyEqual(e.Dropped, 0);
+            testCase.verifyEqual(e.Members, 9);
+            testCase.verifyEqual(strfind(st.Status, "dropped"), []);
+        end
+
+        function aWindowWhoseEveryGridPointIsDroppedIsRefused(testCase)
+            % Every point of a 2 by 2 grid over [0.9 R, R] squared has
+            % hypot(x, y) > realmax: nothing maps, so the start is refused
+            % with phasecont:app:badOption and no run begins.
+            src = "par mu=1" + newline + "r'=0" + newline + "theta'=mu" + newline + ...
+                "init r=0.5,theta=0" + newline + "@ xlo=-2, xhi=2, ylo=-2, yhi=2" + newline + "done" + newline;
+            st = testCase.makeStudio(src);
+            e = st.Ensembler;
+            p = st.Plane;
+            p.setCoordinates("polar");
+            p.setWindow(0.9 * realmax * [1 1 1 1] + realmax * [0 0.1 0 0.1]);
+            e.setGrid(2);
+            e.setT(1);
+            e.setPrecision("double");
+            e.setRtol(1e-8);
+            e.setAtol(1e-10);
+            e.setBackend("cpu");
+            testCase.verifyError(@() e.start(), "phasecont:app:badOption");
+            testCase.verifyFalse(st.Busy);
+            testCase.verifyFalse(e.Busy);
+            testCase.verifyEqual(e.Dropped, 4);
+            testCase.verifyEmpty(e.Result);
+        end
+
         function polarEndStatesOfTheLimitCycleLandOnTheUnitCircle(testCase)
             % r' = r(1 - r^2), theta' = 1: every start with r > 0 ends on
             % r = 1, which is the unit circle in the display.

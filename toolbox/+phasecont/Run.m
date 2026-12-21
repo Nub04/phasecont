@@ -81,6 +81,15 @@ classdef Run < handle
         Call (1,:) cell = cell(1, 0)
     end
 
+    properties (Hidden)
+        % The most seconds one poll spends copying rows from the engine (Inf
+        % copies all of them). The Studio sets a finite value so that a timer
+        % tick takes a short time however fast the run goes; the run is then
+        % reported as running until every row is copied, and the result is
+        % the same.
+        PullBudget (1,1) double = Inf
+    end
+
     properties (Access = private)
         Job (1,1) struct = struct()
         Engine = []
@@ -172,13 +181,13 @@ classdef Run < handle
             try
                 s = r.Engine.poll();
                 before = r.Points;
-                r.Rows.pull(r.Engine, s);
+                r.Rows.pull(r.Engine, s, r.PullBudget);
                 r.Last = s;
                 r.Points = 0;
                 if ~isempty(s.branches)
                     r.Points = sum([s.branches.points]);
                 end
-                if s.state == "running"
+                if s.state == "running" || ~r.Rows.drained(s)
                     r.Polls = r.Polls + 1;
                 else
                     out = r.Rows.collect(r.Engine, s);
@@ -266,13 +275,35 @@ classdef Run < handle
                 r (1,1) phasecont.Run
                 var = []
             end
+            c = r.curveOf(var, []);
+        end
+
+        function delete(r)
+            % Cancel the run, wait for the worker and free the engine run.
+            r.release();
+        end
+    end
+
+    methods (Hidden)
+        function c = liveCurve(r, var, idxFcn)
+            % C = liveCurve(R, VAR, IDXFCN) is curve(R, VAR) with only the
+            % rows that IDXFCN(N) names, an increasing column of indices
+            % into the N rows copied of a branch. The live drawing of the
+            % Studio uses it so that a tick does not copy the whole run.
+            c = r.curveOf(var, idxFcn);
+        end
+    end
+
+    methods (Access = private)
+        function c = curveOf(r, var, idxFcn)
+            % The body of curve and liveCurve; IDXFCN [] takes every row.
             r.requireLive();
             if r.Kind == "ensemble"
                 error("phasecont:run:badKind", ...
                     "curve belongs to a continuation run; an ensemble has no diagram rows.");
             end
             c = struct("X", cell(1, 0), "Y", cell(1, 0));
-            pts = r.livePoints();
+            pts = r.livePoints(idxFcn);
             lay = r.Layout;
             isNorm = (isstring(var) || ischar(var)) && isscalar(string(var)) ...
                 && lower(string(var)) == "norm";
@@ -313,13 +344,6 @@ classdef Run < handle
             end
         end
 
-        function delete(r)
-            % Cancel the run, wait for the worker and free the engine run.
-            r.release();
-        end
-    end
-
-    methods (Access = private)
         function beginEnsemble(r, m, x0, p, tspan, args)
             % Check the options through phasecont.ensemble in its
             % prepare mode, which also starts the engine run.
@@ -376,7 +400,7 @@ classdef Run < handle
             r.Layout = layoutOf(job);
             r.Engine = phasecont.internal.Run(job.Model, job.Problem, job.U0, job.P);
             r.EngineId = r.Engine.Id;
-            r.Rows = phasecont.internal.RunRows(true);
+            r.Rows = phasecont.internal.RunRows(false);
         end
 
         function release(r)
@@ -420,15 +444,25 @@ classdef Run < handle
             st = struct("State", r.State, "Points", r.Points, "Branches", nb);
         end
 
-        function pts = livePoints(r)
-            % The joined rows of the run: those copied so far, or the rows
-            % of the finished branches' record.
+        function pts = livePoints(r, idxFcn)
+            % The rows of the run: those copied so far, or the rows of the
+            % finished branches' record. With IDXFCN (see liveCurve) only
+            % the columns it names.
             if r.State == "running" && ~isempty(r.Last)
-                pts = r.Rows.pull(r.Engine, r.Last);
+                if isempty(idxFcn)
+                    pts = r.Rows.joined();
+                else
+                    pts = r.Rows.sample(idxFcn);
+                end
             elseif r.State == "running"
                 pts = cell(1, 0);
             else
                 pts = r.Final;
+                if ~isempty(idxFcn)
+                    for b = 1:numel(pts)
+                        pts{b} = pts{b}(:, idxFcn(size(pts{b}, 2)));
+                    end
+                end
             end
         end
     end
