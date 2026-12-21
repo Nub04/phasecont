@@ -140,6 +140,7 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
             % the size is right when show returns (read the axes first: a
             % read of a pixel position can itself force the layout).
             themes = ["light" "dark"];
+            slowest = 0;
             for round = 1:3
                 for sz = [1100 700; 1440 860]'
                     st = testCase.makeStudio(testCase.SaddleSrc);
@@ -148,6 +149,7 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
                     t0 = tic;
                     st.show("Fit");
                     tShow = toc(t0);
+                    slowest = max(slowest, tShow);
                     ax = findobj(st.Panels.Diagram, "Type", "axes");
                     ax = ax(1);
                     have = ax.Position(3:4);
@@ -164,6 +166,9 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
                     testCase.verifyEqual(ax.Position(3:4), have, label + ": the size changed after a read");
                 end
             end
+            % The longest show, against the 10 s that settleLayout waits in
+            % the narrow layout, so a log shows the margin on a slow runner.
+            fprintf("StudioRenderNitsTest: longest show(""Fit"") %.2f s on %s\n", slowest, computer);
         end
 
         function theControlColumnFitsInEveryCoordinateSystem(testCase)

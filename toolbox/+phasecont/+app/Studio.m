@@ -484,7 +484,11 @@ classdef Studio < handle
             % right column sits in a tab, which is laid out only while it is
             % shown, so the wait applies when that tab is selected. In both
             % the diagram axes must have the size of their grid cell. The
-            % wait stops after 2 s and leaves the window as it is.
+            % wait stops after 2 s in the wide layout (a window larger than
+            % the screen never puts ITEM right of the plane) and after 10 s
+            % in the narrow one (a fresh hidden window on a Linux CI runner
+            % takes about 3 s to lay out the tab), and leaves the window as
+            % it is.
             if isempty(app.Plane) || ~isvalid(app.Plane)
                 return
             end
@@ -492,6 +496,10 @@ classdef Studio < handle
             if ~wide && ~(app.Ui.ViewTabs.SelectedTab == app.Ui.DiagTab ...
                     && app.Ui.RightCol.Parent == app.Ui.DiagTab)
                 return
+            end
+            limit = 2;
+            if ~wide
+                limit = 10;
             end
             t0 = tic;
             while true
@@ -502,7 +510,7 @@ classdef Studio < handle
                     b = getpixelposition(rightItem, true);
                     ok = a(3) > 0 && b(3) > 0 && b(1) >= a(1) + a(3) - 1;
                 end
-                if ok || toc(t0) > 2
+                if ok || toc(t0) > limit
                     return
                 end
                 pause(0.01);
