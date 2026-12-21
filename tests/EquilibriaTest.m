@@ -230,6 +230,25 @@ classdef EquilibriaTest < matlab.unittest.TestCase
             testCase.verifyEqual(unique(arrayfun(@(q) q.U(1), pts)), -1, AbsTol = 1e-9);
         end
 
+        function aStateWithoutAnInitialValueIsNeverReadAsZero(testCase)
+            m = phasecont.Model.fromEquationsOpen(["x' = x - x^3"; "y' = y^2 - 1"], ...
+                Init = struct(x = 0.5));
+            testCase.addTeardown(@() delete(m));
+            % y is free: its entry is not used.
+            pts = phasecont.equilibria(m, Window = [-2 2 -2 2], Grid = 5);
+            testCase.verifySize(pts, [1 6]);
+            % y is fixed and has no value: the error names it.
+            fcn = @() phasecont.equilibria(m, Window = [-2 2], Grid = 5);
+            testCase.verifyError(fcn, "phasecont:model:missingInit");
+            try
+                fcn();
+            catch err
+                testCase.verifySubstring(string(err.message), "for y.");
+            end
+            pts = phasecont.equilibria(m, Window = [-2 2], Grid = 5, At = [0; 1]);
+            testCase.verifyEqual([pts.U], [-1 0 1; 1 1 1], AbsTol = 1e-9);
+        end
+
         function windowOverThreeFreeVariables(testCase, Evaluator)
             txt = "init x=0.5, y=0.5, z=0.5" + newline + "x'=x-x^3" + newline + ...
                 "y'=-y" + newline + "z'=z-z^3" + newline + "done" + newline;
