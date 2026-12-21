@@ -115,8 +115,9 @@ classdef StudioRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(findobj(st.Figure, "Tag", "pc-run-start").Enable), "off");
             testCase.verifyEqual(string(findobj(st.Figure, "Tag", "pc-run-cancel").Enable), "on");
             testCase.verifyEqual(string(findobj(st.Panels.Points, "Tag", "pc-auto-table").Enable), "off");
-            pause(0.3);
-            r.waitRun(0.2);
+            % Cancel at once. A pause here runs timer ticks, which can hold
+            % MATLAB for seconds while a fast machine reaches MaxSteps first
+            % (CI run 50751292802, macOS arm).
             r.cancel();
             testCase.verifyTrue(r.waitRun(30));
             testCase.verifyFalse(st.Busy);

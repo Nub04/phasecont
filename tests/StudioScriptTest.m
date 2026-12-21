@@ -144,9 +144,13 @@ classdef StudioScriptTest < matlab.unittest.TestCase
             r.setMore("Hmax = 0.001, H0 = 0.001");
             r.setSteps(5000000);
             r.start();
-            pause(0.3);
+            % Cancel at once. A pause here runs timer ticks, which can hold
+            % MATLAB for seconds while a fast machine reaches MaxSteps first
+            % (CI run 50751292802, macOS arm).
             r.cancel();
             testCase.assertTrue(r.waitRun(60));
+            testCase.assertEqual(r.Branches{1}.Stop, "Cancelled", ...
+                "the run ended before the cancel reached it");
             txt = st.scriptText();
             testCase.verifySubstring(lower(txt), "cancelled");
             % A branch from a session file has no call.
