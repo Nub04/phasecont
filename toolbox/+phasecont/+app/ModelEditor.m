@@ -14,9 +14,16 @@ classdef ModelEditor < handle
     %              Aux (Name, Expr), one row per entry.
     %   Source     a complete XPP/XPPAUT .ode text. Open file fills it.
     %
-    % Nothing is defaulted. A state with no initial value, a parameter with
-    % no value and a symbol that is not declared each give a diagnostic,
-    % and the model is not built. A failed Check keeps the last good Model.
+    % Nothing is defaulted. A parameter with no value and a symbol that is
+    % not declared each give a diagnostic, and the model is not built. On
+    % the Equations and Table tabs an undeclared symbol also gets a hint,
+    % in the list and under it. A failed Check keeps the last good Model.
+    %
+    % Initial values are optional on the Equations and Table tabs: a state
+    % without one builds, Model.Init holds NaN for it and the status line
+    % names it. An initial value for a name that is not a state is a
+    % diagnostic. A .ode text (Source tab) with no init line for a state
+    % starts that state at 0.
     %
     % Open file reads .ode, .xml and .sbml (SBML) and .m (a MATLAB function
     % file, which needs Init, and often Params and StateNames). The result
@@ -39,7 +46,8 @@ classdef ModelEditor < handle
     %   Model, Source, Diagnostics, Tab, Status, Figure
 
     properties (SetAccess = private)
-        % The last model that built without a diagnostic, or empty.
+        % The last model that built without a diagnostic, or empty. Its Init
+        % is NaN at a state whose initial value was not given.
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
         % The .ode text of Model.
         Source (1,1) string = ""
@@ -68,6 +76,9 @@ classdef ModelEditor < handle
         TableMap (1,1) struct = struct("States", zeros(0, 1), ...
             "Aux", zeros(0, 1), "Params", 0)
         Selected (1,1) struct = struct("States", [], "Params", [], "Aux", [])
+        % The names in the Initial values box at the last build of the
+        % Equations tab, for the hint on an undeclared name.
+        InitNames (:,1) string = strings(0, 1)
     end
 
     methods
@@ -188,8 +199,8 @@ classdef ModelEditor < handle
                 if ~startsWith(string(err.identifier), "phasecont:")
                     rethrow(err);
                 end
-                app.Diagnostics = app.diagnose(err);
-                app.showDiagnostics();
+                [app.Diagnostics, hint] = app.addHint(app.diagnose(err));
+                app.showDiagnostics(hint);
                 n = numel(app.Diagnostics);
                 if isempty(app.Model)
                     keep = "No model yet.";
@@ -204,9 +215,14 @@ classdef ModelEditor < handle
             app.Source = m.Source;
             app.Diagnostics = emptyDiagnostics();
             app.showDiagnostics();
-            app.setStatus(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
+            status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
                 numel(m.Variables), join(m.Variables, ", "), ...
                 numel(m.Parameters)));
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            app.setStatus(status);
             app.shareModel(m);
             ok = true;
         end
@@ -277,7 +293,13 @@ classdef ModelEditor < handle
             closer = onCleanup(@() fclose(fid));
             fprintf(fid, "%s", char(app.Source));
             clear closer
-            app.setStatus("Saved " + file);
+            status = "Saved " + file;
+            open = app.Model.Variables(isnan(app.Model.Init));
+            if ~isempty(open)
+                status = status + ". No init line for " + join(open, ", ") ...
+                    + ": a .ode file with no init line starts at 0.";
+            end
+            app.setStatus(status);
         end
 
         function pp = openPhasePlane(app, options)
@@ -326,7 +348,13 @@ classdef ModelEditor < handle
             app.selectTab("Source");
             app.Diagnostics = emptyDiagnostics();
             app.showDiagnostics();
-            app.setStatus("Showing the source of " + app.SourceName + ".");
+            status = "Showing the source of " + app.SourceName + ".";
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                status = status + " No initial value for " + join(open, ", ") ...
+                    + " yet. Check on this tab starts it at 0.";
+            end
+            app.setStatus(status);
         end
     end
 
@@ -352,7 +380,8 @@ classdef ModelEditor < handle
                     end
                     par = parseAssignments(app.lines(app.Ui.Par), "Parameters");
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
-                    m = phasecont.Model.fromEquations(eq, Params = par, ...
+                    app.InitNames = string(fieldnames(ini));
+                    m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
                         Init = ini, Name = "equations.ode");
                 case "Table"
                     [states, sRows] = tableFrom(app.Ui.States.Data, ...
@@ -367,8 +396,12 @@ classdef ModelEditor < handle
                         error("phasecont:app:empty", ...
                             "Nothing to check. Add a row to States first.");
                     end
-                    m = phasecont.Model.fromTable(States = states, ...
-                        Params = params, Aux = aux, Name = "table.ode");
+                    % The steps of fromTable, with the route that takes a
+                    % state whose Init cell is empty.
+                    [eq, par, ini] = phasecont.internal.tableToEquations( ...
+                        states, params, struct(), aux);
+                    m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
+                        Init = ini, Name = "table.ode");
                 otherwise
                     lines = app.lines(app.Ui.Src);
                     if all(strtrim(lines) == "")
@@ -419,13 +452,61 @@ classdef ModelEditor < handle
             end
         end
 
-        function showDiagnostics(app)
+        function [d, hint] = addHint(app, d)
+            % What to do about an undeclared name, put after the engine's
+            % message. HINT is that text, or "". The .ode source tab has
+            % neither box that the hints name, so it has none.
+            hint = "";
+            if app.Tab == "Source"
+                return
+            end
+            for k = 1:numel(d)
+                tok = regexp(d(k).Message, '^`(\w+)` is not declared$', ...
+                    "tokens", "once");
+                if isempty(tok)
+                    continue
+                end
+                name = string(tok{1});
+                if app.Tab == "Table"
+                    hint = "Add it to Parameters with a value, or add a row for it to States.";
+                elseif any(strcmpi(app.InitNames, name))
+                    hint = "`" + name + "` has an initial value but no equation. Write " ...
+                        + name + "' = ... (or d" + name + "/dt = ...).";
+                else
+                    hint = "Give it a value in Parameters, or write an equation " ...
+                        + name + "' = ...";
+                end
+                d(k).Message = d(k).Message + ". " + hint;
+            end
+        end
+
+        function showDiagnostics(app, hint)
+            % The list, and under it the hint in full: a list line does not
+            % wrap, so its end can be out of sight.
+            if nargin < 2
+                hint = "";
+            end
             d = app.Diagnostics;
             items = cell(1, numel(d));
             for k = 1:numel(d)
                 items{k} = char(app.locate(d(k)) + d(k).Message);
             end
             app.Ui.List.Items = items;
+            app.Ui.List.Tooltip = strjoin(string(items), newline);
+            app.Ui.Hint.Text = char(hint);
+            app.Ui.Hint.Visible = hint ~= "";
+            if hint == ""
+                app.Ui.Problems.RowHeight = {"1x", 0};
+                app.Ui.Problems.RowSpacing = 0;
+                % An empty list takes no room from the tabs.
+                app.Ui.Root.RowHeight(3:4) = {64 * ~isempty(items), 40};
+            else
+                app.Ui.Problems.RowHeight = {44, "fit"};
+                app.Ui.Problems.RowSpacing = 4;
+                % The status is one or two lines here, so it takes only
+                % those and the tabs above keep their height.
+                app.Ui.Root.RowHeight(3:4) = {"fit", "fit"};
+            end
         end
 
         function text = locate(app, d)
@@ -479,7 +560,7 @@ classdef ModelEditor < handle
             % Build the editor into the model panel of the Studio window.
             host = app.Studio.claim("Model", app);
             root = host.Grid;
-            root.RowHeight = {"1x", 64, 64, 40};
+            root.RowHeight = {"1x", 64, 0, 40};
             ui = struct();
 
             ui.Group = host.Tabs;
@@ -491,7 +572,12 @@ classdef ModelEditor < handle
 
             g = uigridlayout(ui.Tabs.Equations, [4 2]);
             g.ColumnWidth = {"1.5x", "1x"};
-            g.RowHeight = {22, "1x", 22, "1x"};
+            % Tight, so the Parameters and Initial boxes keep a line in the
+            % smallest window.
+            g.RowHeight = {18, "1x", 18, "1x"};
+            g.RowSpacing = 2;
+            g.ColumnSpacing = 6;
+            g.Padding = [4 4 4 4];
             place(uilabel(g, Text = "Equations", ...
                 Tooltip = "One equation per line: x' = ... or dx/dt = ..."), 1, 1);
             ui.Eq = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
@@ -549,8 +635,18 @@ classdef ModelEditor < handle
             ui.Save = uibutton(buttons, Text = "Save as .ode", ...
                 ButtonPushedFcn = @(~, ~) app.onSave());
 
-            ui.List = uilistbox(root, Items = cell(1, 0));
-            ui.List.Layout.Row = 3;
+            problems = uigridlayout(root, [2 1]);
+            problems.Padding = [0 0 0 0];
+            problems.RowSpacing = 0;
+            problems.RowHeight = {"1x", 0};
+            problems.Layout.Row = 3;
+            ui.List = uilistbox(problems, Items = cell(1, 0));
+            place(ui.List, 1, 1);
+            ui.Hint = uilabel(problems, Text = "", Tag = "pc-editor-hint", ...
+                WordWrap = "on", VerticalAlignment = "top", Visible = "off");
+            place(ui.Hint, 2, 1);
+            ui.Root = root;
+            ui.Problems = problems;
             ui.Status = uilabel(root, Text = "", WordWrap = "on", ...
                 VerticalAlignment = "top", FontWeight = "bold");
             ui.Status.Layout.Row = 4;
