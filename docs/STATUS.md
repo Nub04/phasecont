@@ -1,8 +1,8 @@
 # Status
 
-## 1.1.0
+## 1.1.0 (2026-12-21)
 
-Branch `studio-1.1.0`, from main 0289a622 (the released 1.0.2). PhaseCont Studio, one window for the model, the phase plane, the diagram, runs, ensembles, fits, sessions and LaTeX export. Plan: `studio-1.1.0/PLAN.md` in the working folder; SPEC section 8ao. No Rust, C ABI or MEX change (`git diff 0289a622 HEAD -- crates mex` is empty). Not released; release needs the owner's go.
+Branch `studio-1.1.0`, from main 0289a622 (the released 1.0.2). PhaseCont Studio, one window for the model, the phase plane, the diagram, runs, ensembles, fits, sessions and LaTeX export. Plan: `studio-1.1.0/PLAN.md` in the working folder; SPEC section 8ao. No Rust, C ABI or MEX change (`git diff 0289a622 HEAD -- crates mex` is empty). The owner gave the go to release on 2026-12-21, once CI is green.
 
 Milestones (commits):
 
@@ -14,14 +14,17 @@ Milestones (commits):
 - M6, `Run.ensemble`, sessions with branches, Replay, Ensemble and Fit panels, Copy as script, LaTeX export: 482a6b17, c69d143b, 0a0c75bf, 8405e811, ea19e9e3, a85f47f1, 00aaa7c5, 131199d7.
 - Merge of 1.0.2 (coordinates, 3D) and the coordinates in Studio: 7940e2a6, 8214060b, 1122b033, 6c4e41f0, 53402a16.
 - M7, version 1.1.0, changelog, README, SPEC owner items, render test: b18972ac, 0e1a28f7, ba4fa201, cb9ea40b, ee71884e, and the STATUS entry.
+- After M7: the README LaTeX export call and the stale Ensemble and Fit hints on the shared status line, 3390ac12. CI run 50724200540 on 3390ac12 failed in three Studio tests, each from the test environment: StudioRenderTest (the 1024 by 768 Windows runner screen makes the window smaller; exportapp needs a display on Linux R2025b), StudioTest/packageRegistersTheLauncherInTheAppsGallery (the R2025b packager writes no resources/extensions.json; releases are packaged on R2026b) and StudioRunLiveTest (a run on Apple silicon ends within one timer tick, which draws the live line and removes it). The fixes check the shape only where the screen holds the window, turn the headless exportapp error into an assumption, require extensions.json on R2026b and later, and read two new hidden RunPanel counts, LiveDraws and LiveMost, in place of looking for the live line; a new test runs a 20-step run.
 
 Suite (full `tests/` through `runtests`, log `studio-1.1.0/m7/full1.log`): Total 1976, Passed 1950, Failed 0, Incomplete 26. Before M7: 1975 total, 1949 passed, 0 failed, 26 incomplete (all 26 are assumptions, the same count as at M4).
+
+After the CI fixes (508b7a3a, one new test), all Studio suites and AppTest (log `studio-1.1.0/ci110/studio_all.log`): Total 251, Passed 251, Failed 0, Incomplete 0. On CI, StudioRenderTest is skipped on Linux R2025b, where exportapp needs a display.
 
 Open owner items:
 
 - Install the built `.mltbx` and click PhaseContStudio in the Apps tab (never done; the gallery shows the generic icon).
 - Every item in the "Owner items" paragraph of SPEC 8ao except the five confirmed on 2026-12-20 (the Run prefill, the K >= 3 Window grids, `Run.ensemble` with a blocking `simulate`, the display-grid ensemble start, the `CoordinatesEdgeTest` rewrite). Among them: Grid prefill 10, Grid = 1 at the window centre, 1e6 members, the ensemble start time 0, the Fit data column rule, the busy refusals, the label of Nullclines without "(not in 3D)".
-- Render nits left as they are: the equilibrium label overlaps the start dot of a run drawn at the same point and the orange selection ring (polar origin, saddle and spiral labels); the Studio status line keeps the Fit hint ("Fit: give the data ...") after a plane click, because the plane writes its status in its own label; in the 1100 by 700 light theme the empty diagram axes of the Fit scene kept a stale size once (not seen in the other 27 renders); the control column scrolls in a polar or spherical plane at 1100 by 700.
+- Render nits left as they are: the equilibrium label overlaps the start dot of a run drawn at the same point and the orange selection ring (polar origin, saddle and spiral labels); in the 1100 by 700 light theme the empty diagram axes of the Fit scene kept a stale size once (not seen in the other 27 renders); the control column scrolls in a polar or spherical plane at 1100 by 700.
 - The dropped-point path of the Ensemble panel on a non-Euclidean plane (a display point whose inverse is not finite) has no test: `coordMap.inverse` is finite for every finite point, so only a window near realmax reaches it, and there is no seam to inject a NaN.
 
 
