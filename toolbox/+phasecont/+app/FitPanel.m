@@ -78,7 +78,6 @@ classdef FitPanel < handle
             obj.Model = studio.Model;
             host = studio.panelHost("Fit");
             obj.build(host);
-            obj.setStatus("Fit: give the data, the parameters and the options, then Fit.");
         end
 
         function setData(obj, text)

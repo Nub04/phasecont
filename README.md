@@ -96,7 +96,7 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
    res = app.replaySession("ml.pcsession.json");
    ```
 
-10. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex")`).
+10. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
 
 One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. `delete(app)` or the close button frees the window.
 

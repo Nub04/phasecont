@@ -108,7 +108,6 @@ classdef EnsemblePanel < handle
             obj.build(host);
             obj.refreshHeaders();
             obj.refreshControls();
-            obj.setStatus("Ensemble: set T, Precision and the step rule, then Run.");
         end
 
         function n = get.Members(obj)
