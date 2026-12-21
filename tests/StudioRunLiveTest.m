@@ -77,17 +77,20 @@ classdef StudioRunLiveTest < matlab.unittest.TestCase
             r.setSteps(30000);
             r.start();
             cap = phasecont.app.RunPanel.LiveCap;
-            sawLive = false;
             t0 = tic;
             while r.Busy && toc(t0) < 120
                 r.waitRun(0.15);
                 live = findobj(st.Figure, "Tag", "pc-diagram-live");
                 if ~isempty(live)
-                    sawLive = true;
                     testCase.verifyLessThanOrEqual(numel(live(1).XData), cap + 1);
                 end
             end
-            testCase.verifyTrue(sawLive);
+            % A fast machine can finish the run within one tick, which
+            % draws the rows and removes the live line before this loop
+            % looks, so the panel's counts say whether it was drawn.
+            testCase.verifyGreaterThan(r.LiveDraws, 0);
+            testCase.verifyGreaterThan(r.LiveMost, 0);
+            testCase.verifyLessThanOrEqual(r.LiveMost, cap + 1);
             testCase.verifyFalse(r.Busy);
             br = r.Branches{1};
             testCase.verifyGreaterThan(numel(br.Alpha), cap);
@@ -95,6 +98,28 @@ classdef StudioRunLiveTest < matlab.unittest.TestCase
             testCase.verifyTrue(isequaln(br.Alpha, solo.Alpha));
             testCase.verifyTrue(isequaln(br.U, solo.U));
             testCase.verifyTrue(isequaln(br.Stable, solo.Stable));
+        end
+
+        function aShortRunIsDrawnOnceAndLeavesNoLiveLine(testCase)
+            % A run of a few steps can end before the timer's first tick.
+            % The tick that sees it stopped still draws its rows, then keeps
+            % the branch and removes the live line.
+            st = testCase.makeStudio();
+            st.Plane.setParameter("I", 0);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([-1e6 1e6]);
+            r.setMore("Hmax = 0.001, H0 = 0.001");
+            r.setSteps(20);
+            r.start();
+            testCase.verifyTrue(r.waitRun(60));
+            testCase.verifyFalse(r.Busy);
+            testCase.verifyGreaterThan(r.LiveDraws, 0);
+            testCase.verifyGreaterThan(r.LiveMost, 0);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-diagram-live"));
+            testCase.verifyNumElements(r.Branches, 1);
+            % Under the cap the live line held every row of the branch.
+            testCase.verifyEqual(r.LiveMost, numel(r.Branches{1}.Alpha));
         end
 
         function labelsLieInsideTheLimitsOfTheDiagram(testCase)

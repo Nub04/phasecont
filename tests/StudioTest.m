@@ -250,11 +250,18 @@ classdef StudioTest < matlab.unittest.TestCase
                 "PhaseContStudio");
             parent = item(getElementsByTagName(tool, "parent_tool"), 0);
             testCase.verifyEqual(string(getAttribute(parent, "id")), "my_apps");
-            ext = jsondecode(fileread(fullfile(folder, "fsroot", "resources", "extensions.json")));
-            gallery = ext.mw.desktop.apps.my_apps.items;
-            testCase.verifyEqual(string(gallery.name), "PhaseContStudio");
-            testCase.verifyEqual(string(gallery.type), "GalleryItem");
-            testCase.verifyEqual(string(gallery.action.callback), "PhaseContStudio");
+            % R2026b also writes the gallery entry of the new desktop to
+            % resources/extensions.json; the R2025b packager writes only
+            % DesktopToolset.xml. Releases are packaged on R2026b
+            % (release.yml), so the file is required there.
+            extFile = fullfile(folder, "fsroot", "resources", "extensions.json");
+            if ~isMATLABReleaseOlderThan("R2026b") || isfile(extFile)
+                ext = jsondecode(fileread(extFile));
+                gallery = ext.mw.desktop.apps.my_apps.items;
+                testCase.verifyEqual(string(gallery.name), "PhaseContStudio");
+                testCase.verifyEqual(string(gallery.type), "GalleryItem");
+                testCase.verifyEqual(string(gallery.action.callback), "PhaseContStudio");
+            end
             % The root of the package is on the MATLAB path, so the
             % callback resolves after installation.
             config = fileread(fullfile(folder, "metadata", "configuration.xml"));

@@ -130,6 +130,16 @@ classdef RunPanel < handle
         Offered (1,:) string = string.empty(1, 0)
     end
 
+    properties (SetAccess = private, Hidden)
+        % Live drawing of the run that goes or went last: how many times
+        % its rows were drawn, and the most points one live line held. A
+        % run can end within one tick of the timer, and that tick draws
+        % the rows and then removes the live lines, so tests read these
+        % counts instead of looking for a live line.
+        LiveDraws (1,1) double = 0
+        LiveMost (1,1) double = 0
+    end
+
     properties (Access = private)
         Ui (1,1) struct = struct()
         Current = []
@@ -1558,6 +1568,8 @@ classdef RunPanel < handle
             end
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
+            obj.LiveDraws = 0;
+            obj.LiveMost = 0;
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
         end
@@ -1593,7 +1605,9 @@ classdef RunPanel < handle
                     [x, y] = deal(y, x);
                 end
                 set(obj.Live(b), XData = x, YData = y);
+                obj.LiveMost = max(obj.LiveMost, numel(x));
             end
+            obj.LiveDraws = obj.LiveDraws + 1;
         end
 
         function text = yLabel(obj, cycle)

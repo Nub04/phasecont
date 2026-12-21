@@ -54,13 +54,33 @@ classdef StudioRenderTest < matlab.unittest.TestCase
                     if isfile(file)
                         delete(file);
                     end
-                    exportapp(st.Figure, file);
+                    try
+                        exportapp(st.Figure, file);
+                    catch err
+                        if err.identifier == "MATLAB:print:HeadlessFigureUnsupported"
+                            testCase.assumeFail("exportapp needs a display: " + err.message);
+                        end
+                        rethrow(err);
+                    end
                     label = sprintf("%s %dx%d", theme, sz(1), sz(2));
                     testCase.verifyTrue(isfile(file), label);
                     info = dir(file);
                     testCase.verifyGreaterThan(info.bytes, 20000, label);
                     img = imread(file);
-                    testCase.verifyEqual(size(img, 2) / size(img, 1), sz(1) / sz(2), "RelTol", 0.05, label + ": the image has the shape of the window");
+                    % A screen smaller than the window makes the window
+                    % smaller, while Figure.Position keeps the size asked
+                    % for (a 2000x900 window on a 1440x900 screen exports
+                    % at a ratio of 1.64), so the shape is checked only
+                    % where the screen holds the window.
+                    screen = get(groot, "ScreenSize");
+                    if screen(3) >= sz(1) && screen(4) >= sz(2)
+                        testCase.verifyEqual(size(img, 2) / size(img, 1), sz(1) / sz(2), "RelTol", 0.05, ...
+                            sprintf("%s: the image has the shape of the window (screen %gx%g, image %dx%d)", ...
+                            label, screen(3), screen(4), size(img, 2), size(img, 1)));
+                    else
+                        testCase.log(1, sprintf("%s: the %gx%g screen is smaller than the window, shape not checked", ...
+                            label, screen(3), screen(4)));
+                    end
                     testCase.verifyGreaterThan(numel(unique(reshape(img, [], size(img, 3)), "rows")), 16, label);
                     testCase.verifyNotEmpty(allchild(st.Plane.Axes), label + ": the plane axes is empty");
                     dax = findobj(st.Panels.Diagram, "Type", "axes");
