@@ -51,7 +51,54 @@ classdef StudioCancelLagTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.U, solo.U);
         end
 
-        function aCancelLandsWhileAFastRunGoes(testCase)
+        function theTicksOfALongRunStayShort(testCase)
+            % A run of a million points that ends by itself (MaxSteps), so
+            % no cancel can race it. Before the fix every tick joined all
+            % the rows copied so far, so its cost grew with the run (a
+            % median of 54 ms near a million points on the developer
+            % machine, against 19 ms now). The ticks go on while the copy
+            % catches up after the engine stops, and only the last one
+            % builds the Branch, in proportion to its points.
+            st = testCase.fastRunStudio();
+            r = st.Runner;
+            cap = 1000000;
+            r.setSteps(cap);
+            r.start();
+            testCase.assertTrue(r.waitRun(300));
+            br = r.Branches{end};
+            testCase.verifyEqual(br.Stop, "MaxSteps");
+            testCase.verifyEqual(numel(br.Alpha), cap + 1);
+            ticks = r.TickLog(1:end-1);
+            testCase.assertGreaterThanOrEqual(numel(ticks), 5);
+            recent = ticks(end-4:end);
+            % The median of the last five ticks before the end, not the
+            % maximum, so one stall of a busy runner does not fail the
+            % test; 0.2 s is ten times the median on the developer machine.
+            testCase.verifyLessThan(median(recent), 0.2, "ticks: " + mat2str(recent, 3));
+            testCase.verifyLessThan(max(ticks), 2, "longest tick");
+        end
+
+        function aCancelRightAfterStartKeepsThePoints(testCase)
+            % Cancel at once, so a stall of a fresh window cannot let the
+            % run reach its cap first (CI run 50751292802).
+            st = testCase.fastRunStudio();
+            r = st.Runner;
+            cap = 5000000;
+            r.setSteps(cap);
+            r.start();
+            r.cancel();
+            testCase.verifyTrue(r.waitRun(60));
+            br = r.Branches{end};
+            testCase.verifyEqual(br.Stop, "Cancelled");
+            testCase.verifyGreaterThan(numel(br.Alpha), 0);
+            testCase.verifyLessThan(numel(br.Alpha), cap);
+        end
+    end
+
+    methods
+        function st = fastRunStudio(testCase)
+            % A Studio with a fast EP run of the Morris-Lecar model set up
+            % (about 400000 points a second on the developer machine).
             root = fileparts(fileparts(mfilename("fullpath")));
             m = phasecont.Model.fromSource(string(fileread( ...
                 fullfile(root, "toolbox", "examples", "morris_lecar.ode"))));
@@ -64,40 +111,6 @@ classdef StudioCancelLagTest < matlab.unittest.TestCase
             r = st.Runner;
             r.setBounds([-1e6 1e6]);
             r.setMore("Hmax = 0.001, H0 = 0.001");
-            cap = 5000000;
-            r.setSteps(cap);
-            r.start();
-            % The real timer runs inside the pause. Wait until the run holds a
-            % million points: before the fix every tick joined all the rows
-            % copied so far, so its cost grew with the run (a median of 54 ms
-            % at a million points on the developer machine, against 19 ms
-            % now). A slow runner makes fewer points, so the wait also ends
-            % after 60 s.
-            t0 = tic;
-            while (r.TickCount < 12 || r.Progress < 1e6) && toc(t0) < 60
-                pause(0.05);
-            end
-            testCase.assertGreaterThanOrEqual(r.TickCount, 12);
-            testCase.assertGreaterThan(r.Progress, 20000);
-            recent = r.TickLog(end-9:end);
-            testCase.verifyTrue(r.Busy);
-            r.cancel();
-            t1 = tic;
-            testCase.verifyTrue(r.waitRun(60));
-            testCase.verifyLessThan(toc(t1), 20);
-            br = r.Branches{end};
-            testCase.verifyEqual(br.Stop, "Cancelled");
-            testCase.verifyLessThan(numel(br.Alpha), cap);
-            testCase.verifyGreaterThan(numel(br.Alpha), 20000);
-            % The ticks just before the cancel were short. The median is
-            % read, not the maximum, so one stall of a busy runner or of the
-            % engine growing its storage does not fail the test; 0.2 s is
-            % ten times the median on the developer machine.
-            testCase.verifyLessThan(median(recent), 0.2, "ticks: " + mat2str(recent, 3));
-            % No tick before the last held MATLAB for seconds (the last
-            % tick also builds the Branch, in proportion to its points).
-            ticks = r.TickLog(1:end-1);
-            testCase.verifyLessThan(max(ticks), 2, "longest tick");
         end
     end
 end

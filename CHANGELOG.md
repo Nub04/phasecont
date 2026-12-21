@@ -20,7 +20,7 @@
 - The parameter table of the phase-plane app sits in the Studio Parameters panel and keeps at least 88 pixels in every coordinate mode at 1100 by 700 and 1440 by 860 pixels. `tests/CoordinatesEdgeTest.m` has the matching test, rewritten with the owner's approval.
 - The label of the Nullclines check box no longer says "(not in 3D)"; a tooltip says it.
 - The automatic equilibrium search of the phase-plane app makes one `phasecont.equilibria` call with `Window`, with the same grids as 1.0.2 (25 by 25 in 2D, 9 by 9 by 9 in 3D), so its results do not change.
-- While a run goes, the Studio Run panel copies at most 40 ms of rows from the engine in one timer tick and draws its live line from a thinned sample, so a tick no longer joins every row of the run and a click on Cancel lands sooner. The finished branch is the same.
+- While a run goes, the Studio Run panel copies at most 40 ms of rows from the engine in one timer tick and draws its live line from a thinned sample, so the cost of a tick no longer grows with the length of the run (at a million points the median tick fell from 54 ms to 19 ms on the developer machine). The finished branch is the same.
 - The type label of an equilibrium in the plane sits 10 pixels right of and above its point (in 3D, up the z axis), clear of the selection ring and of the start dot of a run.
 - The control column of the plane fits at 1100 by 700 pixels in every coordinate system; the note and the status text below it scroll in their own area.
 - The diagram axes of the Studio have the size of their grid cell as soon as a panel of the right column is shown, also when that column sits in a tab.
