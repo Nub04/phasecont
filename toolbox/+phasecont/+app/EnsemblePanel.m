@@ -214,9 +214,14 @@ classdef EnsemblePanel < handle
             if ~obj.Busy || isempty(obj.Current)
                 return
             end
-            obj.Current.cancel();
+            % Say so before the engine is asked: a timer tick can run inside
+            % the cancel and end the run, and its status must come last.
+            run = obj.Current;
             obj.Ui.Cancel.Enable = "off";
             obj.setStatus("Cancelling the ensemble.");
+            if isvalid(run)
+                run.cancel();
+            end
         end
 
         function tf = waitRun(obj, seconds)

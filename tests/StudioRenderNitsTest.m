@@ -53,6 +53,24 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
             st.applyLayout();
             drawnow;
         end
+
+        function text = layoutReport(~, st, ax, tShow)
+            % For a failure: what the window looked like when show returned,
+            % and how long the layout took to arrive after that (up to 15 s
+            % more), so a log tells a late layout from one that never comes.
+            tab = ancestor(st.Panels.Diagram, "matlab.ui.container.Tab");
+            shown = ~isempty(tab) && tab.Parent.SelectedTab == tab;
+            settledAtReturn = st.diagramSettled();
+            t0 = tic;
+            while ~st.diagramSettled() && toc(t0) < 15
+                drawnow;
+                pause(0.05);
+            end
+            text = sprintf(" [show %.2f s, %s layout, figure %s, tab shown %d, settled at return %d, " + ...
+                "settled after %.2f s more: %d, axes then %s, platform %s %s]", ...
+                tShow, st.LayoutMode, mat2str(st.Figure.Position), shown, settledAtReturn, ...
+                toc(t0), st.diagramSettled(), mat2str(ax.Position(3:4)), computer, version);
+        end
     end
 
     methods (Test)
@@ -127,7 +145,9 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
                     st = testCase.makeStudio(testCase.SaddleSrc);
                     st.setTheme(themes(1 + mod(round, 2)));
                     testCase.resize(st, sz(1), sz(2));
+                    t0 = tic;
                     st.show("Fit");
+                    tShow = toc(t0);
                     ax = findobj(st.Panels.Diagram, "Type", "axes");
                     ax = ax(1);
                     have = ax.Position(3:4);
@@ -136,6 +156,9 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
                     want = [gp(3) - g.Padding(1) - g.Padding(3), ...
                         gp(4) - g.Padding(2) - g.Padding(4) - g.RowSpacing - g.RowHeight{1}];
                     label = sprintf("%dx%d round %d", sz(1), sz(2), round);
+                    if ~(want(1) > 500 && all(abs(have - want) <= 2))
+                        label = label + testCase.layoutReport(st, ax, tShow);
+                    end
                     testCase.verifyGreaterThan(want(1), 500, label + ": the grid has its size");
                     testCase.verifyEqual(have, want, "AbsTol", 2, label + ": the axes keep a stale size");
                     testCase.verifyEqual(ax.Position(3:4), have, label + ": the size changed after a read");
