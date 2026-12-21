@@ -129,6 +129,23 @@ classdef StudioSessionTest < matlab.unittest.TestCase
             testCase.verifyEqual(r2.Model, st2.Model);
         end
 
+        function aStateWithoutAnInitialValueSurvivesTheStudio(testCase)
+            % z is not plotted and has no value. The plane saves its own
+            % settings into the same "app" object of the file.
+            m = phasecont.Model.fromEquationsOpen( ...
+                ["x' = -y"; "y' = x"; "z' = -z"], Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(m));
+            st = testCase.makeStudio(Model = m);
+            st.Plane.setCoordinates("polar");
+            file = fullfile(testCase.Temp, "open.pcsession.json");
+            st.saveSession(file);
+            st2 = testCase.makeStudio();
+            st2.openSession(file);
+            testCase.verifyEqual(st2.Model.Init, [1; 0; NaN]);
+            testCase.verifyEqual(st2.Plane.Slice, [1; 0; NaN]);
+            testCase.verifyEqual(st2.Plane.Coordinates, "polar");
+        end
+
         function savingAndOpeningAgainKeepsTheCount(testCase)
             st = testCase.runTwoBranches();
             f1 = fullfile(testCase.Temp, "one.pcsession.json");

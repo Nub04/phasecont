@@ -240,7 +240,8 @@ classdef sessionCodec
             % scalar struct) to a session file that writeFile wrote. The
             % file keeps its version: readers of the session ignore fields
             % they do not know, and a file without "app" is a file of the
-            % app in its default settings.
+            % app in its default settings. A file has one "app" object: the
+            % fields of APP are added to the one that is there.
             file = string(file);
             fid = fopen(file, "r");
             if fid < 0
@@ -250,6 +251,19 @@ classdef sessionCodec
             bytes = fread(fid, Inf, "*uint8").';
             fclose(fid);
             text = native2unicode(bytes, "UTF-8");
+            % Take out an "app" that is there (the last member, as written
+            % below) and keep its fields that APP does not name. A JSON
+            % string holds no raw newline, so the match is not inside one.
+            old = phasecont.internal.sessionCodec.readApp(file);
+            at = strfind(text, [',', newline, '    "app": ']);
+            if ~isempty(old) && ~isempty(at)
+                text = [text(1:at(end)-1), newline, '}', newline];
+                for name = string(fieldnames(old)).'
+                    if ~isfield(app, name)
+                        app.(name) = old.(name);
+                    end
+                end
+            end
             at = find(text == '}', 1, "last");
             head = deblank(text(1:at-1));
             block = string(jsonencode(app, PrettyPrint = true));
@@ -400,6 +414,13 @@ classdef sessionCodec
             if ~any(S.Model.Evaluator == ["jit" "fallback" "aot"])
                 sessionCodec.fail("model.evaluator is ""%s""; it must be ""jit"", ""fallback"" or ""aot"".", ...
                     S.Model.Evaluator);
+            end
+            % The states without an initial value (Session.save); any
+            % other form of the entry is ignored, as other app fields are.
+            S.MissingInit = strings(1, 0);
+            if isfield(v, "app") && isstruct(v.app) && isscalar(v.app) ...
+                    && isfield(v.app, "missing_init") && iscellstr(v.app.missing_init)
+                S.MissingInit = reshape(string(v.app.missing_init), 1, []);
             end
             runs = sessionCodec.list(v, "runs", "session");
             S.Records = cell(1, numel(runs));
@@ -646,6 +667,7 @@ classdef sessionCodec
             end
             phasecont.internal.sessionCodec.checkModelCounts(S, numel(m.Variables), ...
                 numel(m.Parameters), m.IsMap);
+            m.forgetInit(S.MissingInit);
         end
     end
 

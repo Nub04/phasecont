@@ -497,6 +497,57 @@ classdef SessionTest < matlab.unittest.TestCase
                 "phasecont:session:hashMismatch");
         end
 
+        function aStateWithoutAnInitialValueSurvivesASession(testCase)
+            m = phasecont.Model.fromEquationsOpen(["x' = -x"; "y' = -2*y"], ...
+                Init = struct(x = 1));
+            testCase.addTeardown(@() delete(m));
+            tr = phasecont.simulate(m, [1 2], [0 1]);
+            file = fullfile(testCase.Dir, "open.pcsession.json");
+            save(phasecont.Session(m, {tr}), file);
+            back = phasecont.Session.load(file);
+            testCase.addTeardown(@() delete(back.Model));
+            testCase.verifyEqual(back.Model.Init, [1; NaN]);
+            testCase.verifyEqual(back.Items{1}.X, tr.X);
+            r = phasecont.session.replay(file);
+            testCase.verifyTrue(r.Pass);
+            % Saving the loaded session keeps the names.
+            again = fullfile(testCase.Dir, "open2.pcsession.json");
+            save(back, again);
+            twice = phasecont.Session.load(again);
+            testCase.addTeardown(@() delete(twice.Model));
+            testCase.verifyEqual(twice.Model.Init, [1; NaN]);
+        end
+
+        function theSettingsOfTheAppAndTheMissingNamesShareOneObject(testCase)
+            m = phasecont.Model.fromEquationsOpen(["x' = -x"; "y' = -y"], ...
+                Init = struct(x = 1));
+            testCase.addTeardown(@() delete(m));
+            file = fullfile(testCase.Dir, "both_app.pcsession.json");
+            save(phasecont.Session(m, {}), file);
+            % What PhasePlane.saveSession does after save.
+            phasecont.internal.sessionCodec.appendApp(file, ...
+                struct("coordinates", 'polar', "convention", 'math', ...
+                "grid", 'none', "window", [-1 1 -2 2]));
+            text = string(fileread(file, Encoding = "UTF-8"));
+            testCase.verifyEqual(count(text, """app"""), 1);
+            app = phasecont.internal.sessionCodec.readApp(file);
+            testCase.verifyEqual(string(app.coordinates), "polar");
+            testCase.verifyEqual(app.window(:).', [-1 1 -2 2]);
+            testCase.verifyEqual(string(app.missing_init), "y");
+            back = phasecont.Session.load(file);
+            testCase.addTeardown(@() delete(back.Model));
+            testCase.verifyEqual(back.Model.Init, [1; NaN]);
+        end
+
+        function aSessionWithEveryInitialValueHasNoAppObject(testCase)
+            m = testCase.model(testCase.Decay);
+            file = fullfile(testCase.Dir, "full.pcsession.json");
+            save(phasecont.Session(m, {}), file);
+            text = string(fileread(file, Encoding = "UTF-8"));
+            testCase.verifyFalse(contains(text, """app"""));
+            testCase.verifyTrue(endsWith(text, "}" + newline));
+        end
+
         function aPointFromABranchHasNoRecord(testCase)
             m = testCase.model(testCase.MorrisLecar);
             rest = phasecont.equilibrium(m, [-60 0], ...
