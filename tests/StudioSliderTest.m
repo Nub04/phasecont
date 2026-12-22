@@ -490,6 +490,70 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Params(1), -0.5);
         end
 
+        function aSecondSliderMovedDuringAStepKeepsTheFirstRelease(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            p.setT(2);
+            p.clickAt(1, 1);
+            testCase.push(st, "pc-slider-add");
+            testCase.target(st, 2, "p:b");
+            % While the first step computes, the first slider is let go and
+            % the second one moves.
+            p.RerunHook = @() testCase.once(p, @() twoMoves(testCase, st));
+            testCase.drag(st, 1, -0.5);
+            testCase.verifyEqual(p.Params, [-0.75; -3]);
+            tr = testCase.runs(p);
+            testCase.verifyEqual(tr{1}.P, [-0.75; -3]);
+            function twoMoves(tc, w)
+                tc.letGo(w, 1, -0.75);
+                tc.drag(w, 2, -3);
+            end
+        end
+
+        function aWaitingValueStaysWithItsOwnTarget(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            p.setT(2);
+            p.clickAt(1, 1);
+            % The slider is let go while its step computes, and the row then
+            % takes another target.
+            p.RerunHook = @() testCase.once(p, @() moveAndPick(testCase, st));
+            testCase.drag(st, 1, -0.5);
+            testCase.verifyEqual(p.Params, [-0.75; -2]);
+            function moveAndPick(tc, w)
+                tc.letGo(w, 1, -0.75);
+                tc.target(w, 1, "p:b");
+            end
+        end
+
+        function aDragBackToItsStartIsFinishedByTheRelease(testCase)
+            [st, p] = testCase.threeRuns();
+            p.DragBudget = 0;
+            testCase.drag(st, 1, -0.5);
+            testCase.drag(st, 1, -1);
+            testCase.letGo(st, 1, -1);
+            tr = testCase.runs(p);
+            testCase.verifyEqual(cellfun(@(r) r.P, tr), [-1 -1 -1]);
+        end
+
+        function aTypedValueThatIsNotFiniteIsRefused(testCase)
+            [st, p] = testCase.threeRuns();
+            testCase.target(st, 1, "t");
+            testCase.type(st, "pc-slider-value-1", Inf);
+            testCase.verifyEqual(p.T, 2);
+            testCase.verifyEqual(testCase.boxValue(st, 1), 2);
+            testCase.verifySubstring(p.Status, "finite");
+            testCase.verifyNumElements(testCase.runs(p), 3);
+            testCase.target(st, 1, "s:x");
+            x = p.Slice(1);
+            testCase.type(st, "pc-slider-value-1", -Inf);
+            testCase.verifyEqual(p.Slice(1), x);
+            testCase.verifySubstring(p.Status, "finite");
+            testCase.verifyNumElements(testCase.runs(p), 3);
+            testCase.target(st, 1, "p:a");
+            testCase.type(st, "pc-slider-value-1", Inf);
+            testCase.verifyEqual(p.Params, -1);
+            testCase.verifyEqual(testCase.boxValue(st, 1), -1);
+        end
+
         % ---- the diagram ----
 
         function theDiagramButtonIsOnParameterRowsOfModelsThatCanContinue(testCase)

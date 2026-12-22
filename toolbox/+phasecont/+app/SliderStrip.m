@@ -13,9 +13,10 @@ classdef SliderStrip < handle
     %
     % While the thumb moves, each step computes the plane again
     % (dragParameter, dragStart, dragT of the plane). A move that comes in
-    % during a step only stores its value, so the step that goes takes the
-    % newest one when it is done, and the last value is never lost. A
-    % dragged value is rounded to a step of about 1/500 of the range.
+    % during a step is only stored, one per target with its newest value;
+    % the step that goes computes the stored moves in order when it is
+    % done, so the last value of each target is not lost. A dragged value
+    % is rounded to a step of about 1/500 of the range.
     %
     % Graphics tags, with the number of the row: pc-slider-<row>,
     % pc-slider-target-<row>, pc-slider-from-<row>, pc-slider-to-<row>,
@@ -36,11 +37,13 @@ classdef SliderStrip < handle
         Last (1,:) double = zeros(1, 0)
         % The model the targets belong to.
         Model = []
-        % The move that waits to be computed: the row (0 for none) and its value.
-        NextRow (1,1) double = 0
-        NextValue (1,1) double = 0
-        % The bits Moving (a step is being computed) and Release (the thumb
-        % was let go and that has not been computed yet).
+        % The moves that wait to be computed, oldest first and one per
+        % target: the code of the target, its newest value, and the bit
+        % Release when the thumb was let go.
+        WaitCodes (1,:) string = strings(1, 0)
+        WaitValues (1,:) double = zeros(1, 0)
+        WaitBits (1,:) uint8 = zeros(1, 0, "uint8")
+        % The bit Moving while a step is being computed.
         State (1,1) uint8 = 0
     end
 
@@ -98,7 +101,7 @@ classdef SliderStrip < handle
             obj.Codes = strings(1, 0);
             obj.Ranges = zeros(0, 2);
             obj.Last = zeros(1, 0);
-            obj.NextRow = 0;
+            obj.forget(numel(obj.WaitCodes));
             obj.append(codes(1));
             obj.build();
         end
@@ -347,6 +350,12 @@ classdef SliderStrip < handle
                 end
                 return
             end
+            % The box takes Inf, which no value of the plane may be.
+            if ~isfinite(v)
+                obj.showRow(k);
+                obj.Plane.say("Type a finite number.");
+                return
+            end
             if code == "t" && ~(v > 0)
                 obj.showRow(k);
                 obj.Plane.say("Type a positive number for T.");
@@ -373,10 +382,16 @@ classdef SliderStrip < handle
         function compute(obj, k, v, released)
             % Store the move and compute it, unless a step goes: the loop of
             % that step takes the newest one when it is done.
-            obj.NextRow = k;
-            obj.NextValue = v;
+            code = obj.Codes(k);
+            at = find(obj.WaitCodes == code, 1);
+            if isempty(at)
+                at = numel(obj.WaitCodes) + 1;
+                obj.WaitCodes(at) = code;
+                obj.WaitBits(at) = uint8(0);
+            end
+            obj.WaitValues(at) = v;
             if released
-                obj.State = bitor(obj.State, obj.Release);
+                obj.WaitBits(at) = bitor(obj.WaitBits(at), obj.Release);
             end
             if bitand(obj.State, obj.Moving) ~= 0
                 return
@@ -385,14 +400,13 @@ classdef SliderStrip < handle
             plane = obj.Plane;
             model = plane.Model;
             done = onCleanup(@() obj.rest());
-            while obj.NextRow > 0
-                row = obj.NextRow;
-                value = obj.NextValue;
-                release = bitand(obj.State, obj.Release) ~= 0;
-                obj.NextRow = 0;
-                obj.State = bitand(obj.State, bitcmp(obj.Release));
+            while ~isempty(obj.WaitCodes)
+                code = obj.WaitCodes(1);
+                value = obj.WaitValues(1);
+                release = bitand(obj.WaitBits(1), obj.Release) ~= 0;
+                obj.forget(1);
                 try
-                    obj.apply(row, value, release);
+                    obj.apply(code, value, release);
                 catch err
                     % Into the status line: an alert for every step of a
                     % drag would bury the window.
@@ -413,8 +427,7 @@ classdef SliderStrip < handle
             obj.sync();
         end
 
-        function apply(obj, k, v, release)
-            code = obj.Codes(k);
+        function apply(obj, code, v, release)
             if code == "t"
                 obj.Plane.dragT(v, release);
             elseif startsWith(code, "p:")
@@ -435,8 +448,15 @@ classdef SliderStrip < handle
             % The end of a move, however it ended.
             if isvalid(obj)
                 obj.State = uint8(0);
-                obj.NextRow = 0;
+                obj.forget(numel(obj.WaitCodes));
             end
+        end
+
+        function forget(obj, n)
+            % Drop the N oldest waiting moves.
+            obj.WaitCodes(1:n) = [];
+            obj.WaitValues(1:n) = [];
+            obj.WaitBits(1:n) = [];
         end
 
         function diagram(obj, k)
