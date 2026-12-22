@@ -352,6 +352,9 @@ infoError = "";
 compileRefusal = [];
 try
     [id, diag, msg] = phasecont.internal.gateway("model_from_ode", char(text));
+    % Frees id when this function ends early, by an error or by Ctrl+C, which a
+    % try block does not catch.
+    guard = onCleanup(@() freeScanned(id));
     if id == 0
         refusal = string(msg);
     end
@@ -378,10 +381,7 @@ if id ~= 0
     catch err
         infoError = string(err.message);
     end
-    try
-        phasecont.internal.gateway("free", id);
-    catch
-    end
+    delete(guard);
 end
 entries = {};
 if strlength(string(diag)) > 0
@@ -566,6 +566,16 @@ end
             F(end + 1) = struct("Rule", rid, "Line", rline, "Message", rmsg); %#ok<AGROW>
         end
     end
+end
+
+function freeScanned(id)
+% Frees the engine model id of a scan; 0 is a refused model.
+if id ~= 0
+    try
+        phasecont.internal.gateway("free", id);
+    catch
+    end
+end
 end
 
 function L = linesOf(nl, pos)
