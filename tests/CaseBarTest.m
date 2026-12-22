@@ -364,6 +364,16 @@ classdef CaseBarTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findall(fig, "Tag", "pc-case-bar"));
         end
 
+        function theMenusGoWithTheHost(testCase)
+            [bar, fig] = testCase.makeBar();
+            testCase.add(fig, struct("a", 1));
+            testCase.add(fig, struct("a", 2));
+            delete(bar.Panel.Parent);
+            testCase.verifyEmpty(findall(fig, "Type", "uicontextmenu"));
+            delete(bar);
+            testCase.verifyEmpty(findall(fig, "Type", "uicontextmenu"));
+        end
+
         function textThatIsNotARealNumberIsRefused(testCase)
             [bar, fig] = testCase.makeBar();
             testCase.add(fig, struct("a", 1));
@@ -392,6 +402,37 @@ classdef CaseBarTest < matlab.unittest.TestCase
             menu(fig, 1, "Replace with present values");
             testCase.verifyEqual(bar.cases(), before);
             testCase.verifySubstring(testCase.Said(end), "no parameters");
+        end
+
+        function aWideNameStaysInsideTheBar(testCase)
+            [bar, fig] = testCase.makeBar(480, 60);
+            wide = [string(repmat('W', 1, 12)), string(repmat('M', 1, 10)) + " = 1", ...
+                strjoin(repmat("long name", 1, 15))];
+            wide = [wide(1), "OMEGA = 100000, MU = 2", wide(2:end)];
+            bar.setCases(struct("Name", cellstr(wide), "Values", struct("a", 1)));
+            settle();
+            bar.relayout();
+            settle();
+            b = caseButtons(fig);
+            for k = 1:numel(b)
+                p = getpixelposition(b(k), true);
+                testCase.verifyLessThanOrEqual(p(1) + p(3), 481, wide(k));
+            end
+            % The whole name of a button that is cut short is in its tooltip.
+            testCase.verifySubstring(strjoin(string(b(4).Tooltip), newline), wide(4));
+        end
+
+        function aNewCaseIsScrolledIntoView(testCase)
+            [bar, fig] = testCase.makeBar(480, 60);
+            bar.setCases(struct("Name", cellstr("a = " + (1:30)), ...
+                "Values", struct("a", 1)));
+            settle();
+            outer = findall(fig, "Tag", "pc-case-rows");
+            testCase.assertGreaterThan(numel(outer.RowHeight), 2);
+            testCase.add(fig, struct("a", 77));
+            settle();
+            where = outer.ScrollableViewportLocation;
+            testCase.verifyLessThan(where(2), 1, "scrolled down");
         end
 
         function manyCasesWrapInRows(testCase)

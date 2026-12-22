@@ -54,6 +54,8 @@ classdef CaseBar < handle
         Values = cell(1, 0)
         Flags = zeros(1, 0, "uint8")
         Buttons = gobjects(1, 0)
+        % The context menus, children of the figure and not of the panel.
+        Menus = gobjects(1, 0)
         NextId = 1
         Base = []
         % The parameter names of the model (a string row, which may be
@@ -73,7 +75,6 @@ classdef CaseBar < handle
         % Pixels.
         RowPixels = 26
         Gap = 4
-        CharWidth = 6.2
         ButtonMargin = 16
         AddWidth = 56
         FieldWidth = 150
@@ -99,6 +100,9 @@ classdef CaseBar < handle
             % The event fires in a window on screen; the other methods also
             % look at the width.
             obj.Panel.SizeChangedFcn = @(~, ~) act(obj, @(o) o.relayout());
+            % The menus of the buttons go with the panel, also when the host
+            % is deleted before the bar.
+            obj.Panel.DeleteFcn = @(~, ~) act(obj, @(o) o.dropMenus());
             obj.Rows = uigridlayout(obj.Panel, [1 1], ColumnWidth = {'1x'}, ...
                 RowHeight = {obj.RowPixels}, RowSpacing = obj.Gap, ...
                 Padding = [0 0 0 0], Scrollable = "on", Tag = "pc-case-rows");
@@ -183,9 +187,7 @@ classdef CaseBar < handle
         end
 
         function delete(obj)
-            for k = 1:numel(obj.Buttons)
-                deleteMenu(obj.Buttons(k));
-            end
+            obj.dropMenus();
             if ~isempty(obj.Panel) && isvalid(obj.Panel)
                 delete(obj.Panel);
             end
@@ -205,6 +207,10 @@ classdef CaseBar < handle
         function tf = alive(obj)
             tf = isvalid(obj) && ~isempty(obj.Panel) && isvalid(obj.Panel) ...
                 && isvalid(obj.Rows);
+        end
+
+        function dropMenus(obj)
+            delete(obj.Menus(isvalid(obj.Menus)));
         end
 
         function say(obj, text)
@@ -227,6 +233,10 @@ classdef CaseBar < handle
             obj.append(name, v);
             obj.Present = v;
             obj.refresh();
+            % The new button is last: show its row when the rows scroll.
+            if numel(obj.Rows.RowHeight) > 2
+                scroll(obj.Rows, "bottom");
+            end
             obj.say("Stored the case """ + name + """.");
         end
 
@@ -379,10 +389,13 @@ classdef CaseBar < handle
             obj.Values{end+1} = values;
             obj.Flags(end+1) = 0;
             obj.Buttons(end+1) = b;
+            obj.Menus(end+1) = menu;
         end
 
         function remove(obj, k)
-            deleteMenu(obj.Buttons(k));
+            if isvalid(obj.Menus(k))
+                delete(obj.Menus(k));
+            end
             if isvalid(obj.Buttons(k))
                 delete(obj.Buttons(k));
             end
@@ -391,6 +404,7 @@ classdef CaseBar < handle
             obj.Values(k) = [];
             obj.Flags(k) = [];
             obj.Buttons(k) = [];
+            obj.Menus(k) = [];
             obj.Plan = {};
         end
 
@@ -423,6 +437,10 @@ classdef CaseBar < handle
                 for n = own
                     tip(end+1) = n + " = " + sprintf("%.6g", v.(n)); %#ok<AGROW>
                 end
+                % A name wider than the bar is cut on its button.
+                if textPixels(obj.Names(k)) + obj.ButtonMargin > obj.measure() - obj.ScrollBar
+                    tip = [obj.Names(k), tip]; %#ok<AGROW>
+                end
                 if grey
                     b.FontColor = [0.5 0.5 0.5];
                     tip(end+1) = "not all of these are parameters of the model"; %#ok<AGROW>
@@ -446,8 +464,8 @@ classdef CaseBar < handle
         function w = widths(obj)
             % The estimated width of each case in a row. 'fit' columns give
             % each button its exact width; the estimate only says where to
-            % wrap, so it is on the large side.
-            w = obj.CharWidth*strlength(obj.Names) + obj.ButtonMargin;
+            % wrap and which names are too wide, so it is on the large side.
+            w = textPixels(obj.Names) + obj.ButtonMargin;
             w(bitand(obj.Flags, obj.Renaming) ~= 0) = ...
                 obj.FieldWidth + obj.OkWidth + obj.Gap;
         end
@@ -476,11 +494,15 @@ classdef CaseBar < handle
             width = obj.measure();
             obj.Width = width;
             plan = obj.wrap(width);
+            limit = width;
             if numel(plan) > 2
-                plan = obj.wrap(width - obj.ScrollBar);
+                limit = width - obj.ScrollBar;
+                plan = obj.wrap(limit);
             end
             renaming = bitand(obj.Flags, obj.Renaming) ~= 0;
-            key = [plan, {renaming, strlength(obj.Names)}];
+            % A button that is wider than the bar gets the width of the bar.
+            cut = obj.widths() > limit & ~renaming;
+            key = [plan, {renaming, strlength(obj.Names), cut*limit}];
             if isequal(key, obj.Plan)
                 return
             end
@@ -519,7 +541,13 @@ classdef CaseBar < handle
                     else
                         put(obj.Buttons(k), line, numel(cells) + 1);
                         obj.Buttons(k).Visible = "on";
-                        cells = [cells, {'fit'}]; %#ok<AGROW>
+                        if cut(k)
+                            obj.Buttons(k).HorizontalAlignment = "left";
+                            cells = [cells, {limit}]; %#ok<AGROW>
+                        else
+                            obj.Buttons(k).HorizontalAlignment = "center";
+                            cells = [cells, {'fit'}]; %#ok<AGROW>
+                        end
                     end
                 end
                 line.ColumnWidth = [cells, {'1x'}];
@@ -564,9 +592,19 @@ component.Layout.Row = 1;
 component.Layout.Column = column;
 end
 
-function deleteMenu(button)
-if isvalid(button) && ~isempty(button.ContextMenu) && isvalid(button.ContextMenu)
-    delete(button.ContextMenu);
+function w = textPixels(names)
+% An estimate of the width in pixels of each of NAMES in the font of a
+% button, on the large side: narrow, small, capital and wide characters.
+w = zeros(size(names));
+for k = 1:numel(names)
+    s = char(names(k));
+    each = repmat(6.8, size(s));
+    each(isstrprop(s, "upper") | s == 'w') = 9;
+    each(ismember(s, ' ftrI()[]{}/\-')) = 4.5;
+    each(ismember(s, 'ijl|.,:;!''')) = 3.5;
+    each(ismember(s, 'WMm@%')) = 11.5;
+    each(s > 591) = 12;
+    w(k) = sum(each);
 end
 end
 
