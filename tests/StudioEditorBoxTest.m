@@ -106,6 +106,82 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Model.Init, [1; -0.5]);
         end
 
+        % ---- initial values typed with the equations (43) ----
+
+        function initialValuesInTheEquationsBoxAreRead(testCase)
+            app = testCase.oscillator();
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"; "init y=1/4"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Init, [1; 0.25]);
+            testCase.verifySubstring(app.Status, ...
+                "Initial values from the Equations box: x = 1, y = 0.25.");
+            % The same value in both boxes is one value.
+            app.setInitial("X = 1");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Init, [1; 0.25]);
+            % A case variant and the i and ic spellings.
+            app.setInitial("");
+            app.setEquations(["x' = y"; "y' = -x"; "i X=2, Y(0)=3"]);
+            testCase.verifyFalse(app.check());
+            app.setEquations(["x' = y"; "y' = -x"; "ic X=2 Y=3"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Init, [2; 3]);
+        end
+
+        function twoDifferentInitialValuesAreADiagnostic(testCase)
+            app = testCase.oscillator();
+            testCase.verifyTrue(app.check());
+            good = app.Model;
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"]);
+            app.setInitial("x = 2");
+            testCase.verifyFalse(app.check());
+            testCase.verifySameHandle(app.Model, good);
+            d = app.Diagnostics(1);
+            testCase.verifyEqual(d.Id, "phasecont:model:ambiguousInit");
+            testCase.verifyEqual(d.Line, 3);
+            testCase.verifySubstring(d.Message, "x");
+            app.setInitial("");
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"; "x(0) = 2"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:model:ambiguousInit");
+            testCase.verifyEqual(app.Diagnostics(1).Line, 4);
+            % A value that is not arithmetic names its line.
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = a"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "line 3");
+        end
+
+        function aLineNumberStaysAfterTheInitialValueLines(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["x(0) = 1"; "x' = -q*x"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Line, 2);
+        end
+
+        function theScriptBuildersAreUnchanged(testCase)
+            testCase.verifyError(@() phasecont.Model.fromEquations( ...
+                "x' = -x" + newline + "init x=1"), "phasecont:model:initInText");
+            testCase.verifyError(@() phasecont.Model.fromEquations("x' = -x", ...
+                Init = struct(X = 1)), "phasecont:model:missingInit");
+        end
+
+        % ---- initial value names without case (21) ----
+
+        function initialNamesIgnoreCaseAndOthersNameTheVariables(testCase)
+            app = testCase.oscillator();
+            app.setInitial("X = 1, Y = 0");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Init, [1; 0]);
+            app.setInitial("z = 1");
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:model:unknownInit");
+            testCase.verifySubstring(app.Diagnostics(1).Message, "z");
+            testCase.verifySubstring(app.Diagnostics(1).Message, "x, y");
+            app.setInitial("x = 1, X = 2");
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:model:duplicateName");
+        end
+
     end
 
     methods

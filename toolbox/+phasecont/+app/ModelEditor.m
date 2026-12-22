@@ -27,7 +27,10 @@ classdef ModelEditor < handle
     % Initial values are optional on the Equations and Table tabs: a state
     % without one builds, Model.Init holds NaN for it and the status line
     % names it. An initial value for a name that is not a state is a
-    % diagnostic. A .ode text (Source tab) with no init line for a state
+    % diagnostic. Names are matched without case. On the Equations tab an
+    % init line or x(0) = 1 among the equations gives initial values too;
+    % two different values for one state are a diagnostic. A .ode text
+    % (Source tab) with no init line for a state
     % starts that state at 0.
     %
     % Open file reads .ode, .xml and .sbml (SBML) and .m (a MATLAB function
@@ -87,6 +90,10 @@ classdef ModelEditor < handle
         % The names in the Initial values box at the last build of the
         % Equations tab, for the hint on an undeclared name.
         InitNames (:,1) string = strings(0, 1)
+        % The initial values that the last build of the Equations tab took
+        % from the equations: names, values and lines.
+        Typed (1,1) struct = struct("names", strings(0, 1), ...
+            "values", zeros(0, 1), "lines", zeros(0, 1))
         % True from Open file until the plane has taken the file's model.
         Fresh (1,1) logical = false
     end
@@ -204,6 +211,8 @@ classdef ModelEditor < handle
             % problems and Model and Source keep their last good values. OK
             % tells which happened.
             try
+                app.Typed.names = strings(0, 1);
+                app.Typed.values = zeros(0, 1);
                 m = app.build();
             catch err
                 if ~startsWith(string(err.identifier), "phasecont:")
@@ -231,6 +240,11 @@ classdef ModelEditor < handle
             open = m.Variables(isnan(m.Init));
             if ~isempty(open)
                 status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            typed = app.Typed;
+            if app.Tab == "Equations" && ~isempty(typed.names)
+                status = status + " Initial values from the Equations box: " ...
+                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
             end
             app.setStatus(status);
             app.shareModel(m);
@@ -395,9 +409,12 @@ classdef ModelEditor < handle
                     end
                     par = parseAssignments(app.lines(app.Ui.Par), "Parameters");
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
+                    [eq, typed] = liftInitialValues(eq);
+                    ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
                     m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
                         Init = ini, Name = "equations.ode");
+                    app.Typed = typed;
                 case "Table"
                     [states, sRows] = tableFrom(app.Ui.States.Data, ...
                         ["Name" "Rhs" "Init"], [false false true]);
@@ -455,7 +472,15 @@ classdef ModelEditor < handle
                     tok = regexp(parts(k), '^.*?:(\d+):(\d+):\s*(.*)$', ...
                         "tokens", "once");
                 end
-                if isempty(tok)
+                of = [];
+                if id == "phasecont:model:ambiguousInit"
+                    of = regexp(parts(k), '^Equations, line (\d+):\s*(.*)$', ...
+                        "tokens", "once");
+                end
+                if ~isempty(of)
+                    one = struct("Line", str2double(of{1}), "Column", NaN, ...
+                        "Message", string(of{2}), "Id", id);
+                elseif isempty(tok)
                     one = struct("Line", NaN, "Column", NaN, ...
                         "Message", parts(k), "Id", id);
                 else
@@ -878,6 +903,55 @@ w = w(w ~= "");
 w = w(:);
 end
 
+function [eq, typed] = liftInitialValues(eq)
+% The initial values that are written with the equations: an init line (also
+% i and ic) and a line of x(0) = value. Those lines are left empty, so the
+% line numbers of the rest do not move, and TYPED holds their names, values
+% and lines. A line after done is not read, as in a .ode file.
+names = strings(0, 1);
+values = zeros(0, 1);
+at = zeros(0, 1);
+for k = 1:numel(eq)
+    if ~isempty(regexpi(eq(k), '^\s*d(one)?\s*(#.*)?$', 'once'))
+        break
+    end
+    rest = regexpi(eq(k), '^\s*(?:i|ic|init)\s+([A-Za-z_].*)$', "tokens", "once");
+    if ~isempty(rest)
+        [n, v] = phasecont.internal.readAssignments(rest, "Equations", false, k);
+    elseif ~isempty(regexp(eq(k), '^\s*[A-Za-z_]\w*\s*\(\s*0\s*\)\s*=', "once"))
+        [n, v] = phasecont.internal.readAssignments(eq(k), "Equations", true, k);
+    else
+        continue
+    end
+    names = [names; n]; %#ok<AGROW>
+    values = [values; v]; %#ok<AGROW>
+    at = [at; repmat(k, numel(n), 1)]; %#ok<AGROW>
+    eq(k) = "";
+end
+typed = struct("names", names, "values", values, "lines", at);
+end
+
+function ini = addInitialValues(ini, typed)
+% INI with the values of the equation lines. Names are matched without case,
+% as the engine reads them. The same value twice is one value; two
+% different values are a diagnostic, not a choice.
+from = strings(numel(fieldnames(ini)), 1);
+from(:) = "in the Initial values box";
+for k = 1:numel(typed.names)
+    names = string(fieldnames(ini));
+    same = find(strcmpi(names, typed.names(k)), 1);
+    if isempty(same)
+        ini.(typed.names(k)) = typed.values(k);
+        from(end+1, 1) = "on line " + typed.lines(k); %#ok<AGROW>
+    elseif ini.(names(same)) ~= typed.values(k)
+        error("phasecont:model:ambiguousInit", ...
+            "Equations, line %d: %s has two initial values, %g here and %g %s. Keep one.", ...
+            typed.lines(k), typed.names(k), typed.values(k), ...
+            ini.(names(same)), from(same));
+    end
+end
+end
+
 function s = parseAssignments(lines, label)
 % A struct from the lines of a value box. readAssignments reads the form of
 % the entries and their constant arithmetic; a name is listed once.
@@ -885,7 +959,9 @@ function s = parseAssignments(lines, label)
     label == "Initial values");
 s = struct();
 for k = 1:numel(names)
-    if isfield(s, names(k))
+    % An initial value belongs to a variable, and those differ in case only
+    % in one of them.
+    if isfield(s, names(k)) || (label == "Initial values" && any(strcmpi(fieldnames(s), names(k))))
         error("phasecont:model:duplicateName", ...
             "%s: the name %s is listed more than once.", label, names(k));
     end
