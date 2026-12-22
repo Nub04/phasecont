@@ -323,6 +323,7 @@ fn locate_one(
 /// nearby, a step is longer than the step being searched, the corrector fails, the point
 /// leaves the step, or the iteration does not converge. Only a cancel or a recursion cap
 /// error is an `Err`.
+#[allow(clippy::too_many_arguments)]
 fn refine_zero(
     p: &mut dyn Problem,
     st: &Step,
