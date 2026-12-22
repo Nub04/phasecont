@@ -290,6 +290,10 @@ classdef PhasePlane < handle
         % The trajectories of the last Run from the start values, which a
         % drag of an initial value computes again.
         InitialRuns (1,:) cell = cell(1, 0)
+        % The widgets of the side column: a phasecont.app.TraceDetView and a
+        % phasecont.app.OrbitPanel.
+        TraceView = []
+        Orbits = []
     end
 
     properties (Constant, Access = private)
@@ -308,6 +312,14 @@ classdef PhasePlane < handle
         StatusHeight = 130
         % Least pixel height the note and status text keeps under the controls.
         MinTextHeight = 40
+        % Heights of the line of equations and of the row of buttons, and the
+        % pixels one character of that line takes at the most.
+        HeadingHeight = 18
+        ButtonHeight = 26
+        CharPixels = 6.5
+        % A check of closed orbits that took longer than this is not made
+        % again during a slider drag, only when the slider is let go.
+        DragCheckSeconds = 0.03
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
@@ -412,6 +424,7 @@ classdef PhasePlane < handle
             msg = msg + app.tellPanels("params");
             app.setStatus(msg);
             app.updateEquilibria(false);
+            app.checkOrbits(false);
         end
 
         function app = PhasePlane(source, options)
@@ -489,6 +502,7 @@ classdef PhasePlane < handle
                 app.setStatus("Click in the plot to start a run.");
             end
             app.updateEquilibria(false);
+            app.takeCases(appFields);
             app.openTimeTab();
         end
 
@@ -674,6 +688,7 @@ classdef PhasePlane < handle
             msg = msg + app.tellPanels("params");
             app.setStatus(msg);
             app.updateEquilibria(false);
+            app.checkOrbits(false);
         end
 
         function setSlice(app, name, value)
@@ -1041,8 +1056,18 @@ classdef PhasePlane < handle
             items = [app.Items, app.diagramBranches()];
             s = phasecont.Session(app.Model, items);
             save(s, file);
+            settings = struct();
             if app.Coordinates ~= "euclidean" || app.Grid ~= "none"
-                phasecont.internal.sessionCodec.appendApp(file, app.appFields());
+                settings = app.appFields();
+            end
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                cases = app.Studio.casesToSave();
+                if ~isempty(cases)
+                    settings.cases = cases;
+                end
+            end
+            if ~isempty(fieldnames(settings))
+                phasecont.internal.sessionCodec.appendApp(file, settings);
             end
             app.setStatus(sprintf("Saved %d items to %s.", numel(items), file));
         end
@@ -1087,6 +1112,8 @@ classdef PhasePlane < handle
             app.handBranches();
             app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
+            app.takeCases(phasecont.internal.sessionCodec.readApp(file));
+            app.checkOrbits(false);
             app.openTimeTab();
         end
 
@@ -1147,6 +1174,7 @@ classdef PhasePlane < handle
         function delete(app)
             % Close the window and free a model that the app loaded itself.
             app.stopLimWatch();
+            app.dropWidgets();
             app.dropStudio();
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
                 delete(app.Model);
@@ -1959,7 +1987,124 @@ classdef PhasePlane < handle
                 app.Ui.Status.Text = char(text);
                 app.Ui.Status.Tooltip = char(text);
                 app.fitRows();
+                app.mirrorStatus();
             end
+        end
+
+        function mirrorStatus(app)
+            % The status of the plane is in the folded settings, so it goes
+            % to the status line of the window as well.
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st) && ~st.settingsOpen() && ~isempty(st.Figure) ...
+                    && isvalid(st.Figure) && app.Status ~= ""
+                st.setStatus(app.Status);
+            end
+        end
+
+        function takeCases(app, f)
+            % The cases of a session file (F, from readApp) go to the bar of
+            % the window; a file without them leaves the bar as it is.
+            if isstruct(f) && isfield(f, "cases") && ~isempty(app.Studio) && isvalid(app.Studio)
+                note = app.Studio.loadCases(f.cases);
+                if note ~= ""
+                    app.setStatus(app.Status + " " + note);
+                end
+            end
+        end
+
+        % ---- the side column ----
+
+        function P = orbitAxesPoints(app, P)
+            % Model states (2-by-K, in the order of the variables) as points
+            % of the axes.
+            if app.XIndex == 2
+                P = P([2 1], :);
+            end
+        end
+
+        function w = orbitWindow(app)
+            % The window in the order of the variables, or [] where the axes
+            % do not show the variables themselves.
+            w = [];
+            if app.Coordinates == "euclidean" && numel(app.Model.Variables) == 2
+                w = app.Window;
+                if app.XIndex == 2
+                    w = w([3 4 1 2]);
+                end
+            end
+        end
+
+        function ax = orbitAxes(app)
+            % The axes the closed-orbit marks go on, or [].
+            ax = [];
+            if app.Coordinates == "euclidean" && app.ZIndex == 0 && app.View == "ode"
+                ax = app.Axes;
+            end
+        end
+
+        function orbitStatus(app, text)
+            if isempty(app.orbitAxes())
+                text = text + " Marks are drawn in the 2D euclidean view only.";
+            end
+            app.setStatus(text);
+        end
+
+        function redrawOrbits(app)
+            if ~isempty(app.Orbits) && isvalid(app.Orbits)
+                app.Orbits.redraw();
+            end
+        end
+
+        function checkOrbits(app, dragging)
+            % The model or a parameter changed. In a drag a check that takes
+            % long waits for the release.
+            panel = app.Orbits;
+            if isempty(panel) || ~isvalid(panel)
+                return
+            end
+            if dragging && ~isempty(panel.Result) && ~(panel.LastSeconds < app.DragCheckSeconds)
+                return
+            end
+            panel.refresh();
+        end
+
+        function showTraceDet(app, c)
+            % C holds the classify result of every point of the Points list,
+            % or [] where it has none. The view names them P1, P2, ...
+            view_ = app.TraceView;
+            if isempty(view_) || ~isvalid(view_)
+                return
+            end
+            what = "equilibria";
+            if app.Model.IsMap
+                what = "fixed points";
+            end
+            ok = find(~cellfun(@isempty, c));
+            why = "";
+            if numel(app.Model.Variables) ~= 2
+                why = "The T-D view needs a model with two variables.";
+            elseif ~app.Model.Autonomous
+                why = "The T-D view needs a model that does not use t.";
+            elseif ~app.EquilibriaOn
+                why = "Turn on Find equilibria (under More) to see the points here.";
+            elseif isempty(ok)
+                why = "No " + what + " in the window.";
+            end
+            if why ~= ""
+                view_.showNote(why);
+            else
+                view_.show("P" + ok, [c{ok}], app.Model.IsMap);
+            end
+        end
+
+        function dropWidgets(app)
+            for w = {app.TraceView, app.Orbits}
+                if ~isempty(w{1}) && isvalid(w{1})
+                    delete(w{1});
+                end
+            end
+            app.TraceView = [];
+            app.Orbits = [];
         end
 
         function report(app, err)
@@ -2205,19 +2350,20 @@ classdef PhasePlane < handle
         end
 
         function fillAutoTable(app)
-            % The list in the left panel: the two plotted coordinates and
-            % the type of each point.
+            % The list of the Points panel: the plotted coordinates and the
+            % type of each point. The classify results also go to the T-D
+            % view.
             tbl = app.Ui.AutoTable;
             idx = app.plottedIndices();
             nc = numel(idx);
             names = cellstr(app.Model.Variables(idx));
             tbl.ColumnName = [names(:).', {'Type'}];
             if nc == 3
-                tbl.ColumnWidth = {55, 55, 55, 'auto'};
+                tbl.ColumnWidth = {40, 40, 40, 'auto'};
             elseif nc == 1
-                tbl.ColumnWidth = {70, 'auto'};
+                tbl.ColumnWidth = {50, 'auto'};
             else
-                tbl.ColumnWidth = {70, 70, 'auto'};
+                tbl.ColumnWidth = {50, 50, 'auto'};
             end
             % The list shows only when the search applies (not on a
             % cobweb, not for a model that uses t).
@@ -2225,12 +2371,18 @@ classdef PhasePlane < handle
             others = setdiff(1:numel(app.Model.Variables), idx, "stable");
             k = numel(app.AutoEquilibria);
             data = cell(k, nc + 1);
+            found = cell(1, k);
             for j = 1:k
                 pt = app.AutoEquilibria(j);
                 for c = 1:nc
                     data{j, c} = pt.U(idx(c));
                 end
-                type = app.autoTypeOf(pt);
+                found{j} = classifyOrEmpty(pt);
+                if isempty(found{j})
+                    type = "equilibrium";
+                else
+                    type = found{j}.Type;
+                end
                 if ~isempty(others)
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
@@ -2241,6 +2393,7 @@ classdef PhasePlane < handle
             end
             data = [data; app.singularRows(idx, nc)];
             tbl.Data = data;
+            app.showTraceDet(found);
         end
 
         % ---- coordinates and guide grids (1.0.2) ----
@@ -2976,6 +3129,9 @@ classdef PhasePlane < handle
             app.redrawItems();
             app.drawAuto();
             app.drawMoved();
+            if ~isempty(app.TraceView) && isvalid(app.TraceView)
+                app.TraceView.refreshTheme();
+            end
         end
 
         function redrawItems(app)
@@ -3189,6 +3345,12 @@ classdef PhasePlane < handle
         end
 
         function redrawBackground(app)
+            app.drawBackground();
+            % The nullclines go to the bottom of the axes, over the marks.
+            app.redrawOrbits();
+        end
+
+        function drawBackground(app)
             ax = app.Axes;
             app.syncView();
             ax.XLim = app.Window(1:2);
@@ -3438,12 +3600,13 @@ classdef PhasePlane < handle
             host = app.Studio.claim("Plane", app);
             root = host.Grid;
             root.ColumnWidth = {app.Studio.sideWidth(), "1x"};
+            root.RowHeight{1} = app.HeadingHeight + 2 + app.ButtonHeight;
             % The column has two parts: the controls (rows 1 to 18, which fit the
             % height the plane leaves at 1100 x 700 in every coordinate
             % system) and, under them, the note and status text, which has its
             % own scroll bar when the text is longer than the room left.
             colg = uigridlayout(root, [2 1]);
-            colg.Layout.Row = [1 2];
+            colg.Layout.Row = [1 4];
             colg.Layout.Column = 1;
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
@@ -3474,7 +3637,7 @@ classdef PhasePlane < handle
             ui.TRow = uigridlayout(left, [1 4], Padding = [0 0 0 0]);
             ui.TRow.ColumnSpacing = 2;
             ui.TField = uieditfield(ui.TRow, "text", Tag = "pc-t-field", ...
-                ValueChangedFcn = @(~, ~) app.onTChanged());
+                ValueChangedFcn = @(src, ~) app.onTChanged(src));
             ui.TMark = uilabel(ui.TRow, Text = "(default)", FontSize = 10, Tag = "pc-t-default");
             ui.THalf = uibutton(ui.TRow, Text = "1/2", Tag = "pc-t-half", ...
                 ButtonPushedFcn = @(~, ~) app.onScaleT(0.5));
@@ -3598,7 +3761,9 @@ classdef PhasePlane < handle
             ui.Left = left;
             ui.ColumnGrid = colg;
             ui.TextGrid = textGrid;
+            ui = app.buildButtons(ui, root);
             ui = app.buildStrip(ui, host.Strip);
+            ui.SliderHost = host.Sliders;
 
             % The axes sit in the 2D tab; the 3D view moves them to the 3D tab.
             host.Tab3D.RowHeight = {"1x", 26};
@@ -3634,20 +3799,60 @@ classdef PhasePlane < handle
             app.Axes = ax;
             app.Sliders = phasecont.app.SliderStrip(app);
             app.fitStrip();
+            app.TraceView = phasecont.app.TraceDetView(host.SideTD);
+            app.Orbits = phasecont.app.OrbitPanel(host.SideOrbit, ...
+                Model = @() app.Model, Params = @() app.Params, ...
+                Window = @() app.orbitWindow(), Axes = @() app.orbitAxes(), ...
+                Status = @(text) app.orbitStatus(text), ...
+                ToAxes = @(P) app.orbitAxesPoints(P));
             app.Studio.applyLayout();
+        end
+
+        function ui = buildButtons(app, ui, root)
+            % Above the sliders: the equations (or the name of the model) and
+            % the row of buttons.
+            bar = uigridlayout(root, [2 1], Padding = [0 0 0 0], RowSpacing = 2, ...
+                Tag = "pc-buttons");
+            bar.Layout.Row = 1;
+            bar.Layout.Column = 2;
+            bar.RowHeight = {app.HeadingHeight, app.ButtonHeight};
+            ui.Heading = uilabel(bar, Text = "", Tag = "pc-equations", Interpreter = "none");
+            row = uigridlayout(bar, [1 7], Padding = [0 0 0 0], ColumnSpacing = 4);
+            row.Layout.Row = 2;
+            row.RowHeight = {"1x"};
+            row.ColumnWidth = {76, 56, 70, 46, 36, 50, "1x"};
+            ui.NullBtn = uibutton(row, "state", Text = "Nullclines", Tag = "pc-btn-nullclines", ...
+                Tooltip = "Draw the curves where a right-hand side is zero.", ...
+                ValueChangedFcn = @(src, ~) app.onNullButton(src));
+            ui.ArrowBtn = uibutton(row, "state", Text = "Arrows", Tag = "pc-btn-arrows", ...
+                Tooltip = "Draw the direction field.", ...
+                ValueChangedFcn = @(src, ~) app.onArrowButton(src));
+            ui.BackBtn = uibutton(row, "state", Text = "Backward", Tag = "pc-btn-backward", ...
+                Tooltip = "On: runs go both ways in time (Direction Both). Off: forward only.", ...
+                ValueChangedFcn = @(src, ~) app.onBackButton(src));
+            ui.ClearBtn = uibutton(row, Text = "Clear", Tag = "pc-btn-clear", ...
+                Tooltip = "Remove the runs and points.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.clear()));
+            ui.Fit = uibutton(row, Text = "Fit", Tag = "pc-fit-window", ...
+                Tooltip = "Set the window to the runs and equilibria on screen.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.fitWindow()));
+            ui.MoreBtn = uibutton(row, "state", Text = "More", Tag = "pc-more", ...
+                ValueChangedFcn = @(src, ~) app.onMore(src));
+            ui.Bar = bar;
         end
 
         function ui = buildStrip(app, ui, host)
             % The strip under the plot tabs: a column of rows. Row 1 is the
-            % start row: a field per plotted variable, Run and Fit. Each row
-            % is a grid of its own.
+            % start row: a field per plotted variable, Run, and T with its
+            % two buttons. T and its buttons are a grid of their own, which
+            % takes a row of its own when the plot is too narrow (fitStart).
             strip = uigridlayout(host, [1 1], Padding = [0 0 0 0]);
             strip.RowHeight = {26};
             strip.RowSpacing = 2;
-            row = uigridlayout(strip, [1 10], Padding = [0 0 0 0]);
+            row = uigridlayout(strip, [1 9], Padding = [0 0 0 0]);
             row.Layout.Row = 1;
             row.RowHeight = {"1x"};
-            row.ColumnSpacing = 4;
+            row.ColumnSpacing = 3;
             tip = "Start values of Run. A click in the plot takes its own point instead.";
             place(uilabel(row, Text = "Start", Tooltip = tip), 1, 1);
             for k = 1:3
@@ -3664,11 +3869,26 @@ classdef PhasePlane < handle
                 + "A click in the plot starts from the point you click.", ...
                 ButtonPushedFcn = @(~, ~) app.onRunInitial());
             place(ui.Run, 1, 8);
-            ui.Fit = uibutton(row, Text = "Fit", Tag = "pc-fit-window", ...
-                Tooltip = "Set the window to the runs and equilibria on screen.", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.fitWindow()));
-            place(ui.Fit, 1, 9);
-            place(uilabel(row, Text = "or click in the plot", Tooltip = tip), 1, 10);
+            group = uigridlayout(row, [1 5], Padding = [0 0 0 0]);
+            place(group, 1, 9);
+            group.RowHeight = {"1x"};
+            group.ColumnSpacing = 3;
+            ui.TStartLabel = uilabel(group, Text = "T", HorizontalAlignment = "right", ...
+                Tag = "pc-t-start-label");
+            place(ui.TStartLabel, 1, 1);
+            ui.TStart = uieditfield(group, "text", Tag = "pc-t-start", ...
+                ValueChangedFcn = @(src, ~) app.onTChanged(src));
+            place(ui.TStart, 1, 2);
+            ui.TStartMark = uilabel(group, Text = "(default)", FontSize = 10, ...
+                Tag = "pc-t-start-default");
+            place(ui.TStartMark, 1, 3);
+            ui.TStartHalf = uibutton(group, Text = "1/2", Tag = "pc-t-start-half", ...
+                ButtonPushedFcn = @(~, ~) app.onScaleT(0.5));
+            place(ui.TStartHalf, 1, 4);
+            ui.TStartDouble = uibutton(group, Text = "x2", Tag = "pc-t-start-double", ...
+                ButtonPushedFcn = @(~, ~) app.onScaleT(2));
+            place(ui.TStartDouble, 1, 5);
+            ui.TGroup = group;
             ui.Strip = strip;
             ui.StartRow = row;
         end
@@ -3680,7 +3900,7 @@ classdef PhasePlane < handle
             if app.oneAxis()
                 idx = app.XIndex;
             end
-            widths = {"fit", 0, 0, 0, 0, 0, 0, 50, 40, "1x"};
+            widths = {"fit", 0, 0, 0, 0, 0, 0, 44, ui.StartRow.ColumnWidth{9}};
             for k = 1:3
                 on = k <= numel(idx);
                 ui.StartLabel(k).Visible = on;
@@ -3697,12 +3917,52 @@ classdef PhasePlane < handle
                     end
                     ui.StartField(k).Value = v;
                     widths{2 * k} = "fit";
-                    widths{2 * k + 1} = 70;
+                    widths{2 * k + 1} = 54;
                 else
                     ui.StartField(k).UserData = "";
                 end
             end
             ui.StartRow.ColumnWidth = widths;
+            app.fitStart();
+        end
+
+        function fitStart(app)
+            % The widths of T and its buttons, and their place: beside Run,
+            % or in a row of their own when the plot is too narrow for one.
+            if isempty(app.Studio) || ~isvalid(app.Studio) || ~isfield(app.Ui, "TGroup") ...
+                    || ~isvalid(app.Ui.TGroup)
+                return
+            end
+            ui = app.Ui;
+            mark = 0;
+            if isempty(app.T) && ~isempty(app.runTime())
+                mark = 48;
+            end
+            ui.TGroup.ColumnWidth = {12, 54, mark, 30, 30};
+            group = 12 + 54 + mark + 30 + 30 + 4 * ui.TGroup.ColumnSpacing;
+            % "Start" and Run, a label and a field per variable, T, and the
+            % gaps between the nine columns.
+            need = 32 + 44 + group + 8 * ui.StartRow.ColumnSpacing;
+            for k = 1:3
+                name = ui.StartField(k).UserData;
+                if ~isempty(name) && name ~= ""
+                    need = need + ceil(strlength(ui.StartLabel(k).Text) * app.CharPixels) + 4 + 54;
+                end
+            end
+            strip = ui.Strip;
+            own = need > app.Studio.plotWidth();
+            if own && ui.TGroup.Parent ~= strip
+                strip.RowHeight = {26, 26};
+                ui.TGroup.Parent = strip;
+                place(ui.TGroup, 2, 1);
+            elseif ~own && ui.TGroup.Parent ~= ui.StartRow
+                ui.TGroup.Parent = ui.StartRow;
+                place(ui.TGroup, 1, 9);
+                strip.RowHeight = {26};
+            end
+            % Column 9 of the start row holds T while it is beside Run.
+            ui.StartRow.ColumnWidth{9} = group * ~own;
+            app.Studio.setStripHeight(gridHeight(strip));
         end
 
         function dropStudio(app)
@@ -3760,15 +4020,22 @@ classdef PhasePlane < handle
             ui.TField.Tooltip = char(tip);
             ui.TLabel.Tooltip = char(tip);
             ui.TMark.Tooltip = char(tip);
-            ui.THalf.Enable = ~isempty(T);
-            ui.TDouble.Enable = ~isempty(T);
+            name = "T";
             if m.IsMap
-                ui.THalf.Tooltip = 'Half the N; the runs on screen are computed again.';
-                ui.TDouble.Tooltip = 'Twice the N; the runs on screen are computed again.';
-            else
-                ui.THalf.Tooltip = 'Half the T; the runs on screen are computed again.';
-                ui.TDouble.Tooltip = 'Twice the T; the runs on screen are computed again.';
+                name = "N";
             end
+            for h = [ui.THalf ui.TStartHalf]
+                h.Enable = ~isempty(T);
+                h.Tooltip = char("Half the " + name + "; the runs on screen are computed again.");
+            end
+            for h = [ui.TDouble ui.TStartDouble]
+                h.Enable = ~isempty(T);
+                h.Tooltip = char("Twice the " + name + "; the runs on screen are computed again.");
+            end
+            ui.TStart.Tooltip = char(tip);
+            ui.TStartLabel.Tooltip = char(tip);
+            ui.TStartMark.Tooltip = char(tip);
+            ui.TStartLabel.Text = char(name);
             ui.DirDrop.Value = char(app.Direction);
             ui.ModeDrop.Value = char(app.ClickMode);
             ui.XLo.Value = app.Window(1);
@@ -3815,6 +4082,12 @@ classdef PhasePlane < handle
             end
             ui.FieldBox.Value = app.FieldOn;
             ui.NullBox.Value = app.NullclinesOn;
+            ui.ArrowBtn.Value = app.FieldOn;
+            ui.NullBtn.Value = app.NullclinesOn;
+            ui.BackBtn.Value = app.Direction ~= "Forward";
+            ui.MoreBtn.Value = app.Studio.settingsOpen();
+            ui.MoreBtn.Tooltip = char(strjoin(["Axes, window, coordinates, grid and click mode."; ...
+                app.Notes], newline));
             ui.AutoBox.Value = app.EquilibriaOn;
             auto = m.Autonomous;
             if m.IsMap
@@ -3839,6 +4112,16 @@ classdef PhasePlane < handle
             else
                 ui.NullBox.Tooltip = '';
             end
+            ui.ArrowBtn.Enable = ui.FieldBox.Enable;
+            ui.NullBtn.Enable = ui.NullBox.Enable;
+            ui.BackBtn.Enable = ~m.IsMap;
+            if ~isempty(ui.FieldBox.Tooltip)
+                ui.ArrowBtn.Tooltip = ui.FieldBox.Tooltip;
+            end
+            if ~isempty(ui.NullBox.Tooltip)
+                ui.NullBtn.Tooltip = ui.NullBox.Tooltip;
+            end
+            app.fitHeading();
             ui.AutoBox.Enable = app.autoApplicable();
             if app.View == "cobweb"
                 ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
@@ -3854,7 +4137,7 @@ classdef PhasePlane < handle
             others = setdiff(1:numel(vars), [app.XIndex app.YIndex], "stable");
             sliceNames = m.Variables(others);
             sliceValues = app.Slice(others);
-            ui.SliceTable.Data = table(sliceNames(:), sliceValues(:), ...
+            ui.SliceTable.Data = table(sliceNames(:), sliceColumn(sliceValues(:)), ...
                 VariableNames = {'Slice', 'Value'});
             hasSlice = ~isempty(others);
             ui.SliceTable.Visible = hasSlice;
@@ -3870,16 +4153,20 @@ classdef PhasePlane < handle
         end
 
         function showT(app)
-            % The T box and the mark of the default.
+            % The T boxes of the settings and of the start row, and the marks
+            % of the default.
             ui = app.Ui;
             T = app.runTime();
-            if isempty(T)
-                ui.TField.Value = '';
-            else
-                ui.TField.Value = sprintf('%.12g', T);
+            text = '';
+            if ~isempty(T)
+                text = sprintf('%.12g', T);
             end
+            ui.TField.Value = text;
+            ui.TStart.Value = text;
             isDefault = isempty(app.T) && ~isempty(T);
             ui.TMark.Visible = isDefault;
+            ui.TStartMark.Visible = isDefault;
+            app.fitStart();
             ui.TRow.ColumnWidth = {"1x", "fit", 28, 28};
             if ~isDefault
                 ui.TRow.ColumnWidth{2} = 0;
@@ -3896,8 +4183,9 @@ classdef PhasePlane < handle
             others = app.offAxes();
             if app.View ~= "line" && ~isempty(others)
                 others = setdiff(1:numel(app.Slice), [app.XIndex app.YIndex], "stable");
-                if ~isequaln(ui.SliceTable.Data.Value, app.Slice(others))
-                    ui.SliceTable.Data.Value = app.Slice(others);
+                values = sliceColumn(app.Slice(others));
+                if ~isequaln(ui.SliceTable.Data.Value, values)
+                    ui.SliceTable.Data.Value = values;
                 end
             end
             app.refreshStart();
@@ -3910,9 +4198,11 @@ classdef PhasePlane < handle
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 app.Sliders.sync();
             end
-            if ~isempty(app.Studio) && isvalid(app.Studio) ...
-                    && ~isempty(app.Studio.Runner) && isvalid(app.Studio.Runner)
-                app.Studio.Runner.markNow();
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                app.Studio.casesChanged();
+                if ~isempty(app.Studio.Runner) && isvalid(app.Studio.Runner)
+                    app.Studio.Runner.markNow();
+                end
             end
         end
 
@@ -4003,6 +4293,7 @@ classdef PhasePlane < handle
             app.drawMoved();
             app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("params"));
             app.updateEquilibria(false);
+            app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);
             if res.Stale
                 return
@@ -4102,7 +4393,8 @@ classdef PhasePlane < handle
             end
             text = "";
             if isempty(pt) && isempty(app.AutoEquilibria)
-                text = "There is no equilibrium in the Points list to start the diagram from.";
+                text = "There is no equilibrium in the window to start the diagram from. " ...
+                    + "Press Fit or widen the window, then press Diagram.";
             elseif isempty(pt)
                 text = "Pick the equilibrium to start from in the Points list, then press Diagram.";
             elseif value < bounds(1) || value > bounds(2)
@@ -4149,17 +4441,31 @@ classdef PhasePlane < handle
             % editParameter(APP, NAME, VALUE) is an edit of the parameter
             % table: it sets the parameter and computes the items again
             % (rerunItems), where setParameter removes them.
-            app.requireStudioIdle();
-            idx = app.parameterIndex(name);
+            app.parameterIndex(name);
             if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value))
                 error("phasecont:app:badValue", "Type a number for %s.", name);
             end
-            app.Params(idx) = double(value);
+            app.editParameters(name, value);
+        end
+
+        function editParameters(app, names, values)
+            % editParameters(APP, NAMES, VALUES) is editParameter for several
+            % parameters at once (a case of the case bar): the items are
+            % computed again once.
+            app.requireStudioIdle();
+            idx = arrayfun(@(n) app.parameterIndex(n), names);
+            if ~(isnumeric(values) && isreal(values) && numel(values) == numel(names) ...
+                    && all(isfinite(values)))
+                error("phasecont:app:badValue", "Type a number for %s.", strjoin(names, ", "));
+            end
+            app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
             app.redraw();
-            app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("params"));
+            msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
+            app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
+            app.checkOrbits(false);
             res = app.rerunItems(true);
             if res.Stale
                 return
@@ -4313,16 +4619,39 @@ classdef PhasePlane < handle
         end
 
         function g = stripGrid(app)
-            % The column of rows under the plot tabs; row 1 is the start row.
-            % A panel that adds a row calls fitStrip after it.
-            g = app.Ui.Strip;
+            % The column of slider rows above the plot tabs. A panel that
+            % adds a row calls fitStrip after it.
+            g = app.Ui.SliderHost;
         end
 
         function fitStrip(app)
-            % Give the strip the height of its rows, which are numbers.
-            g = app.Ui.Strip;
-            h = [g.RowHeight{:}];
-            app.Studio.setStripHeight(sum(h) + g.RowSpacing * (numel(h) - 1));
+            % Give the slider rows and the start strip the height of their
+            % rows, which are numbers.
+            app.Studio.setSliderHeight(gridHeight(app.Ui.SliderHost));
+            app.Studio.setStripHeight(gridHeight(app.Ui.Strip));
+        end
+
+        function fitHeading(app)
+            % The line above the buttons: the equations when they fit on it,
+            % else the name of the model.
+            if ~isfield(app.Ui, "Heading") || ~isvalid(app.Ui.Heading)
+                return
+            end
+            [~, stem, ext] = fileparts(app.Model.File);
+            text = "Model: " + stem + ext;
+            eq = equationsOf(app.Model);
+            if eq ~= "" && strlength(eq) * app.CharPixels <= app.Studio.plotWidth()
+                text = eq;
+            end
+            app.Ui.Heading.Text = char(text);
+            app.Ui.Heading.Tooltip = char(eq);
+        end
+
+        function fitPlot(app)
+            % Place what depends on the size of the axes again.
+            app.placeLabels();
+            app.redrawOrbits();
+            app.fitStart();
         end
 
         function P = toDisplay(app, M)
@@ -4353,7 +4682,7 @@ classdef PhasePlane < handle
             if ~isfield(app.Ui, "Left") || ~isvalid(app.Ui.Left)
                 return
             end
-            chars = max(12, floor(app.Studio.sideWidth() / 7.5));
+            chars = max(12, floor(app.Studio.controlWidth() / 7.5));
             noteH = textHeight(strjoin(app.Notes, newline), chars, 0);
             statusH = textHeight(app.Status, chars, 34);
             app.Ui.TextGrid.RowHeight = {noteH, statusH};
@@ -4521,8 +4850,9 @@ classdef PhasePlane < handle
                 string(app.Ui.YDrop.Value)));
         end
 
-        function onTChanged(app)
-            text = strtrim(string(app.Ui.TField.Value));
+        function onTChanged(app, box)
+            % BOX is the T box of the settings or of the start row.
+            text = strtrim(string(box.Value));
             app.guard(@() app.takeTText(text));
         end
 
@@ -4705,6 +5035,32 @@ classdef PhasePlane < handle
             end
         end
 
+        function onNullButton(app, src)
+            app.guard(@() app.showNullclines(logical(src.Value)));
+        end
+
+        function onArrowButton(app, src)
+            app.guard(@() app.showField(logical(src.Value)));
+        end
+
+        function onBackButton(app, src)
+            direction = "Forward";
+            if src.Value
+                direction = "Both";
+            end
+            app.guard(@() app.setDirection(direction));
+        end
+
+        function onMore(app, src)
+            app.guard(@() app.openSettings(logical(src.Value)));
+        end
+
+        function openSettings(app, tf)
+            app.Studio.setSettingsOpen(tf);
+            app.refreshControls();
+            app.mirrorStatus();
+        end
+
         function onDirection(app)
             app.guard(@() app.setDirection(string(app.Ui.DirDrop.Value)));
         end
@@ -4744,7 +5100,11 @@ classdef PhasePlane < handle
         function onSliceEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Slice(row));
-            app.guard(@() app.setSlice(name, ev.NewData));
+            value = ev.NewData;
+            if ischar(value) || isstring(value)
+                value = str2double(value);
+            end
+            app.guard(@() app.setSlice(name, value));
         end
 
         function onClear(app)
@@ -4834,7 +5194,7 @@ end
 function relabel(app)
 % Size callback of the plane tabs: put the type labels at their pixel offset.
 if isvalid(app)
-    app.placeLabels();
+    app.fitPlot();
 end
 end
 
@@ -5067,12 +5427,52 @@ end
 if n < 2
     if m.IsDelay
         error("phasecont:app:needTwoStates", ...
-            "A phase plane needs a model with at least two variables.");
+            "The plane does not support delay models with one variable.");
     end
     view = "line";
     return
 end
 view = "ode";
+end
+
+function c = sliceColumn(v)
+% The Value column of the slice table: numbers, or where one is not given
+% cells, so that its cell shows empty and not NaN.
+c = v;
+if any(isnan(v))
+    c = num2cell(v);
+    c(isnan(v)) = {[]};
+end
+end
+
+function h = gridHeight(g)
+% The pixel height of the rows of G, which are numbers. A grid without
+% children has none.
+h = 0;
+if ~isempty(g.Children)
+    rows = [g.RowHeight{:}];
+    h = sum(rows) + g.RowSpacing * (numel(rows) - 1);
+end
+end
+
+function text = equationsOf(m)
+% The equations of the source of M, one line: "x' = y,  y' = -x". "" when
+% the source does not write every variable as one plain line.
+lines = strtrim(splitlines(m.Source));
+parts = strings(1, numel(m.Variables));
+for k = 1:numel(m.Variables)
+    name = regexptranslate("escape", m.Variables(k));
+    found = regexpi(cellstr(lines), ['^(' char(name) '\s*''|d' char(name) '\s*/\s*dt|' ...
+        char(name) '\s*\(\s*[tn]\s*\+\s*1\s*\))\s*=\s*(.*)$'], "tokens", "once");
+    hit = find(~cellfun(@isempty, found));
+    if numel(hit) ~= 1
+        text = "";
+        return
+    end
+    lhs = regexprep(string(found{hit}{1}), "\s", "");
+    parts(k) = lhs + " = " + strtrim(string(found{hit}{2}));
+end
+text = strjoin(parts, ",   ");
 end
 
 function v = givenOrZero(v)

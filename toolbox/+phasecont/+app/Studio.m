@@ -37,9 +37,16 @@ classdef Studio < handle
     % Layout. A toolbar on top, a Workspace tab and a LaTeX tab, a status
     % line at the bottom. The Workspace tab has three columns:
     %   left    Model (tabs Equations, Table, Source), Parameters, Slice
-    %   middle  Plane (controls, tabs 2D, 3D and Time, the start values and
-    %           sliders under them), Points
+    %   middle  Plane (a row of buttons, the sliders and the case bar, tabs
+    %           2D, 3D and Time, the start row), and beside it a column of
+    %           240 pixels with the tabs T-D and Closed orbits over Points
     %   right   Diagram, and a tab group with Run, Ensemble and Fit
+    %
+    % The settings of the plane (axes, window, coordinates, grid, click
+    % mode) are folded away until the button More of the plane is on. They
+    % open at the left of the plane; where the window has no room for them
+    % and the 240 pixel column, the column gives way while they are open.
+    % The cases of the case bar belong to the window: a new model keeps them.
     %
     % Theme. "light" and "dark" set the figure Theme. "auto" sets the theme
     % the figure had when Studio opened, which is the one MATLAB picked
@@ -121,8 +128,16 @@ classdef Studio < handle
         Live (1,:) string = string.empty(1, 0)
         % Pop-out figures of the plane, closed with the window.
         PopOuts = gobjects(0, 1)
-        % The width of the plane control column.
+        % The width of the plane control column when it is open, and whether
+        % it is (the button More of the plane).
         Side (1,1) double = 270
+        SettingsOpen (1,1) logical = false
+        % The estimated pixel width of the column of the plot tabs.
+        PlotWidth (1,1) double = 600
+        % The case bar (a phasecont.app.CaseBar) and the height of the slider
+        % rows above it.
+        CaseBar = []
+        SliderHeight (1,1) double = 0
         % The controls that setBusy disabled, and their old Enable values.
         BusyHandles = gobjects(0, 1)
         BusyValues = strings(0, 1)
@@ -425,9 +440,13 @@ classdef Studio < handle
             pos = app.Figure.Position;
             w = pos(3) - 24;
             gap = 6;
+            % The 240 pixel column beside the plane.
+            column = 240;
             left = min(340, max(250, round(0.22 * w)));
             right = min(420, max(340, round(0.27 * w)));
             side = 270;
+            % The same measure as before the settings were folded, so that a
+            % window keeps the layout mode it had.
             axesWide = w - left - right - 2 * gap - side - 24;
             if axesWide >= app.MinAxesWidth
                 mode = "wide";
@@ -457,18 +476,28 @@ classdef Studio < handle
             end
             ui.Main.ColumnWidth = {left, "1x", right};
             h = pos(4);
-            ui.MidCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
-            if ~isempty(app.Plane) && isvalid(app.Plane)
-                ui.PlaneGrid.ColumnWidth = {side, "1x"};
+            ui.SideCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
+            live = ~isempty(app.Plane) && isvalid(app.Plane);
+            open = live && app.SettingsOpen;
+            % The open settings take the place of the column beside the plane
+            % when the window has no room for both.
+            beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
+                - gap - column - side - 24 >= app.MinAxesWidth);
+            ui.MidCol.ColumnWidth = {"1x", column * beside};
+            app.PlotWidth = w - left - right - 2 * gap - (gap + column) * beside ...
+                - side * open - 16;
+            if live
+                ui.PlaneGrid.ColumnWidth = {side * open, "1x"};
                 app.Plane.fitRows();
+                app.Plane.fitHeading();
             else
                 ui.PlaneGrid.ColumnWidth = {0, "1x"};
             end
-            if ~isempty(app.Plane) && isvalid(app.Plane)
+            if live
                 app.settleLayout(ui.RightCol);
                 % A hidden window runs no SizeChangedFcn, so place the type
-                % labels again for the new size here.
-                app.Plane.placeLabels();
+                % labels and the marks again for the new size here.
+                app.Plane.fitPlot();
             end
         end
 
@@ -577,6 +606,11 @@ classdef Studio < handle
             % Free the panels and the figure. Safe to call twice and from
             % the close callback.
             app.detachRunner();
+            bar = app.CaseBar;
+            app.CaseBar = [];
+            if ~isempty(bar) && isvalid(bar)
+                delete(bar);
+            end
             pops = app.PopOuts;
             app.PopOuts = gobjects(0, 1);
             for k = 1:numel(pops)
@@ -629,6 +663,8 @@ classdef Studio < handle
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
+                    delete(ui.SideTD.Children);
+                    delete(ui.SideOrbit.Children);
                     app.clearPlaneGrid();
                     ui.PlaneAxes2 = [];
                     ui.PlaneAxes3 = [];
@@ -636,10 +672,12 @@ classdef Studio < handle
                     host = struct(Panel = app.Panels.Plane, Grid = ui.PlaneGrid, ...
                         Tabs = ui.PlaneTabs, Tab2D = ui.Plane2Grid, Tab3D = ui.Plane3Grid, ...
                         TabTime = ui.PlaneTimeTab, Strip = ui.PlaneStrip, ...
+                        Sliders = ui.SliderHost, SideTD = ui.SideTD, SideOrbit = ui.SideOrbit, ...
                         Parameters = app.Panels.Parameters, Slice = app.Panels.Slice, ...
                         Points = app.Panels.Points);
                     app.Plane = obj;
                     app.updateToolbar();
+                    app.fitCases();
                 case "LaTeX"
                     delete(app.Panels.LaTeX.Children);
                     host = struct(Tab = app.Panels.LaTeX);
@@ -676,6 +714,8 @@ classdef Studio < handle
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
+                    delete(app.Ui.SideTD.Children);
+                    delete(app.Ui.SideOrbit.Children);
                     app.buildPlanePlaceholders();
                     app.setSliceRoom(true);
                     app.updateToolbar();
@@ -713,6 +753,74 @@ classdef Studio < handle
             if ~isempty(app.Editor) && isvalid(app.Editor)
                 app.Editor.showModel(m);
             end
+            if ~isempty(app.CaseBar) && isvalid(app.CaseBar)
+                app.CaseBar.setModelNames(m.Parameters);
+                app.CaseBar.setBase(valuesOf(m.Parameters, m.ParameterValues));
+                app.fitCases();
+            end
+        end
+
+        function setSettingsOpen(app, tf)
+            % Open or fold the settings of the plane (the button More).
+            arguments
+                app (1,1) phasecont.app.Studio
+                tf (1,1) logical
+            end
+            app.requireWindow();
+            app.SettingsOpen = tf;
+            app.applyLayout();
+        end
+
+        function tf = settingsOpen(app)
+            tf = app.SettingsOpen;
+        end
+
+        function w = controlWidth(app)
+            % Pixel width of the control column of the plane when open.
+            w = app.Side;
+        end
+
+        function w = plotWidth(app)
+            % An estimate of the pixel width of the column of the plot tabs.
+            w = app.PlotWidth;
+        end
+
+        function setSliderHeight(app, h)
+            % The pixel height of the slider rows, above the case bar.
+            app.SliderHeight = h;
+            app.fitCases();
+        end
+
+        function casesChanged(app)
+            % The parameter values of the plane changed: the case bar marks
+            % the cases that hold them.
+            if ~isempty(app.CaseBar) && isvalid(app.CaseBar)
+                app.CaseBar.markCurrent(app.caseValues());
+            end
+        end
+
+        function list = casesToSave(app)
+            % The cases of the bar, as CaseBar.cases gives them.
+            list = [];
+            if ~isempty(app.CaseBar) && isvalid(app.CaseBar)
+                list = app.CaseBar.cases();
+            end
+        end
+
+        function note = loadCases(app, list)
+            % Put the cases of a session file into the bar. NOTE says why
+            % they could not be read, or is "".
+            note = "";
+            if isempty(app.CaseBar) || ~isvalid(app.CaseBar)
+                return
+            end
+            try
+                app.CaseBar.setCases(list);
+                app.casesChanged();
+                app.fitCases();
+            catch err
+                note = "The cases of the session were not read: " + string(err.message);
+            end
         end
 
         function setPlaneGridWidth(app, w)
@@ -720,9 +828,9 @@ classdef Studio < handle
         end
 
         function setStripHeight(app, h)
-            % The pixel height of the strip under the plot tabs. The control
-            % column of the plane spans both rows and keeps its height.
-            app.Ui.PlaneGrid.RowHeight = {"1x", h};
+            % The pixel height of the start strip under the plot tabs. The
+            % control column of the plane spans all rows.
+            app.Ui.PlaneGrid.RowHeight{4} = h;
         end
 
         function tf = planeAutoOpens(app)
@@ -744,8 +852,9 @@ classdef Studio < handle
         end
 
         function w = sideWidth(app)
-            % Pixel width of the control column of the plane.
-            w = app.Side;
+            % Pixel width that the control column of the plane takes now: 0
+            % while the settings are folded.
+            w = app.Side * app.SettingsOpen;
         end
 
         function tf = diagramSettled(app)
@@ -775,10 +884,10 @@ classdef Studio < handle
             % paddings and panel title, and the Points row. Inf before the
             % layout has set the height of the Points row.
             h = Inf;
-            if ~isfield(app.Ui, "MidCol") || ~isvalid(app.Ui.MidCol)
+            if ~isfield(app.Ui, "SideCol") || ~isvalid(app.Ui.SideCol)
                 return
             end
-            points = app.Ui.MidCol.RowHeight{2};
+            points = app.Ui.SideCol.RowHeight{2};
             if isnumeric(points)
                 h = app.Figure.Position(4) - 158 - points;
             end
@@ -1013,7 +1122,7 @@ classdef Studio < handle
     methods (Access = private)
         function disableForBusy(app, owner)
             roots = [app.Panels.Model, app.Panels.Parameters, app.Panels.Slice, ...
-                app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid];
+                app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid, app.Ui.SideTabs];
             % The run tabs other than the owner's own.
             for tab = ["Run" "Ensemble" "Fit"]
                 if lower(tab) ~= owner
@@ -1260,27 +1369,42 @@ classdef Studio < handle
         end
 
         function buildMiddle(app, main)
-            col = uigridlayout(main, [2 1]);
+            col = uigridlayout(main, [1 2]);
             col.Layout.Column = 2;
             app.Ui.MidCol = col;
-            col.RowHeight = {"3x", "1x"};
+            col.ColumnWidth = {"1x", 240};
             col.Padding = [0 0 0 0];
-            col.RowSpacing = 6;
+            col.ColumnSpacing = 6;
             plane = uipanel(col, Title = "Plane", Tag = "pc-panel-Plane");
-            plane.Layout.Row = 1;
-            % Column 1 is the controls of the plane and row 2 the strip under
-            % the plot tabs; both are filled when the plane is built.
-            g = uigridlayout(plane, [2 2]);
+            plane.Layout.Column = 1;
+            % Column 1 is the controls of the plane. Column 2 holds, top to
+            % bottom, the buttons, the sliders and the case bar, the plot
+            % tabs and the start strip; the plane fills all but the case bar
+            % when it is built.
+            g = uigridlayout(plane, [4 2]);
             g.ColumnWidth = {0, "1x"};
-            g.RowHeight = {"1x", 0};
+            g.RowHeight = {0, 0, "1x", 0};
             g.Padding = [4 4 4 4];
             g.ColumnSpacing = 4;
-            g.RowSpacing = 4;
+            g.RowSpacing = 2;
+            area = uigridlayout(g, [2 1], Padding = [0 0 0 0], RowSpacing = 2, ...
+                Tag = "pc-plane-controls");
+            area.Layout.Row = 2;
+            area.Layout.Column = 2;
+            area.RowHeight = {0, 0};
+            host = uigridlayout(area, [1 1], Padding = [0 0 0 0], RowSpacing = 2);
+            host.Layout.Row = 1;
+            app.Ui.SliderArea = area;
+            app.Ui.SliderHost = host;
+            app.CaseBar = phasecont.app.CaseBar(area, @() app.caseValues(), ...
+                @(v) app.chooseCase(v), @(t) app.caseStatus(t));
+            app.CaseBar.Panel.Layout.Row = 2;
+            app.CaseBar.HeightChangedFcn = @(~) app.fitCases();
             tabs = uitabgroup(g, Tag = "pc-plane-tabs");
-            tabs.Layout.Row = 1;
+            tabs.Layout.Row = 3;
             tabs.Layout.Column = 2;
             strip = uigridlayout(g, [1 1], Padding = [0 0 0 0], Tag = "pc-plane-strip");
-            strip.Layout.Row = 2;
+            strip.Layout.Row = 4;
             strip.Layout.Column = 2;
             app.Ui.PlaneStrip = strip;
             t2 = uitab(tabs, Title = "2D");
@@ -1291,18 +1415,93 @@ classdef Studio < handle
             app.Ui.Plane2Tab = t2;
             app.Ui.Plane3Tab = t3;
             app.Panels.Plane = plane;
-            app.Panels.Points = app.titledPanel(col, 2, "Points", ...
+            side = uigridlayout(col, [2 1], Padding = [0 0 0 0], RowSpacing = 6);
+            side.Layout.Column = 2;
+            side.RowHeight = {"1x", 150};
+            app.Ui.SideCol = side;
+            sideTabs = uitabgroup(side, Tag = "pc-side-tabs");
+            sideTabs.Layout.Row = 1;
+            app.Ui.SideTabs = sideTabs;
+            app.Ui.SideTD = uitab(sideTabs, Title = "T-D", Tag = "pc-side-td");
+            app.Ui.SideOrbit = uitab(sideTabs, Title = "Closed orbits", Tag = "pc-side-orbit");
+            app.Panels.Points = app.titledPanel(side, 2, "Points", ...
                 "Equilibria in the window, with their type and eigenvalues.");
             app.buildPlanePlaceholders();
         end
 
         function clearPlaneGrid(app)
-            % Remove what a plane built beside and under the plot tabs: its
-            % control column and the rows of the strip.
+            % Remove what a plane built beside, above and under the plot
+            % tabs: its control column, the buttons, the slider rows and the
+            % start strip. The case bar is the window's and stays.
             kids = app.Ui.PlaneGrid.Children;
-            delete(kids(kids ~= app.Ui.PlaneTabs & kids ~= app.Ui.PlaneStrip));
+            keep = kids == app.Ui.PlaneTabs | kids == app.Ui.PlaneStrip ...
+                | kids == app.Ui.SliderArea;
+            delete(kids(~keep));
             delete(app.Ui.PlaneStrip.Children);
-            app.Ui.PlaneGrid.RowHeight = {"1x", 0};
+            delete(app.Ui.SliderHost.Children);
+            app.Ui.PlaneGrid.RowHeight = {0, 0, "1x", 0};
+            app.SliderHeight = 0;
+            app.fitCases();
+        end
+
+        function fitCases(app)
+            % The height of the slider area: the slider rows, and under them
+            % the case bar while a plane shows a model with parameters.
+            if isempty(app.CaseBar) || ~isvalid(app.CaseBar) || ~isfield(app.Ui, "SliderArea") ...
+                    || ~isvalid(app.Ui.SliderArea)
+                return
+            end
+            on = ~isempty(app.Plane) && isvalid(app.Plane) && ~isempty(app.Model) ...
+                && isvalid(app.Model) && ~isempty(app.Model.Parameters);
+            app.CaseBar.Panel.Visible = on;
+            bar = 0;
+            if on
+                bar = app.CaseBar.Height;
+            end
+            slider = app.SliderHeight;
+            app.Ui.SliderArea.RowHeight = {slider, bar};
+            total = slider + bar;
+            if slider > 0 && bar > 0
+                total = total + app.Ui.SliderArea.RowSpacing;
+            end
+            app.Ui.PlaneGrid.RowHeight{2} = total;
+        end
+
+        function v = caseValues(app)
+            % The parameter values of the plane, for the case bar.
+            v = struct();
+            p = app.Plane;
+            if ~isempty(p) && isvalid(p) && ~isempty(p.Model) && isvalid(p.Model)
+                v = valuesOf(p.Model.Parameters, p.Params);
+            end
+        end
+
+        function chooseCase(app, values)
+            % A case of the bar was picked: its parameters are set in one go
+            % and what is on screen is computed once.
+            p = app.Plane;
+            if isempty(p) || ~isvalid(p)
+                return
+            end
+            try
+                names = string(fieldnames(values)).';
+                p.editParameters(names, cellfun(@(n) values.(n), cellstr(names)));
+            catch err
+                if isvalid(p)
+                    p.say(string(err.message));
+                end
+            end
+        end
+
+        function caseStatus(app, text)
+            % The status line of the plane, or of the window without one.
+            if isempty(app.Figure) || ~isvalid(app.Figure)
+                return
+            end
+            if ~isempty(app.Plane) && isvalid(app.Plane)
+                app.Plane.say(text);
+            end
+            app.setStatus(text);
         end
 
         function buildPlanePlaceholders(app)
@@ -1322,6 +1521,10 @@ classdef Studio < handle
             zlabel(ui.PlaneAxes3, "z");
             ui.PlaneGrid.ColumnWidth = {0, "1x"};
             app.Ui = ui;
+            delete(ui.SideTD.Children);
+            delete(ui.SideOrbit.Children);
+            app.note(ui.SideTD, "The trace and determinant of the points are drawn here.");
+            app.note(ui.SideOrbit, "The checks for closed orbits are here.");
             notes = struct(Parameters = "One row per parameter: value and a field to edit it.", ...
                 Slice = "Values of the states that are not plotted (more than two states).", ...
                 Points = "Equilibria in the window, with their type and eigenvalues.");
@@ -1424,4 +1627,14 @@ classdef Studio < handle
             end
         end
     end
+end
+
+function v = valuesOf(names, values)
+% The parameter values as a struct, the form of the case bar.
+v = struct();
+for k = 1:numel(names)
+    if isvarname(names(k))
+        v.(names(k)) = values(k);
+    end
+end
 end

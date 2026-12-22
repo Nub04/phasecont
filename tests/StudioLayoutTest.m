@@ -1,0 +1,544 @@
+classdef StudioLayoutTest < matlab.unittest.TestCase
+    % Tests the layout of the Studio plane: one row of buttons and the
+    % sliders above the plot, the settings behind More, T in the start row,
+    % the side column with the trace-determinant view and the closed-orbit
+    % checks, and the case bar (docs/SPEC.md, section 8ao). The windows are
+    % hidden. Controls are driven through their tags and callbacks.
+
+    properties (Constant)
+        % Two states, two parameters: a focus at the origin.
+        Damped = "par c=0.25,w=1" + newline + "x'=y" + newline + ...
+            "y'=-w*sin(x)-c*y" + newline + "init x=1,y=0" + newline + "done" + newline
+        % x(t) = x0 exp(a t), y(t) = y0 exp(b t).
+        Two = "par a=-1,b=-2" + newline + "x'=a*x" + newline + "y'=b*y" + newline + ...
+            "init x=1,y=1" + newline + "done" + newline
+        Three = "x'=-x" + newline + "y'=-2*y" + newline + "z'=-3*z" + newline + ...
+            "init x=1,y=1,z=1" + newline + "done" + newline
+        One = "par a=1" + newline + "x'=a-x" + newline + "init x=0.5" + newline + ...
+            "done" + newline
+        Delayed = "par a=1" + newline + "x'=-a*delay(x,1)" + newline + "init x=1" + ...
+            newline + "done" + newline
+        Other = "par q=1" + newline + "x'=-q*x" + newline + "y'=-y" + newline + ...
+            "init x=1,y=1" + newline + "done" + newline
+        Henon = "par a=1.4" + newline + "x(t+1)=1-a*x^2+y" + newline + "y(t+1)=0.3*x" + newline + ...
+            "init x=0.1,y=0.1" + newline + "done" + newline
+        LongNames = "par gamma_membrane=0.25" + newline + ...
+            "membrane_voltage'=recovery_variable-gamma_membrane*membrane_voltage*membrane_voltage*membrane_voltage" + newline + ...
+            "recovery_variable'=-membrane_voltage-gamma_membrane*recovery_variable-gamma_membrane*membrane_voltage" + newline + ...
+            "init membrane_voltage=1,recovery_variable=0" + newline + "done" + newline
+    end
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = string(t.Folder);
+        end
+    end
+
+    methods
+        function [st, p, m] = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+        end
+
+        function resize(~, st, w, h)
+            p = st.Figure.Position;
+            st.Figure.Position = [p(1) p(2) w h];
+            st.applyLayout();
+            drawnow;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function toggle(testCase, st, tag, value)
+            b = testCase.one(st, tag);
+            b.Value = value;
+            b.ValueChangedFcn(b, struct());
+        end
+
+        function type(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            f.ValueChangedFcn(f, struct());
+        end
+
+        function r = runs(~, p)
+            r = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function n = count(~, p, tag)
+            n = numel(findobj(p.Axes, "Tag", tag));
+        end
+
+        function w = column(testCase, st)
+            % Pixel width of the column of the plot tabs, read once it
+            % stops changing: a hidden window lays out in passes.
+            tabs = testCase.one(st, "pc-plane-tabs");
+            w = NaN;
+            for k = 1:20
+                drawnow;
+                p = getpixelposition(tabs, true);
+                if k > 3 && p(3) == w
+                    return
+                end
+                w = p(3);
+                pause(0.05);
+            end
+        end
+
+    end
+
+    methods (Test)
+        % ---- folded settings ----
+
+        function theSettingsAreFoldedUntilMore(testCase)
+            st = testCase.open(testCase.Damped);
+            grid = testCase.one(st, "pc-plane-tabs").Parent;
+            testCase.verifyEqual(st.sideWidth(), 0);
+            testCase.verifyEqual(grid.ColumnWidth{1}, 0);
+            testCase.verifyFalse(logical(testCase.one(st, "pc-more").Value));
+            testCase.toggle(st, "pc-more", true);
+            testCase.verifyGreaterThan(st.sideWidth(), 200);
+            testCase.verifyEqual(grid.ColumnWidth{1}, st.sideWidth());
+            testCase.toggle(st, "pc-more", false);
+            testCase.verifyEqual(st.sideWidth(), 0);
+            testCase.verifyEqual(grid.ColumnWidth{1}, 0);
+        end
+
+        function theFoldSurvivesAModelEdit(testCase)
+            st = testCase.open(testCase.Damped);
+            testCase.toggle(st, "pc-more", true);
+            m = phasecont.Model.fromSource(testCase.Two);
+            testCase.addTeardown(@() delete(m));
+            st.openModel(m);
+            testCase.verifyGreaterThan(st.sideWidth(), 200);
+            testCase.verifyTrue(logical(testCase.one(st, "pc-more").Value));
+        end
+
+        function theStatusOfAFoldedPlaneIsOnTheStatusLine(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            p.setParameter("c", 0.5);
+            testCase.verifySubstring(st.Status, "c = 0.5.");
+            testCase.verifyEqual(st.Status, p.Status);
+        end
+
+        function moreTakesTheSideColumnInANarrowWindow(testCase)
+            st = testCase.open(testCase.Damped);
+            testCase.resize(st, 1100, 700);
+            side = testCase.one(st, "pc-side-tabs").Parent;
+            outer = side.Parent;
+            testCase.verifyGreaterThan(outer.ColumnWidth{2}, 200);
+            testCase.toggle(st, "pc-more", true);
+            testCase.verifyEqual(outer.ColumnWidth{2}, 0);
+            testCase.toggle(st, "pc-more", false);
+            testCase.verifyEqual(outer.ColumnWidth{2}, 240);
+            % A wide window has room for both. The screen limits a window,
+            % so the least width of the axes is lowered instead.
+            st.MinAxesWidth = 150;
+            testCase.resize(st, 1440, 850);
+            testCase.toggle(st, "pc-more", true);
+            testCase.verifyEqual(outer.ColumnWidth{2}, 240);
+        end
+
+        % ---- the row of buttons ----
+
+        function theButtonsMirrorTheSettings(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            nb = @() testCase.one(st, "pc-btn-nullclines");
+            ab = @() testCase.one(st, "pc-btn-arrows");
+            bb = @() testCase.one(st, "pc-btn-backward");
+            box = @(text) findobj(st.Figure, "Type", "uicheckbox", "-and", "Text", text);
+            testCase.toggle(st, "pc-btn-nullclines", true);
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-nullcline"));
+            testCase.verifyTrue(logical(box("Nullclines").Value));
+            testCase.toggle(st, "pc-btn-arrows", true);
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-field"));
+            testCase.verifyTrue(logical(box("Direction field").Value));
+            p.showNullclines(false);
+            p.showField(false);
+            testCase.verifyFalse(logical(nb().Value));
+            testCase.verifyFalse(logical(ab().Value));
+            testCase.verifyFalse(logical(bb().Value));
+            testCase.toggle(st, "pc-btn-backward", true);
+            testCase.verifyEqual(p.Direction, "Both");
+            testCase.toggle(st, "pc-btn-backward", false);
+            testCase.verifyEqual(p.Direction, "Forward");
+            p.setDirection("Backward");
+            testCase.verifyTrue(logical(bb().Value));
+            p.setDirection("Forward");
+            testCase.verifyFalse(logical(bb().Value));
+        end
+
+        function clearAndFitAreInTheButtonRow(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            p.setT(5);
+            p.clickAt(1, 0.5);
+            testCase.push(st, "pc-fit-window");
+            testCase.verifySubstring(p.Status, "fitted");
+            testCase.push(st, "pc-btn-clear");
+            testCase.verifyEmpty(p.Items);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            row = testCase.one(st, "pc-buttons");
+            testCase.verifySameHandle(row.Parent, tabs.Parent);
+            testCase.verifyLessThan(row.Layout.Row, tabs.Layout.Row);
+        end
+
+        function aMapHasNoArrowsOrBackward(testCase)
+            st = testCase.open(testCase.Henon);
+            testCase.verifyFalse(logical(testCase.one(st, "pc-btn-arrows").Enable));
+            testCase.verifyFalse(logical(testCase.one(st, "pc-btn-backward").Enable));
+            testCase.verifyTrue(logical(testCase.one(st, "pc-btn-nullclines").Enable));
+        end
+
+        function theEquationsStandAboveTheButtons(testCase)
+            st = testCase.open(testCase.Damped);
+            text = string(testCase.one(st, "pc-equations").Text);
+            testCase.verifySubstring(text, "x' = y");
+            testCase.verifySubstring(text, "y' = -w*sin(x)-c*y");
+            m = phasecont.Model.fromSource(testCase.LongNames);
+            testCase.addTeardown(@() delete(m));
+            st.openModel(m);
+            [~, stem, ext] = fileparts(m.File);
+            testCase.verifyEqual(string(testCase.one(st, "pc-equations").Text), ...
+                "Model: " + stem + ext);
+        end
+
+        % ---- T in the start row ----
+
+        function tIsInTheStartRow(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            start = @() string(testCase.one(st, "pc-t-start").Value);
+            mark = @() logical(testCase.one(st, "pc-t-start-default").Visible);
+            testCase.verifyEqual(start(), "20");
+            testCase.verifyTrue(mark());
+            testCase.type(st, "pc-t-start", '7');
+            testCase.verifyEqual(p.T, 7);
+            testCase.verifyEqual(string(testCase.one(st, "pc-t-field").Value), "7");
+            testCase.verifyFalse(mark());
+            testCase.push(st, "pc-t-start-double");
+            testCase.verifyEqual(start(), "14");
+            testCase.push(st, "pc-t-start-half");
+            testCase.verifyEqual(start(), "7");
+            testCase.type(st, "pc-t-field", '3');
+            testCase.verifyEqual(start(), "3");
+        end
+
+        function theStartRowTFollowsTheSliderAndAMapSaysN(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            list = testCase.one(st, "pc-slider-target-1");
+            list.Value = 't';
+            list.ValueChangedFcn(list, struct());
+            s = testCase.one(st, "pc-slider-1");
+            s.ValueChangedFcn(s, struct("Value", 10));
+            testCase.verifyEqual(p.T, 10);
+            testCase.verifyEqual(string(testCase.one(st, "pc-t-start").Value), "10");
+            st2 = testCase.open(testCase.Henon);
+            testCase.verifyEqual(string(testCase.one(st2, "pc-t-start-label").Text), "N");
+            testCase.verifyEqual(string(testCase.one(st2, "pc-t-start").Value), "");
+            testCase.verifyFalse(logical(testCase.one(st2, "pc-t-start-half").Enable));
+        end
+
+        % ---- the side column ----
+
+        function theTraceDeterminantViewNamesThePoints(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            tbl = testCase.one(st, "pc-td-table");
+            testCase.verifyEqual(string(tbl.Data(:, 1)).', "P" + (1:numel(p.AutoEquilibria)));
+            c = p.AutoEquilibria(1).classify();
+            testCase.verifyEqual(string(tbl.Data{1, 2}), string(sprintf('%.4g', c.T)));
+            testCase.verifyEqual(string(tbl.Data{1, 3}), string(sprintf('%.4g', c.D)));
+            testCase.verifyNotEmpty(testCase.one(st, "pc-td-axes"));
+            testCase.verifyTrue(isDescendant(tbl, testCase.one(st, "pc-side-td")));
+            testCase.verifyEmpty(findobj(st.Panels.Plane, "Type", "uitable"));
+            % It follows an edit and a drag of a parameter.
+            list = testCase.one(st, "pc-slider-target-1");
+            testCase.verifyEqual(string(list.Value), "p:c");
+            s = testCase.one(st, "pc-slider-1");
+            s.ValueChangedFcn(s, struct("Value", 0.5));
+            tbl = testCase.one(st, "pc-td-table");
+            testCase.verifyEqual(string(tbl.Data{1, 2}), "-0.5");
+        end
+
+        function theTraceDeterminantViewSaysWhyItIsEmpty(testCase)
+            st = testCase.open(testCase.Three);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-td-axes"));
+            testCase.verifySubstring(string(testCase.one(st, "pc-td-note").Text), "two variables");
+            [st2, p] = testCase.open(testCase.Damped);
+            p.showEquilibria(false);
+            testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-td-axes"));
+            testCase.verifySubstring(string(testCase.one(st2, "pc-td-note").Text), "Find equilibria");
+            delete(st2.Plane);
+            testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-td-view"));
+            testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-orbit-panel"));
+        end
+
+        function theClosedOrbitPanelDrawsOnThePlane(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            testCase.verifyTrue(isDescendant(testCase.one(st, "pc-orbit-panel"), ...
+                testCase.one(st, "pc-side-orbit")));
+            testCase.push(st, "pc-orbit-check");
+            testCase.verifyGreaterThan(testCase.count(p, "pc-orbit-mark"), 0);
+            % The marks stay behind everything after a window change.
+            p.showNullclines(true);
+            p.setWindow([-2 2 -2 2]);
+            kids = p.Axes.Children;
+            tags = arrayfun(@(h) string(h.Tag), kids);
+            testCase.verifyGreaterThan(find(tags == "pc-orbit-mark", 1), ...
+                find(tags == "pc-nullcline", 1, "last"));
+            p.setT(1);
+            p.clickAt(1, 1);
+            tags = arrayfun(@(h) string(h.Tag), p.Axes.Children);
+            testCase.verifyGreaterThan(find(tags == "pc-orbit-mark", 1), ...
+                find(tags == "pc-trajectory", 1, "last"));
+        end
+
+        function theOrbitRegionFollowsSwappedAxes(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            p.setWindow([-3 3 -1 1]);
+            p.setAxes("y", "x");
+            p.setWindow([-2 2 -3 3]);
+            testCase.push(st, "pc-orbit-use-window");
+            testCase.verifyEqual(testCase.one(st, "pc-orbit-x0").Value, -3);
+            testCase.verifyEqual(testCase.one(st, "pc-orbit-y1").Value, 2);
+            testCase.push(st, "pc-orbit-check");
+            mark = findobj(p.Axes, "Tag", "pc-orbit-mark");
+            testCase.assertNotEmpty(mark);
+            testCase.verifyLessThanOrEqual(max(mark(1).Vertices(:, 1)), 2 + 1e-9);
+        end
+
+        function aPolarViewHasNoOrbitMarks(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            testCase.push(st, "pc-orbit-check");
+            testCase.verifyGreaterThan(testCase.count(p, "pc-orbit-mark"), 0);
+            p.setCoordinates("polar");
+            testCase.verifyEqual(testCase.count(p, "pc-orbit-mark"), 0);
+            testCase.push(st, "pc-orbit-check");
+            testCase.verifyEqual(testCase.count(p, "pc-orbit-mark"), 0);
+            testCase.verifySubstring(st.Status, "2D euclidean view only");
+        end
+
+        function theOrbitPanelFollowsAParameter(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            testCase.push(st, "pc-orbit-check");
+            box = testCase.one(st, "pc-orbit-result");
+            p.setParameter("c", 0.5);
+            testCase.verifyFalse(contains(strjoin(string(box.Value)), "Out of date"));
+            testCase.verifyGreaterThan(testCase.count(p, "pc-orbit-mark"), 0);
+        end
+
+        % ---- cases ----
+
+        function aCaseSetsItsParametersInOneRerun(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            p.setT(2);
+            p.clickAt(1, 1);
+            testCase.push(st, "pc-case-add");
+            p.setParameter("a", -3);
+            p.setParameter("b", -4);
+            testCase.push(st, "pc-case-add");
+            p.clickAt(1, 1);
+            cases = findobj(st.Figure, "Tag", "pc-case");
+            testCase.assertNumElements(cases, 2);
+            first = cases(arrayfun(@(b) b.UserData == 1, cases));
+            solves = containers.Map({'n'}, {0});
+            p.RerunHook = @() bump(solves);
+            first.Value = true;
+            first.ValueChangedFcn(first, struct());
+            testCase.verifyEqual(p.Params, [-1; -2]);
+            tr = testCase.runs(p);
+            testCase.assertNumElements(tr, 1);
+            testCase.verifyEqual(tr{1}.P(:), [-1; -2]);
+            testCase.verifyEqual(solves('n'), 1);
+            testCase.verifyTrue(logical(first.Value));
+            testCase.verifySubstring(p.Status, "a = -1");
+        end
+
+        function theCaseBarBelongsToTheWindow(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            testCase.push(st, "pc-case-add");
+            bar = testCase.one(st, "pc-case-bar");
+            p.setParameter("a", 5);
+            testCase.verifyFalse(logical(testCase.one(st, "pc-case").Value));
+            m = phasecont.Model.fromSource(testCase.Other);
+            testCase.addTeardown(@() delete(m));
+            st.openModel(m);
+            testCase.verifySameHandle(testCase.one(st, "pc-case-bar"), bar);
+            b = testCase.one(st, "pc-case");
+            testCase.verifyEqual(b.FontColor, [0.5 0.5 0.5]);
+            b.Value = true;
+            b.ValueChangedFcn(b, struct());
+            testCase.verifyEqual(st.Plane.Params, 1);
+            testCase.verifySubstring(st.Status, "which this model does not have");
+        end
+
+        function casesAreSavedWithTheSession(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            plain = fullfile(testCase.Temp, "plain.pcsession.json");
+            st.saveSession(plain);
+            testCase.verifyFalse(contains(fileread(plain), """app"""));
+            testCase.push(st, "pc-case-add");
+            p.setParameter("a", -3);
+            testCase.push(st, "pc-case-add");
+            file = fullfile(testCase.Temp, "cases.pcsession.json");
+            st.saveSession(file);
+            app = phasecont.internal.sessionCodec.readApp(file);
+            testCase.verifyNumElements(app.cases, 2);
+            st2 = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st2));
+            st2.openSession(file);
+            testCase.verifyNumElements(findobj(st2.Figure, "Tag", "pc-case"), 2);
+            names = @(s) sort(arrayfun(@(b) string(b.Text), findobj(s.Figure, "Tag", "pc-case")));
+            testCase.verifyEqual(names(st2), names(st));
+            % The other readers of the file do not mind the cases.
+            s = phasecont.Session.load(file);
+            testCase.verifyNotEmpty(s.Model);
+            delete(s.Model);
+        end
+
+        % ---- the sizes ----
+
+        function theFoldedPlaneGetsTheRoom(testCase)
+            st = testCase.open(testCase.Damped);
+            testCase.resize(st, 1100, 700);
+            testCase.verifyGreaterThanOrEqual(testCase.column(st), 550);
+            ax = st.Plane.Axes;
+            for k = 1:20
+                drawnow;
+                if ax.InnerPosition(4) > 293
+                    break
+                end
+                pause(0.1);
+            end
+            testCase.verifyGreaterThan(ax.InnerPosition(4), 293);
+            testCase.log(1, sprintf("plot box at 1100x700: %.0f x %.0f", ...
+                ax.InnerPosition(3), ax.InnerPosition(4)));
+        end
+
+        function theTButtonsAreNeverCutOff(testCase)
+            % Short names keep T beside Run; long names give it a row.
+            for text = [testCase.LongNames testCase.Damped]
+                st = testCase.open(text);
+                testCase.resize(st, 1100, 700);
+                testCase.column(st);
+                % The right edge of a control: its x plus its width.
+                edge = @(h) sum(getpixelposition(h, true) .* [1 0 1 0]);
+                strip = testCase.one(st, "pc-plane-strip");
+                last = testCase.one(st, "pc-t-start-double");
+                testCase.verifyLessThanOrEqual(edge(last), edge(strip) + 1);
+                run = getpixelposition(testCase.one(st, "pc-run-initial"), true);
+                box = getpixelposition(testCase.one(st, "pc-t-start"), true);
+                testCase.verifyEqual(abs(run(2) - box(2)) < 4, text == testCase.Damped);
+            end
+        end
+
+        % ---- small texts ----
+
+        function aDelayModelWithOneVariableSaysSo(testCase)
+            m = phasecont.Model.fromSource(testCase.Delayed);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            try
+                st.openModel(m);
+                testCase.verifyFail("a one-variable delay model opened");
+            catch err
+                testCase.verifyEqual(string(err.identifier), "phasecont:app:needTwoStates");
+                testCase.verifySubstring(string(err.message), ...
+                    "does not support delay models with one variable");
+            end
+        end
+
+        function theHintOfAMapNamesAMapEquation(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x(t+1) = r*x"; "y(t+1) = y"]);
+            st.Editor.setInitial(["x = 1"; "y = 1"]);
+            testCase.verifyFalse(st.Editor.check());
+            testCase.verifySubstring(st.Editor.Diagnostics(1).Message, ...
+                "write an equation r(t+1) = ...");
+        end
+
+        function theDiagramButtonSaysTheEquilibriaAreOutsideTheWindow(testCase)
+            [st, p] = testCase.open("par a=4" + newline + "x'=a-x^2" + newline + ...
+                "init x=0" + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            testCase.verifyEmpty(p.AutoEquilibria);
+            testCase.push(st, "pc-slider-diagram-1");
+            testCase.verifySubstring(p.Status, "Press Fit or widen the window");
+        end
+
+        function theSliceTableShowsNoNaN(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = -x"; "y' = -y"; "z' = -z"]);
+            st.Editor.setInitial(["x = 1"; "y = 1"]);
+            testCase.verifyTrue(st.Editor.check());
+            tbl = findobj(st.Panels.Slice, "Type", "uitable");
+            testCase.verifyTrue(iscell(tbl.Data.Value));
+            testCase.verifyEmpty(tbl.Data.Value{1});
+            testCase.verifyTrue(all(isnan(st.Plane.Slice(3))));
+            % An edit of the empty cell takes a number.
+            tbl.CellEditCallback(tbl, struct("Indices", [1 2], "NewData", 2));
+            testCase.verifyEqual(st.Plane.Slice(3), 2);
+            testCase.verifyEqual(tbl.Data.Value, 2);
+        end
+
+        % ---- the slider range ----
+
+        function aParameterRangeRunsFromZeroToTwiceItsValue(testCase)
+            st = testCase.open("par a=0.04,b=-3,c=0" + newline + "x'=a*x" + newline + ...
+                "y'=b*y+c" + newline + "init x=1,y=1" + newline + "done" + newline);
+            limits = @() testCase.one(st, "pc-slider-1").Limits;
+            testCase.verifyEqual(limits(), [0 0.08], "AbsTol", 1e-15);
+            list = testCase.one(st, "pc-slider-target-1");
+            list.Value = 'p:b';
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyEqual(limits(), [-6 0]);
+            list = testCase.one(st, "pc-slider-target-1");
+            list.Value = 'p:c';
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyEqual(limits(), [-1 1]);
+            list = testCase.one(st, "pc-slider-target-1");
+            list.Value = 's:x';
+            list.ValueChangedFcn(list, struct());
+            testCase.verifyEqual(limits(), [0 2]);
+        end
+    end
+end
+
+function tf = isDescendant(obj, ancestor)
+tf = false;
+while ~isempty(obj) && isa(obj, "handle") && isprop(obj, "Parent")
+    if obj == ancestor
+        tf = true;
+        return
+    end
+    obj = obj.Parent;
+end
+end
+
+function bump(counter)
+% Count the calls; a containers.Map is a handle.
+counter('n') = counter('n') + 1;
+end

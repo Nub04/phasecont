@@ -99,10 +99,13 @@ classdef StudioTimeTest < matlab.unittest.TestCase
         function theTimeAxesAreMadeOnlyWhenTheTabIsShown(testCase)
             [st, p] = testCase.open(testCase.Linear);
             p.clickAt(1, 1);
-            testCase.verifyNumElements(findall(st.Figure, "Type", "axes"), 2);
+            % The axes of the T-D view in the side column are not counted:
+            % they are there with the points, on every tab of the plane.
+            made = @() findall(st.Figure, "Type", "axes", "-not", "Tag", "pc-td-axes");
+            testCase.verifyNumElements(made(), 2);
             testCase.verifyEmpty(testCase.series(st));
             testCase.choose(st, "Time");
-            testCase.verifyNumElements(findall(st.Figure, "Type", "axes"), 3);
+            testCase.verifyNumElements(made(), 3);
             testCase.verifyNumElements(testCase.series(st), 2);
         end
 
