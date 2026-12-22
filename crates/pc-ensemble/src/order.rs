@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use crate::job::{EnsembleError, EnsembleResult, Job, Method, Params, Precision, Status};
+use crate::job::{
+    EnsembleError, EnsembleResult, Job, Method, Params, Precision, Status, filled, no_memory,
+};
 use crate::kernel::CTL;
 use crate::real::Real;
 use crate::tape::{CpuTape, KERNEL_FRAMES, Tape, kernel_stride};
@@ -410,8 +412,15 @@ pub fn permute(job: &Job, order: &[u32]) -> (Vec<f64>, Option<Vec<f64>>) {
 /// Puts the members of a result that ran in `order` back in the job's order: member `i` of
 /// `r` is member `order[i]` of the job.
 pub fn unpermute(r: EnsembleResult, order: &[u32]) -> EnsembleResult {
+    try_unpermute(r, order).expect("a second copy of the states fits in memory")
+}
+
+/// [`unpermute`] that returns [`EnsembleError::BadJob`] when the second copy of the states
+/// does not fit in memory.
+pub fn try_unpermute(r: EnsembleResult, order: &[u32]) -> Result<EnsembleResult, EnsembleError> {
     let block = r.times.len() * r.n;
-    let mut states = vec![0.0; r.states.len()];
+    let mut states =
+        filled(r.states.len(), 0.0).ok_or_else(|| no_memory(r.members, r.times.len(), r.n))?;
     let mut status = vec![Status::Ok; r.members];
     let mut t_reached = vec![0.0; r.members];
     let mut accepted = vec![0; r.members];
@@ -424,14 +433,14 @@ pub fn unpermute(r: EnsembleResult, order: &[u32]) -> EnsembleResult {
         accepted[m] = r.accepted[i];
         rejected[m] = r.rejected[i];
     }
-    EnsembleResult {
+    Ok(EnsembleResult {
         states,
         status,
         t_reached,
         accepted,
         rejected,
         ..r
-    }
+    })
 }
 
 /// How an `auto` batch starts.

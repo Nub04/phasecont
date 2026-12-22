@@ -33,7 +33,9 @@
 //! the step size `h`, the step error memory `facold`, the state `y` and the first stage `k0`
 //! (the last stage of the previous step).
 
-use crate::job::{Checked, EnsembleError, EnsembleResult, Job, Label, Method, Params, Status};
+use crate::job::{
+    Checked, EnsembleError, EnsembleResult, Job, Label, Method, Params, Status, filled, no_memory,
+};
 use crate::kernel::{CTL, Integrator, Layout};
 use crate::real::Real;
 use crate::tape::Tape;
@@ -70,6 +72,17 @@ pub fn pack<T: Real>(job: &Job, checked: &Checked, tape: &Tape) -> Packed<T> {
 
 /// [`pack`] with the `work` buffer sized for the scratch layout the kernel was built with.
 pub fn pack_in<T: Real>(job: &Job, checked: &Checked, tape: &Tape, layout: Layout) -> Packed<T> {
+    try_pack_in(job, checked, tape, layout).expect("the host buffers fit in memory")
+}
+
+/// [`pack_in`] that returns [`EnsembleError::BadJob`] when the host buffers do not fit in
+/// memory.
+pub fn try_pack_in<T: Real>(
+    job: &Job,
+    checked: &Checked,
+    tape: &Tape,
+    layout: Layout,
+) -> Result<Packed<T>, EnsembleError> {
     let ctx = Ctx::<T>::new(job, checked, tape);
     let (n, members, ns) = (checked.n, job.members, ctx.times.len());
     let zeros = |len: usize| vec![T::ZERO; len];
@@ -112,11 +125,20 @@ pub fn pack_in<T: Real>(job: &Job, checked: &Checked, tape: &Tape, layout: Layou
     }
 
     let wl = layout.work_len(n, integrator_of(job.method));
+    let too_large = || no_memory(members, ns, n);
+    let work = members
+        .checked_mul(wl)
+        .and_then(|len| filled(len, T::ZERO))
+        .ok_or_else(too_large)?;
+    let out = members
+        .checked_mul(ns * n)
+        .and_then(|len| filled(len, T::NAN))
+        .ok_or_else(too_large)?;
     let mut ctl = vec![0u32; members * CTL];
     for m in 0..members {
         ctl[m * CTL] = u32::from(Status::Running.code());
     }
-    Packed {
+    Ok(Packed {
         n,
         members,
         ns,
@@ -125,13 +147,13 @@ pub fn pack_in<T: Real>(job: &Job, checked: &Checked, tape: &Tape, layout: Layou
         x0: job.x0.iter().map(|&v| T::from_f64(v)).collect(),
         par,
         pstride,
-        work: zeros(members * wl),
+        work,
         work_len: wl,
-        out: vec![T::NAN; members * ns * n],
+        out,
         ctl,
         max_steps: job.max_steps,
         times: checked.times.clone(),
-    }
+    })
 }
 
 /// True when no member of the first `members` is still running in `ctl`.
@@ -183,7 +205,8 @@ impl<T: Real> Packed<T> {
         Ok(EnsembleResult {
             n: self.n,
             members: self.members,
-            states: T::into_f64_vec(self.out),
+            states: T::try_into_f64_vec(self.out)
+                .ok_or_else(|| no_memory(self.members, self.times.len(), self.n))?,
             accepted: (0..self.members).map(|m| self.ctl[m * CTL + 2]).collect(),
             rejected: (0..self.members).map(|m| self.ctl[m * CTL + 3]).collect(),
             status,

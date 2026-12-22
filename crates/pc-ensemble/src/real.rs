@@ -39,7 +39,12 @@ pub trait Real:
     fn to_f64(self) -> f64;
     /// `to_f64` of every value. An `f64` vector comes back as the same buffer, so a double
     /// run does not hold its output twice.
-    fn into_f64_vec(v: Vec<Self>) -> Vec<f64>;
+    /// `None` when the memory for the copy cannot be reserved.
+    fn try_into_f64_vec(v: Vec<Self>) -> Option<Vec<f64>>;
+    /// [`Real::try_into_f64_vec`], aborting when the memory cannot be reserved.
+    fn into_f64_vec(v: Vec<Self>) -> Vec<f64> {
+        Self::try_into_f64_vec(v).expect("the f64 copy fits in memory")
+    }
     fn from_u32(n: u32) -> Self;
     /// The function of `f` when it was compiled for `Self`, else `None`.
     fn native(f: NativeRhs) -> Option<unsafe extern "C" fn(*const Self, *const Self, *mut Self)>;
@@ -97,7 +102,7 @@ macro_rules! impl_real {
             fn from_f64(x: f64) -> Self {
                 x as $t
             }
-            fn into_f64_vec(v: Vec<Self>) -> Vec<f64> {
+            fn try_into_f64_vec(v: Vec<Self>) -> Option<Vec<f64>> {
                 $widen(v)
             }
             fn to_f64(self) -> f64 {
@@ -187,12 +192,15 @@ macro_rules! impl_real {
     };
 }
 
-fn widen_f32(v: Vec<f32>) -> Vec<f64> {
-    v.into_iter().map(f64::from).collect()
+fn widen_f32(v: Vec<f32>) -> Option<Vec<f64>> {
+    let mut wide = Vec::new();
+    wide.try_reserve_exact(v.len()).ok()?;
+    wide.extend(v.into_iter().map(f64::from));
+    Some(wide)
 }
 
-fn widen_f64(v: Vec<f64>) -> Vec<f64> {
-    v
+fn widen_f64(v: Vec<f64>) -> Option<Vec<f64>> {
+    Some(v)
 }
 
 fn pow_pair_f32(x: f32, a: f32, b: f32) -> (f32, f32) {

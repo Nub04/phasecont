@@ -38,7 +38,7 @@ use opencl3::program::Program;
 use opencl3::types::{CL_BLOCKING, cl_device_id, cl_device_type, cl_mem, cl_uint, cl_ulong};
 use pc_codegen::kernel::{Dialect, Scalar};
 
-use crate::abi::{Packed, integrator_of, pack_in};
+use crate::abi::{Packed, integrator_of, try_pack_in};
 use crate::batch::{half_budget, members_per_batch, run_batched};
 use crate::device::{Backend, BackendState, DeviceInfo};
 use crate::gpu::{
@@ -536,7 +536,7 @@ fn session(
             queue,
             &kernel,
             (group, handle.max_alloc, memory, stack_len, job.stack),
-            pack_in::<f32>(sub, checked, tape, layout),
+            try_pack_in::<f32>(sub, checked, tape, layout)?,
             cancel,
             info,
         )
@@ -546,7 +546,7 @@ fn session(
             queue,
             &kernel,
             (group, handle.max_alloc, memory, stack_len, job.stack),
-            pack_in::<f64>(sub, checked, tape, layout),
+            try_pack_in::<f64>(sub, checked, tape, layout)?,
             cancel,
             info,
         )

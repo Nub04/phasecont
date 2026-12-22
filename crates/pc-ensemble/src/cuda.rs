@@ -44,7 +44,7 @@ use cudarc::nvrtc::{self, CompileError, CompileOptions, Ptx, compile_ptx_with_op
 use pc_codegen::kernel::{Dialect, Scalar};
 
 use crate::abi::ctl_done;
-use crate::abi::{Packed, integrator_of, pack_in};
+use crate::abi::{Packed, integrator_of, try_pack_in};
 use crate::batch::{largest_batch, members_per_batch, run_batched};
 use crate::device::{Backend, BackendState, DeviceInfo};
 use crate::gpu::{GLOBAL_SCRATCH_FROM, drive, drive_from, guard, kernel_err};
@@ -963,7 +963,7 @@ pub fn run_cuda(
     // The last drop of an entry can panic, so this one is dropped where a panic is caught.
     let _ = guard(|| drop(used));
     match &sorted_by {
-        Some(order) => ran.map(|r| order::unpermute(r, order)),
+        Some(order) => ran.and_then(|r| order::try_unpermute(r, order)),
         None => ran,
     }
 }
@@ -1439,12 +1439,12 @@ fn session(
         let mut label = label.clone();
         let (packed, ran) = match job.precision {
             Precision::Single => {
-                let packed = pack_in::<f32>(sub, checked, tape, layout);
+                let packed = try_pack_in::<f32>(sub, checked, tape, layout)?;
                 launch_all(ctx, kernels, packed, shape, cancel, device)
                     .and_then(|(packed, ran)| Ok((packed.finish(label.clone())?, ran)))?
             }
             Precision::Double => {
-                let packed = pack_in::<f64>(sub, checked, tape, layout);
+                let packed = try_pack_in::<f64>(sub, checked, tape, layout)?;
                 launch_all(ctx, kernels, packed, shape, cancel, device)
                     .and_then(|(packed, ran)| Ok((packed.finish(label.clone())?, ran)))?
             }

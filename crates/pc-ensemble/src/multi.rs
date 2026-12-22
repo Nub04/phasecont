@@ -619,10 +619,12 @@ impl Shared<'_, '_> {
         if merge.labels[i].is_none() {
             merge.labels[i] = Some(part.label.clone());
         }
-        let head = merge
-            .head
-            .get_or_insert_with(|| EnsembleResult::with_members_like(&part, job.members));
-        head.place(range.clone(), part)?;
+        if merge.head.is_none() {
+            merge.head = Some(EnsembleResult::with_members_like(&part, job.members)?);
+        }
+        if let Some(head) = &mut merge.head {
+            head.place(range.clone(), part)?;
+        }
         merge.ran_on[range].fill(i as u8);
         Ok(())
     }
