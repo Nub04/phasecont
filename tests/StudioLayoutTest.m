@@ -649,11 +649,11 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             st = testCase.open("x(t+1)=1-1.4*x^2+y" + newline + "y(t+1)=0.3*x" + newline ...
                 + "init x=0.1,y=0.1" + newline + "done" + newline);
             text = string(testCase.one(st, "pc-color-line").Text);
-            testCase.verifySubstring(text, "once N is given");
+            testCase.verifySubstring(text, "give N, then click");
             st2 = testCase.open("x'=y" + newline + "y'=-x" + newline + "@ total=0" + newline ...
                 + "init x=1,y=0" + newline + "done" + newline);
             text = string(testCase.one(st2, "pc-color-line").Text);
-            testCase.verifySubstring(text, "once T is given");
+            testCase.verifySubstring(text, "give T, then click");
         end
 
         function theColorLineFollowsASliderOfAStartValue(testCase)

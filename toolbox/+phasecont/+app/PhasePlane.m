@@ -1665,7 +1665,7 @@ classdef PhasePlane < handle
             if app.View == "cobweb"
                 parts = ["graph of the map and the diagonal" "click to start iterating"];
                 if isempty(app.runTime())
-                    parts(2) = parts(2) + " once N is given";
+                    parts(2) = "give N, then " + parts(2);
                 end
                 return
             elseif app.View == "line"
@@ -1719,9 +1719,9 @@ classdef PhasePlane < handle
             elseif app.Model.IsDelay
                 parts(end+1) = "a delay model: start runs in the Run tab";
             elseif isempty(app.runTime()) && isMap
-                parts(end+1) = "click to iterate from a point once N is given";
+                parts(end+1) = "give N, then click to iterate from a point";
             elseif isempty(app.runTime())
-                parts(end+1) = "click to start a run once T is given";
+                parts(end+1) = "give T, then click to start a run";
             elseif isMap
                 parts(end+1) = "click to iterate from a point";
             else
