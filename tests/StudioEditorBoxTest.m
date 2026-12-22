@@ -259,6 +259,59 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyEmpty(app.Diagnostics);
         end
 
+        % ---- the other tabs follow the model (32) ----
+
+        function staleTabsAreEmptiedAndSayWhichModelIsOpen(testCase)
+            st = testCase.makeStudio([1100 700]);
+            ed = st.Editor;
+            eq = testCase.areaOf(ed, "pc-editor-eq");
+            ed.setEquations(["u' = v"; "v' = -u"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(string(eq.Value{1}), "u' = v");
+            f = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "xy.ode");
+            writelines(["x'=y"; "y'=-x"; "init x=1"; "done"], f);
+            ed.openFile(f);
+            testCase.verifyEqual(string(st.Model.Variables), ["x" "y"]);
+            testCase.verifyEqual(strtrim(string(eq.Value)), "");
+            testCase.verifySubstring(string(eq.Placeholder), "xy.ode");
+            ed.selectTab("Equations");
+            testCase.verifyFalse(ed.check());
+            testCase.verifyEqual(string(st.Model.Variables), ["x" "y"]);
+            % A model from outside the editor empties them as well.
+            m = phasecont.Model.fromEquations(["p' = q"; "q' = -p"], ...
+                Init = struct(p = 1, q = 0), Name = "pq.ode");
+            testCase.addTeardown(@() delete(m));
+            ed.setEquations(["x' = y"; "y' = -x"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            st.openModel(m);
+            testCase.verifyEqual(strtrim(string(eq.Value)), "");
+            testCase.verifySubstring(string(eq.Placeholder), "pq.ode");
+            testCase.verifyEqual(height(ed.Figure.findobj("Tag", "pc-editor-states").Data), 0);
+            % A good Table check empties the Equations box; a failed one
+            % keeps what is typed.
+            ed.selectTab("Equations");
+            ed.setEquations(["x' = y"; "y' = -q*x"]);
+            testCase.verifyFalse(ed.check());
+            testCase.verifyEqual(string(eq.Value{1}), "x' = y");
+            ed.selectTab("Table");
+            ed.setTable(States = table(["a"; "b"], ["b"; "-a"], [1; 0], ...
+                VariableNames = ["Name" "Rhs" "Init"]));
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(strtrim(string(eq.Value)), "");
+            testCase.verifySubstring(string(eq.Placeholder), "Table");
+            states = findobj(ed.Figure, "Tag", "pc-editor-states");
+            testCase.verifySize(states.Data, [2 3]);
+            note = findobj(ed.Figure, "Tag", "pc-editor-table-note");
+            testCase.verifyEqual(string(note.Visible), "off");
+            ed.selectTab("Equations");
+            ed.setEquations(["x' = y"; "y' = -x"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifySize(states.Data, [0 3]);
+            testCase.verifyEqual(string(note.Visible), "on");
+            testCase.verifySubstring(string(note.Text), "Equations");
+        end
+
     end
 
     methods

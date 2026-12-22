@@ -243,8 +243,10 @@ classdef ModelEditor < handle
                 ok = false;
                 return
             end
+            before = app.Source;
             app.Model = m;
             app.Source = m.Source;
+            app.emptyOtherTabs(app.Tab, before);
             app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
@@ -387,11 +389,13 @@ classdef ModelEditor < handle
             if strlength(stem) > 0
                 app.SourceName = string(stem) + ".ode";
             end
+            before = app.Source;
             app.Model = m;
             app.Fresh = false;
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
+            app.emptyOtherTabs("Source", before);
             app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = "Showing the source of " + app.SourceName + ".";
@@ -559,6 +563,46 @@ classdef ModelEditor < handle
             end
         end
 
+        function emptyOtherTabs(app, holder, before)
+            % The Equations and Table tabs that do not hold the model of
+            % the window are emptied, and say which model is open, so Check
+            % on them cannot bring back an older one. HOLDER is the tab that
+            % holds it, BEFORE the .ode text of the model before. The same
+            % text is the same model, and nothing changes.
+            if app.Source == before
+                return
+            end
+            if holder == "Source"
+                open = "the open model is " + app.SourceName + ". Its text is on the Source tab.";
+            else
+                open = "the open model was built on the " + holder + " tab.";
+            end
+            note = "Empty: " + open;
+            ui = app.Ui;
+            if holder == "Equations"
+                ui.Eq.Placeholder = '';
+            else
+                ui.Eq.Value = {''};
+                ui.Par.Value = {''};
+                ui.Ini.Value = {''};
+                ui.Eq.Placeholder = char(note);
+            end
+            keep = holder == "Table";
+            if ~keep
+                for key = ["States" "Params" "Aux"]
+                    ui.(key).Data = cell(0, numel(ui.(key).ColumnName));
+                    app.Selected.(key) = [];
+                end
+                ui.TableNote.Text = char(note);
+            end
+            ui.TableNote.Visible = ~keep;
+            rows = {0};
+            if ~keep
+                rows = {"fit"};
+            end
+            ui.TableGrid.RowHeight(4) = rows;
+        end
+
         function showDiagnostics(app, hint)
             % The list, and under it the hint in full: a list line does not
             % wrap, so its end can be out of sight.
@@ -679,9 +723,9 @@ classdef ModelEditor < handle
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
-            t = uigridlayout(ui.Tabs.Table, [3 3]);
+            t = uigridlayout(ui.Tabs.Table, [4 3]);
             t.ColumnWidth = {"1.6x", "1x", "1x"};
-            t.RowHeight = {18, "1x", 24};
+            t.RowHeight = {18, "1x", 24, 0};
             t.RowSpacing = 2;
             t.Padding = [4 4 4 4];
             defs = {"States", "States", ...
@@ -698,6 +742,7 @@ classdef ModelEditor < handle
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
                     Data = cell(0, numel(defs{k, 3})), ...
                     CellSelectionCallback = @(~, ev) app.onSelect(key, ev));
+                ui.(key).Tag = char("pc-editor-" + lower(key));
                 place(ui.(key), 2, k);
                 b = uigridlayout(t, [1 2]);
                 b.Padding = [0 0 0 0];
@@ -707,6 +752,11 @@ classdef ModelEditor < handle
                 uibutton(b, Text = "Delete row", ...
                     ButtonPushedFcn = @(~, ~) app.onDeleteRow(key));
             end
+
+            ui.TableNote = uilabel(t, Text = "", Tag = "pc-editor-table-note", ...
+                WordWrap = "on", Visible = "off");
+            place(ui.TableNote, 4, [1 3]);
+            ui.TableGrid = t;
 
             s = uigridlayout(ui.Tabs.Source, [1 1]);
             ui.Src = uitextarea(s, ValueChangedFcn = @(~, ~) app.onTextEdited());
