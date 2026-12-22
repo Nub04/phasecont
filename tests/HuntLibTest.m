@@ -105,6 +105,16 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifyLessThan(max(down(2).U), 1e-6);
         end
 
+        function theBatchHelpExampleRuns(testCase)
+            text = helpText("phasecont.continuationBatch");
+            code = extractBetween(text, "Example:", "See also");
+            testCase.assertNumElements(code, 1);
+            names = runBlock(char(code), ["brs" "m"]);
+            testCase.verifySize(names.brs, [1 2]);
+            testCase.verifyGreaterThan(numel(names.brs{1}.Alpha), 1);
+            testCase.verifyGreaterThan(numel(names.brs{2}.Alpha), 1);
+        end
+
     end
 
     methods
