@@ -83,20 +83,35 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
    ```
 
    Until a plane is open, the Run, Ensemble and Fit tabs hold a note. The commands `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` open the same window on their own panel.
-4. Work in the plane and the Points list. The plane draws the direction field, the nullclines and the trajectories you start with a click. The window finds the equilibria in the plane by itself, marks each with its type and lists them in Points. The 3D tab shows three variables, and Pop out copies the view into a plain figure. Change a parameter in the Parameters panel and the search runs again.
-5. Run a continuation and read the diagram. Pick a row of the Points list, choose the curve type, the free parameter, From, To and Steps in the Run tab and press Start. MATLAB stays free: the branch is drawn while it runs, stable parts solid, unstable parts dashed, with its special points labeled. Cancel keeps the points so far. A labeled point offers its valid curve types (for example an H point offers LC, and a BP point offers its switch). Click a point of the diagram to move the plane to that parameter value and state. Two-parameter curves (LP, H, LPC, PD, NS, HOM) are drawn in a parameter plane that you choose in the view box next to Clear.
-6. Run an ensemble. The Ensemble tab starts a grid of start states over the plane window (10 per axis at first), without blocking MATLAB, and draws the end states or the trajectories in the plane, with a table by status.
-7. Fit parameters. The Fit tab takes data from a file or a workspace variable, the parameters to fit and their starts, and draws the fitted trajectory in the plane. It calls `phasecont.fit`.
-8. Change the coordinates. The Coordinates list in the plane controls reads a model written in polar, cylindrical or spherical coordinates, and the Grid list draws guide rings and spokes on any model. The Ensemble panel works in these planes: its start grid covers the display window, and points that cannot be mapped back to model coordinates are dropped and counted in the status line.
-9. Save a session. Save session writes the plane runs and the branches of the diagram to a `.json` file, Open loads one, and Replay runs a session file again and compares the result. From a script:
 
-   ```matlab
-   app.saveSession("ml.pcsession.json");
-   app.openSession("ml.pcsession.json");
-   res = app.replaySession("ml.pcsession.json");
-   ```
+   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open without the opening run.
+4. Work in the plane. A click in the plot starts a run from that point. The buttons above the plot act on it:
+   - Nullclines and Arrows draw the nullclines and the direction field.
+   - Backward makes runs go both ways in time.
+   - Fill starts 16 runs from a 4 by 4 grid inside the window.
+   - Clear removes the runs and points.
+   - Reset puts back the parameters, start values, T, window and direction the model opened with and draws the opening picture again. Branches in the diagram stay.
+   - Fit sets the window to the runs and equilibria on screen.
+   - More opens the settings: the axes, T, the direction, what a click does, the window, the z axis, the coordinates, the grid and "Find equilibria".
 
-10. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
+   The row under the plot holds the start values of the plotted variables, Run, and T with buttons that halve and double it. The other variables are in the Slice table. Changing T computes the runs on screen again.
+5. Move values with the sliders. The rows under the buttons move a parameter, an initial value or T while the plot follows, and "+" adds up to three. The Diagram button on a parameter row follows an equilibrium in that parameter over the range of the slider, both ways, and shows the diagram. With more than one equilibrium, pick one in Points first. "+ Case" stores the present parameter values as a button that sets them again. A right click on the button renames, replaces or deletes the case.
+6. Read the points. The window finds the equilibria in the plane by itself, names them P1, P2 and so on, marks each with its type and lists them in Points. Change a parameter in the Parameters panel and the runs and the search are computed again. For a model with two variables that does not use t, the T-D tab gives the trace T, the determinant D and T^2 - 4D of each point and marks it on the trace-determinant plot. The "Closed orbits" tab tests a gradient system, a Lyapunov function, a Dulac function or a trapping region at samples of a rectangle, as `phasecont.closedOrbitChecks` does. Samples are not a proof. The line under the plot says what the colors and marks mean.
+
+   The Time tab draws the variables of the runs against t. An ODE with one variable opens there, and its 2D tab draws the phase line. For three or more variables, pick a z axis under More to use the 3D tab. Pop out copies the view into a plain figure.
+7. Run a continuation and read the diagram. Pick a row of the Points list, choose the curve type, the free parameter, From, To and Steps in the Run tab and press Start. MATLAB stays free: the branch is drawn while it runs, stable parts solid, unstable parts dashed, with its special points labeled. Cancel keeps the points so far. A labeled point offers its valid curve types (for example an H point offers LC, and a BP point offers its switch). Click a point of the diagram to move the plane to that parameter value and state. Two-parameter curves (LP, H, LPC, PD, NS, HOM) are drawn in a parameter plane that you choose in the view box next to Clear.
+8. Run an ensemble. The Ensemble tab starts a grid of start states over the plane window (10 per axis at first), without blocking MATLAB, and draws the end states or the trajectories in the plane, with a table by status.
+9. Fit parameters. The Fit tab takes data from a file or a workspace variable, the parameters to fit and their starts, and draws the fitted trajectory in the plane. It calls `phasecont.fit`.
+10. Change the coordinates. The Coordinates list under More reads a model written in polar, cylindrical or spherical coordinates, and the Grid list draws guide rings and spokes on any model. The Ensemble panel works in these planes: its start grid covers the display window, and points that cannot be mapped back to model coordinates are dropped and counted in the status line.
+11. Save a session. Save session writes the plane runs, the cases and the branches of the diagram to a `.json` file, Open loads one, and Replay runs a session file again and compares the result. From a script:
+
+    ```matlab
+    app.saveSession("ml.pcsession.json");
+    app.openSession("ml.pcsession.json");
+    res = app.replaySession("ml.pcsession.json");
+    ```
+
+12. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
 
 One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. `delete(app)` or the close button frees the window.
 
