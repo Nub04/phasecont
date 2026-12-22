@@ -49,8 +49,11 @@ classdef ModelEditor < handle
     % compute the runs again. A file read by Open file is a new model.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
-    % and Id. Line and Column are NaN when the message has no position. On
-    % the Equations tab a line number is a line of the equation box. On the
+    % and Id. A check that works can hold warnings of the parser in it (Id
+    % phasecont:model:parseWarning, Message starting "Warning: "), and they
+    % do not stop the model. Line and Column are NaN when the message has no
+    % position.
+    % On the Equations tab a line number is a line of the equation box. On the
     % Table tab it counts the kept States rows, then the Aux rows, then the
     % par lines (8 parameters each) and the init line; the list names the
     % table row instead.
@@ -98,6 +101,9 @@ classdef ModelEditor < handle
         InitNames (:,1) string = strings(0, 1)
         % The initial values that the last build of the Equations tab took
         % from the equations: names, values and lines.
+        % The first line that the Equations tab appends to the .ode text, and
+        % the number of its par and init lines.
+        Appended (1,3) double = [Inf 0 0]
         Typed (1,1) struct = struct("names", strings(0, 1), ...
             "values", zeros(0, 1), "lines", zeros(0, 1))
         % True from Open file until the plane has taken the file's model.
@@ -213,7 +219,8 @@ classdef ModelEditor < handle
         function ok = check(app)
             % OK = CHECK(APP) builds the model from the tab that is
             % showing. On success Model and Source take the new model and
-            % Diagnostics is empty. On failure Diagnostics lists the
+            % Diagnostics holds only warnings of the parser, if any. On
+            % failure Diagnostics lists the
             % problems and Model and Source keep their last good values. OK
             % tells which happened.
             try
@@ -238,7 +245,7 @@ classdef ModelEditor < handle
             end
             app.Model = m;
             app.Source = m.Source;
-            app.Diagnostics = emptyDiagnostics();
+            app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
                 numel(m.Variables), join(m.Variables, ", "), ...
@@ -246,6 +253,10 @@ classdef ModelEditor < handle
             open = m.Variables(isnan(m.Init));
             if ~isempty(open)
                 status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            if ~isempty(app.Diagnostics)
+                status = status + sprintf(" %d warning(s), see the list.", ...
+                    numel(app.Diagnostics));
             end
             typed = app.Typed;
             if app.Tab == "Equations" && ~isempty(typed.names)
@@ -381,7 +392,7 @@ classdef ModelEditor < handle
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
-            app.Diagnostics = emptyDiagnostics();
+            app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = "Showing the source of " + app.SourceName + ".";
             open = m.Variables(isnan(m.Init));
@@ -419,6 +430,7 @@ classdef ModelEditor < handle
                         phasecont.internal.plainEquations(eq));
                     ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
+                    app.Appended = appendedLines(eq, par, ini);
                     m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
                         Init = ini, Name = "equations.ode");
                     app.Typed = typed;
@@ -580,7 +592,14 @@ classdef ModelEditor < handle
             if isnan(d.Line)
                 return
             end
-            if app.Tab == "Table"
+            at = app.Appended;
+            if app.Tab == "Equations" && d.Line >= at(1) && d.Line < at(1) + at(2) + at(3)
+                % A line that the tab adds is named by its box.
+                text = "Parameters: ";
+                if d.Line >= at(1) + at(2)
+                    text = "Initial values: ";
+                end
+            elseif app.Tab == "Table"
                 % The engine counts the rows that were kept: the states, then
                 % the aux lines, then the par lines (eight entries each) and
                 % the init line. The row shown is the one in the uitable.
@@ -996,6 +1015,38 @@ elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ..
 elseif contains(d.Message, "unexpected character")
     hint = "Write the equation with plain characters: letters, - * / ^ and ( ).";
 end
+end
+
+function d = warningsOf(m)
+% The warnings of the parser as diagnostics. They do not stop the model. A
+% delay model runs here, so the note that it needs the command line is left
+% out, as in Model.
+d = emptyDiagnostics();
+for k = 1:numel(m.Diagnostics)
+    e = m.Diagnostics(k);
+    if string(e.severity) ~= "warning" || (m.IsDelay && string(e.code) == "ODE0054")
+        continue
+    end
+    d(end+1, 1) = struct("Line", double(e.line), "Column", double(e.col), ...
+        "Message", "Warning: " + string(e.message), ...
+        "Id", "phasecont:model:parseWarning"); %#ok<AGROW>
+end
+end
+
+function a = appendedLines(eq, par, ini)
+% Where the par and init lines go in the .ode text of the equation lines, as
+% odeText puts them (in front of done, else at the end): the first of them
+% and the number of par and init lines, each holding eight entries.
+lines = splitlines(join(eq, newline));
+if lines(end) == ""
+    lines(end) = [];
+end
+at = find(~cellfun(@isempty, regexpi(cellstr(lines), ...
+    '^\s*d(one)?\s*(#.*)?$', 'once')), 1);
+if isempty(at)
+    at = numel(lines) + 1;
+end
+a = [at, ceil(numel(fieldnames(par)) / 8), ceil(numel(fieldnames(ini)) / 8)];
 end
 
 function s = parseAssignments(lines, label)

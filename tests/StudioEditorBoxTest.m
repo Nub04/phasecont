@@ -238,6 +238,27 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
                 "x(t+1)");
         end
 
+        % ---- warnings (26) ----
+
+        function parserWarningsStandInTheListAndDoNotBlock(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["x' = 2x"; "y' = -y"]);
+            testCase.verifyTrue(app.check());
+            testCase.verifyNotEmpty(app.Model);
+            testCase.assertNumElements(app.Diagnostics, 1);
+            d = app.Diagnostics(1);
+            testCase.verifyEqual(d.Id, "phasecont:model:parseWarning");
+            testCase.verifyEqual(d.Line, 1);
+            testCase.verifySubstring(d.Message, "Warning: ");
+            testCase.verifySubstring(d.Message, "write `2*x`");
+            testCase.verifySubstring(app.Status, "1 warning(s)");
+            box = findobj(app.Figure, "Type", "uilistbox");
+            testCase.verifySubstring(string(box.Items), "line 1");
+            app.setEquations(["x' = 2*x"; "y' = -y"]);
+            testCase.verifyTrue(app.check());
+            testCase.verifyEmpty(app.Diagnostics);
+        end
+
     end
 
     methods
