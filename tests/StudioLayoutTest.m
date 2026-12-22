@@ -645,6 +645,46 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(testCase.one(st, "pc-td-note").Text), "delay model");
         end
 
+        function theColorLineNamesAMissingLength(testCase)
+            st = testCase.open("x(t+1)=1-1.4*x^2+y" + newline + "y(t+1)=0.3*x" + newline ...
+                + "init x=0.1,y=0.1" + newline + "done" + newline);
+            text = string(testCase.one(st, "pc-color-line").Text);
+            testCase.verifySubstring(text, "a click needs N");
+            st2 = testCase.open("x'=y" + newline + "y'=-x" + newline + "@ total=0" + newline ...
+                + "init x=1,y=0" + newline + "done" + newline);
+            text = string(testCase.one(st2, "pc-color-line").Text);
+            testCase.verifySubstring(text, "a click needs T");
+        end
+
+        function theColorLineFollowsASliderOfAStartValue(testCase)
+            % From the editor: a .ode source would set z to 0.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = -x"; "y' = -2*y"; "z' = -3*z"]);
+            st.Editor.setInitial(["x = 1"; "y = 1"]);
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            line = testCase.one(st, "pc-color-line");
+            testCase.assertSubstring(string(line.Text), "a click needs a value for z");
+            list = testCase.one(st, "pc-slider-target-1");
+            list.Value = 's:z';
+            list.ValueChangedFcn(list, struct());
+            s = testCase.one(st, "pc-slider-1");
+            s.Value = 0.5;
+            s.ValueChangedFcn(s, struct("Value", 0.5));
+            testCase.verifyFalse(contains(line.Text, "needs a value"), line.Text);
+        end
+
+        function theColorLineFollowsAFoundPointAndClear(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            p.showEquilibria(false);
+            line = testCase.one(st, "pc-color-line");
+            testCase.assertFalse(contains(line.Text, "stable"), line.Text);
+            p.findEquilibrium(0.1, 0.1);
+            testCase.verifySubstring(string(line.Text), "stable");
+            testCase.push(st, "pc-btn-clear");
+            testCase.verifyFalse(contains(line.Text, "stable"), line.Text);
+        end
+
         % ---- the slider range ----
 
         function aParameterRangeRunsFromZeroToTwiceItsValue(testCase)

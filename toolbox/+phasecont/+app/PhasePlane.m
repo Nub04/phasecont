@@ -1663,6 +1663,9 @@ classdef PhasePlane < handle
             parts = strings(1, 0);
             if app.View == "cobweb"
                 parts = ["graph of the map and the diagonal" "click to start iterating"];
+                if isempty(app.runTime())
+                    parts(2) = "a click needs N";
+                end
                 return
             elseif app.View == "line"
                 v = app.Model.Variables(app.XIndex);
@@ -1714,6 +1717,10 @@ classdef PhasePlane < handle
                 parts(end+1) = "click to find " + what;
             elseif app.Model.IsDelay
                 parts(end+1) = "a delay model: start runs in the Run tab";
+            elseif isempty(app.runTime()) && isMap
+                parts(end+1) = "a click needs N";
+            elseif isempty(app.runTime())
+                parts(end+1) = "a click needs T";
             elseif isMap
                 parts(end+1) = "click to iterate from a point";
             else
@@ -3386,6 +3393,8 @@ classdef PhasePlane < handle
             end
             app.raiseAuto();
             app.timeChanged();
+            % The legend of the points depends on the items.
+            app.updateColorLine();
         end
 
         function raiseAuto(app)
@@ -3421,6 +3430,7 @@ classdef PhasePlane < handle
             app.drawItemBody(it);
             app.raiseAuto();
             app.timeChanged();
+            app.updateColorLine();
         end
 
         function drawItemBody(app, it)
@@ -4955,6 +4965,8 @@ classdef PhasePlane < handle
                 app.redrawBackground();
                 app.setStatus(app.Status + app.tellPanels("slice"));
                 app.updateEquilibria(false);
+                % The value can be the one a click was waiting for.
+                app.updateColorLine();
             end
             missing = find(isnan(app.Slice));
             if ~isempty(missing)
