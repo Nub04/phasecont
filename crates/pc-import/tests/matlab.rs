@@ -1116,6 +1116,17 @@ mod builtins {
     }
 
     #[test]
+    fn mean_of_an_empty_value_is_refused_like_min_and_max() {
+        for expr in ["mean([]) + x(1)", "mean(x(2:1)) + x(1)", "min([]) + x(1)"] {
+            let e = fail(&format!("@(t,x) {expr}"), &["x"], &[0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{expr}: {e}");
+            assert!(e.message.contains("empty vector"), "{expr}: {e}");
+        }
+        assert_eq!(scalar("sum([]) + x(1)", 2.0), 2.0);
+        assert_eq!(scalar("prod([]) + x(1)", 2.0), 3.0);
+    }
+
+    #[test]
     fn names_without_an_exact_form_are_refused_with_advice() {
         for name in [
             "hypot(1,2)",
