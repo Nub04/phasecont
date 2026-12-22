@@ -166,9 +166,13 @@ raw.Group                                         % which Point each start reach
 
 You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned:
 
+The model above has one variable. These calls name two, so they use a second model:
+
 ```matlab
-pts = phasecont.equilibria(m, Window = [-3 3 -1 1]);                  % x and y free
-pts = phasecont.equilibria(m, Window = struct("x", [-3 3]), At = [0; 2]);
+m2  = phasecont.Model.fromEquations(["x' = y" "y' = x - x^3 - 0.2*y"], ...
+          Params=struct(), Init=struct(x=0, y=0));
+pts = phasecont.equilibria(m2, Window = [-3 3 -1 1]);                 % x and y free
+pts = phasecont.equilibria(m2, Window = struct("x", [-3 3]), At = [0; 2]);  % starts have y = 2
 ```
 
 ## `@` options
@@ -177,7 +181,7 @@ PhaseCont reads only a few of the `@` options in an `.ode` file, and only in the
 
 - `xp` and `yp` pick the variables on the two axes.
 - `xlo`, `xhi`, `ylo` and `yhi` set the window.
-- `total` fills in the integration length T, or on a map the number of iterates N.
+- `total` fills in the integration length T, or on a map the number of iterates N. Without it the app runs an ODE with T = 20 and marks the box "(default)"; for a map you type N.
 
 The app names `meth`, `dt` and `bound` in its notes and does not use them, since it always integrates with the Dormand-Prince 5(4) pair. On a map it iterates one step at a time and names `dt`, `bound`, `bounds` and any `meth` that does not start with `d`. `simulate`, `equilibrium`, `continuation` and `ensemble` read no `@` options. The first `simulate` call on a model that sets any of them warns once with the ID `phasecont:simulate:ignoredOption` and names them, and the result is the same as without them. The one exception is a `meth` value that starts with `d`, such as `meth=discrete`, which makes the model a map (see below) and gives no warning. Set the solver with the `RelTol`, `AbsTol`, `MaxSteps` and `Hmax` options of `simulate` instead.
 
@@ -279,7 +283,7 @@ h = phasecont.cobweb(m, 0.1, 10);                 % 10 iterates from x = 0.1
 
 ## Models without an `.ode` file
 
-Every route below writes `.ode` text and builds the model from it, so sessions, continuation and the phase-plane app work the same way. Nothing is defaulted: a missing initial value or parameter value raises an error that names it.
+Every route below writes `.ode` text and builds the model from it, so sessions, continuation and the phase-plane app work the same way. In the calls below nothing is defaulted: a missing initial value or parameter value raises an error that names it. The model editor and the Model panel of Studio also take a model without initial values, and what needs one there asks for it by name.
 
 Equation text, with the parameters and initial values in structs:
 
@@ -298,6 +302,14 @@ m = phasecont.Model.fromTable(States=states, Params=params);
 
 A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation:
 
+For the function file below, save this as `pendulum.m`:
+
+```matlab
+function dx = pendulum(t, x, p)
+dx = [x(2); -sin(x(1)) - p(1)*x(2)];
+end
+```
+
 ```matlab
 m = phasecont.Model.fromFunction(@(t, x, p) [x(2); -x(1) - p(1)*x(2)], ...
         Init=[1; 0], Params=struct(c=0.1));
@@ -305,10 +317,40 @@ m = phasecont.Model.fromFile("pendulum.m", Init=[1; 0], Params=struct(c=0.1));
 
 k = 0.3;
 m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true);
-m.ParameterNames   % "k"
+m.Parameters   % "k"
 ```
 
-An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name:
+An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name. To try it, save this as `decay.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="decay">
+    <listOfCompartments>
+      <compartment id="cell" size="1" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="cell" initialConcentration="1"
+               hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="k" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply><times/><ci>k</ci><ci>A</ci><ci>cell</ci></apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>
+```
 
 ```matlab
 m = phasecont.Model.fromFile("decay.xml");
@@ -351,9 +393,12 @@ The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), 
 
    `s.Pass` is true when all four checks pass. The thresholds are the test's own and not a general accuracy claim.
 
-3. Run an ensemble and check a member in double precision. A single-precision result is labeled and is for screening. `refine` runs members again on the CPU in double precision, and only that result may feed continuation:
+3. Run an ensemble and check a member in double precision. A single-precision result is labeled and is for screening. `refine` runs members again on the CPU in double precision, and only that result may feed continuation. This takes a damped oscillator and 100 start states, one per column of `X0`:
 
    ```matlab
+   m  = phasecont.Model.fromEquations(["x' = y" "y' = -x - c*y"], ...
+            Params=struct(c=0.1), Init=struct(x=1, y=0));
+   X0 = [linspace(-2, 2, 100); zeros(1, 100)];
    r = phasecont.ensemble(m, X0, [], [0 50], Backend="auto", Precision="single", ...
            Rtol=1e-4, Atol=1e-6);
    r.Label

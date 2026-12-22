@@ -124,6 +124,33 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifyEqual(after.state, before.state);
         end
 
+        function theReadmeBlocksRunAsWritten(testCase)
+            % The blocks that did not run as written, with the files the
+            % README tells the reader to save. "auto" is taken as "cpu" so
+            % that the test does not depend on a GPU.
+            readme = readlines(fullfile(testCase.Root, "README.md"), Encoding = "UTF-8");
+            back = cd(testCase.Temp);
+            testCase.addTeardown(@() cd(back));
+            for name = ["pendulum.m" "decay.xml"]
+                at = find(contains(readme, "`" + name + "`") ...
+                    & contains(lower(readme), "save this"), 1);
+                testCase.assertNotEmpty(at, "README does not give " + name);
+                writelines(fencedAfter(readme, at), name);
+            end
+
+            block = blockWith(readme, "Window = struct(""x""");
+            names = runBlock(block, "pts");
+            testCase.verifyNotEmpty(names.pts);
+
+            names = runBlock(blockWith(readme, "fromFile(""pendulum.m"""), "m");
+            testCase.verifyEqual(names.m.Parameters, "k");
+            names = runBlock(blockWith(readme, "fromFile(""decay.xml"")"), "m");
+            testCase.verifyEqual(names.m.Variables, "A");
+
+            block = replace(blockWith(readme, "f64 = r.refine(3)"), """auto""", """cpu""");
+            names = runBlock(block, "f64");
+            testCase.verifyNotEmpty(names.f64);
+        end
     end
 
     methods
