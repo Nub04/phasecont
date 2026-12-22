@@ -40,6 +40,19 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(text, "2-by-1 or 2-by-1"));
         end
 
+        function aStartThatIsNotOnePointSaysHowMany(testCase)
+            [m, br] = testCase.pitchfork();
+            none = br.points("bp");
+            f = @() phasecont.continuation(m, none, Free = "a");
+            testCase.verifyError(f, "phasecont:model:badStart");
+            text = messageOf(f);
+            testCase.verifySubstring(text, "got 0");
+            testCase.verifySubstring(text, "[BR.Specials.Label]");
+            two = [br.points("BP"); br.points("BP")];
+            text = messageOf(@() phasecont.continuation(m, two, Free = "a"));
+            testCase.verifySubstring(text, "got 2 (BP, BP)");
+        end
+
     end
 
     methods

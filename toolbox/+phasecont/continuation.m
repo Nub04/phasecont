@@ -977,7 +977,7 @@ n = numel(m.Variables);
 np = numel(m.Parameters);
 if isa(start, "phasecont.Point")
     if ~isscalar(start)
-        error("phasecont:model:badStart", "START must be one Point.");
+        startCountError(start);
     end
     if ~isempty(start.Model) && start.Model ~= m
         error("phasecont:model:badStart", ...
@@ -1007,6 +1007,26 @@ else
     error("phasecont:model:badStart", ...
         "START must be a phasecont.Point or a real state vector.");
 end
+end
+
+function startCountError(start)
+% The error of a START that holds no Point or more than one.
+if isempty(start)
+    phasecont.internal.displayError("phasecont:model:badStart", ...
+        "START must be one Point, got 0. BR.points(LABEL) is empty when " + ...
+        "the branch has no point with that label. Labels are case " + ...
+        "sensitive, and [BR.Specials.Label] lists those of branch BR.");
+end
+labels = strings(1, 0);
+for i = 1:min(numel(start), 8)
+    labels(i) = start(i).Label;
+end
+if numel(start) > 8
+    labels(end+1) = "...";
+end
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "START must be one Point, got %d (%s). Pick one of them, as PTS(1).", ...
+    numel(start), join(labels, ", "));
 end
 
 function [u0, p, from, mesh, detected] = cycleStart(m, start, options, grid)
