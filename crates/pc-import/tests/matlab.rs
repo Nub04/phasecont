@@ -1423,6 +1423,25 @@ mod limits {
     }
 
     #[test]
+    fn a_saturated_loop_count_is_not_given_as_exact() {
+        let text = |hi: &str| {
+            format!(
+                "function d = f(t, y)\n s = 0;\n for k = 1:{hi}\n s = s + y(1);\n end\n d = s;\n end\n"
+            )
+        };
+        let e = fail(&text("1e20"), &["a"], &[0.0]);
+        assert_eq!(
+            e.message,
+            "the loop runs at least 2^64 - 1 times, more than the limit of 10000"
+        );
+        let e = fail(&text("1e18"), &["a"], &[0.0]);
+        assert_eq!(
+            e.message,
+            "the loop runs 1000000000000000001 times, more than the limit of 10000"
+        );
+    }
+
+    #[test]
     fn a_long_accumulation_chain_is_too_large_and_a_short_one_loads() {
         let text = |n: usize| {
             format!(

@@ -3427,11 +3427,17 @@ impl<'a> Interp<'a> {
             let (lo, step, hi) = self.known_parts(f, range, &scs)?;
             let n = range_count(lo, step, hi);
             if n > MAX_LOOP_TRIPS as u64 {
+                // `range_count` saturates, and no count below 2^64 rounds to u64::MAX.
+                let times = if n == u64::MAX {
+                    "at least 2^64 - 1".to_string()
+                } else {
+                    n.to_string()
+                };
                 return Err(self.e(
                     f,
                     range.at,
                     Kind::TooLarge,
-                    format!("the loop runs {n} times, more than the limit of {MAX_LOOP_TRIPS}"),
+                    format!("the loop runs {times} times, more than the limit of {MAX_LOOP_TRIPS}"),
                 ));
             }
             parts = Some([Sc::num(lo)?, Sc::num(step)?, Sc::num(hi)?]);
