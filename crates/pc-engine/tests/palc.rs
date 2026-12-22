@@ -8,6 +8,7 @@ use pc_engine::{
     Branch, EngineError, EpProblem, EpSetup, Evaluator, Options, Problem, StopReason, build,
     continue_branch, continue_ep, equilibrium,
 };
+use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const BOTH: [Evaluator; 2] = [Evaluator::Jit, Evaluator::Fallback];
@@ -541,5 +542,36 @@ fn step_does_not_grow_after_a_slow_corrector() {
         for k in slow {
             assert!(b.points[k + 1].h <= b.points[k].h, "{which:?} step {k}");
         }
+    }
+}
+
+#[test]
+fn a_bound_is_reached_where_rounding_noise_keeps_alpha_off_it() {
+    // The cubic is added to 1e6 and taken off again, so F carries noise of about 1e-10 and
+    // the landing cannot bring alpha within tol_refine = 1e-12 of the bound.
+    let mut map = SourceMap::new();
+    let top = map.add(
+        "t.ode",
+        "par a=1\nx'=((x^3+x)+1e6)-1e6-a\ninit x=0.7\ndone\n",
+    );
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    let setup = EpSetup::new(0, vec![1.04300000004656], vec![0.7]);
+    for (tol_x, tol_f) in [(1e-8, 1e-8), (1e-10, 1e-10)] {
+        let opts = Options {
+            h0: 0.1,
+            hmax: 0.5,
+            bounds: (0.0, 2.5),
+            tol_x,
+            tol_f,
+            ..Options::default()
+        };
+        let mut m = build(&l.expanded, &l.info, Evaluator::Jit).unwrap();
+        let cancel = AtomicBool::new(false);
+        let b = continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(b.stop, StopReason::Bounds, "tol_x {tol_x:e}");
+        let last = b.points.last().unwrap();
+        assert!((last.alpha - 2.5).abs() <= tol_x * 3.5, "{:e}", last.alpha);
+        assert_eq!(b.warnings.len(), 1, "{:?}", b.warnings);
+        assert!(b.warnings[0].contains("bound"), "{}", b.warnings[0]);
     }
 }

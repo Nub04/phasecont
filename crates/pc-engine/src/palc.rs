@@ -254,7 +254,9 @@ struct Landed {
 /// Illinois regula falsi on s in [0, 1]; each trial is corrected on the hyperplane
 /// `vᵀ(x - xk) = s h` from the predictor point, like the locating of SPEC section 5.
 ///
-/// The best trial (smallest `|g|`) is kept and accepted when `|g| <= opts.tol_refine`. A
+/// The best trial (smallest `|g|`) is kept. A trial with `|g| <= opts.tol_refine` ends the
+/// search. When no trial gets there, as when rounding noise in F holds alpha off the bound,
+/// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)`, and the caller warns. A
 /// corrector failure inside the landing returns `NewtonFailed`; it does not shrink `s`.
 #[allow(clippy::too_many_arguments)]
 fn land_on_bound(
@@ -313,7 +315,7 @@ fn land_on_bound(
         }
     }
     match best {
-        Some(l) if g(&l.x).abs() <= opts.tol_refine => Ok(l),
+        Some(l) if g(&l.x).abs() <= opts.tol_refine.max(opts.tol_x * (1.0 + bound.abs())) => Ok(l),
         Some(l) => Err(StopReason::Error(EngineError::NewtonFailed {
             iters: opts.max_locate,
             residual: g(&l.x).abs(),
@@ -453,6 +455,12 @@ pub(crate) fn run_branch(
                 }
                 match land_on_bound(p, &x, &v, h, &x1, bound, sgn, opts, cancel) {
                     Ok(l) => {
+                        let off = (l.x[n - 1] - bound).abs();
+                        if off > opts.tol_refine {
+                            warnings.push(format!(
+                                "the point on the bound {bound} is {off:.1e} away from it"
+                            ));
+                        }
                         // The landed point is kept even when its tangent or tests fail.
                         let built = tangent_or_kernel(p, &l.x, &v).and_then(|(vn, d)| {
                             make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
