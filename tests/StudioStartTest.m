@@ -553,6 +553,35 @@ classdef StudioStartTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(p.Window(2), max(tr{1}.X));
         end
 
+        function aPhaseLineLabelNearTheRightEdgeStaysInside(testCase)
+            % The axes clip their text, and Fit puts the outermost
+            % equilibrium 5% from the edge.
+            [~, p] = testCase.open(testCase.Cubic);
+            p.showEquilibria(true);
+            p.setWindow([-2 1.05 -1 1]);
+            h = findobj(p.Axes, "Tag", "pc-auto-label");
+            testCase.assertNumElements(h, 3);
+            for k = 1:3
+                at = h(k).UserData(1);
+                if at > 0.5
+                    testCase.verifyEqual(string(h(k).HorizontalAlignment), "right");
+                    testCase.verifyLessThan(h(k).Position(1), at);
+                else
+                    testCase.verifyEqual(string(h(k).HorizontalAlignment), "left");
+                    testCase.verifyGreaterThan(h(k).Position(1), at);
+                end
+            end
+        end
+
+        function aPoppedOutPhaseLineKeepsItsUprightLabel(testCase)
+            [~, p] = testCase.open(testCase.Square);
+            f = p.popOut();
+            testCase.addTeardown(@() delete(f));
+            ax = findobj(f, "Type", "axes");
+            testCase.verifyEqual(string(ax.YLabel.String), "x'");
+            testCase.verifyEqual(ax.YLabel.Rotation, 0);
+        end
+
         function fitOfAPhaseLineKeepsTheGraphInView(testCase)
             [~, p] = testCase.open(testCase.Cubic);
             p.setWindow([20 30 20 30]);

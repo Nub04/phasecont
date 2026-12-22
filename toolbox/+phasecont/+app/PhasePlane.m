@@ -1107,6 +1107,11 @@ classdef PhasePlane < handle
             end
             xlabel(ax, src.XLabel.String);
             ylabel(ax, src.YLabel.String);
+            if app.View == "line"
+                set(ax.YLabel, Rotation = src.YLabel.Rotation, ...
+                    HorizontalAlignment = src.YLabel.HorizontalAlignment, ...
+                    VerticalAlignment = src.YLabel.VerticalAlignment);
+            end
             title(ax, src.Title.String);
             grid(ax, "on");
             hold(ax, "off");
@@ -2024,11 +2029,12 @@ classdef PhasePlane < handle
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
                 anchor = [c{:}];
-                spot = num2cell(app.labelSpot(anchor));
+                [spot, side] = app.labelSpot(anchor);
+                spot = num2cell(spot);
                 text(ax, spot{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
-                    HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    HorizontalAlignment = side, VerticalAlignment = "bottom", ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
@@ -4118,13 +4124,16 @@ classdef PhasePlane < handle
 
     methods (Hidden)
 
-        function pos = labelSpot(app, anchor)
+        function [pos, side] = labelSpot(app, anchor)
             % Where the type label of the point ANCHOR (1-by-2 or 1-by-3, in
             % the coordinates of the axes) is put: LabelOffset pixels right
             % of and above it in a 2D view, so that the label is clear of
             % the selection ring and of a start dot at the same point; in a
-            % 3D view a fraction of the z range up.
+            % 3D view a fraction of the z range up. SIDE is the horizontal
+            % alignment. On the phase line a point close to the right edge
+            % has its label on the left, since the axes clip the text.
             ax = app.Axes;
+            side = "left";
             if numel(anchor) == 3
                 pos = anchor + [0 0 app.LabelOffset3D * diff(ax.ZLim)];
                 return
@@ -4133,7 +4142,13 @@ classdef PhasePlane < handle
             if any(ip(3:4) < 50)
                 ip(3:4) = [400 400];
             end
-            pos = anchor + app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
+            shift = app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
+            % 80 pixels hold the longest type word of one variable.
+            if app.View == "line" && (ax.XLim(2) - anchor(1)) / diff(ax.XLim) * ip(3) < 80
+                side = "right";
+                shift(1) = -shift(1);
+            end
+            pos = anchor + shift;
         end
 
         function placeLabels(app)
@@ -4145,7 +4160,7 @@ classdef PhasePlane < handle
             end
             for h = findobj(ax, "Tag", "pc-auto-label").'
                 if numel(h.UserData) >= 2
-                    h.Position = app.labelSpot(h.UserData);
+                    [h.Position, h.HorizontalAlignment] = app.labelSpot(h.UserData);
                 end
             end
         end
