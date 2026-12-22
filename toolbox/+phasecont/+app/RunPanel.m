@@ -171,6 +171,8 @@ classdef RunPanel < handle
             "SX", {}, "SY", {}, "SK", {})
         % [x y] of the diagram point that is the seed, or empty.
         SeedAt (1,:) double = double.empty(1, 0)
+        % The free parameter of the branch that SeedAt belongs to, or "".
+        SeedAtFree (1,1) string = ""
         % All parameter values of the seed point, for the parameter plane view.
         SeedP (1,:) double = double.empty(1, 0)
         Live = gobjects(0, 1)
@@ -545,6 +547,7 @@ classdef RunPanel < handle
             else
                 obj.View = "branches";
                 obj.DiagramFree = obj.Free;
+                obj.refreshViews();
                 obj.drawAll();
             end
             obj.Busy = true;
@@ -746,10 +749,10 @@ classdef RunPanel < handle
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.Pending = [];
+            obj.DiagramFree = "";
             obj.refreshViews();
             obj.Studio.diagramChanged();
             obj.showSeed();
-            obj.DiagramFree = "";
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.drawAll();
@@ -873,6 +876,15 @@ classdef RunPanel < handle
                 obj.Took = "";
                 rethrow(err);
             end
+        end
+
+        function showParameter(obj, name)
+            % Show the branches whose free parameter is NAME.
+            obj.requireIdle();
+            obj.DiagramFree = name;
+            obj.View = "branches";
+            obj.refreshViews();
+            obj.drawAll();
         end
 
         function seedStale(obj)
@@ -1413,9 +1425,32 @@ classdef RunPanel < handle
             end
         end
 
+        function names = branchParameters(obj)
+            % The free parameters of the equilibrium and cycle branches, in
+            % the order they first appear.
+            names = strings(1, 0);
+            for k = 1:numel(obj.Branches)
+                br = obj.Branches{k};
+                if ~isempty(br.Alpha) && isscalar(br.Free) && any(br.Type == ["EP" "LC"]) ...
+                        && ~any(names == br.Free)
+                    names(end+1) = br.Free; %#ok<AGROW>
+                end
+            end
+        end
+
+        function chooseView(obj, key)
+            % The view box: a parameter of the branches, or setView.
+            if startsWith(key, "par:")
+                obj.showParameter(extractAfter(key, "par:"));
+            else
+                obj.setView(key);
+            end
+        end
+
         function refreshViews(obj)
-            % The items of the view box: Branches and one entry for each
-            % pair of free parameters of the curves.
+            % The items of the view box: Branches (one entry for each free
+            % parameter when the branches have more than one) and one entry
+            % for each pair of free parameters of the curves.
             keys = obj.viewKeys();
             if ~any(obj.View == ["branches" keys])
                 obj.View = "branches";
@@ -1423,6 +1458,23 @@ classdef RunPanel < handle
             box = obj.Ui.ViewBox;
             items = {'Branches'};
             data = {'branches'};
+            names = obj.branchParameters();
+            if numel(names) > 1
+                items = cell(1, 0);
+                data = cell(1, 0);
+                if ~any(names == obj.DiagramFree)
+                    items = {'Branches'};
+                    data = {'branches'};
+                end
+                for name = names
+                    items{end+1} = char("Branches in " + name); %#ok<AGROW>
+                    if name == obj.DiagramFree
+                        data{end+1} = 'branches'; %#ok<AGROW>
+                    else
+                        data{end+1} = char("par:" + name); %#ok<AGROW>
+                    end
+                end
+            end
             for k = keys
                 parts = split(k, "|");
                 items{end+1} = char("(" + parts(1) + ", " + parts(2) + ")"); %#ok<AGROW>
@@ -1432,7 +1484,7 @@ classdef RunPanel < handle
             box.ItemsData = data;
             box.Value = char(obj.View);
             if ~obj.Busy
-                box.Enable = matlab.lang.OnOffSwitchState(~isempty(keys));
+                box.Enable = matlab.lang.OnOffSwitchState(~isempty(keys) || numel(names) > 1);
             end
         end
 
@@ -1616,7 +1668,7 @@ classdef RunPanel < handle
             ui.YBox.Value = names{1};
             ui.YBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.setYAxis(string(s.Value)));
             ui.Clear.ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearDiagram());
-            ui.ViewBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.setView(string(s.Value)));
+            ui.ViewBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.chooseView(string(s.Value)));
             ui.Hint.Text = 'Click a point to move the plane there.';
             ui.Axes.ButtonDownFcn = @(~, ev) obj.guard(@() obj.onAxesClick(ev));
             ui.Axes.HitTest = "on";
@@ -1759,7 +1811,7 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + obj.summary(br, state));
+            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + obj.summary(br, state, call));
             obj.Earlier = "";
             obj.Took = "";
             obj.setStatus(text);
@@ -1819,8 +1871,12 @@ classdef RunPanel < handle
             text = strip(obj.Took + " " + text);
         end
 
-        function text = summary(obj, br, state)
+        function text = summary(obj, br, state, call)
+            % The status of a run that ended: each branch with its points,
+            % special points and stop, and the engine's warnings.
             parts = strings(1, 0);
+            warnings = strings(0, 1);
+            bounded = any(strcmpi("Bounds", string(call(3:2:end))));
             for k = 1:numel(br)
                 labels = string({br(k).Specials.Label});
                 if isempty(labels)
@@ -1833,13 +1889,26 @@ classdef RunPanel < handle
                     kind = " curve in ";
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
-                parts(end+1) = sprintf("%s: %d points, stop %s, %s", what, ...
-                    numel(br(k).Alpha), br(k).Stop, spec); %#ok<AGROW>
+                if br(k).Stop == "MaxSteps"
+                    hint = "set From and To to limit the range";
+                    if bounded
+                        hint = "raise Steps to go further";
+                    end
+                    parts(end+1) = sprintf("%s: %d points, %s, stopped after %d steps; %s", what, ...
+                        numel(br(k).Alpha), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
+                else
+                    parts(end+1) = sprintf("%s: %d points, stop %s, %s", what, ...
+                        numel(br(k).Alpha), br(k).Stop, spec); %#ok<AGROW>
+                end
+                warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
             end
             if state == "cancelled"
                 text = "Cancelled. " + strjoin(parts, "; ") + ".";
             else
                 text = strjoin(parts, "; ") + ".";
+            end
+            for w = unique(warnings, "stable").'
+                text = text + " Warning: " + w + ".";
             end
             obj.Progress = sum(arrayfun(@(b) numel(b.Alpha), br));
         end
@@ -1981,6 +2050,7 @@ classdef RunPanel < handle
                     cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
                 ylabel(ax, obj.yLabel(cyc));
                 obj.padLimits();
+                obj.placeLabels();
             else
                 ax.XLimMode = "auto";
                 ax.YLimMode = "auto";
@@ -1992,6 +2062,9 @@ classdef RunPanel < handle
             % The ring around the diagram point that is the seed. In the
             % parameter plane it sits at the seed's two parameter values.
             at = obj.SeedAt;
+            if obj.View == "branches" && obj.SeedAtFree ~= "" && obj.SeedAtFree ~= obj.DiagramFree
+                at = double.empty(1, 0);
+            end
             if obj.View ~= "branches" && ~isempty(obj.SeedP)
                 parts = split(obj.View, "|");
                 names = obj.Model.Parameters(:).';
@@ -2068,6 +2141,7 @@ classdef RunPanel < handle
             obj.drawSeedMark();
             if drawn > 0
                 obj.padLimits();
+                obj.placeLabels();
             else
                 ax.XLimMode = "auto";
                 ax.YLimMode = "auto";
@@ -2100,7 +2174,45 @@ classdef RunPanel < handle
                 text(ax, px(j) + 0.015 * rx, py(j) + 0.015 * ry, sp(j).Label, ...
                     Color = edge, FontWeight = "bold", ...
                     HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    UserData = [px(j) py(j) 0.015 * rx 0.015 * ry], ...
                     Tag = "pc-diagram-label", PickableParts = "none", HitTest = "off");
+            end
+        end
+
+        function placeLabels(obj)
+            % A label that would lie on an earlier one goes to another side
+            % of its point (lower right, upper left, lower left), and then
+            % higher up. The sizes are estimated in pixels of the axes.
+            labels = flipud(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"));
+            [sx, sy] = obj.pixelScale();
+            placed = zeros(0, 4);
+            for k = 1:numel(labels)
+                t = labels(k);
+                at = t.UserData;
+                wide = 8 * strlength(string(t.String)) + 2;
+                tall = 16;
+                % Columns: x side (1 right, -1 left), y side (1 up, -1
+                % down), steps of one label height further up.
+                tries = [1 1 0; 1 -1 0; -1 1 0; -1 -1 0; ones(8, 2) (1:8).'];
+                for c = tries.'
+                    x0 = (at(1) + c(1) * at(3)) * sx;
+                    y0 = (at(2) + c(2) * at(4)) * sy + c(3) * tall;
+                    box = [x0 - wide * (c(1) < 0), x0 + wide * (c(1) > 0), ...
+                        y0 - tall * (c(2) < 0), y0 + tall * (c(2) > 0)];
+                    free = isempty(placed) || all(box(2) <= placed(:, 1) | box(1) >= placed(:, 2) ...
+                        | box(4) <= placed(:, 3) | box(3) >= placed(:, 4));
+                    if free
+                        break
+                    end
+                end
+                placed(end+1, :) = box; %#ok<AGROW>
+                if ~isequal(c, [1; 1; 0])
+                    sides = ["right" "left"];
+                    ends = ["top" "bottom"];
+                    t.HorizontalAlignment = sides((c(1) > 0) + 1);
+                    t.VerticalAlignment = ends((c(2) > 0) + 1);
+                    t.Position = [x0 / sx, y0 / sy, 0];
+                end
             end
         end
 
@@ -2275,6 +2387,10 @@ classdef RunPanel < handle
             if special
                 obj.SeedAt = obj.specialAt(br, sp);
                 obj.SeedP = sp.P(:).';
+                obj.SeedAtFree = "";
+                if isscalar(br.Free)
+                    obj.SeedAtFree = br.Free;
+                end
             end
             % The plane takes every parameter of the point: the branch's own
             % values, with its free ones at the point.

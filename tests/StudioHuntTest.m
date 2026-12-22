@@ -182,5 +182,50 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             p.clickAt(1, 0);
             testCase.verifySubstring(st.Status, "(Error): the model could not be evaluated");
         end
+
+        function cycleWarningsAreShownAndLabelsStandApart(testCase)
+            [st, p] = testCase.open(testCase.VdP);
+            p.setParameter("mu", -1);
+            p.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([-1 1]);
+            testCase.runIt(r);
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            r.setType("LC");
+            r.setBounds([]);
+            testCase.runIt(r);
+            testCase.assertNotEmpty(r.Branches{2}.Warnings);
+            testCase.verifySubstring(st.Status, "Warning: " + r.Branches{2}.Warnings(1));
+            testCase.verifySubstring(st.Status, ...
+                "stopped after 1000 steps; set From and To to limit the range");
+            labels = findobj(st.Figure, "Tag", "pc-diagram-label");
+            testCase.assertNumElements(labels, 2);
+            a = [string(labels(1).HorizontalAlignment) string(labels(1).VerticalAlignment)];
+            b = [string(labels(2).HorizontalAlignment) string(labels(2).VerticalAlignment)];
+            testCase.verifyNotEqual(a, b);
+        end
+
+        function eachParameterHasItsView(testCase)
+            [st, p] = testCase.open(["x' = a - x"; "y' = b - y"; "par a=0, b=0"; "init x=0,y=0"]);
+            r = st.Runner;
+            box = testCase.one(st, "pc-diagram-view");
+            p.selectPoint(1);
+            r.setBounds([-1 1]);
+            testCase.runIt(r);
+            testCase.verifyEqual(string(box.Items), "Branches");
+            r.setFree("b");
+            testCase.runIt(r);
+            testCase.verifyEqual(string(box.Items), ["Branches in a" "Branches in b"]);
+            testCase.verifyEqual(string(box.Enable), "on");
+            testCase.verifyEqual(r.views(), "branches");
+            box.Value = box.ItemsData{1};
+            box.ValueChangedFcn(box, struct());
+            ax = findobj(st.Panels.Diagram, "Type", "axes");
+            testCase.verifyEqual(string(ax.XLabel.String), "a");
+            testCase.verifyNotEmpty(findobj(ax, "Tag", "pc-diagram-stable"));
+            box.Value = box.ItemsData{2};
+            box.ValueChangedFcn(box, struct());
+            testCase.verifyEqual(string(ax.XLabel.String), "b");
+        end
     end
 end
