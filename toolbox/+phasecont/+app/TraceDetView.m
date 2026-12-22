@@ -55,8 +55,10 @@ classdef TraceDetView < handle
         LineHeight = 13
         % The width of the column of point names.
         NameWidth = 46
+        % Pixel heights measured in R2026b at font sizes 10 and 9.
         HeaderHeight = 28
-        RowHeight = 22
+        RowHeight = 20.75
+        SmallRowHeight = 19.5
         % Table rows that are visible before the table scrolls.
         TableRows = 5
         % Gray for a point the linearization does not decide, and for words.
@@ -172,7 +174,12 @@ classdef TraceDetView < handle
         end
 
         function h = tableHeight(obj, n)
-            h = obj.HeaderHeight + obj.RowHeight*min(n, obj.TableRows) + 4;
+            % The height that shows the header and whole rows.
+            row = obj.RowHeight;
+            if ~isempty(obj.Table) && obj.Table.FontSize < 10
+                row = obj.SmallRowHeight;
+            end
+            h = ceil(obj.HeaderHeight + row*min(n, obj.TableRows) + 1);
         end
 
         function removePlot(obj)
@@ -278,8 +285,9 @@ classdef TraceDetView < handle
             if ~isequal(rows, obj.Rows)
                 obj.Table.Data = rows;
                 obj.fitColumns(rows);
-                if n ~= size(obj.Rows, 1)
-                    obj.Grid.RowHeight{3} = obj.tableHeight(n);
+                h = obj.tableHeight(n);
+                if ~isequal(obj.Grid.RowHeight{3}, h)
+                    obj.Grid.RowHeight{3} = h;
                 end
                 obj.Rows = rows;
             end
@@ -291,7 +299,9 @@ classdef TraceDetView < handle
             % font when all three are long, so that no number is cut off at
             % 240 pixels.
             chars = max([5 5 8; cellfun(@numel, rows(:, 2:4))], [], 1);
-            widths = [{obj.NameWidth}, cellstr(compose("%dx", chars))];
+            % The header of the last column is the widest of the three.
+            share = [chars(1:2), max(chars(3), 11)];
+            widths = [{obj.NameWidth}, cellstr(compose("%dx", share))];
             if ~isequal(obj.Table.ColumnWidth, widths)
                 obj.Table.ColumnWidth = widths;
             end
