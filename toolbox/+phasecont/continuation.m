@@ -487,17 +487,13 @@ if isempty(options.Free)
     error("phasecont:model:badOption", "The Free option is required.");
 end
 free = string(options.Free);
-if isempty(m.Parameters)
-    error("phasecont:model:unknownParameter", ...
-        "The model has no parameters, so there is nothing to follow. " + ...
-        "Write the value to vary as a parameter, for example with a par line.");
-end
 if isCurve
     if numel(free) ~= 2 || free(1) == free(2)
         error("phasecont:model:badOption", ...
             "Free must name two different parameters for Type = ""%s"".", type);
     end
     free = reshape(free, 1, 2);
+    requireParameters(m);
     if isscalar(m.Parameters)
         error("phasecont:model:unknownParameter", ...
             "Type = ""%s"" follows two parameters, but the model has 1 " + ...
@@ -513,6 +509,7 @@ if isCurve
             "Detect, Switch and Var do not apply to Type = ""%s"".", type);
     end
 elseif ~isscalar(free) || ~any(m.Parameters == free)
+    requireParameters(m);
     error("phasecont:model:unknownParameter", ...
         "Free must be one of: %s.", strjoin(m.Parameters, ", "));
 end
@@ -1033,6 +1030,15 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
 else
     error("phasecont:model:badStart", ...
         "START must be a phasecont.Point or a real state vector.");
+end
+end
+
+function requireParameters(m)
+% A model without parameters has nothing that Free could name.
+if isempty(m.Parameters)
+    error("phasecont:model:unknownParameter", ...
+        "The model has no parameters, so there is nothing to follow. " + ...
+        "Write the value to vary as a parameter, for example with a par line.");
 end
 end
 

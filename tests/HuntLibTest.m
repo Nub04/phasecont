@@ -68,6 +68,13 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifySubstring(messageOf(f), "has 1 parameter (a)");
         end
 
+        function freeKeepsItsIdsOnAModelWithoutParameters(testCase)
+            % One name on a curve stays a bad option, as with parameters.
+            m = phasecont.Model.fromEquations("x' = -x", Init = struct(x = 1));
+            testCase.verifyError(@() phasecont.continuation(m, 0, Free = "a", ...
+                Type = "LP"), "phasecont:model:badOption");
+        end
+
         function aBoxErrorCountsOneVariableAsOne(testCase)
             m = phasecont.Model.fromEquations("x' = -x", Init = struct(x = 1));
             text = messageOf(@() phasecont.equilibria(m, Window = [-3 3 -1 1]));
