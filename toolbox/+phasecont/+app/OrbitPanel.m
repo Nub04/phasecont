@@ -77,7 +77,7 @@ classdef OrbitPanel < handle
         DefaultGrid = 41
         % Places a side where the trapping check draws an arrow.
         Places = 11
-        Proof = "Samples are not a proof: only the sample points were tested."
+        Proof = "Samples are not a proof."
     end
 
     methods
@@ -297,8 +297,8 @@ classdef OrbitPanel < handle
             obj.removeMarks();
             obj.Sample = [];
             obj.OutOfDate = true;
-            obj.say("Out of date: the model or a parameter changed since this " ...
-                + "check. Press Check." + newline + newline + obj.Body);
+            obj.say("Out of date: model or parameter changed. Press Check." ...
+                + newline + obj.Body);
         end
 
         function fail(obj, err)
@@ -418,8 +418,8 @@ classdef OrbitPanel < handle
         end
 
         function text = describe(obj)
-            % The verdict and its reason, what was tested, what the marks
-            % mean and that samples are not a proof.
+            % The verdict and its reason, that samples are not a
+            % proof, what was tested and what the marks mean.
             c = obj.verdict();
             in = obj.Inputs;
             what = in.Test;
@@ -441,7 +441,7 @@ classdef OrbitPanel < handle
                     marks = "Arrows: green f points in or along the side, red out. " ...
                         + "A stretch with an outward sample shows its most outward one.";
             end
-            text = strjoin([c.Verdict + ". " + c.Reason, tested, marks, obj.Proof], newline);
+            text = strjoin([c.Verdict + ". " + c.Reason, obj.Proof, tested, marks], newline);
         end
 
         % ---- marks ----

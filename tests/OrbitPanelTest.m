@@ -433,8 +433,12 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
             run = line(ax, [1 2], [1 2], Tag = "pc-trajectory");
-            settle();
-            testCase.verifyEqual([ax.XLim ax.YLim], [1 2 1 2]);
+            % A hidden uiaxes computes automatic limits late.
+            start = tic;
+            while ~isequal([ax.XLim ax.YLim], [1 2 1 2]) && toc(start) < 30
+                pause(0.1);
+            end
+            testCase.assertEqual([ax.XLim ax.YLim], [1 2 1 2]);
             limits = [ax.XLim ax.YLim];
             testCase.choose("Dulac");
             testCase.type("pc-orbit-x0", -100);
@@ -443,11 +447,15 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             testCase.type("pc-orbit-y1", 70);
             testCase.type("pc-orbit-expr", '1');
             testCase.push("pc-orbit-check");
-            settle();
+            drawnow;
+            pause(0.5);
+            drawnow;
             testCase.verifyEqual([ax.XLim ax.YLim], limits);
             testCase.choose("Trapping region");
             testCase.push("pc-orbit-check");
-            settle();
+            drawnow;
+            pause(0.5);
+            drawnow;
             testCase.verifyEqual([ax.XLim ax.YLim], limits);
             testCase.verifyEqual(string(ax.XLimMode), "auto");
             kids = ax.Children;
@@ -458,13 +466,9 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             for h = kids(isMark)'
                 testCase.verifyEqual(string(h.HitTest), "off");
                 testCase.verifyEqual(string(h.PickableParts), "none");
-            end
-
-            function settle()
-                % A hidden uiaxes computes automatic limits late.
-                drawnow;
-                pause(1);
-                drawnow;
+                % Out of the limit computation altogether.
+                testCase.verifyEqual(string(h.XLimInclude), "off");
+                testCase.verifyEqual(string(h.YLimInclude), "off");
             end
         end
 
@@ -537,6 +541,35 @@ classdef OrbitPanelTest < matlab.unittest.TestCase
             testCase.type("pc-orbit-nx", 2.5);
             testCase.push("pc-orbit-check");
             testCase.verifySubstring(testCase.text(), "Grid must be two whole numbers");
+        end
+
+        function zeroDivergenceIsInconclusive(testCase)
+            testCase.open(testCase.model(testCase.Rotation));
+            testCase.choose("Dulac");
+            testCase.type("pc-orbit-expr", '1');
+            testCase.push("pc-orbit-check");
+            testCase.verifyTrue(startsWith(testCase.text(), "inconclusive"), testCase.text());
+            testCase.verifyEmpty(testCase.marks());
+            testCase.verifyProofLine();
+        end
+
+        function theProofSentenceFollowsTheVerdict(testCase)
+            % The text area is small: the sentence that samples are not a
+            % proof stands right under the verdict and its reason, so it is
+            % read without scrolling, also in an out-of-date result.
+            testCase.open(testCase.model(testCase.Strogatz723));
+            testCase.Panel.FastSeconds = 0;
+            testCase.choose("Lyapunov");
+            testCase.type("pc-orbit-expr", 'x^2+4*y^2');
+            testCase.push("pc-orbit-check");
+            lines = splitlines(testCase.text());
+            testCase.verifyTrue(startsWith(lines(1), "holds on samples. "), lines(1));
+            testCase.verifyEqual(lines(2), "Samples are not a proof.");
+            testCase.Panel.refresh();
+            lines = splitlines(testCase.text());
+            testCase.verifyTrue(startsWith(lines(1), "Out of date"), lines(1));
+            testCase.verifyTrue(startsWith(lines(2), "holds on samples. "), lines(2));
+            testCase.verifyEqual(lines(3), "Samples are not a proof.");
         end
 
         % ---- refresh ----
