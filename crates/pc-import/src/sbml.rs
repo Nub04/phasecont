@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use roxmltree::{Document, Node as X, ParsingOptions};
 
-use crate::emit::{Imported, OdeModel, State, emit};
+use crate::emit::{Imported, MAX_OUTPUT, OdeModel, State, emit, too_long};
 use crate::error::{ImportError, Kind, Result, line_col};
 use crate::expr::{Expr, Op};
 use crate::mathml;
@@ -593,6 +593,8 @@ impl<'s, 't> Reader<'s, 't> {
         }
 
         // Species.
+        // Bytes of the reaction ids written into the right sides so far.
+        let mut id_bytes = 0usize;
         for s in &species {
             let participates = part.contains_key(s.id.as_str());
             let in_reaction_as_variable = participates && !s.boundary;
@@ -673,6 +675,12 @@ impl<'s, 't> Reader<'s, 't> {
                     for (rid, c) in net {
                         if c == 0.0 {
                             continue;
+                        }
+                        // Every copy is written out, so this is a lower bound of the text:
+                        // refuse before the copies use up the memory.
+                        id_bytes = id_bytes.saturating_add(rid.len());
+                        if id_bytes > MAX_OUTPUT {
+                            return Err(too_long());
                         }
                         let v = Expr::var(rid);
                         terms.push(if c == 1.0 {

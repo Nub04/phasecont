@@ -815,3 +815,49 @@ fn notes_and_annotations_in_a_list_are_not_items() {
         assert!(imp.warnings.is_empty(), "{list}: {:?}", imp.warnings);
     }
 }
+
+/// A reaction id is written once per species that takes part, so a long id in many species is
+/// more text than the emitter returns. That is refused before the copies are built: the child
+/// process has less memory than they need.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_long_reaction_id_in_many_species_is_refused_before_it_is_copied() {
+    const NAME: &str = "a_long_reaction_id_in_many_species_is_refused_before_it_is_copied";
+    if std::env::var_os("PC_SBML_CHILD").is_some() {
+        let (mut species, mut refs) = (String::new(), String::new());
+        for k in 0..400 {
+            species += &format!("<species id=\"S{k}\" compartment=\"C\" initialAmount=\"1\"/>");
+            refs += &format!("<speciesReference species=\"S{k}\" stoichiometry=\"1\"/>");
+        }
+        let body = format!(
+            "{COMP}<listOfSpecies>{species}</listOfSpecies>\
+             <listOfReactions><reaction id=\"{}\"><listOfReactants>{refs}</listOfReactants>\
+             <kineticLaw>{}</kineticLaw></reaction></listOfReactions>",
+            "r".repeat(1 << 20),
+            math("<cn>1</cn>")
+        );
+        let e = fail(3, &body);
+        println!("got: {:?} {}", e.kind, e.message);
+        return;
+    }
+    // The copies are 400 MiB; the child has 300 000 KiB of address space.
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 300000 && exec \"$0\" \"$@\"")
+        .arg(std::env::current_exe().expect("test binary"))
+        .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+        .env("PC_SBML_CHILD", "1")
+        .env("MALLOC_ARENA_MAX", "2")
+        .output()
+        .expect("child");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{}: {text}", out.status);
+    assert!(
+        text.contains("got: TooLarge the `.ode` text would be longer than"),
+        "{text}"
+    );
+}
