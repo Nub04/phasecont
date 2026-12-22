@@ -483,6 +483,8 @@ classdef StudioStartTest < matlab.unittest.TestCase
             [st, p] = testCase.open(testCase.Square);
             testCase.verifyEqual(string(p.Axes.XLabel.String), "x");
             testCase.verifyEqual(string(p.Axes.YLabel.String), "x'");
+            % Upright: turned, the prime reads as a minus sign.
+            testCase.verifyEqual(p.Axes.YLabel.Rotation, 0);
             g = findobj(p.Axes, "Tag", "pc-line-graph");
             testCase.assertNumElements(g, 1);
             testCase.verifyEqual(g.YData, g.XData.^2, AbsTol = 1e-12);

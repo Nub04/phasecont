@@ -1189,8 +1189,8 @@ classdef PhasePlane < handle
                     notes(end+1, 1) = "The model uses t. Runs start at t = 0. " ...
                         + "The graph and the equilibria need an autonomous model.";
                 elseif app.View == "line"
-                    notes(end+1, 1) = "One variable: the phase line, with " + m.Variables(1) ...
-                        + "' against " + m.Variables(1) + ". A click starts a run at its x value.";
+                    notes(end+1, 1) = "Phase line: " + m.Variables(1) + "' against " ...
+                        + m.Variables(1) + ".";
                 elseif ~m.Autonomous
                     notes(end+1, 1) = "The model uses t. Runs start at t = 0. " ...
                         + "The field, the nullclines and the equilibria need an autonomous model.";
@@ -2896,6 +2896,17 @@ classdef PhasePlane < handle
                 ylabel(ax, app.Model.Variables(1) + "'");
             else
                 ylabel(ax, app.axisLabel(2));
+            end
+            % Upright on the phase line: turned, the prime of x' reads as a
+            % minus sign.
+            if app.View == "line"
+                ax.YLabel.Rotation = 0;
+                ax.YLabel.HorizontalAlignment = "right";
+                ax.YLabel.VerticalAlignment = "middle";
+            else
+                ax.YLabel.RotationMode = "auto";
+                ax.YLabel.HorizontalAlignmentMode = "auto";
+                ax.YLabel.VerticalAlignmentMode = "auto";
             end
             app.redrawBackground();
             app.redrawItems();
