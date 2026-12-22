@@ -470,12 +470,22 @@ if isempty(options.Free)
     error("phasecont:model:badOption", "The Free option is required.");
 end
 free = string(options.Free);
+if isempty(m.Parameters)
+    error("phasecont:model:unknownParameter", ...
+        "The model has no parameters, so there is nothing to follow. " + ...
+        "Write the value to vary as a parameter, for example with a par line.");
+end
 if isCurve
     if numel(free) ~= 2 || free(1) == free(2)
         error("phasecont:model:badOption", ...
             "Free must name two different parameters for Type = ""%s"".", type);
     end
     free = reshape(free, 1, 2);
+    if isscalar(m.Parameters)
+        error("phasecont:model:unknownParameter", ...
+            "Type = ""%s"" follows two parameters, but the model has 1 " + ...
+            "parameter (%s). Add a second one to the model.", type, m.Parameters);
+    end
     if ~all(ismember(free, m.Parameters))
         error("phasecont:model:unknownParameter", ...
             "Free must be two of: %s.", strjoin(m.Parameters, ", "));

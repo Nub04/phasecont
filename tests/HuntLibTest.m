@@ -53,6 +53,21 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "got 2 (BP, BP)");
         end
 
+        function freeWithoutEnoughParametersSaysSo(testCase)
+            m = phasecont.Model.fromEquations("x' = -x", Init = struct(x = 1));
+            f = @() phasecont.continuation(m, 0, Free = "a");
+            testCase.verifyError(f, "phasecont:model:unknownParameter");
+            testCase.verifySubstring(messageOf(f), "has no parameters");
+            f = @() phasecont.continuation(m, 0, Free = ["a" "b"], Type = "LP");
+            testCase.verifyError(f, "phasecont:model:unknownParameter");
+            testCase.verifySubstring(messageOf(f), "has no parameters");
+            m = phasecont.Model.fromEquations("x' = a - x", ...
+                Params = struct(a = 1), Init = struct(x = 1));
+            f = @() phasecont.continuation(m, 1, Free = ["a" "b"], Type = "LP");
+            testCase.verifyError(f, "phasecont:model:unknownParameter");
+            testCase.verifySubstring(messageOf(f), "has 1 parameter (a)");
+        end
+
     end
 
     methods
