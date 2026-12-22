@@ -627,11 +627,13 @@ classdef Studio < handle
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
+                    app.clearPlaneGrid();
                     ui.PlaneAxes2 = [];
                     ui.PlaneAxes3 = [];
                     app.Ui = ui;
                     host = struct(Panel = app.Panels.Plane, Grid = ui.PlaneGrid, ...
                         Tabs = ui.PlaneTabs, Tab2D = ui.Plane2Grid, Tab3D = ui.Plane3Grid, ...
+                        Strip = ui.PlaneStrip, ...
                         Parameters = app.Panels.Parameters, Slice = app.Panels.Slice, ...
                         Points = app.Panels.Points);
                     app.Plane = obj;
@@ -713,6 +715,12 @@ classdef Studio < handle
 
         function setPlaneGridWidth(app, w)
             app.Ui.PlaneGrid.ColumnWidth = {w, "1x"};
+        end
+
+        function setStripHeight(app, h)
+            % The pixel height of the strip under the plot tabs. The control
+            % column of the plane spans both rows and keeps its height.
+            app.Ui.PlaneGrid.RowHeight = {"1x", h};
         end
 
         function tf = planeAutoOpens(app)
@@ -1258,13 +1266,21 @@ classdef Studio < handle
             col.RowSpacing = 6;
             plane = uipanel(col, Title = "Plane", Tag = "pc-panel-Plane");
             plane.Layout.Row = 1;
-            % Column 1 is the controls of the plane, which are built with it.
-            g = uigridlayout(plane, [1 2]);
+            % Column 1 is the controls of the plane and row 2 the strip under
+            % the plot tabs; both are filled when the plane is built.
+            g = uigridlayout(plane, [2 2]);
             g.ColumnWidth = {0, "1x"};
+            g.RowHeight = {"1x", 0};
             g.Padding = [4 4 4 4];
             g.ColumnSpacing = 4;
+            g.RowSpacing = 4;
             tabs = uitabgroup(g, Tag = "pc-plane-tabs");
+            tabs.Layout.Row = 1;
             tabs.Layout.Column = 2;
+            strip = uigridlayout(g, [1 1], Padding = [0 0 0 0], Tag = "pc-plane-strip");
+            strip.Layout.Row = 2;
+            strip.Layout.Column = 2;
+            app.Ui.PlaneStrip = strip;
             t2 = uitab(tabs, Title = "2D");
             t3 = uitab(tabs, Title = "3D");
             app.Ui.PlaneGrid = g;
@@ -1277,9 +1293,19 @@ classdef Studio < handle
             app.buildPlanePlaceholders();
         end
 
+        function clearPlaneGrid(app)
+            % Remove what a plane built beside and under the plot tabs: its
+            % control column and the rows of the strip.
+            kids = app.Ui.PlaneGrid.Children;
+            delete(kids(kids ~= app.Ui.PlaneTabs & kids ~= app.Ui.PlaneStrip));
+            delete(app.Ui.PlaneStrip.Children);
+            app.Ui.PlaneGrid.RowHeight = {"1x", 0};
+        end
+
         function buildPlanePlaceholders(app)
             % The empty axes of the plane before a model is set, and the
             % notes of the panels that the plane fills.
+            app.clearPlaneGrid();
             ui = app.Ui;
             delete(ui.Plane2Tab.Children);
             delete(ui.Plane3Tab.Children);
