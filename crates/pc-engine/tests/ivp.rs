@@ -488,3 +488,38 @@ fn a_solution_that_leaves_the_domain_still_stops_with_an_error() {
     assert!((t - 0.5).abs() < 1e-9, "t = {t}");
     assert!((0.0..1e-9).contains(&x[0]), "x = {:e}", x[0]);
 }
+
+#[test]
+fn a_nan_at_the_starting_step_probe_shortens_the_probe() {
+    // x' = -100 (x - 1) where x >= 1 and NaN below, from 1.001: the Euler probe of the
+    // starting step reaches x = 0.991, although the solution 1 + 0.001 exp(-100 t) never
+    // leaves the domain.
+    let mut m = from_text("x'=-100*sqrt(x-1)*sqrt(x-1)\ninit x=1.001\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[1.001], &[], 0.0, 0.1),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 0.1);
+    let want = 1.0 + 0.001 * (-10.0_f64).exp();
+    assert!((x[0] - want).abs() < 1e-6, "x = {}", x[0]);
+}
+
+#[test]
+fn a_probe_that_no_shorter_step_saves_still_ends_the_run_at_the_start() {
+    // NaN for every t > 0.
+    let mut m = from_text("x'=sqrt(-t)\ninit x=0\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.0], &[], 0.0, 1.0),
+        &IvpOptions::default(),
+    );
+    assert!(
+        matches!(b.stop, StopReason::Error(EngineError::NotFinite(_))),
+        "{:?}",
+        b.stop
+    );
+    assert_eq!(b.points.len(), 1);
+}

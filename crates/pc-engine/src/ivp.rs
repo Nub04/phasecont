@@ -170,7 +170,9 @@ fn step(
 }
 
 /// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
-/// gives NaN or infinity and reaches past `tend` is repeated with the step cut to end there.
+/// gives NaN or infinity is a trial evaluation like a stage of a step: it is repeated, first
+/// with the step cut to end at `tend` when it reaches past it, then a fifth as long each time
+/// until the step is too small.
 fn initial_step(
     f: &mut Rhs,
     (t, y, f0): (f64, &[f64], &[f64]),
@@ -189,16 +191,25 @@ fn initial_step(
     let mut h = posneg * h.min(hmax);
     let mut y1: Vec<f64> = (0..n).map(|i| y[i] + h * f0[i]).collect();
     let mut f1 = vec![0.0; n];
-    match f(t + h, &y1, &mut f1) {
-        // The model may be undefined past the end of the run.
-        Err(EngineError::NotFinite(_)) if h.abs() > (tend - t).abs() => {
-            h = tend - t;
-            for i in 0..n {
-                y1[i] = y[i] + h * f0[i];
-            }
-            f(tend, &y1, &mut f1)?;
+    let mut at = t + h;
+    while let Err(e) = f(at, &y1, &mut f1) {
+        if !matches!(e, EngineError::NotFinite(_)) {
+            return Err(e);
         }
-        r => r?,
+        // The model may be undefined past the end of the run.
+        (h, at) = if h.abs() > (tend - t).abs() {
+            (tend - t, tend)
+        } else {
+            (h * FAC1, t + h * FAC1)
+        };
+        // Written as a positive test so that a NaN step size also ends the search.
+        let step_ok = 0.1 * h.abs() > t.abs() * UROUND;
+        if !step_ok {
+            return Err(e);
+        }
+        for i in 0..n {
+            y1[i] = y[i] + h * f0[i];
+        }
     }
     let der2 = (0..n)
         .map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2))
