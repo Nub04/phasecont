@@ -63,8 +63,12 @@ classdef SliderStrip < handle
             obj.Plane = plane;
             g = plane.stripGrid();
             % The row is added first: a child of a full grid would add a "1x"
-            % row of its own, and fitStrip needs numbers.
-            row = numel(g.RowHeight) + 1;
+            % row of its own, and fitStrip needs numbers. A grid without
+            % children still has its one empty row, which is taken.
+            row = numel(g.RowHeight);
+            if ~isempty(g.Children)
+                row = row + 1;
+            end
             g.RowHeight{row} = obj.RowHeight;
             obj.Grid = uigridlayout(g, [1 1], Padding = [0 0 0 0]);
             obj.Grid.Layout.Row = row;
@@ -151,6 +155,15 @@ classdef SliderStrip < handle
                     r = [1 max(2, 2 * v)];
                 else
                     r = [v / 100, 2 * v];
+                end
+            elseif startsWith(code, "p:")
+                % A parameter keeps its sign: from 0 to twice the value.
+                if v > 0
+                    r = [0, 2 * v];
+                elseif v < 0
+                    r = [2 * v, 0];
+                else
+                    r = [-1 1];
                 end
             elseif isnan(v)
                 r = [-1 1];
