@@ -616,7 +616,7 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifySameHandle(pp.Model, first);
         end
 
-        function aOneStateModelIsRefusedByThePhasePlane(testCase)
+        function aOneStateModelOpensAsThePhaseLine(testCase)
             app = testCase.makeApp();
             app.setEquations("x' = -x");
             app.setInitial("x = 1");

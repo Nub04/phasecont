@@ -213,7 +213,7 @@ classdef AppTest < matlab.unittest.TestCase
             testCase.verifyEqual(tr.X(end, 2), exp(2), AbsTol = 1e-5);
         end
 
-        function missingTimeAsksForT(testCase)
+        function aModelWithoutTotalRunsWithTheDefaultT(testCase)
             % No @ total: a click runs with the default T = 20 of the app,
             % and T stays empty until it is given.
             app = testCase.makeApp(testCase.Rotation);
@@ -693,7 +693,7 @@ classdef AppTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.count(app, "pc-equilibrium-stable"), 0);
         end
 
-        function aModelNeedsTwoStates(testCase)
+        function aOneStateModelOpensAsThePhaseLine(testCase)
             m = phasecont.Model.fromSource(testCase.OneState);
             testCase.addTeardown(@() delete(m));
             % One variable opens as the phase line, x' against x.
