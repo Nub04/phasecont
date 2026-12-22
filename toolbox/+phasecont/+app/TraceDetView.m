@@ -124,6 +124,8 @@ classdef TraceDetView < handle
             obj.removePlot();
             obj.Note.Text = text;
             obj.Note.Visible = "on";
+            % The words stand off the edge; the plot and the table do not.
+            obj.Grid.Padding = [8 8 8 8];
             obj.Grid.RowHeight = {'1x', 0, 0};
         end
 
@@ -149,6 +151,7 @@ classdef TraceDetView < handle
 
         function build(obj)
             obj.Note.Visible = "off";
+            obj.Grid.Padding = [0 0 0 0];
             ax = uiaxes(obj.Grid, Tag = "pc-td-axes", Box = "on", ...
                 FontSize = obj.FontSize);
             ax.Layout.Row = 2;

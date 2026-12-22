@@ -287,6 +287,8 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             st = testCase.open(testCase.Three);
             testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-td-axes"));
             testCase.verifySubstring(string(testCase.one(st, "pc-td-note").Text), "two variables");
+            note = testCase.one(st, "pc-td-view");
+            testCase.verifyGreaterThan(note.Padding(1), 0, "the note stands off the edge of the tab");
             [st2, p] = testCase.open(testCase.Damped);
             p.showEquilibria(false);
             testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-td-axes"));
