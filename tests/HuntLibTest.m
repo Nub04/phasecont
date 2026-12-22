@@ -115,6 +115,15 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(numel(names.brs{2}.Alpha), 1);
         end
 
+        function theMorrisLecarExampleGivesNoWarning(testCase)
+            file = fullfile(testCase.Temp, "ml.pcsession.json");
+            before = warning("query", "phasecont:simulate:ignoredOption");
+            testCase.verifyWarningFree( ...
+                @() runExample(file));
+            after = warning("query", "phasecont:simulate:ignoredOption");
+            testCase.verifyEqual(after.state, before.state);
+        end
+
     end
 
     methods
