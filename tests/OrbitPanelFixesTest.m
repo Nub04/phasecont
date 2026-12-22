@@ -50,6 +50,30 @@ classdef OrbitPanelFixesTest < matlab.unittest.TestCase
             end
         end
 
+        function namesThatDifferOnlyInTheMiddleKeepTwoLabels(testCase)
+            state = warning("off", "all");
+            testCase.addTeardown(@() warning(state));
+            pairs = ["prey_x_density" "prey_y_density"; "concentration" "concentration2"];
+            for k = 1:size(pairs, 1)
+                names = pairs(k, :);
+                testCase.open(testCase.model([names(1) + "'=" + names(2); ...
+                    names(2) + "'=-" + names(1)]));
+                labels = findall(testCase.Figure, "Type", "uilabel");
+                tips = arrayfun(@(l) strjoin(string(l.Tooltip)), labels);
+                a = labels(startsWith(tips, names(1) + ". "));
+                b = labels(startsWith(tips, names(2) + ". "));
+                testCase.assertNumElements(a, 1);
+                testCase.assertNumElements(b, 1);
+                testCase.verifyNotEqual(string(a.Text), string(b.Text));
+                testCase.verifyLessThanOrEqual(strlength(string(a.Text)), 11);
+                testCase.verifyLessThanOrEqual(strlength(string(b.Text)), 11);
+                for tag = ["pc-orbit-x0" "pc-orbit-x1" "pc-orbit-y0" "pc-orbit-y1"]
+                    at = getpixelposition(testCase.one(tag));
+                    testCase.verifyGreaterThanOrEqual(at(3), 45, tag);
+                end
+            end
+        end
+
         function marksGoWithTheContainerOfThePanel(testCase)
             testCase.open(testCase.model(["x'=y"; "y'=-x"]));
             testCase.push("pc-orbit-check");

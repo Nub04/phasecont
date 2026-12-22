@@ -295,8 +295,8 @@ classdef OrbitPanel < handle
             obj.forget();
             obj.Names = m.Variables;
             obj.Expression = ["" ""];
-            obj.nameRange(obj.Ui.XFrom, m.Variables(1));
-            obj.nameRange(obj.Ui.YFrom, m.Variables(2));
+            obj.nameRange(obj.Ui.XFrom, m.Variables(1), m.Variables(2));
+            obj.nameRange(obj.Ui.YFrom, m.Variables(2), m.Variables(1));
             w = obj.window();
             if isempty(w)
                 for name = ["X0" "X1" "Y0" "Y1"]
@@ -438,17 +438,32 @@ classdef OrbitPanel < handle
             obj.Ui.Y1.Value = w(4);
         end
 
-        function nameRange(obj, label, name)
+        function nameRange(obj, label, name, other)
             % The label of a region row. A long name is cut in the middle,
             % so the two boxes keep their room, and the tooltip has it all.
             label.Tooltip = char(name + ". " + obj.RegionTip);
-            if strlength(name) > 9
-                name = extractBefore(name, 5) + ".." + extractAfter(name, strlength(name) - 3);
+            short = obj.cut(name);
+            if short == obj.cut(other)
+                % Both are cut to the same text: show the part where they
+                % first differ.
+                a = char(name);
+                b = char(other);
+                n = min(numel(a), numel(b));
+                at = find([a(1:n) ~= b(1:n) true], 1);
+                from = max(1, at - 3);
+                to = min(numel(a), from + 6);
+                short = string(a(from:to));
+                if from > 1
+                    short = ".." + short;
+                end
+                if to < numel(a)
+                    short = short + "..";
+                end
             end
-            if strlength(name) <= 5
-                name = name + " from";
+            if strlength(short) <= 5
+                short = short + " from";
             end
-            label.Text = char(name);
+            label.Text = char(short);
         end
 
         function enable(obj, tf)
@@ -758,6 +773,14 @@ classdef OrbitPanel < handle
     end
 
     methods (Static, Access = private)
+        function short = cut(name)
+            % A name of more than 9 characters, cut in the middle.
+            short = name;
+            if strlength(name) > 9
+                short = extractBefore(name, 5) + ".." + extractAfter(name, strlength(name) - 3);
+            end
+        end
+
         function symbol = symbolOf(test)
             % The box a test needs: "V", "g" or none.
             symbol = "";
