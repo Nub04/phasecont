@@ -277,6 +277,8 @@ classdef StudioSliderTest < matlab.unittest.TestCase
 
         function movesThatComeInDuringAStepEndAtTheLastValue(testCase)
             [st, p] = testCase.threeRuns();
+            % A slow step must not leave runs for the release.
+            p.DragBudget = Inf;
             seen = zeros(1, 0);
             function twoMoves()
                 testCase.drag(st, 1, -0.3);
