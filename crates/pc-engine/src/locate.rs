@@ -244,7 +244,12 @@ fn locate_one(
         };
         let data = (&pt.tests, pt.codim2.as_slice(), pt.eigenvalues.as_slice());
         let fs = score(&*p, how, t, &unknown(&pt), data);
-        if best.as_ref().is_none_or(|(_, b, _)| fs.abs() < *b) {
+        // A determinant below the range of f64 is +-f64::MIN_POSITIVE (`Lu::det`): only its
+        // sign is known, so among such trials the latest, nearest to the zero, is kept.
+        if best
+            .as_ref()
+            .is_none_or(|(_, b, _)| fs.abs() < *b || (fs.abs() == *b && *b == f64::MIN_POSITIVE))
+        {
             best = Some((s, fs.abs(), pt));
         }
         if fs == 0.0 {

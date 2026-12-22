@@ -401,3 +401,27 @@ fn a_neutral_saddle_of_high_multiplicity_is_placed_at_the_zero() {
     assert!((a - 0.001).abs() < 1e-8, "a {a:e}");
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
+
+#[test]
+fn a_bp_is_placed_right_when_the_determinant_is_below_the_range_of_f64() {
+    // Seventy states z' = -1e-6 z put the determinant near 1e-420, which `Lu::det` returns
+    // as +-f64::MIN_POSITIVE: only its sign is left. The first trial of the search is not
+    // near the zero at a = 0.
+    let mut src = String::from("par a=-1\nx'=a*x-x^3\n");
+    for i in 1..=70 {
+        src.push_str(&format!("z{i}'=-0.000001*z{i}\n"));
+    }
+    src.push_str("done\n");
+    let setup = EpSetup::new(0, vec![-0.533], vec![0.0; 71]);
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (-1.0, 0.5),
+        ..Options::default()
+    };
+    let b = run_text(&src, &setup, &opts);
+    let bp: Vec<_> = b.specials.iter().filter(|s| s.label == "BP").collect();
+    assert_eq!(bp.len(), 1, "{:?}", labels(&b));
+    assert!(bp[0].point.alpha.abs() < 1e-8, "{}", bp[0].point.alpha);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
