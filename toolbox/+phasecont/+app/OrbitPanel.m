@@ -93,6 +93,8 @@ classdef OrbitPanel < handle
             end
             obj.Fcn = options;
             obj.build(parent);
+            % The marks are in another container than the controls.
+            obj.Ui.Root.DeleteFcn = @(~, ~) obj.removeMarks();
             obj.refresh();
         end
 
@@ -498,6 +500,12 @@ classdef OrbitPanel < handle
                 "FaceColor", color, "FaceAlpha", alpha, "EdgeColor", "none", ...
                 "Tag", "pc-orbit-mark", "HitTest", "off", "PickableParts", "none", ...
                 "XLimInclude", "off", "YLimInclude", "off");
+            obj.keep(h);
+        end
+
+        function keep(obj, h)
+            % One more mark, left out of a legend of the axes.
+            h.Annotation.LegendInformation.IconDisplayStyle = "off";
             obj.Marks(end+1, 1) = h;
         end
 
@@ -507,7 +515,7 @@ classdef OrbitPanel < handle
             h = line(ax, Q(1, :), Q(2, :), Color = ax.XColor, LineWidth = 1, ...
                 Tag = "pc-orbit-mark", HitTest = "off", PickableParts = "none", ...
                 XLimInclude = "off", YLimInclude = "off");
-            obj.Marks(end+1, 1) = h;
+            obj.keep(h);
         end
 
         function drawArrows(obj, ax, colors)
@@ -524,10 +532,7 @@ classdef OrbitPanel < handle
             unit = F ./ max(vecnorm(F), realmin);
             B = obj.Fcn.ToAxes(P + 1e-6 * hypot(R(2) - R(1), R(4) - R(3)) * unit);
             span = [diff(ax.XLim); diff(ax.YLim)];
-            pixels = ax.InnerPosition(3:4)';
-            if any(pixels < 50)
-                pixels = [300; 300];
-            end
+            pixels = obj.plotPixels(ax, span);
             e = (B - A) .* (pixels ./ span);
             e = e ./ max(vecnorm(e), realmin);
             perData = span ./ pixels;
@@ -569,7 +574,7 @@ classdef OrbitPanel < handle
                 h.MarkerSize = 4;
                 h.MarkerFaceColor = color;
             end
-            obj.Marks(end+1, 1) = h;
+            obj.keep(h);
         end
 
         function pick = places(obj, t, out)
@@ -690,6 +695,31 @@ classdef OrbitPanel < handle
                 symbol = "V";
             elseif test == "Dulac"
                 symbol = "g";
+            end
+        end
+
+        function pixels = plotPixels(ax, span)
+            % The pixels that SPAN, the width and height in data units,
+            % take on the screen. With equal data scales or a set box shape
+            % the plot box is smaller than the frame of the axes.
+            units = ax.Units;
+            if ~strcmp(units, "pixels")
+                ax.Units = "pixels";
+            end
+            pixels = ax.InnerPosition(3:4)';
+            ax.Units = units;
+            % An axes that was never laid out has no size to measure.
+            if any(pixels < 50)
+                pixels = [300; 300];
+            end
+            shape = [];
+            if strcmp(ax.DataAspectRatioMode, "manual")
+                shape = span ./ ax.DataAspectRatio(1:2)';
+            elseif strcmp(ax.PlotBoxAspectRatioMode, "manual")
+                shape = ax.PlotBoxAspectRatio(1:2)';
+            end
+            if ~isempty(shape)
+                pixels = shape * min(pixels ./ shape);
             end
         end
 
