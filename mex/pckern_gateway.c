@@ -793,10 +793,6 @@ static void cmd_model_equilibrium(int nlhs, mxArray *plhs[], int nrhs, const mxA
         mxDestroyArray(ev);
 }
 
-/* model_equilibrium from every column of U0 in one request (SPEC 8ai-2). U and E hold
- * the point and its eigenvalues (or multipliers) per start, res the residual and status
- * 0 or PC_ERR_NUMERIC. A failed start has NaN columns. It needs model_equilibrium_many,
- * since model_equilibrium gives no residual. K = 0 returns empty outputs before any call. */
 /* Gives the caller the first nlhs of the count arrays of out, and at least one, and
  * destroys the rest: plhs has no room past them. */
 static void give_outs(int nlhs, mxArray *plhs[], mxArray *const out[], int count)
@@ -811,6 +807,10 @@ static void give_outs(int nlhs, mxArray *plhs[], mxArray *const out[], int count
     }
 }
 
+/* model_equilibrium from every column of U0 in one request (SPEC 8ai-2). U and E hold
+ * the point and its eigenvalues (or multipliers) per start, res the residual and status
+ * 0 or PC_ERR_NUMERIC. A failed start has NaN columns. It needs model_equilibrium_many,
+ * since model_equilibrium gives no residual. K = 0 returns empty outputs before any call. */
 static void cmd_model_equilibrium_many(int nlhs, mxArray *plhs[], int nrhs,
                                        const mxArray *prhs[])
 {

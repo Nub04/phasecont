@@ -4,11 +4,11 @@ use pc_ir::machine::EvalError;
 use pc_jit::JitError;
 use pc_linalg::LinalgError;
 
-/// Why an engine call failed.
 /// The part of a `NotFinite` text that says the fallback evaluator stopped at its nesting
 /// limit.
 pub(crate) const NESTING_LIMIT: &str = "levels the fallback evaluator follows";
 
+/// Why an engine call failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineError {
     /// The model reads `t`; continuation needs an autonomous system.
