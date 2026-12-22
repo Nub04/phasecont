@@ -38,7 +38,7 @@ classdef OrbitPanel < handle
     % result is out of date. A model that the checks refuse disables the
     % panel and says why.
 
-    properties (SetAccess = private)
+    properties (Hidden, SetAccess = private)
         % The result of the last check, as phasecont.closedOrbitChecks
         % returns it, or [] without one.
         Result = []
@@ -83,7 +83,7 @@ classdef OrbitPanel < handle
         RegionTip = "The region is a rectangle: x from, x to, y from, y to. No other shape can be tested."
     end
 
-    methods
+    methods (Hidden)
         function obj = OrbitPanel(parent, options)
             arguments
                 parent (1,1)

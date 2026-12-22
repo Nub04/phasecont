@@ -23,7 +23,7 @@ classdef TraceDetView < handle
     % move of a slider. The axes and the table are made by the first show and
     % removed by showNote.
 
-    properties (SetAccess = private)
+    properties (Hidden, SetAccess = private)
         % The grid that holds the view. Set its Layout to place the view.
         Grid
     end
@@ -65,7 +65,7 @@ classdef TraceDetView < handle
         Gray = [0.55 0.55 0.55]
     end
 
-    methods
+    methods (Hidden)
         function obj = TraceDetView(parent)
             obj.Grid = uigridlayout(parent, [3 1], RowHeight = {'1x', 0, 0}, ...
                 ColumnWidth = {'1x'}, Padding = [0 0 0 0], RowSpacing = 4, ...

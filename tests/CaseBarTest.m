@@ -53,6 +53,19 @@ classdef CaseBarTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theNewWidgetsShowNoPublicMembers(testCase)
+            % New members of app classes are Hidden.
+            for name = "phasecont.app." + ["CaseBar" "OrbitPanel" "TraceDetView" "SliderStrip" "TimeView"]
+                mc = meta.class.fromName(name);
+                own = mc.MethodList([mc.MethodList.DefiningClass] == mc);
+                open = own(strcmp({own.Access}, 'public') & ~[own.Hidden]);
+                testCase.verifyEmpty({open.Name}, name + " methods");
+                own = mc.PropertyList([mc.PropertyList.DefiningClass] == mc);
+                open = own(strcmp({own.GetAccess}, 'public') & ~[own.Hidden]);
+                testCase.verifyEmpty({open.Name}, name + " properties");
+            end
+        end
+
         function aNewBarHasOnlyTheAddButton(testCase)
             [bar, fig] = testCase.makeBar();
             testCase.verifyNumElements(findall(fig, "Tag", "pc-case-add"), 1);

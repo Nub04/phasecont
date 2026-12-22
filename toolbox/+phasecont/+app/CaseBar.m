@@ -28,12 +28,12 @@ classdef CaseBar < handle
     % most; more rows scroll. Height is the height the bar asks for, and
     % HeightChangedFcn, when set, is called with it when it changes.
 
-    properties
+    properties (Hidden)
         % Called as HeightChangedFcn(pixels) when Height changes.
         HeightChangedFcn = []
     end
 
-    properties (SetAccess = private)
+    properties (Hidden, SetAccess = private)
         % The panel that holds the bar. Set its Layout to place the bar.
         Panel
         % The height in pixels that the bar asks for: one or two rows.
@@ -84,7 +84,7 @@ classdef CaseBar < handle
         DefaultWidth = 480
     end
 
-    methods
+    methods (Hidden)
         function obj = CaseBar(parent, getValues, choose, setStatus)
             arguments
                 parent
