@@ -26,6 +26,9 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
             f = testCase.applyFixture(fixtures.BinFixture);
+            % After the toolbox paths, so that the test hook comes first.
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(root, "tests", "hook-fixtures")));
             testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
             t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
@@ -76,6 +79,31 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
 
         function r = runs(~, p)
             r = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function fillOnce(testCase, st, p)
+            p.RerunHook = [];
+            testCase.push(st, "pc-btn-fill");
+        end
+
+        function changeTheModel(testCase, st)
+            st.Editor.setEquations(["x' = y"; "y' = -x - c*y"]);
+            testCase.verifyTrue(st.Editor.check(), st.Status);
+        end
+
+        function duringTheNextSolve(testCase, st, action)
+            % Run ACTION once, from the first polling pass of a solve that
+            % has a plane to belong to.
+            done = false;
+            function act()
+                if done || isempty(st.Plane) || ~isvalid(st.Plane)
+                    return
+                end
+                done = true;
+                action();
+            end
+            phasecont.internal.pollHook(@(~, ~) act());
+            testCase.addTeardown(@() phasecont.internal.pollHook([]));
         end
 
         function n = count(~, p, tag)
@@ -490,6 +518,53 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             st.Runner.loadBranches({br});
             testCase.push(st, "pc-btn-reset");
             testCase.verifyNumElements(st.Runner.Branches, 1);
+        end
+
+        % ---- callbacks that come during a solve ----
+
+        function aFillDuringARerunKeepsEveryRunAtTheNewValue(testCase)
+            [st, p] = testCase.typed(testCase.Damped, "c = 0.25", ["x = 1"; "y = 0"]);
+            p.clickAt(0.5, 0.5);
+            once = @() testCase.fillOnce(st, p);
+            p.RerunHook = once;
+            p.editParameter("c", 1);
+            tr = testCase.runs(p);
+            testCase.verifyNumElements(tr, 18);
+            testCase.verifyEqual(cellfun(@(c) c.P(1), tr), ones(1, numel(tr)));
+        end
+
+        function aModelEditDuringTheOpeningRunRunsItInTheNewPlane(testCase)
+            st = testCase.window();
+            testCase.duringTheNextSolve(st, @() testCase.changeTheModel(st));
+            testCase.edit(st, testCase.Damped, "c = 0.25", ["x = 1"; "y = 0"]);
+            phasecont.internal.pollHook([]);
+            p = st.Plane;
+            testCase.verifyEqual(p.Model.Variables(:).', ["x" "y"]);
+            testCase.verifyNumElements(testCase.runs(p), 1);
+            testCase.verifyEqual(testCase.count(p, "pc-trajectory"), 1);
+            testCase.verifyFalse(contains(st.Status, "deleted"), st.Status);
+        end
+
+        function aModelOpenedDuringTheOpeningRunKeepsItsStatus(testCase)
+            st = testCase.window();
+            m = phasecont.Model.fromSource("x'=y" + newline + "y'=-x" + newline ...
+                + "init x=1,y=0" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            testCase.duringTheNextSolve(st, @() st.openModel(m));
+            testCase.edit(st, testCase.Damped, "c = 0.25", ["x = 1"; "y = 0"]);
+            phasecont.internal.pollHook([]);
+            testCase.verifyTrue(st.Plane.Model == m);
+            testCase.verifyFalse(contains(st.Status, "deleted"), st.Status);
+        end
+
+        function aResetWithAModelEditDuringItRunsTheNewPlane(testCase)
+            [st, p] = testCase.typed(testCase.Damped, "c = 0.25", ["x = 1"; "y = 0"]);
+            testCase.duringTheNextSolve(st, @() testCase.changeTheModel(st));
+            testCase.push(st, "pc-btn-reset");
+            phasecont.internal.pollHook([]);
+            testCase.verifyFalse(isvalid(p));
+            testCase.verifyNumElements(testCase.runs(st.Plane), 1);
+            testCase.verifyFalse(contains(st.Status, "deleted"), st.Status);
         end
 
         function fillAndResetAreOffWhileAJobRuns(testCase)

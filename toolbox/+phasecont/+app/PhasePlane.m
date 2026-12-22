@@ -274,6 +274,8 @@ classdef PhasePlane < handle
         Ui (1,1) struct = struct()
         % Counts the changes that make a rerun of the items stale.
         Generation (1,1) double = 0
+        % Counts the fills, so that a second Fill during a fill ends the first.
+        Fills (1,1) double = 0
         % The Studio window that holds the plane, and whether the plane made
         % it (the command phasecont.app.PhasePlane does).
         Studio = []
@@ -1266,11 +1268,20 @@ classdef PhasePlane < handle
                     why = "Enter the integration length T, then press Run.";
                 end
             else
+                % Pending until the run is there: an edit that comes while
+                % it is solved runs it in the new plane.
+                app.Marks = bitor(app.Marks, app.PendingBit);
                 try
                     tr = app.runInitial();
+                    if ~isvalid(app)
+                        return
+                    end
                     app.OpeningRuns = num2cell(tr);
                     ran = true;
                 catch err
+                    if ~isvalid(app)
+                        return
+                    end
                     why = "No run from the start values: " + string(err.message);
                 end
             end
@@ -1916,6 +1927,11 @@ classdef PhasePlane < handle
                     "Enter the integration length T first.");
             end
             tr = app.solveRuns(x0, T);
+            % A callback of the solve can close the window or take another
+            % model, and then there is no plane to draw on.
+            if ~isvalid(app)
+                return
+            end
             msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
             for k = 1:numel(tr)
                 app.Items{end+1} = tr(k);
@@ -1986,6 +2002,9 @@ classdef PhasePlane < handle
             restore = onCleanup(@() warning(ws));
             tr = phasecont.simulate(app.Model, x0, [0 N], Params = app.Params);
             clear restore
+            if ~isvalid(app)
+                return
+            end
             app.Items{end+1} = tr;
             app.drawItem(tr);
             if app.View == "cobweb"
@@ -4528,7 +4547,9 @@ classdef PhasePlane < handle
             else
                 tr = app.integrateFrom(x0);
             end
-            app.InitialRuns = num2cell(tr);
+            if isvalid(app)
+                app.InitialRuns = num2cell(tr);
+            end
         end
 
         % ---- the opening picture, and an edit of the model ----
@@ -4588,6 +4609,9 @@ classdef PhasePlane < handle
                 said(end+1) = what + " until " + strjoin(m.Variables(off), ", ") + verb;
             end
             [ran, why] = app.openingRun();
+            if ~isvalid(app)
+                return
+            end
             if ~ran
                 said = [why, said];
                 if app.missingText() == "" && ~isempty(app.runTime())
@@ -4789,7 +4813,9 @@ classdef PhasePlane < handle
                 w(3) + (w(4) - w(3)) * ((1:n) - 0.5) / n);
             % A missing start value is asked for before anything runs.
             x0 = arrayfun(@(x, y) app.startState(x, y), X(:), Y(:), "UniformOutput", false);
-            app.Generation = app.Generation + 1;
+            % A fill does not count as a change: a rerun that runs now goes on.
+            app.Fills = app.Fills + 1;
+            fill = app.Fills;
             mine = app.Generation;
             m = app.Model;
             runs = cell(1, 0);
@@ -4805,7 +4831,8 @@ classdef PhasePlane < handle
                 if isvalid(app) && ~isempty(app.RerunHook)
                     app.RerunHook();
                 end
-                if ~isvalid(app) || app.Generation ~= mine || ~isvalid(m) || app.Model ~= m || app.jobBusy()
+                if ~isvalid(app) || app.Generation ~= mine || app.Fills ~= fill ...
+                        || ~isvalid(m) || app.Model ~= m || app.jobBusy()
                     return
                 end
             end
@@ -4863,6 +4890,9 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.checkOrbits(false);
             app.startPortrait();
+            if ~isvalid(app)
+                return
+            end
             app.setStatus("Reset to the model as it opened. Removed " ...
                 + counted(removed, "run", "runs") + "." + note + " " + app.Status);
         end

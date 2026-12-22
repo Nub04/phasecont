@@ -662,7 +662,9 @@ classdef Studio < handle
             [pp, removed] = app.replacePlane(m);
             said = app.removedText(removed);
             pp.startPortrait();
-            app.setStatus(strip(said + " " + pp.Status));
+            if isvalid(app) && isvalid(pp)
+                app.setStatus(strip(said + " " + pp.Status));
+            end
         end
 
         function host = claim(app, name, obj)
