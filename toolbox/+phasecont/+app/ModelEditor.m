@@ -8,8 +8,13 @@ classdef ModelEditor < handle
     %
     %   Equations  equation lines (x' = ... or dx/dt = ...), a Parameters box
     %              and an Initial values box with one `name = value` per
-    %              line (commas also separate entries; # and % start a
-    %              comment). Values are numbers.
+    %              line (commas and blanks also separate entries; # and %
+    %              start a comment). A value is a number or constant
+    %              arithmetic with + - * / ^, parentheses and pi, such as
+    %              1/3 or 2*pi; it may not start with "+". In the Initial
+    %              values box x(0) = 1 is the initial value of x. The box
+    %              keeps what you typed; the model holds the double that
+    %              MATLAB gives for it.
     %   Table      States (Name, Rhs, Init), Parameters (Name, Value) and
     %              Aux (Name, Expr), one row per entry.
     %   Source     a complete XPP/XPPAUT .ode text. Open file fills it.
@@ -600,15 +605,18 @@ classdef ModelEditor < handle
             g.Padding = [4 4 4 4];
             place(uilabel(g, Text = "Equations", ...
                 Tooltip = "One equation per line: x' = ... or dx/dt = ..."), 1, 1);
-            ui.Eq = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+            ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Eq, [2 4], 1);
             place(uilabel(g, Text = "Parameters", ...
-                Tooltip = "One name = value per line"), 1, 2);
-            ui.Par = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 1, 2);
+            ui.Par = uitextarea(g, Tag = "pc-editor-par", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Par, 2, 2);
             place(uilabel(g, Text = "Initial", ...
-                Tooltip = "Initial values, one name = value per line"), 3, 2);
-            ui.Ini = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+                Tooltip = "Initial values, name = value per line or per entry; x(0) = 1 and 1/3 work"), 3, 2);
+            ui.Ini = uitextarea(g, Tag = "pc-editor-ini", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
             t = uigridlayout(ui.Tabs.Table, [3 3]);
@@ -871,49 +879,17 @@ w = w(:);
 end
 
 function s = parseAssignments(lines, label)
-% A struct from lines of `name = value`. Commas and semicolons separate
-% entries on one line, # and % start a comment, and a value is a number in
-% the form the .ode lexer reads (no sign +, hex, d exponent or underscore).
+% A struct from the lines of a value box. readAssignments reads the form of
+% the entries and their constant arithmetic; a name is listed once.
+[names, values] = phasecont.internal.readAssignments(lines, label, ...
+    label == "Initial values");
 s = struct();
-for k = 1:numel(lines)
-    line = strtrim(regexprep(lines(k), '[%#].*$', ''));
-    if line == ""
-        continue
+for k = 1:numel(names)
+    if isfield(s, names(k))
+        error("phasecont:model:duplicateName", ...
+            "%s: the name %s is listed more than once.", label, names(k));
     end
-    parts = strtrim(split(line, [",", ";"]));
-    % An empty entry between two separators is an error. One after the last
-    % separator is not, so a line may end with a comma.
-    if ~isempty(parts) && parts(end) == ""
-        parts(end) = [];
-    end
-    if any(parts == "")
-        error("phasecont:app:badAssignment", ...
-            "%s, line %d: an entry between two separators is empty.", label, k);
-    end
-    for j = 1:numel(parts)
-        tok = regexp(parts(j), '^([A-Za-z_]\w*)\s*=\s*(\S+)$', "tokens", "once");
-        if isempty(tok)
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: expected name = number, got ""%s"".", ...
-                label, k, parts(j));
-        end
-        if isempty(regexp(tok{2}, '^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$', "once"))
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: ""%s"" is not a number in the .ode form.", ...
-                label, k, tok{2});
-        end
-        v = str2double(tok{2});
-        if ~isfinite(v)
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: ""%s"" is not a finite number.", ...
-                label, k, tok{2});
-        end
-        if isfield(s, tok{1})
-            error("phasecont:model:duplicateName", ...
-                "%s: the name %s is listed more than once.", label, tok{1});
-        end
-        s.(tok{1}) = v;
-    end
+    s.(names(k)) = values(k);
 end
 end
 
