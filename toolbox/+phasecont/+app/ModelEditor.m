@@ -467,14 +467,25 @@ classdef ModelEditor < handle
                     continue
                 end
                 name = string(tok{1});
+                % A map is written x(t+1) = ..., so the hint is too.
+                index = "";
+                if app.Tab == "Equations"
+                    index = mapIndex(app.lines(app.Ui.Eq));
+                end
+                left = name + "'";
+                also = " (or d" + name + "/dt = ...)";
+                if index ~= ""
+                    left = name + "(" + index + "+1)";
+                    also = "";
+                end
                 if app.Tab == "Table"
                     hint = "Add it to Parameters with a value, or add a row for it to States.";
                 elseif any(strcmpi(app.InitNames, name))
                     hint = "`" + name + "` has an initial value but no equation. Write " ...
-                        + name + "' = ... (or d" + name + "/dt = ...).";
+                        + left + " = ..." + also + ".";
                 else
                     hint = "Give it a value in Parameters, or write an equation " ...
-                        + name + "' = ...";
+                        + left + " = ...";
                 end
                 d(k).Message = d(k).Message + ". " + hint;
             end
@@ -796,6 +807,19 @@ classdef ModelEditor < handle
             app.guard(@() app.saveOde(fullfile(d, f)));
         end
     end
+end
+
+function index = mapIndex(lines)
+% The index, t or n, of the first equation in LINES that is written as a
+% map, x(t+1) = ...; "" when none is.
+index = "";
+for line = reshape(string(lines), 1, [])
+    tok = regexp(line, '^\s*\w+\s*\(\s*([tn])\s*\+\s*1\s*\)\s*=', "tokens", "once", "ignorecase");
+    if ~isempty(tok)
+        index = lower(string(tok{1}));
+        return
+    end
+end
 end
 
 function d = emptyDiagnostics()
