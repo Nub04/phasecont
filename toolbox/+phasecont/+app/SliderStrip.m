@@ -59,10 +59,13 @@ classdef SliderStrip < handle
             end
             obj.Plane = plane;
             g = plane.stripGrid();
+            % The row is added first: a child of a full grid would add a "1x"
+            % row of its own, and fitStrip needs numbers.
+            row = numel(g.RowHeight) + 1;
+            g.RowHeight{row} = obj.RowHeight;
             obj.Grid = uigridlayout(g, [1 1], Padding = [0 0 0 0]);
-            obj.Grid.Layout.Row = numel(g.RowHeight) + 1;
+            obj.Grid.Layout.Row = row;
             obj.Grid.RowSpacing = obj.RowSpacing;
-            g.RowHeight{obj.Grid.Layout.Row} = obj.RowHeight;
             obj.reset();
         end
 
@@ -184,7 +187,9 @@ classdef SliderStrip < handle
                 row = uigridlayout(obj.Grid, [1 7], Padding = [0 0 0 0]);
                 row.Layout.Row = k;
                 row.RowHeight = {"1x"};
-                row.ColumnWidth = {86, 52, "1x", 52, 66, 62, 24};
+                % The fixed widths are small: the slider gets what is left,
+                % which is little where the plane is narrowest.
+                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
                 row.ColumnSpacing = 4;
                 ui(k).Target = uidropdown(row, Items = cellstr(labels), ItemsData = cellstr(codes), ...
                     Value = char(obj.Codes(k)), Tag = "pc-slider-target-" + k, ...

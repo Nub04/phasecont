@@ -177,6 +177,17 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.verifyEqual(h(), one);
         end
 
+        function theStripIsOnlyAsTallAsItsRows(testCase)
+            % Under the plot tabs: the start row and the slider rows, with no
+            % empty space between them that would squeeze the plot.
+            st = testCase.open(testCase.Two);
+            grid = testCase.one(st, "pc-plane-tabs").Parent;
+            testCase.verifyEqual(grid.RowHeight{2}, 26 + 2 + 26);
+            testCase.push(st, "pc-slider-add");
+            testCase.push(st, "pc-slider-add");
+            testCase.verifyEqual(grid.RowHeight{2}, 26 + 2 + 3 * 26 + 2 * 2);
+        end
+
         function aTypedValueWidensTheRange(testCase)
             [st, p] = testCase.open(testCase.Linear);
             testCase.type(st, "pc-slider-value-1", 7);
