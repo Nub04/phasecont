@@ -1879,3 +1879,45 @@ mod shared_cache {
         both::<EntryCache>();
     }
 }
+
+/// A recursive `halve` and `levels` `if`s in a row, each with both arms reading the one
+/// before it.
+fn if_ladder(levels: usize) -> String {
+    let mut s = String::from("halve(z,c)=if(z>1.5)then(halve(z/2,c+1))else(c)\npar a=2\n");
+    s.push_str("s0=halve(u+4,0)\n");
+    for i in 1..=levels {
+        let j = i - 1;
+        s.push_str(&format!("s{i}=if(u>{i})then(s{j}+1)else(s{j})\n"));
+    }
+    s.push_str(&format!("u'=s{levels}-a*u\ndone\n"));
+    s
+}
+
+/// The machine code of `F` and `JacU` of the ladder, in bytes.
+fn ladder_code(levels: usize) -> u32 {
+    use pc_ode::{MapLoader, SourceMap, load};
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", if_ladder(levels));
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = lower(&l.expanded, &l.info).expect("lower");
+    let entries: Vec<(EntryKind, Entry)> = [EntryKind::F, EntryKind::JacU]
+        .into_iter()
+        .map(|k| (k.clone(), m.entry(&k).expect("entry")))
+        .collect();
+    let refs: Vec<(EntryKind, &Entry)> = entries.iter().map(|(k, e)| (k.clone(), e)).collect();
+    let dims = crate::Dims {
+        n: m.n(),
+        n_p: m.n_p(),
+    };
+    crate::compile_as(&refs, &m.dag, crate::Float::F64, Some(dims))
+        .expect("compile")
+        .code_size()
+}
+
+/// Each `if` of the ladder needs the one before it on both arms, so its code is shared and
+/// the size grows with the number of levels, not with 2 to that number.
+#[test]
+fn chained_ifs_of_a_recursive_model_compile_to_linear_code() {
+    let (short, long) = (ladder_code(7), ladder_code(14));
+    assert!(long < 3 * short, "{short} bytes at 7 levels, {long} at 14");
+}

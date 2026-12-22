@@ -523,3 +523,26 @@ fn call_image_memory() {
     println!("hash {:#x}", output_hash(&many_states(1500)));
     let _ = x;
 }
+
+/// Chained `if`s whose arms both read the one before, the shape whose shared part the JIT
+/// emits before each branch: the values keep the bits of the DAG evaluator.
+#[test]
+fn chained_ifs_keep_the_bits_of_the_dag() {
+    let mut src = String::from("halve(z,c)=if(z>1.5)then(halve(z/2,c+1))else(c)\npar a=2\n");
+    src.push_str("s0=halve(u+4,0)\n");
+    for i in 1..=12 {
+        let j = i - 1;
+        src.push_str(&format!(
+            "s{i}=if(u>{i})then(s{j}+sin(u))else(s{j}*1.5+if(a>{i})then(s{j})else(cos(u)))\n"
+        ));
+    }
+    src.push_str("u'=s12-a*u\ndone\n");
+    let mut pr = Pair::new(&src, &[EntryKind::F, EntryKind::JacU, dir2()]);
+    for u in [-1.0, 0.5, 2.5, 6.5, 20.0] {
+        for a in [0.0, 3.5, 30.0] {
+            pr.both(&EntryKind::F, &[u], &[a], &[]);
+            pr.both(&EntryKind::JacU, &[u], &[a], &[]);
+            pr.both(&dir2(), &[u], &[a], &[1.0, 1.0]);
+        }
+    }
+}
