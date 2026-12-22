@@ -516,10 +516,13 @@ classdef MapPhasePlaneTest < matlab.unittest.TestCase
             testCase.verifyTrue(isvalid(app.Model));
             testCase.verifyEqual(app.Model.Variables, ["x" "y"]);
 
-            testCase.verifyErrorText( ...
-                @() phasecont.app.PhasePlane(testCase.model(testCase.OneState, Evaluator), ...
-                Visible = "off"), "phasecont:app:needTwoStates", ...
-                "A phase plane needs a model with at least two variables.");
+            % An ODE with one variable is not refused: it opens as the phase
+            % line.
+            line = phasecont.app.PhasePlane(testCase.model(testCase.OneState, Evaluator), ...
+                Visible = "off");
+            testCase.addTeardown(@() delete(line));
+            testCase.verifyEqual(string(line.Axes.YLabel.String), "x'");
+            testCase.verifyEqual(testCase.count(line, "pc-line-graph"), 1);
         end
 
         % Test 7.

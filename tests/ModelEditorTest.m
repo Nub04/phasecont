@@ -526,8 +526,10 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             app.setEquations("x' = -x");
             app.setInitial("x = 1");
             testCase.verifyTrue(app.check());
-            testCase.verifyError(@() app.openPhasePlane(Visible = "off"), ...
-                "phasecont:app:needTwoStates");
+            pp = app.openPhasePlane(Visible = "off");
+            testCase.addTeardown(@() delete(pp));
+            testCase.verifyEqual(string(pp.Axes.YLabel.String), "x'");
+            testCase.verifyNumElements(findobj(pp.Axes, "Tag", "pc-line-graph"), 1);
         end
 
         function deleteClosesTheFigure(testCase)

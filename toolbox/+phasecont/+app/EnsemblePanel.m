@@ -414,7 +414,7 @@ classdef EnsemblePanel < handle
             end
             grids = cell(1, numel(axesIdx));
             [grids{:}] = ndgrid(axesVals{:});
-            x0 = repmat(plane.Slice(:), 1, members);
+            x0 = repmat(plane.startValues(setdiff(1:n, axesIdx)), 1, members);
             for k = 1:numel(axesIdx)
                 x0(axesIdx(k), :) = grids{k}(:).';
             end
@@ -434,7 +434,7 @@ classdef EnsemblePanel < handle
                     error("phasecont:app:badOption", ...
                         "No grid point of the window maps to a state in %s coordinates.", plane.Coordinates);
                 end
-                x0 = repmat(plane.Slice(:), 1, nnz(keep));
+                x0 = repmat(plane.startValues(setdiff(1:n, axesIdx)), 1, nnz(keep));
                 x0(axesIdx, :) = Q(keep, :).';
             end
             p = plane.Params(:);

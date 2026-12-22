@@ -214,10 +214,12 @@ classdef AppTest < matlab.unittest.TestCase
         end
 
         function missingTimeAsksForT(testCase)
+            % No @ total: a click runs with the default T = 20 of the app,
+            % and T stays empty until it is given.
             app = testCase.makeApp(testCase.Rotation);
-            testCase.verifyError(@() app.addTrajectory(1, 0), ...
-                "phasecont:app:missingTime");
-            testCase.verifyEmpty(app.Items);
+            tr = app.addTrajectory(1, 0);
+            testCase.verifyEqual(tr.T(end), 20, AbsTol = 1e-9);
+            testCase.verifyEmpty(app.T);
             app.setT(3);
             tr = app.addTrajectory(1, 0);
             testCase.verifyEqual(tr.T(end), 3, AbsTol = 1e-9);
@@ -694,9 +696,12 @@ classdef AppTest < matlab.unittest.TestCase
         function aModelNeedsTwoStates(testCase)
             m = phasecont.Model.fromSource(testCase.OneState);
             testCase.addTeardown(@() delete(m));
-            testCase.verifyError( ...
-                @() phasecont.app.PhasePlane(m, Visible = "off"), ...
-                "phasecont:app:needTwoStates");
+            % One variable opens as the phase line, x' against x.
+            app = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.verifyEqual(string(app.Axes.XLabel.String), "x");
+            testCase.verifyEqual(string(app.Axes.YLabel.String), "x'");
+            testCase.verifyEqual(testCase.count(app, "pc-line-graph"), 1);
         end
 
         function aBadSourceIsRejected(testCase)

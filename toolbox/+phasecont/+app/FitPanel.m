@@ -97,13 +97,13 @@ classdef FitPanel < handle
         end
 
         function useSlice(obj)
-            % useSlice(obj) copies the slice of the plane (one value per
-            % variable) into the X0 field.
+            % useSlice(obj) copies the start values of the plane (one value
+            % per variable) into the X0 field.
             plane = obj.Studio.Plane;
             if isempty(plane) || ~isvalid(plane)
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
-            obj.setX0(plane.Slice);
+            obj.setX0(plane.startValues());
         end
 
         function setStarts(obj, text)
