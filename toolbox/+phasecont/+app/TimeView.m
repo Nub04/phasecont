@@ -20,7 +20,7 @@ classdef TimeView < handle
         Names (1,:) string = strings(1, 0)
     end
 
-    methods
+    methods (Hidden)
         function obj = TimeView(plane, tab)
             arguments
                 plane (1,1) phasecont.app.PhasePlane
@@ -68,6 +68,7 @@ classdef TimeView < handle
             ui.Axes.Layout.Row = [1 2];
             ui.Axes.Layout.Column = 2;
             ui.Axes.NextPlot = "add";
+            ui.Axes.Toolbar.Visible = "off";
             grid(ui.Axes, "on");
             obj.Ui = ui;
             obj.Names = strings(1, 0);

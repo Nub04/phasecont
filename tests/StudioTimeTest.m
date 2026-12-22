@@ -164,13 +164,14 @@ classdef StudioTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(ax.YLimMode), "auto");
         end
 
-        function theLegendDoesNotCoverTheRuns(testCase)
+        function theLegendAndTheToolbarStayOffTheRuns(testCase)
             [st, p] = testCase.open(testCase.Linear);
             p.setT(2);
             p.clickAt(1, 1);
             testCase.choose(st, "Time");
             ax = findobj(st.Figure, "Tag", "pc-time-axes");
             testCase.verifyEqual(string(ax.Legend.Location), "northoutside");
+            testCase.verifyEqual(string(ax.Toolbar.Visible), "off");
         end
 
         function anEmptyTimeTabSaysHowToStart(testCase)

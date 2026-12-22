@@ -52,7 +52,7 @@ classdef SliderStrip < handle
         RowSpacing = 2
     end
 
-    methods
+    methods (Hidden)
         function obj = SliderStrip(plane)
             arguments
                 plane (1,1) phasecont.app.PhasePlane
