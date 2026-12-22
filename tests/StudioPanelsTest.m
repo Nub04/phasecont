@@ -84,7 +84,7 @@ classdef StudioPanelsTest < matlab.unittest.TestCase
 
         function aModelTheplaneCannotShowGoesToTheStatusLine(testCase)
             st = testCase.makeStudio();
-            st.Editor.setEquations("x' = -x");
+            st.Editor.setEquations("x' = -delay(x, 1)");   % a delay model has no plane
             st.Editor.setInitial("x = 1");
             testCase.verifyTrue(st.Editor.check());
             testCase.verifyEmpty(st.Plane);
