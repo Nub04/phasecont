@@ -200,7 +200,8 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
 /// for LP, BP or H that used all `max_locate` trials and left a bracket wider than
 /// `WIDE_BRACKET` is finished by up to `max_locate` bisection steps. The `bool` returned is
-/// true when the bracket is still that wide.
+/// true when a bisected search still has such a bracket. A search that ended on a failed
+/// trial is not bisected and does not warn.
 #[allow(clippy::too_many_arguments)]
 fn locate_one(
     p: &mut dyn Problem,
