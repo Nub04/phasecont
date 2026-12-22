@@ -453,3 +453,38 @@ fn a_starting_step_probe_past_the_end_time_backward_does_not_stop_the_run() {
     assert_eq!(t, -2.0);
     assert!((x[0] - want).abs() < 1e-7, "{}", x[0]);
 }
+
+#[test]
+fn a_nan_at_a_trial_stage_shortens_the_step() {
+    // x' = -20 x where x >= 0 and NaN below, so a stage of a long step can leave the domain
+    // although the solution 0.5 exp(-20 t) never does.
+    let mut m = from_text("x'=-20*sqrt(x)*sqrt(x)\ninit x=0.5\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.5], &[], 0.0, 20.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 20.0);
+    assert!((0.0..1e-8).contains(&x[0]), "x = {:e}", x[0]);
+}
+
+#[test]
+fn a_solution_that_leaves_the_domain_still_stops_with_an_error() {
+    // x' = -1 while x > 0 and NaN below, from 0.5: the solution ends at t = 0.5.
+    let mut m = from_text("x'=-sqrt(x)/sqrt(x)\ninit x=0.5\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.5], &[], 0.0, 2.0),
+        &IvpOptions::default(),
+    );
+    assert!(
+        matches!(b.stop, StopReason::Error(EngineError::NotFinite(_))),
+        "{:?}",
+        b.stop
+    );
+    let (t, x) = last(&b);
+    assert!((t - 0.5).abs() < 1e-9, "t = {t}");
+    assert!((0.0..1e-9).contains(&x[0]), "x = {:e}", x[0]);
+}
