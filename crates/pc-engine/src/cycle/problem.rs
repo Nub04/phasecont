@@ -21,7 +21,9 @@
 //! and the PALC row.
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
-use super::codim2::{nearest_pair_is_complex, nontrivial, pair_product, shifted_product};
+use super::codim2::{
+    nearest_pair_is_complex, nontrivial, pair_product, pair_product_scaled, shifted_product,
+};
 use super::mesh;
 use super::normal::{CycleBifurcation, normal_form};
 use crate::branch::Options;
@@ -951,6 +953,10 @@ impl Problem for CycleProblem<'_> {
         }
         let mu = nontrivial(eigs);
         Ok(vec![lpc, shifted_product(&mu, 1.0), pair_product(&mu)])
+    }
+
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        (i == 2).then(|| pair_product_scaled(&nontrivial(eigs)))
     }
 
     /// The NS product also vanishes when two real multipliers have product 1, a neutral

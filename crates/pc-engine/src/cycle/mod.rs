@@ -20,8 +20,8 @@ mod test_support;
 pub use basis::{CollocationBasis, NCOL_RANGE};
 pub use codim2::{LPC_CURVE_LABELS, NS_CURVE_LABELS, PD_CURVE_LABELS};
 pub(crate) use codim2::{
-    kappa_roots, nearest_pair, nearest_pair_is_complex, nontrivial, pair_product, remove_nearest,
-    rest_product, shifted_product,
+    kappa_roots, nearest_pair, nearest_pair_is_complex, nontrivial, pair_product,
+    pair_product_scaled, remove_nearest, rest_product, shifted_product, times_two_500,
 };
 pub use continuation::{CycleStart, HopfStart, PdStart, continue_cycle};
 pub use curve::CycleCurveStart;

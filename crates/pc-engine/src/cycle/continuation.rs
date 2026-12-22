@@ -655,6 +655,11 @@ impl<P: Problem> Problem for Scaled<P> {
         self.inner.codim2_label(i, eigs)
     }
 
+    /// The wrapped problems with a long product read only the eigenvalues, not `x`.
+    fn codim2_scaled(&self, i: usize, x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        self.inner.codim2_scaled(i, x, eigs)
+    }
+
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         self.inner.crossing_ok(i, a, b)
     }

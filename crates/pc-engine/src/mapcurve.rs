@@ -50,7 +50,8 @@
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent};
 use crate::cycle::{
-    kappa_roots, nearest_pair, nearest_pair_is_complex, pair_product, remove_nearest, rest_product,
+    kappa_roots, nearest_pair, nearest_pair_is_complex, pair_product, pair_product_scaled,
+    remove_nearest, rest_product,
 };
 use crate::error::{EngineError, keep_call_limit};
 use crate::hopfcurve::{matmul, matvec, matvec_t, orthonormalize};
@@ -360,6 +361,10 @@ impl Problem for MapLpPdProblem<'_> {
         Ok(vec![lppd, ns, third, r])
     }
 
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        (i == 1).then(|| pair_product_scaled(&self.rest(eigs)))
+    }
+
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
         let labels = self.labels();
         if i == 1 {
@@ -584,6 +589,16 @@ impl Problem for MapNsProblem<'_> {
             });
         t.push(ch);
         Ok(t)
+    }
+
+    fn codim2_scaled(&self, i: usize, x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        (i == NSNS).then(|| {
+            let mut rest = eigs.to_vec();
+            for r in kappa_roots(x[self.m.n + 1]) {
+                remove_nearest(&mut rest, r);
+            }
+            pair_product_scaled(&rest)
+        })
     }
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {

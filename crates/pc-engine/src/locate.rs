@@ -7,11 +7,15 @@
 //! `x_k + s h v_k`, and the tangent and psi_BP at it use the border `v_k`, as at the
 //! accepted point k+1. The values at s = 0 and s = 1 are the stored test values, except
 //! for H, where every value is the plain product scaled by its modulus at point k
-//! (`psi_h_relative`). A zero of an equilibrium test found here is not refined; the defining
+//! (`psi_h_relative`), and for a long product that underflowed to 0 or to a subnormal at an
+//! end of the step, where both ends and every trial use the product in units of a power of
+//! two (`Problem::codim2_scaled`). A zero of an equilibrium test found here is not refined; the
+//! defining
 //! systems of Task 8 do that. A zero of a codim-2 test is polished by Newton's method along
 //! the curve (`refine_zero`) and flagged `refined` when that converges.
 
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
+use crate::cycle::times_two_500;
 use crate::error::EngineError;
 use crate::palc::{Corrected, correct, tangent_or_kernel};
 use crate::problem::Problem;
@@ -97,6 +101,58 @@ fn opposite(a: f64, b: f64) -> bool {
     (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)
 }
 
+/// What the search on a step compares.
+#[derive(Clone, Copy)]
+enum Score {
+    /// The stored test values.
+    Stored,
+    /// `psi_h_relative` against this log modulus (test H).
+    Hopf(f64),
+    /// `Problem::codim2_scaled` in units of 2^(500 k) with this k, for a long product whose
+    /// stored value at an end of the step underflowed.
+    Product(i32),
+}
+
+/// The value of test `t` that `how` names, at the point `x` with these stored values.
+fn score(
+    p: &dyn Problem,
+    how: Score,
+    t: usize,
+    x: &[f64],
+    (tests, codim2, eigs): (&[f64; 3], &[f64], &[(f64, f64)]),
+) -> f64 {
+    match how {
+        Score::Stored => value_at(tests, codim2, t),
+        Score::Hopf(l) => tests_fn::psi_h_relative(eigs, l),
+        Score::Product(k0) => p
+            .codim2_scaled(t - 3, x, eigs)
+            .map_or(f64::NAN, |(m, k)| times_two_500(m, k - k0)),
+    }
+}
+
+/// The unknown `(u, alpha)` of a stored point.
+fn unknown(pt: &Point) -> Vec<f64> {
+    pt.u.iter().copied().chain([pt.alpha]).collect()
+}
+
+/// The end values of test `t`, rewritten when one stored end of a codim-2 long product is 0
+/// or subnormal: both ends in units of the power of two at point k, so that the sign and the
+/// size are those of the product itself. `None` when the stored values are what there is.
+fn underflowed_ends(
+    p: &dyn Problem,
+    t: usize,
+    (a, b): (f64, f64),
+    (pk, pk1): (&Point, &Point),
+) -> Option<(f64, f64, i32)> {
+    if t < 3 || a.is_nan() || b.is_nan() || (a.is_normal() && b.is_normal()) {
+        return None;
+    }
+    let (ma, ka) = p.codim2_scaled(t - 3, &unknown(pk), &pk.eigenvalues)?;
+    let (mb, kb) = p.codim2_scaled(t - 3, &unknown(pk1), &pk1.eigenvalues)?;
+    let k0 = if ma != 0.0 { ka } else { kb };
+    Some((times_two_500(ma, ka - k0), times_two_500(mb, kb - k0), k0))
+}
+
 /// Whether `a` and `b` are nonzero and of the same sign, without their product.
 fn same_sign(a: f64, b: f64) -> bool {
     (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0)
@@ -128,9 +184,9 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 }
 
 /// Finds the zero of test `t` on the step; `fa` and `fb` are its values at the ends, of
-/// opposite sign. With `href` set (test H) the trials are scored with `psi_h_relative`
-/// against that log reference instead of their stored values. Returns `Ok(None)` when the
-/// search fails, and also when a codim-2 test ends at a value above `POLE_TOL` times its
+/// opposite sign. `how` names what a trial is scored with: its stored value,
+/// `psi_h_relative` (test H) or a long product rebuilt from its multipliers.
+/// Returns `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above `POLE_TOL` times its
 /// smaller end value, since that sign change is a pole and not a zero.
 #[allow(clippy::too_many_arguments)]
 fn locate_one(
@@ -138,7 +194,7 @@ fn locate_one(
     st: &Step,
     t: usize,
     (fa, fb): (f64, f64),
-    href: Option<f64>,
+    how: Score,
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
@@ -169,10 +225,8 @@ fn locate_one(
                 }
             }
         };
-        let fs = match href {
-            Some(l) => tests_fn::psi_h_relative(&pt.eigenvalues, l),
-            None => value_at(&pt.tests, &pt.codim2, t),
-        };
+        let data = (&pt.tests, pt.codim2.as_slice(), pt.eigenvalues.as_slice());
+        let fs = score(&*p, how, t, &unknown(&pt), data);
         if best.as_ref().is_none_or(|(_, b, _)| fs.abs() < *b) {
             best = Some((s, fs.abs(), pt));
         }
@@ -215,6 +269,7 @@ fn refine_zero(
     p: &mut dyn Problem,
     st: &Step,
     t: usize,
+    how: Score,
     pt: &Point,
     opts: &Options,
     cancel: &AtomicBool,
@@ -236,7 +291,12 @@ fn refine_zero(
         Err(e) => return give_up(e),
     };
     for _ in 0..REFINE_ITERS {
-        let val = value_at(&cur.tests, &cur.codim2, t);
+        let data = (
+            &cur.tests,
+            cur.codim2.as_slice(),
+            cur.eigenvalues.as_slice(),
+        );
+        let val = score(&*p, how, t, &x, data);
         if val == 0.0 {
             return Ok(Some(cur));
         }
@@ -244,7 +304,10 @@ fn refine_zero(
         let eps = f64::EPSILON.sqrt() * scale;
         let xe: Vec<f64> = x.iter().zip(&tau).map(|(a, d)| a + eps * d).collect();
         let slope = match tests_fn::evaluate(p, &xe, &tau, det, opts, warnings) {
-            Ok(r) => (r.value(t) - val) / eps,
+            Ok(r) => {
+                let data = (&r.tests, r.codim2.as_slice(), r.eigenvalues.as_slice());
+                (score(&*p, how, t, &xe, data) - val) / eps
+            }
             Err(e) => return give_up(e),
         };
         let ds = -val / slope;
@@ -373,6 +436,12 @@ fn detect_inner(
             ));
             continue;
         }
+        // A long product that underflowed is compared by its own sign and size instead.
+        let stored = (a, b);
+        let (a, b, how) = match underflowed_ends(&*p, t, stored, (pk, pk1)) {
+            Some((a, b, k0)) => (a, b, Score::Product(k0)),
+            None => (a, b, Score::Stored),
+        };
         // The first point is the start of the run, so a zero there was not reported before.
         // Later, a zero at point k was reported by the step that reached it. A test that is
         // also zero at the second point, or undefined there, is not a crossing of zero: the
@@ -381,7 +450,7 @@ fn detect_inner(
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
         // index and is not asked about the LP, BP and H slots.
         let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
-        if t >= 3 && bracket && !p.crossing_ok(t - 3, a, b) {
+        if t >= 3 && bracket && !p.crossing_ok(t - 3, stored.0, stored.1) {
             continue;
         }
         if k == 0
@@ -403,19 +472,19 @@ fn detect_inner(
         } else if opposite(a, b) {
             // The stored psi_H can be flat near its zero when another factor is tiny, so
             // the search on H uses the plain product scaled by its modulus at point k.
-            let (ends, href) = if t == H {
+            let (ends, how) = if t == H {
                 let l = tests_fn::psi_h_log(&pk.eigenvalues);
                 let fb = tests_fn::psi_h_relative(&pk1.eigenvalues, l);
-                ((a.signum(), fb), Some(l))
+                ((a.signum(), fb), Score::Hopf(l))
             } else {
-                ((a, b), None)
+                ((a, b), how)
             };
-            match locate_one(p, &st, t, ends, href, opts, cancel, scratch)? {
+            match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
                 Some((s, pt)) => match label(&*p, t, &pt.eigenvalues) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
-                            refine_zero(p, &st, t, &pt, opts, cancel, scratch)?
+                            refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
                                 .filter(|r| label(&*p, t, &r.eigenvalues) == Some(l))
                         } else {
                             None

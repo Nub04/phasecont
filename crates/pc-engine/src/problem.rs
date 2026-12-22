@@ -84,6 +84,14 @@ pub trait Problem {
         true
     }
 
+    /// Codim-2 test `i` as `(m, k)` with the value `m * 2^(500 k)`, for a test that is a
+    /// long product and can underflow `f64`: the NS pair product. `x` is the point and `eigs`
+    /// its eigenvalues. The locator asks only when a stored value is 0 or subnormal. The
+    /// default is `None`: the stored value is all there is.
+    fn codim2_scaled(&self, _i: usize, _x: &[f64], _eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        None
+    }
+
     /// Called with each accepted point that the next step starts from: the first point,
     /// and each later point once the specials of the step that reached it are located.
     /// The default does nothing. An implementation that evaluates the model returns the

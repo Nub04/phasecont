@@ -42,18 +42,32 @@ pub(crate) fn shifted_product(mu: &[(f64, f64)], s: f64) -> f64 {
 const UP: f64 = f64::from_bits((1023 + 500) << 52);
 const DOWN: f64 = f64::from_bits((1023 - 500) << 52);
 
+/// `m * 2^(500 k)`, saturating to a signed infinity or zero. Three factors of 2^500 are
+/// enough to reach either.
+pub(crate) fn times_two_500(m: f64, k: i32) -> f64 {
+    let unit = if k > 0 { UP } else { DOWN };
+    (0..k.unsigned_abs().min(3)).fold(m, |r, _| r * unit)
+}
+
 /// The real part of the product of mu_i mu_j - 1 over i < j, NaN for fewer than two
 /// multipliers.
 ///
 /// A delay problem has d = n (nhist + 1) multipliers and so d (d - 1) / 2 factors, and the
-/// product can leave the range of `f64`. The running product is kept as `prod * 2^(500 k)`.
-/// Scaling by a power of two is exact, so the result has the same bits as the plain loop
-/// whenever no value in the plain loop overflows or falls into the subnormal range. A product
-/// that overflows saturates to a signed infinity, not NaN. One that underflows keeps the
-/// digits the plain loop would have lost.
+/// product can leave the range of `f64`. [`pair_product_scaled`] keeps it in range, so the
+/// result has the same bits as the plain loop whenever no value in the plain loop overflows
+/// or falls into the subnormal range. A product that overflows saturates to a signed
+/// infinity, not NaN. One that underflows is a signed zero.
 pub(crate) fn pair_product(mu: &[(f64, f64)]) -> f64 {
+    let (m, k) = pair_product_scaled(mu);
+    times_two_500(m, k)
+}
+
+/// [`pair_product`] as `(m, k)` with the value `m * 2^(500 k)`, so that the sign and the
+/// size stay known where the value itself underflows. `m` is 0 only when a factor is 0.
+/// Scaling by a power of two is exact.
+pub(crate) fn pair_product_scaled(mu: &[(f64, f64)]) -> (f64, i32) {
     if mu.len() < 2 {
-        return f64::NAN;
+        return (f64::NAN, 0);
     }
     let mut prod = (1.0, 0.0);
     let mut k: i32 = 0;
@@ -71,9 +85,7 @@ pub(crate) fn pair_product(mu: &[(f64, f64)]) -> f64 {
             }
         }
     }
-    // Three factors of 2^500 are enough to reach infinity or zero.
-    let unit = if k > 0 { UP } else { DOWN };
-    (0..k.unsigned_abs().min(3)).fold(prod.0, |r, _| r * unit)
+    (prod.0, k)
 }
 
 /// The indices `(a, b)`, `a < b`, of the pair of `mu` whose product is closest to 1, the
@@ -164,6 +176,11 @@ pub(super) fn lpc_curve_tests(eigs: &[(f64, f64)], coeff: f64) -> Vec<f64> {
     ]
 }
 
+/// LPNS of [`lpc_curve_tests`] as `(m, k)`, see [`pair_product_scaled`].
+pub(super) fn lpc_curve_scaled(i: usize, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+    (i == 1).then(|| pair_product_scaled(&lpc_rest(eigs)))
+}
+
 /// The label of a zero of LPC curve test `i`. A zero of LPNS from a real pair of product
 /// 1 is a neutral saddle, so it gets none.
 pub(super) fn lpc_curve_label(i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
@@ -185,6 +202,11 @@ pub(super) fn pd_curve_tests(eigs: &[(f64, f64)], coeff: f64) -> Vec<f64> {
         coeff,
         rest_product(&mu, 1.0),
     ]
+}
+
+/// PDNS of [`pd_curve_tests`] as `(m, k)`, see [`pair_product_scaled`].
+pub(super) fn pd_curve_scaled(i: usize, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+    (i == 1).then(|| pair_product_scaled(&pd_rest(eigs)))
 }
 
 /// The label of a zero of PD curve test `i`. A zero of PDNS from a real pair of product 1
@@ -277,6 +299,19 @@ mod tests {
             pair_product(&small).to_bits(),
             pair_product_plain(&small).to_bits()
         );
+    }
+
+    #[test]
+    fn pair_product_scaled_keeps_the_sign_of_an_underflowed_product() {
+        // 30 multipliers of 0.99 give 435 factors of -0.0199, about 1e-740.
+        let mut mu = vec![(0.99, 0.0); 30];
+        assert_eq!(pair_product(&mu), 0.0);
+        let (m, k) = pair_product_scaled(&mu);
+        assert!(m < 0.0 && k < -3, "{m:e} {k}");
+        // A factor that is exactly 0 gives an exact 0, not a small value.
+        mu[0] = (2.0, 0.0);
+        mu[1] = (0.5, 0.0);
+        assert_eq!(pair_product_scaled(&mu).0, 0.0);
     }
 
     #[test]

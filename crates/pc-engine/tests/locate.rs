@@ -4,8 +4,9 @@ mod common;
 
 use common::load;
 use pc_engine::{
-    Branch, EpProblem, EpSetup, Evaluator, ModelEval, Options, StopReason, build, continue_branch,
-    continue_ep,
+    Branch, CurveSetup, CycleStart, EpProblem, EpSetup, Evaluator, HopfStart, MapAsRoot, ModelEval,
+    Options, StopReason, build, continue_branch, continue_cycle, continue_ep,
+    continue_map_lp_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -260,4 +261,94 @@ fn a_bp_is_found_when_many_slow_states_make_the_determinant_tiny() {
     let b = run_text(&src, &setup, &opts);
     assert_eq!(labels(&b), ["BP"], "{:?}", b.warnings);
     assert!(b.specials[0].point.alpha.abs() < 1e-8);
+}
+
+/// Twenty-five states z(t+1) = 0.99 z: their pairs alone give 300 factors of 0.99^2 - 1,
+/// about 1e-510, so the product of mu_i mu_j - 1 is a signed zero in f64.
+fn slow_states(src: &mut String, line: impl Fn(usize) -> String) {
+    for i in 1..=25 {
+        src.push_str(&line(i));
+    }
+}
+
+/// x, y rotate by one radian and grow by the factor `r` each step, and 25 slow states.
+fn rotation_with_slow_states(head: &str) -> String {
+    let mut src = String::from(head);
+    src.push_str("y(t+1)=r*(cos(1)*y-sin(1)*z)\nz(t+1)=r*(sin(1)*y+cos(1)*z)\n");
+    slow_states(&mut src, |i| format!("w{i}(t+1)=0.99*w{i}\n"));
+    src.push_str("done\n");
+    src
+}
+
+#[test]
+fn a_map_ns_is_found_when_the_pair_product_underflows() {
+    // The pair r exp(+-i) leaves the unit circle at r = 1.
+    let src = rotation_with_slow_states("par r=0.5\n");
+    let mut inner = from_text(&src, Evaluator::Jit);
+    let mut g = MapAsRoot::new(inner.as_mut());
+    let setup = EpSetup::new(0, vec![0.55], vec![0.0; 27]);
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (0.0, 1.5),
+        ..Options::default()
+    };
+    let b = continue_ep(&mut g, &setup, &opts, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(labels(&b), ["NS"], "{:?}", b.warnings);
+    assert!((b.specials[0].point.alpha - 1.0).abs() < 1e-8);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn a_map_lp_curve_finds_lpns_when_the_pair_product_underflows() {
+    // x has a fold of fixed points at a = 0 for every r, so the LP curve is a = 0 in (a, r),
+    // and the pair r exp(+-i) crosses the unit circle on it at r = 1.
+    let src = rotation_with_slow_states("par a=0, r=0.55\nx(t+1)=x+a-x*x\n");
+    let mut m = from_text(&src, Evaluator::Jit);
+    let setup = CurveSetup::new([0, 1], vec![0.0, 0.55], vec![0.0; 28]);
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (0.5, 1.5),
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_map_lp_curve(m.as_mut(), &setup, &opts, &cancel, &mut |_| {}).unwrap();
+    assert_eq!(labels(&b), ["LPNS"], "{:?}", b.warnings);
+    assert!((b.specials[0].point.alpha - 1.0).abs() < 1e-8);
+}
+
+#[test]
+fn a_cycle_ns_is_found_when_the_pair_product_underflows() {
+    // The cycle of radius sqrt(mu) has period 2 pi. The linear pair u, v has the multipliers
+    // exp(2 pi (mu - 0.5)) exp(+-0.6 pi i), on the unit circle at mu = 0.5. The 25 states
+    // w have the multiplier exp(-0.0016 * 2 pi), about 0.99.
+    let mut src = String::from(
+        "par mu=0\n\
+         x'=mu*x-y-x*(x*x+y*y)\n\
+         y'=x+mu*y-y*(x*x+y*y)\n\
+         u'=(mu-0.5)*u-0.3*v\n\
+         v'=0.3*u+(mu-0.5)*v\n",
+    );
+    slow_states(&mut src, |i| format!("w{i}'=-0.0016*w{i}\n"));
+    src.push_str("done\n");
+    let mut m = from_text(&src, Evaluator::Jit);
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![0.0],
+        u0: vec![0.0; 29],
+        ntst: 10,
+        ncol: 3,
+    });
+    let opts = Options {
+        max_newton: 15,
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (-0.1, 0.8),
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_cycle(m.as_mut(), &start, &opts, &cancel, &mut |_| {}).unwrap();
+    assert_eq!(labels(&b), ["NS"], "{:?} {:?}", b.stop, b.warnings);
+    assert!((b.specials[0].point.alpha - 0.5).abs() < 1e-6);
 }
