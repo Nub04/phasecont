@@ -10,6 +10,7 @@ use pc_engine::{
     Branch, EngineError, Evaluator, IvpOptions, IvpSetup, ModelEval, StopReason, build,
     build_allowing_t, integrate,
 };
+use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn model(name: &str, allow_t: bool) -> Box<dyn ModelEval> {
@@ -411,4 +412,44 @@ fn defaults_are_the_documented_ones() {
     let d = IvpOptions::default();
     assert_eq!((d.rtol, d.atol, d.max_steps), (1e-8, 1e-10, 100_000));
     assert!(d.hmax.is_infinite());
+}
+
+fn from_text(src: &str) -> Box<dyn ModelEval> {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    build_allowing_t(&l.expanded, &l.info, Evaluator::Jit).unwrap()
+}
+
+#[test]
+fn a_starting_step_probe_past_the_end_time_does_not_stop_the_run() {
+    // sqrt(2 - t) is NaN past t = 2, and the first guess of the starting step is about 3.5.
+    // The exact value is x(2) = 3 exp(-0.002 (2/3) 2^(3/2)).
+    let mut m = from_text("x'=-0.002*x*sqrt(2-t)\ninit x=3\ndone\n");
+    let want = 3.0 * (-0.002 * (2.0 / 3.0) * 2.0_f64.powf(1.5)).exp();
+    let b = run(
+        &mut *m,
+        &setup(&[3.0], &[], 0.0, 2.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 2.0);
+    assert!((x[0] - want).abs() < 1e-7, "{}", x[0]);
+}
+
+#[test]
+fn a_starting_step_probe_past_the_end_time_backward_does_not_stop_the_run() {
+    // The same model mirrored, run from t = 0 down to t = -2.
+    let mut m = from_text("x'=0.002*x*sqrt(2+t)\ninit x=3\ndone\n");
+    let want = 3.0 * (-0.002 * (2.0 / 3.0) * 2.0_f64.powf(1.5)).exp();
+    let b = run(
+        &mut *m,
+        &setup(&[3.0], &[], 0.0, -2.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, -2.0);
+    assert!((x[0] - want).abs() < 1e-7, "{}", x[0]);
 }

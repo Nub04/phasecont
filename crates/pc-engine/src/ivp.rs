@@ -169,12 +169,13 @@ fn step(
     Ok((sum / n as f64).sqrt())
 }
 
-/// The starting step of `dopri5` (`HINIT`), signed with the direction.
+/// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
+/// gives NaN or infinity and reaches past `tend` is repeated with the step cut to end there.
 fn initial_step(
     f: &mut Rhs,
     (t, y, f0): (f64, &[f64], &[f64]),
     (rtol, atol, hmax): (f64, f64, f64),
-    posneg: f64,
+    (posneg, tend): (f64, f64),
 ) -> Result<f64, EngineError> {
     let n = y.len();
     let sk: Vec<f64> = y.iter().map(|v| atol + rtol * v.abs()).collect();
@@ -185,10 +186,20 @@ fn initial_step(
     } else {
         (dny / dnf).sqrt() * 0.01
     };
-    let h = posneg * h.min(hmax);
-    let y1: Vec<f64> = (0..n).map(|i| y[i] + h * f0[i]).collect();
+    let mut h = posneg * h.min(hmax);
+    let mut y1: Vec<f64> = (0..n).map(|i| y[i] + h * f0[i]).collect();
     let mut f1 = vec![0.0; n];
-    f(t + h, &y1, &mut f1)?;
+    match f(t + h, &y1, &mut f1) {
+        // The model may be undefined past the end of the run.
+        Err(EngineError::NotFinite(_)) if h.abs() > (tend - t).abs() => {
+            h = tend - t;
+            for i in 0..n {
+                y1[i] = y[i] + h * f0[i];
+            }
+            f(tend, &y1, &mut f1)?;
+        }
+        r => r?,
+    }
     let der2 = (0..n)
         .map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2))
         .sum::<f64>()
@@ -353,7 +364,7 @@ pub(crate) fn integrate_rows(
             &mut |t, xs, out| rhs_at(model, &mut pbuf, (t, xs), out),
             (x, &y, &k[0]),
             (opts.rtol, opts.atol, opts.hmax),
-            posneg,
+            (posneg, xend),
         )
     }) {
         Ok(h) => h,
