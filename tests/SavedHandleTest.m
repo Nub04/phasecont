@@ -48,6 +48,20 @@ classdef SavedHandleTest < matlab.unittest.TestCase
             run.cancel();
         end
 
+        function aLoadedContinuationKeepsItsLastStatus(testCase)
+            m = testCase.model();
+            problem = jsonencode(struct(type = "IVP", tspan = [0 1]));
+            r = phasecont.internal.Run(m, string(problem), [0; 0], zeros(0, 1));
+            testCase.addTeardown(@() delete(r));
+            r.poll();
+            tmp = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(tmp.Folder, "run.mat");
+            save(file, "r");
+            s = load(file);
+            testCase.verifyEqual(s.r.LastStatus, r.LastStatus);
+            testCase.verifyEqual(s.r.Id, uint64(0));
+        end
+
         function aLoadedEnsembleFreesNothing(testCase)
             m = testCase.model();
             job = jsonencode(struct(backend = "cpu", precision = "double", t0 = 0, t1 = 1e4, ...

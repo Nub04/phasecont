@@ -14,6 +14,9 @@ classdef Run < handle
     % cannot free the handle of another object.
     properties (Hidden, Transient, SetAccess = private)
         Id (1,1) uint64 = uint64(0)
+    end
+
+    properties (Hidden, SetAccess = private)
         % The last status as the engine wrote it, a JSON string.
         LastStatus (1,1) string = ""
     end
