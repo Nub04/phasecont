@@ -53,6 +53,8 @@ classdef TraceDetView < handle
         FontSize = 10
         CharWidth = 6.5
         LineHeight = 13
+        % The width of the column of point names.
+        NameWidth = 46
         HeaderHeight = 28
         RowHeight = 22
         % Table rows that are visible before the table scrolls.
@@ -151,8 +153,8 @@ classdef TraceDetView < handle
             ylabel(ax, "D");
             obj.Axes = ax;
             tbl = uitable(obj.Grid, ColumnName = {'Point', 'T', 'D', 'T^2-4D'}, ...
-                RowName = {}, ColumnWidth = {52, '3x', '3x', '4x'}, ...
-                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 11);
+                RowName = {}, ColumnWidth = {obj.NameWidth, '5x', '5x', '8x'}, ...
+                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 10);
             tbl.Layout.Row = 3;
             tbl.Layout.Column = 1;
             addStyle(tbl, uistyle(HorizontalAlignment = "right"), "column", 2:4);
@@ -275,10 +277,27 @@ classdef TraceDetView < handle
             end
             if ~isequal(rows, obj.Rows)
                 obj.Table.Data = rows;
+                obj.fitColumns(rows);
                 if n ~= size(obj.Rows, 1)
                     obj.Grid.RowHeight{3} = obj.tableHeight(n);
                 end
                 obj.Rows = rows;
+            end
+        end
+
+        function fitColumns(obj, rows)
+            % Give each number column a share of the width in proportion to
+            % its longest entry (the header counts too), and use a smaller
+            % font when all three are long, so that no number is cut off at
+            % 240 pixels.
+            chars = max([5 5 8; cellfun(@numel, rows(:, 2:4))], [], 1);
+            widths = [{obj.NameWidth}, cellstr(compose("%dx", chars))];
+            if ~isequal(obj.Table.ColumnWidth, widths)
+                obj.Table.ColumnWidth = widths;
+            end
+            font = 10 - (sum(chars) > 27);
+            if obj.Table.FontSize ~= font
+                obj.Table.FontSize = font;
             end
         end
 
@@ -426,9 +445,10 @@ tf = any(boxes(:, 1) < others(:, 2).' & boxes(:, 2) > others(:, 1).' ...
 end
 
 function s = number(v)
-% A table entry with 4 significant digits.
+% A table entry with 4 significant digits; the exponent has no "+" and no
+% leading zeros, so the entry stays short.
 if isfinite(v)
-    s = sprintf('%.4g', v);
+    s = regexprep(sprintf('%.4g', v), 'e\+?(-?)0*', 'e$1');
 else
     s = '-';
 end

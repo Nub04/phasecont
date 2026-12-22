@@ -101,6 +101,17 @@ classdef TraceDetViewTest < matlab.unittest.TestCase
                 string(sprintf("%.4g", c.Disc))]);
         end
 
+        function largeAndSmallNumbersAreWrittenShort(testCase)
+            [view, fig] = testCase.makeView();
+            view.show("P1", results({[0 -123456.7; 123456.7 0]}), false);
+            tbl = findall(fig, "Type", "uitable");
+            testCase.verifyEqual(string(tbl.Data), ...
+                ["P1" "0" "1.524e10" "-6.097e10"]);
+            view.show("P1", results({diag([-1.5e-7 2e-7])}), false);
+            testCase.verifyEqual(string(tbl.Data), ...
+                ["P1" "5e-8" "-3e-14" "1.225e-13"]);
+        end
+
         function aPointWithoutTraceHasNoMarker(testCase)
             [view, fig] = testCase.makeView();
             c = results({[-1 0; 0 -2], -eye(3)});
