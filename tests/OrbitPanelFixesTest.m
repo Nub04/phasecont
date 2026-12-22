@@ -17,6 +17,39 @@ classdef OrbitPanelFixesTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function longNamesLeaveTheRegionBoxesReadable(testCase)
+            names = ["prey_population_density" "predator_population_density"];
+            testCase.applyFixture(matlab.unittest.fixtures.SuppressedWarningsFixture( ...
+                "phasecont:engine:model"));
+            state = warning("off", "all");
+            testCase.addTeardown(@() warning(state));
+            m = testCase.model([names(1) + "'=" + names(2); names(2) + "'=-" + names(1)]);
+            testCase.open(m);
+            for tag = ["pc-orbit-x0" "pc-orbit-x1" "pc-orbit-y0" "pc-orbit-y1"]
+                at = getpixelposition(testCase.one(tag));
+                testCase.verifyGreaterThanOrEqual(at(3), 50, tag);
+            end
+            labels = findall(testCase.Figure, "Type", "uilabel");
+            tips = arrayfun(@(l) strjoin(string(l.Tooltip)), labels);
+            texts = string({labels.Text});
+            shown = strings(1, 2);
+            for k = 1:2
+                testCase.verifyTrue(any(contains(tips, names(k))), names(k));
+                label = labels(startsWith(tips, names(k)));
+                testCase.assertNumElements(label, 1);
+                shown(k) = string(label.Text);
+                testCase.verifyLessThanOrEqual(strlength(shown(k)), 10);
+            end
+            testCase.verifyNotEqual(shown(1), shown(2));
+            testCase.verifyFalse(any(contains(texts, names(1))));
+            for test = ["Lyapunov" "Dulac"]
+                testCase.choose(test);
+                hint = string(testCase.one("pc-orbit-expr").Placeholder);
+                testCase.verifyLessThanOrEqual(strlength(hint), 24, hint);
+                testCase.verifyTrue(startsWith(hint, "e.g. "), hint);
+            end
+        end
+
         function marksGoWithTheContainerOfThePanel(testCase)
             testCase.open(testCase.model(["x'=y"; "y'=-x"]));
             testCase.push("pc-orbit-check");
@@ -53,6 +86,35 @@ classdef OrbitPanelFixesTest < matlab.unittest.TestCase
             testCase.verifyShafts(ax, ax.InnerPosition(3:4) ./ [2 2]);
         end
 
+        function aMomentWithoutAModelKeepsTheBoxes(testCase)
+            m = testCase.model(["x'=y"; "y'=-x"]);
+            testCase.open(m);
+            testCase.choose("Lyapunov");
+            testCase.type("pc-orbit-expr", 'x^2+3*y^2');
+            testCase.type("pc-orbit-x0", 0.5);
+            setappdata(testCase.Figure, "model", []);
+            testCase.Panel.refresh();
+            testCase.verifySubstring(testCase.text(), "no model");
+            setappdata(testCase.Figure, "model", m);
+            testCase.Panel.refresh();
+            testCase.verifyEqual(string(testCase.one("pc-orbit-expr").Value), "x^2+3*y^2");
+            testCase.verifyEqual(testCase.one("pc-orbit-x0").Value, 0.5);
+            testCase.verifyTrue(startsWith(testCase.text(), "Press Check"), testCase.text());
+        end
+
+        function aWindowThatComesLaterFillsTheRegion(testCase)
+            testCase.open(testCase.model(["x'=y"; "y'=-x"]), []);
+            testCase.verifyEmpty(testCase.one("pc-orbit-x0").Value);
+            setappdata(testCase.Figure, "window", [0 4 0 3]);
+            testCase.Panel.refresh();
+            testCase.verifyEqual(testCase.region(), [0 4 0 3]);
+        end
+
+        function anIntegerWindowFillsTheBoxes(testCase)
+            testCase.open(testCase.model(["x'=y"; "y'=-x"]), int32([0 2 -1 1]));
+            testCase.verifyEqual(testCase.region(), [0 2 -1 1]);
+        end
+
         function marksStayOutOfALegend(testCase)
             testCase.open(testCase.model(["x'=y"; "y'=-x"]));
             ax = testCase.axesOf();
@@ -65,6 +127,15 @@ classdef OrbitPanelFixesTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(key.String), "run");
         end
 
+        function anEmptyRegionBoxIsNamed(testCase)
+            testCase.open(testCase.model(["x'=y"; "y'=-x"]));
+            testCase.type("pc-orbit-y1", []);
+            testCase.push("pc-orbit-check");
+            testCase.verifySubstring(testCase.text(), "Region box ""y to"" is empty");
+            testCase.verifyEqual(getappdata(testCase.Figure, "status"), testCase.text());
+            testCase.verifyEmpty(testCase.marks());
+            testCase.verifyEmpty(testCase.Panel.Result);
+        end
     end
 
     methods

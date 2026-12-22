@@ -58,6 +58,8 @@ classdef OrbitPanel < handle
         Ui (1,1) struct = struct()
         % The variables that the boxes are for.
         Names (1,:) string = strings(1, 0)
+        % True while the model is refused or missing.
+        Refused (1,1) logical = false
         % V and g as typed.
         Expression (1,2) string = ["" ""]
         % The test whose box is shown.
@@ -78,6 +80,7 @@ classdef OrbitPanel < handle
         % Places a side where the trapping check draws an arrow.
         Places = 11
         Proof = "Samples are not a proof."
+        RegionTip = "The region is a rectangle: x from, x to, y from, y to. No other shape can be tested."
     end
 
     methods
@@ -110,6 +113,11 @@ classdef OrbitPanel < handle
                 end
                 if ~isequal(m.Variables, obj.Names)
                     obj.reset(m);
+                    return
+                end
+                obj.fillFirst();
+                if obj.Refused
+                    obj.prompt();
                 elseif ~isempty(obj.Result)
                     if ~obj.OutOfDate && ~isempty(obj.Sample) ...
                             && obj.LastSeconds < obj.FastSeconds ...
@@ -183,14 +191,21 @@ classdef OrbitPanel < handle
             in = obj.boxes();
             symbol = obj.symbolOf(in.Test);
             if symbol ~= "" && in.Expression == ""
-                obj.forget();
                 text = "Type " + symbol + " first, a function of " + m.Variables(1) ...
                     + " and " + m.Variables(2) + ". The box is empty.";
                 if symbol == "g"
                     text = text + " Bendixson's criterion is g = 1.";
                 end
-                obj.say(text);
-                obj.tell(text);
+                obj.ask(text);
+                return
+            end
+            u = obj.Ui;
+            empty = [isempty(u.X0.Value) isempty(u.X1.Value) ...
+                isempty(u.Y0.Value) isempty(u.Y1.Value)];
+            if any(empty)
+                sides = [m.Variables(1) + [" from" " to"], m.Variables(2) + [" from" " to"]];
+                obj.ask("Region box """ + sides(find(empty, 1)) ...
+                    + """ is empty. Type a number, or press Use window.");
                 return
             end
             start = tic;
@@ -210,6 +225,13 @@ classdef OrbitPanel < handle
             obj.LastSeconds = toc(start);
             obj.Body = obj.describe();
             obj.say(obj.Body);
+        end
+
+        function ask(obj, text)
+            % A value is missing: no result, and both texts ask for it.
+            obj.forget();
+            obj.say(text);
+            obj.tell(text);
         end
 
         function onTest(obj)
@@ -257,7 +279,7 @@ classdef OrbitPanel < handle
             if why ~= ""
                 m = [];
                 obj.forget();
-                obj.Names = strings(1, 0);
+                obj.Refused = true;
                 obj.say(why);
             end
         end
@@ -267,8 +289,8 @@ classdef OrbitPanel < handle
             obj.forget();
             obj.Names = m.Variables;
             obj.Expression = ["" ""];
-            obj.Ui.XFrom.Text = char(m.Variables(1) + " from");
-            obj.Ui.YFrom.Text = char(m.Variables(2) + " from");
+            obj.nameRange(obj.Ui.XFrom, m.Variables(1));
+            obj.nameRange(obj.Ui.YFrom, m.Variables(2));
             w = obj.window();
             if isempty(w)
                 for name = ["X0" "X1" "Y0" "Y1"]
@@ -278,6 +300,12 @@ classdef OrbitPanel < handle
                 obj.fillRegion(w);
             end
             obj.showExpression();
+            obj.prompt();
+        end
+
+        function prompt(obj)
+            % What the text says before a check.
+            obj.Refused = false;
             obj.say("Press Check to test a hypothesis at samples of a rectangle. " ...
                 + "A value within Tol = " + sprintf("%g", obj.Tol) ...
                 + " times the largest sampled size counts as zero." ...
@@ -323,6 +351,20 @@ classdef OrbitPanel < handle
             if ~(isnumeric(w) && numel(w) == 4 && all(isfinite(w)) ...
                     && w(1) < w(2) && w(3) < w(4))
                 w = [];
+            else
+                % The number fields take doubles only.
+                w = double(w);
+            end
+        end
+
+        function fillFirst(obj)
+            % A window that came after the model fills empty boxes.
+            u = obj.Ui;
+            if isempty([u.X0.Value u.X1.Value u.Y0.Value u.Y1.Value])
+                w = obj.window();
+                if ~isempty(w)
+                    obj.fillRegion(w);
+                end
             end
         end
 
@@ -365,13 +407,22 @@ classdef OrbitPanel < handle
             end
             obj.Ui.ExprLabel.Text = char(symbol);
             obj.Ui.Expr.Value = char(obj.Expression(1 + (symbol == "g")));
+            % An example with long names would not fit the box.
+            tooLong = sum(strlength(names)) > 12;
             if symbol == "V"
-                obj.Ui.Expr.Placeholder = char("e.g. " + names(1) + "^2 + " + names(2) + "^2");
+                example = "e.g. " + names(1) + "^2 + " + names(2) + "^2";
+                if tooLong
+                    example = "e.g. a sum of squares";
+                end
                 obj.Ui.Expr.Tooltip = "V of the model variables and parameters, to test the sign of Vdot";
             else
-                obj.Ui.Expr.Placeholder = char("e.g. 1/(" + names(1) + "*" + names(2) + ")");
+                example = "e.g. 1/(" + names(1) + "*" + names(2) + ")";
+                if tooLong
+                    example = "e.g. 1";
+                end
                 obj.Ui.Expr.Tooltip = "g of the model variables and parameters, to test the sign of div(g f). Bendixson's criterion is g = 1";
             end
+            obj.Ui.Expr.Placeholder = char(example);
         end
 
         function fillRegion(obj, w)
@@ -379,6 +430,19 @@ classdef OrbitPanel < handle
             obj.Ui.X1.Value = w(2);
             obj.Ui.Y0.Value = w(3);
             obj.Ui.Y1.Value = w(4);
+        end
+
+        function nameRange(obj, label, name)
+            % The label of a region row. A long name is cut in the middle,
+            % so the two boxes keep their room, and the tooltip has it all.
+            label.Tooltip = char(name + ". " + obj.RegionTip);
+            if strlength(name) > 9
+                name = extractBefore(name, 5) + ".." + extractAfter(name, strlength(name) - 3);
+            end
+            if strlength(name) <= 5
+                name = name + " from";
+            end
+            label.Text = char(name);
         end
 
         function enable(obj, tf)
@@ -641,7 +705,7 @@ classdef OrbitPanel < handle
                 ValueChangedFcn = @(~, ~) obj.act(@() obj.storeExpression()));
             u.Expr.Layout.Column = [2 3];
 
-            tip = "The region is a rectangle: x from, x to, y from, y to. No other shape can be tested.";
+            tip = char(obj.RegionTip);
             [u.XFrom, u.X0, u.X1] = rangeRow(3, "x", "pc-orbit-x0", "pc-orbit-x1");
             [u.YFrom, u.Y0, u.Y1] = rangeRow(4, "y", "pc-orbit-y0", "pc-orbit-y1");
 
