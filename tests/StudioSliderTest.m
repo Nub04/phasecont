@@ -177,6 +177,20 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.verifyEqual(h(), one);
         end
 
+        function theTargetListsTipSaysTheWholeName(testCase)
+            % The list is narrow and cuts a long name, so its tip says the
+            % whole name, also after another value is picked.
+            st = testCase.open(join(["x' = -death_rate_of_prey*x"
+                "y' = -death_rate_of_predator*y"
+                "par death_rate_of_prey=1, death_rate_of_predator=2"
+                "init x=1, y=1"
+                "done"], newline) + newline);
+            tip = @() string(testCase.one(st, "pc-slider-target-1").Tooltip);
+            testCase.verifyTrue(startsWith(tip(), "death_rate_of_prey: "), tip());
+            testCase.target(st, 1, "p:death_rate_of_predator");
+            testCase.verifyTrue(startsWith(tip(), "death_rate_of_predator: "), tip());
+        end
+
         function theStripIsOnlyAsTallAsItsRows(testCase)
             % Under the plot tabs: the start row and the slider rows, with no
             % empty space between them that would squeeze the plot.
