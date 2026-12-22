@@ -304,6 +304,10 @@ classdef PhasePlane < handle
         NoZ = "(none)"
         ThreeDNote = "3D view: the nullclines are off. Drag to rotate; a click starts a run on the plane z = its slice value."
         NullclineGrid = 101
+        % The nullclines of the x and of the y axis variable: their colors
+        % and line styles, on the plane and in the line under it.
+        NullclineColors = [0.85 0.33 0.10; 0.00 0.45 0.74]
+        NullclineStyles = ["-" "--"]
         HmaxDivisor = 500
         CobwebSamples = 401
         MaxIterates = 1e6
@@ -316,6 +320,7 @@ classdef PhasePlane < handle
         % pixels one character of that line takes at the most.
         HeadingHeight = 18
         ButtonHeight = 26
+        ColorLineHeight = 18
         CharPixels = 6.5
         % A check of closed orbits that took longer than this is not made
         % again during a slider drag, only when the slider is let go.
@@ -1504,6 +1509,74 @@ classdef PhasePlane < handle
             if app.View == "line"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
                 app.Times.show();
+                app.updateColorLine();
+            end
+        end
+
+        function updateColorLine(app)
+            % The line under the plot says what its marks and colors mean and
+            % what a click does, for the view that shows.
+            if ~isfield(app.Ui, "ColorLine") || ~isvalid(app.Ui.ColorLine)
+                return
+            end
+            app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
+            app.Ui.ColorLine.Tooltip = char(regexprep(strjoin(app.colorParts(), "   "), ...
+                ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]));
+        end
+
+        function parts = colorParts(app)
+            isMap = app.Model.IsMap;
+            if app.Ui.Tabs.SelectedTab == app.Ui.TimeTab
+                what = "t";
+                if isMap
+                    what = "n";
+                end
+                parts = "Each variable against " + what + ".";
+                return
+            end
+            parts = strings(1, 0);
+            if app.View == "cobweb"
+                parts = ["graph of the map and the diagonal" "click to start iterating"];
+                return
+            elseif app.View == "line"
+                v = app.Model.Variables(app.XIndex);
+                if app.Model.Autonomous
+                    parts = "graph: " + v + "' against " + v;
+                end
+            elseif app.NullclinesOn && app.ZIndex == 0
+                idx = [app.XIndex app.YIndex];
+                % Two bars, joined for a solid line and apart for a dashed one.
+                marks = ["&#9644;&#9644;" "&#9644; &#9644;"];
+                for k = 1:2
+                    v = app.Model.Variables(idx(k));
+                    text = v + "' = 0";
+                    if isMap
+                        text = v + "(n+1) = " + v;
+                    end
+                    hex = sprintf("%02x%02x%02x", round(255 * app.NullclineColors(k, :)));
+                    % uilabel keeps the color of a font tag, not of a style.
+                    parts(end+1) = "<font color=""#" + hex + """>" + marks(k) ...
+                        + " " + text + "</font>"; %#ok<AGROW>
+                end
+            end
+            if app.EquilibriaOn || any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+                parts(end+1) = "&#9679; stable &nbsp; &#9675; unstable";
+            end
+            if app.ZIndex > 0
+                parts(end+1) = "drag to rotate";
+            end
+            if app.ClickMode == "Equilibrium"
+                what = "an equilibrium";
+                if isMap
+                    what = "a fixed point";
+                end
+                parts(end+1) = "click to find " + what;
+            elseif app.Model.IsDelay
+                parts(end+1) = "a delay model: start runs in the Run tab";
+            elseif isMap
+                parts(end+1) = "click to iterate from a point";
+            else
+                parts(end+1) = "click to start a run";
             end
         end
 
@@ -1531,12 +1604,14 @@ classdef PhasePlane < handle
             else
                 ui.Tabs.SelectedTab = ui.Grid2.Parent;
             end
+            app.updateColorLine();
         end
 
         function onPlaneTab(app, ev)
             % A click on the 3D tab turns the 3D view on with the first
             % variable that is not plotted; a click on the 2D tab turns it
             % off. The Time tab leaves the z axis as it is.
+            app.updateColorLine();
             if ev.NewValue == app.Ui.TimeTab
                 app.guard(@() app.Times.show());
                 return
@@ -2093,7 +2168,8 @@ classdef PhasePlane < handle
             if why ~= ""
                 view_.showNote(why);
             else
-                view_.show("P" + ok, [c{ok}], app.Model.IsMap);
+                names = app.pointNames(numel(c));
+                view_.show(names(ok), [c{ok}], app.Model.IsMap);
             end
         end
 
@@ -2207,7 +2283,7 @@ classdef PhasePlane < handle
             % of every automatic equilibrium. The colors come from the
             % axes, so they read on a dark and on a light theme.
             ax = app.Axes;
-            delete(findobj(ax, "-regexp", "Tag", "^pc-auto-(equilibrium|label)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(auto-equilibrium|auto-label|point-name)$"));
             fg = ax.XColor;
             for pt = app.AutoEquilibria
                 c = app.coords(pt.U);
@@ -2236,8 +2312,38 @@ classdef PhasePlane < handle
                     HitTest = "off");
             end
             app.drawAutoSingular(fg);
+            app.drawPointNames(fg);
             app.drawSelection();
             app.raiseAuto();
+        end
+
+        function names = pointNames(~, n)
+            % The names of the first N rows of the Points list, the same on
+            % the plane, in the list and in the T-D view.
+            names = "P" + (1:n);
+        end
+
+        function drawPointNames(app, fg)
+            % A text with the name of each point of the Points list, beside
+            % its marker: the automatic ones first, then those on the
+            % singular set.
+            anchors = cell(1, 0);
+            for pt = app.AutoEquilibria
+                c = app.coords(pt.U);
+                anchors{end+1} = [c{:}]; %#ok<AGROW>
+            end
+            for s = app.AutoSingular
+                anchors{end+1} = s.Display; %#ok<AGROW>
+            end
+            names = app.pointNames(numel(anchors));
+            for k = 1:numel(anchors)
+                [spot, side, stand] = app.nameSpot(anchors{k});
+                spot = num2cell(spot);
+                text(app.Axes, spot{:}, names(k), Color = fg, Margin = 1, FontSize = 9, ...
+                    UserData = anchors{k}, HorizontalAlignment = side, ...
+                    VerticalAlignment = stand, Clipping = "on", Tag = "pc-point-name", ...
+                    PickableParts = "none", HitTest = "off");
+            end
         end
 
         function text = pointText(app, pt)
@@ -2392,7 +2498,11 @@ classdef PhasePlane < handle
                 data{j, nc + 1} = char(type);
             end
             data = [data; app.singularRows(idx, nc)];
+            tbl.RowName = {};
             tbl.Data = data;
+            if size(data, 1) > 0
+                tbl.RowName = cellstr(app.pointNames(size(data, 1)));
+            end
             app.showTraceDet(found);
         end
 
@@ -3005,7 +3115,7 @@ classdef PhasePlane < handle
             S(app.YIndex, :) = TT(:).';
             F = phasecont.internal.rhsGaps(app.Model, S, app.Params);
             idx = [app.XIndex app.YIndex];
-            colors = [0.85 0.33 0.10; 0.00 0.45 0.74];
+            colors = app.NullclineColors;
             Z = cell(1, 2);
             for k = 1:2
                 Z{k} = reshape(F(idx(k), :), size(RR));
@@ -3021,7 +3131,8 @@ classdef PhasePlane < handle
                 drawn(k) = any(all(isfinite(P), 2));
                 name = app.Model.Variables(idx(k));
                 hs(k) = line(ax, P(:, 1), P(:, 2), Color = colors(k, :), ...
-                    LineWidth = 1.2, Tag = "pc-nullcline", UserData = name, ...
+                    LineWidth = 1.2, LineStyle = app.NullclineStyles(k), ...
+                    Tag = "pc-nullcline", UserData = name, ...
                     DisplayName = char(name + "' = 0"), PickableParts = "none");
                 app.sendToBottom(hs(k));
             end
@@ -3152,19 +3263,24 @@ classdef PhasePlane < handle
             if isempty(kids)
                 return
             end
-            isAuto = false(size(kids));
-            isRing = false(size(kids));
+            % The ring of the picked point is on top of the markers and
+            % labels, and the point names are under them.
+            rank = 4 * ones(numel(kids), 1);
             for k = 1:numel(kids)
                 if isprop(kids(k), "Tag")
                     tag = string(kids(k).Tag);
-                    isAuto(k) = any(tag == ["pc-auto-equilibrium" "pc-auto-label"]);
-                    isRing(k) = tag == "pc-selected-point";
+                    if tag == "pc-selected-point"
+                        rank(k) = 1;
+                    elseif any(tag == ["pc-auto-equilibrium" "pc-auto-label"])
+                        rank(k) = 2;
+                    elseif tag == "pc-point-name"
+                        rank(k) = 3;
+                    end
                 end
             end
-            top = isAuto | isRing;
-            % The ring of the picked point is on top of the markers.
-            if any(top) && ~(all(top(1:nnz(top))) && all(isRing(1:nnz(isRing))))
-                ax.Children = [kids(isRing); kids(isAuto); kids(~top)];
+            [~, order] = sort(rank);
+            if ~isequal(order, (1:numel(kids)).')
+                ax.Children = kids(order);
             end
         end
 
@@ -3533,7 +3649,7 @@ classdef PhasePlane < handle
             xs = linspace(app.Window(1), app.Window(2), app.NullclineGrid);
             ys = linspace(app.Window(3), app.Window(4), app.NullclineGrid);
             idx = [app.XIndex app.YIndex];
-            colors = [0.85 0.33 0.10; 0.00 0.45 0.74];
+            colors = app.NullclineColors;
             Z = cell(1, 2);
             for k = 1:2
                 G = F(idx(k), :);
@@ -3546,7 +3662,7 @@ classdef PhasePlane < handle
             xy = nullclineLines(xs, ys, Z, @app.nullclineValues);
             for k = 1:2
                 h = line(ax, xy{k}(:, 1), xy{k}(:, 2), Color = colors(k, :), ...
-                    LineWidth = 1.2, Tag = "pc-nullcline", ...
+                    LineWidth = 1.2, LineStyle = app.NullclineStyles(k), Tag = "pc-nullcline", ...
                     UserData = app.Model.Variables(idx(k)), PickableParts = "none");
                 app.sendToBottom(h);
             end
@@ -3606,7 +3722,9 @@ classdef PhasePlane < handle
             % system) and, under them, the note and status text, which has its
             % own scroll bar when the text is longer than the room left.
             colg = uigridlayout(root, [2 1]);
-            colg.Layout.Row = [1 4];
+            % Row 5 is the color line under the start strip.
+            root.RowHeight{5} = app.ColorLineHeight;
+            colg.Layout.Row = [1 5];
             colg.Layout.Column = 1;
             colg.Padding = [0 0 0 0];
             colg.RowSpacing = 2;
@@ -3763,6 +3881,9 @@ classdef PhasePlane < handle
             ui.TextGrid = textGrid;
             ui = app.buildButtons(ui, root);
             ui = app.buildStrip(ui, host.Strip);
+            ui.ColorLine = uilabel(root, Text = "", Interpreter = "html", Tag = "pc-color-line");
+            ui.ColorLine.Layout.Row = 5;
+            ui.ColorLine.Layout.Column = 2;
             ui.SliderHost = host.Sliders;
 
             % The axes sit in the 2D tab; the 3D view moves them to the 3D tab.
@@ -4144,6 +4265,7 @@ classdef PhasePlane < handle
             app.Studio.setSliceRoom(hasSlice);
             app.refreshStart();
             app.selectPlaneTab();
+            app.updateColorLine();
             ui.Note.Text = char(strjoin(app.Notes, newline));
             app.fitLeft();
             ui.Status.Text = char(app.Status);
@@ -4737,6 +4859,38 @@ classdef PhasePlane < handle
                     [h.Position, h.HorizontalAlignment] = app.labelSpot(h.UserData);
                 end
             end
+            for h = findobj(ax, "Tag", "pc-point-name").'
+                if numel(h.UserData) >= 2
+                    [h.Position, h.HorizontalAlignment, h.VerticalAlignment] = app.nameSpot(h.UserData);
+                end
+            end
+        end
+
+        function [pos, side, stand] = nameSpot(app, anchor)
+            % Where the name of the point ANCHOR is put: left of and below
+            % it, opposite the type label, and on the other side of the point
+            % where the left or the lower edge of the axes is too close. In a
+            % 3D view a fraction of the z range down.
+            ax = app.Axes;
+            side = "right";
+            stand = "top";
+            if numel(anchor) == 3
+                pos = anchor - [0 0 app.LabelOffset3D * diff(ax.ZLim)];
+                return
+            end
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            shift = 0.6 * app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
+            % 26 pixels hold a name, 18 its height.
+            if (anchor(1) - ax.XLim(1)) / diff(ax.XLim) * ip(3) < 26
+                side = "left";
+            end
+            if (anchor(2) - ax.YLim(1)) / diff(ax.YLim) * ip(4) < 18
+                stand = "bottom";
+            end
+            pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
         end
 
         function n = controlsNeed(app)

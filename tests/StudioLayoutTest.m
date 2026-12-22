@@ -421,6 +421,108 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             delete(s.Model);
         end
 
+        % ---- point names ----
+
+        function thePointsAreNamedOnThePlaneAndInBothTables(testCase)
+            % Two equilibria: a saddle and a spiral or node.
+            [st, p] = testCase.open("x'=y" + newline + "y'=x-x^2-y" + newline + ...
+                "init x=0.5,y=0" + newline + "done" + newline);
+            p.setWindow([-1 2 -1 1]);
+            n = numel(p.AutoEquilibria);
+            testCase.assertEqual(n, 2);
+            names = "P" + (1:n);
+            h = findobj(p.Axes, "Tag", "pc-point-name");
+            testCase.verifyEqual(sort(string({h.String})), names);
+            tbl = testCase.one(st, "pc-auto-table");
+            testCase.verifyEqual(string(tbl.RowName).', names);
+            testCase.verifyEqual(string(tbl.ColumnName).', ["x" "y" "Type"]);
+            td = testCase.one(st, "pc-td-table");
+            testCase.verifyEqual(string(td.Data(:, 1)).', names);
+            % The same name belongs to the same point.
+            for k = 1:n
+                text = h(string({h.String}) == "P" + k);
+                testCase.verifyEqual(text.UserData, p.AutoEquilibria(k).U.', AbsTol = 1e-12);
+            end
+            % The type labels keep their words.
+            labels = string({findobj(p.Axes, "Tag", "pc-auto-label").String});
+            testCase.verifyFalse(any(contains(labels, "P1") | contains(labels, "P2")));
+            % The names are below the markers and labels, above the rest.
+            p.setT(2);
+            p.clickAt(0.5, 0.5);
+            tags = arrayfun(@(c) string(c.Tag), p.Axes.Children);
+            marks = find(tags == "pc-auto-equilibrium" | tags == "pc-auto-label");
+            named = find(tags == "pc-point-name");
+            testCase.verifyEqual(marks, (1:numel(marks)).');
+            testCase.verifyEqual(named, numel(marks) + (1:n).');
+            p.showEquilibria(false);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-point-name"));
+            testCase.verifyEmpty(testCase.one(st, "pc-auto-table").RowName);
+        end
+
+        % ---- the color line ----
+
+        function theColorLineStandsUnderTheStartRow(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            line = testCase.one(st, "pc-color-line");
+            strip = testCase.one(st, "pc-plane-strip");
+            testCase.verifySameHandle(line.Parent, strip.Parent);
+            testCase.verifyEqual(line.Layout.Column, strip.Layout.Column);
+            testCase.verifyGreaterThan(line.Layout.Row, strip.Layout.Row);
+            text = @() string(testCase.one(st, "pc-color-line").Text);
+            testCase.verifySubstring(text(), "click to start a run");
+            testCase.verifySubstring(text(), "stable");
+            testCase.verifySubstring(text(), "unstable");
+            testCase.verifyFalse(contains(text(), "x' = 0"), "no nullclines are drawn");
+            p.showNullclines(true);
+            testCase.verifySubstring(text(), "x' = 0");
+            testCase.verifySubstring(text(), "y' = 0");
+            h = findobj(p.Axes, "Tag", "pc-nullcline");
+            for k = 1:2
+                name = string(h(k).UserData);
+                hex = lower(sprintf("#%02x%02x%02x", round(255 * h(k).Color)));
+                testCase.verifySubstring(text(), "color=""" + hex + """", name);
+                style = "-";
+                if name == "y"
+                    style = "--";
+                end
+                testCase.verifyEqual(string(h(k).LineStyle), style, name);
+            end
+            p.setAxes("y", "x");
+            testCase.verifyLessThan(strfind(text(), "y' = 0"), strfind(text(), "x' = 0"));
+            p.setClickMode("Equilibrium");
+            testCase.verifySubstring(text(), "click to find an equilibrium");
+            p.showEquilibria(false);
+            p.setClickMode("Integrate");
+            testCase.verifyFalse(contains(text(), "stable"));
+            m = phasecont.Model.fromSource(testCase.Two);
+            testCase.addTeardown(@() delete(m));
+            st.openModel(m);
+            testCase.one(st, "pc-color-line");
+            delete(st.Plane);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-color-line"));
+        end
+
+        function theColorLineSaysWhatFitsTheView(testCase)
+            text = @(st) string(testCase.one(st, "pc-color-line").Text);
+            st = testCase.open(testCase.Henon);
+            p = st.Plane;
+            p.showNullclines(true);
+            testCase.verifySubstring(text(st), "x(n+1) = x");
+            testCase.verifySubstring(text(st), "y(n+1) = y");
+            testCase.verifySubstring(text(st), "click to iterate");
+            st = testCase.open(testCase.One);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            testCase.verifySubstring(text(st), "against t");
+            tabs.SelectedTab = tabs.Children(1);
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(1), ...
+                "OldValue", tabs.Children(3)));
+            testCase.verifySubstring(text(st), "x' against x");
+            testCase.verifySubstring(text(st), "click to start a run");
+            st = testCase.open(testCase.Three);
+            st.Plane.setZAxis("z");
+            testCase.verifySubstring(text(st), "drag to rotate");
+        end
+
         % ---- the sizes ----
 
         function theFoldedPlaneGetsTheRoom(testCase)
