@@ -227,5 +227,29 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             box.ValueChangedFcn(box, struct());
             testCase.verifyEqual(string(ax.XLabel.String), "b");
         end
+
+        function maxStepsIsShownAndUsedWhenTyped(testCase)
+            [st, p] = testCase.open(["x' = y"; "y' = -10000*x"; "init x=1,y=0"]);
+            f = testCase.one(st, "pc-max-steps");
+            testCase.verifyEqual(string(f.Value), "100000");
+            p.clickAt(1, 0);
+            ref = phasecont.simulate(p.Model, [1; 0], [0 20], Hmax = 20 / 500);
+            testCase.verifyTrue(isequaln(p.Items{1}.X, ref.X));
+            testCase.type(st, "pc-max-steps", '50');
+            testCase.verifyEqual(p.Items{1}.Stop, "MaxSteps");
+            testCase.verifyEqual(size(p.Items{1}.X, 1), 51);
+            testCase.verifySubstring(p.Status, "Max steps = 50");
+            p.clickAt(1, 0);
+            testCase.verifyEqual(size(p.Items{2}.X, 1), 51);
+            testCase.verifySubstring(p.Status, "Max steps = 50");
+            testCase.type(st, "pc-max-steps", 'many');
+            testCase.verifySubstring(p.Status, "Max steps");
+            testCase.verifyEqual(string(f.Value), "50");
+            testCase.type(st, "pc-max-steps", '');
+            testCase.verifyEqual(string(f.Value), "100000");
+            testCase.verifyEqual(p.Items{1}.X, ref.X);
+            st = testCase.open(["x(t+1) = r*x*(1-x)"; "par r=2.5"; "init x=0.2"]);
+            testCase.verifyEqual(string(testCase.one(st, "pc-max-steps").Enable), "off");
+        end
     end
 end

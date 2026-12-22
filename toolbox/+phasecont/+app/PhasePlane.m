@@ -260,6 +260,15 @@ classdef PhasePlane < handle
         LabelOffset3D = 0.07
         % The T of an ODE that sets no @ total.
         DefaultT = 20
+        % simulate's own MaxSteps, which the Max steps box shows while the
+        % user types none.
+        DefaultMaxSteps = 100000
+    end
+
+    properties (SetAccess = private, Hidden)
+        % The MaxSteps of the runs of the plane as the user typed it in the
+        % Max steps box, or empty: then simulate's default applies.
+        MaxSteps double {mustBeScalarOrEmpty} = []
     end
 
     properties (Hidden)
@@ -1311,8 +1320,9 @@ classdef PhasePlane < handle
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
             runs = cell(1, numel(spans));
+            limit = app.stepArgs();
             for k = 1:numel(spans)
-                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, ...
+                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, limit{:}, ...
                     Params = app.Params, Hmax = T / app.HmaxDivisor);
             end
             tr = [runs{:}];
@@ -1326,6 +1336,7 @@ classdef PhasePlane < handle
             notes = strings(0, 1);
             o = m.Options;
             app.Params = m.ParameterValues;
+            app.MaxSteps = [];
             app.Coordinates = "euclidean";
             app.Convention = "math";
             app.Grid = "none";
@@ -1956,9 +1967,27 @@ classdef PhasePlane < handle
             app.setStatus(msg);
         end
 
-        function text = stopReason(~, stop)
+        function n = stepLimit(app)
+            % The MaxSteps that a run of the plane has now.
+            n = app.MaxSteps;
+            if isempty(n)
+                n = app.DefaultMaxSteps;
+            end
+        end
+
+        function args = stepArgs(app)
+            % MaxSteps for simulate, only when the user typed one.
+            args = {};
+            if ~isempty(app.MaxSteps)
+                args = {"MaxSteps", app.MaxSteps};
+            end
+        end
+
+        function text = stopReason(app, stop)
             % What a run of an ODE that stopped early says after "(STOP)".
             switch stop
+                case "MaxSteps"
+                    text = sprintf(": it reached Max steps = %d; change Max steps under More.", app.stepLimit());
                 case "Error"
                     text = ": the model could not be evaluated there (NaN or infinity, for example).";
                 case "StepTooSmall"
@@ -3907,7 +3936,7 @@ classdef PhasePlane < handle
             left = uigridlayout(colg, [18 2]);
             left.Layout.Row = 1;
             left.ColumnWidth = {70, "1x"};
-            left.RowHeight = [repmat({22}, 1, 10), {0}, {0}, {22}, {22}, {0}, {22}, {0}, {28}];
+            left.RowHeight = [repmat({22}, 1, 11), {0}, {22}, {22}, {0}, {22}, {0}, {28}];
             left.Padding = [2 2 2 2];
             left.RowSpacing = 1;
             left.Scrollable = "on";
@@ -3980,10 +4009,14 @@ classdef PhasePlane < handle
             uilabel(zrow, Text = "to", HorizontalAlignment = "center");
             ui.ZHi = uieditfield(zrow, "numeric", Tag = "pc-z-to", ...
                 ValueChangedFcn = @(~, ~) app.onZWindowChanged());
+            ui.StepsField = uieditfield(left, "text", Tag = "pc-max-steps", ...
+                ValueChangedFcn = @(src, ~) app.onMaxSteps(src));
+            place(uilabel(left, Text = "Max steps"), 11, 1);
+            place(ui.StepsField, 11, 2);
             % Direction field and Nullclines share row 10, so that the rows
             % for the coordinate system (13) and the guide grid (14) fit the
-            % column without a scroll bar at 1100 x 700. Row 11 has no
-            % height. Row 15 is the spherical convention (no height unless
+            % column without a scroll bar at 1100 x 700. Row 11 is Max
+            % steps. Row 15 is the spherical convention (no height unless
             % it applies). The slice table (row 13 of its own grid) and the
             % rows below keep their places.
             checks = uigridlayout(left, [1 2]);
@@ -4344,6 +4377,16 @@ classdef PhasePlane < handle
             ui.TStartLabel.Tooltip = char(tip);
             ui.TStartMark.Tooltip = char(tip);
             ui.TStartLabel.Text = char(name);
+            ui.StepsField.Value = sprintf('%d', app.stepLimit());
+            ui.StepsField.Enable = ~m.IsMap && ~m.IsDelay;
+            if m.IsMap
+                ui.StepsField.Tooltip = 'A map runs N iterates; no step limit applies.';
+            elseif m.IsDelay
+                ui.StepsField.Tooltip = 'The plane runs nothing for a delay model.';
+            else
+                ui.StepsField.Tooltip = char(sprintf("Most steps of a run of the plane; %d unless you " ...
+                    + "type a value. A change computes the runs on screen again.", app.DefaultMaxSteps));
+            end
             ui.DirDrop.Value = char(app.Direction);
             ui.ModeDrop.Value = char(app.ClickMode);
             ui.XLo.Value = app.Window(1);
@@ -4698,7 +4741,7 @@ classdef PhasePlane < handle
             s.Init = app.modelStart();
             s.Options = m.Options;
             for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
-                    "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook"]
+                    "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook" "MaxSteps"]
                 s.(name) = app.(name);
             end
             % A toggle that this model could not have is on for the next,
@@ -4756,6 +4799,7 @@ classdef PhasePlane < handle
                 app.T = s.T;
             end
             app.Direction = s.Direction;
+            app.MaxSteps = s.MaxSteps;
             app.ClickMode = s.ClickMode;
             app.Coordinates = s.Coordinates;
             app.Convention = s.Convention;
@@ -4911,6 +4955,10 @@ classdef PhasePlane < handle
             if stopped > 0
                 text = text + " " + counted(stopped, "run", "runs") + " stopped early.";
             end
+            capped = nnz(cellfun(@(c) c.Stop == "MaxSteps", runs));
+            if capped > 0
+                text = text + sprintf(" %d reached Max steps = %d.", capped, app.stepLimit());
+            end
             if failed > 0
                 text = text + " " + counted(failed, "start", "starts") + " failed: " + failure;
             end
@@ -4928,6 +4976,7 @@ classdef PhasePlane < handle
             app.Params = o.Params;
             app.Slice = o.Slice;
             app.T = o.T;
+            app.MaxSteps = [];
             app.Direction = o.Direction;
             app.Moved = [];
             app.Items = cell(1, 0);
@@ -5123,6 +5172,29 @@ classdef PhasePlane < handle
             app.setStatus(msg);
         end
 
+        function editMaxSteps(app, n)
+            % editMaxSteps(APP, N) sets the MaxSteps of the runs of the
+            % plane (N empty: simulate's default) and computes the runs on
+            % screen again.
+            app.requireStudioIdle();
+            old = app.stepLimit();
+            if isequal(n, app.DefaultMaxSteps)
+                n = [];
+            end
+            app.MaxSteps = n;
+            app.refreshControls();
+            msg = sprintf("Max steps = %d.", app.stepLimit());
+            if app.stepLimit() ~= old
+                res = app.rerunItems(false, Inf);
+                if res.Stale
+                    return
+                end
+                app.redrawItems();
+                msg = msg + app.rerunText(res);
+            end
+            app.setStatus(msg);
+        end
+
         function editParameter(app, name, value)
             % editParameter(APP, NAME, VALUE) is an edit of the parameter
             % table: it sets the parameter and computes the items again
@@ -5189,7 +5261,7 @@ classdef PhasePlane < handle
             mine = app.Generation;
             m = app.Model;
             out = struct("Stale", false, "Redrawn", 0, "Stopped", 0, "Solved", 0, ...
-                "Lost", 0, "Failed", 0, "Error", "", "Removed", 0, "Left", 0);
+                "Lost", 0, "Failed", 0, "Error", "", "Removed", 0, "Left", 0, "Capped", 0);
             at = find(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || (withPoints && isa(c, "phasecont.Point")), app.Items));
             k = 1;
@@ -5235,6 +5307,7 @@ classdef PhasePlane < handle
                         app.replaceInitial(old, new);
                         out.Redrawn = out.Redrawn + 1;
                         out.Stopped = out.Stopped + (new.Stop ~= "End");
+                        out.Capped = out.Capped + (new.Stop == "MaxSteps");
                     else
                         out.Solved = out.Solved + 1;
                     end
@@ -5632,6 +5705,27 @@ classdef PhasePlane < handle
             app.editT(v);
         end
 
+        function onMaxSteps(app, box)
+            text = strtrim(string(box.Value));
+            app.guard(@() app.takeStepsText(text));
+        end
+
+        function takeStepsText(app, text)
+            % The text of the Max steps box: a positive whole number, or
+            % empty for the default.
+            if text == ""
+                app.editMaxSteps([]);
+                return
+            end
+            v = str2double(text);
+            if contains(text, ",") || ~(isreal(v) && isfinite(v) && v >= 1 && v == fix(v))
+                app.refreshControls();
+                error("phasecont:app:badValue", ...
+                    "Max steps must be a positive whole number, for example %d.", app.DefaultMaxSteps);
+            end
+            app.editMaxSteps(v);
+        end
+
         function onScaleT(app, factor)
             T = app.runTime();
             if isempty(T)
@@ -5719,7 +5813,7 @@ classdef PhasePlane < handle
                 app.Items{find(at, 1)} = new;
                 app.replaceInitial(old, new);
                 if new.Stop ~= "End"
-                    note = " A run stopped early (" + new.Stop + ").";
+                    note = " A run stopped early (" + new.Stop + ")" + app.stopReason(new.Stop);
                 end
             end
             app.redrawItems();
@@ -5759,7 +5853,8 @@ classdef PhasePlane < handle
             if m.IsMap
                 new = phasecont.simulate(m, x0, old.TSpan(1) + [0 len], Params = app.Params);
             else
-                new = phasecont.simulate(m, x0, old.TSpan(1) + [0 sign(diff(old.TSpan)) * len], ...
+                limit = app.stepArgs();
+                new = phasecont.simulate(m, x0, old.TSpan(1) + [0 sign(diff(old.TSpan)) * len], limit{:}, ...
                     Params = app.Params, Hmax = len / app.HmaxDivisor);
             end
         end
@@ -5778,6 +5873,9 @@ classdef PhasePlane < handle
             end
             if res.Stopped > 0
                 text = text + sprintf(" %d of them stopped early.", res.Stopped);
+            end
+            if res.Capped > 0
+                text = text + sprintf(" %d reached Max steps = %d.", res.Capped, app.stepLimit());
             end
             if res.Solved > 0
                 text = text + " Solved " + counted(res.Solved, one, many) + " again.";
