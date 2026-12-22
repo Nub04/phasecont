@@ -44,6 +44,8 @@ classdef Model < handle
         Variables (1,:) string = strings(1,0)
         Parameters (1,:) string = strings(1,0)
         ParameterValues (:,1) double = zeros(0,1)
+        % Init holds the initial state. A NaN entry means no value was given,
+        % which only the model editor allows.
         Init (:,1) double = zeros(0,1)
         Evaluator (1,1) string = "jit"
         % AotInfo holds Compiler, Version, Flags and Library of the AOT
@@ -242,6 +244,12 @@ classdef Model < handle
             end
         end
 
+        function forgetInit(obj, names)
+            % Mark the initial values of the states NAMES as not given (NaN).
+            % A name that is not a state is ignored.
+            obj.Init(ismember(obj.Variables, names)) = NaN;
+        end
+
         function info = engineInfo(obj)
             info = jsondecode(phasecont.internal.gateway("model_info", obj.Id));
         end
@@ -298,55 +306,7 @@ classdef Model < handle
                 options.Name (1,1) string = "equations.ode"
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
-            text = join(text(:), newline);
-            lines = splitlines(text);
-            if any(~cellfun(@isempty, regexp(cellstr(lines), ...
-                    '^\s*(i|ic|init)\s+[A-Za-z_]', 'once', 'ignorecase')))
-                phasecont.internal.displayError("phasecont:model:initInText", ...
-                    "The equation text has an init line. Remove it and " + ...
-                    "pass Init, or use Model.fromSource for a complete " + ...
-                    ".ode text.");
-            end
-            source = phasecont.internal.odeText(text, options.Params, ...
-                options.Init);
-            given = string(fieldnames(options.Init));
-            try
-                obj = phasecont.Model.fromSource(source, Name = options.Name, ...
-                    Evaluator = options.Evaluator);
-            catch err
-                % The parser refuses an init line for a name that is not a
-                % state, and its message does not say that Init is the
-                % cause. Parse the equations without Init to read the
-                % states, and name the extra entries when there are any.
-                extra = string.empty;
-                if err.identifier == "phasecont:engine:model" && ~isempty(given)
-                    try
-                        probe = phasecont.Model.fromSource( ...
-                            phasecont.internal.odeText(text, options.Params, struct()), ...
-                            Name = options.Name, Evaluator = options.Evaluator);
-                        extra = setdiff(given, probe.Variables, "stable");
-                    catch
-                    end
-                end
-                if ~isempty(extra)
-                    phasecont.internal.displayError("phasecont:model:unknownInit", ...
-                        "Init has names that are not states of the model: %s.", ...
-                        join(extra, ", "));
-                end
-                rethrow(err);
-            end
-            missing = setdiff(obj.Variables, given, "stable");
-            if ~isempty(missing)
-                phasecont.internal.displayError("phasecont:model:missingInit", ...
-                    "No initial value for %s. Give one in Init.", ...
-                    join(missing, ", "));
-            end
-            extra = setdiff(given, obj.Variables, "stable");
-            if ~isempty(extra)
-                phasecont.internal.displayError("phasecont:model:unknownInit", ...
-                    "Init has names that are not states of the model: %s.", ...
-                    join(extra, ", "));
-            end
+            obj = phasecont.Model.equationsModel(text, options, true);
         end
 
         function obj = fromTable(options)
@@ -511,7 +471,26 @@ classdef Model < handle
             if ~any(string(obj.Evaluator) == ["jit" "fallback"])
                 obj.Evaluator = phasecont.config("Codegen");
             end
+            % The source text would give 0 to a value that was not given.
+            open = isnan(obj.Init);
             obj.build();
+            obj.Init(open) = NaN;
+        end
+    end
+
+    methods (Static, Hidden)
+        function obj = fromEquationsOpen(text, options)
+            % fromEquations for the model editor: a state without an Init
+            % entry does not raise, and its Init is NaN. The .ode text has no
+            % init line for it.
+            arguments
+                text string {mustBeNonmissing}
+                options.Params (1,1) struct = struct()
+                options.Init (1,1) struct = struct()
+                options.Name (1,1) string = "equations.ode"
+                options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
+            end
+            obj = phasecont.Model.equationsModel(text, options, false);
         end
     end
 
@@ -640,6 +619,61 @@ classdef Model < handle
     end
 
     methods (Static, Access = private)
+        function obj = equationsModel(text, options, needInit)
+            % The body of fromEquations and fromEquationsOpen. NEEDINIT false
+            % leaves the Init of a state without a value at NaN.
+            text = join(text(:), newline);
+            lines = splitlines(text);
+            if any(~cellfun(@isempty, regexp(cellstr(lines), ...
+                    '^\s*(i|ic|init)\s+[A-Za-z_]', 'once', 'ignorecase')))
+                phasecont.internal.displayError("phasecont:model:initInText", ...
+                    "The equation text has an init line. Remove it and " + ...
+                    "pass Init, or use Model.fromSource for a complete " + ...
+                    ".ode text.");
+            end
+            source = phasecont.internal.odeText(text, options.Params, ...
+                options.Init);
+            given = string(fieldnames(options.Init));
+            try
+                obj = phasecont.Model.fromSource(source, Name = options.Name, ...
+                    Evaluator = options.Evaluator);
+            catch err
+                % The parser refuses an init line for a name that is not a
+                % state, and its message does not say that Init is the
+                % cause. Parse the equations without Init to read the
+                % states, and name the extra entries when there are any.
+                extra = string.empty;
+                if err.identifier == "phasecont:engine:model" && ~isempty(given)
+                    try
+                        probe = phasecont.Model.fromSource( ...
+                            phasecont.internal.odeText(text, options.Params, struct()), ...
+                            Name = options.Name, Evaluator = options.Evaluator);
+                        extra = setdiff(given, probe.Variables, "stable");
+                    catch
+                    end
+                end
+                if ~isempty(extra)
+                    phasecont.internal.displayError("phasecont:model:unknownInit", ...
+                        "Init has names that are not states of the model: %s.", ...
+                        join(extra, ", "));
+                end
+                rethrow(err);
+            end
+            missing = setdiff(obj.Variables, given, "stable");
+            if needInit && ~isempty(missing)
+                phasecont.internal.displayError("phasecont:model:missingInit", ...
+                    "No initial value for %s. Give one in Init.", ...
+                    join(missing, ", "));
+            end
+            extra = setdiff(given, obj.Variables, "stable");
+            if ~isempty(extra)
+                phasecont.internal.displayError("phasecont:model:unknownInit", ...
+                    "Init has names that are not states of the model: %s.", ...
+                    join(extra, ", "));
+            end
+            obj.forgetInit(missing);
+        end
+
         function s = emptyAotInfo()
             s = struct("Compiler", "", "Version", "", "Flags", "", "Library", "");
         end

@@ -191,6 +191,11 @@ classdef StudioScript
                 L(end+1, 1) = "% The model used the """ + ev + """ evaluator; phasecont.config(""Codegen"") decides here.";
                 L(end+1, 1) = "m = phasecont.Model.fromSource(join(src, newline));";
             end
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                L(end+1, 1) = "% No initial value was given for " + join(open, ", ") ...
+                    + ". The source has no init line for it, so m.Init is 0 there.";
+            end
         end
 
         function L = planeLines(plane, m)
@@ -206,7 +211,11 @@ classdef StudioScript
             vars = m.Variables;
             L(end+1, 1) = "% Axes: x = " + vars(plane.XIndex) + ", y = " + vars(plane.YIndex) ...
                 + ". Window [xlo xhi ylo yhi] = " + val(plane.Window) + ".";
-            L(end+1, 1) = "slice = " + val(plane.Slice(:).') + ";  % values of the variables that are not plotted";
+            line = "slice = " + val(plane.Slice(:).') + ";  % values of the variables that are not plotted";
+            if any(isnan(plane.Slice))
+                line = line + "; NaN: no initial value was given";
+            end
+            L(end+1, 1) = line;
             if plane.Coordinates ~= "euclidean"
                 how = plane.Coordinates;
                 if how == "spherical"

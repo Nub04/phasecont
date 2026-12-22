@@ -65,6 +65,15 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             items = string(box.Items);
         end
 
+        function text = shownHint(~, app)
+            % The hint under the diagnostics list, "" when none shows.
+            label = findobj(app.Figure, "Tag", "pc-editor-hint");
+            text = "";
+            if ~isempty(label) && label.Visible == "on"
+                text = string(label.Text);
+            end
+        end
+
         function states = oscStates(~)
             states = table(["x"; "y"], ["y"; "-w^2*x - c*y"], [1; 0], ...
                 VariableNames = ["Name" "Rhs" "Init"]);
@@ -172,17 +181,101 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifyTrue(app.check());
         end
 
-        function aMissingInitialValueIsADiagnosticNotAZero(testCase)
+        function aMissingInitialValueBuildsAndIsNotAZero(testCase)
             app = testCase.makeApp();
             app.setEquations(testCase.Equations);
             app.setParameters(testCase.Parameters);
             app.setInitial("x = 1");
+            testCase.verifyTrue(app.check());
+            testCase.assertNotEmpty(app.Model);
+            testCase.verifyEqual(app.Model.Init, [1; NaN]);
+            testCase.verifyEmpty(app.Diagnostics);
+            testCase.verifyEmpty(testCase.listItems(app));
+            testCase.verifySubstring(app.Status, "No initial value yet for y.");
+        end
+
+        function anEmptyInitialBoxNamesEveryState(testCase)
+            app = testCase.makeApp();
+            app.setEquations(testCase.Equations);
+            app.setParameters(testCase.Parameters);
+            testCase.verifyTrue(app.check());
+            testCase.verifyEqual(app.Model.Init, [NaN; NaN]);
+            testCase.verifySubstring(app.Status, "No initial value yet for x, y.");
+            app.setInitial(testCase.Initial);
+            testCase.verifyTrue(app.check());
+            testCase.verifyEqual(app.Model.Init, [1; 0]);
+            testCase.verifyFalse(contains(app.Status, "initial value"));
+        end
+
+        function anInitialValueForNoStateIsStillADiagnostic(testCase)
+            app = testCase.filled();
+            app.setInitial("x = 1, z = 3");
             testCase.verifyFalse(app.check());
+            testCase.verifyEqual(testCase.idsOf(app), "phasecont:model:unknownInit");
+            testCase.verifySubstring(app.Diagnostics(1).Message, "z");
             testCase.verifyEmpty(app.Model);
-            testCase.verifyEqual(testCase.idsOf(app), "phasecont:model:missingInit");
-            testCase.verifyTrue(contains(app.Diagnostics(1).Message, "y"));
-            testCase.verifyTrue(isnan(app.Diagnostics(1).Line));
-            testCase.verifyEqual(numel(testCase.listItems(app)), 1);
+        end
+
+        function aNameWithAnInitialValueAndNoEquationGetsAHint(testCase)
+            app = testCase.makeApp();
+            app.setEquations("y=x^2");
+            app.setInitial("x=0");
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(testCase.idsOf(app), "phasecont:engine:model");
+            d = app.Diagnostics(1);
+            testCase.verifyEqual([d.Line d.Column], [1 3]);
+            testCase.verifyEqual(d.Message, "`x` is not declared. `x` has an initial " + ...
+                "value but no equation. Write x' = ... (or dx/dt = ...).");
+            testCase.verifySubstring(testCase.listItems(app), "no equation");
+            testCase.verifyEqual(testCase.shownHint(app), "`x` has an initial " + ...
+                "value but no equation. Write x' = ... (or dx/dt = ...).");
+        end
+
+        function anyOtherUndeclaredNameGetsAHint(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["x' = y"; "y' = -x - c*y"]);
+            app.setInitial(testCase.Initial);
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Message, "`c` is not declared. " + ...
+                "Give it a value in Parameters, or write an equation c' = ...");
+            testCase.verifyTrue(startsWith(testCase.listItems(app), "line 2"));
+            testCase.verifyEqual(testCase.shownHint(app), ...
+                "Give it a value in Parameters, or write an equation c' = ...");
+            % The hint goes with the problem.
+            app.setParameters("c = 0.1");
+            testCase.verifyTrue(app.check());
+            testCase.verifyEqual(testCase.shownHint(app), "");
+        end
+
+        function theTableTabHintNamesItsOwnBoxes(testCase)
+            app = testCase.makeApp();
+            app.selectTab("Table");
+            states = table(["x"; "y"], ["y"; "-q*x"], [1; 0], ...
+                VariableNames = ["Name" "Rhs" "Init"]);
+            app.setTable(States = states, ...
+                Params = table(strings(0, 1), zeros(0, 1), ...
+                VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Message, "`q` is not declared. " + ...
+                "Add it to Parameters with a value, or add a row for it to States.");
+        end
+
+        function saveOdeSaysAStateWithoutAnInitLineStartsAtZero(testCase)
+            app = testCase.filled();
+            testCase.verifyTrue(app.check());
+            f = fullfile(testCase.Dir, "all.ode");
+            app.saveOde(f);
+            testCase.verifyEqual(app.Status, "Saved " + f);
+            app.setInitial("x = 1");
+            testCase.verifyTrue(app.check());
+            f = fullfile(testCase.Dir, "open.ode");
+            app.saveOde(f);
+            testCase.verifyEqual(app.Status, "Saved " + f + ...
+                ". No init line for y: a .ode file with no init line starts at 0.");
+            testCase.verifyEqual(string(fileread(f, Encoding = "UTF-8")), app.Source);
+            back = phasecont.Model(f);
+            testCase.addTeardown(@() delete(back));
+            testCase.verifyEqual(back.Init, [1; 0]);
         end
 
         function aMissingParameterValueIsADiagnostic(testCase)
@@ -284,15 +377,17 @@ classdef ModelEditorTest < matlab.unittest.TestCase
             testCase.verifyTrue(contains(app.Source, "aux e"));
         end
 
-        function aTableWithoutAnInitialValueIsADiagnostic(testCase)
+        function aTableWithoutAnInitialValueBuildsAndIsNotAZero(testCase)
             app = testCase.makeApp();
             app.selectTab("Table");
             states = testCase.oscStates();
             states.Init(2) = NaN;
             app.setTable(States = states, Params = testCase.oscParams());
-            testCase.verifyFalse(app.check());
-            testCase.verifyEqual(testCase.idsOf(app), "phasecont:model:missingInit");
-            testCase.verifyEmpty(app.Model);
+            testCase.verifyTrue(app.check());
+            testCase.assertNotEmpty(app.Model);
+            testCase.verifyEqual(app.Model.Init, [1; NaN]);
+            testCase.verifyEmpty(app.Diagnostics);
+            testCase.verifySubstring(app.Status, "No initial value yet for y.");
         end
 
         function aTableDiagnosticNamesTheRow(testCase)

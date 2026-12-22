@@ -23,7 +23,9 @@ function [pts, raw] = equilibria(m, X0, options)
 %   which need not be the order of the model). Every other variable is
 %   fixed at its entry of At, an n-by-1 vector (the entries of the free
 %   variables are not used); the default is the initial state of the model,
-%   or zeros when the model has none.
+%   or zeros when the model has none. A model from the model editor may
+%   hold NaN for a state with no initial value: without At, such a state
+%   must be free, or the call raises phasecont:model:missingInit.
 %
 %   The grid has G(i) points on free variable i, at linspace(lo, hi, G(i)),
 %   and the starts are all combinations in ndgrid order: the first free
@@ -243,6 +245,17 @@ if isempty(at)
     if numel(at) ~= n
         at = zeros(n, 1);
     end
+    % NaN is a value that was not given. The entries of the free variables
+    % are replaced by the grid; any other one is asked for by name.
+    lack = isnan(at);
+    fixed = true(n, 1);
+    fixed(free) = false;
+    if any(lack & fixed)
+        error("phasecont:model:missingInit", ...
+            "No initial value for %s. Give its value in At.", ...
+            join(vars(lack & fixed), ", "));
+    end
+    at(lack) = 0;
 else
     if ~(isnumeric(at) && isreal(at) && numel(at) == n && all(isfinite(at)))
         error(bad, "At must be a finite real vector with %d entries, one per variable.", n);

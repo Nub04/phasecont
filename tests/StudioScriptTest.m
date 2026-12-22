@@ -165,6 +165,21 @@ classdef StudioScriptTest < matlab.unittest.TestCase
             testCase.verifyEqual(numel(strfind(txt2, "phasecont.continuation(")), 0);
         end
 
+        function theSliceLineSaysWhatNaNMeans(testCase)
+            m = phasecont.Model.fromEquationsOpen( ...
+                ["x' = -y"; "y' = x"; "z' = -z"], Init = struct(x = 1, y = 0));
+            [st, ~] = testCase.makeStudio(m);
+            txt = st.scriptText();
+            testCase.verifySubstring(txt, "slice = [1 0 NaN];");
+            testCase.verifySubstring(txt, "NaN: no initial value was given");
+            out = testCase.runScript(txt);
+            testCase.verifyEqual(out.slice, [1 0 NaN]);
+            full = phasecont.Model.fromEquations(["x' = -y"; "y' = x"], ...
+                Init = struct(x = 1, y = 0));
+            [st2, ~] = testCase.makeStudio(full);
+            testCase.verifyFalse(contains(st2.scriptText(), "NaN"));
+        end
+
         function everyValueIsPrintedExactlyAndUnknownTypesFail(testCase)
             f = @phasecont.app.StudioScript.value;
             for x = {pi, -1/3, [1 2.5; 3 4], 1e-300, true, "a'b", 'char', int8(3), ...

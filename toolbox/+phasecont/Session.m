@@ -104,6 +104,14 @@ classdef Session
                 "Sha256", m.SourceSha256, "Evaluator", m.Evaluator);
             phasecont.internal.sessionCodec.writeFile(file, header, model, ...
                 records, items, options.Compress);
+            % The source has no init line for a state without an initial
+            % value (model editor), so the file names those states. A file
+            % with every value given is written as before.
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                phasecont.internal.sessionCodec.appendApp(file, ...
+                    struct("missing_init", {cellstr(open)}));
+            end
         end
     end
 

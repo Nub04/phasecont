@@ -221,6 +221,24 @@ classdef ModelInputTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.idOf(none), "phasecont:model:missingInit");
         end
 
+        function theEditorRouteLeavesAMissingInitialValueNaN(testCase)
+            % The route of the model editor. The public builders still raise
+            % phasecont:model:missingInit (the test above).
+            m = testCase.track(phasecont.Model.fromEquationsOpen( ...
+                ["x' = y"; "y' = -x"], Init = struct(x = 1)));
+            testCase.verifyEqual(m.Init, [1; NaN]);
+            testCase.verifyEqual(m.rhs([2; 3]), [3; -2]);
+            % A saved and loaded Model does not turn NaN into 0.
+            file = fullfile(testCase.Dir, "open_model.mat");
+            save(file, "m");
+            s = load(file);
+            testCase.track(s.m);
+            testCase.verifyEqual(s.m.Init, [1; NaN]);
+            fcn = @() phasecont.Model.fromEquationsOpen("x' = -x", ...
+                Init = struct(z = 3));
+            testCase.verifyEqual(testCase.idOf(fcn), "phasecont:model:unknownInit");
+        end
+
         function anInitNameThatIsNotAStateIsNamed(testCase)
             fcn = @() phasecont.Model.fromEquations("x' = -x", ...
                 Init = struct(x = 1, z = 3));
