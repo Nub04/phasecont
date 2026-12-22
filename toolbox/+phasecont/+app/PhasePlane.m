@@ -57,9 +57,9 @@ classdef PhasePlane < handle
     % Opening picture. A model that reaches the plane from the editor
     % (Check, Open file, Open in plane) opens with the arrows and the
     % nullclines on, the equilibria marked and one run from the initial
-    % values. A value that is not given is asked for by name under the
-    % plot, and the run is made once every value is there. The constructor,
-    % Studio.openModel and openSession draw no run.
+    % values. A value that is not given is asked for by name; the run is
+    % then made with the button Run, or by Check once the value is in the
+    % editor. The constructor, Studio.openModel and openSession draw no run.
     %
     % A model edit that keeps the variables and the kind (ODE or map)
     % computes each run again from its own start point, over its own time
@@ -68,8 +68,9 @@ classdef PhasePlane < handle
     % or the other kind remove the runs, and the status says how many.
     %
     % Fill runs 16 starts from a 4 by 4 grid inside the window (ODE plane).
-    % Reset puts back the parameters, start values, T, window, axes and
-    % direction the plane opened with and draws the opening picture again.
+    % Reset puts back the parameters, start values, T and direction the
+    % plane opened with, and its window when the axes and coordinates are
+    % still those of then, and draws the opening picture again.
     %
     % Points. Each marked point has a name (P1, P2, ...) on the plot, in the
     % points table and in the trace-determinant view. The line under the
