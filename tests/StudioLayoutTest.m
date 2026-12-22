@@ -634,6 +634,17 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifyEqual(tbl.Data.Value, 2);
         end
 
+        % ---- delay models, missing values and stale lines ----
+
+        function aDelayModelGreysTheArrowAndNullclineButtons(testCase)
+            st = testCase.open("par a=0.5" + newline + "x'=y" + newline + ...
+                "y'=-delay(x,1)-a*y" + newline + "init x=1,y=0" + newline + "done" + newline);
+            testCase.verifyFalse(logical(testCase.one(st, "pc-btn-nullclines").Enable));
+            testCase.verifyFalse(logical(testCase.one(st, "pc-btn-arrows").Enable));
+            testCase.verifyFalse(contains(testCase.one(st, "pc-color-line").Text, "= 0"));
+            testCase.verifySubstring(string(testCase.one(st, "pc-td-note").Text), "delay model");
+        end
+
         % ---- the slider range ----
 
         function aParameterRangeRunsFromZeroToTwiceItsValue(testCase)

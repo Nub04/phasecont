@@ -1669,7 +1669,8 @@ classdef PhasePlane < handle
                 if app.Model.Autonomous
                     parts = "graph: " + v + "' against " + v;
                 end
-            elseif app.NullclinesOn && app.ZIndex == 0 && app.missingText() == ""
+            elseif app.NullclinesOn && app.ZIndex == 0 && ~app.Model.IsDelay ...
+                    && app.missingText() == ""
                 idx = [app.XIndex app.YIndex];
                 % Two bars, joined for a solid line and apart for a dashed one.
                 marks = ["&#9644;&#9644;" "&#9644; &#9644;"];
@@ -2290,6 +2291,8 @@ classdef PhasePlane < handle
                 why = "The T-D view needs a model with two variables.";
             elseif ~app.Model.Autonomous
                 why = "The T-D view needs a model that does not use t.";
+            elseif app.Model.IsDelay
+                why = "A delay model: the plane has no equilibrium search.";
             elseif ~app.EquilibriaOn
                 why = "Turn on Find equilibria (under More) to see the points here.";
             elseif isempty(ok)
@@ -4366,10 +4369,13 @@ classdef PhasePlane < handle
             if app.View == "line"
                 ui.YDrop.Items = {[vars{1} '''']};
             end
-            ui.FieldBox.Enable = app.View == "ode" && auto;
-            ui.NullBox.Enable = ~app.oneAxis() && auto && app.ZIndex == 0;
+            ui.FieldBox.Enable = app.View == "ode" && auto && ~m.IsDelay;
+            ui.NullBox.Enable = ~app.oneAxis() && auto && app.ZIndex == 0 && ~m.IsDelay;
             ui.FieldBox.Tooltip = '';
-            if app.View == "line"
+            if m.IsDelay
+                ui.FieldBox.Tooltip = 'The plane draws no arrows for a delay model.';
+                ui.NullBox.Tooltip = 'The plane draws no nullclines for a delay model.';
+            elseif app.View == "line"
                 ui.FieldBox.Tooltip = 'A direction field needs two variables.';
                 ui.NullBox.Tooltip = 'Nullclines need two variables.';
             elseif app.ZIndex > 0
@@ -4656,7 +4662,7 @@ classdef PhasePlane < handle
             if app.NullclinesOn || ~could || app.oneAxis()
                 bits = bitor(bits, app.NullclineBit);
             end
-            if app.EquilibriaOn || ~app.autoApplicable()
+            if app.EquilibriaOn || ~could || ~app.autoApplicable()
                 bits = bitor(bits, app.EquilibriaBit);
             end
             s.Bits = bits;
@@ -4732,7 +4738,8 @@ classdef PhasePlane < handle
             app.FieldOn = bitand(s.Bits, app.FieldBit) ~= 0 && draws && app.View == "ode";
             app.NullclinesOn = bitand(s.Bits, app.NullclineBit) ~= 0 && draws ...
                 && ~app.oneAxis() && app.ZIndex == 0;
-            app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable();
+            app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable() ...
+                && ~m.IsDelay;
             app.Marks = bitand(s.Bits, app.PendingBit);
             app.updateThreeDNote();
             app.dropWrongGrid();
@@ -4762,8 +4769,15 @@ classdef PhasePlane < handle
             end
             app.redrawItems();
             app.setStatus(app.Status + app.rerunText(res));
+            if m.IsDelay
+                app.setStatus(app.Status + " A delay model: the plane draws no arrows, " ...
+                    + "nullclines, equilibria or runs for it. Start runs in the Run tab.");
+            end
             if bitand(app.Marks, app.PendingBit) ~= 0 && isempty(app.Items)
                 [ran, why] = app.openingRun();
+                if ~isvalid(app)
+                    return
+                end
                 if ran
                     why = app.Status;
                 end

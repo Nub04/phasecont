@@ -567,6 +567,14 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "deleted"), st.Status);
         end
 
+        function anEditToADelayModelReportsNoSearchFailure(testCase)
+            [st, p] = testCase.typed(testCase.Two, "a = -1, b = -2", ["x = 1"; "y = 1"]);
+            testCase.assertNotEmpty(p.AutoEquilibria);
+            p = testCase.edit(st, ["x' = a*delay(x, 1)"; "y' = b*y"], "a = -1, b = -2", ["x = 1"; "y = 1"]);
+            testCase.verifyEmpty(p.AutoEquilibria);
+            testCase.verifyFalse(contains(st.Status, "search failed"), st.Status);
+        end
+
         function fillAndResetAreOffWhileAJobRuns(testCase)
             st = testCase.typed(testCase.Two, "a = -1, b = -2", ["x = 1"; "y = 1"]);
             st.claimBusy("replay");
