@@ -68,6 +68,14 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifySubstring(messageOf(f), "has 1 parameter (a)");
         end
 
+        function aBoxErrorCountsOneVariableAsOne(testCase)
+            m = phasecont.Model.fromEquations("x' = -x", Init = struct(x = 1));
+            text = messageOf(@() phasecont.equilibria(m, Window = [-3 3 -1 1]));
+            testCase.verifySubstring(text, "the model has 1 variable.");
+            text = messageOf(@() phasecont.equilibria(m, Window = [-1 1], At = [0; 2]));
+            testCase.verifySubstring(text, "with 1 entry, one per variable.");
+        end
+
     end
 
     methods
