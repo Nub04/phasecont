@@ -123,10 +123,17 @@ pub enum Why {
 
 #[derive(Clone, Debug)]
 pub struct Closure {
-    anon: Rc<Anon>,
+    target: Target,
     env: HashMap<String, V>,
     src: usize,
     caps: Rc<Caps>,
+}
+
+#[derive(Clone, Debug)]
+enum Target {
+    Anon(Rc<Anon>),
+    /// `@name`: the call arguments go to the function of that name.
+    Named(Rc<str>),
 }
 
 #[derive(Clone, Debug)]
@@ -969,7 +976,7 @@ impl<'a> Interp<'a> {
                 let src = &self.srcs[i];
                 let anon = src.handle.clone()?;
                 Some(V::Clo(Rc::new(Closure {
-                    anon,
+                    target: Target::Anon(anon),
                     env: HashMap::new(),
                     src: i,
                     caps: src.caps.clone(),
@@ -1594,7 +1601,7 @@ impl<'a> Interp<'a> {
                 Ok(outs.remove(0))
             }
             Ek::Anon(a) => Ok(V::Clo(Rc::new(Closure {
-                anon: a.clone(),
+                target: Target::Anon(a.clone()),
                 env: f.env.clone(),
                 src: f.src,
                 caps: f.caps.clone(),
@@ -1607,8 +1614,6 @@ impl<'a> Interp<'a> {
         if let Some(v) = self.supplied_value(name) {
             return Ok(v);
         }
-        // `@sin`, `@sat`: a closure `@(varargin) name(varargin)` is not expressible, so a named
-        // handle becomes a closure over the one-argument call.
         let known = self.find_func(f.src, name).is_some() || is_known_builtin(name);
         if !known {
             return Err(self.e(
@@ -1618,13 +1623,8 @@ impl<'a> Interp<'a> {
                 format!("the function `{name}` is not translated and was not found as one of your own functions"),
             ));
         }
-        let text = format!("@(x) {name}(x)");
-        let parsed = parse(&text)?;
-        let Parsed::Handle(anon) = parsed else {
-            return Err(self.e(f, at, Kind::Unsupported, "cannot build a handle"));
-        };
         Ok(V::Clo(Rc::new(Closure {
-            anon,
+            target: Target::Named(name.into()),
             env: HashMap::new(),
             src: f.src,
             caps: f.caps.clone(),
@@ -2255,14 +2255,16 @@ impl<'a> Interp<'a> {
         vals: Vec<V>,
         _nargout: usize,
     ) -> Result<Vec<V>> {
-        if vals.len() > c.anon.params.len() {
+        if let Target::Anon(a) = &c.target
+            && vals.len() > a.params.len()
+        {
             return Err(self.e(
                 f,
                 ex.at,
                 Kind::Mismatch,
                 format!(
                     "the handle takes {} input(s), not {}",
-                    c.anon.params.len(),
+                    a.params.len(),
                     vals.len()
                 ),
             ));
@@ -2277,14 +2279,22 @@ impl<'a> Interp<'a> {
         }
         self.tick(f, ex.at)?;
         let mut env = c.env.clone();
-        for (p, v) in c.anon.params.iter().zip(vals) {
-            if let Some(p) = p {
-                env.insert(p.clone(), v);
+        let mut vals = vals;
+        let src = match &c.target {
+            Target::Anon(a) => {
+                for (p, v) in a.params.iter().zip(std::mem::take(&mut vals)) {
+                    if let Some(p) = p {
+                        env.insert(p.clone(), v);
+                    }
+                }
+                c.src
             }
-        }
+            // A named handle has no text of its own: errors belong to the call.
+            Target::Named(_) => f.src,
+        };
         let mut g = Frame {
             env,
-            src: c.src,
+            src,
             caps: c.caps.clone(),
             hoist: f.hoist,
             in_fn: f.in_fn,
@@ -2297,8 +2307,33 @@ impl<'a> Interp<'a> {
             outs: Vec::new(),
             depth: f.depth + 1,
         };
-        let v = self.eval(&mut g, &c.anon.body)?;
-        Ok(vec![v])
+        match &c.target {
+            Target::Anon(a) => Ok(vec![self.eval(&mut g, &a.body)?]),
+            Target::Named(name) => self.call_named(&mut g, ex, c.src, name, vals),
+        }
+    }
+
+    /// The call of a named handle: the function as source `src` sees it, one output.
+    fn call_named(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        src: usize,
+        name: &str,
+        vals: Vec<V>,
+    ) -> Result<Vec<V>> {
+        let Some(fr) = self.find_func(src, name) else {
+            return super::builtins::call(self, f, ex, name, vals, 1);
+        };
+        if Some(fr) == self.entry {
+            return Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                format!("the entry function `{name}` calls itself; recursion goes through a separate function"),
+            ));
+        }
+        self.call_user(f, ex, name, fr, vals, 1)
     }
 
     // ---- user functions ------------------------------------------------------------------

@@ -881,6 +881,31 @@ mod calls {
     }
 
     #[test]
+    fn a_named_handle_passes_every_argument_to_its_function() {
+        let text = "function d = f(t, y)\n h = @atan2;\n d = [h(y(1), y(2)); 0];\n end\n";
+        let got = at(text, &["a", "b"], &[0.0, 0.0], &[0.3, -0.7]);
+        assert_eq!(got[0], 0.3f64.atan2(-0.7));
+
+        let g = [file("g2", "function r = g2(a, b)\n r = a - 2*b;\nend\n")];
+        let imp = with(
+            "function d = f(t, y)\n h = @g2;\n d = h(y(1), 3);\n end\n",
+            &g,
+        )
+        .unwrap();
+        assert_eq!(load(&imp.ode).f(&[1.0], &[], 0.0), vec![-5.0]);
+
+        // The error of a wrong count names the line of the call.
+        let e = fail(
+            "function d = f(t, y)\n h = @atan2;\n d = h(y(1));\n end\n",
+            &["a"],
+            &[0.0],
+        );
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert_eq!((e.line, e.col), (Some(3), Some(6)), "{e}");
+        assert!(e.message.contains("`atan2`"), "{e}");
+    }
+
+    #[test]
     fn local_functions_are_inlined() {
         let text = "function d = f(t, y)\n d = sat(y(1), -1, 1);\n end\n\
                     function r = sat(x, lo, hi)\n r = min(max(x, lo), hi);\n end\n";
