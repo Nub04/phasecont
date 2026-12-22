@@ -685,6 +685,38 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(line.Text, "stable"), line.Text);
         end
 
+        function theNameAtALowerCornerIsClearOfTheType(testCase)
+            [st, p] = testCase.open("x'=x*(1-y)" + newline + "y'=y*(x-1)" + newline ...
+                + "init x=2,y=1" + newline + "done" + newline);
+            testCase.resize(st, 1100, 700);
+            p.setWindow([0 4 0 4]);
+            drawnow;
+            names = findobj(p.Axes, "Tag", "pc-point-name");
+            at = arrayfun(@(h) isequal(h.UserData, [0 0]), names);
+            testCase.assertEqual(nnz(at), 1);
+            name = names(at).Extent;
+            labels = findobj(p.Axes, "Tag", "pc-auto-label");
+            at = arrayfun(@(h) isequal(h.UserData, [0 0]), labels);
+            type = labels(at).Extent;
+            % The type label starts with two spaces, about 1 % of this axes.
+            start = type(1) + 0.01 * diff(p.Axes.XLim);
+            apart = name(1) + name(3) <= start || name(2) >= type(2) + type(4) ...
+                || name(2) + name(4) <= type(2);
+            testCase.verifyTrue(apart, sprintf("name %s, type %s", mat2str(name, 3), mat2str(type, 3)));
+        end
+
+        function aNameAtTheBottomOfThe3DViewIsDrawn(testCase)
+            [~, p] = testCase.open("x'=10*(y-x)" + newline + "y'=x*(28-z)-y" + newline ...
+                + "z'=x*y-2.667*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline);
+            p.setZAxis("z");
+            p.setZWindow([0 50]);
+            names = findobj(p.Axes, "Tag", "pc-point-name");
+            testCase.assertNotEmpty(names);
+            for h = names(:).'
+                testCase.verifyGreaterThanOrEqual(h.Position(3), p.Axes.ZLim(1), string(h.String));
+            end
+        end
+
         % ---- the slider range ----
 
         function aParameterRangeRunsFromZeroToTwiceItsValue(testCase)

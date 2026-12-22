@@ -237,6 +237,16 @@ classdef TraceDetViewTest < matlab.unittest.TestCase
             testCase.verifyEqual(ax.YLim, y);
         end
 
+        function aPointOnTheEdgeOfTheRangeWidensIt(testCase)
+            [view, fig] = testCase.makeView();
+            view.show("P1", results({diag([-0.25 -0.25])}), false);
+            ax = findall(fig, "Type", "axes");
+            testCase.assertEqual(ax.XLim, [-1 1]);
+            % T = -1 is on the left edge of that range.
+            view.show("P1", results({diag([-0.5 -0.5])}), false);
+            testCase.verifyLessThan(ax.XLim(1), -1.1);
+        end
+
         function theRangeWidensAndShrinks(testCase)
             [view, fig] = testCase.makeView();
             view.show("P1", results({diag([-1 -1])}), false);

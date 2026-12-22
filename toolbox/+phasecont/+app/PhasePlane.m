@@ -5427,7 +5427,14 @@ classdef PhasePlane < handle
             side = "right";
             stand = "top";
             if numel(anchor) == 3
-                pos = anchor - [0 0 app.LabelOffset3D * diff(ax.ZLim)];
+                off = app.LabelOffset3D * diff(ax.ZLim);
+                pos = anchor - [0 0 off];
+                if pos(3) < ax.ZLim(1)
+                    % A name under the lower face would be clipped: it goes
+                    % left of and above the point, clear of the type label.
+                    pos(3) = max(anchor(3), ax.ZLim(1)) + 0.4 * off;
+                    stand = "bottom";
+                end
                 return
             end
             ip = ax.InnerPosition;
@@ -5443,6 +5450,11 @@ classdef PhasePlane < handle
                 stand = "bottom";
             end
             pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
+            if side == "left" && stand == "bottom"
+                % In the lower left corner the type label is beside this
+                % spot: the name starts over the point, not right of it.
+                pos(1) = anchor(1);
+            end
         end
 
         function n = controlsNeed(app)

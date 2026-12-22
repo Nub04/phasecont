@@ -228,7 +228,9 @@ classdef TraceDetView < handle
             if ~isempty(r)
                 w = r(2) - r(1);
                 h = r(4) - r(3);
-                out = any(T < r(1) | T > r(2) | D < r(3) | D > r(4));
+                % A marker on the edge of the axes is cut in half, so a
+                % point near it counts as outside.
+                out = any(abs(T) > 0.92 * r(2) | D < 0.96 * r(3) | D > 0.96 * r(4));
                 small = fresh(2) - fresh(1) < w/4 || fresh(4) - fresh(3) < h/4;
                 if ~out && ~small
                     return
