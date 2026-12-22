@@ -76,6 +76,35 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "with 1 entry, one per variable.");
         end
 
+        function theContinuationHelpGivesTheDefaults(testCase)
+            text = helpText("phasecont.continuation");
+            for part = ["H0 = 0.01" "Hmin = 1e-8" "Hmax = 0.1" "MaxSteps = 1000" ...
+                    "TolX = 1e-10" "TolF = 1e-10" "MaxNewton = 6" "MeshAdapt = 3"]
+                testCase.verifySubstring(text, part);
+            end
+            m = phasecont.Model.fromEquations("x' = a - x", ...
+                Params = struct(a = 0), Init = struct(x = 0));
+            br = phasecont.continuation(m, 0, Free = "a");
+            testCase.verifyEqual(numel(br.Alpha), 1001);
+            testCase.verifyEqual(br.Stop, "MaxSteps");
+            testCase.verifyEmpty(br.Warnings);
+        end
+
+        function directionPicksTheHalfOfASwitchedBranch(testCase)
+            % The rule the continuation help states for Switch.
+            testCase.verifySubstring(helpText("phasecont.continuation"), ...
+                "Direction picks");
+            m = testCase.pitchfork();
+            up = phasecont.continuation(m, 0, Free = "a", Params = struct(a = -1), ...
+                Direction = 1, Bounds = [-2 2], Switch = "BP1");
+            down = phasecont.continuation(m, 0, Free = "a", Params = struct(a = 1), ...
+                Direction = -1, Bounds = [-2 2], Switch = "BP1");
+            testCase.verifyGreaterThan(max(up(2).U), 1);
+            testCase.verifyGreaterThan(min(up(2).U), -1e-6);
+            testCase.verifyLessThan(min(down(2).U), -1);
+            testCase.verifyLessThan(max(down(2).U), 1e-6);
+        end
+
     end
 
     methods

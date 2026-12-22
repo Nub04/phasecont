@@ -9,6 +9,16 @@ function br = continuation(m, start, options)
 %   BRS = phasecont.continuation(M, START, Free = "r", Switch = "BP1")
 %   follows the branch and then the branch that starts at its first branch
 %   point. BRS is a 1-by-2 array: the followed branch, then the switched one.
+%   START is an ordinary point of the first branch: a run cannot start at
+%   the BP itself, with Switch or without it. The switched branch starts at
+%   the BP and goes one way only. Direction picks that way: 1 takes the
+%   tangent that is positive in the free parameter, or, where the parameter
+%   does not change to first order (a pitchfork), positive in the first
+%   state that does, and -1 takes the opposite one. Direction also sets the
+%   way the first branch goes, so START lies where that Direction reaches
+%   the BP. On x' = a*x - x^3, the run on x = 0 with Direction = 1 from
+%   a = -1 gives the half x >= 0, and with Direction = -1 from a = 1 the
+%   half x <= 0.
 %
 %   C = phasecont.continuation(M, START, Type = "LP", Free = ["a" "b"])
 %   follows the curve of fold points through START, which must be an LP
@@ -241,9 +251,16 @@ function br = continuation(m, start, options)
 %                Data.values (logical scalar, default false); Type "H" of a
 %                delay model only
 %
-%   Options that are not given keep the engine defaults. If START is a
-%   special point (any label except "EP"), the run does not report that
-%   point again at its first step.
+%   Options that are not given keep the engine defaults, the same for every
+%   Type: H0 = 0.01, Hmin = 1e-8, Hmax = 0.1, MaxSteps = 1000, TolX = 1e-10,
+%   TolF = 1e-10, MaxNewton = 6, Direction = 1, no Bounds, and MeshAdapt = 3
+%   (0 for a delay "LC"). A run that ends because it took MaxSteps steps
+%   gives no warning; BR.Stop is "MaxSteps" then. A cycle run of an ODE
+%   from a Hopf point or a PD point leaves that point one way only:
+%   Direction is ignored there, and BR.Warnings says so when it is -1.
+%
+%   If START is a special point (any label except "EP"), the run does not
+%   report that point again at its first step.
 %
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
