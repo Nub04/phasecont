@@ -352,3 +352,52 @@ fn a_cycle_ns_is_found_when_the_pair_product_underflows() {
     assert_eq!(labels(&b), ["NS"], "{:?} {:?}", b.stop, b.warnings);
     assert!((b.specials[0].point.alpha - 0.5).abs() < 1e-6);
 }
+
+#[test]
+fn a_neutral_saddle_is_placed_where_the_test_is_far_from_linear() {
+    // x' = (mu + 1) x and y' = -y are a neutral saddle at mu = 0. The twenty states z
+    // shrink psi_H by twenty orders of magnitude over the step that crosses it, so regula
+    // falsi creeps in from the flat side.
+    let mut src = String::from("par mu=-1\nx'=(mu+1)*x\ny'=-y\n");
+    for i in 1..=20 {
+        src.push_str(&format!("z{i}'=(10*mu-5-{})*z{i}\n", i as f64 / 100.0));
+    }
+    src.push_str("done\n");
+    for start in [-0.3217, -0.3123] {
+        let setup = EpSetup::new(0, vec![start], vec![0.0; 22]);
+        let opts = Options {
+            h0: 0.1,
+            hmax: 0.1,
+            bounds: (-1.0, 0.3),
+            ..Options::default()
+        };
+        let b = run_text(&src, &setup, &opts);
+        assert_eq!(labels(&b), ["NSA"], "{:?}", b.warnings);
+        let mu = b.specials[0].point.alpha;
+        assert!(mu.abs() < 1e-8, "from {start}: mu {mu:e}");
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    }
+}
+
+#[test]
+fn a_neutral_saddle_of_high_multiplicity_is_placed_at_the_zero() {
+    // x' = a x - x^3 and five states z' = -0.001 z: psi_H vanishes like (a - 0.001)^5, so
+    // regula falsi uses every trial and its smallest value is far from the zero.
+    let mut src = String::from("par a=-1\nx'=a*x-x^3\n");
+    for i in 1..=5 {
+        src.push_str(&format!("z{i}'=-0.001*z{i}\n"));
+    }
+    src.push_str("done\n");
+    let setup = EpSetup::new(0, vec![-0.55], vec![0.0; 6]);
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (-1.0, 0.5),
+        ..Options::default()
+    };
+    let b = run_text(&src, &setup, &opts);
+    assert_eq!(labels(&b), ["BP", "NSA"], "{:?}", b.warnings);
+    let a = b.specials[1].point.alpha;
+    assert!((a - 0.001).abs() < 1e-8, "a {a:e}");
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}

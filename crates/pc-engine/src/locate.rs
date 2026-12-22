@@ -27,6 +27,14 @@ use std::sync::atomic::AtomicBool;
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
 const POLE_TOL: f64 = 1e-2;
 
+/// The bracket width, as arclength on the step, at which a search that used every trial counts
+/// as unfinished: the accuracy SPEC section 5 states for a point that is not refined.
+const WIDE_BRACKET: f64 = 1e-8;
+
+/// A search needs this many trials before a wide bracket means that it stalled. A smaller
+/// `max_locate` is the caller's own cap and is left as it is.
+const STALL_TRIALS: usize = 8;
+
 /// Newton steps `refine_zero` takes before it gives up.
 const REFINE_ITERS: usize = 8;
 
@@ -185,9 +193,14 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 
 /// Finds the zero of test `t` on the step; `fa` and `fb` are its values at the ends, of
 /// opposite sign. `how` names what a trial is scored with: its stored value,
-/// `psi_h_relative` (test H) or a long product rebuilt from its multipliers.
-/// Returns `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above `POLE_TOL` times its
-/// smaller end value, since that sign change is a pole and not a zero.
+/// `psi_h_relative` (test H) or a long product rebuilt from its multipliers. Returns
+/// `Ok(None)` when the search fails, and also when a codim-2 test ends at a value above
+/// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
+///
+/// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
+/// for LP, BP or H that used all `max_locate` trials and left a bracket wider than
+/// `WIDE_BRACKET` is finished by up to `max_locate` bisection steps. The `bool` returned is
+/// true when the bracket is still that wide.
 #[allow(clippy::too_many_arguments)]
 fn locate_one(
     p: &mut dyn Problem,
@@ -198,12 +211,14 @@ fn locate_one(
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
-) -> Result<Option<(f64, Point)>, StopReason> {
+) -> Result<Option<(f64, Point, bool)>, StopReason> {
     let (mut lo, mut hi, mut flo, mut fhi) = (0.0, 1.0, fa, fb);
     let mut side = 0i8;
     let mut best: Option<(f64, f64, Point)> = None;
+    let mut ran_out = true;
     for _ in 0..opts.max_locate {
         if (hi - lo) * st.h <= 1e-13 {
+            ran_out = false;
             break;
         }
         let mut s = (lo * fhi - hi * flo) / (fhi - flo);
@@ -220,6 +235,7 @@ fn locate_one(
                     Trial::Ok(pt) => (m, pt),
                     Trial::Stop(r) => return Err(r),
                     Trial::Failed => {
+                        ran_out = false;
                         break;
                     }
                 }
@@ -231,6 +247,7 @@ fn locate_one(
             best = Some((s, fs.abs(), pt));
         }
         if fs == 0.0 {
+            ran_out = false;
             break;
         }
         if same_sign(fs, fhi) {
@@ -249,11 +266,52 @@ fn locate_one(
             side = 1;
         }
     }
+    let wide = |lo: f64, hi: f64| (hi - lo) * st.h > WIDE_BRACKET;
+    let mut unfinished = false;
+    // A codim-2 search that creeps is dropped by the pole guard below or has a value near
+    // zero. Its extra trials would only change what a problem keeps between evaluations.
+    if t < 3 && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
+        // Bisection halves the bracket whatever the values are.
+        let mut last = None;
+        for _ in 0..opts.max_locate {
+            if (hi - lo) * st.h <= 1e-13 {
+                break;
+            }
+            let s = 0.5 * (lo + hi);
+            let pt = match trial(p, st, s, t, opts, cancel, warnings) {
+                Trial::Ok(pt) => pt,
+                Trial::Stop(r) => return Err(r),
+                Trial::Failed => break,
+            };
+            let data = (&pt.tests, pt.codim2.as_slice(), pt.eigenvalues.as_slice());
+            let fs = score(&*p, how, t, &unknown(&pt), data);
+            last = Some((s, fs.abs(), pt));
+            if fs == 0.0 {
+                (lo, hi) = (s, s);
+                break;
+            }
+            if same_sign(fs, fhi) {
+                hi = s;
+            } else {
+                lo = s;
+            }
+        }
+        unfinished = wide(lo, hi);
+        // The trial with the smallest value so far stays when the bisection closed in on
+        // it. Outside the bracket it may be far from the zero, so the last trial replaces it.
+        if let Some(l) = last
+            && !best
+                .as_ref()
+                .is_some_and(|(s, v, _)| (lo..=hi).contains(s) && *v <= l.1)
+        {
+            best = Some(l);
+        }
+    }
     // A search that ended on a failed trial still returns the best valid trial so far.
     let tol = POLE_TOL * fa.abs().min(fb.abs());
     Ok(best
         .filter(|(_, v, _)| t < 3 || *v <= tol)
-        .map(|(s, _, pt)| (s, pt)))
+        .map(|(s, _, pt)| (s, pt, unfinished)))
 }
 
 /// Polishes the located zero `pt` of codim-2 test `t` with Newton's method along the curve.
@@ -480,7 +538,7 @@ fn detect_inner(
                 ((a, b), how)
             };
             match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
-                Some((s, pt)) => match label(&*p, t, &pt.eigenvalues) {
+                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
@@ -493,6 +551,12 @@ fn detect_inner(
                             Some(r) => (r, true),
                             None => (pt, false),
                         };
+                        if unfinished && !refined {
+                            warnings.push(format!(
+                                "the search for {l} between points {k} and {} did not converge",
+                                k + 1
+                            ));
+                        }
                         let mut sp = special(l, k + 1, pt);
                         sp.extras.refined = refined;
                         found.push((s, sp));
@@ -1567,6 +1631,105 @@ mod tiny_value_tests {
             (sp[0].point.alpha - 0.01).abs() < 1e-10,
             "{}",
             sp[0].point.alpha
+        );
+    }
+}
+
+#[cfg(test)]
+mod skewed_tests {
+    use super::*;
+
+    /// psi_BP is -1 below alpha = `ZERO` and 1e-10 above it, so regula falsi starts at the
+    /// flat side and creeps. The equation cannot be evaluated below `fail_below`.
+    struct Skewed {
+        alpha: f64,
+        fail_below: f64,
+    }
+    const ZERO: f64 = 0.0217;
+    impl Problem for Skewed {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            if x[1] < self.fail_below {
+                return Err(EngineError::BadProblem("model error".into()));
+            }
+            self.alpha = x[1];
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn bordered_solve(
+            &mut self,
+            _jac: &[f64],
+            _border: &[f64],
+            rhs: &[f64],
+            sol: &mut [f64],
+        ) -> Result<f64, EngineError> {
+            sol.copy_from_slice(rhs);
+            Ok(skewed(self.alpha))
+        }
+    }
+
+    fn skewed(alpha: f64) -> f64 {
+        if alpha < ZERO { -1.0 } else { 1e-10 }
+    }
+
+    fn run(fail_below: f64) -> (Vec<String>, Vec<SpecialPoint>) {
+        let pt = |alpha: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN, skewed(alpha), f64::NAN],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        // The second point is far enough up that the first trials all lie above fail_below.
+        detect_step(
+            &mut Skewed {
+                alpha: 0.0,
+                fail_below,
+            },
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[pt(0.0), pt(0.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        (w, sp)
+    }
+
+    #[test]
+    fn a_search_that_creeps_is_finished_by_bisection() {
+        let (w, sp) = run(-1.0);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(sp.len(), 1);
+        let a = sp[0].point.alpha;
+        assert!((a - ZERO).abs() < 1e-8, "{a}");
+    }
+
+    #[test]
+    fn a_search_that_ends_on_a_wide_bracket_says_so() {
+        // Every trial of regula falsi stays above 0.04; the first bisection step goes below
+        // and fails, so the point stays far from the zero.
+        let (w, sp) = run(0.04);
+        assert_eq!(sp.len(), 1);
+        assert!(sp[0].point.alpha > 0.04);
+        assert_eq!(
+            w,
+            vec!["the search for BP between points 0 and 1 did not converge".to_string()]
         );
     }
 }
