@@ -275,6 +275,9 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             list = testCase.one(st, "pc-slider-target-1");
             testCase.verifyEqual(string(list.Value), "p:c");
             s = testCase.one(st, "pc-slider-1");
+            s.ValueChangingFcn(s, struct("Value", 0.4));
+            tbl = testCase.one(st, "pc-td-table");
+            testCase.verifyEqual(string(tbl.Data{1, 2}), "-0.4", "during the drag");
             s.ValueChangedFcn(s, struct("Value", 0.5));
             tbl = testCase.one(st, "pc-td-table");
             testCase.verifyEqual(string(tbl.Data{1, 2}), "-0.5");
