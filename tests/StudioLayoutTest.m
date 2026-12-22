@@ -685,6 +685,20 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(line.Text, "stable"), line.Text);
         end
 
+        function aTabClickAfterTheDeleteOfThePlaneDoesNothing(testCase)
+            [st, p] = testCase.open(testCase.Two);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            delete(p);
+            testCase.verifyEmpty(tabs.SelectionChangedFcn);
+        end
+
+        function aCaseNamesTheParameterItCannotStore(testCase)
+            st = testCase.open("par for=2,b=1" + newline + "x'=for-x*b" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            testCase.push(st, "pc-case-add");
+            testCase.verifySubstring(st.Status, "not stored: for.");
+        end
+
         function theNameAtALowerCornerIsClearOfTheType(testCase)
             [st, p] = testCase.open("x'=x*(1-y)" + newline + "y'=y*(x-1)" + newline ...
                 + "init x=2,y=1" + newline + "done" + newline);

@@ -735,6 +735,8 @@ classdef Studio < handle
                     end
                     app.Plane = [];
                     app.detachRunner();
+                    % The tabs stay, their callback was the plane's.
+                    app.Ui.PlaneTabs.SelectionChangedFcn = [];
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
@@ -1550,6 +1552,14 @@ classdef Studio < handle
                 return
             end
             if ~isempty(app.Plane) && isvalid(app.Plane)
+                % A case is a struct of the parameter values, so a name that
+                % MATLAB keeps for itself has no field in it.
+                names = app.Plane.Model.Parameters;
+                lost = names(~arrayfun(@isvarname, names));
+                if ~isempty(lost)
+                    text = text + " A MATLAB keyword cannot name a value of a case, " ...
+                        + "so these are not stored: " + strjoin(lost, ", ") + ".";
+                end
                 app.Plane.say(text);
             end
             app.setStatus(text);
