@@ -499,13 +499,11 @@ classdef ModelEditor < handle
                 app.Ui.Problems.RowHeight = {"1x", 0};
                 app.Ui.Problems.RowSpacing = 0;
                 % An empty list takes no room from the tabs.
-                app.Ui.Root.RowHeight(3:4) = {64 * ~isempty(items), 40};
+                app.Ui.Root.RowHeight{3} = 64 * ~isempty(items);
             else
                 app.Ui.Problems.RowHeight = {44, "fit"};
                 app.Ui.Problems.RowSpacing = 4;
-                % The status is one or two lines here, so it takes only
-                % those and the tabs above keep their height.
-                app.Ui.Root.RowHeight(3:4) = {"fit", "fit"};
+                app.Ui.Root.RowHeight{3} = "fit";
             end
         end
 
@@ -560,7 +558,8 @@ classdef ModelEditor < handle
             % Build the editor into the model panel of the Studio window.
             host = app.Studio.claim("Model", app);
             root = host.Grid;
-            root.RowHeight = {"1x", 64, 0, 40};
+            % The status row fits its text, which can hold a long file path.
+            root.RowHeight = {"1x", 64, 0, "fit"};
             ui = struct();
 
             ui.Group = host.Tabs;
@@ -593,7 +592,9 @@ classdef ModelEditor < handle
 
             t = uigridlayout(ui.Tabs.Table, [3 3]);
             t.ColumnWidth = {"1.6x", "1x", "1x"};
-            t.RowHeight = {22, "1x", 28};
+            t.RowHeight = {18, "1x", 24};
+            t.RowSpacing = 2;
+            t.Padding = [4 4 4 4];
             defs = {"States", "States", ...
                     {'Name', 'Rhs', 'Init'}, {'char', 'char', 'numeric'}; ...
                 "Params", "Parameters", ...
