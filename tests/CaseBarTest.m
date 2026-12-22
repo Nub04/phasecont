@@ -292,6 +292,40 @@ classdef CaseBarTest < matlab.unittest.TestCase
             testCase.verifyEmpty(bar.cases());
         end
 
+        function aChoiceThatFailsLeavesTheButtonsAsTheyWere(testCase)
+            fig = uifigure(Visible = "off");
+            testCase.addTeardown(@() delete(fig));
+            bar = phasecont.app.CaseBar(uigridlayout(fig, [1 1]), ...
+                @() testCase.Present, @(v) noValues(), @(t) testCase.say(t));
+            testCase.add(fig, struct("a", 1));
+            testCase.add(fig, struct("a", 2));
+            press(fig, 1);
+            testCase.verifySubstring(testCase.Said(end), "no values here");
+            testCase.verifyEqual(current(fig), [false true]);
+            testCase.verifyNumElements(bar.cases(), 2);
+        end
+
+        function aModelWithoutParametersGreysEveryCase(testCase)
+            [bar, fig] = testCase.makeBar();
+            testCase.add(fig, struct("a", 1));
+            testCase.Chosen = {};
+            bar.setModelNames(strings(1, 0));
+            press(fig, 1);
+            testCase.verifyEmpty(testCase.Chosen);
+            testCase.verifyEqual(current(fig), false);
+        end
+
+        function aTickKeepsTheTextFieldWhereItIs(testCase)
+            [bar, fig] = testCase.makeBar();
+            testCase.add(fig, struct("a", 1));
+            menu(fig, 1, "Rename");
+            field = findall(fig, "Tag", "pc-case-field");
+            row = field.Parent;
+            bar.markCurrent(struct("a", 2));
+            testCase.verifyTrue(isvalid(row));
+            testCase.verifyEqual(field.Parent, row);
+        end
+
         function aDeletedBarRaisesNothingFromItsCallbacks(testCase)
             [bar, fig] = testCase.makeBar();
             testCase.add(fig, struct("a", 1));

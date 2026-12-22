@@ -56,7 +56,8 @@ classdef CaseBar < handle
         Buttons = gobjects(1, 0)
         NextId = 1
         Base = []
-        % The parameter names of the model, or [] while none were given.
+        % The parameter names of the model (a string row, which may be
+        % empty), or [] while none were given.
         ModelNames = []
         Present = []
         % The buttons in each row, and the width it was made for.
@@ -235,10 +236,12 @@ classdef CaseBar < handle
                 return
             end
             obj.closeField();
+            % The click turned the state button over: show the true state
+            % before the choice, which can fail.
+            obj.refresh();
             if bitand(obj.Flags(k), obj.Greyed)
                 missing_ = setdiff(string(fieldnames(obj.Values{k})).', ...
                     obj.ModelNames, "stable");
-                obj.refresh();
                 obj.say("The case """ + obj.Names(k) + """ sets " ...
                     + strjoin(missing_, ", ") + ", which this model does not have.");
                 return
@@ -394,7 +397,7 @@ classdef CaseBar < handle
             for k = 1:numel(obj.Names)
                 v = obj.Values{k};
                 own = string(fieldnames(v)).';
-                grey = ~isempty(obj.ModelNames) && ~all(ismember(own, obj.ModelNames));
+                grey = isstring(obj.ModelNames) && ~all(ismember(own, obj.ModelNames));
                 now = obj.Present;
                 on = ~grey && ~isempty(own) && ~isempty(now) && all(isfield(now, own));
                 for n = own
@@ -474,7 +477,7 @@ classdef CaseBar < handle
             end
             renaming = bitand(obj.Flags, obj.Renaming) ~= 0;
             key = [plan, {renaming, strlength(obj.Names)}];
-            if isequal(key, obj.Plan) && ~any(renaming)
+            if isequal(key, obj.Plan)
                 return
             end
             obj.Plan = key;
