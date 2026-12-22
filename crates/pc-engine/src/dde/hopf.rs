@@ -302,6 +302,9 @@ struct HopfProblem<'a> {
     /// Evaluations at `kappa > 0` where the roots failed or there was not exactly one
     /// critical root.
     hh_lost: usize,
+    /// The linearization and the field of the last evaluation that succeeded, after the bits
+    /// of what they depend on: the states and the two free parameters.
+    last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
 }
 
 impl HopfProblem<'_> {
@@ -467,14 +470,32 @@ impl Problem for HopfProblem<'_> {
 
     fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
         let n = self.n;
-        let (p, lin) = self.lin_at(x)?;
-        let g = field(self.m, &x[..n], &p)?;
+        // The Jacobian moves a, b and kappa too, which the linearization and the field do not
+        // read.
+        let key = || {
+            x[..n]
+                .iter()
+                .chain([&x[3 * n], &x[3 * n + 2]])
+                .map(|v| v.to_bits())
+        };
+        if !self
+            .last
+            .as_ref()
+            .is_some_and(|l| l.0.iter().copied().eq(key()))
+        {
+            let (p, lin) = self.lin_at(x)?;
+            let g = field(self.m, &x[..n], &p)?;
+            self.last = Some((key().collect(), lin, g));
+        }
+        let Some((_, lin, g)) = &self.last else {
+            unreachable!("filled above")
+        };
         let (a, b) = (&x[n..2 * n], &x[2 * n..3 * n]);
         let kappa = x[3 * n + 1];
-        let (r, s) = rs_matrices(&lin, kappa);
+        let (r, s) = rs_matrices(lin, kappa);
         let (ra, sb) = (matvec(&r, a, n), matvec(&s, b, n));
         let (sa, rb) = (matvec(&s, a, n), matvec(&r, b, n));
-        out[..n].copy_from_slice(&g);
+        out[..n].copy_from_slice(g);
         for i in 0..n {
             out[n + i] = ra[i] - kappa * sb[i];
             out[2 * n + i] = sa[i] + rb[i];
@@ -739,6 +760,7 @@ fn run_hopf(
         hh: extras.hh,
         hh_unrefined: 0,
         hh_lost: 0,
+        last: None,
     };
     // Newton at fixed a2 on the square system: the Jacobian without its last column.
     let ns = 3 * n + 2;
@@ -1047,6 +1069,7 @@ mod tests {
             hh: None,
             hh_unrefined: 0,
             hh_lost: 0,
+            last: None,
         };
         let x = [1.0, 1.0, 0.0, r, r * r, 1.0];
         let mut f = [0.0; 5];
