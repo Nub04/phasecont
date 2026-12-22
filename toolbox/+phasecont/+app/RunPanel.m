@@ -75,6 +75,9 @@ classdef RunPanel < handle
     %   is not a start: the run that made the branch is loaded and repeated
     %   with the Switch. A point of a cycle branch offers HOM.
     %   The codim-2 labels of a curve start nothing.
+    %   A dotted line marks the present value of the parameter on the x axis
+    %   (Tag pc-diagram-now). The button Diagram of a slider row under the
+    %   plane runs both directions of an equilibrium branch here.
     %
     % Methods (what a click does)
     %   setSeed, useSelection, setState, setType, setFree, setFree2,
@@ -170,6 +173,10 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        % The direction of the run that follows the one that goes (follow),
+        % or empty, and the summary of the run before it.
+        Queue = []
+        Earlier (1,1) string = ""
         RunCount (1,1) double = 0
     end
 
@@ -536,6 +543,7 @@ classdef RunPanel < handle
             end
             % Say so before the engine is asked: a timer tick can run inside
             % the cancel and end the run, and its status must come last.
+            obj.Queue = [];
             run = obj.Current;
             obj.setStatus("Cancelling the run.");
             obj.Ui.Cancel.Enable = "off";
@@ -761,6 +769,64 @@ classdef RunPanel < handle
             if ~isempty(pt)
                 obj.setSeed(pt);
             end
+        end
+
+        function follow(obj, pt, name, bounds)
+            % follow(OBJ, PT, NAME, [LO HI]) runs the equilibrium branch
+            % from the Point PT in the parameter NAME between the bounds,
+            % with Direction +1 and then -1 (the button Diagram of a slider
+            % row). The fields of the Run tab show what runs; the other
+            % options are emptied, so they take their defaults. cancel ends
+            % both runs.
+            obj.requireIdle();
+            obj.setSeed(pt);
+            obj.setType("EP");
+            obj.setFree(name);
+            obj.setDirection(1);
+            obj.setBounds(bounds);
+            obj.setSteps([]);
+            obj.setSwitch("");
+            obj.setMore("");
+            obj.Earlier = "";
+            % Before start: a short run can end inside it, when the timer
+            % gets its first tick there.
+            obj.Queue = -1;
+            try
+                obj.start();
+            catch err
+                obj.Queue = [];
+                rethrow(err);
+            end
+        end
+
+        function markNow(obj)
+            % A line at the present value of the parameter on the x axis of
+            % the diagram, when the diagram has something drawn.
+            if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes) ...
+                    || isempty(obj.Studio) || ~isvalid(obj.Studio)
+                return
+            end
+            ax = obj.Ui.Axes;
+            delete(findobj(ax, "Tag", "pc-diagram-now"));
+            plane = obj.Studio.Plane;
+            % While a session opens, this panel is still the one of the old
+            % model; the plane builds a new one after that.
+            if isempty(plane) || ~isvalid(plane) || ~isvalid(obj.Model) || plane.Model ~= obj.Model
+                return
+            end
+            name = obj.DiagramFree;
+            drawn = ~isempty(obj.Drawn);
+            if obj.View ~= "branches"
+                parts = split(obj.View, "|");
+                name = parts(1);
+                drawn = ~isempty(findobj(ax, "-regexp", "Tag", "^pc-diagram-(curve|special)$"));
+            end
+            k = find(obj.Model.Parameters == name, 1);
+            if isempty(k) || ~drawn
+                return
+            end
+            xline(ax, plane.Params(k), ":", Color = [0.80 0.20 0.65], LineWidth = 1.5, ...
+                Tag = "pc-diagram-now", PickableParts = "none", HitTest = "off");
         end
 
         function id = engineIds(obj)
@@ -1498,7 +1564,18 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            obj.setStatus(obj.summary(br, state));
+            text = strip(obj.Earlier + " " + obj.summary(br, state));
+            obj.Earlier = "";
+            obj.setStatus(text);
+            next = obj.Queue;
+            obj.Queue = [];
+            if ~isempty(next) && state ~= "cancelled"
+                % The other direction. A failure here reaches failRun
+                % through the tick.
+                obj.setDirection(next);
+                obj.Earlier = text;
+                obj.start();
+            end
         end
 
         function failRun(obj, err)
@@ -1513,6 +1590,8 @@ classdef RunPanel < handle
             end
             obj.Live = gobjects(0, 1);
             obj.Busy = false;
+            obj.Queue = [];
+            obj.Earlier = "";
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
@@ -1685,6 +1764,7 @@ classdef RunPanel < handle
             ax.ColorOrderIndex = 1;
             if obj.View ~= "branches"
                 obj.drawPlane();
+                obj.markNow();
                 return
             end
             drawn = 0;
@@ -1707,6 +1787,7 @@ classdef RunPanel < handle
                 ax.XLimMode = "auto";
                 ax.YLimMode = "auto";
             end
+            obj.markNow();
         end
 
         function drawSeedMark(obj)

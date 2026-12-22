@@ -61,6 +61,15 @@ classdef PhasePlane < handle
     % trajectories and equilibria, because they belong to the old values.
     % Both redraw the field and the nullclines.
     %
+    % Sliders (phasecont.app.SliderStrip). Rows under the start row move a
+    % parameter, an initial value or T while the plot follows. A parameter
+    % acts as an edit in the table; an initial value computes the run from
+    % the start values again. The button Diagram of a parameter row follows
+    % the picked equilibrium over the range of the slider, both ways.
+    %
+    % Time tab (phasecont.app.TimeView). The variables of the runs against
+    % t (n on a map). A one-variable ODE opens on it.
+    %
     % Fit. The button sets the window (and the z range) to the runs and
     % equilibria on screen with a margin of 5%. A run that stopped early
     % counts only until it leaves a box ten times the present window.
@@ -233,6 +242,9 @@ classdef PhasePlane < handle
         % Called after each solve of rerunItems, where a callback of the
         % window can run; for the tests of an edit that comes in there.
         RerunHook = []
+        % Seconds one step of a slider drag may spend computing
+        % trajectories. The rest are computed when the slider is let go.
+        DragBudget (1,1) double = 0.08
     end
 
     properties (Access = private)
@@ -271,8 +283,13 @@ classdef PhasePlane < handle
         UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
         AspectSet (1,1) logical = false
-        % The Time tab (a phasecont.app.TimeView).
+        % The Time tab (a phasecont.app.TimeView) and the slider rows (a
+        % phasecont.app.SliderStrip).
         Times = []
+        Sliders = []
+        % The trajectories of the last Run from the start values, which a
+        % drag of an initial value computes again.
+        InitialRuns (1,:) cell = cell(1, 0)
     end
 
     properties (Constant, Access = private)
@@ -3615,6 +3632,7 @@ classdef PhasePlane < handle
 
             app.Ui = ui;
             app.Axes = ax;
+            app.Sliders = phasecont.app.SliderStrip(app);
             app.fitStrip();
             app.Studio.applyLayout();
         end
@@ -3730,11 +3748,7 @@ classdef PhasePlane < handle
             ui.YDrop.Items = vars;
             ui.YDrop.Value = vars{app.YIndex};
             T = app.runTime();
-            if isempty(T)
-                ui.TField.Value = '';
-            else
-                ui.TField.Value = sprintf('%.12g', T);
-            end
+            app.showT();
             isDefault = isempty(app.T) && ~isempty(T);
             if isDefault
                 tip = sprintf("T = %g is the default: the model sets no @ total. Type your own value.", T);
@@ -3746,11 +3760,6 @@ classdef PhasePlane < handle
             ui.TField.Tooltip = char(tip);
             ui.TLabel.Tooltip = char(tip);
             ui.TMark.Tooltip = char(tip);
-            ui.TMark.Visible = isDefault;
-            ui.TRow.ColumnWidth = {"1x", "fit", 28, 28};
-            if ~isDefault
-                ui.TRow.ColumnWidth{2} = 0;
-            end
             ui.THalf.Enable = ~isempty(T);
             ui.TDouble.Enable = ~isempty(T);
             if m.IsMap
@@ -3857,6 +3866,54 @@ classdef PhasePlane < handle
             ui.Status.Text = char(app.Status);
             ui.Status.Tooltip = char(app.Status);
             app.fitRows();
+            app.followValues();
+        end
+
+        function showT(app)
+            % The T box and the mark of the default.
+            ui = app.Ui;
+            T = app.runTime();
+            if isempty(T)
+                ui.TField.Value = '';
+            else
+                ui.TField.Value = sprintf('%.12g', T);
+            end
+            isDefault = isempty(app.T) && ~isempty(T);
+            ui.TMark.Visible = isDefault;
+            ui.TRow.ColumnWidth = {"1x", "fit", 28, 28};
+            if ~isDefault
+                ui.TRow.ColumnWidth{2} = 0;
+            end
+        end
+
+        function showValues(app)
+            % The controls that hold values, for a step of a slider drag;
+            % refreshControls does the rest of them too.
+            ui = app.Ui;
+            if ~isequal(ui.ParamTable.Data.Value, app.Params)
+                ui.ParamTable.Data.Value = app.Params;
+            end
+            others = app.offAxes();
+            if app.View ~= "line" && ~isempty(others)
+                others = setdiff(1:numel(app.Slice), [app.XIndex app.YIndex], "stable");
+                if ~isequaln(ui.SliceTable.Data.Value, app.Slice(others))
+                    ui.SliceTable.Data.Value = app.Slice(others);
+                end
+            end
+            app.refreshStart();
+            app.showT();
+            app.followValues();
+        end
+
+        function followValues(app)
+            % The sliders and the line on the diagram follow the values.
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.sync();
+            end
+            if ~isempty(app.Studio) && isvalid(app.Studio) ...
+                    && ~isempty(app.Studio.Runner) && isvalid(app.Studio.Runner)
+                app.Studio.Runner.markNow();
+            end
         end
 
     end
@@ -3926,6 +3983,139 @@ classdef PhasePlane < handle
             else
                 tr = app.integrateFrom(x0);
             end
+            app.InitialRuns = num2cell(tr);
+        end
+
+        function dragParameter(app, name, value, release)
+            % One step of the slider of parameter NAME. A step computes the
+            % runs again for DragBudget seconds and leaves the equilibria
+            % found by click; with RELEASE it is editParameter, which does
+            % all of them.
+            if release
+                app.editParameter(name, value);
+                return
+            end
+            app.requireStudioIdle();
+            app.Params(app.parameterIndex(name)) = value;
+            app.Moved = [];
+            app.showValues();
+            app.redrawBackground();
+            app.drawMoved();
+            app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("params"));
+            app.updateEquilibria(false);
+            res = app.rerunItems(false, app.DragBudget);
+            if res.Stale
+                return
+            end
+            app.redrawItems();
+            text = app.rerunText(res);
+            if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+                text = text + " The equilibria found by click follow when you let go.";
+            end
+            app.setStatus(app.Status + text);
+        end
+
+        function dragStart(app, name, value)
+            % One step of the slider of the start value of NAME: the run
+            % from the start values is computed again, or drawn when there
+            % is none. A state off the plane redraws what depends on it.
+            app.requireStudioIdle();
+            idx = app.variableIndex(name);
+            app.Slice(idx) = value;
+            app.Moved = [];
+            app.showValues();
+            app.setStatus(sprintf("Start value %s = %.6g.", name, value));
+            if any(app.offAxes() == idx)
+                app.redrawBackground();
+                app.setStatus(app.Status + app.tellPanels("slice"));
+                app.updateEquilibria(false);
+            end
+            missing = find(isnan(app.Slice));
+            if ~isempty(missing)
+                app.setStatus(sprintf("Start value %s = %.6g. ", name, value) ...
+                    + missingMessage(app.Model.Variables(missing)));
+                return
+            end
+            app.rerunInitial();
+        end
+
+        function dragT(app, value, release)
+            % One step of the slider of T (N on a map), within DragBudget
+            % seconds, or with RELEASE all the runs.
+            app.requireStudioIdle();
+            name = "T";
+            if app.Model.IsMap
+                name = "N";
+                value = min(app.MaxIterates, max(1, round(value)));
+            end
+            app.T = value;
+            app.showValues();
+            budget = app.DragBudget;
+            if release
+                budget = Inf;
+            end
+            res = app.rerunItems(false, budget);
+            if res.Stale
+                return
+            end
+            app.redrawItems();
+            app.setStatus(sprintf("%s = %.6g.", name, value) + app.rerunText(res));
+        end
+
+        function tf = jobBusy(app)
+            % True while a run, ensemble, fit or replay holds the window.
+            tf = ~isempty(app.Studio) && isvalid(app.Studio) && app.Studio.Busy;
+        end
+
+        function say(app, text)
+            % Put TEXT on the status line of the plane.
+            app.setStatus(text);
+        end
+
+        function why = noDiagram(app)
+            % Why the Diagram button cannot work on this model, or "".
+            why = "";
+            if app.Model.IsDelay
+                why = "A diagram of a delay model needs Roots: start the run in the Run tab.";
+            elseif ~app.Model.Autonomous
+                why = "A diagram needs an autonomous model, and this model uses t.";
+            elseif app.View == "cobweb"
+                why = "The cobweb view has no Points list: start the run in the Run tab.";
+            end
+        end
+
+        function diagramFrom(app, name, bounds)
+            % diagramFrom(APP, NAME, [FROM TO]) follows an equilibrium in
+            % parameter NAME, first one way and then the other, through the
+            % Run panel and shows the diagram (the button Diagram of a
+            % slider row). The equilibrium is the one picked in the Points
+            % list, or the only one there.
+            app.requireStudioIdle();
+            why = app.noDiagram();
+            if why ~= ""
+                error("phasecont:app:noDiagram", "%s", why);
+            end
+            value = app.Params(app.parameterIndex(name));
+            pt = app.SelectedPoint;
+            if isempty(pt) && isscalar(app.AutoEquilibria)
+                pt = app.AutoEquilibria;
+            end
+            text = "";
+            if isempty(pt) && isempty(app.AutoEquilibria)
+                text = "There is no equilibrium in the Points list to start the diagram from.";
+            elseif isempty(pt)
+                text = "Pick the equilibrium to start from in the Points list, then press Diagram.";
+            elseif value < bounds(1) || value > bounds(2)
+                text = sprintf("%s = %.6g is outside the range from %.6g to %.6g. Widen the range, then press Diagram.", ...
+                    name, value, bounds);
+            end
+            if text ~= ""
+                app.setStatus(text);
+                app.Studio.setStatus(text);
+                return
+            end
+            app.Studio.show("Diagram");
+            app.Studio.Runner.follow(pt, name, bounds);
         end
 
         function editT(app, value)
@@ -3978,8 +4168,8 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + app.rerunText(res));
         end
 
-        function out = rerunItems(app, withPoints)
-            % OUT = rerunItems(APP, WITHPOINTS) computes every trajectory
+        function out = rerunItems(app, withPoints, budget)
+            % OUT = rerunItems(APP, WITHPOINTS, BUDGET) computes every trajectory
             % again from its own start, with the parameters and T of now and
             % its own direction. With WITHPOINTS the equilibria are solved
             % again from their old points; one that does not converge is
@@ -3987,16 +4177,26 @@ classdef PhasePlane < handle
             % it: after each solve the call gives up, with OUT.Stale true and
             % nothing written, when the window, the model or the items were
             % changed meanwhile. A job that started (Start of the Run panel,
-            % say) ends it too. The caller draws the items.
+            % say) ends it too. The caller draws the items. With BUDGET
+            % (seconds, default Inf) it stops after the first item that
+            % ends past it, and OUT.Left counts the items not computed.
+            if nargin < 3
+                budget = Inf;
+            end
+            t0 = tic;
             app.Generation = app.Generation + 1;
             mine = app.Generation;
             m = app.Model;
             out = struct("Stale", false, "Redrawn", 0, "Stopped", 0, "Solved", 0, ...
-                "Lost", 0, "Failed", 0, "Error", "", "Removed", 0);
+                "Lost", 0, "Failed", 0, "Error", "", "Removed", 0, "Left", 0);
             at = find(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
                 || (withPoints && isa(c, "phasecont.Point")), app.Items));
             k = 1;
             while k <= numel(at)
+                if k > 1 && toc(t0) > budget
+                    out.Left = numel(at) - k + 1;
+                    return
+                end
                 old = app.Items{at(k)};
                 new = [];
                 failure = "";
@@ -4025,6 +4225,7 @@ classdef PhasePlane < handle
                 if failure == "" && ~isempty(new)
                     app.Items{at(k)} = new;
                     if isRun
+                        app.replaceInitial(old, new);
                         out.Redrawn = out.Redrawn + 1;
                         out.Stopped = out.Stopped + (new.Stop ~= "End");
                     else
@@ -4378,10 +4579,61 @@ classdef PhasePlane < handle
             end
         end
 
-        function new = recompute(app, old)
+        function replaceInitial(app, old, new)
+            % The record of the runs from the start values follows a rerun.
+            for j = 1:numel(app.InitialRuns)
+                if app.InitialRuns{j} == old
+                    app.InitialRuns{j} = new;
+                end
+            end
+        end
+
+        function rerunInitial(app)
+            % The runs of the last Run from the start values that are still
+            % there, from the start values of now, each in its own
+            % direction; a new Run when there is none. Like rerunItems it
+            % gives up when a callback changed the plane during a solve.
+            held = cell(1, 0);
+            for j = 1:numel(app.InitialRuns)
+                if any(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == app.InitialRuns{j}, app.Items))
+                    held{end+1} = app.InitialRuns{j}; %#ok<AGROW>
+                end
+            end
+            app.InitialRuns = held;
+            if isempty(held)
+                app.runInitial();
+                return
+            end
+            app.Generation = app.Generation + 1;
+            mine = app.Generation;
+            m = app.Model;
+            x0 = app.Slice;
+            note = "";
+            for k = 1:numel(held)
+                old = held{k};
+                new = app.recompute(old, x0);
+                if isvalid(app) && ~isempty(app.RerunHook)
+                    app.RerunHook();
+                end
+                if ~isvalid(app) || app.Generation ~= mine || ~isvalid(m) || app.Model ~= m || app.jobBusy()
+                    return
+                end
+                at = cellfun(@(c) isa(c, "phasecont.Trajectory") && c == old, app.Items);
+                app.Items{find(at, 1)} = new;
+                app.replaceInitial(old, new);
+                if new.Stop ~= "End"
+                    note = " A run stopped early (" + new.Stop + ").";
+                end
+            end
+            app.redrawItems();
+            app.setStatus(app.Status + note);
+        end
+
+        function new = recompute(app, old, x0)
             % OLD, a Trajectory or a Point of Items, computed with the
-            % parameters and T of now; [] for a point that is not an
-            % equilibrium.
+            % parameters and T of now (a trajectory from X0 when it is
+            % given, else from its own start); [] for a point that is not
+            % an equilibrium.
             new = [];
             m = app.Model;
             if isa(old, "phasecont.Point")
@@ -4402,10 +4654,13 @@ classdef PhasePlane < handle
             ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
+            if nargin < 3
+                x0 = old.X0;
+            end
             if m.IsMap
-                new = phasecont.simulate(m, old.X0, old.TSpan(1) + [0 len], Params = app.Params);
+                new = phasecont.simulate(m, x0, old.TSpan(1) + [0 len], Params = app.Params);
             else
-                new = phasecont.simulate(m, old.X0, old.TSpan(1) + [0 sign(diff(old.TSpan)) * len], ...
+                new = phasecont.simulate(m, x0, old.TSpan(1) + [0 sign(diff(old.TSpan)) * len], ...
                     Params = app.Params, Hmax = len / app.HmaxDivisor);
             end
         end
@@ -4439,6 +4694,10 @@ classdef PhasePlane < handle
             if res.Removed > 0
                 text = text + " A job started, so " + counted(res.Removed, "item", "items") ...
                     + " with the old values were removed.";
+            end
+            if res.Left > 0
+                text = text + " " + counted(res.Left, "run", "runs") ...
+                    + " still to compute: that happens when you let go.";
             end
         end
 

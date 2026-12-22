@@ -1,0 +1,455 @@
+classdef SliderStrip < handle
+    % The slider rows under the start row of the phase plane in
+    % phasecont.app.Studio. phasecont.app.PhasePlane builds one for its
+    % window and calls sync whenever a value it holds may have changed.
+    %
+    % One row at first, up to three (+ adds one, - removes it). A row has
+    % the list of targets (the parameters, the initial value of each state
+    % as "x(0)", and T, or N on a map), the two ends of its range, the
+    % slider, the value, and on a parameter row the button Diagram. The
+    % range is what the slider covers and the bounds of Diagram; editing it
+    % changes no result. A value from outside the range (typed, or set
+    % elsewhere) widens it.
+    %
+    % While the thumb moves, each step computes the plane again
+    % (dragParameter, dragStart, dragT of the plane). A move that comes in
+    % during a step only stores its value, so the step that goes takes the
+    % newest one when it is done, and the last value is never lost. A
+    % dragged value is rounded to a step of about 1/500 of the range.
+    %
+    % Graphics tags, with the number of the row: pc-slider-<row>,
+    % pc-slider-target-<row>, pc-slider-from-<row>, pc-slider-to-<row>,
+    % pc-slider-value-<row>, pc-slider-diagram-<row>,
+    % pc-slider-remove-<row>, and pc-slider-add on the first row.
+
+    properties (Access = private)
+        Plane
+        % The grid with one row per slider row, itself a row of the strip.
+        Grid
+        % The controls of each row.
+        Ui = struct([])
+        % What each row moves: "p:<name>", "s:<name>" or "t".
+        Codes (1,:) string = strings(1, 0)
+        % [from to] of each row, NaN for a row without a range yet.
+        Ranges (:,2) double = zeros(0, 2)
+        % The value each row showed last, to see that it changed.
+        Last (1,:) double = zeros(1, 0)
+        % The model the targets belong to.
+        Model = []
+        % The move that waits to be computed: the row (0 for none) and its value.
+        NextRow (1,1) double = 0
+        NextValue (1,1) double = 0
+        % The bits Moving (a step is being computed) and Release (the thumb
+        % was let go and that has not been computed yet).
+        State (1,1) uint8 = 0
+    end
+
+    properties (Constant, Access = private)
+        Moving = uint8(1)
+        Release = uint8(2)
+        MaxRows = 3
+        RowHeight = 26
+        RowSpacing = 2
+    end
+
+    methods
+        function obj = SliderStrip(plane)
+            arguments
+                plane (1,1) phasecont.app.PhasePlane
+            end
+            obj.Plane = plane;
+            g = plane.stripGrid();
+            obj.Grid = uigridlayout(g, [1 1], Padding = [0 0 0 0]);
+            obj.Grid.Layout.Row = numel(g.RowHeight) + 1;
+            obj.Grid.RowSpacing = obj.RowSpacing;
+            g.RowHeight{obj.Grid.Layout.Row} = obj.RowHeight;
+            obj.reset();
+        end
+
+        function sync(obj)
+            % Show the values that the plane holds now.
+            if isempty(obj.Grid) || ~isvalid(obj.Grid)
+                return
+            end
+            if ~isequal(obj.Model, obj.Plane.Model)
+                obj.reset();
+                return
+            end
+            for k = 1:numel(obj.Codes)
+                v = obj.valueOf(obj.Codes(k));
+                % Only a new value widens: a range the user set stays.
+                if isfinite(v) && ~isequal(v, obj.Last(k))
+                    obj.widen(k, v);
+                end
+                obj.Last(k) = v;
+                obj.showRow(k);
+            end
+        end
+    end
+
+    methods (Access = private)
+        function reset(obj)
+            % One row, on the first target of the model of now.
+            obj.Model = obj.Plane.Model;
+            codes = obj.targets();
+            obj.Codes = strings(1, 0);
+            obj.Ranges = zeros(0, 2);
+            obj.Last = zeros(1, 0);
+            obj.NextRow = 0;
+            obj.append(codes(1));
+            obj.build();
+        end
+
+        function append(obj, code)
+            v = obj.valueOf(code);
+            obj.Codes(end+1) = code;
+            obj.Ranges(end+1, :) = obj.rangeFor(code, v);
+            obj.Last(end+1) = v;
+        end
+
+        function [codes, labels] = targets(obj)
+            m = obj.Model;
+            params = reshape(m.Parameters, 1, []);
+            vars = reshape(m.Variables, 1, []);
+            codes = ["p:" + params, "s:" + vars, "t"];
+            name = "T";
+            if m.IsMap
+                name = "N";
+            end
+            if any(params == name)
+                name = name + " (time)";
+            end
+            labels = [params, vars + "(0)", name];
+        end
+
+        function v = valueOf(obj, code)
+            % The value the plane holds for CODE, NaN for one not given.
+            p = obj.Plane;
+            if code == "t"
+                v = p.runTime();
+                if isempty(v)
+                    v = NaN;
+                end
+            elseif startsWith(code, "p:")
+                v = p.Params(obj.Model.Parameters == extractAfter(code, 2));
+            else
+                v = p.Slice(obj.Model.Variables == extractAfter(code, 2));
+            end
+        end
+
+        function r = rangeFor(obj, code, v)
+            if code == "t"
+                if isnan(v)
+                    r = [NaN NaN];
+                elseif obj.Model.IsMap
+                    r = [1 max(2, 2 * v)];
+                else
+                    r = [v / 100, 2 * v];
+                end
+            elseif isnan(v)
+                r = [-1 1];
+            else
+                r = v + max(1, abs(v)) * [-1 1];
+            end
+        end
+
+        function widen(obj, k, v)
+            r = obj.Ranges(k, :);
+            if any(isnan(r))
+                obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
+                return
+            end
+            if v < r(1)
+                r(1) = v;
+            end
+            if v > r(2)
+                r(2) = v;
+                if obj.Codes(k) == "t"
+                    % Room to go on: T doubles past the end.
+                    r(2) = 2 * v;
+                end
+            end
+            obj.Ranges(k, :) = r;
+        end
+
+        function build(obj)
+            % Make the rows again from Codes. Each row is a grid of its
+            % own with the target list in column 1.
+            delete(obj.Grid.Children);
+            n = numel(obj.Codes);
+            obj.Grid.RowHeight = repmat({obj.RowHeight}, 1, n);
+            [codes, labels] = obj.targets();
+            ui = struct([]);
+            for k = 1:n
+                row = uigridlayout(obj.Grid, [1 7], Padding = [0 0 0 0]);
+                row.Layout.Row = k;
+                row.RowHeight = {"1x"};
+                row.ColumnWidth = {86, 52, "1x", 52, 66, 62, 24};
+                row.ColumnSpacing = 4;
+                ui(k).Target = uidropdown(row, Items = cellstr(labels), ItemsData = cellstr(codes), ...
+                    Value = char(obj.Codes(k)), Tag = "pc-slider-target-" + k, ...
+                    Tooltip = "What the slider moves: a parameter, an initial value or the integration time.", ...
+                    ValueChangedFcn = @(src, ~) obj.pickTarget(k, string(src.Value)));
+                ui(k).From = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
+                    Tag = "pc-slider-from-" + k, ...
+                    Tooltip = "Lower end of the slider, and the lower bound of Diagram.", ...
+                    ValueChangedFcn = @(~, ~) obj.rangeEdited(k));
+                ui(k).Slider = uislider(row, Tag = "pc-slider-" + k, ...
+                    MajorTicks = [], MinorTicks = [], ...
+                    ValueChangingFcn = @(~, ev) obj.move(k, ev.Value, false), ...
+                    ValueChangedFcn = @(~, ev) obj.move(k, ev.Value, true));
+                ui(k).To = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
+                    Tag = "pc-slider-to-" + k, ...
+                    Tooltip = "Upper end of the slider, and the upper bound of Diagram.", ...
+                    ValueChangedFcn = @(~, ~) obj.rangeEdited(k));
+                ui(k).Value = uieditfield(row, "numeric", AllowEmpty = "on", Value = [], ...
+                    Tag = "pc-slider-value-" + k, Tooltip = "The value now. Type one to set it.", ...
+                    ValueChangedFcn = @(src, ~) obj.typed(k, src.Value));
+                ui(k).Value.FontWeight = "bold";
+                ui(k).Diagram = uibutton(row, Text = "Diagram", Tag = "pc-slider-diagram-" + k, ...
+                    ButtonPushedFcn = @(~, ~) obj.diagram(k));
+                if k == 1
+                    ui(k).Edit = uibutton(row, Text = "+", Tag = "pc-slider-add", ...
+                        Tooltip = "Add a slider (up to three).", ...
+                        ButtonPushedFcn = @(~, ~) obj.addRow());
+                else
+                    ui(k).Edit = uibutton(row, Text = "-", Tag = "pc-slider-remove-" + k, ...
+                        Tooltip = "Remove this slider.", ...
+                        ButtonPushedFcn = @(~, ~) obj.removeRow(k));
+                end
+            end
+            obj.Ui = ui;
+            for k = 1:n
+                obj.showRow(k);
+            end
+        end
+
+        function showRow(obj, k)
+            ui = obj.Ui(k);
+            code = obj.Codes(k);
+            v = obj.Last(k);
+            r = obj.Ranges(k, :);
+            ranged = all(isfinite(r));
+            if ranged
+                ui.From.Value = r(1);
+                ui.To.Value = r(2);
+                % While a move goes the thumb belongs to the mouse.
+                held = bitand(obj.State, obj.Moving) ~= 0;
+                if ~held
+                    ui.Slider.Limits = r;
+                    at = v;
+                    if isnan(at)
+                        at = 0;
+                    end
+                    ui.Slider.Value = min(r(2), max(r(1), at));
+                end
+            else
+                ui.From.Value = [];
+                ui.To.Value = [];
+            end
+            if isnan(v)
+                ui.Value.Value = [];
+            else
+                ui.Value.Value = v;
+            end
+            isParam = startsWith(code, "p:");
+            ui.Diagram.Visible = isParam;
+            if obj.Plane.jobBusy()
+                return
+            end
+            ui.Slider.Enable = ranged;
+            ui.From.Enable = ranged;
+            ui.To.Enable = ranged;
+            if isParam
+                why = obj.Plane.noDiagram();
+                ui.Diagram.Enable = why == "";
+                if why == ""
+                    why = "Follow the picked equilibrium in " + extractAfter(code, 2) ...
+                        + " over the range of this slider, both ways.";
+                end
+                ui.Diagram.Tooltip = char(why);
+            end
+            if k == 1
+                ui.Edit.Enable = numel(obj.Codes) < obj.MaxRows;
+            end
+        end
+
+        function addRow(obj)
+            if numel(obj.Codes) >= obj.MaxRows
+                return
+            end
+            codes = obj.targets();
+            free = codes(~ismember(codes, obj.Codes));
+            if isempty(free)
+                free = codes;
+            end
+            obj.append(free(1));
+            obj.resize();
+        end
+
+        function removeRow(obj, k)
+            obj.Codes(k) = [];
+            obj.Ranges(k, :) = [];
+            obj.Last(k) = [];
+            obj.resize();
+        end
+
+        function resize(obj)
+            obj.build();
+            g = obj.Plane.stripGrid();
+            n = numel(obj.Codes);
+            g.RowHeight{obj.Grid.Layout.Row} = n * obj.RowHeight + (n - 1) * obj.RowSpacing;
+            obj.Plane.fitStrip();
+        end
+
+        function pickTarget(obj, k, code)
+            v = obj.valueOf(code);
+            obj.Codes(k) = code;
+            obj.Ranges(k, :) = obj.rangeFor(code, v);
+            obj.Last(k) = v;
+            obj.showRow(k);
+        end
+
+        function rangeEdited(obj, k)
+            lo = obj.Ui(k).From.Value;
+            hi = obj.Ui(k).To.Value;
+            ok = ~isempty(lo) && ~isempty(hi) && isfinite(lo) && isfinite(hi) && lo < hi ...
+                && (obj.Codes(k) ~= "t" || lo > 0);
+            if ~ok
+                obj.showRow(k);
+                text = "The range of a slider needs from < to.";
+                if obj.Codes(k) == "t"
+                    text = "The range of a time slider needs 0 < from < to.";
+                end
+                obj.Plane.say(text);
+                return
+            end
+            obj.Ranges(k, :) = [lo hi];
+            obj.showRow(k);
+            obj.Plane.say(sprintf("The slider runs from %g to %g.", lo, hi));
+        end
+
+        function typed(obj, k, v)
+            % A value typed in the value box. It widens the range.
+            code = obj.Codes(k);
+            if isempty(v)
+                if startsWith(code, "s:")
+                    obj.guard(@() obj.Plane.setStart(extractAfter(code, 2), []));
+                elseif code == "t"
+                    obj.guard(@() obj.Plane.editT([]));
+                else
+                    obj.showRow(k);
+                end
+                return
+            end
+            if code == "t" && ~(v > 0)
+                obj.showRow(k);
+                obj.Plane.say("Type a positive number for T.");
+                return
+            end
+            if code == "t" && obj.Model.IsMap
+                v = round(v);
+            end
+            obj.compute(k, v, true);
+        end
+
+        function move(obj, k, v, released)
+            % The thumb of row K moved to V, or was let go there.
+            r = obj.Ranges(k, :);
+            if obj.Codes(k) == "t" && obj.Model.IsMap
+                v = max(1, round(v));
+            else
+                v = round(v, -floor(log10((r(2) - r(1)) / 500)));
+                v = min(r(2), max(r(1), v));
+            end
+            obj.compute(k, v, released);
+        end
+
+        function compute(obj, k, v, released)
+            % Store the move and compute it, unless a step goes: the loop of
+            % that step takes the newest one when it is done.
+            obj.NextRow = k;
+            obj.NextValue = v;
+            if released
+                obj.State = bitor(obj.State, obj.Release);
+            end
+            if bitand(obj.State, obj.Moving) ~= 0
+                return
+            end
+            obj.State = bitor(obj.State, obj.Moving);
+            plane = obj.Plane;
+            model = plane.Model;
+            done = onCleanup(@() obj.rest());
+            while obj.NextRow > 0
+                row = obj.NextRow;
+                value = obj.NextValue;
+                release = bitand(obj.State, obj.Release) ~= 0;
+                obj.NextRow = 0;
+                obj.State = bitand(obj.State, bitcmp(obj.Release));
+                try
+                    obj.apply(row, value, release);
+                catch err
+                    % Into the status line: an alert for every step of a
+                    % drag would bury the window.
+                    if isvalid(plane)
+                        plane.say(string(err.message));
+                    end
+                end
+                if ~obj.alive(plane, model)
+                    return
+                end
+                % Show the step and take the moves that came in.
+                drawnow;
+                if ~obj.alive(plane, model)
+                    return
+                end
+            end
+            delete(done);
+            obj.sync();
+        end
+
+        function apply(obj, k, v, release)
+            code = obj.Codes(k);
+            if code == "t"
+                obj.Plane.dragT(v, release);
+            elseif startsWith(code, "p:")
+                obj.Plane.dragParameter(extractAfter(code, 2), v, release);
+            else
+                obj.Plane.dragStart(extractAfter(code, 2), v);
+            end
+        end
+
+        function tf = alive(obj, plane, model)
+            % True while the window, the plane, its model and the rows that
+            % the move began with are still there.
+            tf = isvalid(obj) && isvalid(plane) && isvalid(obj.Grid) ...
+                && isvalid(model) && plane.Model == model;
+        end
+
+        function rest(obj)
+            % The end of a move, however it ended.
+            if isvalid(obj)
+                obj.State = uint8(0);
+                obj.NextRow = 0;
+            end
+        end
+
+        function diagram(obj, k)
+            code = obj.Codes(k);
+            r = obj.Ranges(k, :);
+            obj.guard(@() obj.Plane.diagramFrom(extractAfter(code, 2), r));
+        end
+
+        function guard(obj, action)
+            % Run a callback body; a failure goes to the status line.
+            try
+                action();
+            catch err
+                if isvalid(obj) && isvalid(obj.Plane)
+                    obj.Plane.say(string(err.message));
+                    obj.sync();
+                end
+            end
+        end
+    end
+end
