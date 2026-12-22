@@ -97,6 +97,9 @@ classdef TimeView < handle
                 label = vars(at);
             end
             ylabel(ax, label);
+            % A zoom or pan fixes the limits; new runs are shown whole.
+            ax.XLimMode = "auto";
+            ax.YLimMode = "auto";
             runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             colors = ax.ColorOrder;
             stopped = 0;
@@ -157,7 +160,9 @@ classdef TimeView < handle
                 keys(k) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
                     DisplayName = char(vars(at(k))), Tag = "pc-time-key");
             end
-            legend(ax, keys, cellstr(vars(at)), Location = "northeast", AutoUpdate = "off");
+            % Above the axes, so it never covers a run.
+            legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
+                Orientation = "horizontal", AutoUpdate = "off");
         end
     end
 end

@@ -147,6 +147,32 @@ classdef StudioTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.selected(st), "Time");
         end
 
+        function aZoomedAxesShowsTheWholeOfANewRun(testCase)
+            % A zoom sets fixed limits; left in place they would cut a
+            % longer run off.
+            [st, p] = testCase.open(testCase.Linear);
+            p.setT(2);
+            p.clickAt(1, 1);
+            testCase.choose(st, "Time");
+            ax = findobj(st.Figure, "Tag", "pc-time-axes");
+            ax.XLim = [0 0.5];
+            ax.YLim = [0 0.1];
+            testCase.push(st, "pc-t-double");
+            % The new limits are worked out when the window next draws, so
+            % the modes are what can be read at once.
+            testCase.verifyEqual(string(ax.XLimMode), "auto");
+            testCase.verifyEqual(string(ax.YLimMode), "auto");
+        end
+
+        function theLegendDoesNotCoverTheRuns(testCase)
+            [st, p] = testCase.open(testCase.Linear);
+            p.setT(2);
+            p.clickAt(1, 1);
+            testCase.choose(st, "Time");
+            ax = findobj(st.Figure, "Tag", "pc-time-axes");
+            testCase.verifyEqual(string(ax.Legend.Location), "northoutside");
+        end
+
         function anEmptyTimeTabSaysHowToStart(testCase)
             [st, p] = testCase.open(testCase.Linear);
             testCase.choose(st, "Time");
