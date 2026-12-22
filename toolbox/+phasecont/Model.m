@@ -521,6 +521,9 @@ classdef Model < handle
             text = obj.Source;
             file = obj.File;
             [id, diag, msg] = phasecont.internal.gateway("model_from_ode", char(text));
+            % Frees id when this function ends before obj takes it, by an error or by
+            % Ctrl+C, which a try block does not catch.
+            guard = onCleanup(@() freeUntaken(obj, id));
             d = jsondecode(diag);
             entries = phasecont.Model.toStructs(d.diagnostics);
             if id == 0
@@ -551,54 +554,46 @@ classdef Model < handle
                 phasecont.internal.displayError("phasecont:engine:model", "%s", text);
             end
             aot = phasecont.Model.emptyAotInfo();
-            try
-                % A delay model has no AOT route; use the JIT without a warning.
-                % Only the AOT route needs model_info before the compile (for
-                % delay and recursive); on the others the one call after the
-                % compile gives the same fields, so the load reads it once.
-                isDelay = false;
-                recursive = strings(1, 0);
-                if obj.Evaluator == "aot"
-                    first = jsondecode(phasecont.internal.gateway("model_info", id));
-                    if isfield(first, "delay")
-                        isDelay = logical(first.delay);
-                    end
-                    if isDelay
-                        obj.Evaluator = "jit";
-                    end
-                    % Compiled C does not run recursive calls, so a model that
-                    % reaches a recursive function uses the JIT, with one note
-                    % per model (SPEC 8af-5, F-5).
-                    if isfield(first, "recursive")
-                        recursive = reshape(string(first.recursive), 1, []);
-                    end
+            % A delay model has no AOT route; use the JIT without a warning.
+            % Only the AOT route needs model_info before the compile (for
+            % delay and recursive); on the others the one call after the
+            % compile gives the same fields, so the load reads it once.
+            isDelay = false;
+            recursive = strings(1, 0);
+            if obj.Evaluator == "aot"
+                first = jsondecode(phasecont.internal.gateway("model_info", id));
+                if isfield(first, "delay")
+                    isDelay = logical(first.delay);
                 end
-                noteRecursive = ~isempty(recursive) && obj.Evaluator == "aot";
-                if noteRecursive
+                if isDelay
                     obj.Evaluator = "jit";
                 end
-                if obj.Evaluator == "aot"
-                    [ok, aot] = phasecont.Model.compileAot(id);
-                    if ~ok
-                        obj.Evaluator = "jit";
-                    end
+                % Compiled C does not run recursive calls, so a model that
+                % reaches a recursive function uses the JIT, with one note
+                % per model (SPEC 8af-5, F-5).
+                if isfield(first, "recursive")
+                    recursive = reshape(string(first.recursive), 1, []);
                 end
-                % The AOT build only emits the C text, so after a failed
-                % attempt the JIT is built here like for any other model.
-                if obj.Evaluator ~= "aot"
-                    phasecont.internal.gateway("model_compile", id, ...
-                        sprintf('{"evaluator":"%s"}', obj.Evaluator));
-                end
-                info = jsondecode(phasecont.internal.gateway("model_info", id));
-                % The delay flag does not change across the compile.
-                isDelay = isfield(info, "delay") && logical(info.delay);
-            catch err
-                try
-                    phasecont.internal.gateway("free", id);
-                catch
-                end
-                rethrow(err);
             end
+            noteRecursive = ~isempty(recursive) && obj.Evaluator == "aot";
+            if noteRecursive
+                obj.Evaluator = "jit";
+            end
+            if obj.Evaluator == "aot"
+                [ok, aot] = phasecont.Model.compileAot(id);
+                if ~ok
+                    obj.Evaluator = "jit";
+                end
+            end
+            % The AOT build only emits the C text, so after a failed
+            % attempt the JIT is built here like for any other model.
+            if obj.Evaluator ~= "aot"
+                phasecont.internal.gateway("model_compile", id, ...
+                    sprintf('{"evaluator":"%s"}', obj.Evaluator));
+            end
+            info = jsondecode(phasecont.internal.gateway("model_info", id));
+            % The delay flag does not change across the compile.
+            isDelay = isfield(info, "delay") && logical(info.delay);
             obj.Id = id;
             % Warn after obj.Id is set, so delete frees the handle if a warning throws.
             for k = 1:numel(entries)
@@ -749,4 +744,14 @@ classdef Model < handle
             end
         end
     end
+end
+
+function freeUntaken(obj, id)
+% Frees the engine model id unless obj took it.
+if id ~= 0 && obj.Id ~= id
+    try
+        phasecont.internal.gateway("free", id);
+    catch
+    end
+end
 end
