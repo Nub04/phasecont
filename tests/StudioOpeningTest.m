@@ -147,8 +147,12 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
                 "a click needs z too");
             line = testCase.one(st, "pc-color-line");
             testCase.verifyFalse(contains(line.Text, "x' = 0"), "no nullcline is drawn");
+            testCase.verifyFalse(contains(line.Text, "stable"), "no point is marked");
+            testCase.verifyFalse(contains(line.Text, "click to start a run"));
+            testCase.verifySubstring(line.Text, "a click needs a value for z");
             testCase.typeStart(st, "z", 0.5);
             testCase.verifySubstring(line.Text, "x' = 0");
+            testCase.verifySubstring(line.Text, "click to start a run");
             testCase.verifyEqual(testCase.startField(st, "z").Value, 0.5);
             testCase.verifyEqual(testCase.count(p, "pc-field"), 1, "the arrows follow the value");
             testCase.verifyEqual(testCase.count(p, "pc-nullcline"), 2);

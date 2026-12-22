@@ -1674,15 +1674,21 @@ classdef PhasePlane < handle
                         + " " + text + "</font>"; %#ok<AGROW>
                 end
             end
-            % A delay model has no search; a point in Items is still marked.
-            if app.EquilibriaOn && ~app.Model.IsDelay ...
+            % A delay model has no search, and none runs while a variable off
+            % the axes has no value; a point in Items is still marked.
+            off = app.offAxes();
+            off = off(isnan(app.Slice(off)));
+            if app.EquilibriaOn && ~app.Model.IsDelay && isempty(off) ...
                     || any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
                 parts(end+1) = "&#9679; stable &nbsp; &#9675; unstable";
             end
             if app.ZIndex > 0
                 parts(end+1) = "drag to rotate";
             end
-            if app.ClickMode == "Equilibrium"
+            if ~isempty(off)
+                parts(end+1) = "a click needs a value for " ...
+                    + strjoin(app.Model.Variables(off), ", ");
+            elseif app.ClickMode == "Equilibrium"
                 what = "an equilibrium";
                 if isMap
                     what = "a fixed point";
