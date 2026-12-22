@@ -412,6 +412,8 @@ classdef CaseBar < handle
 
         function refresh(obj)
             % Texts, grey, pressed state, then the rows.
+            % A name wider than the bar is cut on its button.
+            long = obj.widths() > obj.measure() - obj.ScrollBar;
             for k = 1:numel(obj.Names)
                 v = obj.Values{k};
                 own = string(fieldnames(v)).';
@@ -437,8 +439,7 @@ classdef CaseBar < handle
                 for n = own
                     tip(end+1) = n + " = " + sprintf("%.6g", v.(n)); %#ok<AGROW>
                 end
-                % A name wider than the bar is cut on its button.
-                if textPixels(obj.Names(k)) + obj.ButtonMargin > obj.measure() - obj.ScrollBar
+                if long(k)
                     tip = [obj.Names(k), tip]; %#ok<AGROW>
                 end
                 if grey
@@ -594,17 +595,21 @@ end
 
 function w = textPixels(names)
 % An estimate of the width in pixels of each of NAMES in the font of a
-% button, on the large side: narrow, small, capital and wide characters.
+% button, on the large side. The table holds one width per code point up to
+% 591 (narrow, small, capital and wide characters) and 12 for all above.
+persistent each
+if isempty(each)
+    s = char(0:591);
+    each = repmat(6.8, 1, 593);
+    each([isstrprop(s, "upper") | s == 'w', false]) = 9;
+    each([ismember(s, ' ftrI()[]{}/\-'), false]) = 4.5;
+    each([ismember(s, 'ijl|.,:;!'''), false]) = 3.5;
+    each([ismember(s, 'WMm@%'), false]) = 11.5;
+    each(593) = 12;
+end
 w = zeros(size(names));
 for k = 1:numel(names)
-    s = char(names(k));
-    each = repmat(6.8, size(s));
-    each(isstrprop(s, "upper") | s == 'w') = 9;
-    each(ismember(s, ' ftrI()[]{}/\-')) = 4.5;
-    each(ismember(s, 'ijl|.,:;!''')) = 3.5;
-    each(ismember(s, 'WMm@%')) = 11.5;
-    each(s > 591) = 12;
-    w(k) = sum(each);
+    w(k) = sum(each(min(double(char(names(k))) + 1, 593)));
 end
 end
 
