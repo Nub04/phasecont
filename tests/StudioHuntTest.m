@@ -160,5 +160,27 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "the only equilibrium");
             testCase.verifyEqual(r.Seed.Label, "EP");
         end
+
+        function planeMessagesReachTheWindow(testCase)
+            [st, p] = testCase.open(testCase.VdP);
+            testCase.openMore(st);
+            p.clickAt(0.4, 0.5);
+            testCase.verifyEqual(st.Status, p.Status);
+        end
+
+        function engineFailuresAreSaidPlainly(testCase)
+            say = @(id, text) phasecont.app.RunPanel.plainError(MException(id, "%s", text));
+            t = say("phasecont:engine:numeric", "singular matrix: it is singular");
+            testCase.verifySubstring(t, "equilibrium");
+            testCase.verifySubstring(t, "singular matrix");
+            testCase.verifySubstring(say("phasecont:engine:numeric", ...
+                "Newton failed after 50 iterations, residual 1e0"), "did not converge");
+            testCase.verifySubstring(say("phasecont:engine:nonAutonomous", ...
+                "the model depends on t"), "uses t");
+            testCase.verifyEqual(say("phasecont:app:noSeed", "as it is"), "as it is");
+            [st, p] = testCase.open(["x' = y"; "y' = -x + 1/(x-x)"; "init x=1,y=0"]);
+            p.clickAt(1, 0);
+            testCase.verifySubstring(st.Status, "(Error): the model could not be evaluated");
+        end
     end
 end

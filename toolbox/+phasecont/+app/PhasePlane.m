@@ -1950,10 +1950,23 @@ classdef PhasePlane < handle
                 app.drawItem(tr(k));
                 if tr(k).Stop ~= "End"
                     msg = msg + " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
-                        + " (" + tr(k).Stop + ").";
+                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k).Stop);
                 end
             end
             app.setStatus(msg);
+        end
+
+        function text = stopReason(~, stop)
+            % What a run of an ODE that stopped early says after "(STOP)".
+            switch stop
+                case "Error"
+                    text = ": the model could not be evaluated there (NaN or infinity, for example).";
+                case "StepTooSmall"
+                    text = ": the step length became too small; the solution may blow up, " ...
+                        + "or the model may be stiff there.";
+                otherwise
+                    text = ".";
+            end
         end
 
         function x0 = startState(app, x, y, z)
@@ -2209,11 +2222,11 @@ classdef PhasePlane < handle
         end
 
         function mirrorStatus(app)
-            % The status of the plane is in the folded settings, so it goes
-            % to the status line of the window as well.
+            % The status of the plane is a small label in the settings
+            % column, so it goes to the status line of the window as well.
             st = app.Studio;
-            if ~isempty(st) && isvalid(st) && ~st.settingsOpen() && ~isempty(st.Figure) ...
-                    && isvalid(st.Figure) && app.Status ~= ""
+            if ~isempty(st) && isvalid(st) && ~isempty(st.Figure) && isvalid(st.Figure) ...
+                    && app.Status ~= ""
                 st.setStatus(app.Status);
             end
         end
@@ -2342,9 +2355,10 @@ classdef PhasePlane < handle
 
         function report(app, err)
             % Show an error from a callback.
-            app.setStatus(string(err.message));
+            text = phasecont.app.RunPanel.plainError(err);
+            app.setStatus(text);
             if ~isempty(app.Figure) && isvalid(app.Figure) && logical(app.Figure.Visible)
-                uialert(app.Figure, err.message, "PhaseCont", Icon = "warning");
+                uialert(app.Figure, text, "PhaseCont", Icon = "warning");
             end
         end
 
@@ -2377,7 +2391,7 @@ classdef PhasePlane < handle
                         app.dropCovered();
                     end
                 catch err
-                    failure = string(err.message);
+                    failure = phasecont.app.RunPanel.plainError(err);
                 end
             end
             missing = "";
@@ -5809,7 +5823,6 @@ classdef PhasePlane < handle
         function openSettings(app, tf)
             app.Studio.setSettingsOpen(tf);
             app.refreshControls();
-            app.mirrorStatus();
         end
 
         function onDirection(app)

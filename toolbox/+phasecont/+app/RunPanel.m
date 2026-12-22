@@ -233,7 +233,6 @@ classdef RunPanel < handle
             obj.buildDiagram(host);
             obj.refreshViews();
             obj.refreshControls();
-            obj.setStatus("Pick a point in the Points list, then Start.");
         end
 
         % ---- the seed ----
@@ -1000,6 +999,35 @@ classdef RunPanel < handle
     end
 
     methods (Static, Hidden)
+        function text = plainError(err)
+            % The message of the MException ERR in plain words, with the
+            % engine's own text after it, for the failures of the engine that
+            % say nothing to act on; any other message is left as it is.
+            said = string(err.message);
+            text = "";
+            switch string(err.identifier)
+                case "phasecont:engine:numeric"
+                    if contains(said, "singular matrix")
+                        text = "Newton's method stopped at a singular matrix: try a start closer to an equilibrium.";
+                    elseif contains(said, "Newton failed")
+                        text = "Newton's method did not converge: try a start closer to an equilibrium.";
+                    elseif contains(said, "NaN or infinity")
+                        text = "The model gives NaN or infinity here: try another start or other values.";
+                    end
+                case "phasecont:engine:nonAutonomous"
+                    text = "This needs a model that does not use t, and this model uses t.";
+                case "phasecont:engine:badArg"
+                    if contains(said, "delay terms")
+                        text = "The model has delay terms, so the plane runs nothing for it: start runs in the Run tab.";
+                    end
+            end
+            if text == ""
+                text = said;
+            else
+                text = text + " (Engine: " + said + ")";
+            end
+        end
+
         function types = typesOf(m)
             % TYPES = typesOf(M) are the Types of run that the panel offers
             % for the model M: EP, LC, LP, H, LPC, PD, NS and HOM for an ODE,
@@ -1678,7 +1706,7 @@ classdef RunPanel < handle
                 action();
             catch err
                 if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
-                    obj.setStatus(string(err.message));
+                    obj.setStatus(phasecont.app.RunPanel.plainError(err));
                     obj.refreshControls();
                 end
             end
@@ -1764,7 +1792,7 @@ classdef RunPanel < handle
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
-                obj.setStatus("The run failed: " + string(err.message));
+                obj.setStatus("The run failed: " + phasecont.app.RunPanel.plainError(err));
             end
         end
 
