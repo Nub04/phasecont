@@ -425,3 +425,35 @@ fn a_bp_is_placed_right_when_the_determinant_is_below_the_range_of_f64() {
     assert!(bp[0].point.alpha.abs() < 1e-8, "{}", bp[0].point.alpha);
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
+
+fn many(n: usize, src: &mut String, line: impl Fn(usize) -> String) {
+    for i in 1..=n {
+        src.push_str(&line(i));
+    }
+}
+
+#[test]
+fn a_neutral_saddle_of_high_order_is_located_where_the_pair_sum_vanishes() {
+    // x = 0 has the eigenvalue a, and every slow state has -1e-6, so the NSA is at a = 1e-6
+    // and the product of l_i + l_j has a zero of order n there.
+    for n in [65, 75] {
+        for (from, direction) in [(-1.0, 1.0), (1.0, -1.0)] {
+            let mut src = String::from("par a=-1\nx'=a*x-x^3\n");
+            many(n, &mut src, |i| format!("z{i}'=-0.000001*z{i}\n"));
+            src.push_str("done\n");
+            let setup = EpSetup::new(0, vec![from], vec![0.0; n + 1]);
+            let opts = Options {
+                h0: 0.1,
+                hmax: 0.5,
+                direction,
+                bounds: (-2.0, 2.0),
+                ..Options::default()
+            };
+            let b = run_text(&src, &setup, &opts);
+            let nsa: Vec<_> = b.specials.iter().filter(|s| s.label == "NSA").collect();
+            assert_eq!(nsa.len(), 1, "n {n} from {from}: {:?}", b.warnings);
+            let a = nsa[0].point.alpha;
+            assert!((a - 1e-6).abs() < 1e-8, "n {n} from {from}: {a:e}");
+        }
+    }
+}
