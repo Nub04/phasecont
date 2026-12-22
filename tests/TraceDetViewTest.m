@@ -191,6 +191,24 @@ classdef TraceDetViewTest < matlab.unittest.TestCase
                 "phasecont:app:badOption");
         end
 
+        function aBadCallLeavesTheViewAsItWas(testCase)
+            [view, fig] = testCase.makeView();
+            good = results({-eye(2)});
+            view.show("P1", good, false);
+            tbl = findall(fig, "Type", "uitable");
+            before = tbl.Data;
+            testCase.verifyError(@() view.show("P1", struct("T", 1), false), ...
+                "phasecont:app:badOption");
+            testCase.verifyError(@() view.show(string(missing), good, false), ...
+                "phasecont:app:badOption");
+            testCase.verifyEqual(tbl.Data, before);
+            % The view still draws what it had, on a resize too.
+            lastwarn("");
+            view.refreshTheme();
+            testCase.verifyEmpty(lastwarn);
+            testCase.verifyNumElements(markers(fig), 1);
+        end
+
         % ---- the axis range ----
 
         function theRangeHoldsWhilePointsStayInside(testCase)

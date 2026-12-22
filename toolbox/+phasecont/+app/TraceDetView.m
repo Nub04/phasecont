@@ -90,6 +90,12 @@ classdef TraceDetView < handle
                 error("phasecont:app:badOption", ...
                     "%d names for %d classify results.", numel(names), numel(c));
             end
+            % Refuse before anything is stored, so a later resize still draws.
+            if any(ismissing(names(:))) || (~isempty(c) ...
+                    && ~all(isfield(c, ["T" "D" "Disc" "Stable" "Hyperbolic"])))
+                error("phasecont:app:badOption", ...
+                    "Each point needs a name and a classify result.");
+            end
             if ~obj.alive()
                 return
             end
