@@ -2351,7 +2351,8 @@ classdef PhasePlane < handle
             app.RoughPoints = zeros(0, 3);
             app.UnevaluatedPoints = zeros(0, 3);
             failure = "";
-            if app.EquilibriaOn
+            % A delay model has no search: only a request for one says why.
+            if app.EquilibriaOn && (announce || ~app.Model.IsDelay)
                 app.SearchCount = app.SearchCount + 1;
                 try
                     app.AutoEquilibria = app.searchEquilibria();
@@ -4137,8 +4138,6 @@ classdef PhasePlane < handle
                 place(ui.StartField(k), 1, 2 * k + 1);
             end
             ui.Run = uibutton(row, Text = "Run", Tag = "pc-run-initial", ...
-                Tooltip = "Integrate from the start values with T (iterate a map N times). " ...
-                + "A click in the plot starts from the point you click.", ...
                 ButtonPushedFcn = @(~, ~) app.onRunInitial());
             place(ui.Run, 1, 8);
             group = uigridlayout(row, [1 5], Padding = [0 0 0 0]);
@@ -4379,6 +4378,14 @@ classdef PhasePlane < handle
             ui.YDrop.Enable = ~app.oneAxis();
             if app.View == "line"
                 ui.YDrop.Items = {[vars{1} '''']};
+            end
+            % The plane starts no run of a delay model.
+            ui.Run.Enable = ~m.IsDelay;
+            if m.IsDelay
+                ui.Run.Tooltip = 'A delay model starts runs in the Run tab.';
+            else
+                ui.Run.Tooltip = ['Integrate from the start values with T (iterate a map N ' ...
+                    'times). A click in the plot starts from the point you click.'];
             end
             ui.FieldBox.Enable = app.View == "ode" && auto && ~m.IsDelay;
             ui.NullBox.Enable = ~app.oneAxis() && auto && app.ZIndex == 0 && ~m.IsDelay;

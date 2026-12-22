@@ -575,6 +575,18 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "search failed"), st.Status);
         end
 
+        function aSliderOnADelayModelReportsNoSearchFailure(testCase)
+            [st, p] = testCase.typed(["x' = y"; "y' = -delay(x,1) - a*y"], "a = 0.5", ["x = 1"; "y = 0"]);
+            f = testCase.one(st, "pc-slider-value-1");
+            f.Value = 0.7;
+            f.ValueChangedFcn(f, struct());
+            testCase.verifyEqual(p.Params, 0.7);
+            testCase.verifyFalse(contains(st.Status, "search failed"), st.Status);
+            % A search that is asked for still says why it cannot run.
+            p.showEquilibria(true);
+            testCase.verifySubstring(st.Status, "delay terms");
+        end
+
         function fillAndResetAreOffWhileAJobRuns(testCase)
             st = testCase.typed(testCase.Two, "a = -1, b = -2", ["x = 1"; "y = 1"]);
             st.claimBusy("replay");

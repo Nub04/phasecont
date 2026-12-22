@@ -641,6 +641,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
                 "y'=-delay(x,1)-a*y" + newline + "init x=1,y=0" + newline + "done" + newline);
             testCase.verifyFalse(logical(testCase.one(st, "pc-btn-nullclines").Enable));
             testCase.verifyFalse(logical(testCase.one(st, "pc-btn-arrows").Enable));
+            testCase.verifyFalse(logical(testCase.one(st, "pc-run-initial").Enable));
             testCase.verifyFalse(contains(testCase.one(st, "pc-color-line").Text, "= 0"));
             testCase.verifySubstring(string(testCase.one(st, "pc-td-note").Text), "delay model");
         end
