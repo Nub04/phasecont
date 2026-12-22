@@ -469,7 +469,14 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             s.ValueChangingFcn(s, struct("Value", -0.5));
             testCase.verifyFalse(isvalid(p));
             testCase.verifyEqual(st.Plane.Params, -2);
-            testCase.verifyEmpty(st.Plane.Items);
+            % The runs are those of the new model: the opening run and the
+            % click, each from its own start with the new c.
+            items = st.Plane.Items;
+            testCase.assertNumElements(items, 2);
+            testCase.verifyEqual(cellfun(@(c) c.P, items), [-2 -2]);
+            testCase.verifyEqual(cellfun(@(c) c.T(end), items), [20 2], AbsTol = 1e-12);
+            testCase.verifyEqual([items{1}.X0 items{2}.X0], ones(2));
+            testCase.verifyEqual(numel(findobj(st.Plane.Axes, "Tag", "pc-trajectory")), 2);
             testCase.verifyEqual(string(testCase.one(st, "pc-slider-target-1").Value), "p:c");
             testCase.verifyEqual(testCase.boxValue(st, 1), -2);
         end

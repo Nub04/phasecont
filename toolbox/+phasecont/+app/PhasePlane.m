@@ -54,6 +54,27 @@ classdef PhasePlane < handle
     % double it. A change in the box or by a button computes the runs on
     % screen again from their own start states. setT leaves them as they are.
     %
+    % Opening picture. A model that reaches the plane from the editor
+    % (Check, Open file, Open in plane) opens with the arrows and the
+    % nullclines on, the equilibria marked and one run from the initial
+    % values. A value that is not given is asked for by name under the
+    % plot, and the run is made once every value is there. The constructor,
+    % Studio.openModel and openSession draw no run.
+    %
+    % A model edit that keeps the variables and the kind (ODE or map)
+    % computes each run again from its own start point, over its own time
+    % span, and solves the equilibria again. The window, axes, T, view and
+    % slider rows stay; a value that the edit changed wins. Other variables
+    % or the other kind remove the runs, and the status says how many.
+    %
+    % Fill runs 16 starts from a 4 by 4 grid inside the window (ODE plane).
+    % Reset puts back the parameters, start values, T, window, axes and
+    % direction the plane opened with and draws the opening picture again.
+    %
+    % Points. Each marked point has a name (P1, P2, ...) on the plot, in the
+    % points table and in the trace-determinant view. The line under the
+    % plot says what the colors and marks of the present view mean.
+    %
     % Edits. A parameter edited in the table computes the runs on screen
     % again with the new value and solves the equilibria found by click from
     % their old points; one that Newton's method no longer finds is dropped,
@@ -151,7 +172,9 @@ classdef PhasePlane < handle
     % pc-line-graph, pc-line-zero and pc-line-end (the end of a run).
     % The automatic search uses pc-auto-equilibrium, pc-auto-label and the
     % table pc-auto-table; the ring of the picked point is pc-selected-point.
-    % moveTo draws pc-moved-state (a diamond) and pc-moved-cycle.
+    % moveTo draws pc-moved-state (a diamond) and pc-moved-cycle. The point
+    % names are pc-point-name, the line under the plot is pc-color-line and
+    % the buttons Fill and Reset are pc-btn-fill and pc-btn-reset.
     %
     % Methods
     %   setCoordinates, setGrid,
@@ -290,6 +313,13 @@ classdef PhasePlane < handle
         % The trajectories of the last Run from the start values, which a
         % drag of an initial value computes again.
         InitialRuns (1,:) cell = cell(1, 0)
+        % The trajectories of the opening picture: they are not counted when
+        % the app says how many runs it removed.
+        OpeningRuns (1,:) cell = cell(1, 0)
+        % The bit Pending: the opening run waits for a start value or N.
+        Marks (1,1) uint8 = 0
+        % What Reset goes back to, as the plane was when the model opened.
+        Opened (1,1) struct = struct()
         % The widgets of the side column: a phasecont.app.TraceDetView and a
         % phasecont.app.OrbitPanel.
         TraceView = []
@@ -328,6 +358,16 @@ classdef PhasePlane < handle
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
+        % Starts per axis of the button Fill.
+        FillStarts = 4
+        % Bits of Marks and of the toggles that an edit of the model keeps.
+        PendingBit = uint8(1)
+        FieldBit = uint8(2)
+        NullclineBit = uint8(4)
+        EquilibriaBit = uint8(8)
+        % Bits that say what a run of Items was.
+        OpeningBit = uint8(1)
+        InitialBit = uint8(2)
     end
 
     methods
@@ -509,6 +549,7 @@ classdef PhasePlane < handle
             app.updateEquilibria(false);
             app.takeCases(appFields);
             app.openTimeTab();
+            app.keepOpened();
         end
 
         function tr = clickAt(app, x, y)
@@ -1046,6 +1087,8 @@ classdef PhasePlane < handle
             count = numel(app.Items);
             app.Generation = app.Generation + 1;
             app.Items = cell(1, 0);
+            app.OpeningRuns = cell(1, 0);
+            app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
             app.redrawItems();
             note = app.tellPanels("clear");
             app.setStatus(sprintf("Cleared %d items.", count) + note);
@@ -1120,6 +1163,7 @@ classdef PhasePlane < handle
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));
             app.checkOrbits(false);
             app.openTimeTab();
+            app.keepOpened();
         end
 
         function fig = popOut(app)
@@ -1188,6 +1232,74 @@ classdef PhasePlane < handle
     end
 
     methods (Access = private)
+        function keepOpened(app)
+            % What Reset goes back to.
+            app.Opened = struct("Params", app.Params, "Slice", app.Slice, "T", app.T, ...
+                "Direction", app.Direction, "Window", app.Window, ...
+                "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates);
+        end
+
+        function init = modelStart(app)
+            % The start values of the model, one per variable.
+            init = app.Model.Init;
+            if numel(init) ~= numel(app.Model.Variables)
+                init = zeros(numel(app.Model.Variables), 1);
+            end
+        end
+
+        function [ran, why] = openingRun(app)
+            % The run of the opening picture, from the start values. When it
+            % cannot be made, WHY says what is needed and the run is pending.
+            ran = false;
+            why = "";
+            T = app.runTime();
+            missing = find(isnan(app.Slice));
+            if ~isempty(missing)
+                why = missingMessage(app.Model.Variables(missing));
+            elseif isempty(T)
+                if app.Model.IsMap
+                    why = "Enter the number of iterates N, then press Run.";
+                else
+                    why = "Enter the integration length T, then press Run.";
+                end
+            else
+                try
+                    tr = app.runInitial();
+                    app.OpeningRuns = num2cell(tr);
+                    ran = true;
+                catch err
+                    why = "No run from the start values: " + string(err.message);
+                end
+            end
+            app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
+            if ~ran
+                app.Marks = bitor(app.Marks, app.PendingBit);
+            end
+        end
+
+        function tr = solveRuns(app, x0, T)
+            % The runs from the full start state X0 in the chosen direction.
+            switch app.Direction
+                case "Forward"
+                    spans = {[0 T]};
+                case "Backward"
+                    spans = {[0 -T]};
+                otherwise
+                    spans = {[0 T], [0 -T]};
+            end
+            % The notes name the ignored @ options and the status line the
+            % early stops, so simulate stays quiet here.
+            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
+                warning("off", "phasecont:simulate:ignoredOption")];
+            restore = onCleanup(@() warning(ws));
+            runs = cell(1, numel(spans));
+            for k = 1:numel(spans)
+                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, ...
+                    Params = app.Params, Hmax = T / app.HmaxDivisor);
+            end
+            tr = [runs{:}];
+        end
+
         function resetToModel(app)
             % Take the state of the app from the model: parameters, slice,
             % axes, view, T and the notes.
@@ -1786,25 +1898,7 @@ classdef PhasePlane < handle
                 error("phasecont:app:missingTime", ...
                     "Enter the integration length T first.");
             end
-            switch app.Direction
-                case "Forward"
-                    spans = {[0 T]};
-                case "Backward"
-                    spans = {[0 -T]};
-                otherwise
-                    spans = {[0 T], [0 -T]};
-            end
-            % The notes name the ignored @ options and the status line the
-            % early stops, so simulate stays quiet here.
-            ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
-                warning("off", "phasecont:simulate:ignoredOption")];
-            restore = onCleanup(@() warning(ws));
-            runs = cell(1, numel(spans));
-            for k = 1:numel(spans)
-                runs{k} = phasecont.simulate(app.Model, x0, spans{k}, ...
-                    Params = app.Params, Hmax = T / app.HmaxDivisor);
-            end
-            tr = [runs{:}];
+            tr = app.solveRuns(x0, T);
             msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
             for k = 1:numel(tr)
                 app.Items{end+1} = tr(k);
@@ -3938,10 +4032,10 @@ classdef PhasePlane < handle
             bar.Layout.Column = 2;
             bar.RowHeight = {app.HeadingHeight, app.ButtonHeight};
             ui.Heading = uilabel(bar, Text = "", Tag = "pc-equations", Interpreter = "none");
-            row = uigridlayout(bar, [1 7], Padding = [0 0 0 0], ColumnSpacing = 4);
+            row = uigridlayout(bar, [1 9], Padding = [0 0 0 0], ColumnSpacing = 4);
             row.Layout.Row = 2;
             row.RowHeight = {"1x"};
-            row.ColumnWidth = {76, 56, 70, 46, 36, 50, "1x"};
+            row.ColumnWidth = {76, 56, 70, 36, 46, 46, 36, 50, "1x"};
             ui.NullBtn = uibutton(row, "state", Text = "Nullclines", Tag = "pc-btn-nullclines", ...
                 Tooltip = "Draw the curves where a right-hand side is zero.", ...
                 ValueChangedFcn = @(src, ~) app.onNullButton(src));
@@ -3951,9 +4045,15 @@ classdef PhasePlane < handle
             ui.BackBtn = uibutton(row, "state", Text = "Backward", Tag = "pc-btn-backward", ...
                 Tooltip = "On: runs go both ways in time (Direction Both). Off: forward only.", ...
                 ValueChangedFcn = @(src, ~) app.onBackButton(src));
+            ui.FillBtn = uibutton(row, Text = "Fill", Tag = "pc-btn-fill", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.fillPlane()));
             ui.ClearBtn = uibutton(row, Text = "Clear", Tag = "pc-btn-clear", ...
                 Tooltip = "Remove the runs and points.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.clear()));
+            ui.ResetBtn = uibutton(row, Text = "Reset", Tag = "pc-btn-reset", ...
+                Tooltip = "Parameters, start values, T, window and direction as the model opened; " ...
+                + "the runs are replaced by the opening picture.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.resetPlane()));
             ui.Fit = uibutton(row, Text = "Fit", Tag = "pc-fit-window", ...
                 Tooltip = "Set the window to the runs and equilibria on screen.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.fitWindow()));
@@ -4020,6 +4120,12 @@ classdef PhasePlane < handle
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
+            else
+                % A variable off the axes for which the model gave no value
+                % takes a free field, so it is asked for here by name.
+                open = find(isnan(app.modelStart())).';
+                open = setdiff(open, idx, "stable");
+                idx = [idx, open(1:min(numel(open), 3 - numel(idx)))];
             end
             widths = {"fit", 0, 0, 0, 0, 0, 0, 44, ui.StartRow.ColumnWidth{9}};
             for k = 1:3
@@ -4236,6 +4342,14 @@ classdef PhasePlane < handle
             ui.ArrowBtn.Enable = ui.FieldBox.Enable;
             ui.NullBtn.Enable = ui.NullBox.Enable;
             ui.BackBtn.Enable = ~m.IsMap;
+            why = app.noFill();
+            if ~app.jobBusy()
+                ui.FillBtn.Enable = why == "";
+            end
+            if why == ""
+                why = "Start runs from a 4 by 4 grid inside the window.";
+            end
+            ui.FillBtn.Tooltip = char(why);
             if ~isempty(ui.FieldBox.Tooltip)
                 ui.ArrowBtn.Tooltip = ui.FieldBox.Tooltip;
             end
@@ -4396,6 +4510,323 @@ classdef PhasePlane < handle
                 tr = app.integrateFrom(x0);
             end
             app.InitialRuns = num2cell(tr);
+        end
+
+        % ---- the opening picture, and an edit of the model ----
+
+        function startPortrait(app)
+            % The opening picture of a model that the user typed or opened:
+            % arrows and nullclines where the view has them, the equilibria
+            % (the constructor has searched) and one run from the start
+            % values with T. What is not drawn or run is named in the
+            % status; a value that is not given is asked for by name.
+            app.requireStudioIdle();
+            app.OpeningRuns = cell(1, 0);
+            app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
+            m = app.Model;
+            if m.IsDelay
+                app.setStatus("A delay model: the plane draws no arrows, nullclines, " ...
+                    + "equilibria or runs for it. Start runs in the Run tab.");
+                return
+            end
+            said = strings(1, 0);
+            if app.View == "line"
+                said(end+1) = "One variable: no arrows or nullclines.";
+            elseif app.View == "cobweb"
+                said(end+1) = "Cobweb view: no arrows or nullclines.";
+            elseif ~m.Autonomous
+                said(end+1) = "The model uses t: no arrows, nullclines or equilibria.";
+            else
+                if app.View == "map"
+                    said(end+1) = "A map: no arrows.";
+                else
+                    app.FieldOn = true;
+                end
+                app.NullclinesOn = app.ZIndex == 0;
+                try
+                    app.refreshControls();
+                    app.redrawBackground();
+                catch err
+                    app.FieldOn = false;
+                    app.NullclinesOn = false;
+                    app.refreshControls();
+                    said(end+1) = "No arrows or nullclines: " + string(err.message);
+                end
+            end
+            [ran, why] = app.openingRun();
+            if ~ran
+                said = [why, said, "Click in the plot to start a run."];
+            else
+                said = [app.Status, said];
+            end
+            app.setStatus(strjoin(said(said ~= ""), " "));
+        end
+
+        function tf = sameKind(app, m)
+            % True when M has the variables of the model of the plane and is
+            % an ODE or a map as that one is.
+            old = app.Model;
+            tf = m.IsMap == old.IsMap && numel(m.Variables) == numel(old.Variables) ...
+                && all(ismember(m.Variables, old.Variables));
+        end
+
+        function s = editState(app)
+            % What an edit of the model keeps: the model as it was, what the
+            % user sees and set, and the runs.
+            m = app.Model;
+            s = struct();
+            s.Variables = m.Variables;
+            s.Parameters = m.Parameters;
+            s.Values = m.ParameterValues;
+            s.Init = app.modelStart();
+            s.Options = m.Options;
+            for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
+                    "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook"]
+                s.(name) = app.(name);
+            end
+            % A toggle that this model could not have is on for the next,
+            % as it is in the opening picture.
+            bits = bitand(app.Marks, app.PendingBit);
+            could = m.Autonomous && ~m.IsDelay;
+            if app.FieldOn || ~could || app.View ~= "ode"
+                bits = bitor(bits, app.FieldBit);
+            end
+            if app.NullclinesOn || ~could || app.oneAxis()
+                bits = bitor(bits, app.NullclineBit);
+            end
+            if app.EquilibriaOn || ~app.autoApplicable()
+                bits = bitor(bits, app.EquilibriaBit);
+            end
+            s.Bits = bits;
+            s.Items = app.Items;
+            s.ItemBits = zeros(1, numel(app.Items), "uint8");
+            for k = 1:numel(app.Items)
+                if holds(app.OpeningRuns, app.Items{k})
+                    s.ItemBits(k) = bitor(s.ItemBits(k), app.OpeningBit);
+                end
+                if holds(app.InitialRuns, app.Items{k})
+                    s.ItemBits(k) = bitor(s.ItemBits(k), app.InitialBit);
+                end
+            end
+            s.Rows = app.Sliders.rows();
+            s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
+        end
+
+        function takeEditState(app, s)
+            % Put S, the editState of the plane this one replaces, onto the
+            % plane of the edited model, and compute its runs again. A value
+            % that the edit itself changed wins over the one S holds.
+            m = app.Model;
+            vars = m.Variables;
+            % For each variable its place in the old model, and back.
+            [~, from] = ismember(vars(:).', s.Variables(:).');
+            to(from) = 1:numel(from);
+            for j = 1:numel(m.Parameters)
+                i = find(s.Parameters == m.Parameters(j), 1);
+                if ~isempty(i) && isequal(m.ParameterValues(j), s.Values(i))
+                    app.Params(j) = s.Params(i);
+                end
+            end
+            init = app.modelStart();
+            for k = 1:numel(init)
+                if isequaln(init(k), s.Init(from(k)))
+                    app.Slice(k) = s.Slice(from(k));
+                end
+            end
+            same = @(keys) all(arrayfun(@(key) isequal(getfield_(m.Options, key, ""), ...
+                getfield_(s.Options, key, "")), keys));
+            if same("total")
+                app.T = s.T;
+            end
+            app.Direction = s.Direction;
+            app.ClickMode = s.ClickMode;
+            app.Coordinates = s.Coordinates;
+            app.Convention = s.Convention;
+            app.Grid = s.Grid;
+            sameAxes = same(["xp" "yp"]);
+            if sameAxes
+                app.XIndex = to(s.XIndex);
+                app.YIndex = to(s.YIndex);
+            end
+            app.ZIndex = 0;
+            if s.ZIndex > 0 && ~any(to(s.ZIndex) == [app.XIndex app.YIndex])
+                app.ZIndex = to(s.ZIndex);
+            elseif app.needsZ()
+                app.ZIndex = app.freeVariable([app.XIndex app.YIndex]);
+            end
+            if sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
+                app.Window = s.Window;
+            else
+                app.Window = app.defaultWindow(app.XIndex, app.YIndex);
+            end
+            if app.ZIndex > 0
+                if s.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
+                    app.ZWindow = s.ZWindow;
+                else
+                    app.ZWindow = app.defaultZWindow(app.ZIndex);
+                end
+            end
+            draws = m.Autonomous && ~m.IsDelay;
+            app.FieldOn = bitand(s.Bits, app.FieldBit) ~= 0 && draws && app.View == "ode";
+            app.NullclinesOn = bitand(s.Bits, app.NullclineBit) ~= 0 && draws ...
+                && ~app.oneAxis() && app.ZIndex == 0;
+            app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable();
+            app.Marks = bitand(s.Bits, app.PendingBit);
+            app.updateThreeDNote();
+            app.dropWrongGrid();
+            app.RerunHook = s.RerunHook;
+            app.refreshControls();
+            app.redraw();
+            app.Sliders.setRows(s.Rows);
+            if s.Tab == "Time"
+                app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
+                app.Times.show();
+            else
+                app.selectPlaneTab(true);
+            end
+            app.updateColorLine();
+            app.setStatus("The model is updated.");
+            app.updateEquilibria(false);
+            app.checkOrbits(false);
+            app.Items = s.Items;
+            app.OpeningRuns = s.Items(bitand(s.ItemBits, app.OpeningBit) ~= 0);
+            app.InitialRuns = s.Items(bitand(s.ItemBits, app.InitialBit) ~= 0);
+            if isequal(from, 1:numel(from))
+                from = [];
+            end
+            res = app.rerunItems(true, Inf, [], from);
+            if res.Stale
+                return
+            end
+            app.redrawItems();
+            app.setStatus(app.Status + app.rerunText(res));
+            if bitand(app.Marks, app.PendingBit) ~= 0 && isempty(app.Items)
+                [ran, why] = app.openingRun();
+                if ran
+                    why = app.Status;
+                end
+                app.setStatus("The model is updated. " + why);
+            end
+        end
+
+        function n = userRunCount(app)
+            % The runs and points of the plane, less the runs of the opening
+            % picture.
+            n = numel(app.Items) - nnz(cellfun(@(c) holds(app.OpeningRuns, c), app.Items));
+        end
+
+        % ---- Fill and Reset ----
+
+        function why = noFill(app)
+            % Why the button Fill cannot work here, or "".
+            why = "";
+            if app.Model.IsMap
+                why = "Fill starts runs on the plane of an ODE, not of a map.";
+            elseif app.Model.IsDelay
+                why = "A delay model starts runs in the Run tab.";
+            elseif app.View ~= "ode"
+                why = "Fill needs a plane of two variables.";
+            elseif app.ZIndex > 0
+                why = "Fill works in the 2D view.";
+            end
+        end
+
+        function fillPlane(app)
+            % Runs from a 4-by-4 grid of starts inside the window, the other
+            % variables at their start values, with T and Direction (the
+            % button Fill). A solve polls, so callbacks can run: a change of
+            % the plane meanwhile ends the fill and adds nothing.
+            app.requireStudioIdle();
+            why = app.noFill();
+            if why ~= ""
+                error("phasecont:app:noFill", "%s", why);
+            end
+            T = app.runTime();
+            if isempty(T)
+                error("phasecont:app:missingTime", "Enter the integration length T first.");
+            end
+            n = app.FillStarts;
+            w = app.Window;
+            [X, Y] = ndgrid(w(1) + (w(2) - w(1)) * ((1:n) - 0.5) / n, ...
+                w(3) + (w(4) - w(3)) * ((1:n) - 0.5) / n);
+            % A missing start value is asked for before anything runs.
+            x0 = arrayfun(@(x, y) app.startState(x, y), X(:), Y(:), "UniformOutput", false);
+            app.Generation = app.Generation + 1;
+            mine = app.Generation;
+            m = app.Model;
+            runs = cell(1, 0);
+            failed = 0;
+            failure = "";
+            for k = 1:numel(x0)
+                try
+                    runs = [runs, num2cell(app.solveRuns(x0{k}, T))]; %#ok<AGROW>
+                catch err
+                    failed = failed + 1;
+                    failure = string(err.message);
+                end
+                if isvalid(app) && ~isempty(app.RerunHook)
+                    app.RerunHook();
+                end
+                if ~isvalid(app) || app.Generation ~= mine || ~isvalid(m) || app.Model ~= m || app.jobBusy()
+                    return
+                end
+            end
+            app.Items = [app.Items, runs];
+            for k = 1:numel(runs)
+                app.drawItemBody(runs{k});
+            end
+            app.raiseAuto();
+            app.timeChanged();
+            app.updateColorLine();
+            text = sprintf("Filled the window from %d starts over |t| up to %.4g.", numel(x0) - failed, T);
+            stopped = nnz(cellfun(@(c) c.Stop ~= "End", runs));
+            if stopped > 0
+                text = text + " " + counted(stopped, "run", "runs") + " stopped early.";
+            end
+            if failed > 0
+                text = text + " " + counted(failed, "start", "starts") + " failed: " + failure;
+            end
+            app.setStatus(text);
+        end
+
+        function resetPlane(app)
+            % Parameters, start values, T, window and direction as the model
+            % opened, and the runs replaced by the opening picture (the
+            % button Reset). The diagram branches stay.
+            app.requireStudioIdle();
+            removed = app.userRunCount();
+            o = app.Opened;
+            changed = ~isequal(app.Params, o.Params);
+            app.Params = o.Params;
+            app.Slice = o.Slice;
+            app.T = o.T;
+            app.Direction = o.Direction;
+            app.Moved = [];
+            app.Items = cell(1, 0);
+            app.InitialRuns = cell(1, 0);
+            app.OpeningRuns = cell(1, 0);
+            app.Generation = app.Generation + 1;
+            if isequal([app.XIndex app.YIndex], o.Pair) && app.Coordinates == o.Coordinates
+                app.Window = o.Window;
+            else
+                app.Window = app.defaultWindow(app.XIndex, app.YIndex);
+            end
+            if app.ZIndex > 0
+                app.ZWindow = app.defaultZWindow(app.ZIndex);
+            end
+            app.EquilibriaOn = app.autoApplicable();
+            app.refreshControls();
+            app.redraw();
+            kind = "clear";
+            if changed
+                kind = "params";
+            end
+            note = app.tellPanels(kind);
+            app.updateEquilibria(false);
+            app.checkOrbits(false);
+            app.startPortrait();
+            app.setStatus("Reset to the model as it opened. Removed " ...
+                + counted(removed, "run", "runs") + "." + note + " " + app.Status);
         end
 
         function dragParameter(app, name, value, release)
@@ -4596,7 +5027,7 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + app.rerunText(res));
         end
 
-        function out = rerunItems(app, withPoints, budget, len)
+        function out = rerunItems(app, withPoints, budget, len, from)
             % OUT = rerunItems(APP, WITHPOINTS, BUDGET, LEN) computes every
             % trajectory again from its own start, with the parameters of
             % now, in its own direction and over its own time span, or over
@@ -4609,7 +5040,11 @@ classdef PhasePlane < handle
             % of the Run panel, say) ends it too. The caller draws the
             % items. With BUDGET (seconds, default Inf) it stops after the
             % first item that ends past it, and OUT.Left counts the items
-            % not computed.
+            % not computed. FROM, when the model was edited and lists its
+            % variables in another order, is the old place of each variable.
+            if nargin < 5
+                from = [];
+            end
             if nargin < 3
                 budget = Inf;
             end
@@ -4634,7 +5069,13 @@ classdef PhasePlane < handle
                 new = [];
                 failure = "";
                 try
-                    new = app.recompute(old, len);
+                    if isempty(from)
+                        new = app.recompute(old, len);
+                    elseif isa(old, "phasecont.Point")
+                        new = app.recompute(old, len, old.U(from));
+                    else
+                        new = app.recompute(old, len, old.X0(from));
+                    end
                 catch err
                     failure = string(err.message);
                 end
@@ -5075,6 +5516,11 @@ classdef PhasePlane < handle
                     app.InitialRuns{j} = new;
                 end
             end
+            for j = 1:numel(app.OpeningRuns)
+                if app.OpeningRuns{j} == old
+                    app.OpeningRuns{j} = new;
+                end
+            end
         end
 
         function rerunInitial(app)
@@ -5133,7 +5579,10 @@ classdef PhasePlane < handle
                 if m.IsMap && old.Iterate > 1
                     args = [args, {"Iterate", old.Iterate}];
                 end
-                new = phasecont.equilibrium(m, old.U, args{:});
+                if nargin < 4
+                    x0 = old.U;
+                end
+                new = phasecont.equilibrium(m, x0, args{:});
                 return
             end
             if isempty(len)
@@ -5284,6 +5733,11 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function tf = holds(list, item)
+% True when ITEM, a run of the plane, is one of the trajectories of LIST.
+tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) c == item, list));
 end
 
 function h = textHeight(text, chars, minimum)

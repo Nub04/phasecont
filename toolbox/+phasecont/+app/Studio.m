@@ -13,7 +13,9 @@ classdef Studio < handle
     % is the class of the same name, built into a panel of this window:
     % phasecont.app.ModelEditor, phasecont.app.PhasePlane and
     % phasecont.app.LatexStudio. A model that one panel loads is the model of
-    % all: when the editor checks a model, the plane opens on it. The panels
+    % all: when the editor checks a model, the plane opens on it with its
+    % opening picture, or computes the runs again when the variables and the
+    % kind stay (see phasecont.app.PhasePlane). The panels
     % that were once notes (Ensemble, Fit) are panels of the Run tab group: phasecont.app.EnsemblePanel and
     % phasecont.app.FitPanel. The Run panel and the
     % diagram are a phasecont.app.RunPanel (Runner), built with the plane; Busy is
@@ -208,19 +210,7 @@ classdef Studio < handle
             end
             app.requireWindow();
             app.requireIdle();
-            removed = 0;
-            if ~isempty(app.Plane) && isvalid(app.Plane)
-                removed = numel(app.Plane.Items);
-                delete(app.Plane);
-            end
-            app.setModel(m);
-            try
-                pp = phasecont.app.PhasePlane(m, Studio = app);
-            catch err
-                app.reportRemoved(removed);
-                rethrow(err);
-            end
-            app.show("Plane");
+            [pp, removed] = app.replacePlane(m);
             app.reportRemoved(removed);
         end
 
@@ -642,6 +632,38 @@ classdef Studio < handle
     methods (Hidden)
         % The calls below are for the panel classes, which build themselves
         % into the containers of this window.
+
+        function pp = openEdited(app, m, fresh)
+            % PP = openEdited(app, M, FRESH) is openModel for the model
+            % editor. When M has the variables and the kind of the model of
+            % the plane, and FRESH is false (M is not a file just opened),
+            % the new plane keeps what is shown and computes the runs again.
+            % Else the runs of the old model are removed, as by openModel,
+            % and the new plane takes its opening picture.
+            arguments
+                app (1,1) phasecont.app.Studio
+                m (1,1) phasecont.Model
+                fresh (1,1) logical
+            end
+            app.requireWindow();
+            app.requireIdle();
+            old = app.Plane;
+            if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
+                state = old.editState();
+                pp = app.replacePlane(m);
+                pp.takeEditState(state);
+                % A callback of the recompute can have closed the window or
+                % opened another model.
+                if isvalid(app) && isvalid(pp)
+                    app.setStatus(pp.Status + app.takeDropNote());
+                end
+                return
+            end
+            [pp, removed] = app.replacePlane(m);
+            said = app.removedText(removed);
+            pp.startPortrait();
+            app.setStatus(strip(said + " " + pp.Status));
+        end
 
         function host = claim(app, name, obj)
             % Give the containers of panel NAME to OBJ, with the notes
@@ -1120,6 +1142,26 @@ classdef Studio < handle
     end
 
     methods (Access = private)
+        function [pp, removed] = replacePlane(app, m)
+            % Delete the plane, make M the model of the window and open the
+            % plane on it. REMOVED is the number of runs of the user that
+            % went with the old plane. A model the plane cannot show raises,
+            % after the status says how many runs were removed.
+            removed = 0;
+            if ~isempty(app.Plane) && isvalid(app.Plane)
+                removed = app.Plane.userRunCount();
+                delete(app.Plane);
+            end
+            app.setModel(m);
+            try
+                pp = phasecont.app.PhasePlane(m, Studio = app);
+            catch err
+                app.reportRemoved(removed);
+                rethrow(err);
+            end
+            app.show("Plane");
+        end
+
         function disableForBusy(app, owner)
             roots = [app.Panels.Model, app.Panels.Parameters, app.Panels.Slice, ...
                 app.Panels.Points, app.Panels.LaTeX, app.Ui.PlaneGrid, app.Ui.SideTabs];
@@ -1150,11 +1192,18 @@ classdef Studio < handle
         function reportRemoved(app, n)
             % Say in the status line that a new model took the place of the
             % old one and the runs of the old model went with it.
+            text = app.removedText(n);
+            if text ~= ""
+                app.setStatus(text);
+            end
+        end
+
+        function text = removedText(app, n)
+            % The sentences on the N runs that went with the old model and
+            % on what its panels dropped, or "".
             note = app.takeDropNote();
             if n == 0
-                if note ~= ""
-                    app.setStatus(strip(note));
-                end
+                text = strip(note);
                 return
             end
             if n == 1
@@ -1162,8 +1211,8 @@ classdef Studio < handle
             else
                 noun = n + " runs (trajectories and equilibria)";
             end
-            app.setStatus("The new model replaced the old one. Removed " + noun + ...
-                " of the old model." + note);
+            text = "The new model replaced the old one. Removed " + noun + ...
+                " of the old model." + note;
         end
 
         function updateToolbar(app)

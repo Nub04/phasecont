@@ -76,6 +76,33 @@ classdef SliderStrip < handle
             obj.reset();
         end
 
+        function s = rows(obj)
+            % What each row moves and over which range, for the plane that
+            % replaces this one after an edit of the model.
+            s = struct("Codes", obj.Codes, "Ranges", obj.Ranges);
+        end
+
+        function setRows(obj, s)
+            % The rows S of rows(). A row whose target the model does not
+            % have is left out; with none left the rows stay as they are. A
+            % value outside the range of its row widens it.
+            keep = ismember(s.Codes, obj.targets());
+            if ~any(keep)
+                return
+            end
+            obj.Codes = s.Codes(keep);
+            obj.Ranges = s.Ranges(keep, :);
+            obj.Last = NaN(1, numel(obj.Codes));
+            for k = 1:numel(obj.Codes)
+                v = obj.valueOf(obj.Codes(k));
+                if isfinite(v)
+                    obj.widen(k, v);
+                end
+                obj.Last(k) = v;
+            end
+            obj.resize();
+        end
+
         function sync(obj)
             % Show the values that the plane holds now.
             if isempty(obj.Grid) || ~isvalid(obj.Grid)

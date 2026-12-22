@@ -203,9 +203,9 @@ classdef StudioFixesTest < matlab.unittest.TestCase
             end
         end
 
-        % ---- 5: a new model removes the runs of the old one ----
+        % ---- 5: an edit computes the runs again; other variables remove them ----
 
-        function aCheckThatReplacesTheModelSaysHowManyRunsWereRemoved(testCase)
+        function aCheckComputesTheRunsAgainAndOtherVariablesRemoveThem(testCase)
             st = testCase.makeStudio();
             ed = st.Editor;
             ed.setEquations(["x' = y"; "y' = -sin(x) - c*y"]);
@@ -220,12 +220,22 @@ classdef StudioFixesTest < matlab.unittest.TestCase
             testCase.assertGreaterThan(n, 0);
             ed.setParameters("c = 0.5");
             testCase.verifyTrue(ed.check());
-            testCase.verifyTrue(contains(st.Status, "Removed " + n + " run"), st.Status);
+            testCase.verifyTrue(contains(st.Status, "Computed " + n + " trajectories again."), st.Status);
+            testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
+            testCase.verifyNumElements(st.Plane.Items, n);
+            testCase.verifyEqual(cellfun(@(c) c.P, st.Plane.Items), 0.5 * ones(1, n));
+            % Other variables: the runs go. The run of the opening picture
+            % is not counted.
+            ed.setEquations(["u' = v"; "v' = -sin(u) - c*v"]);
+            ed.setInitial(["u = 1"; "v = 0"]);
+            testCase.verifyTrue(ed.check());
+            testCase.verifyTrue(contains(st.Status, "Removed " + (n - 1) + " run"), st.Status);
             testCase.verifyTrue(contains(st.Status, "old model"), st.Status);
-            testCase.verifyEmpty(st.Plane.Items);
+            testCase.verifyNumElements(st.Plane.Items, 1);
+            testCase.verifyEqual(st.Plane.Items{1}.X0, [1; 0]);
         end
 
-        function openInPhasePlaneSaysHowManyRunsWereRemoved(testCase)
+        function openInPhasePlaneComputesTheRunsAgain(testCase)
             st = testCase.makeStudio();
             ed = st.Editor;
             ed.setEquations(["x' = y"; "y' = -x"]);
@@ -234,7 +244,9 @@ classdef StudioFixesTest < matlab.unittest.TestCase
             st.Plane.setT(10);
             st.Plane.clickAt(1, 0);
             ed.openPhasePlane(Visible = "off");
-            testCase.verifyTrue(contains(st.Status, "Removed 1 run"), st.Status);
+            testCase.verifyTrue(contains(st.Status, "Computed 2 trajectories again."), st.Status);
+            testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
+            testCase.verifyNumElements(st.Plane.Items, 2);
         end
 
         % ---- 6: pop-outs close with the window ----

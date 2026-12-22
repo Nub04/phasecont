@@ -30,6 +30,9 @@ classdef ModelEditor < handle
     % is shown on the Source tab as .ode text, so you can read and edit what
     % the importer made. Open in plane starts phasecont.app.PhasePlane
     % on the last good model. Save as .ode writes that model's source text.
+    % In the Studio, Check and Open in plane give the plane its opening
+    % picture; after an edit that keeps the variables and the kind they
+    % compute the runs again. A file read by Open file is a new model.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
     % and Id. Line and Column are NaN when the message has no position. On
@@ -79,6 +82,8 @@ classdef ModelEditor < handle
         % The names in the Initial values box at the last build of the
         % Equations tab, for the hint on an undeclared name.
         InitNames (:,1) string = strings(0, 1)
+        % True from Open file until the plane has taken the file's model.
+        Fresh (1,1) logical = false
     end
 
     methods
@@ -271,6 +276,9 @@ classdef ModelEditor < handle
             app.SourceName = string(stem) + ".ode";
             app.setSource(ode);
             app.selectTab("Source");
+            % Another file is another model: the plane does not keep what
+            % it showed for the one before.
+            app.Fresh = true;
             app.check();
         end
 
@@ -319,7 +327,8 @@ classdef ModelEditor < handle
             if options.Visible == "on" && ~logical(app.Studio.Figure.Visible)
                 app.Studio.Figure.Visible = "on";
             end
-            pp = app.Studio.openModel(app.Model);
+            pp = app.Studio.openEdited(app.Model, app.Fresh);
+            app.Fresh = false;
         end
 
     end
@@ -343,6 +352,7 @@ classdef ModelEditor < handle
                 app.SourceName = string(stem) + ".ode";
             end
             app.Model = m;
+            app.Fresh = false;
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
@@ -678,9 +688,13 @@ classdef ModelEditor < handle
                 return
             end
             try
-                st.openModel(m);
+                st.openEdited(m, app.Fresh);
+                app.Fresh = false;
             catch err
-                st.setStatus(string(err.message));
+                % A callback of a run can have closed the window.
+                if isvalid(st)
+                    st.setStatus(string(err.message));
+                end
             end
         end
 
