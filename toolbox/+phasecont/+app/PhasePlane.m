@@ -557,6 +557,7 @@ classdef PhasePlane < handle
             app.takeCases(appFields);
             app.openTimeTab();
             app.keepOpened();
+            app.sayNoRun();
         end
 
         function tr = clickAt(app, x, y)
@@ -1171,6 +1172,7 @@ classdef PhasePlane < handle
             app.checkOrbits(false);
             app.openTimeTab();
             app.keepOpened();
+            app.sayNoRun();
         end
 
         function fig = popOut(app)
@@ -2213,6 +2215,19 @@ classdef PhasePlane < handle
             if ~isempty(st) && isvalid(st) && ~st.settingsOpen() && ~isempty(st.Figure) ...
                     && isvalid(st.Figure) && app.Status ~= ""
                 st.setStatus(app.Status);
+            end
+        end
+
+        function sayNoRun(app)
+            % Add to the status why the Run panel can start no run on this
+            % model, when it cannot.
+            if isempty(app.Studio) || ~isvalid(app.Studio) || isempty(app.Studio.Runner) ...
+                    || ~isvalid(app.Studio.Runner)
+                return
+            end
+            why = app.Studio.Runner.noStart();
+            if why ~= "" && ~contains(app.Status, why)
+                app.setStatus(strip(app.Status + " " + why));
             end
         end
 
@@ -4647,6 +4662,7 @@ classdef PhasePlane < handle
                 said = [app.Status, said];
             end
             app.setStatus(strjoin(said(said ~= ""), " "));
+            app.sayNoRun();
         end
 
         function tf = sameKind(app, m)

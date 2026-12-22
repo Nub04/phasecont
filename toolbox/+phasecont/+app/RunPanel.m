@@ -189,6 +189,9 @@ classdef RunPanel < handle
         % Bits StaleBit (a step of a slider drag moved the parameters and
         % the seed waits) and PickBit (a diagram click moves the plane).
         Flags (1,1) uint8 = 0
+        % What Start said it took by itself, in front of the status of its
+        % run.
+        Took (1,1) string = ""
         % The direction of the run that follows the one that goes (follow),
         % or empty, and the summary of the run before it.
         Queue = []
@@ -838,6 +841,41 @@ classdef RunPanel < handle
             obj.drawAll();
         end
 
+        function why = noStart(obj)
+            % Why no run can start on this model, or "": the text of the
+            % Start button's tooltip and of the status line.
+            why = "";
+            if isempty(obj.Model.Parameters)
+                why = "A bifurcation run needs a parameter, and this model has none.";
+            elseif ~obj.Model.Autonomous
+                why = "A bifurcation run needs a model that does not use t, and this model uses t.";
+            end
+        end
+
+        function pressStart(obj)
+            % The Start button. With no seed, no State and Type EP, the only
+            % equilibrium of the Points list is the seed, and the status
+            % names it. start(obj) takes no seed by itself.
+            plane = obj.Studio.Plane;
+            obj.Took = "";
+            if ~obj.Busy && obj.Type == "EP" && isempty(obj.Seed) && isempty(obj.Pending) ...
+                    && obj.SeedBranch == 0 && strtrim(string(obj.Ui.State.Value)) == "" ...
+                    && obj.noStart() == "" && ~isempty(plane) && isvalid(plane) ...
+                    && isscalar(plane.AutoEquilibria) && isempty(plane.AutoSingular)
+                obj.requireIdle();
+                pt = plane.AutoEquilibria;
+                obj.setSeed(pt);
+                obj.Took = "Started from the only equilibrium in the Points list, " ...
+                    + strjoin(obj.Model.Variables(:).' + " = " + compose("%.4g", pt.U(:).'), ", ") + ".";
+            end
+            try
+                obj.start();
+            catch err
+                obj.Took = "";
+                rethrow(err);
+            end
+        end
+
         function seedStale(obj)
             % A step of a slider drag: the seed is solved again when the
             % slider is let go, or by a Start that comes before.
@@ -853,6 +891,10 @@ classdef RunPanel < handle
             pt = obj.Studio.SelectedPoint;
             if ~isempty(pt)
                 obj.setSeed(pt);
+                why = obj.noStart();
+                if why ~= ""
+                    obj.setStatus(strip(obj.Studio.Plane.Status + " " + why));
+                end
             end
         end
 
@@ -1266,11 +1308,31 @@ classdef RunPanel < handle
                 return
             end
             if isempty(obj.Seed)
-                error("phasecont:app:noSeed", ...
-                    "There is no seed. Pick a row of the Points list or a labeled point of the diagram, or type a State.");
+                error("phasecont:app:noSeed", "%s", obj.noSeedText());
             end
             obj.checkSeed();
             startArg = obj.Seed;
+        end
+
+        function text = noSeedText(obj)
+            % What to do about a Start with no seed, by the kind of model.
+            m = obj.Model;
+            why = obj.noStart();
+            if why ~= ""
+                text = why;
+            elseif m.IsDelay
+                text = "There is no seed. A delay model has no Points list: type a State, " ...
+                    + "or click a labeled point of the diagram.";
+            elseif m.IsMap && numel(m.Variables) == 1
+                text = "There is no seed. A cobweb has no Points list: set Click to Equilibrium " ...
+                    + "under More, click near a fixed point and press Use pick, or type a State.";
+            elseif ~isempty(obj.Studio.Plane) && isvalid(obj.Studio.Plane) ...
+                    && isempty(obj.Studio.Plane.AutoEquilibria)
+                text = "There is no seed. The Points list is empty: widen the window or press Fit " ...
+                    + "until it has a point, or type a State.";
+            else
+                text = "There is no seed. Pick a row of the Points list or a labeled point of the diagram, or type a State.";
+            end
         end
 
         function checkSeed(obj)
@@ -1490,7 +1552,7 @@ classdef RunPanel < handle
             ui.More.Layout.Row = 7;
             ui.More.Layout.Column = [2 6];
             ui.Start = uibutton(g, Text = "Start", Tag = "pc-run-start", ...
-                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.start()));
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.pressStart()));
             ui.Start.Layout.Row = 8;
             ui.Start.Layout.Column = [1 2];
             ui.Cancel = uibutton(g, Text = "Cancel", Tag = "pc-run-cancel", Enable = "off", ...
@@ -1553,8 +1615,9 @@ classdef RunPanel < handle
             ui.Switch.Enable = flag(type == "EP" || (type == "LC" && m.IsDelay));
             ui.RootsN.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
             ui.ReMin.Enable = flag(m.IsDelay && any(type == ["EP" "H"]));
-            hasParams = ~isempty(m.Parameters);
-            ui.Start.Enable = matlab.lang.OnOffSwitchState(idle && hasParams);
+            why = obj.noStart();
+            ui.Start.Enable = matlab.lang.OnOffSwitchState(idle && why == "");
+            ui.Start.Tooltip = char(why);
             ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
             ui.Clear.Enable = on;
@@ -1579,6 +1642,10 @@ classdef RunPanel < handle
                 text = 'the State below';
             elseif isempty(pt)
                 text = 'none';
+                why = obj.noStart();
+                if why ~= ""
+                    text = char("none. " + why);
+                end
             else
                 u = pt.U(:).';
                 if numel(u) > n
@@ -1664,8 +1731,9 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            text = strip(obj.Earlier + " " + obj.summary(br, state));
+            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + obj.summary(br, state));
             obj.Earlier = "";
+            obj.Took = "";
             obj.setStatus(text);
             next = obj.Queue;
             obj.Queue = [];
@@ -1692,6 +1760,7 @@ classdef RunPanel < handle
             obj.Busy = false;
             obj.Queue = [];
             obj.Earlier = "";
+            obj.Took = "";
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
@@ -1719,6 +1788,7 @@ classdef RunPanel < handle
             end
             text = sprintf("%s run in %s from %s: %d points. Cancel stops it.", ...
                 obj.Type, strjoin(obj.freeNames(), ", "), from, points);
+            text = strip(obj.Took + " " + text);
         end
 
         function text = summary(obj, br, state)

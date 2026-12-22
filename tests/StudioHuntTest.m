@@ -127,5 +127,38 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             r.pickPoint(1, 2);
             testCase.verifyFalse(contains(st.Status, "c = 1"), st.Status);
         end
+
+        function startSaysWhyThereIsNoSeed(testCase)
+            st = testCase.open(["x(t+1) = r*x*(1-x)"; "par r=2.5"; "init x=0.2"]);
+            testCase.verifyError(@() st.Runner.start(), "phasecont:app:noSeed");
+            testCase.press(st, "pc-run-start");
+            testCase.verifySubstring(st.Status, "cobweb");
+            testCase.verifySubstring(st.Status, "Equilibrium");
+            st = testCase.open(testCase.Forced);
+            b = testCase.one(st, "pc-run-start");
+            testCase.verifyEqual(string(b.Enable), "off");
+            testCase.verifySubstring(string(b.Tooltip), "uses t");
+            testCase.verifySubstring(st.Status, "A bifurcation run needs");
+            testCase.verifyError(@() st.Runner.start(), "phasecont:app:noSeed");
+            [st, p] = testCase.open(["x' = y"; "y' = -x - y"; "init x=1,y=0"]);
+            b = testCase.one(st, "pc-run-start");
+            testCase.verifyEqual(string(b.Enable), "off");
+            testCase.verifySubstring(string(b.Tooltip), "parameter");
+            testCase.verifySubstring(st.Status, "needs a parameter");
+            p.selectPoint(1);
+            testCase.verifySubstring(st.Status, "needs a parameter");
+        end
+
+        function theStartButtonTakesTheOnlyEquilibrium(testCase)
+            st = testCase.open(testCase.VdP);
+            r = st.Runner;
+            testCase.verifyEmpty(r.Seed);
+            r.setBounds([0.5 1.5]);
+            testCase.press(st, "pc-run-start");
+            testCase.assertTrue(r.waitRun(60));
+            testCase.verifyNumElements(r.Branches, 1);
+            testCase.verifySubstring(st.Status, "the only equilibrium");
+            testCase.verifyEqual(r.Seed.Label, "EP");
+        end
     end
 end
