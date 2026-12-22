@@ -276,7 +276,11 @@ impl<'s, 't> Reader<'s, 't> {
         let mut rule_nodes: Vec<X> = Vec::new();
         let mut reaction_nodes: Vec<X> = Vec::new();
         for list in model.children().filter(X::is_element) {
-            let items = || list.children().filter(X::is_element);
+            // SBML allows `notes` and `annotation` on every `listOf`; they are not items.
+            let items = || {
+                list.children()
+                    .filter(|c| c.is_element() && !matches!(local(*c), "notes" | "annotation"))
+            };
             match local(list) {
                 "listOfFunctionDefinitions" => {
                     if let Some(f) = items().next() {

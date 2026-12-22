@@ -795,3 +795,23 @@ proptest! {
         }
     }
 }
+
+/// SBML allows `notes` and `annotation` on every `listOf` element.
+#[test]
+fn notes_and_annotations_in_a_list_are_not_items() {
+    let extra = "<notes><p xmlns=\"http://www.w3.org/1999/xhtml\">why</p></notes><annotation/>";
+    for list in [
+        "listOfRules",
+        "listOfEvents",
+        "listOfInitialAssignments",
+        "listOfFunctionDefinitions",
+        "listOfConstraints",
+    ] {
+        let body = format!(
+            "{}<{list}>{extra}</{list}>",
+            decay("initialConcentration=\"4\"")
+        );
+        let imp = import(3, &body);
+        assert!(imp.warnings.is_empty(), "{list}: {:?}", imp.warnings);
+    }
+}
