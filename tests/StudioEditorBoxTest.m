@@ -182,6 +182,62 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:model:duplicateName");
         end
 
+        % ---- spellings (14) ----
+
+        function harmlessSpellingsAreRead(testCase)
+            ref = phasecont.Model.fromEquations(["x' = y"; "y' = -x^3 - 2*x"], ...
+                Init = struct(x = 1, y = 0));
+            testCase.addTeardown(@() delete(ref));
+            forms = { ...
+                ["x'(t) = y"; "y'(t) = -x(t)^3 - 2*x(t)"], ...
+                ["dx(t)/dt = y"; "dy(t)/dt = -x^3 - 2*x"], ...
+                ["x' = y;"; "y' = -x^3 - 2*x ;;"], ...
+                ["% a comment"; "x' = y % speed"; "y' = -x^3 - 2*x; % force"], ...
+                ["x' = y"; "y' = -x.^3 - 2.*x./1"], ...
+                ["x' = y"; "y' = " + char(8722) + "x" + char(179) + " " ...
+                    + char(8722) + " 2" + char(183) + "x"], ...
+                ["x' = y"; "y' = -x^3 - 2" + char(215) + "x"]};
+            app = testCase.makeApp();
+            app.setInitial("x = 1, y = 0");
+            for k = 1:numel(forms)
+                app.setEquations(forms{k});
+                testCase.verifyTrue(app.check(), strjoin(forms{k}, " | ") + " " + app.Status);
+                testCase.verifyEqual(app.Model.rhs([0.3; -0.7]), ...
+                    ref.rhs([0.3; -0.7]), ...
+                    strjoin(forms{k}, " | "), AbsTol = 1e-12);
+            end
+            app.setEquations(["x(t+1) = 0.5*x(t)"]);
+            app.setInitial("x = 1");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyTrue(app.Model.IsMap);
+            app.setEquations(["x' = y"; "y' = -x" + char(178)]);
+            app.setInitial("");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.rhs([3; 0]), [0; -9]);
+            % An array block keeps its percent signs.
+            app.setEquations(["%[1..2]"; "x[j]' = -x[j]"; "%"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Variables, ["x1" "x2"]);
+        end
+
+        function spellingsWithoutACertainMeaningGetAHint(testCase)
+            app = testCase.makeApp();
+            cases = { ...
+                "x'' = -x", "two equations: x' = v and v' = "; ...
+                "x(n+1) = 2*x", "x(t+1) = "; ...
+                ["xdot = y"; "y' = -x"], "write x' = "; ...
+                "x' = x" + char(8800), "plain"};
+            for k = 1:size(cases, 1)
+                app.setEquations(cases{k, 1});
+                testCase.verifyFalse(app.check(), strjoin(cases{k, 1}, " | "));
+                testCase.verifySubstring(app.Diagnostics(1).Message, cases{k, 2}, ...
+                    strjoin(cases{k, 1}, " | "));
+            end
+            testCase.verifySubstring( ...
+                findobj(app.Figure, "Type", "uilabel", "Text", "Equations").Tooltip, ...
+                "x(t+1)");
+        end
+
     end
 
     methods

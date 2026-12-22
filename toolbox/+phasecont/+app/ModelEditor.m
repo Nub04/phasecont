@@ -33,6 +33,12 @@ classdef ModelEditor < handle
     % (Source tab) with no init line for a state
     % starts that state at 0.
     %
+    % On the Equations tab some spellings are read as the .ode form: a %
+    % comment, a ; at the end of a line, x'(t) and dx(t)/dt, x(t) on the
+    % right for a state x, .^ .* ./ and the minus, times, dot and raised 2
+    % and 3 characters. Others get a hint (x'', x(n+1), xdot). The Source
+    % tab is read as it stands.
+    %
     % Open file reads .ode, .xml and .sbml (SBML) and .m (a MATLAB function
     % file, which needs Init, and often Params and StateNames). The result
     % is shown on the Source tab as .ode text, so you can read and edit what
@@ -409,7 +415,8 @@ classdef ModelEditor < handle
                     end
                     par = parseAssignments(app.lines(app.Ui.Par), "Parameters");
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
-                    [eq, typed] = liftInitialValues(eq);
+                    [eq, typed] = liftInitialValues( ...
+                        phasecont.internal.plainEquations(eq));
                     ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
                     m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
@@ -503,6 +510,15 @@ classdef ModelEditor < handle
             for k = 1:numel(d)
                 tok = regexp(d(k).Message, '^`(\w+)` is not declared$', ...
                     "tokens", "once");
+                other = "";
+                if app.Tab == "Equations"
+                    other = spellingHint(app.lines(app.Ui.Eq), d(k));
+                end
+                if other ~= ""
+                    hint = other;
+                    d(k).Message = d(k).Message + ". " + hint;
+                    continue
+                end
                 if isempty(tok)
                     continue
                 end
@@ -629,7 +645,7 @@ classdef ModelEditor < handle
             g.ColumnSpacing = 6;
             g.Padding = [4 4 4 4];
             place(uilabel(g, Text = "Equations", ...
-                Tooltip = "One equation per line: x' = ... or dx/dt = ..."), 1, 1);
+                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, 1);
             ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Eq, [2 4], 1);
@@ -949,6 +965,36 @@ for k = 1:numel(typed.names)
             typed.lines(k), typed.names(k), typed.values(k), ...
             ini.(names(same)), from(same));
     end
+end
+end
+
+function hint = spellingHint(lines, d)
+% What to type instead of a spelling that the .ode form does not have and that
+% has no single meaning, for the diagnostic D of the Equations tab; else "".
+hint = "";
+line = "";
+if d.Line >= 1 && d.Line <= numel(lines)
+    line = lines(d.Line);
+end
+second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
+state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
+undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
+if ~isempty(second)
+    name = second(1);
+    hint = "Write a second derivative as two equations: " + name ...
+        + "' = v and v' = ...";
+elseif ~isempty(regexp(line, '\(\s*n\s*\+\s*1\s*\)\s*=', "once"))
+    hint = "Write a map as x(t+1) = ..., with x alone on the right.";
+elseif ~isempty(state)
+    hint = "Write " + state(1) + " alone for its value now.";
+elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ...
+        '^\s*' + string(undeclared(1)) + 'dot\s*=', "once")))
+    name = string(undeclared(1));
+    hint = "`" + name + "dot = ...` names a quantity of its own. For the " ...
+        + "derivative of " + name + " write " + name + "' = ... (or d" + name ...
+        + "/dt = ...).";
+elseif contains(d.Message, "unexpected character")
+    hint = "Write the equation with plain characters: letters, - * / ^ and ( ).";
 end
 end
 
