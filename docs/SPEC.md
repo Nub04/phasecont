@@ -174,7 +174,7 @@ $$G(x) = \begin{pmatrix} F(x) \\ v_k^\top (x - x_k) - h \end{pmatrix} = 0.$$
 - Hopf detection has no limit on $n$. The product costs $O(n^2)$ on the dense eigenvalues, which the engine computes at every point anyway for the $O(n^3)$ eigenvalue step, so it adds a few percent (`docs/STATUS.md` lists timings up to $n = 1000$). Phase 4 kept the dense route. Govaerts' minimally augmented Hopf function needs $\kappa = \omega^2$ as an unknown, so it is not a scalar test function along an equilibrium branch, and no source that gives such a test was confirmed.
 
 **Locating special points.**
-1. When a test function changes sign strictly between $x_k$ and $x_{k+1}$, find $s \in (0,1)$ where it vanishes. Each trial point is corrected from $x_k + s h v_k$ on the hyperplane $v_k^\top(x - x_k) = s h$. The iteration is a secant method with a bisection safeguard (Illinois regula falsi), at most 30 iterations.
+1. When a test function changes sign strictly between $x_k$ and $x_{k+1}$, find $s \in (0,1)$ where it vanishes. A sign change is decided by comparing the two signs, not from the product of the values: the product of two values near $10^{-170}$, such as determinants of a model with many slow states, is a signed zero. Each trial point is corrected from $x_k + s h v_k$ on the hyperplane $v_k^\top(x - x_k) = s h$. The iteration is a secant method with a bisection safeguard (Illinois regula falsi), at most 30 iterations.
 2. Refine the point by solving its defining system (Section 6) with Newton's method. If that Newton fails, the located point is kept and marked as not refined.
 3. Store the point, its eigenvalues and its normal form coefficient on the branch.
 4. A branch that starts at a special point (after branch switching) skips detection on its first step.
@@ -1679,7 +1679,7 @@ Step 5 of E9b labels the branch points of the discretized cycle problem, with th
 - Delay cycles only. The ODE cycles of Section 7 have no `BPC`, and `detect_bp` has no effect on them.
 - The corrector near a branch point was measured on the same models only (it converged at every point there, with no warning).
 
-**The test function.** At a point $k$ the bordered matrix $B_k$ is the one whose solve gives the tangent in `run_branch`: the $\dim - 1$ rows of the Jacobian of Section 8l and a last row equal to the previous tangent $v_{k-1}$. Section 5 takes $\det B_k$ as $\psi_{BP}$. For a cycle the determinant overflows and underflows, since $\dim$ runs to 3000, and `Lu::det` saturates at $\pm$`f64::MAX` or $\pm$`f64::MIN_POSITIVE`. The sign test of the locator, which multiplies two stored values, then fails. So the engine stores
+**The test function.** At a point $k$ the bordered matrix $B_k$ is the one whose solve gives the tangent in `run_branch`: the $\dim - 1$ rows of the Jacobian of Section 8l and a last row equal to the previous tangent $v_{k-1}$. Section 5 takes $\det B_k$ as $\psi_{BP}$. For a cycle the determinant overflows and underflows, since $\dim$ runs to 3000, and `Lu::det` saturates at $\pm$`f64::MAX` or $\pm$`f64::MIN_POSITIVE`. A saturated value keeps the sign of the determinant and loses the size that the search of Section 5 interpolates with. So the engine stores
 
 $$\psi_{BPC} = \operatorname{sign}(\det B_k)\,\min_i \lvert u_{ii}\rvert,$$
 

@@ -4,8 +4,10 @@ mod common;
 
 use common::load;
 use pc_engine::{
-    Branch, EpProblem, EpSetup, Evaluator, Options, StopReason, build, continue_branch, continue_ep,
+    Branch, EpProblem, EpSetup, Evaluator, ModelEval, Options, StopReason, build, continue_branch,
+    continue_ep,
 };
+use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
 const BOTH: [Evaluator; 2] = [Evaluator::Jit, Evaluator::Fallback];
@@ -215,4 +217,47 @@ fn hopf_next_to_a_nearly_cancelling_pair_is_found() {
             assert!(b.warnings.is_empty(), "{which:?} c={c}: {:?}", b.warnings);
         }
     }
+}
+
+/// A model built from the text of a `.ode` file, for the large models that are written by a
+/// loop here.
+fn from_text(src: &str, which: Evaluator) -> Box<dyn ModelEval> {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    build(&l.expanded, &l.info, which).expect("builds")
+}
+
+fn run_text(src: &str, setup: &EpSetup, opts: &Options) -> Branch {
+    let mut m = from_text(src, Evaluator::Jit);
+    continue_ep(
+        m.as_mut(),
+        setup,
+        opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_bp_is_found_when_many_slow_states_make_the_determinant_tiny() {
+    // x' = a x - x^3 has a branch point at a = 0. Thirty states z' = -1e-6 z make the
+    // determinant of the bordered matrix about 1e-180, and the product of two such values
+    // underflows.
+    let mut src = String::from("par a=-1\nx'=a*x-x^3\n");
+    for i in 1..=30 {
+        src.push_str(&format!("z{i}'=-0.000001*z{i}\n"));
+    }
+    src.push_str("done\n");
+    let setup = EpSetup::new(0, vec![-0.55], vec![0.0; 31]);
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (-1.0, 0.5),
+        ..Options::default()
+    };
+    let b = run_text(&src, &setup, &opts);
+    assert_eq!(labels(&b), ["BP"], "{:?}", b.warnings);
+    assert!(b.specials[0].point.alpha.abs() < 1e-8);
 }

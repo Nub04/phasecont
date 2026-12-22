@@ -91,6 +91,17 @@ fn trial(
     }
 }
 
+/// Whether `a` and `b` are nonzero and of opposite sign. The product `a * b` cannot say that:
+/// for two values near 1e-170, such as a determinant over many slow states, it is a signed zero.
+fn opposite(a: f64, b: f64) -> bool {
+    (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)
+}
+
+/// Whether `a` and `b` are nonzero and of the same sign, without their product.
+fn same_sign(a: f64, b: f64) -> bool {
+    (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0)
+}
+
 /// Label of a zero of test `t` at a point with these eigenvalues; `None` for a zero of
 /// psi_H that has no pair behind it. Tests 0..3 are the equilibrium tests; `3 + i` is codim-2
 /// test `i` of the problem, which names it.
@@ -168,7 +179,7 @@ fn locate_one(
         if fs == 0.0 {
             break;
         }
-        if fs * fhi > 0.0 {
+        if same_sign(fs, fhi) {
             hi = s;
             fhi = fs;
             if side == -1 {
@@ -369,7 +380,7 @@ fn detect_inner(
         // A problem can refuse a codim-2 bracket by its values (`Problem::crossing_ok`), which
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
         // index and is not asked about the LP, BP and H slots.
-        let bracket = a * b < 0.0 || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
+        let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
         if t >= 3 && bracket && !p.crossing_ok(t - 3, a, b) {
             continue;
         }
@@ -389,7 +400,7 @@ fn detect_inner(
             if let Some(l) = label(&*p, t, &pk1.eigenvalues) {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
-        } else if a * b < 0.0 {
+        } else if opposite(a, b) {
             // The stored psi_H can be flat near its zero when another factor is tiny, so
             // the search on H uses the plain product scaled by its modulus at point k.
             let (ends, href) = if t == H {
@@ -1406,6 +1417,83 @@ mod curved_tests {
         let (w, sp) = run(12);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(sp.len(), 1);
+        assert!(
+            (sp[0].point.alpha - 0.01).abs() < 1e-10,
+            "{}",
+            sp[0].point.alpha
+        );
+    }
+}
+
+#[cfg(test)]
+mod tiny_value_tests {
+    use super::*;
+
+    /// Like the curved problem below, with a determinant of size 1e-200: the product of two
+    /// such values underflows to a signed zero.
+    struct Tiny {
+        alpha: f64,
+    }
+    impl Problem for Tiny {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            self.alpha = x[1];
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn bordered_solve(
+            &mut self,
+            _jac: &[f64],
+            _border: &[f64],
+            rhs: &[f64],
+            sol: &mut [f64],
+        ) -> Result<f64, EngineError> {
+            sol.copy_from_slice(rhs);
+            Ok(tiny_psi(self.alpha))
+        }
+    }
+
+    fn tiny_psi(alpha: f64) -> f64 {
+        1e-200 * ((40.0 * (alpha - 0.01)).exp() - 1.0)
+    }
+
+    #[test]
+    fn a_sign_change_of_tiny_values_is_located() {
+        // Every product of two of these values is a signed zero.
+        let pt = |alpha: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN, tiny_psi(alpha), f64::NAN],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let (mut w, mut sp) = (Vec::new(), Vec::new());
+        detect_step(
+            &mut Tiny { alpha: 0.0 },
+            &[0.0, 0.0],
+            &[0.0, 1.0],
+            0.1,
+            &[pt(0.0), pt(0.1)],
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            &mut sp,
+        )
+        .unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(sp.len(), 1);
+        assert_eq!(sp[0].label, "BP");
         assert!(
             (sp[0].point.alpha - 0.01).abs() < 1e-10,
             "{}",
