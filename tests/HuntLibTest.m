@@ -1,0 +1,107 @@
+classdef HuntLibTest < matlab.unittest.TestCase
+    % Messages, help texts, the shipped example and README blocks outside the
+    % apps: what a message says to do, the defaults the continuation help
+    % lists, and that the examples run as written. The tests load pckern.
+
+    properties
+        Root
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            testCase.Root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(testCase.Root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(testCase.Root, "toolbox")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(testCase.Root, "toolbox", "examples")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (TestMethodSetup)
+        function makeTemp(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = string(t.Folder);
+        end
+    end
+
+    methods (Test)
+        function aSweepFromOneStartStateSaysToRepeatIt(testCase)
+            m = phasecont.Model.fromEquations("x' = a*x - b*x^3", ...
+                Params = struct(a = 1, b = 1), Init = struct(x = 1));
+            f = @() phasecont.ensemble(m, 1, [1 2 3; 1 1 1], [0 1], ...
+                Precision = "double", Dt = 0.1, Backend = "cpu");
+            testCase.verifyError(f, "phasecont:model:badParameter");
+            text = messageOf(f);
+            testCase.verifySubstring(text, "X0 has one column");
+            testCase.verifySubstring(text, "repmat(X0(:), 1, 3)");
+            testCase.verifyFalse(contains(text, "2-by-1 or 2-by-1"));
+        end
+
+    end
+
+    methods
+        function [m, br] = pitchfork(testCase)
+            m = phasecont.Model.fromEquations("x' = a*x - x^3", ...
+                Params = struct(a = -1), Init = struct(x = 0));
+            testCase.addTeardown(@() delete(m));
+            if nargout > 1
+                br = phasecont.continuation(m, 0, Free = "a", Bounds = [-2 2]);
+            end
+        end
+    end
+end
+
+function runExample(file) %#ok<INUSD>
+evalc("morris_lecar_session_example(File = file);");
+end
+
+function text = messageOf(f)
+text = "no error";
+try
+    f();
+catch err
+    text = string(err.message);
+end
+end
+
+function text = helpText(name)
+text = string(evalc("help(name)"));
+% Bold and link markup of the command window.
+text = regexprep(text, "</?(strong|a)[^>]*>", "");
+end
+
+function block = fencedAfter(lines, at)
+% The first fenced block after line AT, without its indent.
+first = at + find(startsWith(strip(lines(at+1:end)), "```"), 1);
+last = first + find(startsWith(strip(lines(first+1:end)), "```"), 1);
+indent = strlength(lines(first)) - strlength(strip(lines(first), "left"));
+block = lines(first+1:last-1);
+for k = 1:numel(block)
+    block(k) = extractAfter(block(k), min(indent, strlength(block(k))));
+end
+end
+
+function block = blockWith(lines, marker)
+% The fenced MATLAB block that holds MARKER, as one char vector.
+starts = find(strip(lines) == "```matlab");
+for at = starts.'
+    block = fencedAfter(lines, at - 1);
+    if any(contains(block, marker))
+        block = char(join(block, newline));
+        return
+    end
+end
+error("HuntLibTest:noBlock", "No README block holds %s.", marker);
+end
+
+function out_ = runBlock(code_, wanted_)
+% Runs CODE_ in this workspace and returns the named variables.
+evalc("eval(code_)");
+out_ = struct();
+for name_ = wanted_
+    out_.(name_) = eval(name_);
+end
+end
