@@ -264,6 +264,10 @@ classdef CaseBar < handle
             if isempty(k) || ~obj.alive()
                 return
             end
+            if isempty(fieldnames(v))
+                obj.say("This model has no parameters to store in a case.");
+                return
+            end
             obj.Values{k} = v;
             obj.Present = v;
             obj.refresh();
@@ -606,11 +610,16 @@ if ~(ischar(name) || (isstring(name) && isscalar(name))) ...
     badCases();
 end
 name = strtrim(string(name));
+if ismissing(name)
+    name = "";
+end
 for n = string(fieldnames(values)).'
     x = values.(n);
     if ischar(x) || (isstring(x) && isscalar(x))
+        % str2double reads "1i" as imaginary and "1,5" as 15.
         number = str2double(x);
-        if isnan(number) && string(x) ~= "NaN"
+        if contains(x, ",") || ~isreal(number) ...
+                || (isnan(number) && string(x) ~= "NaN")
             badCases();
         end
         values.(n) = number;

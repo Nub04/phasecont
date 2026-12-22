@@ -364,6 +364,36 @@ classdef CaseBarTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findall(fig, "Tag", "pc-case-bar"));
         end
 
+        function textThatIsNotARealNumberIsRefused(testCase)
+            [bar, fig] = testCase.makeBar();
+            testCase.add(fig, struct("a", 1));
+            before = bar.cases();
+            for text = ["1i" "1+2i" "1,5"]
+                testCase.verifyError(@() bar.setCases(struct("Name", "x", ...
+                    "Values", struct("a", text))), "phasecont:app:badOption", text);
+            end
+            testCase.verifyEqual(bar.cases(), before);
+        end
+
+        function aMissingNameIsNumbered(testCase)
+            bar = testCase.makeBar();
+            bar.setCases(struct("Name", string(missing), "Values", struct("a", 1)));
+            testCase.verifyEqual(names(bar), "Case 1");
+            other = testCase.makeBar();
+            other.setCases(jsondecode(jsonencode(bar.cases())));
+            testCase.verifyEqual(other.cases(), bar.cases());
+        end
+
+        function replaceWithNoParametersKeepsTheValues(testCase)
+            [bar, fig] = testCase.makeBar();
+            testCase.add(fig, struct("a", 1));
+            before = bar.cases();
+            testCase.Present = struct();
+            menu(fig, 1, "Replace with present values");
+            testCase.verifyEqual(bar.cases(), before);
+            testCase.verifySubstring(testCase.Said(end), "no parameters");
+        end
+
         function manyCasesWrapInRows(testCase)
             [bar, fig] = testCase.makeBar(480, 30);
             heights = [];
