@@ -343,7 +343,7 @@ impl HopfProblem<'_> {
 
     /// `l2` at a located `GH` point; `None` for `kappa <= 0` and where `lyapunov2` returns an
     /// error (a refusal is the usual case, for example a 1:3 resonance). A recursion cap error
-    /// is returned (SPEC 8af-5).
+    /// is returned (SPEC 8af-5), and so is the nesting limit of the fallback evaluator.
     fn l2_at(
         &mut self,
         alpha: [f64; 2],
@@ -355,7 +355,11 @@ impl HopfProblem<'_> {
         }
         let p = self.declared(alpha[0], alpha[1]);
         let l2 = lyapunov2(self.m, x, &p, kappa.sqrt()).map(|l| Some(l.l2));
-        Ok(keep_call_limit(l2, |_| None)?.filter(|v| v.is_finite()))
+        match l2 {
+            // The caller warns: the value is missing because of the evaluator.
+            Err(e) if e.is_nesting_limit() => Err(e),
+            l2 => Ok(keep_call_limit(l2, |_| None)?.filter(|v| v.is_finite())),
+        }
     }
 
     /// The Hopf-Hopf test `h` at `x` (SPEC section 8k): the real part of the second pair when
@@ -860,6 +864,7 @@ fn run_hopf(
         for s in specials.iter_mut().filter(|s| s.label == "GH") {
             match prob.l2_at(s.alpha, &s.x, s.kappa) {
                 Ok(l2) => s.l2 = l2,
+                Err(e) if e.is_nesting_limit() => warnings.push(coefficient_warning(s, &e)),
                 Err(e) => {
                     crate::branch::end_with_error(&mut stop, &mut warnings, e);
                     break 'post;

@@ -1,7 +1,7 @@
 //! Evaluating model entries in f64, with the JIT or the interpreter fallback.
 
 use crate::aot::AotEval;
-use crate::error::EngineError;
+use crate::error::{EngineError, NESTING_LIMIT};
 use pc_ir::{DelaySlot, EntryKind, Fallback, Interp, IrError, IrModel, lower, lower_dde};
 use pc_jit::{CompiledModel, EntryCache};
 use pc_ode::{Expr, Model, ModelInfo, ModelKind, StmtKind, SymbolKind};
@@ -201,8 +201,15 @@ impl ModelEval for FallbackEval {
                 )));
             }
         }
+        // A cut left by an earlier evaluation is not this one's.
+        pc_ir::take_nesting_cut();
         self.fb.try_eval(kind, x, p, v, out)?;
-        check_finite(kind, out)
+        check_finite(kind, out).map_err(|e| match (e, pc_ir::take_nesting_cut()) {
+            (EngineError::NotFinite(k), Some(limit)) => EngineError::NotFinite(format!(
+                "{k}, where an expression nests deeper than the {limit} {NESTING_LIMIT}"
+            )),
+            (e, _) => e,
+        })
     }
 
     /// The interpreter differentiates one column per pass, so it evaluates the columns of
