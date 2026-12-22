@@ -394,43 +394,17 @@ classdef Branch < handle
             px = px(keep);
             py = py(keep);
 
-            % The T range of the reference curves: the path, 0 and, on a
-            % map, the triangle, widened by 10 percent on each side.
-            tr = [T; px; 0];
-            dr = [D; py; 0];
-            if isMap
-                tr = [tr; -2; 2];
-                dr = [dr; -1; 1];
-            end
-            tlo = min(tr);
-            thi = max(tr);
-            pad = 0.1 * max(thi - tlo, 1);
-            tlo = tlo - pad;
-            thi = thi + pad;
-            tt = linspace(tlo, thi, 201);
-            dr = [dr; tt(:).^2/4];
-            dlo = min(dr);
-            dhi = max(dr);
-            dpad = 0.1 * max(dhi - dlo, 1);
-            dlo = dlo - dpad;
-            dhi = dhi + dpad;
-            gray = [0.5 0.5 0.5];
+            [curves, range] = phasecont.internal.tdCurves([T; px], [D; py], isMap);
             h = gobjects(0, 1);
-            h(end+1, 1) = line(ax, [tlo thi], [0 0], Color = gray, ...
-                LineStyle = "-", Tag = "pc-td-axis");
-            h(end+1, 1) = line(ax, [0 0], [dlo dhi], Color = gray, ...
-                LineStyle = "-", Tag = "pc-td-axis");
-            h(end+1, 1) = line(ax, tt, tt.^2/4, Color = gray, ...
-                LineStyle = ":", Tag = "pc-td-parabola");
-            if isMap
-                h(end+1, 1) = line(ax, [-2 2 0 -2], [1 1 -1 1], Color = gray, ...
-                    LineStyle = "--", Tag = "pc-td-triangle");
+            for c = curves
+                h(end+1, 1) = line(ax, c.X, c.Y, Color = c.Color, ...
+                    LineStyle = c.LineStyle, Tag = c.Tag); %#ok<AGROW>
             end
             color = nextColor(ax);
             h(end+1, 1) = line(ax, T, D, Color = color, LineStyle = "-", ...
                 Marker = ".", MarkerSize = 8, Tag = "pc-td-path");
             h = [h; specialMarks(ax, sp, px, py, ...
-                0.015 * (thi - tlo), 0.015 * (dhi - dlo))];
+                0.015 * (range(2) - range(1)), 0.015 * (range(4) - range(3)))];
             xlabel(ax, "T (trace)");
             ylabel(ax, "D (determinant)");
             if nargout == 0
