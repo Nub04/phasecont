@@ -210,8 +210,7 @@ classdef TraceDetView < handle
             if ~isempty(r)
                 w = r(2) - r(1);
                 h = r(4) - r(3);
-                out = any(T < r(1) + 0.03*w | T > r(2) - 0.03*w ...
-                    | D < r(3) + 0.03*h | D > r(4) - 0.03*h);
+                out = any(T < r(1) | T > r(2) | D < r(3) | D > r(4));
                 small = fresh(2) - fresh(1) < w/4 || fresh(4) - fresh(3) < h/4;
                 if ~out && ~small
                     return

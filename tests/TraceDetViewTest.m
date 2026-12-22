@@ -188,6 +188,18 @@ classdef TraceDetViewTest < matlab.unittest.TestCase
             testCase.verifyEqual([ax.XLim ax.YLim], [x y], "still a large part of it");
         end
 
+        function aDeepSaddleDoesNotMakeTheOtherPointsCountAsOutside(testCase)
+            % A saddle far below sets the D range, so the point above it
+            % lies close to the top of the range.
+            [view, fig] = testCase.makeView();
+            near = [-0.1 1; -1.01 -0.1];
+            view.show(["P1" "P2"], results({[0 5; 5 0], near}), false);
+            ax = findall(fig, "Type", "axes");
+            y = ax.YLim;
+            view.show(["P1" "P2"], results({[0 5.01; 5.01 0], near}), false);
+            testCase.verifyEqual(ax.YLim, y);
+        end
+
         function theRangeWidensAndShrinks(testCase)
             [view, fig] = testCase.makeView();
             view.show("P1", results({diag([-1 -1])}), false);
