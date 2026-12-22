@@ -112,6 +112,14 @@ classdef TraceDetViewTest < matlab.unittest.TestCase
                 ["P1" "5e-8" "-3e-14" "1.225e-13"]);
         end
 
+        function aZeroHasNoMinusSign(testCase)
+            % D of diag([0 -1]) is -0, which a slider passes through.
+            [view, fig] = testCase.makeView();
+            view.show("P1", results({diag([0 -1])}), false);
+            tbl = findall(fig, "Type", "uitable");
+            testCase.verifyEqual(string(tbl.Data), ["P1" "-1" "0" "1"]);
+        end
+
         function aPointWithoutTraceHasNoMarker(testCase)
             [view, fig] = testCase.makeView();
             c = results({[-1 0; 0 -2], -eye(3)});

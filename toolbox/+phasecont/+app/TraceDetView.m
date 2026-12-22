@@ -458,7 +458,8 @@ function s = number(v)
 % A table entry with 4 significant digits; the exponent has no "+" and no
 % leading zeros, so the entry stays short.
 if isfinite(v)
-    s = regexprep(sprintf('%.4g', v), 'e\+?(-?)0*', 'e$1');
+    % Adding 0 turns -0, which a slider passes through, into 0.
+    s = regexprep(sprintf('%.4g', v + 0), 'e\+?(-?)0*', 'e$1');
 else
     s = '-';
 end
