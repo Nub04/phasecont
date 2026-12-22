@@ -318,6 +318,42 @@ classdef StudioStartTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Items);
         end
 
+        function aParameterEditKeepsTheTimeSpanOfEachRun(testCase)
+            [st, p] = testCase.open(testCase.Linear);
+            p.setT(7);
+            p.clickAt(1, 1);
+            p.setT(3);
+            p.setDirection("Backward");
+            p.clickAt(0.5, 0.25);
+            testCase.editParam(st, 1, -0.5);
+            tr = testCase.runs(p);
+            testCase.verifyEqual([tr{1}.T(end) tr{2}.T(end)], [7 -3], AbsTol = 1e-12);
+            testCase.verifyEqual(tr{1}.X(end, 1), exp(-3.5), AbsTol = 1e-7);
+            for release = [false true]
+                p.dragParameter("a", -0.25, release);
+                tr = testCase.runs(p);
+                testCase.verifyEqual([tr{1}.T(end) tr{2}.T(end)], [7 -3], AbsTol = 1e-12);
+            end
+            % A new T is for all of them.
+            testCase.typeT(st, "4");
+            tr = testCase.runs(p);
+            testCase.verifyEqual([tr{1}.T(end) tr{2}.T(end)], [4 -4], AbsTol = 1e-12);
+        end
+
+        function aRunOfASessionKeepsItsTimeSpanAfterAParameterEdit(testCase)
+            [st, p] = testCase.open(testCase.Linear);
+            testCase.typeT(st, "7");
+            p.clickAt(1, 1);
+            file = fullfile(testCase.Temp, "span.pcs.json");
+            st.saveSession(file);
+            st.openSession(file);
+            p = st.Plane;
+            testCase.editParam(st, 1, -0.5);
+            tr = testCase.runs(p);
+            testCase.assertNumElements(tr, 1);
+            testCase.verifyEqual(tr{1}.T(end), 7, AbsTol = 1e-12);
+        end
+
         function anEquilibriumThatIsGoneIsDroppedWithACount(testCase)
             [st, p] = testCase.open(testCase.Fold);
             p.setT(0.5);

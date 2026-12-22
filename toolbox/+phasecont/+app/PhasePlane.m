@@ -4054,7 +4054,7 @@ classdef PhasePlane < handle
             if release
                 budget = Inf;
             end
-            res = app.rerunItems(false, budget);
+            res = app.rerunItems(false, budget, value);
             if res.Stale
                 return
             end
@@ -4135,7 +4135,7 @@ classdef PhasePlane < handle
             end
             msg = sprintf("%s = %.6g.", name, T);
             if ~isequal(old, T)
-                res = app.rerunItems(false);
+                res = app.rerunItems(false, Inf, T);
                 if res.Stale
                     return
                 end
@@ -4168,20 +4168,25 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + app.rerunText(res));
         end
 
-        function out = rerunItems(app, withPoints, budget)
-            % OUT = rerunItems(APP, WITHPOINTS, BUDGET) computes every trajectory
-            % again from its own start, with the parameters and T of now and
-            % its own direction. With WITHPOINTS the equilibria are solved
-            % again from their old points; one that does not converge is
-            % removed. A run polls, so callbacks of the window can run inside
-            % it: after each solve the call gives up, with OUT.Stale true and
-            % nothing written, when the window, the model or the items were
-            % changed meanwhile. A job that started (Start of the Run panel,
-            % say) ends it too. The caller draws the items. With BUDGET
-            % (seconds, default Inf) it stops after the first item that
-            % ends past it, and OUT.Left counts the items not computed.
+        function out = rerunItems(app, withPoints, budget, len)
+            % OUT = rerunItems(APP, WITHPOINTS, BUDGET, LEN) computes every
+            % trajectory again from its own start, with the parameters of
+            % now, in its own direction and over its own time span, or over
+            % the time LEN when it is given. With WITHPOINTS the equilibria
+            % are solved again from their old points; one that does not
+            % converge is removed. A run polls, so callbacks of the window
+            % can run inside it: after each solve the call gives up, with
+            % OUT.Stale true and nothing written, when the window, the model
+            % or the items were changed meanwhile. A job that started (Start
+            % of the Run panel, say) ends it too. The caller draws the
+            % items. With BUDGET (seconds, default Inf) it stops after the
+            % first item that ends past it, and OUT.Left counts the items
+            % not computed.
             if nargin < 3
                 budget = Inf;
+            end
+            if nargin < 4
+                len = [];
             end
             t0 = tic;
             app.Generation = app.Generation + 1;
@@ -4201,7 +4206,7 @@ classdef PhasePlane < handle
                 new = [];
                 failure = "";
                 try
-                    new = app.recompute(old);
+                    new = app.recompute(old, len);
                 catch err
                     failure = string(err.message);
                 end
@@ -4611,7 +4616,7 @@ classdef PhasePlane < handle
             note = "";
             for k = 1:numel(held)
                 old = held{k};
-                new = app.recompute(old, x0);
+                new = app.recompute(old, app.runTime(), x0);
                 if isvalid(app) && ~isempty(app.RerunHook)
                     app.RerunHook();
                 end
@@ -4629,11 +4634,11 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + note);
         end
 
-        function new = recompute(app, old, x0)
+        function new = recompute(app, old, len, x0)
             % OLD, a Trajectory or a Point of Items, computed with the
-            % parameters and T of now (a trajectory from X0 when it is
-            % given, else from its own start); [] for a point that is not
-            % an equilibrium.
+            % parameters of now; [] for a point that is not an equilibrium.
+            % A trajectory runs over the time LEN, or over its own when LEN
+            % is [], from X0 when it is given, else from its own start.
             new = [];
             m = app.Model;
             if isa(old, "phasecont.Point")
@@ -4647,14 +4652,13 @@ classdef PhasePlane < handle
                 new = phasecont.equilibrium(m, old.U, args{:});
                 return
             end
-            len = app.runTime();
             if isempty(len)
                 len = abs(diff(old.TSpan));
             end
             ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
-            if nargin < 3
+            if nargin < 4
                 x0 = old.X0;
             end
             if m.IsMap
