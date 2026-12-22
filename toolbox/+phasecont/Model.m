@@ -377,8 +377,10 @@ classdef Model < handle
             % or a state raises phasecont:import:nameCollision.
             %
             % Params is a struct whose field order gives p(1), p(2), and so
-            % on. Init holds one value per state and has no default; leaving
-            % it out raises phasecont:import:missingValue.
+            % on. FH reads p(1), not p.c, and Params = [0.1] is refused: write
+            % Params = struct(c = 0.1). Init holds one value per state and has
+            % no default; leaving it out raises
+            % phasecont:import:missingValue.
             arguments
                 h (1,1) function_handle
                 options.Init double = zeros(0, 1)
