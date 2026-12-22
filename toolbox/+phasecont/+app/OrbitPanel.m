@@ -94,6 +94,12 @@ classdef OrbitPanel < handle
                 options.Status (1,1) function_handle
                 options.ToAxes (1,1) function_handle = @(P) P
             end
+            for name = ["Model" "Params" "Window" "Axes" "Status"]
+                if ~isfield(options, name)
+                    error("phasecont:app:missingCallback", ...
+                        "OrbitPanel needs the callback %s.", name);
+                end
+            end
             obj.Fcn = options;
             obj.build(parent);
             % The marks are in another container than the controls.

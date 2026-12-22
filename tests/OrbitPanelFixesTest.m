@@ -115,6 +115,18 @@ classdef OrbitPanelFixesTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.region(), [0 2 -1 1]);
         end
 
+        function aMissingCallbackIsRefused(testCase)
+            fig = uifigure(Visible = "off");
+            testCase.addTeardown(@() delete(fig));
+            all = {"Model", @() [], "Params", @() [], "Window", @() [], ...
+                "Axes", @() [], "Status", @(~) []};
+            for k = 1:2:numel(all)
+                args = all([1:k-1, k+2:end]);
+                testCase.verifyError(@() phasecont.app.OrbitPanel(uipanel(fig), args{:}), ...
+                    "phasecont:app:missingCallback", all{k});
+            end
+        end
+
         function marksStayOutOfALegend(testCase)
             testCase.open(testCase.model(["x'=y"; "y'=-x"]));
             ax = testCase.axesOf();
