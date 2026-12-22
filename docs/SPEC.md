@@ -1631,10 +1631,10 @@ Table 1, STEEP, `every` $= 1$, `max_steps` $= 60$ (10 points, the run stops on t
 | Quantity | Measured | Bound |
 |---|---|---|
 | error $e_0$ of point 0 (uniform mesh) | $7.833\times10^{-2}$ | none, it is the baseline |
-| error of the last point | $8.547\times10^{-3}$ ($0.109\,e_0$) | at most $0.4\,e_0$ |
-| largest $\lvert T - 2\pi\rvert$ over the run | $2.450\times10^{-8}$ | at most $10^{-7}$ |
-| largest $\lvert s_j - j/N\rvert$ of the last mesh | $1.184\times10^{-1}$ | at least $0.03$ |
-| position of the smallest interval of the last mesh | $t = 1.530$ | within 0.3 of $\pi/2$ or $3\pi/2$ |
+| error of the last point | $8.548\times10^{-3}$ ($0.109\,e_0$) | at most $0.4\,e_0$ |
+| largest $\lvert T - 2\pi\rvert$ over the run | $2.502\times10^{-8}$ | at most $10^{-7}$ |
+| largest $\lvert s_j - j/N\rvert$ of the last mesh | $1.185\times10^{-1}$ | at least $0.03$ |
+| position of the smallest interval of the last mesh | $t = 4.671$ | within 0.3 of $\pi/2$ or $3\pi/2$ |
 
 The error of the points, in order, is $7.8\times10^{-2}$ for points 0 and 1 (point 0 is the start, and the corrector builds and stores point 1 before the first adaptation, so both are on the uniform mesh), then $1.2\times10^{-2}$, $1.3\times10^{-2}$, $9.7\times10^{-3}$, $9.7\times10^{-3}$, $8.6\times10^{-3}$ and $8.5\times10^{-3}$ for the rest. The adapted mesh lowers the error by a factor of about 9 on this orbit. I have not looked into why it stops there.
 
@@ -1642,8 +1642,8 @@ Table 2, the same run with `floquet` ($\mathrm{nhist} = 16$, $\mathrm{count} = 2
 
 | Quantity | Measured | Bound |
 |---|---|---|
-| `trivial_error`, every point | $5.3\times10^{-15}$ to $1.5\times10^{-14}$ | at most $10^{-11}$, the bound of Section 8o, not 4 times the value |
-| distance of the second multiplier from $e^{2\pi\lambda_0}$ | $1.0\times10^{-12}$ at point 0, rising to $1.43\times10^{-9}$ at point 9 | at most $6\times10^{-9}$ |
+| `trivial_error`, every point | $4.0\times10^{-15}$ to $8.7\times10^{-15}$ | at most $10^{-11}$, the bound of Section 8o, not 4 times the value |
+| distance of the second multiplier from $e^{2\pi\lambda_0}$ | $1.0\times10^{-12}$ at point 0, rising to $1.46\times10^{-9}$ at point 9 | at most $6\times10^{-9}$ |
 
 Table 3, the $\mu$-line (OSC, $K = 0$), `every` $= 1$ (13 points):
 
