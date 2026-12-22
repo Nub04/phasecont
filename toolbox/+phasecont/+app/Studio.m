@@ -986,19 +986,35 @@ classdef Studio < handle
         end
 
         function note = planeChanged(app, kind)
-            % NOTE = planeChanged(app, KIND) tells the Ensemble and Fit
+            % NOTE = planeChanged(app, KIND) tells the Ensemble, Fit and Run
             % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
-            % axis), "slice", "params" (a parameter value) or "clear". The
-            % panels redraw or drop their marks and the answer is the
-            % sentence for the status line (" " in front), or "".
+            % axis), "slice", "params" (a parameter value), "drag" (the
+            % parameter value of a step of a slider drag) or "clear". The
+            % panels redraw or drop their marks, the Run panel solves or
+            % clears its seed (on "params"), and the answer is the sentence
+            % for the status line (" " in front), or "".
             note = "";
             parts = strings(0, 1);
+            panelKind = kind;
+            if kind == "drag"
+                panelKind = "params";
+            end
             for p = {app.Ensembler, app.Fitter}
                 panel = p{1};
                 if ~isempty(panel) && isvalid(panel)
-                    s = panel.planeChanged(kind);
+                    s = panel.planeChanged(panelKind);
                     if s ~= ""
                         parts(end+1, 1) = s; %#ok<AGROW>
+                    end
+                end
+            end
+            if ~isempty(app.Runner) && isvalid(app.Runner)
+                if kind == "drag"
+                    app.Runner.seedStale();
+                elseif kind == "params"
+                    s = app.Runner.seedChanged();
+                    if s ~= ""
+                        parts(end+1, 1) = s;
                     end
                 end
             end

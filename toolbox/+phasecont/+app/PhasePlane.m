@@ -421,7 +421,8 @@ classdef PhasePlane < handle
         end
 
         function moveTo(app, name, value, u, orbit)
-            % MOVETO(APP, NAME, VALUE, U) sets parameter NAME to VALUE, the
+            % MOVETO(APP, NAME, VALUE, U) sets parameter NAME to VALUE (the
+            % diagram of Studio gives every parameter of the point), the
             % slice to the state U (one value per variable) and marks U in
             % the plane with a diamond. The trajectories and equilibria
             % computed with the old parameters are removed, as for
@@ -4944,7 +4945,7 @@ classdef PhasePlane < handle
             app.showValues();
             app.redrawBackground();
             app.drawMoved();
-            app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("params"));
+            app.setStatus(sprintf("%s = %.6g.", name, value) + app.tellPanels("drag"));
             app.updateEquilibria(false);
             app.checkOrbits(true);
             res = app.rerunItems(false, app.DragBudget);

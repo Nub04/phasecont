@@ -67,10 +67,12 @@ classdef RunPanel < handle
     %   reports (BT, CP, ZH, GH, HH, LPPD, R1 to R4, and so on) and the
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
-    %   Clicking a point sets the free parameters in the plane to its values,
-    %   sets the slice to its state and marks the state in the plane (a cycle
-    %   is drawn). Clicking a labeled point also makes it the seed of the
-    %   next run and offers the types that start there (LP: LP; H: LC and H;
+    %   Clicking a point sets every parameter in the plane to its values at
+    %   that point (the free ones and the others of the branch; the status
+    %   names the others that changed), sets the slice to its state and marks
+    %   the state in the plane (a cycle is drawn). Clicking a labeled point
+    %   also makes it the seed of the next run and offers the types that
+    %   start there (LP: LP; H: LC and H;
     %   LPC: LPC; PD: PD and LC; NS: NS; a map PD: PD and EP). A BP or a BPC
     %   is not a start: the run that made the branch is loaded and repeated
     %   with the Switch. A point of a cycle branch offers HOM.
@@ -78,6 +80,14 @@ classdef RunPanel < handle
     %   A dotted line marks the present value of the parameter on the x axis
     %   (Tag pc-diagram-now). The button Diagram of a slider row under the
     %   plane runs both directions of an equilibrium branch here.
+    %
+    % The seed and a change of the parameters
+    %   When a parameter of the plane changes (table, box, slider, case,
+    %   Reset, setParameter), a seed that is an equilibrium (label EP) is
+    %   solved again at the new values, and cleared when Newton's method
+    %   finds none. A labeled point of the diagram, a switch run and a HOM
+    %   start are cleared. The status says what was done. A diagram click
+    %   that starts no run leaves the seed as it is.
     %
     % Methods (what a click does)
     %   setSeed, useSelection, setState, setType, setFree, setFree2,
@@ -173,6 +183,12 @@ classdef RunPanel < handle
         % The run to repeat with a Switch, a struct with Call (the cell of a
         % branch of BranchCalls), Switch and Branch, or [].
         Pending = []
+        % The parameter values of the plane when the seed was last set or
+        % looked at: a change from these is what clears or solves it.
+        SeedParams (:,1) double = zeros(0, 1)
+        % Bits StaleBit (a step of a slider drag moved the parameters and
+        % the seed waits) and PickBit (a diagram click moves the plane).
+        Flags (1,1) uint8 = 0
         % The direction of the run that follows the one that goes (follow),
         % or empty, and the summary of the run before it.
         Queue = []
@@ -193,6 +209,8 @@ classdef RunPanel < handle
         PullBudget = 0.04
         SpecialPixels = 16
         NearPixels = 80
+        StaleBit = uint8(1)
+        PickBit = uint8(2)
     end
 
     methods
@@ -226,6 +244,7 @@ classdef RunPanel < handle
             end
             obj.clearStart();
             obj.Seed = pt;
+            obj.noteParams();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.Origin = "";
@@ -759,6 +778,72 @@ classdef RunPanel < handle
     end
 
     methods (Hidden)
+        function note = seedChanged(obj)
+            % NOTE = seedChanged(obj) is called when the parameter values of
+            % the plane changed. A Run seed that is an equilibrium (label EP)
+            % is solved again from where it was, at the new values; anything
+            % else that was picked (a labeled point of the diagram, the run
+            % to repeat with a switch, the start of a HOM run) is cleared.
+            % NOTE says what was done, or is "". The click in the diagram
+            % that moves the plane leaves the seed as it is.
+            note = "";
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.StaleBit));
+            if bitand(obj.Flags, obj.PickBit) ~= 0 || obj.Busy || isempty(obj.Studio) ...
+                    || ~isvalid(obj.Studio)
+                return
+            end
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane) || ~isvalid(obj.Model) || plane.Model ~= obj.Model
+                return
+            end
+            p = plane.Params(:);
+            if isequal(p, obj.SeedParams)
+                return
+            end
+            obj.SeedParams = p;
+            if ~isempty(obj.Pending)
+                note = "Cleared the switch run picked in the diagram: it belongs to the old values.";
+            elseif obj.SeedBranch > 0
+                note = "Cleared the start of the HOM run: it was picked at the old values.";
+            elseif isempty(obj.Seed) || isequal(obj.Seed.P(:), p)
+                return
+            elseif obj.Seed.Label == "EP" && ~obj.Model.IsDelay && obj.Model.Autonomous
+                args = {"Params", p};
+                if obj.Model.IsMap && obj.Seed.Iterate > 1
+                    args = [args, {"Iterate", obj.Seed.Iterate}];
+                end
+                try
+                    pt = phasecont.equilibrium(obj.Model, obj.Seed.U, args{:});
+                    obj.Seed = pt;
+                    obj.SeedAt = double.empty(1, 0);
+                    obj.SeedP = double.empty(1, 0);
+                    note = "Solved the Run seed again at the new values: " ...
+                        + strjoin(obj.Model.Variables(:).' + " = " ...
+                        + compose("%.4g", pt.U(:).'), ", ") + ".";
+                    obj.showSeed();
+                    obj.drawAll();
+                    return
+                catch
+                    note = "Cleared the Run seed: Newton's method found no equilibrium near it at the new values.";
+                end
+            else
+                note = "Cleared the Run seed: the " + obj.Seed.Label ...
+                    + " point belongs to its own parameter values.";
+            end
+            obj.clearStart();
+            obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
+            obj.offerTypes([]);
+            obj.showSeed();
+            obj.drawAll();
+        end
+
+        function seedStale(obj)
+            % A step of a slider drag: the seed is solved again when the
+            % slider is let go, or by a Start that comes before.
+            obj.Flags = bitor(obj.Flags, obj.StaleBit);
+        end
+
         function followPick(obj)
             % The plane picked a row of the Points list: it is the seed,
             % unless a run goes.
@@ -1088,6 +1173,18 @@ classdef RunPanel < handle
     end
 
     methods (Access = private)
+        function noteParams(obj)
+            % Remember the parameter values the plane has now.
+            if ~isempty(obj.Studio) && isvalid(obj.Studio) && ~isempty(obj.Studio.Plane) ...
+                    && isvalid(obj.Studio.Plane)
+                obj.SeedParams = obj.Studio.Plane.Params(:);
+            end
+        end
+
+        function pickDone(obj)
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.PickBit));
+        end
+
         function clearStart(obj)
             % Forget what the next run starts from: the seed, the cycle
             % branch of a HOM run, the run to repeat with a switch and the
@@ -1139,6 +1236,9 @@ classdef RunPanel < handle
             % The model, the start and the name-value arguments of the run
             % that Start makes.
             m = obj.Model;
+            if bitand(obj.Flags, obj.StaleBit) ~= 0
+                obj.seedChanged();
+            end
             if ~isempty(obj.Pending)
                 call = obj.Pending.Call;
                 m = call{1};
@@ -2078,10 +2178,30 @@ classdef RunPanel < handle
                 obj.SeedAt = obj.specialAt(br, sp);
                 obj.SeedP = sp.P(:).';
             end
+            % The plane takes every parameter of the point: the branch's own
+            % values, with its free ones at the point.
+            names = obj.Model.Parameters(:);
+            if special
+                pv = sp.P(:);
+            else
+                pv = br.P(:);
+                pv(br.FreeIndex) = values(:);
+            end
+            also = strings(0, 1);
             if ~isempty(plane) && isvalid(plane)
-                plane.moveTo(br.Free, values, u, orbit);
+                other = pv ~= plane.Params(:);
+                other(br.FreeIndex) = false;
+                also = compose("%s = %.6g", names(other), pv(other));
+                obj.Flags = bitor(obj.Flags, obj.PickBit);
+                done = onCleanup(@() obj.pickDone());
+                plane.moveTo(names.', pv.', u, orbit);
+                clear done
+                obj.noteParams();
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
+            if ~isempty(also)
+                msg = msg + " Also set " + strjoin(also, ", ") + ", as on this branch.";
+            end
             types = phasecont.app.RunPanel.typesFor(obj.Model, br.Type, label);
             call = cell(1, 0);
             if hit.Branch <= numel(obj.BranchCalls)
@@ -2108,6 +2228,9 @@ classdef RunPanel < handle
                     msg = msg + " " + label + " point: no run starts from it.";
                 elseif phasecont.app.RunPanel.isCurveType(br.Type)
                     msg = msg + " A point of a curve starts no run.";
+                end
+                if ~isempty(obj.Seed)
+                    msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before.";
                 end
             elseif special
                 obj.clearStart();
