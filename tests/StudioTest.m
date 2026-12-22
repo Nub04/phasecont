@@ -75,7 +75,7 @@ classdef StudioTest < matlab.unittest.TestCase
             tabs = findobj(app.Figure, "Tag", "pc-model-tabs");
             testCase.verifyEqual(string({tabs.Children.Title}), ["Equations" "Table" "Source"]);
             plane = findobj(app.Figure, "Tag", "pc-plane-tabs");
-            testCase.verifyEqual(string({plane.Children.Title}), ["2D" "3D"]);
+            testCase.verifyEqual(string({plane.Children.Title}), ["2D" "3D" "Time"]);
         end
 
         function planeAndDiagramHaveAxes(testCase)

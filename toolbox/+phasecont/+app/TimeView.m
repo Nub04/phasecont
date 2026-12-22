@@ -1,0 +1,163 @@
+classdef TimeView < handle
+    % The Time tab of the phase plane in phasecont.app.Studio: the chosen
+    % variables of every trajectory of the plane against t (on a map the
+    % iterates as dots against n). The list beside the plot chooses the
+    % variables (at first all, up to four). phasecont.app.PhasePlane builds
+    % one for its window and calls refresh when its items change. The
+    % contents are made the first time the tab is shown and are drawn only
+    % while it is shown.
+    %
+    % Graphics tags: pc-time-axes, pc-time-vars (the list), pc-time-series
+    % (one line per trajectory and variable, with the variable name in
+    % UserData), pc-time-stop (the end of a run that stopped early),
+    % pc-time-key (the lines of the legend) and pc-time-empty.
+
+    properties (Access = private)
+        Plane
+        Tab
+        Ui (1,1) struct = struct()
+        % The variables of the list, of the model they came from.
+        Names (1,:) string = strings(1, 0)
+    end
+
+    methods
+        function obj = TimeView(plane, tab)
+            arguments
+                plane (1,1) phasecont.app.PhasePlane
+                tab (1,1) matlab.ui.container.Tab
+            end
+            obj.Plane = plane;
+            obj.Tab = tab;
+        end
+
+        function show(obj)
+            % Draw the runs of the plane, building the axes and the list
+            % when this is the first time. The tab has been selected.
+            obj.build();
+            obj.draw();
+        end
+
+        function refresh(obj)
+            % The runs of the plane changed: draw them when the tab is shown.
+            if isvalid(obj.Tab) && obj.Tab.Parent.SelectedTab == obj.Tab
+                obj.show();
+            end
+        end
+    end
+
+    methods (Access = private)
+        function build(obj)
+            if isfield(obj.Ui, "Axes") && isvalid(obj.Ui.Axes)
+                return
+            end
+            delete(obj.Tab.Children);
+            g = uigridlayout(obj.Tab, [2 2], Padding = [4 4 4 4]);
+            g.ColumnWidth = {90, "1x"};
+            g.RowHeight = {18, "1x"};
+            g.RowSpacing = 2;
+            g.ColumnSpacing = 4;
+            head = uilabel(g, Text = "Variables");
+            head.Layout.Row = 1;
+            head.Layout.Column = 1;
+            ui.List = uilistbox(g, Multiselect = "on", Items = {}, Tag = "pc-time-vars", ...
+                Tooltip = "The variables drawn against time. Ctrl-click or Shift-click picks several.", ...
+                ValueChangedFcn = @(~, ~) obj.draw());
+            ui.List.Layout.Row = 2;
+            ui.List.Layout.Column = 1;
+            ui.Axes = uiaxes(g, Box = "on", Tag = "pc-time-axes");
+            ui.Axes.Layout.Row = [1 2];
+            ui.Axes.Layout.Column = 2;
+            ui.Axes.NextPlot = "add";
+            grid(ui.Axes, "on");
+            obj.Ui = ui;
+            obj.Names = strings(1, 0);
+        end
+
+        function draw(obj)
+            p = obj.Plane;
+            ax = obj.Ui.Axes;
+            list = obj.Ui.List;
+            m = p.Model;
+            vars = reshape(m.Variables, 1, []);
+            if ~isequal(obj.Names, vars)
+                obj.Names = vars;
+                list.Items = cellstr(vars);
+                list.Value = cellstr(vars(1:min(4, numel(vars))));
+            end
+            chosen = string(list.Value);
+            at = find(ismember(vars, chosen));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty)$"));
+            obj.drawKey(vars, at);
+            xlabel(ax, "t");
+            if m.IsMap
+                xlabel(ax, "n");
+            end
+            label = "";
+            if isscalar(at)
+                label = vars(at);
+            end
+            ylabel(ax, label);
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            colors = ax.ColorOrder;
+            stopped = 0;
+            for k = 1:numel(runs)
+                tr = runs{k};
+                stopped = stopped + (tr.Stop ~= "End");
+                for i = at
+                    color = colors(mod(i - 1, size(colors, 1)) + 1, :);
+                    h = line(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
+                        UserData = vars(i), PickableParts = "none");
+                    if m.IsMap
+                        set(h, LineStyle = "none", Marker = ".", MarkerSize = 9);
+                    end
+                    if tr.Stop ~= "End"
+                        line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
+                            Marker = "x", MarkerSize = 9, LineWidth = 1.5, Tag = "pc-time-stop", ...
+                            PickableParts = "none");
+                    end
+                end
+            end
+            if stopped == 0
+                title(ax, "");
+            elseif stopped == 1
+                title(ax, "1 run stopped early (x)");
+            else
+                title(ax, stopped + " runs stopped early (x)");
+            end
+            msg = "";
+            if isempty(at)
+                msg = "Choose a variable in the list";
+            elseif isempty(runs)
+                msg = "Click the plane or press Run";
+            end
+            if msg ~= ""
+                % Over the middle of the axes, whatever their limits.
+                text(ax, 0.5, 0.5, char(msg), Units = "normalized", ...
+                    HorizontalAlignment = "center", Tag = "pc-time-empty");
+            end
+        end
+
+        function drawKey(obj, vars, at)
+            % The legend, one entry per chosen variable. It is made again
+            % only when the choice changes, since a drag redraws often.
+            ax = obj.Ui.Axes;
+            have = flip(findobj(ax, "Tag", "pc-time-key"));
+            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at))
+                return
+            end
+            legend(ax, "off");
+            delete(have);
+            if isempty(at)
+                return
+            end
+            colors = ax.ColorOrder;
+            keys = gobjects(1, numel(at));
+            for k = 1:numel(at)
+                color = colors(mod(at(k) - 1, size(colors, 1)) + 1, :);
+                keys(k) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
+                    DisplayName = char(vars(at(k))), Tag = "pc-time-key");
+            end
+            legend(ax, keys, cellstr(vars(at)), Location = "northeast", AutoUpdate = "off");
+        end
+    end
+end

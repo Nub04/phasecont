@@ -8,7 +8,7 @@ classdef Studio < handle
     %   app = phasecont.app.Studio(Model = m)
     %   app = phasecont.app.Studio(Live = "Model")
     %
-    % The window holds the model editor, the phase plane (2D and 3D) and the
+    % The window holds the model editor, the phase plane (2D, 3D and Time) and the
     % LaTeX studio (docs/SPEC.md, section "PhaseCont Studio"). Each of them
     % is the class of the same name, built into a panel of this window:
     % phasecont.app.ModelEditor, phasecont.app.PhasePlane and
@@ -37,7 +37,8 @@ classdef Studio < handle
     % Layout. A toolbar on top, a Workspace tab and a LaTeX tab, a status
     % line at the bottom. The Workspace tab has three columns:
     %   left    Model (tabs Equations, Table, Source), Parameters, Slice
-    %   middle  Plane (controls, tabs 2D and 3D), Points
+    %   middle  Plane (controls, tabs 2D, 3D and Time, the start values and
+    %           sliders under them), Points
     %   right   Diagram, and a tab group with Run, Ensemble and Fit
     %
     % Theme. "light" and "dark" set the figure Theme. "auto" sets the theme
@@ -624,6 +625,7 @@ classdef Studio < handle
                 case "Plane"
                     delete(ui.Plane2Grid.Children);
                     delete(ui.Plane3Grid.Children);
+                    delete(ui.PlaneTimeTab.Children);
                     delete(app.Panels.Parameters.Children);
                     delete(app.Panels.Slice.Children);
                     delete(app.Panels.Points.Children);
@@ -633,7 +635,7 @@ classdef Studio < handle
                     app.Ui = ui;
                     host = struct(Panel = app.Panels.Plane, Grid = ui.PlaneGrid, ...
                         Tabs = ui.PlaneTabs, Tab2D = ui.Plane2Grid, Tab3D = ui.Plane3Grid, ...
-                        Strip = ui.PlaneStrip, ...
+                        TabTime = ui.PlaneTimeTab, Strip = ui.PlaneStrip, ...
                         Parameters = app.Panels.Parameters, Slice = app.Panels.Slice, ...
                         Points = app.Panels.Points);
                     app.Plane = obj;
@@ -1283,6 +1285,7 @@ classdef Studio < handle
             app.Ui.PlaneStrip = strip;
             t2 = uitab(tabs, Title = "2D");
             t3 = uitab(tabs, Title = "3D");
+            app.Ui.PlaneTimeTab = uitab(tabs, Title = "Time");
             app.Ui.PlaneGrid = g;
             app.Ui.PlaneTabs = tabs;
             app.Ui.Plane2Tab = t2;
@@ -1309,6 +1312,10 @@ classdef Studio < handle
             ui = app.Ui;
             delete(ui.Plane2Tab.Children);
             delete(ui.Plane3Tab.Children);
+            delete(ui.PlaneTimeTab.Children);
+            % A note and no axes: the Time tab makes its axes when a plane
+            % first shows it.
+            app.note(ui.PlaneTimeTab, "The variables of the runs against time are drawn here.");
             [ui.PlaneAxes2, ui.Plane2Grid] = app.emptyAxes(ui.Plane2Tab, "x", "y", "Phase plane (2D)");
             [ui.PlaneAxes3, ui.Plane3Grid] = app.emptyAxes(ui.Plane3Tab, "x", "y", "Phase space (3D)");
             view(ui.PlaneAxes3, 3);

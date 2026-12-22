@@ -271,6 +271,8 @@ classdef PhasePlane < handle
         UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
         AspectSet (1,1) logical = false
+        % The Time tab (a phasecont.app.TimeView).
+        Times = []
     end
 
     properties (Constant, Access = private)
@@ -470,6 +472,7 @@ classdef PhasePlane < handle
                 app.setStatus("Click in the plot to start a run.");
             end
             app.updateEquilibria(false);
+            app.openTimeTab();
         end
 
         function tr = clickAt(app, x, y)
@@ -1067,6 +1070,7 @@ classdef PhasePlane < handle
             app.handBranches();
             app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
+            app.openTimeTab();
         end
 
         function fig = popOut(app)
@@ -1446,13 +1450,37 @@ classdef PhasePlane < handle
             end
             ui.Hint3D.Visible = ~on;
             ui.PopOut.Enable = on;
-            app.selectPlaneTab();
+            app.selectPlaneTab(true);
         end
 
-        function selectPlaneTab(app)
+        function openTimeTab(app)
+            % A one-variable ODE opens on the Time tab: x against t says
+            % more than the line.
+            if app.View == "line"
+                app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
+                app.Times.show();
+            end
+        end
+
+        function timeChanged(app)
+            % The items of the plane changed: the Time tab draws them.
+            if ~isempty(app.Times) && isvalid(app.Times)
+                app.Times.refresh();
+            end
+        end
+
+        function selectPlaneTab(app, leaveTime)
             % The tab follows the z axis. Setting the tab in code does not
-            % call the callback of the tab group.
+            % call the callback of the tab group. The Time tab stays selected
+            % unless LEAVETIME: a redraw of the controls does not take the
+            % user out of it, a change of the z axis does.
             ui = app.Ui;
+            if nargin < 2
+                leaveTime = false;
+            end
+            if ~leaveTime && ui.Tabs.SelectedTab == ui.TimeTab
+                return
+            end
             if app.ZIndex > 0
                 ui.Tabs.SelectedTab = ui.Grid3.Parent;
             else
@@ -1463,9 +1491,16 @@ classdef PhasePlane < handle
         function onPlaneTab(app, ev)
             % A click on the 3D tab turns the 3D view on with the first
             % variable that is not plotted; a click on the 2D tab turns it
-            % off.
+            % off. The Time tab leaves the z axis as it is.
+            if ev.NewValue == app.Ui.TimeTab
+                app.guard(@() app.Times.show());
+                return
+            end
             want3 = ev.NewValue == app.Ui.Grid3.Parent;
             if want3 == (app.ZIndex > 0)
+                % The labels of an axes that was never on screen are placed
+                % for the size it has now.
+                app.placeLabels();
                 return
             end
             if ~want3
@@ -1474,7 +1509,7 @@ classdef PhasePlane < handle
             end
             others = setdiff(1:numel(app.Model.Variables), [app.XIndex app.YIndex], "stable");
             if isempty(others)
-                app.selectPlaneTab();
+                app.selectPlaneTab(true);
                 app.setStatus("The 3D view needs a model with three states or more.");
                 return
             end
@@ -2933,6 +2968,7 @@ classdef PhasePlane < handle
                 app.drawItemBody(app.Items{k});
             end
             app.raiseAuto();
+            app.timeChanged();
         end
 
         function raiseAuto(app)
@@ -2962,6 +2998,7 @@ classdef PhasePlane < handle
         function drawItem(app, it)
             app.drawItemBody(it);
             app.raiseAuto();
+            app.timeChanged();
         end
 
         function drawItemBody(app, it)
@@ -3561,6 +3598,8 @@ classdef PhasePlane < handle
             ui.Grid2 = host.Tab2D;
             ui.Grid3 = host.Tab3D;
             ui.Tabs = host.Tabs;
+            ui.TimeTab = host.TabTime;
+            app.Times = phasecont.app.TimeView(app, host.TabTime);
             host.Tabs.SelectionChangedFcn = @(~, ev) app.onPlaneTab(ev);
 
             ax = uiaxes(host.Tab2D);

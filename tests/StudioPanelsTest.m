@@ -133,7 +133,7 @@ classdef StudioPanelsTest < matlab.unittest.TestCase
             st = testCase.makeStudio(Model = m);
             pp = st.Plane;
             tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
-            testCase.verifyEqual(string({tabs.Children.Title}), ["2D" "3D"]);
+            testCase.verifyEqual(string({tabs.Children.Title}), ["2D" "3D" "Time"]);
             testCase.verifyEqual(string(tabs.SelectedTab.Title), "2D");
             testCase.verifySameHandle(ancestor(pp.Axes, "uitab"), tabs.Children(1));
         end
