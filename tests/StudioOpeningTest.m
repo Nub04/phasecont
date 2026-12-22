@@ -162,6 +162,20 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifyEqual(tr{1}.X0, [1; 1; 0.5]);
         end
 
+        function aClickInThreeDimensionsNeedsTheZValueToo(testCase)
+            [st, ~] = testCase.typed(testCase.Three, "", ["x = 1"; "y = 1"]);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            from = tabs.SelectedTab;
+            tabs.SelectedTab = tabs.Children(2);
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(2), "OldValue", from));
+            line = testCase.one(st, "pc-color-line");
+            testCase.verifySubstring(line.Text, "a click needs a value for z");
+            testCase.verifyFalse(contains(line.Text, "click to start a run"));
+            testCase.verifySubstring(line.Text, "stable", "the search runs in the box");
+            testCase.typeStart(st, "z", 0.5);
+            testCase.verifySubstring(line.Text, "click to start a run");
+        end
+
         function aMapAsksForNAndNeverInventsIt(testCase)
             [st, p] = testCase.typed(testCase.Henon, "a = 1.4", ["x = 0.1"; "y = 0.1"]);
             testCase.verifyEmpty(p.Items);

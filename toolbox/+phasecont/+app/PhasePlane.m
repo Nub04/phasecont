@@ -1685,9 +1685,15 @@ classdef PhasePlane < handle
             if app.ZIndex > 0
                 parts(end+1) = "drag to rotate";
             end
-            if ~isempty(off)
+            % In the 3D view a click also starts on the plane of the z value.
+            need = off;
+            z = app.ZIndex;
+            if z > 0 && isnan(app.Slice(z))
+                need = union(off, z);
+            end
+            if ~isempty(need)
                 parts(end+1) = "a click needs a value for " ...
-                    + strjoin(app.Model.Variables(off), ", ");
+                    + strjoin(app.Model.Variables(need), ", ");
             elseif app.ClickMode == "Equilibrium"
                 what = "an equilibrium";
                 if isMap
