@@ -4320,7 +4320,11 @@ pub fn range_count(lo: f64, step: f64, hi: f64) -> u64 {
         return 0;
     }
     let n = ((hi - lo) / step).floor();
-    if n < 0.0 { 0 } else { n as u64 + 1 }
+    if n < 0.0 {
+        0
+    } else {
+        (n as u64).saturating_add(1)
+    }
 }
 
 fn is_known_builtin(name: &str) -> bool {

@@ -1376,6 +1376,17 @@ mod limits {
     }
 
     #[test]
+    fn a_range_with_more_than_u64_elements_is_too_large_not_empty() {
+        for text in [
+            "function d = f(t, y)\n s = 0;\n for k = 1:1e20\n s = s + y(1);\n end\n d = s;\n end\n",
+            "function d = f(t, y)\n v = 1:1e20;\n d = y(1) + numel(v);\n end\n",
+        ] {
+            let e = fail(text, &["a"], &[0.0]);
+            assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        }
+    }
+
+    #[test]
     fn a_long_accumulation_chain_is_too_large_and_a_short_one_loads() {
         let text = |n: usize| {
             format!(
