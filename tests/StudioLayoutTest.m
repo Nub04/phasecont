@@ -559,6 +559,29 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             end
         end
 
+        function theRowButtonsAreNeverCutOff(testCase)
+            % A narrow plane shrinks the buttons; More stays in reach.
+            st = testCase.open(testCase.Damped);
+            tags = ["pc-btn-nullclines" "pc-btn-arrows" "pc-btn-backward" "pc-btn-fill" ...
+                "pc-btn-clear" "pc-btn-reset" "pc-fit-window" "pc-more"];
+            edge = @(h) sum(getpixelposition(h, true) .* [1 0 1 0]);
+            for size = [1100 900 1100; 700 600 700]
+                testCase.resize(st, size(1), size(2));
+                for open = [false true]
+                    st.setSettingsOpen(open);
+                    drawnow;
+                    testCase.column(st);
+                    bar = testCase.one(st, "pc-buttons");
+                    for tag = tags
+                        b = getpixelposition(testCase.one(st, tag), true);
+                        testCase.verifyLessThanOrEqual(edge(testCase.one(st, tag)), ...
+                            edge(bar) + 1, tag + " at " + size(1) + " wide, open " + open);
+                        testCase.verifyGreaterThan(b(3), 20, tag);
+                    end
+                end
+            end
+        end
+
         % ---- small texts ----
 
         function aDelayModelWithOneVariableSaysSo(testCase)

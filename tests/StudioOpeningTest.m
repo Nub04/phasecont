@@ -141,7 +141,14 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Enter an initial value for z first.");
             testCase.verifyEmpty(testCase.startField(st, "z").Value);
             testCase.verifyEqual(testCase.count(p, "pc-field"), 0);
+            testCase.verifySubstring(st.Status, ...
+                "No arrows, nullclines or equilibria until z has a value.");
+            testCase.verifyFalse(contains(st.Status, "Click in the plot"), ...
+                "a click needs z too");
+            line = testCase.one(st, "pc-color-line");
+            testCase.verifyFalse(contains(line.Text, "x' = 0"), "no nullcline is drawn");
             testCase.typeStart(st, "z", 0.5);
+            testCase.verifySubstring(line.Text, "x' = 0");
             testCase.verifyEqual(testCase.startField(st, "z").Value, 0.5);
             testCase.verifyEqual(testCase.count(p, "pc-field"), 1, "the arrows follow the value");
             testCase.verifyEqual(testCase.count(p, "pc-nullcline"), 2);
@@ -189,6 +196,8 @@ classdef StudioOpeningTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Run tab");
             testCase.verifyEqual(testCase.count(p, "pc-field"), 0);
             testCase.verifyFalse(logical(testCase.one(st, "pc-btn-arrows").Value));
+            line = testCase.one(st, "pc-color-line");
+            testCase.verifyFalse(contains(line.Text, "stable"), "no point is marked");
         end
 
         function aModelThatUsesTimeRunsWithoutAField(testCase)

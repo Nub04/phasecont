@@ -350,6 +350,9 @@ classdef PhasePlane < handle
         % pixels one character of that line takes at the most.
         HeadingHeight = 18
         ButtonHeight = 26
+        % The widths of the buttons above the plot: Nullclines, Arrows,
+        % Backward, Fill, Clear, Reset, Fit and More (fitButtons).
+        ButtonWidths = [76 56 70 36 46 46 36 50]
         ColorLineHeight = 18
         CharPixels = 6.5
         % A check of closed orbits that took longer than this is not made
@@ -1655,7 +1658,7 @@ classdef PhasePlane < handle
                 if app.Model.Autonomous
                     parts = "graph: " + v + "' against " + v;
                 end
-            elseif app.NullclinesOn && app.ZIndex == 0
+            elseif app.NullclinesOn && app.ZIndex == 0 && app.missingText() == ""
                 idx = [app.XIndex app.YIndex];
                 % Two bars, joined for a solid line and apart for a dashed one.
                 marks = ["&#9644;&#9644;" "&#9644; &#9644;"];
@@ -1671,7 +1674,9 @@ classdef PhasePlane < handle
                         + " " + text + "</font>"; %#ok<AGROW>
                 end
             end
-            if app.EquilibriaOn || any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+            % A delay model has no search; a point in Items is still marked.
+            if app.EquilibriaOn && ~app.Model.IsDelay ...
+                    || any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
                 parts(end+1) = "&#9679; stable &nbsp; &#9675; unstable";
             end
             if app.ZIndex > 0
@@ -4035,7 +4040,8 @@ classdef PhasePlane < handle
             row = uigridlayout(bar, [1 9], Padding = [0 0 0 0], ColumnSpacing = 4);
             row.Layout.Row = 2;
             row.RowHeight = {"1x"};
-            row.ColumnWidth = {76, 56, 70, 36, 46, 46, 36, 50, "1x"};
+            row.ColumnWidth = [num2cell(app.ButtonWidths), {"1x"}];
+            ui.ButtonRow = row;
             ui.NullBtn = uibutton(row, "state", Text = "Nullclines", Tag = "pc-btn-nullclines", ...
                 Tooltip = "Draw the curves where a right-hand side is zero.", ...
                 ValueChangedFcn = @(src, ~) app.onNullButton(src));
@@ -4160,6 +4166,7 @@ classdef PhasePlane < handle
                     || ~isvalid(app.Ui.TGroup)
                 return
             end
+            app.fitButtons();
             ui = app.Ui;
             mark = 0;
             if isempty(app.T) && ~isempty(app.runTime())
@@ -4553,9 +4560,28 @@ classdef PhasePlane < handle
                     said(end+1) = "No arrows or nullclines: " + string(err.message);
                 end
             end
+            off = app.offAxes();
+            off = off(isnan(app.Slice(off)));
+            if ~isempty(off) && m.Autonomous && app.View ~= "line" && app.View ~= "cobweb"
+                % The arrows, the curves and the search need a value for
+                % every variable off the axes.
+                what = "No arrows, nullclines or equilibria";
+                if app.View == "map"
+                    what = "No nullclines or fixed points";
+                end
+                verb = " has a value.";
+                if numel(off) > 1
+                    verb = " have values.";
+                end
+                said(end+1) = what + " until " + strjoin(m.Variables(off), ", ") + verb;
+            end
             [ran, why] = app.openingRun();
             if ~ran
-                said = [why, said, "Click in the plot to start a run."];
+                said = [why, said];
+                if app.missingText() == "" && ~isempty(app.runTime())
+                    % A click gives the plotted values, so it can run.
+                    said(end+1) = "Click in the plot to start a run.";
+                end
             else
                 said = [app.Status, said];
             end
@@ -5192,6 +5218,23 @@ classdef PhasePlane < handle
             % rows, which are numbers.
             app.Studio.setSliderHeight(gridHeight(app.Ui.SliderHost));
             app.Studio.setStripHeight(gridHeight(app.Ui.Strip));
+        end
+
+        function fitButtons(app)
+            % The buttons above the plot keep their set widths while the row
+            % holds them; in a narrower plot each is as wide as its text.
+            if ~isfield(app.Ui, "ButtonRow") || ~isvalid(app.Ui.ButtonRow)
+                return
+            end
+            row = app.Ui.ButtonRow;
+            need = sum(app.ButtonWidths) + numel(app.ButtonWidths) * 4;
+            if need > app.Studio.plotWidth()
+                row.ColumnSpacing = 2;
+                row.ColumnWidth = [repmat({"fit"}, 1, numel(app.ButtonWidths)), {"1x"}];
+            else
+                row.ColumnSpacing = 4;
+                row.ColumnWidth = [num2cell(app.ButtonWidths), {"1x"}];
+            end
         end
 
         function fitHeading(app)
