@@ -632,7 +632,9 @@ classdef ModelEditor < handle
                 app.Ui.Problems.RowHeight = {"1x", 0};
                 app.Ui.Problems.RowSpacing = 0;
                 % An empty list takes no room from the tabs.
-                app.Ui.Root.RowHeight{3} = 40 * ~isempty(items);
+                % Two entries need a second line above the scroll bar.
+                app.Ui.Root.RowHeight{3} = 16 * ~isempty(items) ...
+                    + 24 * min(numel(items), 2);
             else
                 app.Ui.Problems.RowHeight = {36, "fit"};
                 app.Ui.Problems.RowSpacing = 4;

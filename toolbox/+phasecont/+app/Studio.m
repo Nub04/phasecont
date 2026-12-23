@@ -879,13 +879,14 @@ classdef Studio < handle
                 if isscalar(list)
                     rows = min(max(size(list.Data, 1), 1), 4);
                     % In a low window the diagnostics of the editor need the
-                    % room, and the table scrolls: from one row while there
-                    % is a problem, from two while there are only warnings.
+                    % room, and the table scrolls. It keeps two rows while
+                    % there is one warning, and one row otherwise.
                     if ~isempty(app.Editor) && isvalid(app.Editor) ...
                             && ~isempty(app.Editor.Diagnostics) ...
                             && app.Figure.Position(4) < 800
                         ids = string({app.Editor.Diagnostics.Id});
-                        rows = min(rows, 1 + all(ids == "phasecont:model:parseWarning"));
+                        one = isscalar(ids) && ids == "phasecont:model:parseWarning";
+                        rows = min(rows, 1 + one);
                     end
                     % The title, the paddings and the header take 59 px.
                     h = 59 + 23 * rows;

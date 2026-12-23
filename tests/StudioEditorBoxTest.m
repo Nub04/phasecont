@@ -335,7 +335,8 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyFalse(ed.check());
             testCase.verifyBoxes(ed, 36);
             % Six states: four rows of the Initial values panel show, two
-            % while there are warnings and one while there is a problem.
+            % while there is one warning and one while there is a problem
+            % or more than one warning, when the list shows two entries.
             six = ["a' = b"; "b' = c"; "c' = d"; "d' = e"; "f' = a"];
             ed.setEquations([six; "e' = -a"]);
             ed.setParameters("");
@@ -346,6 +347,13 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyTrue(ed.check(), ed.Status);
             testCase.verifySliceRows(st, 2);
             testCase.verifyBoxes(ed, 36);
+            ed.setEquations([six(1:4); "f' = 2a"; "e' = -2a"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.assertNumElements(ed.Diagnostics, 2);
+            testCase.verifySliceRows(st, 1);
+            testCase.verifyBoxes(ed, 36);
+            list = findobj(st.Panels.Model, "Type", "uilistbox");
+            testCase.verifyGreaterThanOrEqual(testCase.settledHeight(list), 60);
             ed.setEquations([six; "e' = -q"]);
             testCase.verifyFalse(ed.check());
             testCase.verifySliceRows(st, 1);
