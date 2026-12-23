@@ -11,9 +11,10 @@
 //!
 //! The kernel is compiled for OpenCL C 1.2. Single precision divide and square root are
 //! correctly rounded when the device can do that, and the kernel text switches off floating
-//! point contraction, so a run reproduces the CPU backend operation for operation wherever the
-//! driver honours both. A driver that does not is the reason the tiers of the test plan have
-//! a stated tolerance.
+//! point contraction, so each operation of the model rounds once, as on the CPU, wherever the
+//! driver honours both (device math functions and the DP5 step control can still differ in the
+//! last digits, SPEC section 8an-2). A driver that does not is the reason the tiers of the test
+//! plan have a stated tolerance.
 //!
 //! A run is cut into launches by [`drive`], as on CUDA. OpenCL has no error code for the
 //! Windows display watchdog, so a launch that dies with `CL_OUT_OF_RESOURCES` after a long

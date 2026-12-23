@@ -654,8 +654,9 @@ fn c_text(raw: &[c_char]) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The NVRTC options for `arch`. The exact tier turns off fused multiply-add, so a run gives
-/// the same bits as the CPU; the fma tier leaves NVRTC free to fuse.
+/// The NVRTC options for `arch`. The exact tier turns off fused multiply-add, so a fixed step
+/// or map run of `+ - * /` gives the CPU's bits (SPEC section 8an-2); the fma tier leaves NVRTC
+/// free to fuse.
 fn options(arch: &str, math: Math) -> Vec<String> {
     let fmad = match math {
         Math::Exact => "--fmad=false",
