@@ -194,8 +194,9 @@ function br = continuation(m, start, options)
 %     Direction  1 or -1, which way the run leaves START; -1 is the other
 %                way. On an equilibrium branch, and on a cycle branch from
 %                a trajectory or of a delay model, 1 starts toward a larger
-%                Free (from an LP point, where Free does not change at first,
-%                toward a larger value of the first state that moves). On an
+%                Free. Where Free does not change at first (from an LP point,
+%                or on the branch that leaves a PD point of a map), 1 starts
+%                toward a larger value of the first state that moves. On an
 %                LP or H curve of an ODE and on an LP, PD or NS curve of a
 %                map, 1 starts so that the first state (in equation order)
 %                that moves increases, which says nothing about the way in
