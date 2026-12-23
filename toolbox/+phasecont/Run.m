@@ -376,9 +376,26 @@ classdef Run < handle
                     r.release();
                 end
             catch err
-                r.fail(err);
-                notify(r, "Finished");
-                r.rethrowFailure();
+                % With Backend = "auto" a device that cannot compile the
+                % model is replaced by the next one, unless the run was
+                % cancelled.
+                next = [];
+                if ~r.Cancelled
+                    try
+                        next = r.Job.Next(err);
+                    catch err2
+                        err = err2;
+                    end
+                end
+                if isempty(next)
+                    r.fail(err);
+                    notify(r, "Finished");
+                    r.rethrowFailure();
+                end
+                r.release();
+                r.Job = next;
+                r.Engine = next.Ens;
+                r.EngineId = next.Ens.Id;
             end
             if r.State ~= "running"
                 notify(r, "Finished");
