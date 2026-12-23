@@ -51,7 +51,8 @@ Parsing rules:
 | User functions | `f(x,y)=...` | full (inlined) |
 | Tables | `table h % 101 0 6.283 sin(t)` | inline formula tables; file tables give an unsupported warning |
 | Options | `@ xp=V, yp=w, total=100, dt=.05, meth=stiff` | full |
-| Include, sets | `#include`, `set name {...}` | full |
+| Include | `#include` | read by `pc-cli` and the language server; the MATLAB toolbox refuses a model with it, since it passes the model to the engine as text |
+| Sets | `set name {...}` | read and written back by the `.ode` writer; nothing lists or applies a set, and its content is not checked |
 | Arrays | `x[1..n]'=...`, `%[1..n]` ... `%` | full (expanded) |
 | Global flags | `global -1 {u-.2} {m=.5*m}` | simulation only |
 | Markov, Wiener | `markov z 2`, `wiener w` | simulation only |
