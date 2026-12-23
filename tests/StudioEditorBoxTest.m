@@ -486,6 +486,14 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyLessThanOrEqual(strlength(label.Text), 170);
             testCase.verifyGreaterThan(strlength(ed.Diagnostics(1).Message), 200);
             testCase.verifyEqual(string(label.Tooltip), ed.Diagnostics(1).Message);
+            % Wide letters take more lines for the same length.
+            wide = ["solve Z = " + join(repmat("W*W", 1, 80), "+")
+                "SOLVE Z = " + join(repmat("MMMMMM", 1, 40), " ")];
+            for line = wide'
+                ed.setEquations(["x' = s*(y - x)"; "y' = r*x - y - x*z"; line]);
+                testCase.verifyFalse(ed.check());
+                testCase.verifyBoxes(ed, 36);
+            end
             ed.setEquations(lorenz);
             ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
             % Six states: four rows of the Initial values panel show, two

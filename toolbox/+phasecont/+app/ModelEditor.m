@@ -644,9 +644,12 @@ classdef ModelEditor < handle
             % A longer text would take the room of the boxes above. The cut
             % is in its middle, since what to type is at its end.
             app.Ui.Hint.Tooltip = char(hint);
-            if strlength(hint) > 170
-                hint = extractBefore(hint, 66) + " ... " ...
-                    + extractAfter(hint, strlength(hint) - 95);
+            % Capitals, m and w are about twice as wide as other letters.
+            wide = 1 + ismember(char(hint), ['A':'Z' 'mw@%&']);
+            if sum(wide) > 170
+                at = cumsum(wide);
+                hint = extractBefore(hint, nnz(at <= 65) + 1) + " ... " ...
+                    + extractAfter(hint, nnz(at <= at(end) - 95));
             end
             app.Ui.Hint.Text = char(hint);
             app.Ui.Hint.Visible = hint ~= "";
