@@ -1127,7 +1127,10 @@ classdef PhasePlane < handle
 
         function saveSession(app, file)
             % SAVESESSION(APP, FILE) saves the model and every item the
-            % app holds as a session file.
+            % app holds as a session file. The view settings that differ
+            % from those the model opens with are saved too (T, Direction,
+            % window, axes, arrows, nullclines, parameters, slice). The z axis
+            % of a 3D view is not kept.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
@@ -1139,6 +1142,7 @@ classdef PhasePlane < handle
             if app.Coordinates ~= "euclidean" || app.Grid ~= "none"
                 settings = app.appFields();
             end
+            settings = app.viewFields(settings);
             if ~isempty(app.Studio) && isvalid(app.Studio)
                 cases = app.Studio.casesToSave();
                 if ~isempty(cases)
@@ -1378,22 +1382,8 @@ classdef PhasePlane < handle
             app.OptionPair = [ix iy];
             [app.Window, notes] = app.windowFor(ix, iy, notes);
 
-            app.T = [];
-            if isfield(o, "total")
-                v = str2double(o.total);
-                if m.IsMap
-                    if isIterateCount(v, app.MaxIterates)
-                        app.T = v;
-                    else
-                        notes(end+1, 1) = "@ total = " + o.total ...
-                            + " is not a whole number from 1 to 1000000; enter N.";
-                    end
-                elseif isfinite(v) && v > 0
-                    app.T = v;
-                else
-                    notes(end+1, 1) = "@ total = " + o.total + " is not a positive number; enter T.";
-                end
-            end
+            [app.T, note] = app.optionTotal();
+            notes = [notes; note(note ~= "")];
             fields = string(fieldnames(o)).';
             if ~m.IsMap
                 ignored = intersect(["meth" "dt" "bound" "bounds"], fields);
@@ -1464,6 +1454,29 @@ classdef PhasePlane < handle
                     app.Notes(end+1, 1) = "The stored runs use different parameter values. " ...
                         + "The table shows those of the first run.";
                 end
+            end
+        end
+
+        function [T, note] = optionTotal(app)
+            % The T (N on a map) that @ total gives, or [], and a note when
+            % the model sets one that cannot be used.
+            T = [];
+            note = "";
+            o = app.Model.Options;
+            if ~isfield(o, "total")
+                return
+            end
+            v = str2double(o.total);
+            if app.Model.IsMap
+                if isIterateCount(v, app.MaxIterates)
+                    T = v;
+                else
+                    note = "@ total = " + o.total + " is not a whole number from 1 to 1000000; enter N.";
+                end
+            elseif isfinite(v) && v > 0
+                T = v;
+            else
+                note = "@ total = " + o.total + " is not a positive number; enter T.";
             end
         end
 
@@ -2847,10 +2860,163 @@ classdef PhasePlane < handle
             catch err
                 app.Notes(end+1, 1) = "The coordinate settings of the session were not applied: " + string(err.message);
             end
+            app.applyViewFields(f);
+        end
+
+        function applyViewFields(app, f)
+            % The settings of the view in the "app" object of a session file
+            % (F). The axes come first, since a window belongs to a pair, and
+            % one that does not fit this model is left out with a note; none
+            % stops the file from opening. The z axis is not one of them.
+            plain = any(string(getfield_(f, "coordinates", "")) == ["" "euclidean"]);
+            bad = strings(1, 0);
+            for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice"]
+                if ~isfield(f, key)
+                    continue
+                end
+                try
+                    ok = app.applyViewField(key, f, plain);
+                catch
+                    ok = false;
+                end
+                if ~ok
+                    bad(end+1) = key; %#ok<AGROW>
+                end
+            end
+            if ~isempty(bad)
+                app.Notes(end+1, 1) = "These settings of the session do not fit this model and were left out: " ...
+                    + strjoin(bad, ", ") + ".";
+            end
+        end
+
+        function ok = applyViewField(app, key, f, plain)
+            % One setting of applyViewFields; false when it does not fit. In
+            % the coordinates that are not Euclidean (PLAIN false) the axes
+            % and windows are those applyAppFields has set.
+            ok = true;
+            m = app.Model;
+            vars = reshape(m.Variables, 1, []);
+            v = f.(key);
+            switch key
+                case "x"
+                    if ~plain
+                        return
+                    end
+                    ix = find(vars == string(v), 1);
+                    iy = find(vars == string(f.y), 1);
+                    ok = ~app.oneAxis() && ~isempty(ix) && ~isempty(iy) && ix ~= iy;
+                    if ok
+                        app.XIndex = ix;
+                        app.YIndex = iy;
+                        app.Window = app.windowFor(ix, iy, strings(0, 1));
+                    end
+                case "window"
+                    if ~plain
+                        return
+                    end
+                    ok = isnumeric(v) && numel(v) == 4 && all(isfinite(v)) && v(1) < v(2) && v(3) < v(4);
+                    if ok
+                        app.Window = double(v(:)).';
+                    end
+                case "T"
+                    ok = isnumeric(v) && isscalar(v) && isfinite(v) && v > 0 ...
+                        && (~m.IsMap || isIterateCount(v, app.MaxIterates));
+                    if ok
+                        app.T = double(v);
+                    end
+                case "direction"
+                    ok = any(string(v) == ["Forward" "Backward" "Both"]) ...
+                        && (~m.IsMap || string(v) == "Forward");
+                    if ok
+                        app.Direction = string(v);
+                    end
+                case "field"
+                    ok = isequal(v, true) && app.View == "ode" && m.Autonomous && ~m.IsDelay;
+                    if ok
+                        app.FieldOn = true;
+                    end
+                case "nullclines"
+                    ok = isequal(v, true) && ~app.oneAxis() && m.Autonomous && ~m.IsDelay ...
+                        && app.ZIndex == 0;
+                    if ok
+                        app.NullclinesOn = true;
+                    end
+                case "parameters"
+                    names = string(v.names(:));
+                    values = double(v.values(:));
+                    ok = numel(names) == numel(values) && all(isfinite(values));
+                    for k = 1:numel(names) * ok
+                        j = find(m.Parameters == names(k), 1);
+                        if isempty(j)
+                            ok = false;
+                        else
+                            app.Params(j) = values(k);
+                        end
+                    end
+                    % The table shows these, not those of the first run.
+                    app.Notes = replace(app.Notes, "The table shows those of the first run.", ...
+                        "The table shows those the session was saved with.");
+                case "slice"
+                    names = string(v.names(:));
+                    values = double(v.values(:));
+                    open = string(v.missing(:));
+                    ok = numel(names) == numel(values) && all(isfinite(values)) ...
+                        && all(ismember([names; open], vars));
+                    if ok
+                        [~, at] = ismember(names, vars);
+                        app.Slice(at) = values;
+                        app.Slice(ismember(vars, open)) = NaN;
+                    end
+            end
+        end
+
+        function f = viewFields(app, f)
+            % Add to F, the "app" object of a session file, each setting of
+            % the view that differs from how openModel opens this model. A
+            % plane in those settings adds nothing.
+            m = app.Model;
+            vars = reshape(m.Variables, 1, []);
+            if ~isempty(app.T) && ~isequal(app.T, app.optionTotal())
+                f.T = app.T;
+            end
+            if app.Direction ~= "Forward"
+                f.direction = char(app.Direction);
+            end
+            if ~isfield(f, "x") && ~app.oneAxis() && ~isequal([app.XIndex app.YIndex], app.OptionPair)
+                f.x = char(vars(app.XIndex));
+                f.y = char(vars(app.YIndex));
+            end
+            % The windows the model opens with come from its own start
+            % values and parameters, not from those of now.
+            slice = app.Slice;
+            params = app.Params;
+            app.Slice = app.modelStart();
+            app.Params = m.ParameterValues;
+            window = app.defaultWindow(app.XIndex, app.YIndex);
+            app.Slice = slice;
+            app.Params = params;
+            if ~isfield(f, "window") && ~isequal(app.Window, window)
+                f.window = app.Window;
+            end
+            if app.FieldOn
+                f.field = true;
+            end
+            if app.NullclinesOn
+                f.nullclines = true;
+            end
+            if ~isequal(app.Params, m.ParameterValues)
+                f.parameters = struct("names", {cellstr(reshape(m.Parameters, 1, []))}, ...
+                    "values", reshape(app.Params, 1, []));
+            end
+            if ~isequaln(app.Slice, app.modelStart())
+                given = ~isnan(app.Slice(:).');
+                f.slice = struct("names", {cellstr(vars(given))}, ...
+                    "values", reshape(app.Slice(given), 1, []), "missing", {cellstr(vars(~given))});
+            end
         end
 
         function f = appFields(app)
-            % The settings that a session file keeps, as a struct.
+            % The coordinate settings of a session file, as a struct.
             f = struct("coordinates", char(app.Coordinates), ...
                 "convention", char(app.Convention), "grid", char(app.Grid));
             if app.Coordinates ~= "euclidean"

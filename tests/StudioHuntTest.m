@@ -368,6 +368,88 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifyFalse(logical(box.Value));
         end
 
+        % ---- the session ----
+
+        function aSessionKeepsTheViewItWasSavedWith(testCase)
+            d = testCase.folder();
+            [st, p] = testCase.open(["x' = y"; "y' = -x - a*y"; "z' = -z"; "par a=0.5"; "init x=1,y=0,z=0"]);
+            p.setParameter("a", 0.1 + 0.2);
+            p.setT(12);
+            p.setDirection("Both");
+            p.setAxes("y", "x");
+            p.setWindow([-6 6 -4 4]);
+            p.showField(true);
+            p.showNullclines(true);
+            p.setSlice("z", 1/3);
+            file = fullfile(d, "view.pcsession.json");
+            st.saveSession(file);
+            back = phasecont.app.PhasePlane(file, Visible = "off");
+            testCase.addTeardown(@() delete(back));
+            testCase.verifySameView(back, p);
+            testCase.verifyTrue(logical(findobj(back.Figure, "Tag", "pc-btn-arrows").Value));
+            % Saved again it is the same file, but for the time it was made.
+            again = fullfile(d, "again.pcsession.json");
+            back.saveSession(again);
+            stamp = @(f) regexprep(fileread(f), '"created": *"[^"]*"', "");
+            testCase.verifyEqual(stamp(again), stamp(file));
+            % Opening into a plane that is there restores the same.
+            [st2, p2] = testCase.open(testCase.VdP);
+            st2.openSession(file);
+            testCase.verifySameView(p2, p);
+            % Reset goes back to the view of the session.
+            p2.setWindow([0 1 0 1]);
+            p2.resetPlane();
+            testCase.verifyEqual(p2.Window, [-6 6 -4 4]);
+        end
+
+        function aSessionKeepsTheSliceAndAValueThatIsNotGiven(testCase)
+            d = testCase.folder();
+            m = phasecont.Model.fromEquationsOpen(["x' = -y"; "y' = x"; "z' = -z"; "w' = -w"], ...
+                Init = struct(x = 1, y = 0, z = 1));
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+            p.setSlice("w", 2);
+            file = fullfile(d, "z.pcsession.json");
+            st.saveSession(file);
+            back = phasecont.app.PhasePlane(file, Visible = "off");
+            testCase.addTeardown(@() delete(back));
+            testCase.verifyEqual(back.Slice, [1; 0; 1; 2]);
+            % A value that is not given stays not given.
+            p.setStart("x", []);
+            st.saveSession(file);
+            back.openSession(file);
+            testCase.verifyEqual(back.Slice, [NaN; 0; 1; 2]);
+        end
+
+        function aSessionKeepsTheParametersWithoutRunsAndASettingThatDoesNotFitIsNoted(testCase)
+            d = testCase.folder();
+            [st, p] = testCase.open(testCase.VdP);
+            file = fullfile(d, "plain.pcsession.json");
+            st.saveSession(file);
+            testCase.verifyFalse(contains(fileread(file), '"app"'));
+            p.setParameter("mu", 0.7);
+            p.setT(33);
+            st.saveSession(file);
+            back = phasecont.app.PhasePlane(file, Visible = "off");
+            testCase.addTeardown(@() delete(back));
+            testCase.verifyEqual(back.Params, 0.7);
+            testCase.verifyEqual(back.T, 33);
+            bad = fullfile(d, "bad.pcsession.json");
+            st2 = testCase.open(testCase.VdP);
+            st2.saveSession(bad);
+            phasecont.internal.sessionCodec.appendApp(bad, struct("T", 'soon', "direction", 'up', ...
+                "window", [1 0 0 1], "field", 1, "parameters", struct("names", {{'nope'}}, "values", 1), ...
+                "slice", 3, "x", 'q', "y", 'x'));
+            b = phasecont.app.PhasePlane(bad, Visible = "off");
+            testCase.addTeardown(@() delete(b));
+            testCase.verifyEmpty(b.T);
+            testCase.verifyEqual(b.Direction, "Forward");
+            testCase.verifyEqual(b.Params, 1);
+            testCase.verifySubstring(strjoin(b.Notes, " "), "session");
+        end
+
         function nothingOfAnOldPlaneStaysInTheWindow(testCase)
             st = phasecont.app.Studio(Visible = "off");
             testCase.addTeardown(@() delete(st));
