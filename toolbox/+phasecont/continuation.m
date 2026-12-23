@@ -265,11 +265,11 @@ function br = continuation(m, start, options)
 %   Two warnings say that a run is likely not the one you meant. The Branch is
 %   the same with and without them, and phasecont.Run raises neither.
 %     phasecont:continuation:notHopf
-%                A cycle run of an ODE model starts where the closest pair of
-%                eigenvalues has a real part above 1e-6 times max(omega, 1).
-%                The branch may belong to another point; start from an H point.
-%                BR.Warnings holds the same finding. A delay model has no such
-%                warning.
+%                A cycle run of an ODE model from a Hopf point starts where
+%                the closest pair of eigenvalues has a real part larger in
+%                size than 1e-6 times max(omega, 1). The branch may belong to
+%                another point; start from an H point. BR.Warnings holds the
+%                same finding. A delay model has no such warning.
 %     phasecont:continuation:startOutsideBounds
 %                START lies outside Bounds and the run stopped on them at its
 %                first point (for cycles from a Hopf point that is the first
