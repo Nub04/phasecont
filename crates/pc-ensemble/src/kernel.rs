@@ -243,7 +243,7 @@ fn rounded_products(body: &str, integrator: Integrator) -> String {
             (
                 "atol + rtol * pc_fabs(y[i])",
                 "atol + pc_mul(rtol, pc_fabs(y[i]), pc_z)",
-                2,
+                6,
             ),
             ("dnf + a * a", "dnf + pc_mul(a, a, pc_z)", 1),
             ("dny + b * b", "dny + pc_mul(b, b, pc_z)", 1),
@@ -254,6 +254,17 @@ fn rounded_products(body: &str, integrator: Integrator) -> String {
             ),
             ("y[i] + h * k[i]", "y[i] + pc_mul(h, k[i], pc_z)", 1),
             ("s2 + d * d", "s2 + pc_mul(d, d, pc_z)", 1),
+            ("sf + a * a", "sf + pc_mul(a, a, pc_z)", 1),
+            ("sy + b * b", "sy + pc_mul(b, b, pc_z)", 1),
+            ("sd + d * d", "sd + pc_mul(d, d, pc_z)", 1),
+            ("mf * pc_sqrt(sf)", "pc_mul(mf, pc_sqrt(sf), pc_z)", 1),
+            ("my * pc_sqrt(sy)", "pc_mul(my, pc_sqrt(sy), pc_z)", 1),
+            ("md * pc_sqrt(sd)", "pc_mul(md, pc_sqrt(sd), pc_z)", 1),
+            (
+                "root_dny / root_dnf * PC_C001",
+                "pc_mul(root_dny / root_dnf, PC_C001, pc_z)",
+                1,
+            ),
             (
                 "pc_fabs(h) * PC_C1E3",
                 "pc_mul(pc_fabs(h), PC_C1E3, pc_z)",
@@ -950,6 +961,10 @@ PC_FN pc_real pc_hinit(pc_real t0, pc_real rtol, pc_real atol, pc_real hmax,
     pc_real dnf = PC_ZERO;
     pc_real dny = PC_ZERO;
     pc_real s2 = PC_ZERO;
+    pc_uint big;
+    pc_real root_dnf;
+    pc_real root_dny;
+    pc_real root_s2;
     pc_real h;
     pc_real der2;
     pc_real der12;
@@ -961,7 +976,39 @@ PC_FN pc_real pc_hinit(pc_real t0, pc_real rtol, pc_real atol, pc_real hmax,
         dnf = dnf + a * a;
         dny = dny + b * b;
     }
-    h = (dnf <= PC_C1E10 || dny <= PC_C1E10) ? PC_C1E6 : pc_sqrt(dny / dnf) * PC_C001;
+    /* A sum of squares that overflows is taken again, scaled by its largest term. */
+    big = (!pc_isfinite(dnf) && dnf == dnf) ? 1u : 0u;
+    root_dnf = pc_sqrt(dnf);
+    root_dny = pc_sqrt(dny);
+    if (big != 0u) {
+        pc_real mf = PC_ZERO;
+        pc_real my = PC_ZERO;
+        pc_real sf = PC_ZERO;
+        pc_real sy = PC_ZERO;
+        for (i = 0u; i < PC_N; i++) {
+            pc_real sk = atol + rtol * pc_fabs(y[i]);
+            mf = pc_fmax2(mf, pc_fabs(k[i] / sk));
+            my = pc_fmax2(my, pc_fabs(y[i] / sk));
+        }
+        for (i = 0u; i < PC_N; i++) {
+            pc_real sk = atol + rtol * pc_fabs(y[i]);
+            pc_real a = k[i] / sk / mf;
+            pc_real b = y[i] / sk / my;
+            sf = sf + a * a;
+            sy = sy + b * b;
+        }
+        root_dnf = pc_isfinite(mf) ? mf * pc_sqrt(sf) : mf;
+        if (!pc_isfinite(dny) && dny == dny) {
+            root_dny = pc_isfinite(my) ? my * pc_sqrt(sy) : my;
+        }
+    }
+    if (dnf <= PC_C1E10 || dny <= PC_C1E10) {
+        h = PC_C1E6;
+    } else if (big != 0u) {
+        h = root_dny / root_dnf * PC_C001;
+    } else {
+        h = pc_sqrt(dny / dnf) * PC_C001;
+    }
     h = pc_fmin2(h, hmax);
     for (i = 0u; i < PC_N; i++) {
         yt[i] = y[i] + h * k[i];
@@ -972,8 +1019,23 @@ PC_FN pc_real pc_hinit(pc_real t0, pc_real rtol, pc_real atol, pc_real hmax,
         pc_real d = (k[PC_N + i] - k[i]) / sk;
         s2 = s2 + d * d;
     }
-    der2 = pc_sqrt(s2) / pc_fabs(h);
-    der12 = pc_fmax2(pc_fabs(der2), pc_sqrt(dnf));
+    root_s2 = pc_sqrt(s2);
+    if (!pc_isfinite(s2) && s2 == s2) {
+        pc_real md = PC_ZERO;
+        pc_real sd = PC_ZERO;
+        for (i = 0u; i < PC_N; i++) {
+            pc_real sk = atol + rtol * pc_fabs(y[i]);
+            md = pc_fmax2(md, pc_fabs((k[PC_N + i] - k[i]) / sk));
+        }
+        for (i = 0u; i < PC_N; i++) {
+            pc_real sk = atol + rtol * pc_fabs(y[i]);
+            pc_real d = (k[PC_N + i] - k[i]) / sk / md;
+            sd = sd + d * d;
+        }
+        root_s2 = pc_isfinite(md) ? md * pc_sqrt(sd) : md;
+    }
+    der2 = root_s2 / pc_fabs(h);
+    der12 = pc_fmax2(pc_fabs(der2), root_dnf);
     if (der12 <= PC_C1E15) {
         h1 = pc_fmax2(PC_C1E6, pc_fabs(h) * PC_C1E3);
     } else {

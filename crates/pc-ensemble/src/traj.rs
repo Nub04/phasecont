@@ -1000,7 +1000,27 @@ fn stage_sum<T: Real>(c: &[T], k: &[T], n: usize, i: usize) -> T {
     acc
 }
 
-/// The starting step of `dopri5` (`HINIT`). `k0` holds `f(t0, y0)`.
+/// True for plus or minus infinity.
+fn overflowed<T: Real>(x: T) -> bool {
+    !x.is_finite() && !x.is_nan()
+}
+
+/// The Euclidean norm of `term(0..n)` with every term divided by the largest one, for a sum
+/// of squares that overflows. An infinite term gives infinity.
+fn scaled_norm<T: Real>(n: usize, term: impl Fn(usize) -> T) -> T {
+    let m = (0..n).fold(T::ZERO, |m, i| m.fmax(term(i).abs()));
+    if !m.is_finite() {
+        return m;
+    }
+    let sum = (0..n).fold(T::ZERO, |sum, i| {
+        let w = term(i) / m;
+        sum + w * w
+    });
+    m * sum.sqrt()
+}
+
+/// The starting step of `dopri5` (`HINIT`). `k0` holds `f(t0, y0)`. A norm whose sum of
+/// squares overflows is taken again with [`scaled_norm`]; every other norm keeps its bits.
 fn initial_step<T: Real>(ctx: &Ctx<T>, par: &Dp5Par<T>, wk: &mut Work<T>) -> T {
     let (n, co) = (ctx.n, &ctx.co);
     let sk = |y: T| par.atol + par.rtol * y.abs();
@@ -1013,8 +1033,21 @@ fn initial_step<T: Real>(ctx: &Ctx<T>, par: &Dp5Par<T>, wk: &mut Work<T>) -> T {
         let b = wk.y[i] / s;
         dny = dny + b * b;
     }
+    let big = overflowed(dnf);
+    let root_dnf = if big {
+        scaled_norm(n, |i| wk.k[i] / sk(wk.y[i]))
+    } else {
+        dnf.sqrt()
+    };
     let h = if dnf <= co.c1e10 || dny <= co.c1e10 {
         co.c1e6
+    } else if big {
+        let root_dny = if overflowed(dny) {
+            scaled_norm(n, |i| wk.y[i] / sk(wk.y[i]))
+        } else {
+            dny.sqrt()
+        };
+        root_dny / root_dnf * co.c001
     } else {
         (dny / dnf).sqrt() * co.c001
     };
@@ -1033,8 +1066,13 @@ fn initial_step<T: Real>(ctx: &Ctx<T>, par: &Dp5Par<T>, wk: &mut Work<T>) -> T {
         let d = (wk.k[n + i] - wk.k[i]) / sk(wk.y[i]);
         s2 = s2 + d * d;
     }
-    let der2 = s2.sqrt() / h.abs();
-    let der12 = der2.abs().fmax(dnf.sqrt());
+    let root_s2 = if overflowed(s2) {
+        scaled_norm(n, |i| (wk.k[n + i] - wk.k[i]) / sk(wk.y[i]))
+    } else {
+        s2.sqrt()
+    };
+    let der2 = root_s2 / h.abs();
+    let der12 = der2.abs().fmax(root_dnf);
     let h1 = if der12 <= co.c1e15 {
         co.c1e6.fmax(h.abs() * co.c1e3)
     } else {
