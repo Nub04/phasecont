@@ -376,7 +376,7 @@ m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true)
 m.Parameters   % "k"
 ```
 
-An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). These are refused by name: events, function definitions, initial assignments, algebraic rules, conversion factors, stoichiometry math, a `denominator` on a species reference, compartments with 0 spatial dimensions, reactions marked fast, rules that change a compartment size or a stoichiometry, packages marked required, and in the math `delay`, `rateOf`, `avogadro`, `infinity`, `notanumber`, a `piecewise` without `otherwise`, chained comparisons, `xor`, `implies`, `max`, `min`, `factorial`, `quotient`, `rem`, the inverse hyperbolic functions, `arcsec`, `arccsc` and `arccot`. To try it, save this as `decay.xml`:
+An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). These are refused by name: events, function definitions, initial assignments, algebraic rules, conversion factors, stoichiometry math, a `denominator` on a species reference, compartments with 0 spatial dimensions, reactions marked fast, rules that change a compartment size or a stoichiometry, packages marked required, and in the math `delay`, `rateOf`, `avogadro`, `infinity`, `notanumber`, a `piecewise` without `otherwise`, chained comparisons, `xor`, `implies`, `max`, `min`, `factorial`, `quotient`, `rem`, the inverse hyperbolic functions, `arcsec`, `arccsc`, `arccot` and any other operator or symbol that the reader does not translate. To try it, save this as `decay.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>

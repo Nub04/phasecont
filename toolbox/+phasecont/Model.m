@@ -424,7 +424,9 @@ classdef Model < handle
             %                   notanumber, a piecewise without otherwise,
             %                   chained comparisons, xor, implies, max, min,
             %                   factorial, quotient, rem, the inverse
-            %                   hyperbolic functions, arcsec, arccsc and arccot
+            %                   hyperbolic functions, arcsec, arccsc, arccot and
+            %                   any other operator or symbol that the reader
+            %                   does not translate
             %   .m              a MATLAB function file, translated as in
             %                   fromFunction: the first function is the entry,
             %                   and the functions it calls are read as text
