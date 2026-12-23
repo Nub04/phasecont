@@ -2,12 +2,15 @@ function lines = plainEquations(lines)
 %PLAINEQUATIONS Rewrite common spellings of equations to .ode text. Internal.
 %   LINES = phasecont.internal.plainEquations(LINES) takes the lines of the
 %   Equations box. It changes only spellings with one meaning:
-%     a % comment (not the marks of an array block, %[ ... % )
+%     a % comment (not the marks of an array block, %[ ... %, and not the
+%       % of a table line, table NAME % ...)
 %     semicolons at the end of a line
 %     x'(t) = ... and dx(t)/dt = ... on the left
 %     x(t) on the right, for a state x (one with x', dx/dt or x(t+1))
 %     .^ .* ./
 %     the minus, middle dot, times sign and the raised 2 and 3 characters
+%       (a raised digit with a digit after it, a power before it or (t...)
+%       after it has no single reading and is left for the parser to refuse)
 %   A dropped part is left as blanks where it can be, so the columns of the
 %   messages still match the box. Lines are not added or removed, and the .ode
 %   parser is not changed.
@@ -57,7 +60,14 @@ function line = tidy(line, block)
 % The rewrites of one line.
 trimmed = strtrim(line);
 if ~(block && (startsWith(trimmed, "%[") || trimmed == "%"))
-    line = regexprep(line, "%.*$", "");
+    % The first % of a table line is part of the statement; the word may
+    % be shortened to its first letter, as XPP reads it.
+    keep = regexp(line, "^\s*t[A-Za-z_]*\s+[A-Za-z_]\w*\s*%", ...
+        "match", "once", "ignorecase");
+    if ismissing(keep)
+        keep = "";
+    end
+    line = keep + regexprep(extractAfter(line, strlength(keep)), "%.*$", "");
 end
 code = char(line);
 note = '';
@@ -89,13 +99,22 @@ end
 
 function code = powers(code)
 % x with a raised 2 or 3 is x^2 or x^3. One that follows an exponent, such as
-% a^b and then a raised 2, has two readings and is left alone.
+% a^b and then a raised 2, one in front of a digit and one in front of (t),
+% such as x2(t-1) for a delay, have two readings and are left alone. A name or
+% a ( right after it is a factor, so a * goes between them: without it the
+% letters e1 would read as a part of the number.
 for k = fliplr(find(code == char(178) | code == char(179)))
     before = code(1:k-1);
+    after = code(k+1:end);
     if isempty(regexp(before, '[A-Za-z0-9_)]$', 'once')) ...
-            || ~isempty(regexp(before, '\^\s*([A-Za-z0-9_.]*|\([^()]*\))$', 'once'))
+            || ~isempty(regexp(before, '(\^|\*\*)\s*([A-Za-z0-9_.]*|\([^()]*\))$', 'once')) ...
+            || ~isempty(regexp(after, '^([0-9.]|\s*\(\s*t\s*[-+)])', 'once'))
         continue
     end
-    code = [before '^' char('2' + (code(k) == char(179))) code(k+1:end)];
+    times = '';
+    if ~isempty(regexp(after, '^[A-Za-z_(]', 'once'))
+        times = '*';
+    end
+    code = [before '^' char('2' + (code(k) == char(179))) times after];
 end
 end

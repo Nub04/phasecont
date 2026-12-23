@@ -242,6 +242,84 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
                 "x(t+1)");
         end
 
+        % ---- spellings that must not change the meaning (14) ----
+
+        function aRaisedDigitNeverJoinsWhatFollows(testCase)
+            app = testCase.makeApp();
+            two = char(178);
+            app.setParameters("e1 = 4");
+            app.setInitial("x = 1.7, y = -2.3");
+            x = 1.7;
+            y = -2.3;
+            same = {['x' two 'y'], x^2*y; ['x' two 'e1'], x^2*4; ...
+                ['x' two '(1-x)'], x^2*(1-x); ['x' two 'x'], x^3};
+            for k = 1:size(same, 1)
+                app.setEquations(["x' = " + string(same{k, 1}); "y' = e1"]);
+                testCase.verifyTrue(app.check(), same{k, 1} + " " + app.Status);
+                f = app.Model.rhs([x; y]);
+                testCase.verifyEqual(f(1), same{k, 2}, same{k, 1}, AbsTol = 1e-12);
+                % The student typed no 2y, so no warning names one.
+                testCase.verifyEmpty(app.Diagnostics, same{k, 1});
+            end
+            % A digit after it, a power in front of it and an argument of t
+            % have no single reading.
+            for text = [string(['x' two '2']) string(['x' two '.5']) ...
+                    string(['y**x' two]) string(['x' two '(t)']) ...
+                    string(['x' two '(t-1)'])]
+                app.setEquations(["x' = " + text; "y' = e1"]);
+                testCase.verifyFalse(app.check(), text);
+                testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                    "such as x^2", text);
+            end
+        end
+
+        function aTableLineKeepsItsPercentSign(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["table h % 11 0 1 t^2 % a square"; ...
+                "tab g % 11 0 1 t"; "x' = -h(x) - g(x)"]);
+            app.setInitial("x = 1");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.rhs(0.5), -0.75, AbsTol = 1e-12);
+        end
+
+        function hintsSayWhatToTypeForWhatIsMeant(testCase)
+            app = testCase.makeApp();
+            app.setInitial("x = 1");
+            cases = { ...
+                "x' = -x(t-1)", "delay(x, "; ...
+                "x' = -x(t - tau)", "delay(x, "; ...
+                "x' = -x(1)", "Write x alone"; ...
+                string(['x' char(8217) ' = -x']), "straight apostrophe"; ...
+                string(['x' char(8242) ' = -x']), "straight apostrophe"; ...
+                "x' = x" + char(8800), "letters, digits, + - * / ^"};
+            app.setParameters("tau = 1");
+            for k = 1:size(cases, 1)
+                app.setEquations(cases{k, 1});
+                testCase.verifyFalse(app.check(), cases{k, 1});
+                testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                    cases{k, 2}, cases{k, 1});
+            end
+            % What the hint for a delay says to type builds.
+            app.setEquations("x' = -delay(x, tau)");
+            testCase.verifyTrue(app.check(), app.Status);
+        end
+
+        function initLinesAreReadOrSayWhy(testCase)
+            app = testCase.oscillator();
+            % XPP takes any word that starts with i for init.
+            app.setEquations(["x' = y"; "y' = -x"; "ini x=1"; "Init y=2"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(app.Model.Init, [1; 2]);
+            app.setEquations(["x' = y"; "y' = -x"; "init x(0)=1"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "init line");
+            % Two values that differ after the sixth digit are told apart.
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1/3"]);
+            app.setInitial("x = 0.333333");
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "0.3333333333333333");
+        end
+
         % ---- warnings (26) ----
 
         function parserWarningsStandInTheListAndDoNotBlock(testCase)

@@ -1014,8 +1014,13 @@ for k = 1:numel(eq)
     if ~isempty(regexpi(eq(k), '^\s*d(one)?\s*(#.*)?$', 'once'))
         break
     end
-    rest = regexpi(eq(k), '^\s*(?:i|ic|init)\s+([A-Za-z_].*)$', "tokens", "once");
+    % XPP takes any word that starts with i for init.
+    rest = regexpi(eq(k), '^\s*i[A-Za-z_]*\s+([A-Za-z_].*)$', "tokens", "once");
     if ~isempty(rest)
+        if ~isempty(regexp(rest, '[A-Za-z_]\w*\s*\(\s*0\s*\)\s*=', "once"))
+            phasecont.internal.displayError("phasecont:app:badAssignment", ...
+                "Equations, line %d: on an init line write x = value, without (0).", k);
+        end
         [n, v] = phasecont.internal.readAssignments(rest, "Equations", false, k);
     elseif ~isempty(regexp(eq(k), '^\s*[A-Za-z_]\w*\s*\(\s*0\s*\)\s*=', "once"))
         [n, v] = phasecont.internal.readAssignments(eq(k), "Equations", true, k);
@@ -1043,10 +1048,16 @@ for k = 1:numel(typed.names)
         ini.(typed.names(k)) = typed.values(k);
         from(end+1, 1) = "on line " + typed.lines(k); %#ok<AGROW>
     elseif ini.(names(same)) ~= typed.values(k)
+        here = sprintf("%g", typed.values(k));
+        there = sprintf("%g", ini.(names(same)));
+        if here == there
+            % They differ after the digits that %g shows.
+            here = sprintf("%.17g", typed.values(k));
+            there = sprintf("%.17g", ini.(names(same)));
+        end
         error("phasecont:model:ambiguousInit", ...
-            "Equations, line %d: %s has two initial values, %g here and %g %s. Keep one.", ...
-            typed.lines(k), typed.names(k), typed.values(k), ...
-            ini.(names(same)), from(same));
+            "Equations, line %d: %s has two initial values, %s here and %s %s. Keep one.", ...
+            typed.lines(k), typed.names(k), here, there, from(same));
     end
 end
 end
@@ -1069,7 +1080,12 @@ if ~isempty(second)
 elseif ~isempty(regexp(line, '\(\s*n\s*\+\s*1\s*\)\s*=', "once"))
     hint = "Write a map as x(t+1) = ..., with x alone on the right.";
 elseif ~isempty(state)
-    hint = "Write " + state(1) + " alone for its value now.";
+    name = state(1);
+    hint = "Write " + name + " alone for its value now.";
+    if ~isempty(regexp(line, "(?<![A-Za-z0-9_])" + name + "\s*\(\s*t\s*-", "once"))
+        hint = "For " + name + " at an earlier time write delay(" + name ...
+            + ", tau), with tau the delay.";
+    end
 elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ...
         '^\s*' + string(undeclared(1)) + 'dot\s*=', "once")))
     name = string(undeclared(1));
@@ -1077,7 +1093,14 @@ elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ..
         + "derivative of " + name + " write " + name + "' = ... (or d" + name ...
         + "/dt = ...).";
 elseif contains(d.Message, "unexpected character")
-    hint = "Write the equation with plain characters: letters, - * / ^ and ( ).";
+    if contains(line, [string(char(178)) string(char(179))])
+        hint = "Write a power with ^, such as x^2.";
+    elseif contains(line, [string(char(8216)) string(char(8217)) string(char(8242))])
+        hint = "Type the straight apostrophe ' for a derivative, such as x' = ...";
+    else
+        hint = "Write the equation with plain characters: letters, digits, " ...
+            + "+ - * / ^ and ( ).";
+    end
 end
 end
 
