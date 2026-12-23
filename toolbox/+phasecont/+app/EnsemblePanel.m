@@ -376,7 +376,11 @@ classdef EnsemblePanel < handle
             m = obj.Model;
             obj.Dropped = 0;
             n = numel(m.Variables);
-            obj.requireInputs();
+            % An empty Grid or T is reported here, the other missing inputs
+            % after the start values, as before.
+            if strtrim(string(obj.Ui.Grid.Value)) == "" || strtrim(string(obj.Ui.T.Value)) == ""
+                obj.requireInputs();
+            end
             g = obj.number(obj.Ui.Grid.Value, "Grid");
             if isnan(g) || g < 1 || g ~= fix(g)
                 error("phasecont:app:badOption", "Grid must be a whole number of 1 or more.");
@@ -448,6 +452,7 @@ classdef EnsemblePanel < handle
             else
                 tspan = linspace(0, t1, s + 1);
             end
+            obj.requireInputs();
             args = {};
             prec = string(obj.Ui.Precision.Value);
             if prec ~= ""
