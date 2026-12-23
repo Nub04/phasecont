@@ -648,8 +648,18 @@ classdef Model < handle
                         probe = phasecont.Model.fromSource( ...
                             phasecont.internal.odeText(text, options.Params, struct()), ...
                             Name = options.Name, Evaluator = options.Evaluator);
-                        extra = setdiff(given, probe.Variables, "stable");
-                    catch
+                        if needInit
+                            extra = setdiff(given, probe.Variables, "stable");
+                        else
+                            extra = given(~ismember(lower(given), lower(probe.Variables)));
+                            if ~isempty(extra)
+                                phasecont.Model.unknownForEditor(extra, probe.Variables);
+                            end
+                        end
+                    catch probeErr
+                        if probeErr.identifier == "phasecont:model:unknownInit"
+                            rethrow(probeErr);
+                        end
                     end
                 end
                 if ~isempty(extra)
@@ -658,6 +668,16 @@ classdef Model < handle
                         join(extra, ", "));
                 end
                 rethrow(err);
+            end
+            if ~needInit
+                % The editor's Init names match the variables without case, as
+                % the engine reads them. No two variables differ in case only.
+                extra = given(~ismember(lower(given), lower(obj.Variables)));
+                if ~isempty(extra)
+                    phasecont.Model.unknownForEditor(extra, obj.Variables);
+                end
+                obj.forgetInit(obj.Variables(~ismember(lower(obj.Variables), lower(given))));
+                return
             end
             missing = setdiff(obj.Variables, given, "stable");
             if needInit && ~isempty(missing)
@@ -672,6 +692,14 @@ classdef Model < handle
                     join(extra, ", "));
             end
             obj.forgetInit(missing);
+        end
+
+        function unknownForEditor(extra, variables)
+            % The message of the editor route for Init names that no variable
+            % has: it says what the variables are.
+            phasecont.internal.displayError("phasecont:model:unknownInit", ...
+                "No variable has the name %s. The variables of the model are %s.", ...
+                join(extra, ", "), join(variables, ", "));
         end
 
         function s = emptyAotInfo()

@@ -8,8 +8,13 @@ classdef ModelEditor < handle
     %
     %   Equations  equation lines (x' = ... or dx/dt = ...), a Parameters box
     %              and an Initial values box with one `name = value` per
-    %              line (commas also separate entries; # and % start a
-    %              comment). Values are numbers.
+    %              line (commas and blanks also separate entries; # and %
+    %              start a comment). A value is a number or constant
+    %              arithmetic with + - * / ^, parentheses and pi, such as
+    %              1/3 or 2*pi; it may not start with "+". In the Initial
+    %              values box x(0) = 1 is the initial value of x. The box
+    %              keeps what you typed; the model holds the double that
+    %              MATLAB gives for it.
     %   Table      States (Name, Rhs, Init), Parameters (Name, Value) and
     %              Aux (Name, Expr), one row per entry.
     %   Source     a complete XPP/XPPAUT .ode text. Open file fills it.
@@ -22,8 +27,17 @@ classdef ModelEditor < handle
     % Initial values are optional on the Equations and Table tabs: a state
     % without one builds, Model.Init holds NaN for it and the status line
     % names it. An initial value for a name that is not a state is a
-    % diagnostic. A .ode text (Source tab) with no init line for a state
+    % diagnostic. Names are matched without case. On the Equations tab an
+    % init line or x(0) = 1 among the equations gives initial values too;
+    % two different values for one state are a diagnostic. A .ode text
+    % (Source tab) with no init line for a state
     % starts that state at 0.
+    %
+    % On the Equations tab some spellings are read as the .ode form: a %
+    % comment, a ; at the end of a line, x'(t) and dx(t)/dt, x(t) on the
+    % right for a state x, .^ .* ./ and the minus, times, dot and raised 2
+    % and 3 characters. Others get a hint (x'', x(n+1), xdot). The Source
+    % tab is read as it stands.
     %
     % Open file reads .ode, .xml and .sbml (SBML) and .m (a MATLAB function
     % file, which needs Init, and often Params and StateNames). The result
@@ -35,8 +49,11 @@ classdef ModelEditor < handle
     % compute the runs again. A file read by Open file is a new model.
     %
     % Diagnostics is a struct array with the fields Line, Column, Message
-    % and Id. Line and Column are NaN when the message has no position. On
-    % the Equations tab a line number is a line of the equation box. On the
+    % and Id. A check that works can hold warnings of the parser in it (Id
+    % phasecont:model:parseWarning, Message starting "Warning: "), and they
+    % do not stop the model. Line and Column are NaN when the message has no
+    % position.
+    % On the Equations tab a line number is a line of the equation box. On the
     % Table tab it counts the kept States rows, then the Aux rows, then the
     % par lines (8 parameters each) and the init line; the list names the
     % table row instead.
@@ -82,6 +99,13 @@ classdef ModelEditor < handle
         % The names in the Initial values box at the last build of the
         % Equations tab, for the hint on an undeclared name.
         InitNames (:,1) string = strings(0, 1)
+        % The initial values that the last build of the Equations tab took
+        % from the equations: names, values and lines.
+        % The first line that the Equations tab appends to the .ode text, and
+        % the number of its par and init lines.
+        Appended (1,3) double = [Inf 0 0]
+        Typed (1,1) struct = struct("names", strings(0, 1), ...
+            "values", zeros(0, 1), "lines", zeros(0, 1))
         % True from Open file until the plane has taken the file's model.
         Fresh (1,1) logical = false
     end
@@ -170,6 +194,7 @@ classdef ModelEditor < handle
                     continue
                 end
                 app.Ui.(given(k)).Data = tableData(t, cols{k}, given(k));
+                app.hideTableNote();
             end
         end
 
@@ -195,10 +220,14 @@ classdef ModelEditor < handle
         function ok = check(app)
             % OK = CHECK(APP) builds the model from the tab that is
             % showing. On success Model and Source take the new model and
-            % Diagnostics is empty. On failure Diagnostics lists the
+            % Diagnostics holds only warnings of the parser, if any. On
+            % failure Diagnostics lists the
             % problems and Model and Source keep their last good values. OK
             % tells which happened.
             try
+                app.Typed.names = strings(0, 1);
+                app.Typed.values = zeros(0, 1);
+                app.Appended = [Inf 0 0];
                 m = app.build();
             catch err
                 if ~startsWith(string(err.identifier), "phasecont:")
@@ -216,9 +245,11 @@ classdef ModelEditor < handle
                 ok = false;
                 return
             end
+            before = app.Source;
             app.Model = m;
             app.Source = m.Source;
-            app.Diagnostics = emptyDiagnostics();
+            app.emptyOtherTabs(app.Tab, before);
+            app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
                 numel(m.Variables), join(m.Variables, ", "), ...
@@ -226,6 +257,15 @@ classdef ModelEditor < handle
             open = m.Variables(isnan(m.Init));
             if ~isempty(open)
                 status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            if ~isempty(app.Diagnostics)
+                status = status + sprintf(" %d warning(s), see the list.", ...
+                    numel(app.Diagnostics));
+            end
+            typed = app.Typed;
+            if app.Tab == "Equations" && ~isempty(typed.names)
+                status = status + " Initial values from the Equations box: " ...
+                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
             end
             app.setStatus(status);
             app.shareModel(m);
@@ -351,12 +391,14 @@ classdef ModelEditor < handle
             if strlength(stem) > 0
                 app.SourceName = string(stem) + ".ode";
             end
+            before = app.Source;
             app.Model = m;
             app.Fresh = false;
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
-            app.Diagnostics = emptyDiagnostics();
+            app.emptyOtherTabs("Source", before);
+            app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = "Showing the source of " + app.SourceName + ".";
             open = m.Variables(isnan(m.Init));
@@ -390,9 +432,14 @@ classdef ModelEditor < handle
                     end
                     par = parseAssignments(app.lines(app.Ui.Par), "Parameters");
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
+                    [eq, typed] = liftInitialValues( ...
+                        phasecont.internal.plainEquations(eq));
+                    ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
+                    app.Appended = appendedLines(eq, par, ini);
                     m = phasecont.Model.fromEquationsOpen(eq, Params = par, ...
                         Init = ini, Name = "equations.ode");
+                    app.Typed = typed;
                 case "Table"
                     [states, sRows] = tableFrom(app.Ui.States.Data, ...
                         ["Name" "Rhs" "Init"], [false false true]);
@@ -450,7 +497,15 @@ classdef ModelEditor < handle
                     tok = regexp(parts(k), '^.*?:(\d+):(\d+):\s*(.*)$', ...
                         "tokens", "once");
                 end
-                if isempty(tok)
+                of = [];
+                if id == "phasecont:model:ambiguousInit"
+                    of = regexp(parts(k), '^Equations, line (\d+):\s*(.*)$', ...
+                        "tokens", "once");
+                end
+                if ~isempty(of)
+                    one = struct("Line", str2double(of{1}), "Column", NaN, ...
+                        "Message", string(of{2}), "Id", id);
+                elseif isempty(tok)
                     one = struct("Line", NaN, "Column", NaN, ...
                         "Message", parts(k), "Id", id);
                 else
@@ -473,6 +528,15 @@ classdef ModelEditor < handle
             for k = 1:numel(d)
                 tok = regexp(d(k).Message, '^`(\w+)` is not declared$', ...
                     "tokens", "once");
+                other = "";
+                if app.Tab == "Equations"
+                    other = spellingHint(app.lines(app.Ui.Eq), d(k));
+                end
+                if other ~= ""
+                    hint = other;
+                    d(k).Message = d(k).Message + ". " + hint;
+                    continue
+                end
                 if isempty(tok)
                     continue
                 end
@@ -501,9 +565,56 @@ classdef ModelEditor < handle
             end
         end
 
+        function emptyOtherTabs(app, holder, before)
+            % The Equations and Table tabs that do not hold the model of
+            % the window are emptied, and say which model is open, so Check
+            % on them cannot bring back an older one. HOLDER is the tab that
+            % holds it, BEFORE the .ode text of the model before. The same
+            % text is the same model, and nothing changes.
+            if app.Source == before
+                return
+            end
+            if holder == "Source"
+                open = "the open model is " + app.SourceName + ". Its text is on the Source tab.";
+            else
+                open = "the open model was built on the " + holder + " tab.";
+            end
+            note = "Empty: " + open;
+            ui = app.Ui;
+            if holder == "Equations"
+                ui.Eq.Placeholder = '';
+            else
+                ui.Eq.Value = {''};
+                ui.Par.Value = {''};
+                ui.Ini.Value = {''};
+                ui.Eq.Placeholder = char(note);
+            end
+            keep = holder == "Table";
+            if ~keep
+                for key = ["States" "Params" "Aux"]
+                    ui.(key).Data = cell(0, numel(ui.(key).ColumnName));
+                    app.Selected.(key) = [];
+                end
+                ui.TableNote.Text = char(note);
+            end
+            ui.TableNote.Visible = ~keep;
+            rows = {0};
+            if ~keep
+                rows = {"fit"};
+            end
+            ui.TableGrid.RowHeight(4) = rows;
+        end
+
+        function hideTableNote(app)
+            % A row is there to type into or filled: the Table tab is not
+            % empty any more.
+            app.Ui.TableNote.Visible = "off";
+            app.Ui.TableGrid.RowHeight(4) = {0};
+        end
+
         function showDiagnostics(app, hint)
-            % The list, and under it the hint in full: a list line does not
-            % wrap, so its end can be out of sight.
+            % The list, and under it the hint or the one problem in full: a
+            % list line does not wrap, so its end can be out of sight.
             if nargin < 2
                 hint = "";
             end
@@ -513,17 +624,45 @@ classdef ModelEditor < handle
                 items{k} = char(app.locate(d(k)) + d(k).Message);
             end
             app.Ui.List.Items = items;
+            % The Initial values panel gives up rows while there are
+            % problems in a low window, and takes them back.
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st)
+                list = findobj(st.Panels.Slice, "Type", "uitable");
+                if isscalar(list)
+                    st.setSliceRoom(list.Visible == "on");
+                end
+            end
             app.Ui.List.Tooltip = strjoin(string(items), newline);
+            % One problem with no hint is shown whole in place of its list
+            % line: that line does not wrap, and what to type is at its end.
+            whole = hint == "" && isscalar(d) ...
+                && d(1).Id ~= "phasecont:model:parseWarning";
+            if whole
+                hint = string(items{1});
+            end
+            % A longer text would take the room of the boxes above. The cut
+            % is in its middle, since what to type is at its end.
+            app.Ui.Hint.Tooltip = char(hint);
+            % Capitals, m and w are about twice as wide as other letters.
+            wide = 1 + ismember(char(hint), ['A':'Z' 'mw@%&']);
+            if sum(wide) > 170
+                at = cumsum(wide);
+                hint = extractBefore(hint, nnz(at <= 65) + 1) + " ... " ...
+                    + extractAfter(hint, nnz(at <= at(end) - 95));
+            end
             app.Ui.Hint.Text = char(hint);
             app.Ui.Hint.Visible = hint ~= "";
             if hint == ""
                 app.Ui.Problems.RowHeight = {"1x", 0};
                 app.Ui.Problems.RowSpacing = 0;
                 % An empty list takes no room from the tabs.
-                app.Ui.Root.RowHeight{3} = 64 * ~isempty(items);
+                % Two entries need a second line above the scroll bar.
+                app.Ui.Root.RowHeight{3} = 16 * ~isempty(items) ...
+                    + 24 * min(numel(items), 2);
             else
-                app.Ui.Problems.RowHeight = {44, "fit"};
-                app.Ui.Problems.RowSpacing = 4;
+                app.Ui.Problems.RowHeight = {36 * ~whole, "fit"};
+                app.Ui.Problems.RowSpacing = 4 * ~whole;
                 app.Ui.Root.RowHeight{3} = "fit";
             end
         end
@@ -534,7 +673,14 @@ classdef ModelEditor < handle
             if isnan(d.Line)
                 return
             end
-            if app.Tab == "Table"
+            at = app.Appended;
+            if app.Tab == "Equations" && d.Line >= at(1) && d.Line < at(1) + at(2) + at(3)
+                % A line that the tab adds is named by its box.
+                text = "Parameters: ";
+                if d.Line >= at(1) + at(2)
+                    text = "Initial values: ";
+                end
+            elseif app.Tab == "Table"
                 % The engine counts the rows that were kept: the states, then
                 % the aux lines, then the par lines (eight entries each) and
                 % the init line. The row shown is the one in the uitable.
@@ -580,7 +726,8 @@ classdef ModelEditor < handle
             host = app.Studio.claim("Model", app);
             root = host.Grid;
             % The status row fits its text, which can hold a long file path.
-            root.RowHeight = {"1x", 64, 0, "fit"};
+            root.RowHeight = {"1x", 50, 0, "fit"};
+            root.RowSpacing = 2;
             ui = struct();
 
             ui.Group = host.Tabs;
@@ -594,26 +741,29 @@ classdef ModelEditor < handle
             g.ColumnWidth = {"1.5x", "1x"};
             % Tight, so the Parameters and Initial boxes keep a line in the
             % smallest window.
-            g.RowHeight = {18, "1x", 18, "1x"};
+            g.RowHeight = {16, "1x", 16, "1x"};
             g.RowSpacing = 2;
             g.ColumnSpacing = 6;
-            g.Padding = [4 4 4 4];
+            g.Padding = [4 2 4 2];
             place(uilabel(g, Text = "Equations", ...
-                Tooltip = "One equation per line: x' = ... or dx/dt = ..."), 1, 1);
-            ui.Eq = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+                Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, 1);
+            ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Eq, [2 4], 1);
             place(uilabel(g, Text = "Parameters", ...
-                Tooltip = "One name = value per line"), 1, 2);
-            ui.Par = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+                Tooltip = "name = value per line or per entry; 1/3 and 2*pi work"), 1, 2);
+            ui.Par = uitextarea(g, Tag = "pc-editor-par", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Par, 2, 2);
             place(uilabel(g, Text = "Initial", ...
-                Tooltip = "Initial values, one name = value per line"), 3, 2);
-            ui.Ini = uitextarea(g, ValueChangedFcn = @(~, ~) app.onTextEdited());
+                Tooltip = "Initial values, name = value per line or per entry; x(0) = 1 and 1/3 work"), 3, 2);
+            ui.Ini = uitextarea(g, Tag = "pc-editor-ini", ...
+                ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
-            t = uigridlayout(ui.Tabs.Table, [3 3]);
+            t = uigridlayout(ui.Tabs.Table, [4 3]);
             t.ColumnWidth = {"1.6x", "1x", "1x"};
-            t.RowHeight = {18, "1x", 24};
+            t.RowHeight = {18, "1x", 24, 0};
             t.RowSpacing = 2;
             t.Padding = [4 4 4 4];
             defs = {"States", "States", ...
@@ -630,6 +780,7 @@ classdef ModelEditor < handle
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
                     Data = cell(0, numel(defs{k, 3})), ...
                     CellSelectionCallback = @(~, ev) app.onSelect(key, ev));
+                ui.(key).Tag = char("pc-editor-" + lower(key));
                 place(ui.(key), 2, k);
                 b = uigridlayout(t, [1 2]);
                 b.Padding = [0 0 0 0];
@@ -640,13 +791,19 @@ classdef ModelEditor < handle
                     ButtonPushedFcn = @(~, ~) app.onDeleteRow(key));
             end
 
+            ui.TableNote = uilabel(t, Text = "", Tag = "pc-editor-table-note", ...
+                WordWrap = "on", Visible = "off");
+            place(ui.TableNote, 4, [1 3]);
+            ui.TableGrid = t;
+
             s = uigridlayout(ui.Tabs.Source, [1 1]);
             ui.Src = uitextarea(s, ValueChangedFcn = @(~, ~) app.onTextEdited());
 
             buttons = uigridlayout(root, [2 2]);
             buttons.Padding = [0 0 0 0];
-            buttons.RowHeight = {28, 28};
-            buttons.RowSpacing = 4;
+            % Low rows: the tabs above need the room.
+            buttons.RowHeight = {24, 24};
+            buttons.RowSpacing = 2;
             buttons.Layout.Row = 2;
             ui.OpenFile = uibutton(buttons, Text = "Open file", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
@@ -757,6 +914,7 @@ classdef ModelEditor < handle
                 end
             end
             app.Ui.(key).Data = [data; blank];
+            app.hideTableNote();
         end
 
         function onDeleteRow(app, key)
@@ -870,50 +1028,154 @@ w = w(w ~= "");
 w = w(:);
 end
 
-function s = parseAssignments(lines, label)
-% A struct from lines of `name = value`. Commas and semicolons separate
-% entries on one line, # and % start a comment, and a value is a number in
-% the form the .ode lexer reads (no sign +, hex, d exponent or underscore).
-s = struct();
-for k = 1:numel(lines)
-    line = strtrim(regexprep(lines(k), '[%#].*$', ''));
-    if line == ""
+function [eq, typed] = liftInitialValues(eq)
+% The initial values that are written with the equations: an init line (also
+% i and ic) and a line of x(0) = value. Those lines are left empty, so the
+% line numbers of the rest do not move, and TYPED holds their names, values
+% and lines. A line after done is not read, as in a .ode file.
+names = strings(0, 1);
+values = zeros(0, 1);
+at = zeros(0, 1);
+for k = 1:numel(eq)
+    if ~isempty(regexpi(eq(k), '^\s*d(one)?\s*(#.*)?$', 'once'))
+        break
+    end
+    % XPP takes any word that starts with i for init.
+    rest = regexpi(eq(k), '^\s*i[A-Za-z_]*\s+([A-Za-z_].*)$', "tokens", "once");
+    if ~isempty(rest)
+        if ~isempty(regexp(rest, '[A-Za-z_]\w*\s*\(\s*0\s*\)\s*=', "once"))
+            phasecont.internal.displayError("phasecont:app:badAssignment", ...
+                "Equations, line %d: on an init line write x = value, without (0).", k);
+        end
+        [n, v] = phasecont.internal.readAssignments(rest, "Equations", false, k);
+    elseif ~isempty(regexp(eq(k), '^\s*[A-Za-z_]\w*\s*\(\s*0\s*\)\s*=', "once"))
+        [n, v] = phasecont.internal.readAssignments(eq(k), "Equations", true, k);
+    else
         continue
     end
-    parts = strtrim(split(line, [",", ";"]));
-    % An empty entry between two separators is an error. One after the last
-    % separator is not, so a line may end with a comma.
-    if ~isempty(parts) && parts(end) == ""
-        parts(end) = [];
+    names = [names; n]; %#ok<AGROW>
+    values = [values; v]; %#ok<AGROW>
+    at = [at; repmat(k, numel(n), 1)]; %#ok<AGROW>
+    eq(k) = "";
+end
+typed = struct("names", names, "values", values, "lines", at);
+end
+
+function ini = addInitialValues(ini, typed)
+% INI with the values of the equation lines. Names are matched without case,
+% as the engine reads them. The same value twice is one value; two
+% different values are a diagnostic, not a choice.
+from = strings(numel(fieldnames(ini)), 1);
+from(:) = "in the Initial values box";
+for k = 1:numel(typed.names)
+    names = string(fieldnames(ini));
+    same = find(strcmpi(names, typed.names(k)), 1);
+    if isempty(same)
+        ini.(typed.names(k)) = typed.values(k);
+        from(end+1, 1) = "on line " + typed.lines(k); %#ok<AGROW>
+    elseif ini.(names(same)) ~= typed.values(k)
+        here = sprintf("%g", typed.values(k));
+        there = sprintf("%g", ini.(names(same)));
+        if here == there
+            % They differ after the digits that %g shows.
+            here = sprintf("%.17g", typed.values(k));
+            there = sprintf("%.17g", ini.(names(same)));
+        end
+        error("phasecont:model:ambiguousInit", ...
+            "Equations, line %d: %s has two initial values, %s here and %s %s. Keep one.", ...
+            typed.lines(k), typed.names(k), here, there, from(same));
     end
-    if any(parts == "")
-        error("phasecont:app:badAssignment", ...
-            "%s, line %d: an entry between two separators is empty.", label, k);
+end
+end
+
+function hint = spellingHint(lines, d)
+% What to type instead of a spelling that the .ode form does not have and that
+% has no single meaning, for the diagnostic D of the Equations tab; else "".
+hint = "";
+line = "";
+if d.Line >= 1 && d.Line <= numel(lines)
+    line = lines(d.Line);
+end
+second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
+state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
+undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
+if ~isempty(second)
+    name = second(1);
+    hint = "Write a second derivative as two equations: " + name ...
+        + "' = v and v' = ...";
+elseif ~isempty(regexp(line, '\(\s*n\s*\+\s*1\s*\)\s*=', "once"))
+    hint = "Write a map as x(t+1) = ..., with x alone on the right.";
+elseif ~isempty(state)
+    name = state(1);
+    hint = "Write " + name + " alone for its value now.";
+    if ~isempty(regexp(line, "(?<![A-Za-z0-9_])" + name + "\s*\(\s*t\s*-", "once"))
+        hint = "For " + name + " at an earlier time write delay(" + name ...
+            + ", tau), with tau the delay.";
     end
-    for j = 1:numel(parts)
-        tok = regexp(parts(j), '^([A-Za-z_]\w*)\s*=\s*(\S+)$', "tokens", "once");
-        if isempty(tok)
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: expected name = number, got ""%s"".", ...
-                label, k, parts(j));
-        end
-        if isempty(regexp(tok{2}, '^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$', "once"))
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: ""%s"" is not a number in the .ode form.", ...
-                label, k, tok{2});
-        end
-        v = str2double(tok{2});
-        if ~isfinite(v)
-            error("phasecont:app:badAssignment", ...
-                "%s, line %d: ""%s"" is not a finite number.", ...
-                label, k, tok{2});
-        end
-        if isfield(s, tok{1})
-            error("phasecont:model:duplicateName", ...
-                "%s: the name %s is listed more than once.", label, tok{1});
-        end
-        s.(tok{1}) = v;
+elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ...
+        '^\s*' + string(undeclared(1)) + 'dot\s*=', "once")))
+    name = string(undeclared(1));
+    hint = "`" + name + "dot = ...` names a quantity of its own. For the " ...
+        + "derivative of " + name + " write " + name + "' = ... (or d" + name ...
+        + "/dt = ...).";
+elseif contains(d.Message, "unexpected character")
+    if contains(line, [string(char(178)) string(char(179))])
+        hint = "Write a power with ^, such as x^2.";
+    elseif contains(line, [string(char(8216)) string(char(8217)) string(char(8242))])
+        hint = "Type the straight apostrophe ' for a derivative, such as x' = ...";
+    else
+        hint = "Write the equation with plain characters: letters, digits, " ...
+            + "+ - * / ^ and ( ).";
     end
+end
+end
+
+function d = warningsOf(m)
+% The warnings of the parser as diagnostics. They do not stop the model. A
+% delay model runs here, so the note that it needs the command line is left
+% out, as in Model.
+d = emptyDiagnostics();
+for k = 1:numel(m.Diagnostics)
+    e = m.Diagnostics(k);
+    if string(e.severity) ~= "warning" || (m.IsDelay && string(e.code) == "ODE0054")
+        continue
+    end
+    d(end+1, 1) = struct("Line", double(e.line), "Column", double(e.col), ...
+        "Message", "Warning: " + string(e.message), ...
+        "Id", "phasecont:model:parseWarning"); %#ok<AGROW>
+end
+end
+
+function a = appendedLines(eq, par, ini)
+% Where the par and init lines go in the .ode text of the equation lines, as
+% odeText puts them (in front of done, else at the end): the first of them
+% and the number of par and init lines, each holding eight entries.
+lines = splitlines(join(eq, newline));
+if lines(end) == ""
+    lines(end) = [];
+end
+at = find(~cellfun(@isempty, regexpi(cellstr(lines), ...
+    '^\s*d(one)?\s*(#.*)?$', 'once')), 1);
+if isempty(at)
+    at = numel(lines) + 1;
+end
+a = [at, ceil(numel(fieldnames(par)) / 8), ceil(numel(fieldnames(ini)) / 8)];
+end
+
+function s = parseAssignments(lines, label)
+% A struct from the lines of a value box. readAssignments reads the form of
+% the entries and their constant arithmetic; a name is listed once.
+[names, values] = phasecont.internal.readAssignments(lines, label, ...
+    label == "Initial values");
+s = struct();
+for k = 1:numel(names)
+    % An initial value belongs to a variable, and those differ in case only
+    % in one of them.
+    if isfield(s, names(k)) || (label == "Initial values" && any(strcmpi(fieldnames(s), names(k))))
+        error("phasecont:model:duplicateName", ...
+            "%s: the name %s is listed more than once.", label, names(k));
+    end
+    s.(names(k)) = values(k);
 end
 end
 
