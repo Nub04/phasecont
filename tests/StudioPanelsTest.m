@@ -66,8 +66,14 @@ classdef StudioPanelsTest < matlab.unittest.TestCase
             testCase.verifySameHandle(st.Plane.Figure, st.Figure);
             label = findobj(st.Figure, "Tag", "pc-model-name");
             testCase.verifyEqual(string(label.Text), "Model: equations.ode");
-            testCase.verifyEqual(numel(findall(st.Figure, "Type", "axes")), 2, ...
-                "the plane axes and the diagram axes");
+            axs = findall(st.Figure, "Type", "axes");
+            testCase.verifyEqual(numel(axs), 3, ...
+                "the plane axes, the diagram axes and the trace-determinant axes");
+            testCase.verifyTrue(any(axs == st.Plane.Axes), "the phase plane");
+            names = arrayfun(@(a) strjoin(string(a.Title.String), " "), axs);
+            testCase.verifyEqual(nnz(names == "Bifurcation diagram"), 1, "the diagram");
+            testCase.verifyEqual(nnz(string({axs.Tag}) == "pc-td-axes"), 1, ...
+                "the trace-determinant plot");
         end
 
         function aNewCheckReplacesThePlane(testCase)
