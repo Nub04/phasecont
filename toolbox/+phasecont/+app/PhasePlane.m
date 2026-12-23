@@ -102,7 +102,7 @@ classdef PhasePlane < handle
     %
     % Time tab (phasecont.app.TimeView). The variables of the runs against
     % t (n on a map). A one-variable ODE opens on it. The button Pop out
-    % above the plot copies the plot of the tab that is shown into a figure;
+    % above the plot (on the 3D tab: below it) copies the plot that is shown;
     % popOut copies the plane.
     %
     % Fit. The button sets the window (and the z range) to the runs and
@@ -1711,6 +1711,9 @@ classdef PhasePlane < handle
             app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
             app.Ui.ColorLine.Tooltip = char(regexprep(strjoin(app.colorParts(), "   "), ...
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]));
+            % Every change of the selected tab comes through here. The 3D tab
+            % has a button Pop out of its own, so the row shows none there.
+            app.Ui.PopBtn.Visible = app.Ui.Tabs.SelectedTab ~= app.Ui.Grid3.Parent;
         end
 
         function parts = colorParts(app)

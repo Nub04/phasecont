@@ -410,6 +410,18 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             p2.setWindow([0 1 0 1]);
             p2.resetPlane();
             testCase.verifyEqual(p2.Window, [-6 6 -4 4]);
+            % The 3D tab has its own button Pop out; the row shows none.
+            tabs = testCase.one(st, "pc-plane-tabs");
+            row = testCase.one(st, "pc-pop-out-view");
+            testCase.verifyTrue(logical(row.Visible));
+            for k = [2 3 2 1]
+                tabs.SelectedTab = tabs.Children(k);
+                tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(k)));
+                testCase.verifyEqual(logical(row.Visible), k ~= 2, "tab " + k);
+            end
+            p.setZAxis("z");
+            testCase.verifyFalse(logical(row.Visible));
+            testCase.verifyTrue(logical(testCase.one(st, "pc-pop-out").Enable));
         end
 
         function aSessionKeepsTheSliceAndAValueThatIsNotGiven(testCase)
