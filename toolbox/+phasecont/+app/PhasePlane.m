@@ -569,7 +569,9 @@ classdef PhasePlane < handle
                 st.setModel(m);
                 app.buildUi();
                 st.attachRunner();
-                app.handBranches();
+                if owns
+                    app.handBranches(string(source));
+                end
             catch err
                 app.dropStudio();
                 rethrow(err);
@@ -1202,7 +1204,7 @@ classdef PhasePlane < handle
             % The Run panel and the diagram belong to the new model, with the
             % branches of the file.
             app.Studio.attachRunner();
-            app.handBranches();
+            app.handBranches(file);
             app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));
@@ -2229,10 +2231,11 @@ classdef PhasePlane < handle
             end
         end
 
-        function handBranches(app)
+        function handBranches(app, file)
             % Give the Branch items of the plane to the Run panel, which
             % draws them and keeps them for the next save. Each Branch has
-            % one owner.
+            % one owner. FILE is the session they came from, which Copy as
+            % script names.
             isBr = cellfun(@(c) isa(c, "phasecont.Branch"), app.Items);
             if ~any(isBr) || isempty(app.Studio.Runner) || ~isvalid(app.Studio.Runner)
                 return
@@ -2240,6 +2243,8 @@ classdef PhasePlane < handle
             list = app.Items(isBr);
             app.Items = app.Items(~isBr);
             app.Studio.Runner.loadBranches(list);
+            d = dir(file);
+            app.Studio.Runner.noteSource(string(fullfile(d.folder, d.name)));
         end
 
         function requireStudioIdle(app)

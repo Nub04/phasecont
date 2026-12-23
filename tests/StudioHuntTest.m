@@ -509,6 +509,35 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findall(st.Figure, "Tag", "pc-z-axis"), 1);
         end
 
+        % ---- script, pop out, export, names ----
+
+        function copyAsScriptPlotsAndReadsTheLoadedBranches(testCase)
+            d = testCase.folder();
+            file = fullfile(d, "s.pcsession.json");
+            [st, p] = testCase.open(testCase.Line);
+            p.clickAt(0, 0);
+            p.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            st.saveSession(file);
+            st2 = testCase.open(testCase.VdP);
+            st2.openSession(file);
+            txt = st2.scriptText();
+            testCase.verifySubstring(txt, "phasecont.Session.load(");
+            testCase.verifySubstring(txt, "plot(branches{1})");
+            testCase.verifySubstring(txt, "plot(trajectories{k}");
+            before = findall(groot, "Type", "figure");
+            out = StudioHuntTest.evalScript(txt);
+            made = setdiff(findall(groot, "Type", "figure"), before);
+            testCase.addTeardown(@() delete(made(isvalid(made))));
+            testCase.verifyEqual(out.branches{1}.Alpha, st.Runner.Branches{1}.Alpha);
+            testCase.verifyNumElements(made, 2);
+            testCase.verifyNotEmpty(findobj(made, "Type", "line"));
+            % A typed Max steps goes into the script.
+            testCase.type(st, "pc-max-steps", '400');
+            testCase.verifySubstring(st.scriptText(), "MaxSteps = 400");
+        end
+
         % ---- the opening picture ----
 
         function theOpeningWindowHoldsWhatItWouldCut(testCase)

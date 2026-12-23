@@ -158,6 +158,8 @@ classdef RunPanel < handle
         TickCount (1,1) double = 0
         TickMost (1,1) double = 0
         TickLog (1,:) double = double.empty(1, 0)
+        % The session file the loaded branches came from, or "".
+        SourceFile (1,1) string = ""
     end
 
     properties (Access = private)
@@ -706,6 +708,7 @@ classdef RunPanel < handle
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
             obj.markSaved();
+            obj.SourceFile = "";
             obj.PickedBranch = 0;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
@@ -749,6 +752,7 @@ classdef RunPanel < handle
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
             obj.markSaved();
+            obj.SourceFile = "";
             obj.PickedBranch = 0;
             obj.View = "branches";
             obj.SeedBranch = 0;
@@ -900,6 +904,11 @@ classdef RunPanel < handle
 
         function markSaved(obj)
             obj.Flags = bitand(obj.Flags, bitcmp(obj.UnsavedBit));
+        end
+
+        function noteSource(obj, file)
+            % The loaded branches of the diagram came from the session FILE.
+            obj.SourceFile = file;
         end
 
         function seedStale(obj)

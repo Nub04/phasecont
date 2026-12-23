@@ -20,7 +20,10 @@ classdef StudioScript
     % comment, with a note, and its entry stays empty. A call that starts at
     % such a branch, or at a loaded one, is left out the same way. A branch
     % loaded from a session file has no stored call; the script says so and
-    % leaves its entry empty.
+    % leaves its entry empty, unless the file is known: then it is read
+    % with phasecont.Session.load. The script ends with the plots: the runs
+    % and points of the plane in one figure, and one figure for the branches
+    % of each free parameter (or pair).
     %
     % The script silences phasecont:simulate:stoppedEarly and
     % phasecont:simulate:ignoredOption around the trajectories, as the phase
@@ -61,11 +64,31 @@ classdef StudioScript
             L(end+1, 1) = "";
             L(end+1, 1) = sprintf("branches = cell(1, %d);", numel(branches));
             emitted = false(1, numel(branches));
+            % The entries of branches that hold a branch after the script.
+            filled = false(1, numel(branches));
+            source = "";
+            if ~isempty(runner) && isvalid(runner)
+                source = runner.SourceFile;
+            end
+            loaded = 0;
             done = zeros(1, 0);
             for k = 1:numel(branches)
                 if isempty(calls{k})
                     L(end+1, 1) = sprintf("%% Branch %d was loaded from a session file and has no stored call.", k); %#ok<AGROW>
-                    L(end+1, 1) = sprintf("%% Read it with phasecont.Session.load. branches{%d} stays empty here.", k); %#ok<AGROW>
+                    if source == ""
+                        L(end+1, 1) = sprintf("%% Read it with phasecont.Session.load. branches{%d} stays empty here.", k); %#ok<AGROW>
+                        continue
+                    end
+                    % The loaded branches are the first of the diagram, in
+                    % the order of the file.
+                    if loaded == 0
+                        L(end+1, 1) = "% It is read from that file, which has to be there unchanged."; %#ok<AGROW>
+                        L(end+1, 1) = "session = phasecont.Session.load(" + val(source) + ");"; %#ok<AGROW>
+                        L(end+1, 1) = "fromFile = session.Items(cellfun(@(c) isa(c, ""phasecont.Branch""), session.Items));"; %#ok<AGROW>
+                    end
+                    loaded = loaded + 1;
+                    L(end+1, 1) = sprintf("branches{%d} = fromFile{%d};", k, loaded); %#ok<AGROW>
+                    filled(k) = true;
                     continue
                 end
                 id = runs(k);
@@ -114,7 +137,9 @@ classdef StudioScript
                 end
                 L = [L; code(:)]; %#ok<AGROW>
                 emitted(mine) = true;
+                filled(mine) = true;
             end
+            L = [L; phasecont.app.StudioScript.plotLines(plane, m, branches, filled)];
             txt = join(L, newline) + newline;
         end
 
@@ -250,6 +275,9 @@ classdef StudioScript
                     else
                         extra = ", Hmax = " + val(abs(ts(2) - ts(1)) / 500);
                     end
+                    if ~it.Map && ~isempty(plane.MaxSteps)
+                        extra = extra + ", MaxSteps = " + val(plane.MaxSteps);
+                    end
                     L(end+1, 1) = sprintf("trajectories{%d} = phasecont.simulate(m, %s, %s, Params = %s%s);", ...
                         iTr, val(it.X0(:).'), val(ts), val(pv), extra); %#ok<AGROW>
                 elseif isa(it, "phasecont.Point")
@@ -260,6 +288,67 @@ classdef StudioScript
             end
             if nTr > 0
                 L(end+1, 1) = "warning(ws);";
+            end
+        end
+
+        function L = plotLines(plane, m, branches, filled)
+            % The plots of what the script made: the plane, and the branches
+            % by free parameter. FILLED marks the entries of branches that
+            % have one.
+            val = @phasecont.app.StudioScript.value;
+            vars = reshape(m.Variables, 1, []);
+            nTr = nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), plane.Items));
+            nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), plane.Items));
+            L = strings(0, 1);
+            if nTr + nEq > 0
+                shown = vars([plane.XIndex plane.YIndex]);
+                if numel(vars) == 1
+                    shown = vars;
+                elseif plane.ZIndex > 0
+                    shown(3) = vars(plane.ZIndex);
+                end
+                L(end+1, 1) = "";
+                L(end+1, 1) = "% The runs and points of the plane.";
+                L(end+1, 1) = "figure;";
+                L(end+1, 1) = "hold on";
+                if nTr > 0
+                    extra = "";
+                    if numel(shown) > 1
+                        extra = ", Var = " + val(shown);
+                    end
+                    L(end+1, 1) = "for k = 1:numel(trajectories)";
+                    L(end+1, 1) = "    plot(trajectories{k}" + extra + ");";
+                    L(end+1, 1) = "end";
+                end
+                if nEq > 0
+                    [~, idx] = ismember(shown, vars);
+                    at = "equilibria{k}.U(" + idx + ")";
+                    L(end+1, 1) = "for k = 1:numel(equilibria)";
+                    if numel(shown) == 1
+                        L(end+1, 1) = "    yline(" + at + ", "":"");";
+                    elseif numel(shown) == 2
+                        L(end+1, 1) = "    plot(" + at(1) + ", " + at(2) + ", ""o"");";
+                    else
+                        L(end+1, 1) = "    plot3(" + join(at, ", ") + ", ""o"");";
+                    end
+                    L(end+1, 1) = "end";
+                end
+                L(end+1, 1) = "hold off";
+            end
+            % One figure for the branches of each free parameter, or pair.
+            keys = strings(1, numel(branches));
+            for k = find(filled)
+                keys(k) = join(reshape(string(branches{k}.Free), 1, []), ",");
+            end
+            for key = reshape(unique(keys(filled), "stable"), 1, [])
+                L(end+1, 1) = ""; %#ok<AGROW>
+                L(end+1, 1) = "% The branches in " + replace(key, ",", " and ") + "."; %#ok<AGROW>
+                L(end+1, 1) = "figure;"; %#ok<AGROW>
+                L(end+1, 1) = "hold on"; %#ok<AGROW>
+                for k = find(filled & keys == key)
+                    L(end+1, 1) = sprintf("plot(branches{%d});", k); %#ok<AGROW>
+                end
+                L(end+1, 1) = "hold off"; %#ok<AGROW>
             end
         end
 
