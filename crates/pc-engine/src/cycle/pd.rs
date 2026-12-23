@@ -18,7 +18,7 @@
 //! the collocation rows of N depend on x.
 
 use super::bordered::{Bordered, unit};
-use super::codim2::{PD_CURVE_LABELS, pd_curve_label, pd_curve_tests};
+use super::codim2::{PD_CURVE_LABELS, pd_curve_label, pd_curve_scaled, pd_curve_tests};
 use super::continuation::Scaled;
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
 use super::mesh;
@@ -234,6 +234,10 @@ impl Problem for PdProblem<'_> {
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
         pd_curve_label(i, eigs)
+    }
+
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        pd_curve_scaled(i, eigs)
     }
 
     /// Moves the phase reference to x and refreshes the borders there, with the

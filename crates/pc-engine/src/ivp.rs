@@ -169,12 +169,15 @@ fn step(
     Ok((sum / n as f64).sqrt())
 }
 
-/// The starting step of `dopri5` (`HINIT`), signed with the direction.
+/// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
+/// gives NaN or infinity is a trial evaluation like a stage of a step: it is repeated, first
+/// with the step cut to end at `tend` when it reaches past it, then a fifth as long each time
+/// until the step is too small.
 fn initial_step(
     f: &mut Rhs,
     (t, y, f0): (f64, &[f64], &[f64]),
     (rtol, atol, hmax): (f64, f64, f64),
-    posneg: f64,
+    (posneg, tend): (f64, f64),
 ) -> Result<f64, EngineError> {
     let n = y.len();
     let sk: Vec<f64> = y.iter().map(|v| atol + rtol * v.abs()).collect();
@@ -185,10 +188,29 @@ fn initial_step(
     } else {
         (dny / dnf).sqrt() * 0.01
     };
-    let h = posneg * h.min(hmax);
-    let y1: Vec<f64> = (0..n).map(|i| y[i] + h * f0[i]).collect();
+    let mut h = posneg * h.min(hmax);
+    let mut y1: Vec<f64> = (0..n).map(|i| y[i] + h * f0[i]).collect();
     let mut f1 = vec![0.0; n];
-    f(t + h, &y1, &mut f1)?;
+    let mut at = t + h;
+    while let Err(e) = f(at, &y1, &mut f1) {
+        if !matches!(e, EngineError::NotFinite(_)) {
+            return Err(e);
+        }
+        // The model may be undefined past the end of the run.
+        (h, at) = if h.abs() > (tend - t).abs() {
+            (tend - t, tend)
+        } else {
+            (h * FAC1, t + h * FAC1)
+        };
+        // Written as a positive test so that a NaN step size also ends the search.
+        let step_ok = 0.1 * h.abs() > t.abs() * UROUND;
+        if !step_ok {
+            return Err(e);
+        }
+        for i in 0..n {
+            y1[i] = y[i] + h * f0[i];
+        }
+    }
     let der2 = (0..n)
         .map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2))
         .sum::<f64>()
@@ -267,9 +289,10 @@ fn rhs_at(
 /// the aux entry ends the run with `StopReason::Error`, and the row it failed on is not
 /// added.
 ///
-/// Input errors and a cancel before the start are `Err`. After that a failure, such as a
-/// model entry that gives NaN, ends the run with `StopReason::Error` and keeps the points
-/// found so far.
+/// Input errors and a cancel before the start are `Err`. A NaN or infinity at a stage of a
+/// trial step rejects the step, which is repeated a fifth as long. After that a failure, such
+/// as a NaN that no shorter step avoids, ends the run with `StopReason::Error` and keeps the
+/// points found so far.
 pub fn integrate(
     model: &mut dyn ModelEval,
     setup: &IvpSetup,
@@ -353,7 +376,7 @@ pub(crate) fn integrate_rows(
             &mut |t, xs, out| rhs_at(model, &mut pbuf, (t, xs), out),
             (x, &y, &k[0]),
             (opts.rtol, opts.atol, opts.hmax),
-            posneg,
+            (posneg, xend),
         )
     }) {
         Ok(h) => h,
@@ -368,6 +391,8 @@ pub(crate) fn integrate_rows(
     let facold_min_pb = ctl_pow(1e-4, BETA);
     let mut facold_pb = facold_min_pb;
     let mut reject = false;
+    // The NaN or infinity of a stage that rejected a trial step since the last accepted one.
+    let mut pending = None;
     let mut last = false;
     let mut accepted = 0usize;
     let stop = loop {
@@ -377,7 +402,7 @@ pub(crate) fn integrate_rows(
         // Written as a positive test so that a NaN step size also stops the run.
         let step_ok = 0.1 * h.abs() > x.abs() * UROUND;
         if !step_ok {
-            break StopReason::StepTooSmall;
+            break pending.map_or(StopReason::StepTooSmall, StopReason::Error);
         }
         if (x + 1.01 * h - xend) * posneg > 0.0 {
             h = xend - x;
@@ -387,6 +412,14 @@ pub(crate) fn integrate_rows(
         let mut f = |t: f64, xs: &[f64], out: &mut [f64]| rhs_at(model, &mut pbuf, (t, xs), out);
         let err = match step(&mut f, (x, &y, h, t_end), &mut k, &mut ytmp, &mut y1, tols) {
             Ok(e) => e,
+            // A stage of this trial step left the domain of the model: try a shorter one.
+            Err(e @ EngineError::NotFinite(_)) => {
+                pending = Some(e);
+                h *= FAC1;
+                reject = true;
+                last = false;
+                continue;
+            }
             Err(e) => break StopReason::Error(e),
         };
         if err <= 1.0 {
@@ -398,6 +431,7 @@ pub(crate) fn integrate_rows(
             facold_pb = if err >= 1e-4 { err_pb } else { facold_min_pb };
             debug_assert!(facold_pb.to_bits() == ctl_pow(err.max(1e-4), BETA).to_bits());
             accepted += 1;
+            pending = None;
             x = if last { xend } else { x + h };
             std::mem::swap(&mut y, &mut y1);
             let (first, rest) = k.split_at_mut(1);

@@ -881,6 +881,31 @@ mod calls {
     }
 
     #[test]
+    fn a_named_handle_passes_every_argument_to_its_function() {
+        let text = "function d = f(t, y)\n h = @atan2;\n d = [h(y(1), y(2)); 0];\n end\n";
+        let got = at(text, &["a", "b"], &[0.0, 0.0], &[0.3, -0.7]);
+        assert_eq!(got[0], 0.3f64.atan2(-0.7));
+
+        let g = [file("g2", "function r = g2(a, b)\n r = a - 2*b;\nend\n")];
+        let imp = with(
+            "function d = f(t, y)\n h = @g2;\n d = h(y(1), 3);\n end\n",
+            &g,
+        )
+        .unwrap();
+        assert_eq!(load(&imp.ode).f(&[1.0], &[], 0.0), vec![-5.0]);
+
+        // The error of a wrong count names the line of the call.
+        let e = fail(
+            "function d = f(t, y)\n h = @atan2;\n d = h(y(1));\n end\n",
+            &["a"],
+            &[0.0],
+        );
+        assert_eq!(e.kind, Kind::Mismatch, "{e}");
+        assert_eq!((e.line, e.col), (Some(3), Some(6)), "{e}");
+        assert!(e.message.contains("`atan2`"), "{e}");
+    }
+
+    #[test]
     fn local_functions_are_inlined() {
         let text = "function d = f(t, y)\n d = sat(y(1), -1, 1);\n end\n\
                     function r = sat(x, lo, hi)\n r = min(max(x, lo), hi);\n end\n";
@@ -1113,6 +1138,17 @@ mod builtins {
         assert_eq!(scalar("numel([x(1) 3 5]) + 0*x(1)", 1.0), 3.0);
         assert_eq!(scalar("(true + false*x(1))", 1.0), 1.0);
         assert_eq!(scalar("eps + 0*x(1)", 1.0), 2f64.powi(-52));
+    }
+
+    #[test]
+    fn mean_of_an_empty_value_is_refused_like_min_and_max() {
+        for expr in ["mean([]) + x(1)", "mean(x(2:1)) + x(1)", "min([]) + x(1)"] {
+            let e = fail(&format!("@(t,x) {expr}"), &["x"], &[0.0]);
+            assert_eq!(e.kind, Kind::Unsupported, "{expr}: {e}");
+            assert!(e.message.contains("empty vector"), "{expr}: {e}");
+        }
+        assert_eq!(scalar("sum([]) + x(1)", 2.0), 2.0);
+        assert_eq!(scalar("prod([]) + x(1)", 2.0), 3.0);
     }
 
     #[test]
@@ -1373,6 +1409,36 @@ mod limits {
         };
         assert_eq!(at(&text(10_000), &["a"], &[0.0], &[0.0]), vec![10_000.0]);
         assert_eq!(fail(&text(10_001), &["a"], &[0.0]).kind, Kind::TooLarge);
+    }
+
+    #[test]
+    fn a_range_with_more_than_u64_elements_is_too_large_not_empty() {
+        for text in [
+            "function d = f(t, y)\n s = 0;\n for k = 1:1e20\n s = s + y(1);\n end\n d = s;\n end\n",
+            "function d = f(t, y)\n v = 1:1e20;\n d = y(1) + numel(v);\n end\n",
+        ] {
+            let e = fail(text, &["a"], &[0.0]);
+            assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        }
+    }
+
+    #[test]
+    fn a_saturated_loop_count_is_not_given_as_exact() {
+        let text = |hi: &str| {
+            format!(
+                "function d = f(t, y)\n s = 0;\n for k = 1:{hi}\n s = s + y(1);\n end\n d = s;\n end\n"
+            )
+        };
+        let e = fail(&text("1e20"), &["a"], &[0.0]);
+        assert_eq!(
+            e.message,
+            "the loop runs at least 2^64 - 1 times, more than the limit of 10000"
+        );
+        let e = fail(&text("1e18"), &["a"], &[0.0]);
+        assert_eq!(
+            e.message,
+            "the loop runs 1000000000000000001 times, more than the limit of 10000"
+        );
     }
 
     #[test]

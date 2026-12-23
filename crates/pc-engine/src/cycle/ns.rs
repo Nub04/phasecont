@@ -27,7 +27,9 @@
 //! rows and the kappa entries of N depend on x.
 
 use super::bordered::{Bordered, orthonormal};
-use super::codim2::{NS_CURVE_LABELS, neutral_saddle_gap, ns_curve_label, ns_curve_tests};
+use super::codim2::{
+    NS_CURVE_LABELS, neutral_saddle_gap, ns_curve_label, ns_curve_scaled, ns_curve_tests,
+};
 use super::continuation::Scaled;
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
 use super::mesh;
@@ -336,6 +338,10 @@ impl Problem for NsProblem<'_> {
 
     fn codim2_label(&self, i: usize, _eigs: &[(f64, f64)]) -> Option<&'static str> {
         ns_curve_label(i)
+    }
+
+    fn codim2_scaled(&self, i: usize, x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        ns_curve_scaled(i, x[self.outer.profile_len() + 2], eigs)
     }
 
     /// Moves the phase reference to x and refreshes the borders there, with the

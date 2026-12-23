@@ -29,7 +29,7 @@ pub use delays::{DelaySlot, DelayTime};
 pub use diff::{Wrt, d};
 pub use entry::{Entry, EntryKind, Slot};
 pub use error::{IrError, IrErrorKind, MAX_JOINED_BYTES, MAX_JOINED_ERRORS, join_messages};
-pub use interp::{Dual, Fallback, Interp, Scalar};
+pub use interp::{Dual, Fallback, Interp, Scalar, take_nesting_cut};
 pub use lower::{
     IrModel, LowerStats, MAX_INLINE_WORK, MAX_TABLE_POINTS, MAX_TABLES, lower, lower_dde,
 };

@@ -41,6 +41,17 @@ const LEVEL_FIXED: usize = 190;
 #[cfg(not(debug_assertions))]
 const LEVEL_PER_SCALAR: usize = 9;
 
+thread_local! {
+    /// The limit of the last walk on this thread that was cut at its nesting limit.
+    static NESTING_CUT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The nesting limit at which an evaluation on this thread since the last call of this
+/// function left its outputs NaN, or `None`. It tells that NaN apart from a NaN of the model.
+pub fn take_nesting_cut() -> Option<usize> {
+    NESTING_CUT.take()
+}
+
 /// Nesting limit for scalar type `S`: 1000 for `f64`, smaller for nested duals.
 pub(crate) fn depth_limit<S>() -> usize {
     let per_level = LEVEL_FIXED + LEVEL_PER_SCALAR * std::mem::size_of::<S>();
@@ -859,6 +870,7 @@ impl Interp {
             };
         }
         if cx.failed {
+            NESTING_CUT.set(Some(cx.max_depth));
             out_f.fill(nan);
             out_aux.fill(nan);
         }

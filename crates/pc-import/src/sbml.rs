@@ -12,11 +12,14 @@
 //! quantity, a parameter value or a compartment size that the model needs and the file does not
 //! give is an error. Nothing defaults to 0.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
+use std::rc::Rc;
 
 use roxmltree::{Document, Node as X, ParsingOptions};
 
-use crate::emit::{Imported, OdeModel, State, emit};
+use crate::emit::{Imported, MAX_OUTPUT, OdeModel, State, emit, too_long};
 use crate::error::{ImportError, Kind, Result, line_col};
 use crate::expr::{Expr, Op};
 use crate::mathml;
@@ -123,10 +126,96 @@ struct Param {
     at: usize,
 }
 
+/// A local parameter of a reaction. Its name in the text is the reaction id, `_`, its own id
+/// and `pad` more underscores. The name is built only where the text holds it, so a long
+/// reaction id is not copied once per local parameter.
 struct Local {
-    name: String,
+    reaction: Rc<str>,
+    id: String,
+    pad: usize,
     value: Option<f64>,
     at: usize,
+}
+
+impl Local {
+    fn name_len(&self) -> usize {
+        self.reaction.len() + 1 + self.id.len() + self.pad
+    }
+
+    fn name(&self) -> String {
+        let mut s = String::with_capacity(self.name_len());
+        s.push_str(&self.reaction);
+        s.push('_');
+        s.push_str(&self.id);
+        s.extend(std::iter::repeat_n('_', self.pad));
+        s
+    }
+
+    fn is_named(&self, name: &str) -> bool {
+        name.strip_prefix(&*self.reaction)
+            .and_then(|r| r.strip_prefix('_'))
+            .and_then(|r| r.strip_prefix(self.id.as_str()))
+            .is_some_and(|r| r.len() == self.pad && r.bytes().all(|b| b == b'_'))
+    }
+}
+
+/// The lower-case names in use, each held as a head that many names share and a tail of its
+/// own: the reaction id and the rest for a local parameter, nothing and the id for the rest.
+/// Two names are the same when head and tail together read the same.
+#[derive(Default)]
+struct Taken {
+    seed: RandomState,
+    by_hash: HashMap<u64, Vec<TakenName>>,
+}
+
+struct TakenName {
+    head: Rc<str>,
+    tail: String,
+    /// Index of the local parameter that has this name.
+    local: Option<usize>,
+}
+
+impl Taken {
+    /// The hash state after the bytes of `s`. Every name is fed byte by byte, so where it is
+    /// split into head and tail does not change its hash.
+    fn feed(mut state: DefaultHasher, s: &str) -> DefaultHasher {
+        for b in s.bytes() {
+            state.write_u8(b);
+        }
+        state
+    }
+
+    fn head_state(&self, head: &str) -> DefaultHasher {
+        Self::feed(self.seed.build_hasher(), head)
+    }
+
+    /// The entry that reads `head` + `tail`, whose hash is `hash`.
+    fn find(&self, hash: u64, head: &str, tail: &str) -> Option<&TakenName> {
+        self.by_hash.get(&hash)?.iter().find(|n| {
+            // A head is shared by the names of one reaction, so the same one needs no read.
+            if std::ptr::eq(&*n.head, head) {
+                return n.tail == tail;
+            }
+            n.head.len() + n.tail.len() == head.len() + tail.len()
+                && n.head
+                    .bytes()
+                    .chain(n.tail.bytes())
+                    .eq(head.bytes().chain(tail.bytes()))
+        })
+    }
+
+    fn insert(&mut self, hash: u64, head: Rc<str>, tail: String, local: Option<usize>) {
+        self.by_hash
+            .entry(hash)
+            .or_default()
+            .push(TakenName { head, tail, local });
+    }
+
+    /// The local parameter whose name, in any case, reads as `lower`.
+    fn local(&self, lower: &str) -> Option<usize> {
+        let hash = self.head_state(lower).finish();
+        self.find(hash, "", lower)?.local
+    }
 }
 
 struct Reaction {
@@ -134,7 +223,6 @@ struct Reaction {
     /// Species and signed stoichiometry: negative for reactants, positive for products.
     terms: Vec<(String, f64)>,
     math: Expr,
-    locals: Vec<Local>,
     at: usize,
 }
 
@@ -201,6 +289,8 @@ pub fn from_sbml(bytes: &[u8]) -> Result<Imported> {
 struct Reader<'s, 't> {
     src: &'s Src<'t>,
     warnings: Vec<String>,
+    /// Bytes of the names counted so far that the text will hold: a lower bound of its length.
+    named: usize,
 }
 
 impl<'s, 't> Reader<'s, 't> {
@@ -208,6 +298,7 @@ impl<'s, 't> Reader<'s, 't> {
         Reader {
             src,
             warnings: Vec::new(),
+            named: 0,
         }
     }
 
@@ -276,7 +367,11 @@ impl<'s, 't> Reader<'s, 't> {
         let mut rule_nodes: Vec<X> = Vec::new();
         let mut reaction_nodes: Vec<X> = Vec::new();
         for list in model.children().filter(X::is_element) {
-            let items = || list.children().filter(X::is_element);
+            // SBML allows `notes` and `annotation` on every `listOf`; they are not items.
+            let items = || {
+                list.children()
+                    .filter(|c| c.is_element() && !matches!(local(*c), "notes" | "annotation"))
+            };
             match local(list) {
                 "listOfFunctionDefinitions" => {
                     if let Some(f) = items().next() {
@@ -427,13 +522,22 @@ impl<'s, 't> Reader<'s, 't> {
         }
 
         // Pass C: reactions and rules.
-        let mut taken: HashSet<String> = ids.keys().map(|k| k.to_ascii_lowercase()).collect();
+        let mut taken = Taken::default();
+        let none: Rc<str> = Rc::from("");
+        for id in ids.keys() {
+            let lower = id.to_ascii_lowercase();
+            let hash = taken.head_state(&lower).finish();
+            if taken.find(hash, "", &lower).is_none() {
+                taken.insert(hash, Rc::clone(&none), lower, None);
+            }
+        }
+        let mut locals: Vec<Local> = Vec::new();
         let mut reactions: Vec<Reaction> = Vec::new();
         for n in &reaction_nodes {
             if local(*n) != "reaction" {
                 continue;
             }
-            reactions.push(self.reaction(*n, l3, &mut taken)?);
+            reactions.push(self.reaction(*n, l3, &mut taken, &mut locals)?);
         }
 
         let mut rules: Vec<RuleDef> = Vec::new();
@@ -670,6 +774,12 @@ impl<'s, 't> Reader<'s, 't> {
                         if c == 0.0 {
                             continue;
                         }
+                        // Every copy is written out, so this is a lower bound of the text:
+                        // refuse before the copies use up the memory.
+                        self.named = self.named.saturating_add(rid.len());
+                        if self.named > MAX_OUTPUT {
+                            return Err(too_long());
+                        }
                         let v = Expr::var(rid);
                         terms.push(if c == 1.0 {
                             v
@@ -735,10 +845,8 @@ impl<'s, 't> Reader<'s, 't> {
         }
 
         // Reactions become fixed quantities. Local parameters join the candidates.
-        let mut locals: Vec<Local> = Vec::new();
         let mut reaction_fixed: Vec<(String, Expr)> = Vec::new();
         for r in reactions {
-            locals.extend(r.locals);
             reaction_fixed.push((r.id, r.math));
         }
         reaction_fixed.append(&mut fixed);
@@ -756,10 +864,19 @@ impl<'s, 't> Reader<'s, 't> {
                 referenced.insert(v.to_string());
             });
         }
-        for l in locals {
-            if referenced.contains(&l.name) {
+        // The locals that some expression reads by name; the others are never named.
+        let mut read: Vec<Option<&String>> = vec![None; locals.len()];
+        for name in &referenced {
+            if let Some(i) = taken.local(&name.to_ascii_lowercase())
+                && locals[i].is_named(name)
+            {
+                read[i] = Some(name);
+            }
+        }
+        for (l, name) in locals.into_iter().zip(read) {
+            if let Some(name) = name {
                 cands.push(Candidate {
-                    name: l.name,
+                    name: name.clone(),
                     value: l.value,
                     what: "local parameter",
                     at: Some(l.at),
@@ -838,7 +955,13 @@ impl<'s, 't> Reader<'s, 't> {
         Ok(Some(v))
     }
 
-    fn reaction(&mut self, n: X, l3: bool, taken: &mut HashSet<String>) -> Result<Reaction> {
+    fn reaction(
+        &mut self,
+        n: X,
+        l3: bool,
+        taken: &mut Taken,
+        locals: &mut Vec<Local>,
+    ) -> Result<Reaction> {
         let src = self.src;
         let id = src.id(n)?;
         let at = n.range().start;
@@ -904,8 +1027,11 @@ impl<'s, 't> Reader<'s, 't> {
                 format!("the reaction `{id}` has no kinetic law"),
             ));
         };
-        let mut local_map: HashMap<String, String> = HashMap::new();
-        let mut locals: Vec<Local> = Vec::new();
+        // Own id of a local parameter to its index in `locals`.
+        let mut local_map: HashMap<String, usize> = HashMap::new();
+        let reaction: Rc<str> = Rc::from(id.as_str());
+        let head: Rc<str> = Rc::from(id.to_ascii_lowercase());
+        let mut head_state = None;
         for list in law.children().filter(X::is_element) {
             if !matches!(local(list), "listOfParameters" | "listOfLocalParameters") {
                 continue;
@@ -922,14 +1048,23 @@ impl<'s, 't> Reader<'s, 't> {
                         format!("the reaction `{id}` has two local parameters called `{lid}`"),
                     ));
                 }
-                let mut name = format!("{id}_{lid}");
-                while taken.contains(&name.to_ascii_lowercase()) {
-                    name.push('_');
-                }
-                taken.insert(name.to_ascii_lowercase());
-                local_map.insert(lid, name.clone());
+                let state = head_state.get_or_insert_with(|| taken.head_state(&head));
+                let mut tail = format!("_{}", lid.to_ascii_lowercase());
+                let mut pad = 0;
+                let hash = loop {
+                    let hash = Taken::feed(state.clone(), &tail).finish();
+                    if taken.find(hash, &head, &tail).is_none() {
+                        break hash;
+                    }
+                    tail.push('_');
+                    pad += 1;
+                };
+                taken.insert(hash, Rc::clone(&head), tail, Some(locals.len()));
+                local_map.insert(lid.clone(), locals.len());
                 locals.push(Local {
-                    name,
+                    reaction: Rc::clone(&reaction),
+                    id: lid,
+                    pad,
                     value: src.num(p, "value")?,
                     at: p.range().start,
                 });
@@ -945,13 +1080,28 @@ impl<'s, 't> Reader<'s, 't> {
                 format!("the kinetic law of reaction `{id}` has no `math`"),
             ));
         };
-        let rename = |s: &str| local_map.get(s).cloned().unwrap_or_else(|| s.to_string());
+        // Every name is written where it is read, so each read counts before it is built.
+        let named = Cell::new(self.named);
+        let rename = |s: &str| match local_map.get(s) {
+            Some(&i) => {
+                named.set(named.get().saturating_add(locals[i].name_len()));
+                if named.get() > MAX_OUTPUT {
+                    s.to_string()
+                } else {
+                    locals[i].name()
+                }
+            }
+            None => s.to_string(),
+        };
         let math = mathml::convert(m, &rename, &mut self.warnings)?;
+        self.named = named.get();
+        if self.named > MAX_OUTPUT {
+            return Err(too_long());
+        }
         Ok(Reaction {
             id,
             terms,
             math,
-            locals,
             at,
         })
     }

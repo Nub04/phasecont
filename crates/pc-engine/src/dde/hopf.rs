@@ -302,6 +302,9 @@ struct HopfProblem<'a> {
     /// Evaluations at `kappa > 0` where the roots failed or there was not exactly one
     /// critical root.
     hh_lost: usize,
+    /// The linearization and the field of the last evaluation that succeeded, after the bits
+    /// of what they depend on: the states and the two free parameters.
+    last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
 }
 
 impl HopfProblem<'_> {
@@ -340,7 +343,7 @@ impl HopfProblem<'_> {
 
     /// `l2` at a located `GH` point; `None` for `kappa <= 0` and where `lyapunov2` returns an
     /// error (a refusal is the usual case, for example a 1:3 resonance). A recursion cap error
-    /// is returned (SPEC 8af-5).
+    /// is returned (SPEC 8af-5), and so is the nesting limit of the fallback evaluator.
     fn l2_at(
         &mut self,
         alpha: [f64; 2],
@@ -352,7 +355,11 @@ impl HopfProblem<'_> {
         }
         let p = self.declared(alpha[0], alpha[1]);
         let l2 = lyapunov2(self.m, x, &p, kappa.sqrt()).map(|l| Some(l.l2));
-        Ok(keep_call_limit(l2, |_| None)?.filter(|v| v.is_finite()))
+        match l2 {
+            // The caller warns: the value is missing because of the evaluator.
+            Err(e) if e.is_nesting_limit() => Err(e),
+            l2 => Ok(keep_call_limit(l2, |_| None)?.filter(|v| v.is_finite())),
+        }
     }
 
     /// The Hopf-Hopf test `h` at `x` (SPEC section 8k): the real part of the second pair when
@@ -467,14 +474,32 @@ impl Problem for HopfProblem<'_> {
 
     fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
         let n = self.n;
-        let (p, lin) = self.lin_at(x)?;
-        let g = field(self.m, &x[..n], &p)?;
+        // The Jacobian moves a, b and kappa too, which the linearization and the field do not
+        // read.
+        let key = || {
+            x[..n]
+                .iter()
+                .chain([&x[3 * n], &x[3 * n + 2]])
+                .map(|v| v.to_bits())
+        };
+        if !self
+            .last
+            .as_ref()
+            .is_some_and(|l| l.0.iter().copied().eq(key()))
+        {
+            let (p, lin) = self.lin_at(x)?;
+            let g = field(self.m, &x[..n], &p)?;
+            self.last = Some((key().collect(), lin, g));
+        }
+        let Some((_, lin, g)) = &self.last else {
+            unreachable!("filled above")
+        };
         let (a, b) = (&x[n..2 * n], &x[2 * n..3 * n]);
         let kappa = x[3 * n + 1];
-        let (r, s) = rs_matrices(&lin, kappa);
+        let (r, s) = rs_matrices(lin, kappa);
         let (ra, sb) = (matvec(&r, a, n), matvec(&s, b, n));
         let (sa, rb) = (matvec(&s, a, n), matvec(&r, b, n));
-        out[..n].copy_from_slice(&g);
+        out[..n].copy_from_slice(g);
         for i in 0..n {
             out[n + i] = ra[i] - kappa * sb[i];
             out[2 * n + i] = sa[i] + rb[i];
@@ -739,6 +764,7 @@ fn run_hopf(
         hh: extras.hh,
         hh_unrefined: 0,
         hh_lost: 0,
+        last: None,
     };
     // Newton at fixed a2 on the square system: the Jacobian without its last column.
     let ns = 3 * n + 2;
@@ -838,6 +864,7 @@ fn run_hopf(
         for s in specials.iter_mut().filter(|s| s.label == "GH") {
             match prob.l2_at(s.alpha, &s.x, s.kappa) {
                 Ok(l2) => s.l2 = l2,
+                Err(e) if e.is_nesting_limit() => warnings.push(coefficient_warning(s, &e)),
                 Err(e) => {
                     crate::branch::end_with_error(&mut stop, &mut warnings, e);
                     break 'post;
@@ -1047,6 +1074,7 @@ mod tests {
             hh: None,
             hh_unrefined: 0,
             hh_lost: 0,
+            last: None,
         };
         let x = [1.0, 1.0, 0.0, r, r * r, 1.0];
         let mut f = [0.0; 5];

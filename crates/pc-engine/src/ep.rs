@@ -1,7 +1,10 @@
 //! Equilibrium branches: the EP problem over a model.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::cycle::{nearest_pair_is_complex, pair_product, shifted_product};
+use crate::cycle::{
+    nearest_pair_is_complex, pair_factors, pair_product, pair_product_scaled, shifted_product,
+    shifted_product_scaled, split_factors,
+};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
@@ -63,6 +66,12 @@ pub struct EpProblem<'a> {
     detect_pd: bool,
     detect_ns: bool,
 }
+
+/// Distance within which a multiplier of a map counts as sitting at -1, and a product of two
+/// multipliers as sitting at 1. On fixed point branches that hold one there for every
+/// parameter value the rounding noise was at most 4.4e-16 on every model measured, and a real
+/// PD or NS point was at least 1e-6 away at one end of its step.
+const SITTING_TOL: f64 = 1e-12;
 
 /// Names of the codim-2 tests of a fixed point branch of a map.
 const MAP_LABELS: [&str; 2] = ["PD", "NS"];
@@ -215,6 +224,14 @@ impl Problem for EpProblem<'_> {
         Ok(vec![pd, ns])
     }
 
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        match i {
+            0 if self.map => Some(shifted_product_scaled(eigs, 1.0)),
+            1 if self.map => Some(pair_product_scaled(eigs)),
+            _ => None,
+        }
+    }
+
     /// A zero of `psi_NS` is an NS point only when the pair with product closest to 1 is
     /// complex; a real pair with product 1 is a neutral saddle and gets no label.
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
@@ -222,6 +239,29 @@ impl Problem for EpProblem<'_> {
             0 => Some("PD"),
             1 => nearest_pair_is_complex(eigs).then_some("NS"),
             _ => None,
+        }
+    }
+
+    /// A PD or NS bracket of a map is noise when the same number of multipliers (pairs for
+    /// NS), at least one, sits at the bifurcation value at both ends of the step, and the
+    /// product of the other factors keeps its sign. Otherwise another one crosses there.
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        if !self.map {
+            return false;
+        }
+        let split = |mu: &[(f64, f64)]| match i {
+            0 => Some(split_factors(
+                mu.iter().map(|m| (m.0 + 1.0, m.1)),
+                SITTING_TOL,
+            )),
+            1 => Some(split_factors(pair_factors(mu), SITTING_TOL)),
+            _ => None,
+        };
+        match (split(a), split(b)) {
+            (Some((na, ra)), Some((nb, rb))) => {
+                na > 0 && na == nb && ((ra > 0.0 && rb > 0.0) || (ra < 0.0 && rb < 0.0))
+            }
+            _ => false,
         }
     }
 }
@@ -519,5 +559,42 @@ mod tests {
         // JacU: 1 (first state_jacobian) + 1 + 1 (y) + 1 (jacobian) + 1 (z).
         assert_eq!(model.jac_u, 5);
         assert_eq!(model.jac_p, 2);
+    }
+
+    #[test]
+    fn a_bracket_from_a_held_multiplier_alone_is_noise() {
+        let mut model = Counting { jac_u: 0, jac_p: 0 };
+        let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
+        let held = (-1.0 + 2e-16, 0.0);
+        let a = [held, (-0.9, 0.0)];
+        let b = [(-1.0 - 2e-16, 0.0), (-0.95, 0.0)];
+        // Off the residual of a map nothing is noise.
+        assert!(!ep.noise_bracket(0, &a, &b));
+        ep.map = true;
+        assert!(ep.noise_bracket(0, &a, &b));
+        // Another multiplier crosses -1 in the same step.
+        assert!(!ep.noise_bracket(0, &a, &[held, (-1.1, 0.0)]));
+        // The number that sits differs between the ends.
+        assert!(!ep.noise_bracket(0, &a, &[(-1.0 - 1e-9, 0.0), (-0.95, 0.0)]));
+        assert!(!ep.noise_bracket(0, &a, &[held, (-1.0, 0.0)]));
+        // Nothing sits.
+        assert!(!ep.noise_bracket(0, &[(-0.9, 0.0)], &[(-1.1, 0.0)]));
+    }
+
+    #[test]
+    fn a_bracket_from_a_held_neutral_pair_alone_is_noise() {
+        let mut model = Counting { jac_u: 0, jac_p: 0 };
+        let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
+        ep.map = true;
+        // A pair on the unit circle and a second pair of modulus `r`.
+        let at = |r: f64| [(0.6, 0.8), (0.6, -0.8), (0.0, r), (0.0, -r)];
+        assert!(ep.noise_bracket(1, &at(0.9), &at(0.95)));
+        // The second pair leaves the circle in the same step.
+        assert!(!ep.noise_bracket(1, &at(0.9), &at(1.1)));
+        // No pair sits.
+        let free = |r: f64| [(0.0, r), (0.0, -r)];
+        assert!(!ep.noise_bracket(1, &free(0.9), &free(1.1)));
+        // Other tests of the problem have no such rule.
+        assert!(!ep.noise_bracket(2, &at(0.9), &at(0.95)));
     }
 }

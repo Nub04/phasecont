@@ -10,6 +10,7 @@ use pc_engine::{
     Branch, EngineError, Evaluator, IvpOptions, IvpSetup, ModelEval, StopReason, build,
     build_allowing_t, integrate,
 };
+use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn model(name: &str, allow_t: bool) -> Box<dyn ModelEval> {
@@ -411,4 +412,114 @@ fn defaults_are_the_documented_ones() {
     let d = IvpOptions::default();
     assert_eq!((d.rtol, d.atol, d.max_steps), (1e-8, 1e-10, 100_000));
     assert!(d.hmax.is_infinite());
+}
+
+fn from_text(src: &str) -> Box<dyn ModelEval> {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    build_allowing_t(&l.expanded, &l.info, Evaluator::Jit).unwrap()
+}
+
+#[test]
+fn a_starting_step_probe_past_the_end_time_does_not_stop_the_run() {
+    // sqrt(2 - t) is NaN past t = 2, and the first guess of the starting step is about 3.5.
+    // The exact value is x(2) = 3 exp(-0.002 (2/3) 2^(3/2)).
+    let mut m = from_text("x'=-0.002*x*sqrt(2-t)\ninit x=3\ndone\n");
+    let want = 3.0 * (-0.002 * (2.0 / 3.0) * 2.0_f64.powf(1.5)).exp();
+    let b = run(
+        &mut *m,
+        &setup(&[3.0], &[], 0.0, 2.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 2.0);
+    assert!((x[0] - want).abs() < 1e-7, "{}", x[0]);
+}
+
+#[test]
+fn a_starting_step_probe_past_the_end_time_backward_does_not_stop_the_run() {
+    // The same model mirrored, run from t = 0 down to t = -2.
+    let mut m = from_text("x'=0.002*x*sqrt(2+t)\ninit x=3\ndone\n");
+    let want = 3.0 * (-0.002 * (2.0 / 3.0) * 2.0_f64.powf(1.5)).exp();
+    let b = run(
+        &mut *m,
+        &setup(&[3.0], &[], 0.0, -2.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, -2.0);
+    assert!((x[0] - want).abs() < 1e-7, "{}", x[0]);
+}
+
+#[test]
+fn a_nan_at_a_trial_stage_shortens_the_step() {
+    // x' = -20 x where x >= 0 and NaN below, so a stage of a long step can leave the domain
+    // although the solution 0.5 exp(-20 t) never does.
+    let mut m = from_text("x'=-20*sqrt(x)*sqrt(x)\ninit x=0.5\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.5], &[], 0.0, 20.0),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 20.0);
+    assert!((0.0..1e-8).contains(&x[0]), "x = {:e}", x[0]);
+}
+
+#[test]
+fn a_solution_that_leaves_the_domain_still_stops_with_an_error() {
+    // x' = -1 while x > 0 and NaN below, from 0.5: the solution ends at t = 0.5.
+    let mut m = from_text("x'=-sqrt(x)/sqrt(x)\ninit x=0.5\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.5], &[], 0.0, 2.0),
+        &IvpOptions::default(),
+    );
+    assert!(
+        matches!(b.stop, StopReason::Error(EngineError::NotFinite(_))),
+        "{:?}",
+        b.stop
+    );
+    let (t, x) = last(&b);
+    assert!((t - 0.5).abs() < 1e-9, "t = {t}");
+    assert!((0.0..1e-9).contains(&x[0]), "x = {:e}", x[0]);
+}
+
+#[test]
+fn a_nan_at_the_starting_step_probe_shortens_the_probe() {
+    // x' = -100 (x - 1) where x >= 1 and NaN below, from 1.001: the Euler probe of the
+    // starting step reaches x = 0.991, although the solution 1 + 0.001 exp(-100 t) never
+    // leaves the domain.
+    let mut m = from_text("x'=-100*sqrt(x-1)*sqrt(x-1)\ninit x=1.001\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[1.001], &[], 0.0, 0.1),
+        &IvpOptions::default(),
+    );
+    assert_eq!(b.stop, StopReason::End);
+    let (t, x) = last(&b);
+    assert_eq!(t, 0.1);
+    let want = 1.0 + 0.001 * (-10.0_f64).exp();
+    assert!((x[0] - want).abs() < 1e-6, "x = {}", x[0]);
+}
+
+#[test]
+fn a_probe_that_no_shorter_step_saves_still_ends_the_run_at_the_start() {
+    // NaN for every t > 0.
+    let mut m = from_text("x'=sqrt(-t)\ninit x=0\ndone\n");
+    let b = run(
+        &mut *m,
+        &setup(&[0.0], &[], 0.0, 1.0),
+        &IvpOptions::default(),
+    );
+    assert!(
+        matches!(b.stop, StopReason::Error(EngineError::NotFinite(_))),
+        "{:?}",
+        b.stop
+    );
+    assert_eq!(b.points.len(), 1);
 }

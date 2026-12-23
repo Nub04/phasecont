@@ -55,8 +55,10 @@ function tr = simulate(m, x0, tspan, options)
 %   reason ("MaxSteps", "StepTooSmall" or "Error", for example because the
 %   solution blows up), simulate warns with the ID
 %   phasecont:simulate:stoppedEarly and TR holds the steps up to then. A
-%   map run stops with "Error" at the first iterate that is NaN or
-%   infinite and keeps the iterates before it.
+%   trial step on which the right-hand side is NaN or infinite is repeated
+%   with a shorter step, and the run stops with "Error" when no shorter
+%   step avoids it. A map run stops with "Error" at the first iterate that
+%   is NaN or infinite and keeps the iterates before it.
 %
 %   A model file with an only line, such as only x,t,w, gives TR.Output:
 %   a table of those columns in that order, where t is TR.T, a state is

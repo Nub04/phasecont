@@ -21,8 +21,9 @@ use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, summarize};
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
-    CYCLE_LABELS, CollocationBasis, NCOL_RANGE, interpolate, nearest_pair_is_complex, new_mesh,
-    nontrivial, pair_product, phase_row, shifted_product, try_zeros,
+    CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
+    nearest_pair_is_complex, new_mesh, nontrivial, pair_product, phase_row, shifted_product,
+    try_zeros,
 };
 use crate::error::EngineError;
 use crate::model::DdeModel;
@@ -558,6 +559,10 @@ impl Problem for DdeCycleProblem<'_> {
         Ok(vec![lpc, shifted_product(&mu, 1.0), pair_product(&mu)])
     }
 
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        cycle_branch_scaled(i, eigs)
+    }
+
     /// The NS product also vanishes when two real multipliers have product 1; the zero is an
     /// NS point only when the pair closest to product 1 is a complex pair.
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
@@ -623,6 +628,9 @@ impl Problem for DdeCycleProblem<'_> {
         };
         x[..k].copy_from_slice(&xu);
         v[..k].copy_from_slice(&vu);
+        // The corrector takes v.(x - x0) = h as a step length, so v keeps unit length.
+        let len = v.iter().map(|t| t * t).sum::<f64>().sqrt();
+        v.iter_mut().for_each(|t| *t /= len);
         self.set_mesh(new);
         self.set_phase_reference(x);
         true
@@ -1572,5 +1580,22 @@ mod tests {
         let (jp, zeta) = locate(&mesh, mid);
         assert_eq!(jp, 7);
         assert!((zeta - 0.5).abs() < 1e-14, "zeta {zeta}");
+    }
+
+    #[test]
+    fn mesh_adaptation_leaves_the_tangent_at_unit_length() {
+        let mut m = build(STEEP);
+        let mesh = uniform_mesh();
+        let profile = steep_profile(&mesh);
+        let mut p = problem(&mut m, &[0.5, 1.0], 0, &profile);
+        p.adapt_every = Some(1);
+        let mut x = perturbed(&profile, 0.5);
+        let mut v: Vec<f64> = (0..x.len()).map(|j| (0.3 * j as f64 + 0.1).sin()).collect();
+        let len = v.iter().map(|t| t * t).sum::<f64>().sqrt();
+        v.iter_mut().for_each(|t| *t /= len);
+        assert!(p.adapt(&mut x, &mut v, false), "the mesh moves");
+        assert_ne!(p.mesh, mesh);
+        let after = v.iter().map(|t| t * t).sum::<f64>().sqrt();
+        assert!((after - 1.0).abs() < 1e-12, "|v| = {after}");
     }
 }

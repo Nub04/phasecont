@@ -260,12 +260,16 @@ fn check_function(
 
 fn guard(out: &str) -> Result<()> {
     if out.len() > MAX_OUTPUT {
-        return Err(ImportError::new(
-            Kind::TooLarge,
-            format!("the `.ode` text would be longer than {MAX_OUTPUT} bytes"),
-        ));
+        return Err(too_long());
     }
     Ok(())
+}
+
+pub(crate) fn too_long() -> ImportError {
+    ImportError::new(
+        Kind::TooLarge,
+        format!("the `.ode` text would be longer than {MAX_OUTPUT} bytes"),
+    )
 }
 
 /// Checks that `e` reads only declared names. A fixed quantity may read only the ones before it

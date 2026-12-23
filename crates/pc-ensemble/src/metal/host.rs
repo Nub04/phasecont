@@ -17,7 +17,7 @@ use objc2_metal::{
 use pc_codegen::kernel::{Dialect, Scalar};
 
 use super::{ENTRY, command_error, forced_layout, group_for};
-use crate::abi::{Packed, integrator_of, pack_in};
+use crate::abi::{Packed, integrator_of, try_pack_in};
 use crate::batch::{half_budget, members_per_batch, run_batched};
 use crate::device::{Backend, BackendState, DeviceInfo};
 use crate::gpu::{check_alloc, drive, global_size, guard, kernel_err, layout_by_size};
@@ -277,7 +277,7 @@ fn session(
                     stack_len,
                     job.stack,
                 ),
-                pack_in::<f32>(sub, checked, tape, layout),
+                try_pack_in::<f32>(sub, checked, tape, layout)?,
                 cancel,
             )
             .and_then(|packed| packed.finish(label.clone()))

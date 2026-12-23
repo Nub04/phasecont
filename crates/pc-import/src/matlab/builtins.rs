@@ -279,6 +279,14 @@ pub(super) fn call(
         "sum" | "prod" | "mean" => {
             want(1, it, f)?;
             let (e, _) = it.elems(f, at, vals.into_iter().next().unwrap_or(V::Empty))?;
+            if name == "mean" && e.is_empty() {
+                return Err(it.frame_err(
+                    f,
+                    at,
+                    Kind::Unsupported,
+                    "`mean` of an empty vector is NaN, which is not translated",
+                ));
+            }
             Ok(vec![V::S(reduce(it, f, at, name, e)?)])
         }
         "dot" => {

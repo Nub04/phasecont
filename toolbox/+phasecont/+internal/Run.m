@@ -10,8 +10,13 @@ classdef Run < handle
     % cancels it and waits for the worker. The run keeps its own copy of the
     % model, so it does not depend on the Model object after it starts.
 
-    properties (Hidden, SetAccess = private)
+    % Id is Transient: an object read from a MAT-file holds 0, so its delete
+    % cannot free the handle of another object.
+    properties (Hidden, Transient, SetAccess = private)
         Id (1,1) uint64 = uint64(0)
+    end
+
+    properties (Hidden, SetAccess = private)
         % The last status as the engine wrote it, a JSON string.
         LastStatus (1,1) string = ""
     end

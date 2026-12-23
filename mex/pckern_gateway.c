@@ -793,6 +793,20 @@ static void cmd_model_equilibrium(int nlhs, mxArray *plhs[], int nrhs, const mxA
         mxDestroyArray(ev);
 }
 
+/* Gives the caller the first nlhs of the count arrays of out, and at least one, and
+ * destroys the rest: plhs has no room past them. */
+static void give_outs(int nlhs, mxArray *plhs[], mxArray *const out[], int count)
+{
+    int i;
+    plhs[0] = out[0];
+    for (i = 1; i < count; i++) {
+        if (i < nlhs)
+            plhs[i] = out[i];
+        else
+            mxDestroyArray(out[i]);
+    }
+}
+
 /* model_equilibrium from every column of U0 in one request (SPEC 8ai-2). U and E hold
  * the point and its eigenvalues (or multipliers) per start, res the residual and status
  * 0 or PC_ERR_NUMERIC. A failed start has NaN columns. It needs model_equilibrium_many,
@@ -805,6 +819,7 @@ static void cmd_model_equilibrium_many(int nlhs, mxArray *plhs[], int nrhs,
     size_t n, k, np, i, j;
     char *opts;
     mxArray *u, *ev, *res, *status;
+    mxArray *out[4];
     double *eig;
     mxComplexDouble *z;
     int32_t rc;
@@ -825,12 +840,13 @@ static void cmd_model_equilibrium_many(int nlhs, mxArray *plhs[], int nrhs,
     ev = mxCreateDoubleMatrix(n, k, mxCOMPLEX);
     res = mxCreateDoubleMatrix(1, k, mxREAL);
     status = mxCreateNumericMatrix(1, k, mxINT32_CLASS, mxREAL);
+    out[0] = u;
+    out[1] = ev;
+    out[2] = res;
+    out[3] = status;
     if (k == 0) {
         mxFree(opts);
-        plhs[0] = u;
-        plhs[1] = ev;
-        plhs[2] = res;
-        plhs[3] = status;
+        give_outs(nlhs, plhs, out, 4);
         return;
     }
     eig = (double *)mxCalloc(2 * n * k + 1, sizeof(double));
@@ -854,10 +870,7 @@ static void cmd_model_equilibrium_many(int nlhs, mxArray *plhs[], int nrhs,
         }
     }
     mxFree(eig);
-    plhs[0] = u;
-    plhs[1] = ev;
-    plhs[2] = res;
-    plhs[3] = status;
+    give_outs(nlhs, plhs, out, 4);
 }
 
 static void cmd_model_jacobian(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])

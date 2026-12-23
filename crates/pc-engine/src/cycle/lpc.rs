@@ -17,7 +17,7 @@
 //! the collocation rows of N depend on x.
 
 use super::bordered::{Bordered, unit};
-use super::codim2::{LPC_CURVE_LABELS, lpc_curve_label, lpc_curve_tests};
+use super::codim2::{LPC_CURVE_LABELS, lpc_curve_label, lpc_curve_scaled, lpc_curve_tests};
 use super::continuation::Scaled;
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
 use super::mesh;
@@ -232,6 +232,10 @@ impl Problem for LpcProblem<'_> {
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
         lpc_curve_label(i, eigs)
+    }
+
+    fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        lpc_curve_scaled(i, eigs)
     }
 
     /// Moves the phase reference to x and refreshes the borders there. When N cannot be

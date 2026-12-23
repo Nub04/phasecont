@@ -18,7 +18,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::job::{EnsembleError, EnsembleResult, Job, Params, Status};
+use crate::job::{EnsembleError, EnsembleResult, Job, Params, Status, filled, no_memory};
 use crate::kernel::{CTL, Stack};
 
 /// The bytes a run takes on the device: [`Costs::per_member`] for each member and
@@ -329,9 +329,12 @@ pub fn run_batched(
                 part.n
             )));
         }
-        joined
-            .get_or_insert_with(|| EnsembleResult::with_members_like(&part, job.members))
-            .place(r, part)?;
+        if joined.is_none() {
+            joined = Some(EnsembleResult::with_members_like(&part, job.members)?);
+        }
+        if let Some(all) = &mut joined {
+            all.place(r, part)?;
+        }
     }
     joined.ok_or_else(|| bad("the job has no members".into()))
 }
@@ -340,19 +343,27 @@ impl EnsembleResult {
     /// A result for `members` members with the label, the output times and the state count
     /// of `part`, allocated once at its full size. Its member data is zero and the status of
     /// every member is [`Status::Running`] until [`EnsembleResult::place`] writes it. The label
-    /// is the one of `part`; `place` joins the others into it.
-    pub fn with_members_like(part: &EnsembleResult, members: usize) -> EnsembleResult {
-        EnsembleResult {
+    /// is the one of `part`; `place` joins the others into it. States that do not fit in
+    /// memory are a [`EnsembleError::BadJob`].
+    pub fn with_members_like(
+        part: &EnsembleResult,
+        members: usize,
+    ) -> Result<EnsembleResult, EnsembleError> {
+        let states = members
+            .checked_mul(part.times.len().saturating_mul(part.n))
+            .and_then(|len| filled(len, 0.0))
+            .ok_or_else(|| no_memory(members, part.times.len(), part.n))?;
+        Ok(EnsembleResult {
             n: part.n,
             members,
             times: part.times.clone(),
-            states: vec![0.0; members.saturating_mul(part.times.len().saturating_mul(part.n))],
+            states,
             status: vec![Status::Running; members],
             t_reached: vec![0.0; members],
             accepted: vec![0; members],
             rejected: vec![0; members],
             label: part.label.clone(),
-        }
+        })
     }
 
     /// Writes the members of `part` at `range` of this result, the one join of every run that

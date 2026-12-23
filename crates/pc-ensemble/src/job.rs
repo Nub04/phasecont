@@ -448,6 +448,24 @@ fn bad<T>(m: impl Into<String>) -> Result<T, EnsembleError> {
     Err(EnsembleError::BadJob(m.into()))
 }
 
+/// `len` copies of `v`, or `None` when the memory for them cannot be reserved. A buffer whose
+/// size grows with members x samples x states is built with this, since a failed `vec!`
+/// aborts the process.
+pub(crate) fn filled<T: Clone>(len: usize, v: T) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).ok()?;
+    out.resize(len, v);
+    Some(out)
+}
+
+/// The error of a job whose buffers do not fit in memory.
+pub(crate) fn no_memory(members: usize, samples: usize, n: usize) -> EnsembleError {
+    EnsembleError::BadJob(format!(
+        "{members} members x {samples} samples x {n} states do not fit in memory; use fewer \
+         members or fewer samples"
+    ))
+}
+
 /// Checks every input of `job` and returns the output times.
 pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
     let n = job.model.n();

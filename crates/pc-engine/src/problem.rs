@@ -84,6 +84,23 @@ pub trait Problem {
         true
     }
 
+    /// Whether the sign change or zero of codim-2 test `i` over a step comes from rounding
+    /// alone, judged from the eigenvalues `a` and `b` at the two ends of the step. Asked for
+    /// the same brackets as `crossing_ok`, and only for them. True drops the bracket without a
+    /// warning. The default is false.
+    fn noise_bracket(&self, _i: usize, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> bool {
+        false
+    }
+
+    /// Codim-2 test `i` as `(m, k)` with the value `m * 2^(500 k)`, for a test that is a
+    /// long product over the multipliers and can underflow `f64`: PD, NS and the tests of the
+    /// curves that are products. `x` is the point and `eigs` its eigenvalues. The locator asks
+    /// only when a stored value is 0 or subnormal. The default is
+    /// `None`: the stored value is all there is.
+    fn codim2_scaled(&self, _i: usize, _x: &[f64], _eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+        None
+    }
+
     /// Called with each accepted point that the next step starts from: the first point,
     /// and each later point once the specials of the step that reached it are located.
     /// The default does nothing. An implementation that evaluates the model returns the

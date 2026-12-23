@@ -4,6 +4,10 @@ use pc_ir::machine::EvalError;
 use pc_jit::JitError;
 use pc_linalg::LinalgError;
 
+/// The part of a `NotFinite` text that says the fallback evaluator stopped at its nesting
+/// limit.
+pub(crate) const NESTING_LIMIT: &str = "levels the fallback evaluator follows";
+
 /// Why an engine call failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineError {
@@ -27,6 +31,31 @@ pub enum EngineError {
     /// cap on active calls, or the call frames ran out of memory. The text names the function
     /// and the cap. It is a numeric error, but unlike `NotFinite` no step retries on it.
     CallLimit(String),
+}
+
+impl EngineError {
+    /// True for a `NotFinite` that comes from the nesting limit of the fallback evaluator and
+    /// not from the values of the model.
+    pub(crate) fn is_nesting_limit(&self) -> bool {
+        matches!(self, EngineError::NotFinite(k) if k.contains(NESTING_LIMIT))
+    }
+}
+
+/// For a normal form coefficient that could not be computed: pushes a warning when the
+/// nesting limit is the reason, since the value is then missing because of the evaluator.
+/// Any other reason adds nothing. Returns `None`, the missing coefficient.
+pub(crate) fn note_nesting<T>(
+    warnings: &mut Vec<String>,
+    label: &str,
+    alpha: f64,
+    e: &EngineError,
+) -> Option<T> {
+    if e.is_nesting_limit() {
+        warnings.push(format!(
+            "{label} point at alpha = {alpha}: no normal form coefficient: {e}"
+        ));
+    }
+    None
 }
 
 impl std::fmt::Display for EngineError {

@@ -21,7 +21,9 @@ classdef Ens < handle
         Rejected = 5
     end
 
-    properties (Hidden, SetAccess = private)
+    % Id is Transient: an object read from a MAT-file holds 0, so its delete
+    % cannot free the handle of another object.
+    properties (Hidden, Transient, SetAccess = private)
         Id (1,1) uint64 = uint64(0)
     end
 

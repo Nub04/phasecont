@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 
-use crate::job::{EnsembleError, EnsembleResult, Job, Label, Precision, Status, validate};
+use crate::job::{
+    EnsembleError, EnsembleResult, Job, Label, Precision, Status, filled, no_memory, validate,
+};
 use crate::real::Real;
 use crate::tape::Tape;
 use crate::traj::{Ctx, Kind, Traj};
@@ -120,9 +122,18 @@ fn run_as<T: Real>(
     let members = job.members;
     let rk4 = matches!(ctx.kind, Kind::Rk4(_));
 
-    let mut work = vec![T::ZERO; members * work_len];
-    let mut out = vec![T::NAN; members * out_len];
-    let mut trajs: Vec<Traj<T>> = (0..members).map(Traj::new).collect();
+    let too_large = || no_memory(members, checked.times.len(), checked.n);
+    let mut work = members
+        .checked_mul(work_len)
+        .and_then(|len| filled(len, T::ZERO))
+        .ok_or_else(too_large)?;
+    let mut out = members
+        .checked_mul(out_len)
+        .and_then(|len| filled(len, T::NAN))
+        .ok_or_else(too_large)?;
+    let mut trajs: Vec<Traj<T>> = Vec::new();
+    trajs.try_reserve_exact(members).map_err(|_| too_large())?;
+    trajs.extend((0..members).map(Traj::new));
 
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -158,10 +169,11 @@ fn run_as<T: Real>(
     }
 
     let t_end = *checked.times.last().expect("validate keeps one sample");
+    let states = T::try_into_f64_vec(out).ok_or_else(too_large)?;
     Ok(EnsembleResult {
         n: checked.n,
         members,
-        states: T::into_f64_vec(out),
+        states,
         status: trajs.iter().map(|t| t.status).collect(),
         t_reached: trajs
             .iter()

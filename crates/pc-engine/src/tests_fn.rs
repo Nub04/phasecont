@@ -77,7 +77,10 @@ pub(crate) fn psi_h_log(eigs: &[(f64, f64)]) -> f64 {
 /// The plain product divided by `exp(log_ref)`, with the exponent capped at 700 so it
 /// stays finite. With a fixed `log_ref` this is a positive multiple of the product, so
 /// near a simple zero it is linear in the crossing factor however small the other
-/// factors are. Same sign as `psi_h`; NaN in the input gives NaN.
+/// factors are. Same sign as `psi_h`; NaN in the input gives NaN. A value below the range
+/// of `f64` is +-`f64::MIN_POSITIVE`, as `Lu::det` does it: a factor that vanishes many
+/// times over (every other eigenvalue paired with it) gets there while it is not yet 0,
+/// and 0 would read as the zero itself.
 pub(crate) fn psi_h_relative(eigs: &[(f64, f64)], log_ref: f64) -> f64 {
     if eigs.iter().any(|&(r, i)| r.is_nan() || i.is_nan()) {
         return f64::NAN;
@@ -86,7 +89,12 @@ pub(crate) fn psi_h_relative(eigs: &[(f64, f64)], log_ref: f64) -> f64 {
     if sign == 0.0 {
         return 0.0;
     }
-    sign * pc_ir::hostmath::exp((log - log_ref).min(700.0))
+    let v = pc_ir::hostmath::exp((log - log_ref).min(700.0));
+    sign * if v < f64::MIN_POSITIVE {
+        f64::MIN_POSITIVE
+    } else {
+        v
+    }
 }
 
 /// What a zero of `psi_H` is.
@@ -491,6 +499,22 @@ mod tests {
         // About mu / -1e-3, since the slow factors barely move.
         let v = psi_h_relative(&eigs(1e-9), l);
         assert!(v < 0.0 && (v.abs() - 1e-6).abs() < 1e-8, "{v}");
+    }
+
+    /// Sixty-five equal factors put the zero at order 65, so the product falls below f64 long
+    /// before its factor is 0. The value keeps the sign and is not read as the zero.
+    #[test]
+    fn a_relative_value_below_f64_keeps_its_sign() {
+        let eigs = |a: f64| {
+            let mut e = vec![(a, 0.0)];
+            e.extend([(-1e-6, 0.0); 65]);
+            e
+        };
+        let l = psi_h_log(&eigs(-0.1));
+        // 65 factors a - 1e-6: (4e-7 / 0.1)^65 is about 1e-351.
+        assert_eq!(psi_h_relative(&eigs(1.4e-6), l), f64::MIN_POSITIVE);
+        assert_eq!(psi_h_relative(&eigs(0.6e-6), l), -f64::MIN_POSITIVE);
+        assert_eq!(psi_h_relative(&eigs(1e-6), l), 0.0);
     }
 
     #[test]

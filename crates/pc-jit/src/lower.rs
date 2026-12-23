@@ -320,6 +320,8 @@ pub(crate) struct CallLower {
 
 /// The values of the entry parameters and the stack slots of the calls.
 struct State {
+    /// For each `If`, what [`shared_by_arms`] found; empty without an `If`.
+    shared: Vec<Vec<u32>>,
     x: Option<ir::Value>,
     p: Option<ir::Value>,
     v: Option<ir::Value>,
@@ -371,6 +373,7 @@ pub(crate) fn build(
         v,
         args: None,
         outs: Vec::new(),
+        shared: Vec::new(),
     };
     let mut branches = false;
     if c.call.is_some() {
@@ -396,6 +399,7 @@ pub(crate) fn build(
     }
 
     if branches {
+        st.shared = shared_by_arms(c.dag, c.live);
         let mut scope = Vec::new();
         region(&mut b, &c, &mut st, &mut vals, &mut scope, c.outputs)?;
     } else {
@@ -535,6 +539,64 @@ fn table(
     }
 }
 
+/// The operands that node `i` needs on every path: all of them, and for an `If` its condition
+/// and what `shared` holds for it.
+fn push_needed(dag: &Dag, shared: &[Vec<u32>], i: u32, stack: &mut Vec<u32>) {
+    match *dag.op(NodeId(i)) {
+        // The rest of the arms waits for the branch.
+        Op::If(cond, _, _) => {
+            stack.push(cond.0);
+            stack.extend(shared.get(i as usize).into_iter().flatten());
+        }
+        ref op => dag.operands(op, &mut |ch| stack.push(ch.0)),
+    }
+}
+
+/// For each live `If`, the nodes that both arms need on every path, given by the ones of them
+/// that the other arm reaches first. They are emitted before the branch: every path evaluates
+/// them anyway, and an arm that emitted its own copy would double the code at each level of
+/// chained `If`s.
+fn shared_by_arms(dag: &Dag, live: &[bool]) -> Vec<Vec<u32>> {
+    let n = dag.len();
+    let mut shared: Vec<Vec<u32>> = vec![Vec::new(); n];
+    // The last walk that reached each node. `If`s come after their operands, so the lists of
+    // nested ones are ready.
+    let mut mark = vec![0usize; n];
+    let mut stack = Vec::new();
+    for i in 0..n {
+        let Op::If(_, a, other) = *dag.op(NodeId(i as u32)) else {
+            continue;
+        };
+        if !live.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        let (first, second) = (2 * i + 1, 2 * i + 2);
+        stack.push(a.0);
+        while let Some(k) = stack.pop() {
+            if (k as usize) < n && mark[k as usize] != first {
+                mark[k as usize] = first;
+                push_needed(dag, &shared, k, &mut stack);
+            }
+        }
+        let mut both = Vec::new();
+        stack.push(other.0);
+        while let Some(k) = stack.pop() {
+            if (k as usize) >= n || mark[k as usize] == second {
+                continue;
+            }
+            if mark[k as usize] == first {
+                both.push(k);
+                mark[k as usize] = second;
+            } else {
+                mark[k as usize] = second;
+                push_needed(dag, &shared, k, &mut stack);
+            }
+        }
+        shared[i] = both;
+    }
+    shared
+}
+
 /// Emits the nodes that `roots` need on every path, in id order, and gives each its value in
 /// `vals`. Nodes already in `vals` are reused. An `If` is emitted as a branch, so the nodes
 /// that only an arm needs are emitted inside that arm and a call in the untaken arm never
@@ -556,12 +618,7 @@ fn region(
             continue;
         }
         order.push(i);
-        let op = c.dag.op(NodeId(i));
-        match *op {
-            // The arms wait for the branch.
-            Op::If(cond, _, _) => stack.push(cond.0),
-            _ => c.dag.operands(op, &mut |ch| stack.push(ch.0)),
-        }
+        push_needed(c.dag, &st.shared, i, &mut stack);
     }
     order.sort_unstable();
     for i in order {
