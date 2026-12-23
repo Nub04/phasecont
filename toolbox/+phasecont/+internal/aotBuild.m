@@ -10,10 +10,15 @@ function [lib, info] = aotBuild(id)
 %   SHA-256 of the C text, a hash of the build flags, the compiler name and
 %   its version, so the same text built by the same compiler is compiled
 %   once. The engine names the C file after the SHA-256 of its text, and
-%   that digest is used as it is. A cached library is reused with no other
-%   check, so the key must be collision resistant: two texts with one key
-%   would share a library built for one of them. A hook that changes the
-%   text (the test hook) makes this function hash the changed text.
+%   that digest is used as it is, so two texts never share a library. A
+%   hook that changes the text (the test hook) makes this function hash the
+%   changed text.
+%
+%   Beside the library a file library.sha256 holds its size and SHA-256. A
+%   cached library is reused only when it matches that record. One that does
+%   not, cut off or damaged, is removed and built again, since loading it can
+%   end the MATLAB process. The record says nothing about who wrote the file.
+%
 %   Floating-point contraction
 %   is turned off (/fp:strict on MSVC, -ffp-contract=off elsewhere) so the
 %   results match the JIT. A failed compile raises phasecont:aot:compile.
@@ -67,8 +72,10 @@ end
 
 compilerKey = matlab.lang.makeValidName(name + "_" + version);
 % The flags are part of the key, so a library built with other flags or
-% link settings is never reused.
-key = textKey + textHash(flags) + "_" + compilerKey;
+% link settings is never reused. " recorded" keeps these folders apart from
+% the ones of releases that wrote no record, which may still be running with
+% such a library loaded.
+key = textKey + textHash(flags + " recorded") + "_" + compilerKey;
 dest = fullfile(root, key);
 % The folder name holds the whole key. The file names take its first 16
 % digits, which keeps the paths that mex writes short on Windows. Two
@@ -76,9 +83,10 @@ dest = fullfile(root, key);
 % engine opens the library by its absolute path, so they never share one.
 output = "pcaot_" + extractBetween(textKey, 1, 16);
 lib = string(fullfile(dest, output + "." + mexext));
+record = fullfile(dest, "library.sha256");
 info = struct("Compiler", name, "Version", version, "Flags", flags, ...
     "Library", lib);
-if isfile(lib)
+if isIntact(lib, record)
     phasecont.internal.aotCacheStamp(dest);
     phasecont.internal.aotKnownKeys(key, true);
     return
@@ -126,7 +134,7 @@ lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');
 closeLock = onCleanup(@() lockFile.close());
 channel = lockFile.getChannel();
 lock = channel.lock(); %#ok<NASGU>
-if isfile(lib)
+if isIntact(lib, record)
     phasecont.internal.aotCacheStamp(dest);
     phasecont.internal.aotKnownKeys(key, true);
     return
@@ -135,6 +143,12 @@ built = fullfile(emitDir, output + "." + mexext);
 candidate = dir(built);
 if isempty(candidate)
     error("phasecont:aot:compile", "Compiled library missing.");
+end
+% A library here does not match its record, so it is never loaded again.
+if isfile(lib) && ~(java.io.File(char(lib)).delete() && ~isfile(lib))
+    error("phasecont:aot:compile", ...
+        "The cached library %s is damaged and cannot be removed. Delete the folder %s.", ...
+        lib, dest);
 end
 % Reap staging folders left by dead processes, then make room by deleting
 % the least recently used libraries. The folder being admitted and the
@@ -150,13 +164,55 @@ if ~isfolder(dest)
 end
 % Publish the finished file without overwriting a library another MATLAB
 % process may already have loaded. It is hard linked, or copied when the
-% file system has no hard links.
+% file system has no hard links. The record goes first, so a library is
+% never in the folder without one. A process that stops in between leaves
+% a record that the next build writes again.
+writeRecord(record, libraryRecord(built));
 phasecont.internal.aotPublish(built, lib);
 if ~isfile(lib)
     error("phasecont:aot:compile", "mex did not produce %s.", lib);
 end
 phasecont.internal.aotCacheStamp(dest);
 phasecont.internal.aotKnownKeys(key, true);
+end
+
+function ok = isIntact(lib, record)
+% True when LIB is the file that RECORD describes. A file that cannot be
+% read, or that another process removes meanwhile, is not.
+ok = false;
+if isfile(lib) && isfile(record)
+    try
+        want = libraryRecord(lib);
+        ok = want ~= "" && string(fileread(record)) == want;
+    catch
+    end
+end
+end
+
+function line = libraryRecord(file)
+% The size and the SHA-256 of FILE, or "" when it cannot be read.
+line = "";
+fid = fopen(file, "r");
+if fid < 0
+    return
+end
+cleanup = onCleanup(@() fclose(fid));
+bytes = fread(fid, Inf, "*int8");
+md = java.security.MessageDigest.getInstance('SHA-256');
+if ~isempty(bytes)
+    md.update(bytes);
+end
+line = numel(bytes) + " " + sprintf("%02x", typecast(int8(md.digest()), "uint8"));
+end
+
+function writeRecord(record, line)
+% Written under another name and moved, so a reader sees a whole record.
+tmp = record + ".tmp";
+writeText(tmp, line);
+[ok, msg] = movefile(tmp, record, "f");
+if ~ok
+    error("phasecont:aot:compile", "Cannot write %s: %s", record, string(msg));
+end
 end
 
 function writeText(file, text)
