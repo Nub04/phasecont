@@ -90,7 +90,7 @@ Please also open an issue with the message, since nobody has installed PhaseCont
 
 ## Upgrading
 
-Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install 1.0.0. Then install the new `.mltbx`.
+Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install a release. Then install the new `.mltbx`.
 
 ## PhaseCont Studio
 
@@ -453,12 +453,13 @@ The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), 
    f64 = r.refine(3);
    ```
 
-4. From a shell, the command line tool gives the same answers and runs the full tiers. It exits with 0 on a pass, 1 on a failure and 3 when the backend or device does not exist (which is not a pass):
+4. From a shell, the command line tool gives the same answers and runs the full tiers. The installed toolbox does not include it, so this step needs a source checkout and Rust (see [Build from source](#build-from-source)). It exits with 0 on a pass, 1 on a failure and 3 when the backend or device does not exist (which is not a pass):
 
    ```sh
-   target/debug/pc-cli gpu list
-   target/debug/pc-cli gpu selftest --backend opencl --device 0 --precision single
-   target/debug/pc-cli ensemble --bench
+   cargo build --release -p pc-cli
+   target/release/pc-cli gpu list
+   target/release/pc-cli gpu selftest --backend opencl --device 0 --precision single
+   target/release/pc-cli ensemble --bench
    ```
 
 5. Run the test suites so that a missing GPU fails instead of skipping. Without the variable, a GPU test with no device prints `SKIPPED: no <backend> device` and passes. On WSL, `scripts/matlab-win` adds the name to `WSLENV`, so the variable reaches Windows MATLAB:
