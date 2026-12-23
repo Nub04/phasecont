@@ -431,6 +431,11 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifySize(states.Data, [0 3]);
             testCase.verifyEqual(string(note.Visible), "on");
             testCase.verifySubstring(string(note.Text), "Equations");
+            % With a row typed into it the tab is not empty any more.
+            ed.selectTab("Table");
+            add = findobj(ed.Figure, "Type", "uibutton", "Text", "Add row");
+            add(1).ButtonPushedFcn(add(1), []);
+            testCase.verifyEqual(string(note.Visible), "off");
         end
 
         % ---- room (10, 33) ----

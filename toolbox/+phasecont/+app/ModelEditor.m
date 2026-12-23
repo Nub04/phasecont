@@ -896,6 +896,9 @@ classdef ModelEditor < handle
                 end
             end
             app.Ui.(key).Data = [data; blank];
+            % A row is there to type into: the tab is not empty any more.
+            app.Ui.TableNote.Visible = "off";
+            app.Ui.TableGrid.RowHeight(4) = {0};
         end
 
         function onDeleteRow(app, key)
