@@ -84,7 +84,7 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
 
    Until a plane is open, the Run, Ensemble and Fit tabs hold a note. The commands `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` open the same window on their own panel.
 
-   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open without that picture; press Nullclines, Arrows or Run for what you want to see.
+   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open with no arrows, no nullclines and no opening run; a session shows the runs that it holds. Press Nullclines, Arrows or Run to add them.
 4. Work in the plane. A click in the plot starts a run from that point. The buttons above the plot act on it:
    - Nullclines and Arrows draw the nullclines and the direction field.
    - Backward makes runs go both ways in time.
