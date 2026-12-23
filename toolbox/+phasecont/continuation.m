@@ -191,7 +191,19 @@ function br = continuation(m, start, options)
 %     Index      the point of the LC branch a HOM curve starts from
 %                (required for Type "HOM" from a Branch)
 %     MaxSteps   most steps per branch
-%     Direction  1 or -1, the first direction along the parameter
+%     Direction  1 or -1, which way the run leaves START; -1 is the other
+%                way. On an equilibrium branch, and on a cycle branch from
+%                a trajectory or of a delay model, 1 starts toward a larger
+%                Free (from an LP point, where Free does not change at first,
+%                toward a larger value of the first state that moves). On an
+%                LP or H curve of an ODE and on an LP, PD or NS curve of a
+%                map, 1 starts so that the first state (in equation order)
+%                that moves increases, which says nothing about the way in
+%                the two parameters. On an LPC, PD, NS or HOM curve of an
+%                ODE and on the H curve of a delay model, 1 starts toward a
+%                larger value of the second name in Free. A cycle branch of
+%                an ODE from an H or PD point goes one way only, and -1
+%                gets a warning there.
 %     Bounds     [lo hi], finite, the run stops outside them; on a curve
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
