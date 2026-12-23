@@ -242,7 +242,7 @@ The app names `meth`, `dt` and `bound` in its notes and does not use them, since
 | `bndry`, `hom_bcs` | boundary value problems |
 | `sum(...)of(...)` | sums over an index |
 | `shift`, `del_shft` | variables picked by their position in the list |
-| `special`, `export`, `only`, `options` | network functions, values passed to a DLL, output selection and option files |
+| `special`, `export`, `options` | network functions, values passed to a DLL and option files |
 | `table` read from a file | tabulated data; a table given by a formula (`table h % 51 0 1 t^2`) works |
 
 The reader also stops with an error on these files:
@@ -251,6 +251,8 @@ The reader also stops with an error on these files:
 - A file that has both ODE lines (`x'=`) and map lines (`x(t+1)=`).
 - A file with `#include`. MATLAB passes the model to the engine as text, so the included file cannot be found. Paste its lines into the model instead.
 - A file with more than 100000 lines that hold a statement or a comment (ODE0079), or more than 2000000 tokens, counting each name, number, operator and comment line as one (ODE0080). Lines after `done` do not refuse the model. These limits bound the memory a load takes.
+
+An `only` line is read. It picks the columns of `TR.Output` that `simulate` returns, and `continuation` ignores it with a warning.
 
 Some lines load and do nothing. Active comments (lines that start with `"`) give the warning `phasecont:model:parseWarning`, and `set` blocks are ignored with no warning.
 
