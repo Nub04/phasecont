@@ -2313,7 +2313,8 @@ impl StmtParser<'_> {
             && !matches!(index, Index::Fixed { .. })
         {
             let message = format!(
-                "a function name cannot have an index; remove `{}`",
+                "a function name cannot have an index; write one function without `{}` and \
+                 pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
                 self.quote(index.span())
             );
             self.report(MALFORMED_STATEMENT, index.span(), message, None);

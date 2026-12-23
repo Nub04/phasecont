@@ -384,3 +384,14 @@ fn textbook_derivatives_get_a_hint() {
     let all = diags("y(t)=1\ndone\n");
     assert!(all.iter().all(|d| !d.message.contains("(t)`")), "{all:#?}");
 }
+
+#[test]
+fn a_function_array_is_refused_with_advice_that_loads() {
+    let all = diags("f[1..3](u)=u*[j]\nx[1..3]'=f[j](1)\ndone\n");
+    assert!(
+        all.iter()
+            .any(|d| d.message.contains("pass the index as an argument")),
+        "{all:#?}"
+    );
+    silent("f(u,j)=u*j\nx[1..3]'=f(1,[j])\ndone\n");
+}
