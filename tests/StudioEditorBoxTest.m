@@ -343,6 +343,22 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(label.Visible), "off");
         end
 
+        function aBeginnersSlipNamesWhatToType(testCase)
+            app = testCase.oscillator();
+            cases = { ...
+                "w = 2pi", "write * before pi, as in 2*pi"; ...
+                "w = 2 pi", "write * before pi, as in 2*pi"; ...
+                "w = 1,5", "a decimal takes a point, as in 1.5"; ...
+                "w = " + char(8722) + "1", "type a plain - for a minus"; ...
+                "w = 1,,c = 2", "line 1: an entry between two separators is empty"};
+            for k = 1:size(cases, 1)
+                app.setParameters(cases{k, 1});
+                testCase.verifyFalse(app.check(), cases{k, 1});
+                testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                    cases{k, 2}, cases{k, 1});
+            end
+        end
+
         % ---- warnings (26) ----
 
         function parserWarningsStandInTheListAndDoNotBlock(testCase)

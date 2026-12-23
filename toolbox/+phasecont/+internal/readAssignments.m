@@ -37,6 +37,10 @@ for k = 1:numel(lines)
             fail("an entry between two separators is empty");
         end
         if isempty(regexp(tok{at}, '^[A-Za-z_]', 'once'))
+            if at > 1 && strcmp(tok{at - 1}, ',') ...
+                    && ~isempty(regexp(tok{at}, '^\.?\d', 'once'))
+                fail("a decimal takes a point, as in 1.5");
+            end
             fail("a name is expected");
         end
         name = string(tok{at});
@@ -63,6 +67,9 @@ for k = 1:numel(lines)
         names(end+1, 1) = name; %#ok<AGROW>
         values(end+1, 1) = v; %#ok<AGROW>
         lineOf(end+1, 1) = numbers(k); %#ok<AGROW>
+        if peek("pi") && (at == n || ~strcmp(tok{at + 1}, '='))
+            fail("write * before pi, as in 2*pi");
+        end
         if peek(",") || peek(";")
             at = at + 1;
         elseif at <= n && (from(at) == to(at - 1) + 1 ...
@@ -152,6 +159,8 @@ end
             v = str2double(word);
         elseif ~isempty(regexp(word, '^[A-Za-z_]', 'once'))
             fail("""" + word + """ is not a number; only pi is known here");
+        elseif strcmp(word, char(8722))
+            fail("type a plain - for a minus");
         else
             fail("""" + word + """ is not expected");
         end
@@ -167,9 +176,12 @@ end
         if strlength(entry) > 60
             entry = extractBefore(entry, 58) + "...";
         end
+        if entry ~= ""
+            reason = "cannot read """ + entry + """: " + reason;
+        end
         phasecont.internal.displayError("phasecont:app:badAssignment", ...
-            "%s", sprintf("%s, line %d: cannot read ""%s"": %s. " + ...
+            "%s", sprintf("%s, line %d: %s. " + ...
             "Write numbers, + - * / ^, parentheses and pi, " + ...
-            "for example a = 2*pi/3.", label, numbers(k), entry, reason));
+            "for example a = 2*pi/3.", label, numbers(k), reason));
     end
 end
