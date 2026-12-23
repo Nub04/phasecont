@@ -7,6 +7,7 @@ use pc_ode::{Code, Diagnostic, FileId, MapLoader, Model, Severity, SourceMap, lo
 const FILE: FileId = FileId(0);
 const DONE_WITH_EQ: Code = Code(81);
 const XPPAUT_DROPS: Code = Code(82);
+const LINE_BREAK_CHAR: Code = Code(83);
 const POWER_AFTER_CMP: Code = Code(84);
 
 fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
@@ -276,6 +277,28 @@ fn the_reading_of_a_dropped_line_does_not_change() {
         };
         assert_eq!(strip(odd), strip(plain), "{odd}");
     }
+}
+
+// --- characters an editor can show as a line break (files-9) ---------
+
+#[test]
+fn a_line_separator_in_a_comment_warns() {
+    for c in ['\u{2028}', '\u{2029}', '\u{85}'] {
+        let src = format!("par a=1\n# old {c}par a=5\nx'=-a*x\ndone\n");
+        let d = one(&src, LINE_BREAK_CHAR);
+        assert!(
+            d.message.contains(&format!("U+{:04X}", u32::from(c))),
+            "{}",
+            d.message
+        );
+        assert!(!d.message.contains(c), "{}", d.message);
+        // After `done` nothing is read, so there is nothing to say.
+        without(&format!("x'=-x\ndone\n# {c}\n"), LINE_BREAK_CHAR);
+    }
+    without(
+        "# a caf\u{e9} \u{2014} comment\nx'=-x\ndone\n",
+        LINE_BREAK_CHAR,
+    );
 }
 
 // --- bytes of old files (SYN-8) --------------------------------------

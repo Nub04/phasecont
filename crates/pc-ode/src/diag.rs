@@ -486,6 +486,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a line or option that XPPAUT does not read and PhaseCont does",
     ),
+    // Lexer.
+    (
+        Code(83),
+        Severity::Warning,
+        "a comment holds a character that editors can show as a line break",
+    ),
     // Expression parser.
     (
         Code(84),
