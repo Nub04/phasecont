@@ -1,7 +1,10 @@
 //! Equilibrium branches: the EP problem over a model.
 
 use crate::branch::{Branch, Options, Point, StopReason};
-use crate::cycle::{nearest_pair_is_complex, pair_product, pair_product_scaled, shifted_product};
+use crate::cycle::{
+    nearest_pair_is_complex, pair_product, pair_product_scaled, shifted_product,
+    shifted_product_scaled,
+};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
@@ -216,7 +219,11 @@ impl Problem for EpProblem<'_> {
     }
 
     fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
-        (self.map && i == 1).then(|| pair_product_scaled(eigs))
+        match i {
+            0 if self.map => Some(shifted_product_scaled(eigs, 1.0)),
+            1 if self.map => Some(pair_product_scaled(eigs)),
+            _ => None,
+        }
     }
 
     /// A zero of `psi_NS` is an NS point only when the pair with product closest to 1 is

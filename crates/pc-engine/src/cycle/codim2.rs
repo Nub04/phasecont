@@ -42,6 +42,31 @@ pub(crate) fn shifted_product(mu: &[(f64, f64)], s: f64) -> f64 {
 const UP: f64 = f64::from_bits((1023 + 500) << 52);
 const DOWN: f64 = f64::from_bits((1023 - 500) << 52);
 
+/// Brings a running product back toward 1 by 2^500 once its larger part leaves
+/// [2^-500, 2^500], and counts that in `k`. Scaling by a power of two is exact.
+fn rescale(prod: &mut (f64, f64), k: &mut i32) {
+    let m = prod.0.abs().max(prod.1.abs());
+    if m > UP {
+        *prod = (prod.0 * DOWN, prod.1 * DOWN);
+        *k += 1;
+    } else if m < DOWN && m > 0.0 {
+        *prod = (prod.0 * UP, prod.1 * UP);
+        *k -= 1;
+    }
+}
+
+/// [`shifted_product`] as `(m, k)` with the value `m * 2^(500 k)`, so that the sign and the
+/// size stay known where the value itself underflows. `m` is 0 where a factor is 0.
+pub(crate) fn shifted_product_scaled(mu: &[(f64, f64)], s: f64) -> (f64, i32) {
+    let mut prod = (1.0, 0.0);
+    let mut k: i32 = 0;
+    for m in mu {
+        prod = cmul(prod, (m.0 + s, m.1));
+        rescale(&mut prod, &mut k);
+    }
+    (prod.0, k)
+}
+
 /// `m * 2^(500 k)`, saturating to a signed infinity or zero. Three factors of 2^500 are
 /// enough to reach either.
 pub(crate) fn times_two_500(m: f64, k: i32) -> f64 {
@@ -75,14 +100,7 @@ pub(crate) fn pair_product_scaled(mu: &[(f64, f64)]) -> (f64, i32) {
         for j in i + 1..mu.len() {
             let q = cmul(mu[i], mu[j]);
             prod = cmul(prod, (q.0 - 1.0, q.1));
-            let m = prod.0.abs().max(prod.1.abs());
-            if m > UP {
-                prod = (prod.0 * DOWN, prod.1 * DOWN);
-                k += 1;
-            } else if m < DOWN && m > 0.0 {
-                prod = (prod.0 * UP, prod.1 * UP);
-                k -= 1;
-            }
+            rescale(&mut prod, &mut k);
         }
     }
     (prod.0, k)
@@ -162,6 +180,25 @@ pub(crate) fn rest_product(mu: &[(f64, f64)], s: f64) -> f64 {
     }
 }
 
+/// [`rest_product`] as `(m, k)`, see [`shifted_product_scaled`].
+pub(crate) fn rest_product_scaled(mu: &[(f64, f64)], s: f64) -> (f64, i32) {
+    if mu.is_empty() {
+        (f64::NAN, 0)
+    } else {
+        shifted_product_scaled(mu, s)
+    }
+}
+
+/// PD and NS of a cycle branch, codim-2 tests 1 and 2, as `(m, k)`: the products over the
+/// nontrivial multipliers. `None` for LPC, which is no product.
+pub(crate) fn cycle_branch_scaled(i: usize, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+    match i {
+        1 => Some(shifted_product_scaled(&nontrivial(eigs), 1.0)),
+        2 => Some(pair_product_scaled(&nontrivial(eigs))),
+        _ => None,
+    }
+}
+
 /// LPPD = prod(mu + 1), LPNS = prod(mu_i mu_j - 1), the coefficient b of the fold (CPC)
 /// and R1 = prod(mu - 1) over the multipliers of an LPC point other than the double
 /// multiplier 1. The products are NaN without multipliers to test, and `coeff` is NaN
@@ -176,9 +213,14 @@ pub(super) fn lpc_curve_tests(eigs: &[(f64, f64)], coeff: f64) -> Vec<f64> {
     ]
 }
 
-/// LPNS of [`lpc_curve_tests`] as `(m, k)`, see [`pair_product_scaled`].
+/// The products of [`lpc_curve_tests`], LPPD, LPNS and R1, as `(m, k)`; `None` for CPC.
 pub(super) fn lpc_curve_scaled(i: usize, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
-    (i == 1).then(|| pair_product_scaled(&lpc_rest(eigs)))
+    match i {
+        0 => Some(rest_product_scaled(&lpc_rest(eigs), 1.0)),
+        1 => Some(pair_product_scaled(&lpc_rest(eigs))),
+        3 => Some(rest_product_scaled(&lpc_rest(eigs), -1.0)),
+        _ => None,
+    }
 }
 
 /// The label of a zero of LPC curve test `i`. A zero of LPNS from a real pair of product
@@ -204,9 +246,14 @@ pub(super) fn pd_curve_tests(eigs: &[(f64, f64)], coeff: f64) -> Vec<f64> {
     ]
 }
 
-/// PDNS of [`pd_curve_tests`] as `(m, k)`, see [`pair_product_scaled`].
+/// The products of [`pd_curve_tests`], LPPD, PDNS and R2, as `(m, k)`; `None` for GPD.
 pub(super) fn pd_curve_scaled(i: usize, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
-    (i == 1).then(|| pair_product_scaled(&pd_rest(eigs)))
+    match i {
+        0 => Some(rest_product_scaled(&pd_rest(eigs), -1.0)),
+        1 => Some(pair_product_scaled(&pd_rest(eigs))),
+        3 => Some(rest_product_scaled(&pd_rest(eigs), 1.0)),
+        _ => None,
+    }
 }
 
 /// The label of a zero of PD curve test `i`. A zero of PDNS from a real pair of product 1
@@ -233,6 +280,16 @@ pub(super) fn ns_curve_tests(kappa: f64, eigs: &[(f64, f64)], coeff: f64) -> Vec
         rest_product(&mu, 1.0),
         coeff,
     ]
+}
+
+/// LPNS and PDNS of [`ns_curve_tests`], tests 4 and 5, as `(m, k)`; `None` for the others.
+pub(super) fn ns_curve_scaled(i: usize, kappa: f64, eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
+    let s = match i {
+        4 => -1.0,
+        5 => 1.0,
+        _ => return None,
+    };
+    Some(rest_product_scaled(&ns_rest(kappa, eigs), s))
 }
 
 /// The label of a zero of NS curve test `i`. Each zero is the bifurcation it names.
@@ -536,5 +593,64 @@ mod tests {
             (0.2, 0.0)
         ]));
         assert!(!nearest_pair_is_complex(&[(0.5, 0.0)]));
+    }
+
+    /// Every product test has a scaled twin, over the same multipliers, with the same sign.
+    #[test]
+    fn scaled_products_match_the_stored_tests() {
+        let kappa = 0.3;
+        let eigs = [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            polar(1.0, f64::acos(kappa)),
+            polar(1.0, -f64::acos(kappa)),
+            (1.0, 0.0),
+            (0.4, 0.0),
+            polar(1.3, 0.8),
+            polar(1.3, -0.8),
+            (-0.7, 0.0),
+        ];
+        let check = |name: &str, tests: &[f64], scaled: &dyn Fn(usize) -> Option<(f64, i32)>| {
+            for (i, &t) in tests.iter().enumerate() {
+                if let Some((m, k)) = scaled(i) {
+                    let v = times_two_500(m, k);
+                    assert!(
+                        (v - t).abs() <= 1e-12 * t.abs(),
+                        "{name} {i}: {v} against {t}"
+                    );
+                }
+            }
+        };
+        let cycle = [
+            0.0,
+            shifted_product(&nontrivial(&eigs), 1.0),
+            pair_product(&nontrivial(&eigs)),
+        ];
+        check("cycle", &cycle, &|i| cycle_branch_scaled(i, &eigs));
+        check("lpc", &lpc_curve_tests(&eigs, 0.0), &|i| {
+            lpc_curve_scaled(i, &eigs)
+        });
+        check("pd", &pd_curve_tests(&eigs, 0.0), &|i| {
+            pd_curve_scaled(i, &eigs)
+        });
+        check("ns", &ns_curve_tests(kappa, &eigs, 0.0), &|i| {
+            ns_curve_scaled(i, kappa, &eigs)
+        });
+        let slots = |f: &dyn Fn(usize) -> Option<(f64, i32)>| -> Vec<usize> {
+            (0..7).filter(|&i| f(i).is_some()).collect()
+        };
+        assert_eq!(slots(&|i| cycle_branch_scaled(i, &eigs)), [1, 2]);
+        assert_eq!(slots(&|i| lpc_curve_scaled(i, &eigs)), [0, 1, 3]);
+        assert_eq!(slots(&|i| pd_curve_scaled(i, &eigs)), [0, 1, 3]);
+        assert_eq!(slots(&|i| ns_curve_scaled(i, kappa, &eigs)), [4, 5]);
+        // 80 factors of 1e-6 and one negative one are about -1e-480.
+        let mut mu = vec![(-0.999999, 0.0); 80];
+        mu.push((-1.5, 0.0));
+        assert_eq!(shifted_product(&mu, 1.0), 0.0);
+        let (m, k) = shifted_product_scaled(&mu, 1.0);
+        assert!(m < 0.0 && k < -2, "{m:e} {k}");
+        // A factor that is exactly 0 gives an exact 0.
+        mu[0] = (-1.0, 0.0);
+        assert_eq!(shifted_product_scaled(&mu, 1.0).0, 0.0);
     }
 }

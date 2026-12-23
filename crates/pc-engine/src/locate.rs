@@ -7,11 +7,11 @@
 //! `x_k + s h v_k`, and the tangent and psi_BP at it use the border `v_k`, as at the
 //! accepted point k+1. The values at s = 0 and s = 1 are the stored test values, except
 //! for H, where every value is the plain product scaled by its modulus at point k
-//! (`psi_h_relative`), and for a long product that underflowed to 0 or to a subnormal at an
-//! end of the step, where both ends and every trial use the product in units of a power of
-//! two (`Problem::codim2_scaled`). A zero of an equilibrium test found here is not refined; the
-//! defining
-//! systems of Task 8 do that. A zero of a codim-2 test is polished by Newton's method along
+//! (`psi_h_relative`), and for a long product over the multipliers (PD, NS and the curve tests
+//! built the same way) that underflowed to 0 or to a subnormal at an end of the step, where
+//! both ends and every trial use the product in units of a power of two
+//! (`Problem::codim2_scaled`). A zero of an equilibrium test found here is not refined; the
+//! defining systems of Task 8 do that. A zero of a codim-2 test is polished by Newton's method along
 //! the curve (`refine_zero`) and flagged `refined` when that converges.
 
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};

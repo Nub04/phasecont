@@ -22,7 +22,7 @@
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
 use super::codim2::{
-    nearest_pair_is_complex, nontrivial, pair_product, pair_product_scaled, shifted_product,
+    cycle_branch_scaled, nearest_pair_is_complex, nontrivial, pair_product, shifted_product,
 };
 use super::mesh;
 use super::normal::{CycleBifurcation, normal_form};
@@ -956,7 +956,7 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
-        (i == 2).then(|| pair_product_scaled(&nontrivial(eigs)))
+        cycle_branch_scaled(i, eigs)
     }
 
     /// The NS product also vanishes when two real multipliers have product 1, a neutral

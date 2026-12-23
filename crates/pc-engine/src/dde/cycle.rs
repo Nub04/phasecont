@@ -21,8 +21,9 @@ use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, summarize};
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
-    CYCLE_LABELS, CollocationBasis, NCOL_RANGE, interpolate, nearest_pair_is_complex, new_mesh,
-    nontrivial, pair_product, pair_product_scaled, phase_row, shifted_product, try_zeros,
+    CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
+    nearest_pair_is_complex, new_mesh, nontrivial, pair_product, phase_row, shifted_product,
+    try_zeros,
 };
 use crate::error::EngineError;
 use crate::model::DdeModel;
@@ -559,7 +560,7 @@ impl Problem for DdeCycleProblem<'_> {
     }
 
     fn codim2_scaled(&self, i: usize, _x: &[f64], eigs: &[(f64, f64)]) -> Option<(f64, i32)> {
-        (i == 2).then(|| pair_product_scaled(&nontrivial(eigs)))
+        cycle_branch_scaled(i, eigs)
     }
 
     /// The NS product also vanishes when two real multipliers have product 1; the zero is an
