@@ -367,3 +367,20 @@ fn a_percent_comment_gets_a_hint() {
         "{all:#?}"
     );
 }
+
+#[test]
+fn textbook_derivatives_get_a_hint() {
+    for (line, hint) in [
+        ("y'(t)=-y", "without `(t)`"),
+        ("y''=-y", "two first-order equations"),
+        ("dy(t)/dt=-y", "without `(t)`"),
+    ] {
+        let all = diags(&format!("{line}\ndone\n"));
+        assert!(
+            all.iter().any(|d| d.message.contains(hint)),
+            "{line}: {all:#?}"
+        );
+    }
+    let all = diags("y(t)=1\ndone\n");
+    assert!(all.iter().all(|d| !d.message.contains("(t)`")), "{all:#?}");
+}

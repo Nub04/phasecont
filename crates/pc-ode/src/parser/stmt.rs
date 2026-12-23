@@ -2063,7 +2063,11 @@ impl StmtParser<'_> {
         match self.kind(0) {
             TokenKind::Quote => {
                 self.advance();
+                let hint = self.derivative_hint();
                 if !self.expect_eq(&format!("{}'", name.text)) {
+                    if let (Some(hint), Some(d)) = (hint, self.diags.last_mut()) {
+                        d.message.push_str(hint);
+                    }
                     self.skip_line();
                     return None;
                 }
@@ -2104,6 +2108,24 @@ impl StmtParser<'_> {
                 self.pos = self.line_start(self.pos);
                 self.unrecognized()
             }
+        }
+    }
+
+    /// What to write instead of `x'(t)` or `x''`, when the token after `x'`
+    /// starts one of them.
+    fn derivative_hint(&self) -> Option<&'static str> {
+        if *self.kind(0) == TokenKind::Quote {
+            Some(
+                "; for a second derivative write two first-order equations, such as `x'=v` \
+                 and `v'=...`",
+            )
+        } else if *self.kind(0) == TokenKind::LParen
+            && self.name_is(1, "t")
+            && *self.kind(2) == TokenKind::RParen
+        {
+            Some("; write the equation without `(t)`, as in `x'=...`")
+        } else {
+            None
         }
     }
 
@@ -2235,8 +2257,19 @@ impl StmtParser<'_> {
         }
         // `x(t)`: a Volterra equation.
         if is_t(self, 1) && close(self, 2) {
+            // `dx(t)/dt` is how a textbook writes `x'`.
+            let derivative = name.key().starts_with('d')
+                && name.key().len() > 1
+                && *self.kind(3) == TokenKind::Slash
+                && self.name_is(4, "dt");
             self.pos = self.line_start(self.pos);
-            return Some(self.unsupported(Unsupported::Volterra));
+            let stmt = self.unsupported(Unsupported::Volterra);
+            if derivative && let Some(d) = self.diags.last_mut() {
+                d.message.push_str(
+                    "; for a differential equation write it without `(t)`, as in `dx/dt=...`",
+                );
+            }
+            return Some(stmt);
         }
         // `f(a,b)`
         let open = self.pos;
