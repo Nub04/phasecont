@@ -194,6 +194,7 @@ classdef ModelEditor < handle
                     continue
                 end
                 app.Ui.(given(k)).Data = tableData(t, cols{k}, given(k));
+                app.hideTableNote();
             end
         end
 
@@ -604,6 +605,13 @@ classdef ModelEditor < handle
             ui.TableGrid.RowHeight(4) = rows;
         end
 
+        function hideTableNote(app)
+            % A row is there to type into or filled: the Table tab is not
+            % empty any more.
+            app.Ui.TableNote.Visible = "off";
+            app.Ui.TableGrid.RowHeight(4) = {0};
+        end
+
         function showDiagnostics(app, hint)
             % The list, and under it the hint or the one problem in full: a
             % list line does not wrap, so its end can be out of sight.
@@ -903,9 +911,7 @@ classdef ModelEditor < handle
                 end
             end
             app.Ui.(key).Data = [data; blank];
-            % A row is there to type into: the tab is not empty any more.
-            app.Ui.TableNote.Visible = "off";
-            app.Ui.TableGrid.RowHeight(4) = {0};
+            app.hideTableNote();
         end
 
         function onDeleteRow(app, key)

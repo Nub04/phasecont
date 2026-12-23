@@ -436,6 +436,13 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             add = findobj(ed.Figure, "Type", "uibutton", "Text", "Add row");
             add(1).ButtonPushedFcn(add(1), []);
             testCase.verifyEqual(string(note.Visible), "off");
+            % setTable fills it too.
+            ed.selectTab("Equations");
+            ed.setEquations(["x' = -y"; "y' = x"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(string(note.Visible), "on");
+            ed.setTable(Params = table("a", 1, VariableNames = ["Name" "Value"]));
+            testCase.verifyEqual(string(note.Visible), "off");
         end
 
         % ---- room (10, 33) ----
