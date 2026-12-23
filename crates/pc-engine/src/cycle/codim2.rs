@@ -106,6 +106,33 @@ pub(crate) fn pair_product_scaled(mu: &[(f64, f64)]) -> (f64, i32) {
     (prod.0, k)
 }
 
+/// The factors `mu_i mu_j - 1` of the pair product, over i < j.
+pub(crate) fn pair_factors(mu: &[(f64, f64)]) -> impl Iterator<Item = (f64, f64)> + '_ {
+    (0..mu.len()).flat_map(move |i| {
+        mu[i + 1..].iter().map(move |&m| {
+            let q = cmul(mu[i], m);
+            (q.0 - 1.0, q.1)
+        })
+    })
+}
+
+/// Splits the factors of a product test into those of modulus at most `tol`, which it counts,
+/// and the others. For those it returns the `m` of [`shifted_product_scaled`] form, which has
+/// the sign of their product also where the product itself would underflow.
+pub(crate) fn split_factors(factors: impl Iterator<Item = (f64, f64)>, tol: f64) -> (usize, f64) {
+    let (mut near, mut k) = (0, 0);
+    let mut rest = (1.0, 0.0);
+    for f in factors {
+        if f.0 * f.0 + f.1 * f.1 <= tol * tol {
+            near += 1;
+        } else {
+            rest = cmul(rest, f);
+            rescale(&mut rest, &mut k);
+        }
+    }
+    (near, rest.0)
+}
+
 /// The indices `(a, b)`, `a < b`, of the pair of `mu` whose product is closest to 1, the
 /// first such pair on a tie; `None` for fewer than two multipliers.
 pub(crate) fn nearest_pair(mu: &[(f64, f64)]) -> Option<(usize, usize)> {

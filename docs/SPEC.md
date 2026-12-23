@@ -2178,6 +2178,7 @@ The model interface gains `map_residual()`, false by default and true for the ad
 - ψ_H is not computed: a map has no Hopf points.
 - An NS zero gets the label `NS` only when the pair whose product is nearest to 1 is complex, the rule of Section 8 for cycle multipliers. A real pair with product 1 is a neutral saddle and gives no special and no warning.
 - PD and NS are located like the codim-2 tests of Section 6: the Illinois search of Section 5, then Newton along the branch, with the same `refined` flag and accuracy (10^-10 when refined, 10^-8 when not), the same pole guard and the same warning for a dropped bracket. They skip the bordered systems of `refine_special`, which refines LP, BP and H only. The first-point rule of Section 8a applies.
+- On this branch a PD or NS bracket is dropped without a warning when multipliers with |μ + 1| ≤ 10^-12 (pairs with |μ_i μ_j - 1| ≤ 10^-12) sit there at both ends of the step, in the same number, and the product of the other factors keeps its sign (`SITTING_TOL` in `ep.rs`; cycle branches and curves have no such rule). So a multiplier fixed at -1, or a neutral pair held on the circle, gives no PD or NS; a double multiplier at -1, whose rounding error is near 10^-8, is not covered.
 
 **Normal form coefficients.** With A = F_x and F(x + ξ) = F(x) + Aξ + ½B(ξ, ξ) + (1/6)C(ξ, ξ, ξ) + ..., and ⟨u, v⟩ = conj(u)ᵀv:
 - LP: the coefficient of Section 6 computed on G. G and F have the same B and C, and the null vectors of G_x are those of A - I, so it is the fold coefficient of the map.

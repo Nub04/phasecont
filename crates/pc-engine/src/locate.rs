@@ -11,8 +11,8 @@
 //! built the same way) that underflowed to 0 or to a subnormal at an end of the step, where
 //! both ends and every trial use the product in units of a power of two
 //! (`Problem::codim2_scaled`). A zero of an equilibrium test found here is not refined; the
-//! defining systems of Task 8 do that. A zero of a codim-2 test is polished by Newton's method along
-//! the curve (`refine_zero`) and flagged `refined` when that converges.
+//! defining systems of Task 8 do that. A zero of a codim-2 test is polished by Newton's
+//! method along the curve (`refine_zero`) and flagged `refined` when that converges.
 
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
@@ -514,9 +514,14 @@ fn detect_inner(
         // coefficient of a model that has none is zero on the whole curve.
         // A problem can refuse a codim-2 bracket by its values (`Problem::crossing_ok`), which
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
-        // index and is not asked about the LP, BP and H slots.
+        // index and is not asked about the LP, BP and H slots. `Problem::noise_bracket` does the
+        // same from the eigenvalues at both ends.
         let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
-        if t >= 3 && bracket && !p.crossing_ok(t - 3, stored.0, stored.1) {
+        if t >= 3
+            && bracket
+            && (!p.crossing_ok(t - 3, stored.0, stored.1)
+                || p.noise_bracket(t - 3, &pk.eigenvalues, &pk1.eigenvalues))
+        {
             continue;
         }
         if k == 0
