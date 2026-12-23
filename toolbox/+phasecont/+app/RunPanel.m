@@ -235,6 +235,7 @@ classdef RunPanel < handle
             obj.buildDiagram(host);
             obj.refreshViews();
             obj.refreshControls();
+            obj.showSeed();
         end
 
         % ---- the seed ----
@@ -2195,8 +2196,14 @@ classdef RunPanel < handle
                 % down), steps of one label height further up.
                 tries = [1 1 0; 1 -1 0; -1 1 0; -1 -1 0; ones(8, 2) (1:8).'];
                 for c = tries.'
-                    x0 = (at(1) + c(1) * at(3)) * sx;
-                    y0 = (at(2) + c(2) * at(4)) * sy + c(3) * tall;
+                    off = [at(3) * sx, at(4) * sy];
+                    if ~isequal(c, [1; 1; 0]) && sx ~= 1
+                        % A moved label stays clear of the ring of the
+                        % seed, which can sit on the same point.
+                        off = max(off, [9 12]);
+                    end
+                    x0 = at(1) * sx + c(1) * off(1);
+                    y0 = at(2) * sy + c(2) * off(2) + c(3) * tall;
                     box = [x0 - wide * (c(1) < 0), x0 + wide * (c(1) > 0), ...
                         y0 - tall * (c(2) < 0), y0 + tall * (c(2) > 0)];
                     free = isempty(placed) || all(box(2) <= placed(:, 1) | box(1) >= placed(:, 2) ...

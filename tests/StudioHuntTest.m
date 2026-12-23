@@ -140,6 +140,7 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             b = testCase.one(st, "pc-run-start");
             testCase.verifyEqual(string(b.Enable), "off");
             testCase.verifySubstring(string(b.Tooltip), "uses t");
+            testCase.verifySubstring(string(testCase.one(st, "pc-run-seed").Text), "uses t");
             testCase.verifySubstring(st.Status, "A bifurcation run needs");
             testCase.verifyError(@() st.Runner.start(), "phasecont:app:noSeed");
             [st, p] = testCase.open(["x' = y"; "y' = -x - y"; "init x=1,y=0"]);
