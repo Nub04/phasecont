@@ -215,7 +215,8 @@ else
     if isempty(vnames)
         k = size(box, 1);
         if k > n
-            error(bad, "Window has %d rows but the model has %d variables.", k, n);
+            error(bad, "Window has %d rows but the model has %s.", k, ...
+                counted(n, "variable", "variables"));
         end
         vnames = vars(1:k).';
     else
@@ -225,7 +226,12 @@ else
 end
 k = numel(vnames);
 if k < 1 || size(box, 1) ~= k
-    error(bad, "Window has %d rows but %d variables are named.", size(box, 1), k);
+    verb = " are named.";
+    if k == 1
+        verb = " is named.";
+    end
+    error(bad, "Window has %s but %s", counted(size(box, 1), "row", "rows"), ...
+        counted(k, "variable", "variables") + verb);
 end
 [tf, free] = ismember(vnames, vars);
 if ~all(tf)
@@ -258,7 +264,8 @@ if isempty(at)
     at(lack) = 0;
 else
     if ~(isnumeric(at) && isreal(at) && numel(at) == n && all(isfinite(at)))
-        error(bad, "At must be a finite real vector with %d entries, one per variable.", n);
+        error(bad, "At must be a finite real vector with %s, one per variable.", ...
+            counted(n, "entry", "entries"));
     end
 end
 at = double(at(:));
@@ -313,4 +320,13 @@ else
     g = 2;
 end
 g = repmat(g, 1, k);
+end
+
+function text = counted(n, one, many)
+% N with its noun, as "1 variable" or "2 variables".
+if n == 1
+    text = "1 " + one;
+else
+    text = n + " " + many;
+end
 end

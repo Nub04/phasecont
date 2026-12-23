@@ -56,7 +56,13 @@ hcurve = phasecont.continuation(m, hopf(1), Type = "H", Free = ["I" "phi"], ...
     Bounds = [0.02 0.06], Hmax = 0.5, MaxNewton = 15, MaxSteps = 200, Plot = false);
 
 % One trajectory at I = 100, which ends on the stable cycle.
+% The @ lines of the model file set up the phase plane. simulate reads none
+% of them and takes its time span here, so its warning about them is off
+% for this one call.
+before = warning("off", "phasecont:simulate:ignoredOption");
+restore = onCleanup(@() warning(before));
 tr = phasecont.simulate(m, [-20 0.1], [0 300], Params = struct(I = 100, phi = 0.04));
+clear restore
 
 save(phasecont.Session(m, {ep, lc, lpc, hcurve, tr}), options.File);
 fprintf("Saved %s\n", options.File);

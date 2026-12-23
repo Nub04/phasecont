@@ -19,12 +19,20 @@ function brs = continuationBatch(jobs, options)
 %   message. Ctrl+C cancels every live run. Plot cannot be used in a batch;
 %   plot each branch after the batch returns.
 %
+%   The warnings phasecont:continuation:notHopf and
+%   phasecont:continuation:startOutsideBounds (see phasecont.continuation)
+%   come once each, after all runs have ended. The text says how many runs
+%   have the warning, names the first eight and describes the first.
+%
 %   Example:
-%     m = phasecont.Model("brusselator.ode");
-%     eq = phasecont.equilibrium(m, [1 1.2]);
+%     % Both directions of one branch of the Brusselator.
+%     m = phasecont.Model.fromEquations( ...
+%         ["x' = a - (b + 1)*x + x^2*y" "y' = b*x - x^2*y"], ...
+%         Params = struct(a = 1, b = 1.5), Init = struct(x = 1, y = 1.5));
+%     eq = phasecont.equilibrium(m, [1 1.5]);
 %     brs = phasecont.continuationBatch({
-%         {m, eq, "Free", "b", "Direction", 1}
-%         {m, eq, "Free", "b", "Direction", -1}});
+%         {m, eq, "Free", "b", "Direction",  1, "Bounds", [0.5 3]}
+%         {m, eq, "Free", "b", "Direction", -1, "Bounds", [0.5 3]}});
 %
 %   See also phasecont.continuation.
 arguments
@@ -62,6 +70,8 @@ for k = 1:nj
         throwInJob(k, err);
     end
 end
+phasecont.internal.warnStart(cellfun(@(b) b(1:min(end, 1)), brs, UniformOutput = false), ...
+    cellfun(@(j) j.Bounds, prepared, UniformOutput = false), true);
 
     function runFailed(k, err)
         try

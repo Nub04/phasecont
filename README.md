@@ -83,20 +83,35 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
    ```
 
    Until a plane is open, the Run, Ensemble and Fit tabs hold a note. The commands `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` open the same window on their own panel.
-4. Work in the plane and the Points list. The plane draws the direction field, the nullclines and the trajectories you start with a click. The window finds the equilibria in the plane by itself, marks each with its type and lists them in Points. The 3D tab shows three variables, and Pop out copies the view into a plain figure. Change a parameter in the Parameters panel and the search runs again.
-5. Run a continuation and read the diagram. Pick a row of the Points list, choose the curve type, the free parameter, From, To and Steps in the Run tab and press Start. MATLAB stays free: the branch is drawn while it runs, stable parts solid, unstable parts dashed, with its special points labeled. Cancel keeps the points so far. A labeled point offers its valid curve types (for example an H point offers LC, and a BP point offers its switch). Click a point of the diagram to move the plane to that parameter value and state. Two-parameter curves (LP, H, LPC, PD, NS, HOM) are drawn in a parameter plane that you choose in the view box next to Clear.
-6. Run an ensemble. The Ensemble tab starts a grid of start states over the plane window (10 per axis at first), without blocking MATLAB, and draws the end states or the trajectories in the plane, with a table by status.
-7. Fit parameters. The Fit tab takes data from a file or a workspace variable, the parameters to fit and their starts, and draws the fitted trajectory in the plane. It calls `phasecont.fit`.
-8. Change the coordinates. The Coordinates list in the plane controls reads a model written in polar, cylindrical or spherical coordinates, and the Grid list draws guide rings and spokes on any model. The Ensemble panel works in these planes: its start grid covers the display window, and points that cannot be mapped back to model coordinates are dropped and counted in the status line.
-9. Save a session. Save session writes the plane runs and the branches of the diagram to a `.json` file, Open loads one, and Replay runs a session file again and compares the result. From a script:
 
-   ```matlab
-   app.saveSession("ml.pcsession.json");
-   app.openSession("ml.pcsession.json");
-   res = app.replaySession("ml.pcsession.json");
-   ```
+   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open with no arrows, no nullclines and no opening run; a session shows the runs that it holds. Press Nullclines, Arrows or Run to add them.
+4. Work in the plane. A click in the plot starts a run from that point. The buttons above the plot act on it:
+   - Nullclines and Arrows draw the nullclines and the direction field.
+   - Backward makes runs go both ways in time.
+   - Fill starts 16 runs from a 4 by 4 grid inside the window.
+   - Clear removes the runs and points.
+   - Reset puts back the parameters, start values, T, window and direction the model opened with and draws the opening picture again. Branches in the diagram stay.
+   - Fit sets the window to the runs and equilibria on screen.
+   - More opens the settings: the axes, T, the direction, what a click does, the window, the z axis, the coordinates, the grid and "Find equilibria".
 
-10. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
+   The row under the plot holds the start values of the plotted variables, Run, and T with buttons that halve and double it. The other variables are in the Slice table. Changing T computes the runs on screen again.
+5. Move values with the sliders. The rows under the buttons move a parameter, an initial value or T while the plot follows, and "+" adds up to three. The Diagram button on a parameter row follows an equilibrium in that parameter over the range of the slider, both ways, and shows the diagram. With more than one equilibrium, pick one in Points first. "+ Case" stores the present parameter values as a button that sets them again. A right click on the button renames, replaces or deletes the case.
+6. Read the points. The window finds the equilibria in the plane by itself, names them P1, P2 and so on, marks each with its type and lists them in Points. Change a parameter in the Parameters panel and the runs and the search are computed again. For a model with two variables that does not use t, the T-D tab gives the trace T, the determinant D and T^2 - 4D of each point and marks it on the trace-determinant plot. The "Closed orbits" tab tests a gradient system, a Lyapunov function, a Dulac function or a trapping region at samples of a rectangle, as `phasecont.closedOrbitChecks` does. Samples are not a proof. The line under the plot says what the colors and marks mean.
+
+   The Time tab draws the variables of the runs against t. An ODE with one variable opens there, and its 2D tab draws the phase line. For three or more variables, pick a z axis under More to use the 3D tab. Pop out copies the view into a plain figure.
+7. Run a continuation and read the diagram. Pick a row of the Points list, choose the curve type, the free parameter, From, To and Steps in the Run tab and press Start. MATLAB stays free: the branch is drawn while it runs, stable parts solid, unstable parts dashed, with its special points labeled. Cancel keeps the points so far. A labeled point offers its valid curve types (for example an H point offers LC, and a BP point offers its switch). Click a point of the diagram to move the plane to that parameter value and state. Two-parameter curves (LP, H, LPC, PD, NS, HOM) are drawn in a parameter plane that you choose in the view box next to Clear.
+8. Run an ensemble. The Ensemble tab starts a grid of start states over the plane window (10 per axis at first), without blocking MATLAB, and draws the end states or the trajectories in the plane, with a table by status.
+9. Fit parameters. The Fit tab takes data from a file or a workspace variable, the parameters to fit and their starts, and draws the fitted trajectory in the plane. It calls `phasecont.fit`.
+10. Change the coordinates. The Coordinates list under More reads a model written in polar, cylindrical or spherical coordinates, and the Grid list draws guide rings and spokes on any model. The Ensemble panel works in these planes: its start grid covers the display window, and points that cannot be mapped back to model coordinates are dropped and counted in the status line.
+11. Save a session. Save session writes the plane runs, the cases and the branches of the diagram to a `.json` file, Open loads one, and Replay runs a session file again and compares the result. From a script:
+
+    ```matlab
+    app.saveSession("ml.pcsession.json");
+    app.openSession("ml.pcsession.json");
+    res = app.replaySession("ml.pcsession.json");
+    ```
+
+12. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
 
 One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. `delete(app)` or the close button frees the window.
 
@@ -132,7 +147,7 @@ lp = br.points("LP");                              % the fold at a = 0, x = 0
 lp.Data.coefficient                                % the normal form coefficient, 1
 ```
 
-`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options.
+`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options. `continuation` warns in two cases: the point given as a Hopf point for cycles of an ODE model is not one (`phasecont:continuation:notHopf`), or the start lies outside `Bounds` and the branch has one point (`phasecont:continuation:startOutsideBounds`).
 
 To run independent curves at the same time, pass each one as a cell of `continuation` arguments. Each job runs on its own engine thread, and the results come back in input order with the same bits as the calls in turn:
 
@@ -142,6 +157,8 @@ brs = phasecont.continuationBatch({
     {m, eq, "Free", "a", "Direction", -1, "Bounds", [-5 5]}});
 plot(brs{1}); hold on; plot(brs{2})
 ```
+
+A batch gives each of those two warnings once, after all its runs, and says how many runs have it and names them.
 
 `MaxConcurrent` caps the live runs and defaults to `maxNumCompThreads`. The ensemble and the cycle solver share one pool of worker threads, one per logical CPU. To use fewer, set `RAYON_NUM_THREADS` before you start MATLAB.
 
@@ -164,11 +181,13 @@ To find every equilibrium in a box, pass a matrix of starts, one per column. The
 raw.Group                                         % which Point each start reached, 0 if none
 ```
 
-You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned:
+You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned. The model above has one variable, and the calls below name two, so they use a second model:
 
 ```matlab
-pts = phasecont.equilibria(m, Window = [-3 3 -1 1]);                  % x and y free
-pts = phasecont.equilibria(m, Window = struct("x", [-3 3]), At = [0; 2]);
+m2  = phasecont.Model.fromEquations(["x' = y" "y' = x - x^3 - 0.2*y"], ...
+          Params=struct(), Init=struct(x=0, y=0));
+pts = phasecont.equilibria(m2, Window = [-3 3 -1 1]);                 % x and y free
+pts = phasecont.equilibria(m2, Window = struct("x", [-3 3]), At = [0; 2]);  % starts have y = 2
 ```
 
 ## `@` options
@@ -177,7 +196,7 @@ PhaseCont reads only a few of the `@` options in an `.ode` file, and only in the
 
 - `xp` and `yp` pick the variables on the two axes.
 - `xlo`, `xhi`, `ylo` and `yhi` set the window.
-- `total` fills in the integration length T, or on a map the number of iterates N.
+- `total` fills in the integration length T, or on a map the number of iterates N. Without it the app runs an ODE with T = 20 and marks the box "(default)"; for a map you type N.
 
 The app names `meth`, `dt` and `bound` in its notes and does not use them, since it always integrates with the Dormand-Prince 5(4) pair. On a map it iterates one step at a time and names `dt`, `bound`, `bounds` and any `meth` that does not start with `d`. `simulate`, `equilibrium`, `continuation` and `ensemble` read no `@` options. The first `simulate` call on a model that sets any of them warns once with the ID `phasecont:simulate:ignoredOption` and names them, and the result is the same as without them. The one exception is a `meth` value that starts with `d`, such as `meth=discrete`, which makes the model a map (see below) and gives no warning. Set the solver with the `RelTol`, `AbsTol`, `MaxSteps` and `Hmax` options of `simulate` instead.
 
@@ -279,7 +298,7 @@ h = phasecont.cobweb(m, 0.1, 10);                 % 10 iterates from x = 0.1
 
 ## Models without an `.ode` file
 
-Every route below writes `.ode` text and builds the model from it, so sessions, continuation and the phase-plane app work the same way. Nothing is defaulted: a missing initial value or parameter value raises an error that names it.
+Every route below writes `.ode` text and builds the model from it, so sessions, continuation and the phase-plane app work the same way. In the calls below nothing is defaulted: a missing initial value or parameter value raises an error that names it. The model editor and the Model panel of Studio also take a model without initial values, and what needs one there asks for it by name.
 
 Equation text, with the parameters and initial values in structs:
 
@@ -296,7 +315,17 @@ params = table("c", 0.1, VariableNames=["Name" "Value"]);
 m = phasecont.Model.fromTable(States=states, Params=params);
 ```
 
-A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation:
+A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation.
+
+The calls below also read a function file. Save this as `pendulum.m` first:
+
+```matlab
+function dx = pendulum(t, x, p)
+dx = [x(2); -sin(x(1)) - p(1)*x(2)];
+end
+```
+
+Then run:
 
 ```matlab
 m = phasecont.Model.fromFunction(@(t, x, p) [x(2); -x(1) - p(1)*x(2)], ...
@@ -305,10 +334,40 @@ m = phasecont.Model.fromFile("pendulum.m", Init=[1; 0], Params=struct(c=0.1));
 
 k = 0.3;
 m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true);
-m.ParameterNames   % "k"
+m.Parameters   % "k"
 ```
 
-An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name:
+An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name. To try it, save this as `decay.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="decay">
+    <listOfCompartments>
+      <compartment id="cell" size="1" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="A" compartment="cell" initialConcentration="1"
+               hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="k" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="r1" reversible="false">
+        <listOfReactants>
+          <speciesReference species="A" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply><times/><ci>k</ci><ci>A</ci><ci>cell</ci></apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>
+```
 
 ```matlab
 m = phasecont.Model.fromFile("decay.xml");
@@ -332,7 +391,7 @@ r = phasecont.ensemble(m, linspace(0.1, 0.9, 1000), 3.7, [0 100 200], ...
         Backend="auto", Precision="single");
 ```
 
-The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), for OpenCL (NVIDIA, AMD and Intel) and for Metal (Apple GPUs, single precision only). The CUDA and OpenCL backends have run on an NVIDIA RTX 5060 (2026-11-07), and the OpenCL backend on an Intel Arc 140T (2026-11-08, again on 2026-11-10 through MATLAB and the command line tool). The self-test below passed on both in single and double precision. No AMD device has run. The Metal backend has run only on the virtual GPU of GitHub's hosted macOS runners (Apple silicon and Intel), on macOS 15 and 26, never on Apple hardware and never on macOS 14, which the Mac libraries also support, so a run on an AMD card or a Mac is the first real check. Run these in order:
+The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), for OpenCL (NVIDIA, AMD and Intel) and for Metal (Apple GPUs, single precision only). `Backend="auto"` takes the first of CUDA, OpenCL and Metal that has a device for the `Precision`, and the CPU when none has (on macOS: Metal, then OpenCL, then the CPU). A GPU that cannot compile the model is skipped with the warning `phasecont:ensemble:gpuSkipped`, and the next one runs it. A named `Backend` keeps the error. The CUDA and OpenCL backends have run on an NVIDIA RTX 5060 (2026-11-07), and the OpenCL backend on an Intel Arc 140T (2026-11-08, again on 2026-11-10 through MATLAB and the command line tool). The self-test below passed on both in single and double precision. No AMD device has run. The Metal backend has run only on the virtual GPU of GitHub's hosted macOS runners (Apple silicon and Intel), on macOS 15 and 26, never on Apple hardware and never on macOS 14, which the Mac libraries also support, so a run on an AMD card or a Mac is the first real check. Run these in order:
 
 1. List what the engine finds:
 
@@ -351,9 +410,12 @@ The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), 
 
    `s.Pass` is true when all four checks pass. The thresholds are the test's own and not a general accuracy claim.
 
-3. Run an ensemble and check a member in double precision. A single-precision result is labeled and is for screening. `refine` runs members again on the CPU in double precision, and only that result may feed continuation:
+3. Run an ensemble and check a member in double precision. A single-precision result is labeled and is for screening. `refine` runs members again on the CPU in double precision, and only that result may feed continuation. This takes a damped oscillator and 100 start states, one per column of `X0`:
 
    ```matlab
+   m  = phasecont.Model.fromEquations(["x' = y" "y' = -x - c*y"], ...
+            Params=struct(c=0.1), Init=struct(x=1, y=0));
+   X0 = [linspace(-2, 2, 100); zeros(1, 100)];
    r = phasecont.ensemble(m, X0, [], [0 50], Backend="auto", Precision="single", ...
            Rtol=1e-4, Atol=1e-6);
    r.Label

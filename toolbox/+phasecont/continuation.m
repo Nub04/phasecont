@@ -9,6 +9,16 @@ function br = continuation(m, start, options)
 %   BRS = phasecont.continuation(M, START, Free = "r", Switch = "BP1")
 %   follows the branch and then the branch that starts at its first branch
 %   point. BRS is a 1-by-2 array: the followed branch, then the switched one.
+%   START is an ordinary point of the first branch: a run cannot start at
+%   the BP itself, with Switch or without it. The switched branch starts at
+%   the BP and goes one way only. Direction picks that way: 1 takes the
+%   tangent that is positive in the free parameter, or, where the parameter
+%   does not change to first order (a pitchfork), positive in the first
+%   state that does, and -1 takes the opposite one. Direction also sets the
+%   way the first branch goes, so START lies where that Direction reaches
+%   the BP. On x' = a*x - x^3, the run on x = 0 with Direction = 1 from
+%   a = -1 gives the half x >= 0, and with Direction = -1 from a = 1 the
+%   half x <= 0.
 %
 %   C = phasecont.continuation(M, START, Type = "LP", Free = ["a" "b"])
 %   follows the curve of fold points through START, which must be an LP
@@ -241,9 +251,31 @@ function br = continuation(m, start, options)
 %                Data.values (logical scalar, default false); Type "H" of a
 %                delay model only
 %
-%   Options that are not given keep the engine defaults. If START is a
-%   special point (any label except "EP"), the run does not report that
-%   point again at its first step.
+%   Options that are not given keep the engine defaults, the same for every
+%   Type: H0 = 0.01, Hmin = 1e-8, Hmax = 0.1, MaxSteps = 1000, TolX = 1e-10,
+%   TolF = 1e-10, MaxNewton = 6, Direction = 1, no Bounds, and MeshAdapt = 3
+%   (0 for a delay "LC"). A run that ends because it took MaxSteps steps
+%   gives no warning; BR.Stop is "MaxSteps" then. A cycle run of an ODE
+%   from a Hopf point or a PD point leaves that point one way only:
+%   Direction is ignored there, and BR.Warnings says so when it is -1.
+%
+%   If START is a special point (any label except "EP"), the run does not
+%   report that point again at its first step.
+%
+%   Two warnings say that a run is likely not the one you meant. The Branch is
+%   the same with and without them, and phasecont.Run raises neither.
+%     phasecont:continuation:notHopf
+%                A cycle run of an ODE model from a Hopf point starts where
+%                the closest pair of eigenvalues has a real part larger in
+%                size than 1e-6 times max(omega, 1). The branch may belong to
+%                another point; start from an H point. BR.Warnings holds the
+%                same finding. A delay model has no such warning.
+%     phasecont:continuation:startOutsideBounds
+%                START lies outside Bounds and the run stopped on them at its
+%                first point (for cycles from a Hopf point that is the first
+%                orbit), so the branch has one point and BR.Stop is "Bounds".
+%                A START inside Bounds or on a bound is not reported, also
+%                when its run has one point.
 %
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
@@ -476,6 +508,12 @@ if isCurve
             "Free must name two different parameters for Type = ""%s"".", type);
     end
     free = reshape(free, 1, 2);
+    requireParameters(m);
+    if isscalar(m.Parameters)
+        error("phasecont:model:unknownParameter", ...
+            "Type = ""%s"" follows two parameters, but the model has 1 " + ...
+            "parameter (%s). Add a second one to the model.", type, m.Parameters);
+    end
     if ~all(ismember(free, m.Parameters))
         error("phasecont:model:unknownParameter", ...
             "Free must be two of: %s.", strjoin(m.Parameters, ", "));
@@ -486,6 +524,7 @@ if isCurve
             "Detect, Switch and Var do not apply to Type = ""%s"".", type);
     end
 elseif ~isscalar(free) || ~any(m.Parameters == free)
+    requireParameters(m);
     error("phasecont:model:unknownParameter", ...
         "Free must be one of: %s.", strjoin(m.Parameters, ", "));
 end
@@ -723,7 +762,7 @@ end
 lines = gobjects(1, 0);
 if prepareOnly
     br = struct("Model", m, "Problem", problem, "U0", u0, "P", p, ...
-        "Finish", @finish, "RunError", @runError);
+        "Bounds", options.Bounds, "Finish", @finish, "RunError", @runError);
     return
 end
 try
@@ -736,6 +775,9 @@ catch err
     runError(err);
 end
 br = finish(out);
+% Here and not in finish: continuationBatch warns once for all its jobs, and
+% phasecont.Run leaves the warnings on the Branch.
+phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
 
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected
@@ -977,7 +1019,7 @@ n = numel(m.Variables);
 np = numel(m.Parameters);
 if isa(start, "phasecont.Point")
     if ~isscalar(start)
-        error("phasecont:model:badStart", "START must be one Point.");
+        startCountError(start);
     end
     if ~isempty(start.Model) && start.Model ~= m
         error("phasecont:model:badStart", ...
@@ -1007,6 +1049,38 @@ else
     error("phasecont:model:badStart", ...
         "START must be a phasecont.Point or a real state vector.");
 end
+end
+
+function requireParameters(m)
+% A model without parameters has nothing that Free could name.
+if isempty(m.Parameters)
+    error("phasecont:model:unknownParameter", ...
+        "The model has no parameters, so there is nothing to follow. " + ...
+        "Write the value to vary as a parameter: a line par a=1 in an " + ...
+        ".ode file, or Params = struct(a = 1) in Model.fromEquations.");
+end
+end
+
+function startCountError(start)
+% The error of a START that holds no Point or more than one.
+if isempty(start)
+    phasecont.internal.displayError("phasecont:model:badStart", ...
+        "START must be one Point, got 0. BR.points(LABEL) is empty when " + ...
+        "the branch has no point with that label (labels are case " + ...
+        "sensitive, and [BR.Specials.Label] lists those of branch BR), " + ...
+        "and phasecont.equilibria gives an empty list when it finds no " + ...
+        "equilibrium.");
+end
+labels = strings(1, 0);
+for i = 1:min(numel(start), 8)
+    labels(i) = start(i).Label;
+end
+if numel(start) > 8
+    labels(end+1) = "...";
+end
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "START must be one Point, got %d (%s). Pick one of them, for example PTS(1).", ...
+    numel(start), join(labels, ", "));
 end
 
 function [u0, p, from, mesh, detected] = cycleStart(m, start, options, grid)

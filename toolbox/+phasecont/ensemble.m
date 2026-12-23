@@ -45,8 +45,12 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Backend     "auto" (default), "cpu", "cuda", "opencl" or "metal".
 %                 "auto" takes the first of CUDA, OpenCL, Metal and then the
 %                 CPU that has a device for the Precision. On macOS the
-%                 order is Metal, OpenCL and then the CPU. R.Label says
-%                 which one ran.
+%                 order is Metal, OpenCL and then the CPU. A GPU that cannot
+%                 compile the model is skipped with the warning
+%                 phasecont:ensemble:gpuSkipped, and the next device in that
+%                 order runs it. Other errors, such as a failed or timed out
+%                 launch, stay errors, and so does every error of a named
+%                 Backend. R.Label says which one ran.
 %     Device      index of the device within its backend, counting from 0, as
 %                 in phasecont.gpuDevices (default 0). Not with "auto".
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
@@ -62,7 +66,8 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 some GPUs. It works only with Backend "cuda" and Precision
 %                 "double"; anything else raises
 %                 phasecont:ensemble:fastMathBackend, including a Backend
-%                 "auto" that picks another device. Every such run warns with
+%                 "auto" that picks another device. With FastMath "auto"
+%                 skips to CUDA devices only. Every such run warns with
 %                 phasecont:ensemble:fastMath, and R.Label.Math is "fma"
 %                 instead of "exact". The results are not bit-reproducible:
 %                 call refine before they feed continuation.
@@ -186,15 +191,17 @@ if ~any(stack == ["member" "warp" "auto"])
         "StackLayout must be ""member"", ""warp"" or ""auto"", got ""%s"".", stack);
 end
 
-[backend, device] = chooseDevice(options, precision);
+cands = deviceOrder(options, precision);
 math = "exact";
 if options.FastMath
-    if backend ~= "cuda" || precision ~= "double"
+    if cands(1).backend ~= "cuda" || precision ~= "double"
         error("phasecont:ensemble:fastMathBackend", ...
             "FastMath runs only with Backend ""cuda"" and Precision ""double"", not " ...
-            + "on %s in %s precision. Set FastMath = false.", backend, precision);
+            + "on %s in %s precision. Set FastMath = false.", cands(1).backend, precision);
     end
     math = "fma";
+    % A device that cannot compile is replaced by a CUDA device or nothing.
+    cands = cands([cands.backend] == "cuda");
 end
 
 % The job text. Numbers go through num2json so they read back exactly.
@@ -229,8 +236,7 @@ if shared
     params = "shared";
     pvec = pm(:, 1);
 end
-job = "{""backend"":""" + backend + """,""device"":" + sprintf("%d", device) ...
-    + ",""precision"":""" + precision + """" ...
+tail = ",""precision"":""" + precision + """" ...
     + ",""math"":""" + math + """" ...
     + ",""stack"":""" + stack + """" ...
     + ",""t0"":" + num2json(tspan(1)) + ",""t1"":" + num2json(tspan(end)) ...
@@ -239,11 +245,18 @@ job = "{""backend"":""" + backend + """,""device"":" + sprintf("%d", device) ...
     + ",""max_steps"":" + sprintf("%d", maxSteps) ...
     + ",""params"":""" + params + """}";
 
-try
-    ens = phasecont.internal.Ens(m, job, x0(:), pvec);
-catch err
-    throw(mapError(err));
+seam = phasecont.internal.ensembleHook();
+if isempty(seam)
+    engine = @(job) phasecont.internal.Ens(m, job, x0(:), pvec);
+else
+    engine = @(job) seam.Start(m, job, x0(:), pvec);
 end
+start = @(c) engine("{""backend"":""" + c.backend + """,""device"":" ...
+    + sprintf("%d", c.device) + tail);
+finish = @(ens, st) finishEnsemble(ens, st, m, x0, pm, tspan, method, ...
+    options, maxSteps, math, stack, isMap, members, n);
+
+[ens, k] = startFrom(1, cands, start);
 if math == "fma"
     warning("phasecont:ensemble:fastMath", "%s", ...
         "FastMath is on: this run uses fused multiply-add on CUDA. Results are " ...
@@ -255,16 +268,27 @@ if math == "fma"
 end
 if phasecont.internal.prepareEnsemble()
     % phasecont.Run.ensemble: hand the started run to the caller, who
-    % polls it and calls Finish with the status of the finished run.
-    r = struct("Ens", ens, "RunError", @(~) [], "Finish", @(st) finishEnsemble( ...
-        ens, st, m, x0, pm, tspan, method, options, maxSteps, math, stack, ...
-        isMap, members, n));
+    % polls it, calls Finish with the status of the finished run and asks
+    % Next for another device after an error.
+    r = runningJob(ens, k, cands, start, finish);
     return
 end
-cleanup = onCleanup(@() delete(ens)); %#ok<NASGU>
+cleanup = onCleanup(@() delete(ens));
 polls = 0;
 while true
-    st = ens.poll();
+    try
+        st = ens.poll();
+    catch err
+        if ~anotherDevice(err, k, cands)
+            rethrow(err);
+        end
+        warnSkipped(cands(k), err);
+        delete(cleanup);
+        [ens, k] = startFrom(k + 1, cands, start);
+        cleanup = onCleanup(@() delete(ens));
+        polls = 0;
+        continue
+    end
     hook = phasecont.internal.pollHook();
     if ~isempty(hook)
         hook(ens, st);
@@ -279,8 +303,53 @@ if st.state ~= "done"
     error("phasecont:ensemble:cancelled", "The ensemble run was cancelled.");
 end
 
-r = finishEnsemble(ens, st, m, x0, pm, tspan, method, options, maxSteps, ...
-    math, stack, isMap, members, n);
+r = finish(ens, st);
+end
+
+function tf = anotherDevice(err, k, cands)
+% Only a kernel that does not compile moves a run on, and only when a device
+% is left. Every other error of the engine is the answer.
+tf = err.identifier == "phasecont:engine:gpuCompile" && k < numel(cands);
+end
+
+function warnSkipped(c, err)
+reason = splitlines(string(err.message));
+phasecont.internal.displayWarning("phasecont:ensemble:gpuSkipped", ...
+    "Skipped %s device %d (%s): %s", c.backend, c.device, c.name, reason(1));
+end
+
+function [ens, k] = startFrom(k, cands, start)
+% Starts the run on candidate K, or on the first one after it that compiles
+% the model.
+while true
+    try
+        ens = start(cands(k));
+        return
+    catch err
+        if ~anotherDevice(err, k, cands)
+            throw(mapError(err));
+        end
+        warnSkipped(cands(k), err);
+        k = k + 1;
+    end
+end
+end
+
+function job = runningJob(ens, k, cands, start, finish)
+% What phasecont.Run.ensemble needs of a started run.
+job = struct("Ens", ens, "RunError", @(~) [], "Finish", @(st) finish(ens, st), ...
+    "Next", @(err) nextJob(err, k, cands, start, finish));
+end
+
+function job = nextJob(err, k, cands, start, finish)
+% The run on the next device after the error ERR of candidate K, or [] when
+% ERR is the answer.
+job = [];
+if anotherDevice(err, k, cands)
+    warnSkipped(cands(k), err);
+    [ens, k] = startFrom(k + 1, cands, start);
+    job = runningJob(ens, k, cands, start, finish);
+end
 end
 
 function r = finishEnsemble(ens, st, m, x0, pm, tspan, method, options, ...
@@ -443,6 +512,19 @@ if np == 0
     pm = zeros(0, 1);
     return
 end
+if members == 1 && size(p, 1) == np && size(p, 2) > 1
+    error("phasecont:model:badParameter", ...
+        "P has %d parameter sets, one per member, but X0 has one column. " + ...
+        "Repeat X0 once per parameter set, for example repmat(X0(:), 1, %d).", ...
+        size(p, 2), size(p, 2));
+end
+if members == 1 && (size(p, 1) ~= np || size(p, 2) ~= 1)
+    error("phasecont:model:badParameter", ...
+        "P must be %d-by-1, since X0 has one column, got %d-by-%d. For M " + ...
+        "parameter sets, give P as %d-by-M, one set per column, and X0 " + ...
+        "with M columns, for example repmat(X0(:), 1, M).", ...
+        np, size(p, 1), size(p, 2), np);
+end
 if size(p, 1) ~= np || ~any(size(p, 2) == [1 members])
     error("phasecont:model:badParameter", ...
         "P must be %d-by-1 or %d-by-%d (np-by-1 or np-by-M), got %d-by-%d.", ...
@@ -452,8 +534,11 @@ shared = size(p, 2) == 1;
 pm = double(p);
 end
 
-function [backend, device] = chooseDevice(options, precision)
-% The backend name and device index for the job.
+function cands = deviceOrder(options, precision)
+% The devices the job may run on, in the order they are tried: the one that
+% is named, or for "auto" every device that runs the precision, in the order
+% of autoBackendOrder with the CPU once. Each has backend, device (the index
+% within the backend) and name.
 backend = lower(options.Backend);
 if ~any(backend == ["auto" "cpu" "cuda" "opencl" "metal"])
     error("phasecont:ensemble:badOption", ...
@@ -471,28 +556,41 @@ if backend ~= "auto"
     if ~isempty(dev)
         device = double(dev);
     end
+    cands = struct("backend", backend, "device", device, "name", "");
     return
 end
 if ~isempty(dev)
     error("phasecont:ensemble:badOption", ...
         "Device cannot be used with Backend = ""auto"". Name the backend.");
 end
-list = phasecont.gpuDevices();
+seam = phasecont.internal.ensembleHook();
+if isempty(seam)
+    list = phasecont.gpuDevices();
+    order = phasecont.internal.autoBackendOrder();
+else
+    list = seam.Devices;
+    order = seam.Order;
+end
 if precision == "single"
     list = list(list.Fp32, :);
 else
     list = list(list.Fp64, :);
 end
-for b = phasecont.internal.autoBackendOrder()
+cands = struct("backend", {}, "device", {}, "name", {});
+for b = order
     hit = list(list.Backend == b, :);
-    if ~isempty(hit)
-        backend = b;
-        device = hit.Index(1);
-        return
+    if b == "cpu"
+        hit = hit(1:min(end, 1), :);
+    end
+    for i = 1:height(hit)
+        cands(end+1) = struct("backend", b, "device", hit.Index(i), ...
+            "name", hit.Name(i)); %#ok<AGROW>
     end
 end
-error("phasecont:engine:gpuUnavailable", ...
-    "No device runs %s precision.", precision);
+if isempty(cands)
+    error("phasecont:engine:gpuUnavailable", ...
+        "No device runs %s precision.", precision);
+end
 end
 
 function err = mapError(err)
