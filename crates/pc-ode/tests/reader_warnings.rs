@@ -6,6 +6,7 @@ use pc_ode::{Code, Diagnostic, FileId, MapLoader, Model, Severity, SourceMap, lo
 
 const FILE: FileId = FileId(0);
 const DONE_WITH_EQ: Code = Code(81);
+const XPPAUT_DROPS: Code = Code(82);
 const POWER_AFTER_CMP: Code = Code(84);
 
 fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
@@ -189,6 +190,92 @@ fn a_product_after_the_power_keeps_the_text_that_was_written() {
     assert!(all.iter().any(|d| d.code == POWER_AFTER_CMP), "{all:#?}");
     let text = write(&model);
     assert_eq!(parse(&text, FILE).0.strip_spans(), model.strip_spans());
+}
+
+// --- forms XPPAUT drops (KEY-6, GX-9, GX-10) -------------------------
+
+#[test]
+fn a_tab_after_a_keyword_warns() {
+    for (line, word) in [
+        ("init\tx=3", "init"),
+        ("aux\tv=x", "aux"),
+        ("par\ta=1", "par"),
+        ("p\ta=1", "p"),
+        ("number\ta=1", "number"),
+        ("wiener\tw", "wiener"),
+        ("global\t1 x-1 {x=0}", "global"),
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        assert!(d.message.contains("tab"), "{}", d.message);
+        assert!(d.message.contains(&format!("`{word}`")), "{}", d.message);
+        without(&fixed(&src, &d), XPPAUT_DROPS);
+    }
+    without("x'=-x\ninit \tx=3\ndone\n", XPPAUT_DROPS);
+    without("x'=-x\n\tinit x=3\ndone\n", XPPAUT_DROPS);
+    silent("x'=-x\ninit x\t=\t3\ndone\n");
+    // Only the columns XPPAUT writes differ.
+    without("x'=-x\nonly\tx\ndone\n", XPPAUT_DROPS);
+}
+
+#[test]
+fn a_blank_before_an_initial_value_warns() {
+    for line in ["x (0)=4", "x\t(0)=4"] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        let new = fixed(&src, &d);
+        assert_eq!(new, "x'=-x\nx(0)=4\ndone\n");
+        silent(&new);
+    }
+    for line in ["x(0) =4", "x( 0)=4", "x(0 )=4", "x(0)= 4"] {
+        silent(&format!("x'=-x\n{line}\ndone\n"));
+    }
+    // A continued line has no blank of its own.
+    silent("x'=-x\nx\\\n(0)=4\ndone\n");
+}
+
+#[test]
+fn an_option_line_that_xppaut_drops_warns() {
+    for line in [
+        "  @ meth=discrete",
+        "\t@ total=3",
+        "@meth=discrete",
+        "@total=3,dt=1",
+        "@\ttotal=3",
+        "@ dt=1\ttotal=3",
+        "@ dt=1,\ttotal=3",
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        let new = fixed(&src, &d);
+        without(&new, XPPAUT_DROPS);
+    }
+    for line in [
+        "@ total=3",
+        "@  total=3",
+        "@ total=3 dt=1",
+        "@ total=3, dt=1",
+    ] {
+        without(&format!("x'=-x\n{line}\ndone\n"), XPPAUT_DROPS);
+    }
+    without("x'=-x\n@ total=3 \\\n  dt=1\ndone\n", XPPAUT_DROPS);
+}
+
+#[test]
+fn the_reading_of_a_dropped_line_does_not_change() {
+    for (odd, plain) in [
+        ("  @ meth=discrete", "@ meth=discrete"),
+        ("@meth=discrete", "@ meth=discrete"),
+        ("init\tx=3", "init x=3"),
+        ("x (0)=3", "x(0)=3"),
+    ] {
+        let strip = |line: &str| {
+            parse(&format!("x'=-x\n{line}\ndone\n"), FILE)
+                .0
+                .strip_spans()
+        };
+        assert_eq!(strip(odd), strip(plain), "{odd}");
+    }
 }
 
 // --- bytes of old files (SYN-8) --------------------------------------

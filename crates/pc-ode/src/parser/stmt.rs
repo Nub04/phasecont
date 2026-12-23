@@ -68,6 +68,10 @@ pub const UNSUPPORTED_ACTIVE_COMMENT: Code = Code(38);
 /// A line read as `done` that holds `=`: a formula whose blank made its
 /// first word the keyword.
 pub const DONE_WITH_EQUALS: Code = Code(81);
+/// A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont
+/// does (measured 2026-12-23): a tab after a keyword, a blank before `(0)=`,
+/// an indented `@` line, or an option with `@` or a tab right before it.
+pub const XPPAUT_DROPS: Code = Code(82);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -972,6 +976,7 @@ impl StmtParser<'_> {
             }
             TokenKind::Name if self.keyword_position() => {
                 if let Some(keyword) = self.key_at(0).and_then(|key| keyword_of(&key)) {
+                    self.tab_after_keyword(keyword);
                     let blank = self.stray_blank(keyword);
                     let reported = self.diags.len();
                     let stmt = self.keyword_statement(keyword);
@@ -995,6 +1000,41 @@ impl StmtParser<'_> {
     fn keyword_position(&self) -> bool {
         let next = self.kind(1);
         (self.blank_at(1) || is_line_end(next)) && !matches!(next, TokenKind::Eq)
+    }
+
+    /// [`XPPAUT_DROPS`] for a tab right after the keyword at the current
+    /// token. XPPAUT 8.5.2 does not end the word there.
+    fn tab_after_keyword(&mut self, keyword: Keyword) {
+        let word = self.span_at(0);
+        if !self.text[word.end()..].starts_with('\t') {
+            return;
+        }
+        let effect = match keyword {
+            Keyword::Init | Keyword::Aux => "ignores this line",
+            Keyword::Par
+            | Keyword::Number
+            | Keyword::Wiener
+            | Keyword::Markov
+            | Keyword::Global => "does not run the file",
+            // `only` is left silent: a tab after it changes only the columns
+            // XPPAUT writes. The others were not measured.
+            Keyword::Only
+            | Keyword::Table
+            | Keyword::Done
+            | Keyword::Set
+            | Keyword::Unsupported(_) => return,
+        };
+        let name = self.quote(word);
+        let message = format!(
+            "XPPAUT 8.5.2 {effect}, because a tab follows `{name}`; PhaseCont reads it. \
+             Write a blank after `{name}`"
+        );
+        let tab = self.span(word.end(), word.end() + 1);
+        let fix = FixIt {
+            span: tab,
+            replacement: " ".to_string(),
+        };
+        self.report(XPPAUT_DROPS, tab, message, Some(fix));
     }
 
     /// The first word of the line, when a `(` or `'` follows the blank after
@@ -1833,6 +1873,7 @@ impl StmtParser<'_> {
     fn options_line(&mut self) -> Stmt {
         let start = self.span_at(0).start();
         let at_end = self.span_at(0).end();
+        let indented = self.indented_at(start);
         let mut bad = false;
         self.advance();
         let mut entries = Vec::new();
@@ -1889,6 +1930,9 @@ impl StmtParser<'_> {
                 );
                 self.report(UNKNOWN_OPTION, name.span, message, None);
             }
+            if !indented {
+                self.dropped_option(&name);
+            }
             let span = name.span.to(value_span);
             entries.push(RawAssign {
                 name,
@@ -1904,6 +1948,53 @@ impl StmtParser<'_> {
             self.report(MALFORMED_STATEMENT, span, message, None);
         }
         self.end_statement(start, StmtKind::Options { entries }, true)
+    }
+
+    /// [`XPPAUT_DROPS`] for an `@` at byte `at` with blanks before it on its
+    /// line. Returns whether it reported, so that its options are not
+    /// reported one by one too.
+    fn indented_at(&mut self, at: usize) -> bool {
+        let before = &self.text[..at];
+        let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+        let lead = before[line..].trim_start_matches('\u{feff}');
+        if lead.is_empty()
+            || !lead
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c))
+        {
+            return false;
+        }
+        let message = "XPPAUT 8.5.2 ignores an `@` line that does not start in the first \
+                       column; PhaseCont reads it. Delete the blanks before `@`"
+            .to_string();
+        let fix = FixIt {
+            span: self.span(at - lead.len(), at),
+            replacement: String::new(),
+        };
+        self.report(XPPAUT_DROPS, self.span(at, at + 1), message, Some(fix));
+        true
+    }
+
+    /// [`XPPAUT_DROPS`] for an option that `@` or a tab is right before.
+    /// XPPAUT 8.5.2 splits the line at blanks and commas only.
+    fn dropped_option(&mut self, name: &Ident) {
+        let start = name.span.start();
+        let before = self.text.as_bytes()[..start].last().copied();
+        let (what, span) = match before {
+            Some(b'@') => ("`@`", self.span(start, start)),
+            Some(b'\t') => ("a tab", self.span(start - 1, start)),
+            _ => return,
+        };
+        let message = format!(
+            "XPPAUT 8.5.2 ignores option `{}` because {what} is right before it; PhaseCont \
+             reads it. Write a blank there",
+            clip(&name.text)
+        );
+        let fix = FixIt {
+            span,
+            replacement: " ".to_string(),
+        };
+        self.report(XPPAUT_DROPS, name.span, message, Some(fix));
     }
 
     /// Reports a malformed `@` entry at token `k` and skips to the next
@@ -2112,6 +2203,19 @@ impl StmtParser<'_> {
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
+            let gap = self.span(name.span.end(), self.span_at(0).start());
+            if self.src(gap).contains([' ', '\t']) {
+                let message = format!(
+                    "XPPAUT 8.5.2 ignores this initial value because of the blank before \
+                     `(0)`, so `{}` starts at 0 there; PhaseCont reads it. Delete the blank",
+                    clip(&name.text)
+                );
+                let fix = FixIt {
+                    span: gap,
+                    replacement: String::new(),
+                };
+                self.report(XPPAUT_DROPS, gap, message, Some(fix));
+            }
             self.pos += 3;
             let label = format!("{}(0)", name.text);
             if !self.expect_eq(&label) {

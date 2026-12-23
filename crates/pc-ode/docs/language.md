@@ -91,6 +91,15 @@ Unsupported statements stay in the AST as raw text, so the writer reproduces the
 - In an `@` list XPPAUT 8.0 accepts blanks around `=` but does not apply the option (measured: `@ total = 1, dt = .5` ran with the default `dt`). PhaseCont reads the option and gives a warning that XPPAUT 8.0 ignores it, with a fix-it that removes the blanks.
 - `@` option names are all stored. An unknown name gives a warning (PhaseCont choice; XPPAUT ignores it silently). XPPAUT 8.0 also reads a key that starts with a full option name as that option, and the longer name wins (measured: probes `opt-prefix-total`, `opt-prefix-dt`, `opt-prefix-t0`, where `totalx`, `dtx` and `t0x` set `total`, `dt` and `t0`; runs of the same day showed it for `trans`, `njmp`, `bound`, `toler` and `dtmin` too, and `dtminx` acts like `dtmin`). PhaseCont knows a key that starts with `bound`, `dt`, `dtmin`, `meth`, `njmp`, `nout`, `t0`, `toler`, `total` or `trans` and gives it no warning; it is stored under the key as written, except that `nout` and a key that starts with `nout` or `njmp` are listed as `njmp` in the model info. XPPAUT 8.2.2 takes `nout` as the old name of `njmp`: `nout`, `njmp` and a key such as `njmpx` set one value, and the last entry wins, across `@` lines and inside one list, in either order (measured: probes `opt-nout`, `opt-nout-prefix`, `opt-nout-last`, `opt-njmp-last`, `opt-njmpx`, `opt-nout-njmpx-last`, `opt-njmpx-nout-last`, `opt-nout-njmpx-same-line`, `opt-njmpx-nout-same-line`; `nou` sets nothing, probe `opt-nout-short`). A shorter key such as `tot` sets nothing in XPPAUT and gets the warning (measured: probe `opt-prefix-short`). Every other option name must match exactly, since no probe has shown the rule for it (PhaseCont choice). The AUTO options (`ntst`, `nmax`, `npr`, `dsmin`, `dsmax`, `ds`, `parmin`, `parmax`, `epsl`, `epsu`, `epss` and the rest the manual lists) are kept for P3 to use as defaults.
 
+### Forms XPPAUT does not read
+
+XPPAUT 8.5.2 drops or refuses the forms below (measured 2026-12-23). PhaseCont reads each the way it was written and gives warning ODE0082, so that the difference is not silent (PhaseCont choice).
+
+- A tab right after the keyword `init` or `aux`: XPPAUT ignores the line. A tab right after `par` (or another word that starts with `p`), `number`, `wiener`, `markov` or `global`: XPPAUT does not run the file.
+- A blank before `(0)=`, as in `x (0)=4`: XPPAUT starts `x` at 0.
+- An `@` line with a blank or tab before the `@`: XPPAUT ignores the whole line.
+- An `@` option with the `@` or a tab right before it, as in `@total=3` or `@ dt=1<tab>total=3`: XPPAUT ignores that option.
+
 ### Options
 
 - **The `meth` key.** XPPAUT 8.0 takes any `@` key that starts with `meth`, ignoring case, as the method (measured: probe `meth-method`, where `method=discrete` iterates the file), so PhaseCont knows every such key and gives it no ODE0024 ([Lists](#lists)). The last such entry decides, in file order across `@` lines (measured: probe `meth-last`). An entry with blanks around `=` does not count, since XPPAUT 8.0 ignores it (measured: probe `meth-spaced`).
@@ -456,4 +465,5 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0079 | error | More than 100000 lines of one file hold a token; nothing after the limit is read ([Lines](#lines)). |
 | ODE0080 | error | The files of one load hold more than 2000000 tokens; nothing after the limit is read ([Lines](#lines)). |
 | ODE0081 | warning | A line read as `done` that holds `=`, such as `dv /dt = -v`. Its first word starts with `d` and a blank follows it, so the reading is XPPAUT's, and nothing after the line is read ([Statement classification](#statement-classification)). |
+| ODE0082 | warning | A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont does: a tab right after a keyword, a blank before `(0)=`, an indented `@` line, or an option with `@` or a tab right before it ([Forms XPPAUT does not read](#forms-xppaut-does-not-read)). |
 | ODE0084 | warning | A power without parentheses on the right of a comparison, such as `a<b^c`, which XPPAUT 8.5.2 reads as `(a<b)^c`. Quick fix: add the parentheses of PhaseCont's reading ([Precedence warnings](#precedence-warnings)). |

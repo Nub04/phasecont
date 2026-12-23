@@ -481,6 +481,11 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a line read as `done` that holds `=`",
     ),
+    (
+        Code(82),
+        Severity::Warning,
+        "a line or option that XPPAUT does not read and PhaseCont does",
+    ),
     // Expression parser.
     (
         Code(84),

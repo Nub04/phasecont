@@ -1,0 +1,4 @@
+# ODE0082 a line that XPPAUT drops
+x'=-x
+x (0)=1
+done
