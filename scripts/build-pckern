@@ -22,7 +22,12 @@ if [[ "$stage" =~ ^[A-Za-z]:[\\/] ]]; then
 fi
 
 rust_ver="$(rustc -vV | sed -n 's/^release: //p')"
-if ! std_ver="$(rpm -q --qf '%{VERSION}\n' rust-std-static-x86_64-pc-windows-gnu 2>&1)"; then
+# The version check reads Fedora's packages. Without rpm it is skipped, and cargo
+# itself stops when the Windows std is missing.
+if ! command -v rpm >/dev/null; then
+  echo "build-pckern: no rpm here, so the Windows std version is not checked against rustc $rust_ver" >&2
+  std_ver="$rust_ver"
+elif ! std_ver="$(rpm -q --qf '%{VERSION}\n' rust-std-static-x86_64-pc-windows-gnu 2>&1)"; then
   echo "build-pckern: rust-std-static-x86_64-pc-windows-gnu is not installed; install it at the same version as rustc ($rust_ver)" >&2
   exit 1
 fi
