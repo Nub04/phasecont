@@ -122,6 +122,9 @@ classdef Studio < handle
     properties (Hidden)
         % Pixels the plane axes need before the right column stays beside it.
         MinAxesWidth (1,1) double = 420
+        % Asks the user before unsaved branches are thrown away: a function
+        % tf = f(figure, message), for tests. Empty asks with uiconfirm.
+        Confirm = []
     end
 
     properties (Access = private)
@@ -149,6 +152,8 @@ classdef Studio < handle
         % What the panels dropped with the old model (a sentence for the
         % status line that follows the new model), or "".
         DropNote (1,1) string = ""
+        % True while the question about unsaved branches is open.
+        Asking (1,1) logical = false
     end
 
     methods
@@ -667,6 +672,41 @@ classdef Studio < handle
                 if isvalid(app) && isvalid(pp)
                     app.setStatus(strip(said + " " + pp.Status));
                 end
+            end
+        end
+
+        function tf = mayDiscard(app, message)
+            % TF = mayDiscard(app, MESSAGE) is true when nothing is lost: the
+            % diagram has no branch that is not in a saved session, or the
+            % window is hidden, or the user says so to MESSAGE.
+            tf = true;
+            r = app.Runner;
+            if isempty(r) || ~isvalid(r) || ~r.unsaved() || ~logical(app.Figure.Visible)
+                return
+            end
+            if app.Asking
+                tf = false;
+                return
+            end
+            app.Asking = true;
+            done = onCleanup(@() app.answered());
+            if ~isempty(app.Confirm)
+                tf = app.Confirm(app.Figure, message);
+            elseif ~batchStartupOptionUsed
+                % Nobody can answer in a batch run.
+                choice = uiconfirm(app.Figure, message, "Unsaved branches", ...
+                    Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
+                    CancelOption = "Cancel", Icon = "warning");
+                tf = strcmp(choice, "Discard");
+            end
+        end
+
+        function openAsked(app, file)
+            % openAsked(app, FILE) is openSession for the Open buttons: it
+            % asks first when unsaved branches would go.
+            if app.mayDiscard("The diagram has branches that are not in a saved session. " ...
+                    + "Open the file and discard them?") && isvalid(app)
+                app.openSession(file);
             end
         end
 
@@ -1257,9 +1297,11 @@ classdef Studio < handle
                 return
             end
             try
-                app.openSession(fullfile(d, f));
+                app.openAsked(fullfile(d, f));
             catch err
-                app.setStatus(string(err.message));
+                if isvalid(app)
+                    app.setStatus(string(err.message));
+                end
             end
         end
 
@@ -1310,6 +1352,30 @@ classdef Studio < handle
             end
         end
 
+        function onClose(app)
+            % The close button of the window. delete(app) never asks.
+            try
+                if ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
+                        + "Close the window and discard them?")
+                    return
+                end
+            catch err
+                if isvalid(app)
+                    app.setStatus(string(err.message));
+                end
+                return
+            end
+            if isvalid(app)
+                delete(app);
+            end
+        end
+
+        function answered(app)
+            if isvalid(app)
+                app.Asking = false;
+            end
+        end
+
         function requireWindow(app)
             if isempty(app.Figure) || ~isvalid(app.Figure)
                 error("phasecont:app:closed", "The Studio window is closed.");
@@ -1319,7 +1385,7 @@ classdef Studio < handle
         function buildUi(app, visible)
             fig = uifigure(Visible = visible, Name = "PhaseCont Studio", ...
                 Position = [60 60 1400 850], Tag = "pc-studio");
-            fig.CloseRequestFcn = @(~, ~) delete(app);
+            fig.CloseRequestFcn = @(~, ~) app.onClose();
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
             app.Figure = fig;

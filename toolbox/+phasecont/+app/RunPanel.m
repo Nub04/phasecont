@@ -189,7 +189,8 @@ classdef RunPanel < handle
         % looked at: a change from these is what clears or solves it.
         SeedParams (:,1) double = zeros(0, 1)
         % Bits StaleBit (a step of a slider drag moved the parameters and
-        % the seed waits) and PickBit (a diagram click moves the plane).
+        % the seed waits), PickBit (a diagram click moves the plane) and
+        % UnsavedBit (the diagram has a branch that is in no session file).
         Flags (1,1) uint8 = 0
         % What Start said it took by itself, in front of the status of its
         % run.
@@ -216,6 +217,7 @@ classdef RunPanel < handle
         NearPixels = 80
         StaleBit = uint8(1)
         PickBit = uint8(2)
+        UnsavedBit = uint8(4)
     end
 
     methods
@@ -703,6 +705,7 @@ classdef RunPanel < handle
             obj.Branches = list;
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
+            obj.markSaved();
             obj.PickedBranch = 0;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
@@ -745,6 +748,7 @@ classdef RunPanel < handle
             obj.Branches = cell(1, 0);
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
+            obj.markSaved();
             obj.PickedBranch = 0;
             obj.View = "branches";
             obj.SeedBranch = 0;
@@ -886,6 +890,16 @@ classdef RunPanel < handle
             obj.View = "branches";
             obj.refreshViews();
             obj.drawAll();
+        end
+
+        function tf = unsaved(obj)
+            % True when the diagram has a branch that a run made and that is
+            % in no session file.
+            tf = bitand(obj.Flags, obj.UnsavedBit) ~= 0;
+        end
+
+        function markSaved(obj)
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.UnsavedBit));
         end
 
         function seedStale(obj)
@@ -1799,6 +1813,9 @@ classdef RunPanel < handle
                 obj.Branches{end+1} = br(k);
                 obj.BranchCalls{end+1} = call;
                 obj.BranchRuns(end+1) = obj.RunCount;
+            end
+            if ~isempty(br)
+                obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
             end
             obj.PickedBranch = 0;
             if ~isempty(br) && phasecont.app.RunPanel.isCurveType(br(1).Type)

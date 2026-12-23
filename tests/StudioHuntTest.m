@@ -450,6 +450,50 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(strjoin(b.Notes, " "), "session");
         end
 
+        % ---- closing and opening ----
+
+        function closingOrOpeningAsksOnlyForUnsavedBranches(testCase)
+            d = testCase.folder();
+            file = fullfile(d, "s.pcsession.json");
+            % A run alone is not asked about.
+            [st, p] = testCase.open(testCase.Line);
+            p.clickAt(0, 0);
+            asked = containers.Map({'n'}, {0});
+            st.Confirm = @(~, ~) testCase.answer(asked, false);
+            st.Figure.Visible = "on";
+            testCase.verifyTrue(st.mayDiscard("x"));
+            testCase.verifyEqual(asked('n'), 0);
+            p.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            % No: the window stays and keeps the branch.
+            st.Figure.CloseRequestFcn(st.Figure, struct());
+            testCase.verifyTrue(isvalid(st));
+            testCase.verifyEqual(asked('n'), 1);
+            st.saveSession(file);
+            testCase.verifyTrue(st.mayDiscard("x"));
+            testCase.verifyEqual(asked('n'), 1);
+            % A new branch asks again, on the Open buttons too.
+            testCase.runIt(st.Runner);
+            st.openAsked(file);
+            testCase.verifyEqual(asked('n'), 2);
+            testCase.verifyNumElements(st.Runner.Branches, 2);
+            st.Confirm = @(~, ~) testCase.answer(asked, true);
+            st.openAsked(file);
+            testCase.verifyNumElements(st.Runner.Branches, 1);
+            % The branches of a session are saved ones.
+            testCase.verifyTrue(st.mayDiscard("x"));
+            testCase.verifyEqual(asked('n'), 3);
+            % A hidden window closes without a question.
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            st.Figure.Visible = "off";
+            st.Figure.CloseRequestFcn(st.Figure, struct());
+            testCase.verifyFalse(isvalid(st));
+            testCase.verifyEqual(asked('n'), 3);
+        end
+
         function nothingOfAnOldPlaneStaysInTheWindow(testCase)
             st = phasecont.app.Studio(Visible = "off");
             testCase.addTeardown(@() delete(st));

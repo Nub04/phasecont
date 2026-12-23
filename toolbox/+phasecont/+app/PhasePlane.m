@@ -42,7 +42,12 @@ classdef PhasePlane < handle
     % A model that uses t integrates with t running from 0 to T (Forward),
     % 0 to -T (Backward) or both. Branches loaded from a
     % session go to the diagram of the Run panel (Items holds the runs of
-    % the plane only), and saveSession writes them again with the runs.
+    % the plane only), and saveSession writes them again with the runs. A
+    % session file also holds each view setting that differs from how the
+    % model opens (T, direction, axes, window, arrows, nullclines,
+    % parameters, slice; the z axis of a 3D view is not kept). The button
+    % Open asks first when the diagram has branches that are in no saved
+    % session; openSession does not ask.
     %
     % Start values and Run. The row under the plot has one field per plotted
     % variable; the other variables are in the Slice table. Run integrates
@@ -1151,6 +1156,11 @@ classdef PhasePlane < handle
             end
             if ~isempty(fieldnames(settings))
                 phasecont.internal.sessionCodec.appendApp(file, settings);
+            end
+            % The branches of the diagram are in a file now.
+            if ~isempty(app.Studio) && isvalid(app.Studio) && ~isempty(app.Studio.Runner) ...
+                    && isvalid(app.Studio.Runner)
+                app.Studio.Runner.markSaved();
             end
             app.setStatus(sprintf("Saved %d items to %s.", numel(items), file));
         end
@@ -6280,7 +6290,17 @@ classdef PhasePlane < handle
             if isequal(f, 0)
                 return
             end
-            app.guard(@() app.openSession(fullfile(d, f)));
+            app.guard(@() app.openAsked(fullfile(d, f)));
+        end
+
+        function openAsked(app, file)
+            % Opens FILE after the Studio asked about branches that are not
+            % in a saved session.
+            ok = app.Studio.mayDiscard("The diagram has branches that are not " ...
+                + "in a saved session. Open the file and discard them?");
+            if ok && isvalid(app)
+                app.openSession(file);
+            end
         end
     end
 
