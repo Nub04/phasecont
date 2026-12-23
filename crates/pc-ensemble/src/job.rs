@@ -30,8 +30,9 @@ impl Precision {
 /// How the device compiler may round the arithmetic of a GPU kernel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Math {
-    /// Every operation rounds once, as written. Results are bit for bit the same on every
-    /// backend and in every run.
+    /// Every operation of the model rounds once, as written, with no fused multiply-add.
+    /// Device math functions and the DP5 step control can still differ between backends
+    /// in the last digits (SPEC section 8an-2).
     Exact,
     /// The compiler may fuse a multiply and an add into one fused multiply-add. Only a CUDA
     /// double precision run takes it ([`check_math`]). The bits differ from an exact run.

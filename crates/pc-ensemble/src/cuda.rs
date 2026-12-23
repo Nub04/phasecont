@@ -20,9 +20,12 @@
 //! search the current folder for cudarc's leaf names there and no usable CUDA runs on macOS.
 //!
 //! In the default exact tier the kernel is compiled without fused multiply-add
-//! (`--fmad=false`), so a run reproduces the CPU backend operation for operation. The opt-in
-//! fma tier ([`crate::Math::Fma`], double precision only) drops that option, and its results
-//! are not bit-reproducible; the tier is part of the kernel cache key. The compile route follows the spike S4 result:
+//! (`--fmad=false`), so each operation of the model rounds once, as on the CPU. That is
+//! enough for a fixed step or map run of `+ - * /` to give the CPU's bits; device math
+//! functions and the DP5 step control can differ in the last digits (SPEC section 8an-2).
+//! The opt-in fma tier ([`crate::Math::Fma`], double precision only) drops that option,
+//! and its results are not bit-reproducible; the tier is part of the kernel cache key.
+//! The compile route follows the spike S4 result:
 //! PTX when the driver is at least as new as NVRTC, a cubin for the exact architecture
 //! when the driver is a 13.x release that is older.
 //!
