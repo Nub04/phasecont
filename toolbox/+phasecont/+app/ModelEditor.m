@@ -605,8 +605,8 @@ classdef ModelEditor < handle
         end
 
         function showDiagnostics(app, hint)
-            % The list, and under it the hint in full: a list line does not
-            % wrap, so its end can be out of sight.
+            % The list, and under it the hint or the one problem in full: a
+            % list line does not wrap, so its end can be out of sight.
             if nargin < 2
                 hint = "";
             end
@@ -626,6 +626,13 @@ classdef ModelEditor < handle
                 end
             end
             app.Ui.List.Tooltip = strjoin(string(items), newline);
+            % One problem with no hint is shown whole in place of its list
+            % line: that line does not wrap, and what to type is at its end.
+            whole = hint == "" && isscalar(d) ...
+                && d(1).Id ~= "phasecont:model:parseWarning";
+            if whole
+                hint = string(items{1});
+            end
             app.Ui.Hint.Text = char(hint);
             app.Ui.Hint.Visible = hint ~= "";
             if hint == ""
@@ -636,8 +643,8 @@ classdef ModelEditor < handle
                 app.Ui.Root.RowHeight{3} = 16 * ~isempty(items) ...
                     + 24 * min(numel(items), 2);
             else
-                app.Ui.Problems.RowHeight = {36, "fit"};
-                app.Ui.Problems.RowSpacing = 4;
+                app.Ui.Problems.RowHeight = {36 * ~whole, "fit"};
+                app.Ui.Problems.RowSpacing = 4 * ~whole;
                 app.Ui.Root.RowHeight{3} = "fit";
             end
         end

@@ -320,6 +320,29 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifySubstring(app.Diagnostics(1).Message, "0.3333333333333333");
         end
 
+        function aMessageThatSaysWhatToTypeIsShownWhole(testCase)
+            % A list line does not wrap, so its end is out of sight.
+            app = testCase.oscillator();
+            app.setInitial("x = 1, y = 0");
+            app.setParameters("a = e");
+            testCase.verifyFalse(app.check());
+            label = findobj(app.Figure, "Tag", "pc-editor-hint");
+            testCase.verifyEqual(string(label.Visible), "on");
+            testCase.verifyEqual(string(label.Text), app.Diagnostics(1).Message);
+            testCase.verifySubstring(label.Text, "for example a = 2*pi/3");
+            app.setParameters("");
+            app.setEquations(["x' = y"; "y' = -x"; "init x(0)=1"]);
+            app.setInitial("");
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(label.Text, "without (0)");
+            app.setEquations(["x' = y +"; "y' = -x"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifyTrue(startsWith(label.Text, "line 1, column "), label.Text);
+            app.setEquations(["x' = y"; "y' = -x"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyEqual(string(label.Visible), "off");
+        end
+
         % ---- warnings (26) ----
 
         function parserWarningsStandInTheListAndDoNotBlock(testCase)
@@ -412,6 +435,11 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             ed.setEquations(["x' = s*(y - x)"; "y' = r*x - y - x*z"; "z' = x*y - q*z"]);
             testCase.verifyFalse(ed.check());
             testCase.verifyBoxes(ed, 36);
+            % The same with a long message that is shown whole.
+            ed.setParameters("s=10" + newline + "r=28" + newline + "b=e");
+            testCase.verifyFalse(ed.check());
+            testCase.verifyBoxes(ed, 36);
+            ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
             % Six states: four rows of the Initial values panel show, two
             % while there is one warning and one while there is a problem
             % or more than one warning, when the list shows two entries.
