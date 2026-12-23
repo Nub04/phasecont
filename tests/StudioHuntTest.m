@@ -669,6 +669,12 @@ classdef StudioHuntTest < matlab.unittest.TestCase
                 "the seed follows the parameters or is gone");
             testCase.verifySubstring(st.Status, "Run seed");
             testCase.verifyFalse(contains(st.Status, "picked before"), st.Status);
+            % A codim-2 point starts nothing: the seed stays as it was, and
+            % the status gives the values it has.
+            old = r.Seed;
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "NSA", 1));
+            testCase.verifyEqual(r.Seed, old);
+            testCase.verifySubstring(st.Status, "stays the EP point picked before, at a = ");
         end
 
         function startWithTheSearchOffSaysSo(testCase)

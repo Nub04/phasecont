@@ -2476,17 +2476,31 @@ classdef RunPanel < handle
                     msg = msg + " Add SwitchDirection = 1 or -1 to More.";
                 end
             elseif isempty(types)
+                note = "";
                 if special
                     msg = msg + " " + label + " point: no run starts from it.";
-                elseif phasecont.app.RunPanel.isCurveType(br.Type)
-                    msg = msg + " A point of a curve starts no run.";
+                    % A codim-2 point changes nothing of what was picked.
+                    obj.noteParams();
+                else
+                    if phasecont.app.RunPanel.isCurveType(br.Type)
+                        msg = msg + " A point of a curve starts no run.";
+                    end
+                    % No new start: the one picked before follows the values.
+                    note = obj.seedChanged();
                 end
-                % No new start: the one picked before follows the new values.
-                note = obj.seedChanged();
                 if note ~= ""
                     msg = msg + " " + note;
                 elseif ~isempty(obj.Seed)
-                    msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before.";
+                    msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before";
+                    % Start uses its own values: name those the plane left.
+                    if ~isempty(plane) && isvalid(plane)
+                        own = obj.Seed.P(:);
+                        off = own ~= plane.Params(:);
+                        if any(off)
+                            msg = msg + ", at " + strjoin(compose("%s = %.6g", names(off), own(off)), ", ");
+                        end
+                    end
+                    msg = msg + ".";
                 end
             elseif special
                 obj.clearStart();
