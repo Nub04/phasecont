@@ -507,7 +507,11 @@ classdef PhasePlane < handle
                 m = source;
                 owns = false;
             elseif (isstring(source) || ischar(source)) && isscalar(string(source))
-                S = phasecont.Session.load(string(source));
+                try
+                    S = phasecont.Session.load(string(source));
+                catch err
+                    refuseModelFile(string(source), err);
+                end
                 m = S.Model;
                 items = S.Items;
                 owns = true;
@@ -4439,7 +4443,7 @@ classdef PhasePlane < handle
             ui.MoreBtn.Value = app.Studio.settingsOpen();
             ui.MoreBtn.Tooltip = char(strjoin(["Axes, window, coordinates, grid and click mode."; ...
                 app.Notes], newline));
-            ui.AutoBox.Value = app.EquilibriaOn;
+            ui.AutoBox.Value = app.EquilibriaOn && ~m.IsDelay;
             auto = m.Autonomous;
             if m.IsMap
                 ui.TLabel.Text = 'N';
@@ -4492,7 +4496,11 @@ classdef PhasePlane < handle
                 ui.NullBtn.Tooltip = ui.NullBox.Tooltip;
             end
             app.fitHeading();
-            ui.AutoBox.Enable = app.autoApplicable();
+            ui.AutoBox.Enable = app.autoApplicable() && ~m.IsDelay;
+            ui.AutoBox.Tooltip = '';
+            if m.IsDelay
+                ui.AutoBox.Tooltip = 'The plane finds no equilibria of a delay model.';
+            end
             if app.View == "cobweb"
                 ui.AutoBox.Text = 'Find equilibria (not on a cobweb)';
             elseif ~auto
@@ -6447,4 +6455,23 @@ for k = 1:numel(varargin)
         error("phasecont:app:badValue", "A number is needed, not text.");
     end
 end
+end
+
+function refuseModelFile(source, err)
+% Throws ERR, the failure of Session.load on the file SOURCE. A file that
+% does not start like a session (a model file, for example) gets a message
+% that names the call which opens a model.
+if err.identifier == "phasecont:session:badFile" && isfile(source)
+    fid = fopen(source, "r");
+    if fid >= 0
+        text = fread(fid, [1 4096], "*char");
+        fclose(fid);
+        if ~startsWith(strtrim(erase(string(text), char(65279))), "{")
+            error("phasecont:session:badFile", ...
+                "%s is not a session file. For a model file use " ...
+                + "phasecont.app.PhasePlane(phasecont.Model(""%s"")).", source, source);
+        end
+    end
+end
+rethrow(err);
 end

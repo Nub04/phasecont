@@ -310,5 +310,25 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "T is required");
             testCase.verifySubstring(st.Status, "Also missing: Precision, Rtol and Atol (or Dt).");
         end
+
+        function aModelFileIsNotASessionAndADelayModelSearchesNothing(testCase)
+            d = tempname;
+            mkdir(d);
+            testCase.addTeardown(@() rmdir(d, "s"));
+            file = fullfile(d, "m.ode");
+            writelines(["x' = -x"; "init x=1"; "done"], file);
+            testCase.verifyError(@() phasecont.app.PhasePlane(file, Visible = "off"), ...
+                "phasecont:session:badFile");
+            try
+                phasecont.app.PhasePlane(file, Visible = "off");
+            catch err
+                testCase.verifySubstring(err.message, ...
+                    "phasecont.app.PhasePlane(phasecont.Model(""" + file + """))");
+            end
+            st = testCase.open(["x' = -delay(x,1)"; "y' = -y"; "init x=1,y=0"]);
+            box = testCase.one(st, "pc-auto-box");
+            testCase.verifyEqual(string(box.Enable), "off");
+            testCase.verifyFalse(logical(box.Value));
+        end
     end
 end
