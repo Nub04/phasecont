@@ -689,7 +689,9 @@ fn body(shared: &Shared, spec: RunSpec) -> RunState {
         return finish(
             shared,
             Err(EngineError::BadProblem(format!(
-                "no special point {name} to switch at"
+                "no special point {name} to switch at: the first branch ended without it; \
+                 give wider bounds or more steps, or a start from which the direction reaches \
+                 it (a run without switch shows the labels)"
             ))),
         );
     };
@@ -858,7 +860,9 @@ fn body_dde_cycle(shared: &Shared, spec: RunSpec) -> RunState {
         return finish(
             shared,
             Err(EngineError::BadProblem(format!(
-                "no special point {name} to switch at"
+                "no special point {name} to switch at: the first branch ended without it; \
+                 give wider bounds or more steps, or a start from which the direction reaches \
+                 it (a run without switch shows the labels)"
             ))),
         );
     };

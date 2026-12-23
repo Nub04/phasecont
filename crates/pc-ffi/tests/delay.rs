@@ -2065,3 +2065,18 @@ fn a_switch_run_cancelled_in_the_first_pass_keeps_only_branch_0() {
     assert_eq!(bs.len(), 1, "{st}");
     assert_eq!(bs[0]["stop"], "Cancelled", "{st}");
 }
+
+#[test]
+fn a_switch_at_a_missing_bpc_says_what_to_change() {
+    let m = compiled(OSCZ);
+    let keys = r#","bpc":true,"switch":"BPC2","switch_direction":1"#;
+    let text = failed_run(&m, &oscz_problem(keys, ""), &[0.0, 0.0], &OSCZ_PARAMS);
+    assert!(
+        text.contains(
+            "no special point BPC2 to switch at: the first branch ended without it; give wider \
+             bounds or more steps, or a start from which the direction reaches it (a run \
+             without switch shows the labels)"
+        ),
+        "{text}"
+    );
+}

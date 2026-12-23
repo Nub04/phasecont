@@ -82,7 +82,8 @@ fn dot_error(src: &str, at: usize, prev: Option<&T>, next: Option<u8>) -> Import
                 }
                 format!(
                     "a struct field or a dotted function name (`{left}.{}`) is not part of the \
-                     translated subset",
+                     translated subset; read a parameter by its position, as p(1), in the field \
+                     order of Params",
                     &src[at + 1..j]
                 )
             };
