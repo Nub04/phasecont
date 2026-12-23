@@ -262,6 +262,20 @@ function br = continuation(m, start, options)
 %   If START is a special point (any label except "EP"), the run does not
 %   report that point again at its first step.
 %
+%   Two warnings say that a run is likely not the one you meant. The Branch is
+%   the same with and without them, and phasecont.Run raises neither.
+%     phasecont:continuation:notHopf
+%                A cycle run of an ODE model starts where the closest pair of
+%                eigenvalues has a real part above 1e-6 times max(omega, 1).
+%                The branch may belong to another point; start from an H point.
+%                BR.Warnings holds the same finding. A delay model has no such
+%                warning.
+%     phasecont:continuation:startOutsideBounds
+%                The first point of the run lies outside Bounds (for cycles
+%                from a Hopf point that is the first orbit), so the branch
+%                has one point and BR.Stop is "Bounds". A start on a bound
+%                that leaves at once is not reported.
+%
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
 arguments
@@ -747,7 +761,7 @@ end
 lines = gobjects(1, 0);
 if prepareOnly
     br = struct("Model", m, "Problem", problem, "U0", u0, "P", p, ...
-        "Finish", @finish, "RunError", @runError);
+        "Bounds", options.Bounds, "Finish", @finish, "RunError", @runError);
     return
 end
 try
@@ -760,6 +774,9 @@ catch err
     runError(err);
 end
 br = finish(out);
+% Here and not in finish: continuationBatch warns once for all its jobs, and
+% phasecont.Run leaves the warnings on the Branch.
+phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
 
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected

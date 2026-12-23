@@ -147,7 +147,7 @@ lp = br.points("LP");                              % the fold at a = 0, x = 0
 lp.Data.coefficient                                % the normal form coefficient, 1
 ```
 
-`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options.
+`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options. It warns when a run of cycles of an ODE model does not start at a Hopf point (`phasecont:continuation:notHopf`) and when the start lies outside `Bounds`, which leaves a branch of one point (`phasecont:continuation:startOutsideBounds`).
 
 To run independent curves at the same time, pass each one as a cell of `continuation` arguments. Each job runs on its own engine thread, and the results come back in input order with the same bits as the calls in turn:
 
@@ -157,6 +157,8 @@ brs = phasecont.continuationBatch({
     {m, eq, "Free", "a", "Direction", -1, "Bounds", [-5 5]}});
 plot(brs{1}); hold on; plot(brs{2})
 ```
+
+A batch gives each of those two warnings once, after all its runs, and says how many runs have it and names them.
 
 `MaxConcurrent` caps the live runs and defaults to `maxNumCompThreads`. The ensemble and the cycle solver share one pool of worker threads, one per logical CPU. To use fewer, set `RAYON_NUM_THREADS` before you start MATLAB.
 
