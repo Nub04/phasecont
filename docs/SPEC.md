@@ -9,8 +9,11 @@ This file is the source of truth for what the engine computes and how each phase
   -> pc-ode      parse, validate, diagnostics, AST
   -> pc-ir       expression DAG, constant folding, CSE, symbolic derivatives
   -> pc-jit      Cranelift native functions (default)
-     pc-codegen  C (optional AOT), CUDA C, OpenCL C, MSL, LaTeX, MATLAB reference
+     pc-codegen  C (optional AOT), CUDA C, OpenCL C, MSL
   -> pc-engine   continuation, test functions, normal forms, limit cycles
+     pc-ensemble CPU and GPU ensembles
+     pc-import   MATLAB functions and SBML files to .ode text
+     pc-latex    pgfplots figures and booktabs tables
   -> pc-ffi      C ABI, handle registry, panic barrier
   -> mex gateway
   -> toolbox/+phasecont  MATLAB API, apps, plots, sessions

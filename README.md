@@ -618,9 +618,12 @@ cargo deny check
 | `crates/pc-ode` | lexer, parser, AST, diagnostics, `.ode` writer |
 | `crates/pc-ir` | expression DAG and symbolic differentiation |
 | `crates/pc-jit` | Cranelift lowering of the right-hand side and its derivatives |
-| `crates/pc-codegen` | C emitter for the optional AOT path |
+| `crates/pc-codegen` | emitters for C (the optional AOT path), CUDA C, OpenCL C and Metal Shading Language |
 | `crates/pc-linalg` | bordered solvers, condensation and Floquet multipliers |
 | `crates/pc-engine` | continuation core and problem types |
+| `crates/pc-ensemble` | ensembles on the CPU and on GPUs, and the GPU self-test |
+| `crates/pc-import` | MATLAB functions and SBML files to `.ode` text |
+| `crates/pc-latex` | pgfplots figures and booktabs tables |
 | `crates/pc-ffi` | C ABI, handle registry, panic barrier |
 | `crates/pc-cli` | headless runner |
 | `crates/pc-lsp` | language server for `.ode` files |
