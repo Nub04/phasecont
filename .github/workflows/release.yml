@@ -11,6 +11,9 @@
 # the package and uploads it as a workflow artifact, but creates no release.
 #
 # Jobs:
+#   gate                         for a v* tag: the tag matches buildfile.m, the
+#                                CHANGELOG has a dated section; the builds
+#                                wait for it
 #   lib-win, lib-linux, lib-mac  build the pckern library of each platform;
 #                                lib-mac builds Apple silicon and Intel
 #   licenses                     third-party license texts of the four targets
@@ -20,7 +23,8 @@
 #   package                      the all-platform package
 #   install                      install, run an example, uninstall, on R2025b
 #                                and R2026b; the maci64 leg runs on R2025b only
-#   release                      tag check, SHA256SUMS, gh release create; waits
+#   release                      tag check, release notes, attestation,
+#                                SHA256SUMS, gh release create; waits
 #                                for install
 name: release
 
@@ -41,10 +45,33 @@ env:
   RUST_VERSION: 1.99.1
 
 jobs:
+  # Stops the run before any build when the tag, the version or the CHANGELOG
+  # is wrong. The job also runs on a manual run, with its check skipped, since a
+  # skipped job would skip every job that needs it.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag against the buildfile version and the CHANGELOG
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(sed -n '/^function v = toolboxVersion/,/^end/s/^v = "\(.*\)";$/\1/p' buildfile.m)
+          echo "buildfile version: $version, tag: $GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match buildfile.m version $version"
+            exit 1
+          fi
+          scripts/release-notes "$version" > /dev/null
+
   # Built in a digest-pinned Fedora 45 container with the MinGW versions that
   # scripts/mingw-fedora pins (msvcrt), the same set as the dev machine and the
   # pckern-win job of ci.yml.
   lib-win:
+    needs: gate
     runs-on: ubuntu-latest
     container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
     defaults:
@@ -86,6 +113,7 @@ jobs:
   # MathWorks lists RHEL 8.6 and later) with cargo-zigbuild, so the library loads
   # on every supported distro.
   lib-linux:
+    needs: gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +151,7 @@ jobs:
   # other legs of this job, but the job then fails, and every leg of `mex`
   # (which needs this job) is skipped, the other platforms included.
   lib-mac:
+    needs: gate
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +195,7 @@ jobs:
           if-no-files-found: error
 
   licenses:
+    needs: gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -439,35 +469,22 @@ jobs:
           fi
           test -f "dist/PhaseCont-$version.mltbx"
           test "$(ls dist/PhaseCont-*.mltbx | wc -l)" -eq 1
-      - name: Attest the build provenance of the package
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/PhaseCont-*.mltbx
       - name: Extract the release notes from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          heading=$(grep -E "^## ${version//./\\.}( |$)" CHANGELOG.md | head -n 1 || true)
-          if [[ -z "$heading" ]]; then
-            echo "::error::CHANGELOG.md has no heading for version $version"
-            exit 1
-          fi
-          if grep -qi 'unreleased' <<< "$heading"; then
-            echo "::error::CHANGELOG.md heading still says unreleased: $heading"
-            exit 1
-          fi
-          awk -v h="$heading" '$0 == h { on = 1; next } on && /^## / { exit } on { print }' CHANGELOG.md > release-notes.md
-          if ! grep -q '[^[:space:]]' release-notes.md; then
-            echo "::error::The CHANGELOG.md section of $version is empty"
-            exit 1
-          fi
+          scripts/release-notes "$version" > release-notes.md
           # The newest release that exists before this one is the previous tag.
           previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
           if [[ -n "$previous" && "$previous" != "$GITHUB_REF_NAME" ]]; then
             printf '\n**Full changelog**: https://github.com/%s/compare/%s...%s\n' "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME" >> release-notes.md
           fi
           cat release-notes.md
+      - name: Attest the build provenance of the package
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/PhaseCont-*.mltbx
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
