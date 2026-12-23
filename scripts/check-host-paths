@@ -22,7 +22,7 @@ for f in "$@"; do
   fi
   # Each hit is printed with up to 160 printable characters after it, so
   # the log shows which file or crate the path comes from.
-  hits="$(LC_ALL=C grep -a -o -E '(/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|/__w/|[A-Za-z]:\\\\?Users\\\\?|[A-Za-z]:\\\\?a\\)[[:print:]]{0,160}' "$f" | sort | uniq -c || true)"
+  hits="$(LC_ALL=C grep -a -o -E '(/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|/__w/|[A-Za-z]:\\\\?Users\\\\?|[A-Za-z]:(\\\\?|/)a[\\/])[[:print:]]{0,160}' "$f" | sort | uniq -c || true)"
   if [[ -n "$hits" ]]; then
     echo "check-host-paths: $f holds host paths:" >&2
     echo "$hits" >&2
