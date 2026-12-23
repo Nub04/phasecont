@@ -226,6 +226,7 @@ classdef ModelEditor < handle
             try
                 app.Typed.names = strings(0, 1);
                 app.Typed.values = zeros(0, 1);
+                app.Appended = [Inf 0 0];
                 m = app.build();
             catch err
                 if ~startsWith(string(err.identifier), "phasecont:")
@@ -699,6 +700,7 @@ classdef ModelEditor < handle
             root = host.Grid;
             % The status row fits its text, which can hold a long file path.
             root.RowHeight = {"1x", 50, 0, "fit"};
+            root.RowSpacing = 2;
             ui = struct();
 
             ui.Group = host.Tabs;

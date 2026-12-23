@@ -130,6 +130,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
 
         function twoDifferentInitialValuesAreADiagnostic(testCase)
             app = testCase.oscillator();
+            app.setParameters("c = 1");
             testCase.verifyTrue(app.check());
             good = app.Model;
             app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"]);
@@ -139,6 +140,8 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             d = app.Diagnostics(1);
             testCase.verifyEqual(d.Id, "phasecont:model:ambiguousInit");
             testCase.verifyEqual(d.Line, 3);
+            box = findobj(app.Figure, "Type", "uilistbox");
+            testCase.verifySubstring(string(box.Items), "line 3");
             testCase.verifySubstring(d.Message, "x");
             app.setInitial("");
             app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"; "x(0) = 2"]);
@@ -226,6 +229,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
                 "x'' = -x", "two equations: x' = v and v' = "; ...
                 "x(n+1) = 2*x", "x(t+1) = "; ...
                 ["xdot = y"; "y' = -x"], "write x' = "; ...
+                ["xdot = y"; "ydot = -x"], "write y' = "; ...
                 "x' = x" + char(8800), "plain"};
             for k = 1:size(cases, 1)
                 app.setEquations(cases{k, 1});
@@ -315,6 +319,8 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
         % ---- room (10, 33) ----
 
         function theBoxesAndTheInitialValuesPanelHaveRoom(testCase)
+            % A line of a text box is 14 px and its frame 8 px, so two lines
+            % need 36 px and three need 50 px.
             st = testCase.makeStudio([1100 700]);
             ed = st.Editor;
             lorenz = ["x' = s*(y - x)"; "y' = r*x - y - x*z"; "z' = x*y - b*z"];
@@ -322,22 +328,25 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
             ed.setInitial("x=1" + newline + "y=1" + newline + "z=1");
             testCase.verifyTrue(ed.check(), ed.Status);
-            testCase.verifyBoxes(ed, 55);
+            testCase.verifyBoxes(ed, 50);
             testCase.verifySliceRows(st, 1);
             % With a problem under the tabs every box still has two lines.
             ed.setEquations(["x' = s*(y - x)"; "y' = r*x - y - x*z"; "z' = x*y - q*z"]);
             testCase.verifyFalse(ed.check());
             testCase.verifyBoxes(ed, 36);
-            % Six states: four rows of the Initial values panel show, and
-            % one while a problem needs the room of the boxes.
-            ed.setEquations(["a' = b"; "b' = c"; "c' = d"; "d' = e"; ...
-                "f' = a"; "e' = -a"]);
+            % Six states: four rows of the Initial values panel show, two
+            % while there are warnings and one while there is a problem.
+            six = ["a' = b"; "b' = c"; "c' = d"; "d' = e"; "f' = a"];
+            ed.setEquations([six; "e' = -a"]);
             ed.setParameters("");
             ed.setInitial("");
             testCase.verifyTrue(ed.check(), ed.Status);
             testCase.verifySliceRows(st, 4);
-            ed.setEquations(["a' = b"; "b' = c"; "c' = d"; "d' = e"; ...
-                "f' = a"; "e' = -q"]);
+            ed.setEquations([six; "e' = -2a"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifySliceRows(st, 2);
+            testCase.verifyBoxes(ed, 36);
+            ed.setEquations([six; "e' = -q"]);
             testCase.verifyFalse(ed.check());
             testCase.verifySliceRows(st, 1);
             testCase.verifyBoxes(ed, 36);
@@ -346,17 +355,34 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
 
     methods
         function verifyBoxes(testCase, ed, least)
-            drawnow
-            pause(0.5)
-            drawnow
             for tag = ["pc-editor-eq" "pc-editor-par" "pc-editor-ini"]
-                box = testCase.areaOf(ed, tag);
-                testCase.verifyGreaterThanOrEqual(box.Position(4), least, tag);
+                h = testCase.settledHeight(testCase.areaOf(ed, tag));
+                testCase.verifyGreaterThanOrEqual(h, least, tag);
             end
         end
 
         function verifySliceRows(testCase, st, rows)
-            testCase.verifyEqual(st.Panels.Slice.Parent.RowHeight{3}, 59 + 23 * rows);
+            % The height of the table itself: its header and ROWS rows.
+            tbl = findobj(st.Panels.Slice, "Type", "uitable");
+            testCase.assertNumElements(tbl, 1);
+            h = testCase.settledHeight(tbl);
+            testCase.verifyGreaterThanOrEqual(h, 24 + 23 * rows);
+            testCase.verifyLessThanOrEqual(h, 36 + 23 * rows);
+        end
+
+        function h = settledHeight(~, control)
+            % The height once two looks a moment apart agree.
+            drawnow
+            h = control.Position(4);
+            for k = 1:50
+                pause(0.2)
+                drawnow
+                before = h;
+                h = control.Position(4);
+                if h == before && k > 2
+                    return
+                end
+            end
         end
     end
 end

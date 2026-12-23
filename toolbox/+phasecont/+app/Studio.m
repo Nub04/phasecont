@@ -878,12 +878,14 @@ classdef Studio < handle
                 list = findobj(app.Panels.Slice, "Type", "uitable");
                 if isscalar(list)
                     rows = min(max(size(list.Data, 1), 1), 4);
-                    % In a low window the problems of the editor need the
-                    % room: the table then scrolls from one row.
+                    % In a low window the diagnostics of the editor need the
+                    % room, and the table scrolls: from one row while there
+                    % is a problem, from two while there are only warnings.
                     if ~isempty(app.Editor) && isvalid(app.Editor) ...
                             && ~isempty(app.Editor.Diagnostics) ...
                             && app.Figure.Position(4) < 800
-                        rows = 1;
+                        ids = string({app.Editor.Diagnostics.Id});
+                        rows = min(rows, 1 + all(ids == "phasecont:model:parseWarning"));
                     end
                     % The title, the paddings and the header take 59 px.
                     h = 59 + 23 * rows;
