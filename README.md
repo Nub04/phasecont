@@ -37,8 +37,37 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
 
 ## Requirements
 
-- MATLAB R2025b or later, on Windows (win64), Linux (glnxa64, glibc 2.28 or later), macOS on Apple silicon (maca64, macOS 14 or later) or an Intel Mac (maci64, macOS 14 or later). R2025b is the last MATLAB release for Intel Macs, so an Intel Mac stays on R2025b; newer MATLAB releases do not run there.
-- Base MATLAB only. No add-on toolbox is needed.
+### Minimum
+
+- MATLAB R2025b or later. The automated tests run on R2025b and R2026b.
+- Base MATLAB only. No add-on toolbox and no compiler is needed.
+- About 65 MB of disk space for the toolbox (version 1.1.0 is a 22 MB download). This does not include MATLAB.
+- Memory, processor and operating system: what MathWorks asks for your MATLAB release ([Windows](https://www.mathworks.com/support/requirements/matlab-system-requirements.html), [Linux](https://www.mathworks.com/support/requirements/matlab-linux.html), [Mac](https://www.mathworks.com/support/requirements/matlab-mac.html), [older releases such as R2025b](https://www.mathworks.com/support/requirements/previous-releases.html)), plus this:
+
+| Platform | PhaseCont needs | MATLAB releases tested |
+|---|---|---|
+| Windows (win64) | nothing more | R2025b, R2026b |
+| Linux (glnxa64) | glibc 2.28 or later | R2025b, R2026b |
+| macOS on Apple silicon (maca64) | macOS 14 or later | R2025b, R2026b |
+| Intel Mac (maci64) | macOS 14 or later | R2025b |
+
+- R2025b is the last MATLAB release for Intel Macs, so an Intel Mac stays on R2025b; newer MATLAB releases do not run there.
+- R2026b itself needs macOS 15 or later, so on macOS 14 use R2025b. PhaseCont has not been tested on macOS 14.
+- MATLAB Online is not supported.
+
+### Optional
+
+A GPU is used only by `phasecont.ensemble`, which also runs on the CPU. [Test your GPU](#test-your-gpu) says which devices have run and how to check yours.
+
+| GPU route | What it needs |
+|---|---|
+| CUDA, for NVIDIA on Windows and Linux | NVRTC, and an NVIDIA driver that reports CUDA 13.0 or later, or a CUDA version no older than the NVRTC in use. NVRTC 13, which MATLAB R2026b on Windows includes, compiles only for compute capability 7.5 or later (Turing, for example GTX 16 and RTX 20, and newer). Older NVIDIA cards have not been tested; try `Backend="opencl"` there |
+| OpenCL, for NVIDIA, AMD and Intel | the vendor's driver with OpenCL 1.2 or later, and on Linux the OpenCL loader (`libOpenCL.so.1`). Double precision needs `cl_khr_fp64` |
+| Metal, for Apple GPUs | only what macOS includes; single precision only |
+
+Compiling LaTeX output needs `latexmk` on the `PATH`, from TeX Live or MiKTeX (MiKTeX has not been tested), with the `pgfplots` and `booktabs` packages and, for `Standalone = true`, the `standalone` class. Writing the `.tex` files needs no TeX. See [LaTeX figures and tables](#latex-figures-and-tables).
+
+The AOT speed-up is off until you call `phasecont.config("Codegen", "aot")`. It needs a C compiler that `mex` can use (`mex -setup C`). Without one, models run on the built-in JIT compiler. See [What it does](#what-it-does) for its limits.
 
 ## Install
 
