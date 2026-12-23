@@ -6023,10 +6023,12 @@ classdef PhasePlane < handle
                 return
             end
             v = str2double(text);
-            if contains(text, ",") || ~(isreal(v) && isfinite(v) && v >= 1 && v == fix(v))
+            % Past flintmax (2^53) a double is not every whole number, and
+            % simulate refuses the largest ones: the runs would be dropped.
+            if contains(text, ",") || ~(isreal(v) && v >= 1 && v <= flintmax && v == fix(v))
                 app.refreshControls();
                 error("phasecont:app:badValue", ...
-                    "Max steps must be a positive whole number, for example %d.", app.DefaultMaxSteps);
+                    "Max steps must be a whole number from 1 to 2^53, for example %d.", app.DefaultMaxSteps);
             end
             app.editMaxSteps(v);
         end

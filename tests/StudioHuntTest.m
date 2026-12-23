@@ -284,6 +284,11 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.type(st, "pc-max-steps", 'many');
             testCase.verifySubstring(p.Status, "Max steps");
             testCase.verifyEqual(string(f.Value), "50");
+            % A number past 2^53 is refused; the runs stay.
+            testCase.type(st, "pc-max-steps", '1e20');
+            testCase.verifySubstring(p.Status, "Max steps must be a whole number");
+            testCase.verifyNumElements(p.Items, 2);
+            testCase.verifyEqual(string(f.Value), "50");
             testCase.type(st, "pc-max-steps", '');
             testCase.verifyEqual(string(f.Value), "100000");
             testCase.verifyEqual(p.Items{1}.X, ref.X);
