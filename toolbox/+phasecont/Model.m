@@ -413,8 +413,16 @@ classdef Model < handle
             %   .ode            an XPP/XPPAUT file, as phasecont.Model(FILE)
             %   .xml, .sbml     SBML levels 2 and 3 (species, parameters,
             %                   compartments, reactions, rate and assignment
-            %                   rules; events, delays and algebraic rules are
-            %                   refused by name)
+            %                   rules). Refused by name: events, function
+            %                   definitions, initial assignments, algebraic
+            %                   rules, conversion factors, stoichiometry math,
+            %                   fast reactions, rules that change a compartment
+            %                   size or a stoichiometry, required packages, and
+            %                   in the math delay, rateOf, avogadro, a
+            %                   piecewise without otherwise, chained
+            %                   comparisons, xor, factorial, quotient, rem, the
+            %                   inverse hyperbolic functions, arcsec, arccsc and
+            %                   arccot
             %   .m              a MATLAB function file, translated as in
             %                   fromFunction: the first function is the entry,
             %                   and the functions it calls are read as text

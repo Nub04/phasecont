@@ -376,7 +376,7 @@ m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true)
 m.Parameters   % "k"
 ```
 
-An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name. To try it, save this as `decay.xml`:
+An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). These are refused by name: events, function definitions, initial assignments, algebraic rules, conversion factors, stoichiometry math, reactions marked fast, rules that change a compartment size or a stoichiometry, packages marked required, and in the math `delay`, `rateOf`, `avogadro`, a `piecewise` without `otherwise`, chained comparisons, `xor`, `factorial`, `quotient`, `rem`, the inverse hyperbolic functions, `arcsec`, `arccsc` and `arccot`. To try it, save this as `decay.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
