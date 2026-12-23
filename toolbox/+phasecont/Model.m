@@ -416,13 +416,15 @@ classdef Model < handle
             %                   rules). Refused by name: events, function
             %                   definitions, initial assignments, algebraic
             %                   rules, conversion factors, stoichiometry math,
-            %                   fast reactions, rules that change a compartment
-            %                   size or a stoichiometry, required packages, and
-            %                   in the math delay, rateOf, avogadro, a
-            %                   piecewise without otherwise, chained
-            %                   comparisons, xor, factorial, quotient, rem, the
-            %                   inverse hyperbolic functions, arcsec, arccsc and
-            %                   arccot
+            %                   a denominator on a species reference,
+            %                   compartments with 0 spatial dimensions, fast
+            %                   reactions, rules that change a compartment size
+            %                   or a stoichiometry, required packages, and in
+            %                   the math delay, rateOf, avogadro, infinity,
+            %                   notanumber, a piecewise without otherwise,
+            %                   chained comparisons, xor, implies, max, min,
+            %                   factorial, quotient, rem, the inverse
+            %                   hyperbolic functions, arcsec, arccsc and arccot
             %   .m              a MATLAB function file, translated as in
             %                   fromFunction: the first function is the entry,
             %                   and the functions it calls are read as text
