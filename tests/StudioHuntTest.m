@@ -661,6 +661,13 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "picked before"), st.Status);
         end
 
+        function startWithTheSearchOffSaysSo(testCase)
+            [st, p] = testCase.open(testCase.Line);
+            p.showEquilibria(false);
+            testCase.press(st, "pc-run-start");
+            testCase.verifySubstring(st.Status, "Find equilibria");
+        end
+
         function theOpeningRunFollowsTheInitialValues(testCase)
             st = testCase.typed(["x' = y"; "y' = -x - y"], "", ["x = 1"; "y = 0"]);
             st.Plane.clickAt(0.5, 0.5);
