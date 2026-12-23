@@ -356,7 +356,10 @@ classdef Model < handle
             % function handles the handle captured. A recursive function
             % becomes a recursive .ode function. A while loop, or a for loop
             % whose bounds depend on the state, t or a parameter, also
-            % becomes recursive .ode functions (no AOT C or GPU). A matrix product,
+            % becomes recursive .ode functions (no AOT C or GPU). Their
+            % derivatives are those of the trips taken, so a loop that stops
+            % on a tolerance can have a poor or zero derivative; give such an
+            % iteration a fixed number of trips. A matrix product,
             % a nested function, a return inside such a loop and any other
             % unknown call raise
             % phasecont:import:unsupported with their position; a position in
