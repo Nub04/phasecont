@@ -54,6 +54,9 @@ pub const BLANK_IN_TOKEN: Code = Code(12);
 pub const PORTABILITY: Code = Code(13);
 /// An operator mix that XPPAUT reads differently from C (`2*x>1`).
 pub const PRECEDENCE: Code = Code(14);
+/// A power without parentheses on the right of a comparison, which XPPAUT
+/// 8.5.2 reads another way than this reader.
+pub const POWER_AFTER_COMPARISON: Code = Code(84);
 /// An index form other than `[i1..i2]`, `[j]`, `[j+n]`, `[j-n]`, `[j*n]`
 /// or `[n]`, a range `[i1..i2]` or a constant `[n]` that does not follow a
 /// name, or a constant index where XPPAUT does not read it as part of the
@@ -734,8 +737,35 @@ impl Parser<'_, '_> {
                 self.advance();
             }
             let rhs = self.level5();
+            let power = match &*rhs.expr {
+                Expr::Binary { op, .. } if op.is_power() => {
+                    !(rhs.parens || rhs.recovered || lhs.recovered || recovered)
+                }
+                _ => false,
+            };
+            let right = rhs.outer;
             lhs = self.binary(op, span, lhs, rhs, false, recovered);
+            if power && !lhs.recovered {
+                self.warn_power_after_comparison(lhs.outer, right);
+            }
         }
+    }
+
+    /// Warns that a power on the right of a comparison, such as `a<b^c`, is
+    /// read by XPPAUT 8.5.2 as `(a<b)^c`: it takes comparisons and powers at
+    /// one level, from left to right (measured 2026-12-23). The fix-it keeps
+    /// the reading here. `whole` is the comparison and `power` its right
+    /// operand.
+    fn warn_power_after_comparison(&mut self, whole: Span, power: Span) {
+        let message = format!(
+            "this reads as `{}({})`, but XPPAUT 8.5.2 takes comparisons and powers from left \
+             to right and raises the result of the comparison to the power; add parentheses to \
+             say which you mean",
+            self.quote_range(whole.start(), power.start()),
+            self.quote(power)
+        );
+        let fix = self.wrap_fix(power);
+        self.report(POWER_AFTER_COMPARISON, whole, message, fix);
     }
 
     fn report_bang_equals(&mut self) {

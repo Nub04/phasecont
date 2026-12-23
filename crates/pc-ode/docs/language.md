@@ -202,6 +202,8 @@ Loosest to tightest (measured; XPPAUT 8.0 differs from C here):
 | 5 | `^`, `**` | left |
 | 6 | number, name, call, `( e )`, `if(c)then(a)else(b)`, array index form | |
 
+One measured case differs from this table. XPPAUT 8.5.2 takes a comparison and a `^` or `**` that follows it from left to right at one level, so `3<2^3` is `(3<2)^3`, which is 0, while PhaseCont reads `3<(2^3)`, which is 1 (measured 2026-12-23; the only earlier probe, `2^3>9`, reads the same both ways). PhaseCont keeps its reading (PhaseCont choice) and warns with ODE0084.
+
 Measured examples, each of which is a parser test:
 
 | Expression | Reads as | XPPAUT 8.0 value (`x=3`) |
@@ -256,6 +258,8 @@ One warning code, with a fix-it that adds the parentheses XPPAUT's reading impli
 - a chain of `^` or `**` without parentheses (`a^b^c`).
 
 Comparisons as operands of `&` and `|` give no warning.
+
+A power without parentheses on the right of a comparison (`a<b^c`, `a==b**2`) has its own warning, ODE0084. PhaseCont reads it as `a<(b^c)`, the usual mathematical order. XPPAUT 8.5.2 takes comparisons and powers at one level from left to right and reads `(a<b)^c` (measured 2026-12-23), so the value differs, and the fix-it adds the parentheses of PhaseCont's reading. A power on the left (`2^3>9`) reads the same in both.
 
 ### Portability warning
 
@@ -354,7 +358,7 @@ Operator semantics (measured):
 `write` (`crates/pc-ode/src/writer.rs`) turns a model back into `.ode` text, and `parse` of that text gives the same model, spans aside (PhaseCont choice; property tests in `crates/pc-ode/tests/round_trip.rs`). `write_expanded` is the same function, called on the expanded model.
 
 - **Canonical text.** One statement per line. Keywords are written in full and in lower case (`par`, `init`, `aux`, `wiener`, `table`, `global`, `markov`, `done`). Lists use `,` with no blanks (`par a=1,b=2`), `@` lines use `, `, `global` assignments use `;`. ODEs use `x'=` unless they were written `dx/dt=`.
-- **Expressions.** Parentheses where the precedence above needs them, and also where they are not needed for the tree: where the parser would give a precedence warning (a comparison or `&`/`|` as an operand of arithmetic, arithmetic as an operand of `&`/`|`, `-` of a comparison: `2*(x > 1)`, `a|(b*c)`, `-(a < b)`), around the left comparison or power of a chain (`(a < b) < c`, `(a^b)^c`), and around a whole operand that starts with a prefix `-` or `not` and does not start the expression (after `=`, `(` or `,`): `a + (-2x)`, `a*(-b)`. Binary `+`, `-` and the comparisons get a blank on each side; `* / ^ ** & |` get none.
+- **Expressions.** Parentheses where the precedence above needs them, and also where they are not needed for the tree: where the parser would give a precedence warning (a comparison or `&`/`|` as an operand of arithmetic, arithmetic as an operand of `&`/`|`, `-` of a comparison: `2*(x > 1)`, `a|(b*c)`, `-(a < b)`), around the left comparison or power of a chain (`(a < b) < c`, `(a^b)^c`), around a power on the right of a comparison (`a < (b^2)`; left out where they would turn an implicit product into `*`, as in `a < b^2(x)`, and the text then gets the same warning as the source), and around a whole operand that starts with a prefix `-` or `not` and does not start the expression (after `=`, `(` or `,`): `a + (-2x)`, `a*(-b)`. Binary `+`, `-` and the comparisons get a blank on each side; `* / ^ ** & |` get none.
 - **Spelling kept.** Names keep their spelling. Number literals keep the text they were written with (`1.50E+2`, `.5`). A literal without text gets the shortest digits that read back as the same value, in plain notation when the decimal exponent is in -5..=15 and in `e` notation otherwise.
 - **Implicit multiplication.** Always written as juxtaposition (`2x`, `2(x + 1)`). When the right side would merge with the literal (a number, a bare index, a name that starts with `e`/`E` and a digit, or after an all-zero literal a name that starts with `x`/`X` and a hex digit), the first operand of the right side goes in parentheses: `2(3)`, `2([j])`, `2(e1)^2`, `0(x1)`. The warning-only parentheses are left out of the left side, since `(a<2)x` is not implicit, so `a<2x` is written `a < 2x` with the same precedence warning as the source. Only a hand-built product whose left side does not end with a literal is written with `*`.
 - **Line starts and ends.** A text whose first line would start with a digit (`0=x-y`) gets a blank first line, since a leading digit marks an old-format file. A comment is never written with a backslash after the first line of the output, since a backslash in a comment joins the next line to it ([Lines](#lines)). A parsed comment holds one only on the first line of a main file; the writer cuts a hand-built comment before its first backslash anywhere else. A parsed statement never ends in a backslash.
@@ -451,3 +455,4 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0079 | error | More than 100000 lines of one file hold a token; nothing after the limit is read ([Lines](#lines)). |
 | ODE0080 | error | The files of one load hold more than 2000000 tokens; nothing after the limit is read ([Lines](#lines)). |
 | ODE0081 | warning | A line read as `done` that holds `=`, such as `dv /dt = -v`. Its first word starts with `d` and a blank follows it, so the reading is XPPAUT's, and nothing after the line is read ([Statement classification](#statement-classification)). |
+| ODE0084 | warning | A power without parentheses on the right of a comparison, such as `a<b^c`, which XPPAUT 8.5.2 reads as `(a<b)^c`. Quick fix: add the parentheses of PhaseCont's reading ([Precedence warnings](#precedence-warnings)). |

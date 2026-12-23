@@ -481,6 +481,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a line read as `done` that holds `=`",
     ),
+    // Expression parser.
+    (
+        Code(84),
+        Severity::Warning,
+        "a power after a comparison that XPPAUT reads another way",
+    ),
 ];
 
 #[cfg(test)]

@@ -2,9 +2,11 @@
 //! writer is likely to have meant, or than XPPAUT reads it. The XPPAUT
 //! behavior named here was measured with XPPAUT 8.5.2 on 2026-12-23.
 
-use pc_ode::{Code, Diagnostic, MapLoader, Model, Severity, SourceMap, load};
+use pc_ode::{Code, Diagnostic, FileId, MapLoader, Model, Severity, SourceMap, load, parse, write};
 
+const FILE: FileId = FileId(0);
 const DONE_WITH_EQ: Code = Code(81);
+const POWER_AFTER_CMP: Code = Code(84);
 
 fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
     let mut map = SourceMap::new();
@@ -29,6 +31,14 @@ fn one(src: &str, code: Code) -> Diagnostic {
 fn without(src: &str, code: Code) {
     let all = diags(src);
     assert!(all.iter().all(|d| d.code != code), "{src:?}: {all:#?}");
+}
+
+/// `src` with the fix-it of `d` applied.
+fn fixed(src: &str, d: &Diagnostic) -> String {
+    let fix = d.fix_it.as_ref().expect("a fix-it");
+    let mut out = src.to_string();
+    out.replace_range(fix.span.start()..fix.span.end(), &fix.replacement);
+    out
 }
 
 // --- a line read as `done` (SYN-2, KEY-5) ----------------------------
@@ -93,4 +103,84 @@ fn a_blank_before_a_parenthesis_or_quote_gets_a_hint() {
             "{line}: {all:#?}"
         );
     }
+}
+
+// --- a comparison followed by ^ (SYN-1, KEY-1) -----------------------
+
+#[test]
+fn a_power_on_the_right_of_a_comparison_warns() {
+    for expr in [
+        "3<2^3",
+        "3>2^2",
+        "4==2^2",
+        "3<=8^0",
+        "3>=a^a",
+        "a<b**2",
+        "a>2^3>0.5",
+        "a<(b)^2",
+        "a<b^2^3",
+        "1+3<2^3",
+        "2*3<2^3",
+        "a>b^k>0.5",
+    ] {
+        let src = format!("par a=3,b=2\nx'=if({expr})then(1)else(0)\ndone\n");
+        let all = diags(&src);
+        let d = all
+            .iter()
+            .find(|d| d.code == POWER_AFTER_CMP)
+            .unwrap_or_else(|| panic!("{expr}: {all:#?}"));
+        assert_eq!(d.severity, Severity::Warning);
+        // The parentheses keep PhaseCont's reading and remove the warning.
+        let new = fixed(&src, d);
+        assert!(
+            !diags(&new)
+                .iter()
+                .any(|d| d.message.contains("XPPAUT 8.5.2")),
+            "{new:?}"
+        );
+        let strip = |s: &str| parse(s, FILE).0.strip_spans();
+        assert_eq!(strip(&new), strip(&src), "{expr}");
+    }
+}
+
+#[test]
+fn other_mixes_of_power_and_comparison_stay_silent() {
+    for expr in ["2^3>9", "a^2<b", "3<(2^3)", "(3<2)^3", "3<2*b", "a+b^2"] {
+        let src = format!("par a=3,b=2\nx'=if({expr})then(1)else(0)\ndone\n");
+        let all = diags(&src);
+        assert!(
+            all.iter().all(|d| !d.message.contains("XPPAUT 8.5.2")),
+            "{expr}: {all:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_writer_keeps_the_parentheses_of_a_power_after_a_comparison() {
+    for (expr, power) in [
+        ("a<(b^2)", "(b^2)"),
+        ("a==(b^2)", "(b^2)"),
+        ("a>=(b**b^2)", "((b**b)^2)"),
+        ("(a<b)^2", "(a < b)^2"),
+    ] {
+        let src = format!("x={expr}\n");
+        let model = parse(&src, FILE).0;
+        let text = write(&model);
+        assert!(text.contains(power), "{text:?}");
+        let (back, all) = parse(&text, FILE);
+        assert_eq!(back.strip_spans(), model.strip_spans(), "{text:?}");
+        assert!(
+            all.iter().all(|d| !d.message.contains("XPPAUT 8.5.2")),
+            "{text:?}: {all:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_product_after_the_power_keeps_the_text_that_was_written() {
+    // Parentheses around `b^2` would turn the juxtaposition into `*`.
+    let (model, all) = parse("x=a>b^2(x)\n", FILE);
+    assert!(all.iter().any(|d| d.code == POWER_AFTER_CMP), "{all:#?}");
+    let text = write(&model);
+    assert_eq!(parse(&text, FILE).0.strip_spans(), model.strip_spans());
 }
