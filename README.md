@@ -461,7 +461,7 @@ The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), 
    target/debug/pc-cli ensemble --bench
    ```
 
-5. Run the test suites so that a missing GPU fails instead of skipping. Without the variable, a GPU test with no device prints `SKIPPED: no <backend> device` and passes:
+5. Run the test suites so that a missing GPU fails instead of skipping. Without the variable, a GPU test with no device prints `SKIPPED: no <backend> device` and passes. On WSL, `scripts/matlab-win` adds the name to `WSLENV`, so the variable reaches Windows MATLAB:
 
    ```sh
    PC_REQUIRE_GPU=cuda,opencl cargo test -p pc-ensemble
