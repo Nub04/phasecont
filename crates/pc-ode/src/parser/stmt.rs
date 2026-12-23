@@ -444,6 +444,16 @@ impl<'a> StmtParser<'a> {
         self.tok(k).is_some_and(|t| t.preceded_by_blank)
     }
 
+    /// True when the blank before token `k` ends a raw value. A form feed or
+    /// a vertical tab alone does not: the value keeps the meaning it had when
+    /// those bytes were not blanks.
+    fn ends_value(&self, k: usize) -> bool {
+        self.blank_at(k)
+            && self.text[self.prev_end(0)..self.span_at(k).start()]
+                .bytes()
+                .any(|b| !matches!(b, 0x0b | 0x0c))
+    }
+
     fn advance(&mut self) {
         if self.pos < self.tokens.len() {
             self.pos += 1;
@@ -1666,7 +1676,7 @@ impl StmtParser<'_> {
         }
         let start = self.span_at(0).start();
         self.advance();
-        while !stops(self.kind(0)) && !self.blank_at(0) {
+        while !stops(self.kind(0)) && !self.ends_value(0) {
             self.advance();
         }
         let span = self.span(start, self.prev_end(start));

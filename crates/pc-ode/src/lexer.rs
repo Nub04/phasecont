@@ -301,7 +301,10 @@ impl Lexer<'_, '_> {
                 break;
             }
             match b {
-                b' ' | b'\t' => self.skip_blank(1),
+                // A form feed and a vertical tab are blanks, and so is the DOS
+                // end-of-file byte Ctrl-Z when it is the last byte.
+                b' ' | b'\t' | 0x0b | 0x0c => self.skip_blank(1),
+                0x1a if self.pos + 1 == self.bytes.len() => self.skip_blank(1),
                 b'\r' if self.peek(1) == Some(b'\n') => self.single(TokenKind::Newline, 2),
                 // A CR that no LF follows ends the line too.
                 b'\r' => self.single(TokenKind::Newline, 1),

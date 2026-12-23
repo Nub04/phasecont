@@ -28,6 +28,12 @@ fn one(src: &str, code: Code) -> Diagnostic {
 }
 
 #[track_caller]
+fn silent(src: &str) {
+    let all = diags(src);
+    assert!(all.is_empty(), "{src:?}: {all:#?}");
+}
+
+#[track_caller]
 fn without(src: &str, code: Code) {
     let all = diags(src);
     assert!(all.iter().all(|d| d.code != code), "{src:?}: {all:#?}");
@@ -183,4 +189,30 @@ fn a_product_after_the_power_keeps_the_text_that_was_written() {
     assert!(all.iter().any(|d| d.code == POWER_AFTER_CMP), "{all:#?}");
     let text = write(&model);
     assert_eq!(parse(&text, FILE).0.strip_spans(), model.strip_spans());
+}
+
+// --- bytes of old files (SYN-8) --------------------------------------
+
+#[test]
+fn form_feed_vertical_tab_and_a_last_ctrl_z_are_read() {
+    let plain = parse("x'=-x\n\ny'=-y\n", FILE).0.strip_spans();
+    for src in [
+        "x'=-x\n\u{c}\ny'=-y\n",
+        "x'=-x\n\u{b}\ny'=-y\n",
+        "x'=-x\n\ny'=-y\n\u{1a}",
+        "x'=-x\n\ny'=-y\u{1a}",
+    ] {
+        silent(src);
+        assert_eq!(parse(src, FILE).0.strip_spans(), plain, "{src:?}");
+    }
+    // A Ctrl-Z anywhere else is still an error.
+    let all = diags("x'=-x\n\u{1a}\ny'=-y\ndone\n");
+    assert!(
+        all.iter().any(|d| d.severity == Severity::Error),
+        "{all:#?}"
+    );
+    // Inside a value of an option line the byte keeps the meaning it had.
+    let value = |src: &str| format!("{:?}", parse(src, FILE).0.strip_spans());
+    let kept = value("x'=-x\n@ total=5\u{c}dt=1\ndone\n");
+    assert!(kept.contains("\\u{c}"), "{kept}");
 }
