@@ -88,6 +88,14 @@ system(sprintf('xattr -dr com.apple.quarantine "%s"', d));
 
 Please also open an issue with the message, since nobody has installed PhaseCont on a physical Mac yet.
 
+The Windows files `pckern.mexw64` and `pckern.dll` are not signed either. When Smart App Control of Windows 11 is on and cannot judge a program, it blocks one that has no valid signature, and MATLAB then reports `MATLAB:mex:ErrInvalidMEXFile`. It blocked locally built copies of these files on the development machine. The released package has not been tried on a machine with Smart App Control on. To see whether it is on, run this in PowerShell:
+
+```powershell
+(Get-MpComputerStatus).SmartAppControlState
+```
+
+Smart App Control has no exception for a single program. It can be turned off in Windows Security under App & browser control ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)), which takes its protection away from every program on the computer, so weigh that first. If you do not want that, run PhaseCont on a machine where it is off. Before you decide, check that the download matches `SHA256SUMS` (`Get-FileHash PhaseCont-<version>.mltbx` in PowerShell), and please open an issue with the message.
+
 ## Upgrading
 
 Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install a release. Then install the new `.mltbx`.
