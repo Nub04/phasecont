@@ -663,7 +663,10 @@ classdef Studio < handle
             said = app.removedText(removed);
             pp.startPortrait();
             if isvalid(app) && isvalid(pp)
-                app.setStatus(strip(said + " " + pp.Status));
+                pp.fitOpening();
+                if isvalid(app) && isvalid(pp)
+                    app.setStatus(strip(said + " " + pp.Status));
+                end
             end
         end
 

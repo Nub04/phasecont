@@ -57,9 +57,45 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             b.ValueChangedFcn(b, []);
         end
 
+        function d = folder(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            d = string(t.Folder);
+        end
+
+        function st = typed(testCase, equations, parameters, initial)
+            % A model that the user types and checks: the opening picture.
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(equations);
+            st.Editor.setParameters(parameters);
+            st.Editor.setInitial(initial);
+            testCase.assertTrue(st.Editor.check(), st.Status);
+        end
+
+        function verifySameView(testCase, a, b)
+            for name = ["T" "Direction" "Window" "XIndex" "YIndex" "Params" "Slice"]
+                testCase.verifyEqual(a.(name), b.(name), name);
+            end
+            testCase.verifyEqual(findobj(a.Figure, "Tag", "pc-btn-arrows").Value, ...
+                findobj(b.Figure, "Tag", "pc-btn-arrows").Value, "arrows");
+            testCase.verifyEqual(findobj(a.Figure, "Tag", "pc-btn-nullclines").Value, ...
+                findobj(b.Figure, "Tag", "pc-btn-nullclines").Value, "nullclines");
+        end
+
+        function tf = answer(~, count, tf)
+            count('n') = count('n') + 1;
+        end
+
         function runIt(testCase, r)
             r.start();
             testCase.assertTrue(r.waitRun(60));
+        end
+    end
+
+    methods (Static)
+        function out = evalScript(txt) %#ok<INUSD>
+            eval(txt);
+            out = struct("branches", {branches});
         end
     end
 
@@ -330,6 +366,72 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             box = testCase.one(st, "pc-auto-box");
             testCase.verifyEqual(string(box.Enable), "off");
             testCase.verifyFalse(logical(box.Value));
+        end
+
+        function nothingOfAnOldPlaneStaysInTheWindow(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations(["x' = y"; "y' = -x"; "z' = -z"]);
+            st.Editor.setInitial(["x = 1"; "y = 0"; "z = 0"]);
+            testCase.assertTrue(st.Editor.check());
+            testCase.assertTrue(st.Editor.check());
+            n = numel(findall(st.Figure));
+            for k = 1:3
+                testCase.assertTrue(st.Editor.check());
+            end
+            testCase.verifyEqual(numel(findall(st.Figure)), n);
+            testCase.verifyNumElements(findall(st.Figure, "Tag", "pc-z-axis"), 1);
+        end
+
+        % ---- the opening picture ----
+
+        function theOpeningWindowHoldsWhatItWouldCut(testCase)
+            st = testCase.typed(["x' = y"; "y' = -x - a*y"], "a = 0.5", ["x = 1"; "y = 0"]);
+            p = st.Plane;
+            tr = p.Items{1};
+            testCase.verifyLessThan(p.Window(1), min(tr.X(:, 1)));
+            testCase.verifyEqual(p.Window(2), 2);
+            testCase.verifyEqual(p.Window(3:4), [-1 1]);
+            wide = p.Window;
+            % Reset gives the window of the opening, also after an edit.
+            p.setWindow([-9 9 -9 9]);
+            p.resetPlane();
+            testCase.verifyEqual(p.Window, wide);
+            st.Editor.setParameters("a = 0.6");
+            testCase.assertTrue(st.Editor.check());
+            testCase.verifyEqual(st.Plane.Window, wide);
+            st.Plane.setWindow([-9 9 -9 9]);
+            st.Plane.resetPlane();
+            testCase.verifyEqual(st.Plane.Window, wide);
+            % A run that leaves counts only inside ten times the window.
+            st = testCase.typed(["x' = x"; "y' = y"], "", ["x = 1"; "y = 1"]);
+            w = st.Plane.Window;
+            testCase.verifyGreaterThan(w(2), 2);
+            testCase.verifyLessThan(w(2), 13);
+            % A window of the model file, and openModel, stay.
+            st = testCase.typed(["x' = y"; "y' = -x - y/2"; "@ xlo=0, xhi=2, ylo=-1, yhi=1"], "", ["x = 1"; "y = 0"]);
+            testCase.verifyEqual(st.Plane.Window, [0 2 -1 1]);
+            [~, p] = testCase.open(["x' = y"; "y' = -x - y/2"; "init x=1,y=0"]);
+            testCase.verifyEqual(p.Window, [0 2 -1 1]);
+        end
+
+        function theOpeningRunFollowsTheInitialValues(testCase)
+            st = testCase.typed(["x' = y"; "y' = -x - y"], "", ["x = 1"; "y = 0"]);
+            st.Plane.clickAt(0.5, 0.5);
+            st.Editor.setInitial(["x = 0.25"; "y = 0.75"]);
+            testCase.assertTrue(st.Editor.check());
+            starts = cellfun(@(c) c.X0(:).', st.Plane.Items, "UniformOutput", false);
+            testCase.verifyEqual(sortrows(vertcat(starts{:})), [0.25 0.75; 0.5 0.5]);
+            testCase.verifyEqual(st.Plane.userRunCount(), 1);
+            % A value that is taken away: the run is asked for, and made when it is back.
+            st.Editor.setInitial("x = 0.25");
+            testCase.assertTrue(st.Editor.check());
+            testCase.verifyNumElements(st.Plane.Items, 1);
+            testCase.verifySubstring(st.Status, "y");
+            st.Editor.setInitial(["x = 0.3"; "y = 0.4"]);
+            testCase.assertTrue(st.Editor.check());
+            starts = cellfun(@(c) c.X0(:).', st.Plane.Items, "UniformOutput", false);
+            testCase.verifyEqual(sortrows(vertcat(starts{:})), [0.3 0.4; 0.5 0.5]);
         end
     end
 end

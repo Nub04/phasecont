@@ -60,6 +60,11 @@ classdef PhasePlane < handle
     % values. A value that is not given is asked for by name; the run is
     % then made with the button Run, or by Check once the value is in the
     % editor. The constructor, Studio.openModel and openSession draw no run.
+    % When a model is typed or opened, and its file sets no window, the
+    % window is widened (never narrowed) to hold an equilibrium or the
+    % opening run that the window cuts, and the equilibria are searched once
+    % more. Reset gives this window. An edit of initial values only makes
+    % the opening run again from the new values.
     %
     % A model edit that keeps the variables and the kind (ODE or map)
     % computes each run again from its own start point, over its own time
@@ -380,6 +385,11 @@ classdef PhasePlane < handle
         FieldBit = uint8(2)
         NullclineBit = uint8(4)
         EquilibriaBit = uint8(8)
+        % Bits of Marks: an edit took a start value away from the opening
+        % run, which is made again when it is back; the opening widened the
+        % window.
+        DroppedBit = uint8(16)
+        WidenedBit = uint8(32)
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -1109,7 +1119,7 @@ classdef PhasePlane < handle
             app.Generation = app.Generation + 1;
             app.Items = cell(1, 0);
             app.OpeningRuns = cell(1, 0);
-            app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
+            app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             app.redrawItems();
             note = app.tellPanels("clear");
             app.setStatus(sprintf("Cleared %d items.", count) + note);
@@ -1303,7 +1313,9 @@ classdef PhasePlane < handle
                 end
             end
             app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
-            if ~ran
+            if ran
+                app.Marks = bitand(app.Marks, bitcmp(app.DroppedBit));
+            else
                 app.Marks = bitor(app.Marks, app.PendingBit);
             end
         end
@@ -1437,6 +1449,7 @@ classdef PhasePlane < handle
             app.FieldOn = false;
             app.NullclinesOn = false;
             app.EquilibriaOn = app.autoApplicable();
+            app.Marks = bitand(app.Marks, bitcmp(bitor(app.DroppedBit, app.WidenedBit)));
 
             % Show the parameters the stored runs used.
             drawn = app.Items(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
@@ -2396,6 +2409,48 @@ classdef PhasePlane < handle
         end
 
         % ---- automatic equilibria ----
+
+        function P = shownPoints(app, always)
+            % The runs, points and equilibria on screen as rows of the
+            % coordinates of the axes. A run counts only until it leaves a
+            % box ten times as wide as the present window: every run with
+            % ALWAYS, else one that stopped early.
+            idx = app.plottedIndices();
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            d = numel(idx);
+            w = app.Window;
+            center = [mean(w(1:2)) mean(w(3:4)) mean(app.ZWindow)];
+            reach = 5 * [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            P = zeros(0, d);
+            states = cell(1, 0);
+            for k = 1:numel(app.Items)
+                it = app.Items{k};
+                if isa(it, "phasecont.Point")
+                    states{end+1} = it.U; %#ok<AGROW>
+                elseif isa(it, "phasecont.Trajectory")
+                    Q = app.toDisplay(it.X(:, idx));
+                    Q = Q(:, 1:d);
+                    if always || it.Stop ~= "End"
+                        far = any(~(abs(Q - center(1:d)) <= reach(1:d)), 2);
+                        Q = Q(1:find([far; true], 1) - 1, :);
+                    end
+                    P = [P; Q]; %#ok<AGROW>
+                end
+            end
+            for pt = app.AutoEquilibria
+                states{end+1} = pt.U; %#ok<AGROW>
+            end
+            for k = 1:numel(states)
+                Q = app.toDisplay(states{k}(idx).');
+                P = [P; Q(:, 1:d)]; %#ok<AGROW>
+            end
+            for s = app.AutoSingular
+                P = [P; s.Display(1:d)]; %#ok<AGROW>
+            end
+            P = P(all(isfinite(P), 2), :);
+        end
 
         function ok = autoApplicable(app)
             % True when the search can run: an autonomous ODE or map in the
@@ -4668,7 +4723,7 @@ classdef PhasePlane < handle
             % status; a value that is not given is asked for by name.
             app.requireStudioIdle();
             app.OpeningRuns = cell(1, 0);
-            app.Marks = bitand(app.Marks, bitcmp(app.PendingBit));
+            app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             m = app.Model;
             if m.IsDelay
                 app.setStatus("A delay model: the plane draws no arrows, nullclines, " ...
@@ -4731,6 +4786,54 @@ classdef PhasePlane < handle
             app.sayNoRun();
         end
 
+        function fitOpening(app)
+            % At the end of the opening picture: when an equilibrium or the
+            % opening run is cut by the window or lies on its edge, widen
+            % the window to hold them with a margin of 5%, and search once
+            % more. A window that the model sets stays. A run counts only
+            % until it leaves a box ten times as wide as the window.
+            o = app.Model.Options;
+            none = strings(0, 1);
+            if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, "xlo", "xhi", none)) ...
+                    || ~isempty(rangeFrom(o, "ylo", "yhi", none))
+                return
+            end
+            P = app.shownPoints(true);
+            if isempty(P)
+                return
+            end
+            w = app.Window;
+            for k = 1:size(P, 2)
+                side = 2 * k + [-1 0];
+                tol = 1e-6 * diff(w(side));
+                if min(P(:, k)) <= w(side(1)) + tol || max(P(:, k)) >= w(side(2)) - tol
+                    r = paddedRange(P(:, k));
+                    w(side) = [min(w(side(1)), r(1)), max(w(side(2)), r(2))];
+                end
+            end
+            if isequal(w, app.Window)
+                return
+            end
+            if app.View == "cobweb"
+                % Both axes show the one variable.
+                w(3:4) = [min(w(1), w(3)), max(w(2), w(4))];
+                w(1:2) = w(3:4);
+            elseif app.View == "line"
+                r = app.lineRange(w(1:2));
+                w(3:4) = [min(w(3), r(1)), max(w(4), r(2))];
+            end
+            said = app.Status;
+            app.setWindow(w);
+            if ~isvalid(app)
+                return
+            end
+            if ~contains(app.Status, "Equilibrium search failed")
+                app.setStatus(said);
+            end
+            app.Marks = bitor(app.Marks, app.WidenedBit);
+            app.Opened.Window = app.Window;
+        end
+
         function tf = sameKind(app, m)
             % True when M has the variables of the model of the plane and is
             % an ODE or a map as that one is.
@@ -4755,7 +4858,8 @@ classdef PhasePlane < handle
             end
             % A toggle that this model could not have is on for the next,
             % as it is in the opening picture.
-            bits = bitand(app.Marks, app.PendingBit);
+            bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, app.WidenedBit)));
+            s.Opened = app.Opened.Window;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
                 bits = bitor(bits, app.FieldBit);
@@ -4797,9 +4901,13 @@ classdef PhasePlane < handle
                 end
             end
             init = app.modelStart();
+            restart = false;
             for k = 1:numel(init)
                 if isequaln(init(k), s.Init(from(k)))
                     app.Slice(k) = s.Slice(from(k));
+                else
+                    % The opening run starts from the initial values.
+                    restart = true;
                 end
             end
             same = @(keys) all(arrayfun(@(key) isequal(getfield_(m.Options, key, ""), ...
@@ -4842,7 +4950,11 @@ classdef PhasePlane < handle
                 && ~app.oneAxis() && app.ZIndex == 0;
             app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable() ...
                 && ~m.IsDelay;
-            app.Marks = bitand(s.Bits, app.PendingBit);
+            app.Marks = bitand(s.Bits, bitor(app.PendingBit, app.DroppedBit));
+            % Reset goes on to give the window the user saw at the opening.
+            if bitand(s.Bits, app.WidenedBit) ~= 0 && sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
+                app.Marks = bitor(app.Marks, app.WidenedBit);
+            end
             app.updateThreeDNote();
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
@@ -4865,9 +4977,20 @@ classdef PhasePlane < handle
             if isequal(from, 1:numel(from))
                 from = [];
             end
-            res = app.rerunItems(true, Inf, [], from);
+            if restart && ~isempty(app.OpeningRuns) && any(isnan(app.Slice))
+                % A start value was taken away: the opening run waits for it.
+                gone = @(list) cellfun(@(c) holds(app.OpeningRuns, c), list);
+                app.InitialRuns = app.InitialRuns(~gone(app.InitialRuns));
+                app.Items = app.Items(~gone(app.Items));
+                app.OpeningRuns = cell(1, 0);
+                app.Marks = bitor(app.Marks, bitor(app.PendingBit, app.DroppedBit));
+            end
+            res = app.rerunItems(true, Inf, [], from, restart);
             if res.Stale
                 return
+            end
+            if bitand(app.Marks, app.WidenedBit) ~= 0
+                app.Opened.Window = s.Opened;
             end
             app.redrawItems();
             app.setStatus(app.Status + app.rerunText(res));
@@ -4875,15 +4998,17 @@ classdef PhasePlane < handle
                 app.setStatus(app.Status + " A delay model: the plane draws no arrows, " ...
                     + "nullclines, equilibria or runs for it. Start runs in the Run tab.");
             end
-            if bitand(app.Marks, app.PendingBit) ~= 0 && isempty(app.Items)
+            if bitand(app.Marks, app.PendingBit) ~= 0 ...
+                    && (isempty(app.Items) || bitand(app.Marks, app.DroppedBit) ~= 0)
                 [ran, why] = app.openingRun();
                 if ~isvalid(app)
                     return
                 end
                 if ran
-                    why = app.Status;
+                    app.setStatus("The model is updated. " + app.Status);
+                else
+                    app.setStatus(app.Status + " " + why);
                 end
-                app.setStatus("The model is updated. " + why);
             end
         end
 
@@ -5241,7 +5366,7 @@ classdef PhasePlane < handle
             app.setStatus(app.Status + app.rerunText(res));
         end
 
-        function out = rerunItems(app, withPoints, budget, len, from)
+        function out = rerunItems(app, withPoints, budget, len, from, restart)
             % OUT = rerunItems(APP, WITHPOINTS, BUDGET, LEN) computes every
             % trajectory again from its own start, with the parameters of
             % now, in its own direction and over its own time span, or over
@@ -5256,6 +5381,11 @@ classdef PhasePlane < handle
             % first item that ends past it, and OUT.Left counts the items
             % not computed. FROM, when the model was edited and lists its
             % variables in another order, is the old place of each variable.
+            % With RESTART the runs of the opening picture start from the
+            % start values of now.
+            if nargin < 6
+                restart = false;
+            end
             if nargin < 5
                 from = [];
             end
@@ -5283,7 +5413,9 @@ classdef PhasePlane < handle
                 new = [];
                 failure = "";
                 try
-                    if isempty(from)
+                    if restart && holds(app.OpeningRuns, old)
+                        new = app.recompute(old, len, app.Slice);
+                    elseif isempty(from)
                         new = app.recompute(old, len);
                     elseif isa(old, "phasecont.Point")
                         new = app.recompute(old, len, old.U(from));
@@ -5340,41 +5472,7 @@ classdef PhasePlane < handle
             % to the runs and equilibria on screen with a margin of 5% (the
             % button Fit). A run that stopped early counts only until it
             % leaves a box ten times as wide as the present window.
-            idx = app.plottedIndices();
-            if app.oneAxis()
-                idx = app.XIndex;
-            end
-            d = numel(idx);
-            w = app.Window;
-            center = [mean(w(1:2)) mean(w(3:4)) mean(app.ZWindow)];
-            reach = 5 * [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
-            P = zeros(0, d);
-            states = cell(1, 0);
-            for k = 1:numel(app.Items)
-                it = app.Items{k};
-                if isa(it, "phasecont.Point")
-                    states{end+1} = it.U; %#ok<AGROW>
-                elseif isa(it, "phasecont.Trajectory")
-                    Q = app.toDisplay(it.X(:, idx));
-                    Q = Q(:, 1:d);
-                    if it.Stop ~= "End"
-                        far = any(~(abs(Q - center(1:d)) <= reach(1:d)), 2);
-                        Q = Q(1:find([far; true], 1) - 1, :);
-                    end
-                    P = [P; Q]; %#ok<AGROW>
-                end
-            end
-            for pt = app.AutoEquilibria
-                states{end+1} = pt.U; %#ok<AGROW>
-            end
-            for k = 1:numel(states)
-                Q = app.toDisplay(states{k}(idx).');
-                P = [P; Q(:, 1:d)]; %#ok<AGROW>
-            end
-            for s = app.AutoSingular
-                P = [P; s.Display(1:d)]; %#ok<AGROW>
-            end
-            P = P(all(isfinite(P), 2), :);
+            P = app.shownPoints(false);
             if isempty(P)
                 app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
                 return
@@ -5388,7 +5486,7 @@ classdef PhasePlane < handle
                     w = [r app.lineRange(r)];
                 otherwise
                     w = [paddedRange(P(:, 1)) paddedRange(P(:, 2))];
-                    if d == 3
+                    if size(P, 2) == 3
                         app.ZWindow = paddedRange(P(:, 3));
                     end
             end
