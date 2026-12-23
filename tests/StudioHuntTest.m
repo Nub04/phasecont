@@ -677,6 +677,12 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         function anEditThatStartsOutsideTheWindowSaysSo(testCase)
             st = testCase.typed(["x' = y"; "y' = -x - a*y"], "a = 0.5", ["x = 1"; "y = 0"]);
             testCase.verifyFalse(contains(st.Status, "outside the window"), st.Status);
+            % A new start inside the widened window keeps it for Reset.
+            w = st.Plane.Window;
+            st.Editor.setInitial(["x = 0.5"; "y = 0"]);
+            testCase.assertTrue(st.Editor.check());
+            st.Plane.resetPlane();
+            testCase.verifyEqual(st.Plane.Window, w, AbsTol = 1e-12);
             st.Editor.setInitial(["x = 40"; "y = 9"]);
             testCase.assertTrue(st.Editor.check());
             testCase.verifySubstring(st.Status, "(40, 9) is outside the window");
