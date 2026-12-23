@@ -409,6 +409,9 @@ classdef Studio < handle
                 d = app.Latex.Digits;
             end
             txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
+            if ~isempty(app.Plane) && isvalid(app.Plane)
+                app.setStatus(app.Status + " The phase plane is not in the file.");
+            end
         end
 
         function diagramChanged(app)
@@ -707,6 +710,27 @@ classdef Studio < handle
             if app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                     + "Open the file and discard them?") && isvalid(app)
                 app.openSession(file);
+            end
+        end
+
+        function tf = readyToExport(app)
+            % True when the Export LaTeX button may ask for a file: a branch
+            % of the diagram needs the Digits field of the LaTeX tab. Else
+            % the status line says so and the tab is shown.
+            tf = true;
+            r = app.Runner;
+            if isempty(r) || ~isvalid(r) || isempty(r.Branches)
+                return
+            end
+            if isempty(app.Latex) || ~isvalid(app.Latex)
+                tf = false;
+                app.setStatus("This window has no LaTeX tab to take Digits from. " ...
+                    + "Export a branch with the method exportLatex and Digits.");
+            elseif isnan(app.Latex.Digits)
+                tf = false;
+                app.show("LaTeX");
+                app.setStatus("Enter Digits on the LaTeX tab first (the number of " ...
+                    + "significant digits to print, 1 to 17), then press Export LaTeX.");
             end
         end
 
@@ -1327,6 +1351,14 @@ classdef Studio < handle
         end
 
         function onExportLatex(app)
+            try
+                if ~app.readyToExport()
+                    return
+                end
+            catch err
+                app.setStatus(string(err.message));
+                return
+            end
             [f, d] = uiputfile("*.tex", "Export LaTeX", "phasecont.tex");
             figure(app.Figure);
             if isequal(f, 0)

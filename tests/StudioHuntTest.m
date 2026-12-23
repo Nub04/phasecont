@@ -538,6 +538,37 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.scriptText(), "MaxSteps = 400");
         end
 
+        function popOutExportAndDigits(testCase)
+            d = testCase.folder();
+            [st, p] = testCase.open(testCase.Line);
+            p.clickAt(0, 0);
+            before = findall(groot, "Type", "figure");
+            testCase.press(st, "pc-pop-out-view");
+            tabs = testCase.one(st, "pc-plane-tabs");
+            tabs.SelectedTab = tabs.Children(3);
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(3)));
+            testCase.press(st, "pc-pop-out-view");
+            made = setdiff(findall(groot, "Tag", "pc-pop-out-figure"), before);
+            testCase.addTeardown(@() delete(made(isvalid(made))));
+            testCase.assertNumElements(made, 2);
+            ax = findobj(made, "Type", "axes");
+            testCase.verifyEqual(sort(arrayfun(@(a) string(a.XLabel.String), ax(:))), ["t"; "x"]);
+            % Digits is asked for before a file is, when a branch goes out.
+            testCase.verifyTrue(st.readyToExport());
+            p.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            testCase.verifyFalse(st.readyToExport());
+            testCase.verifySubstring(st.Status, "LaTeX tab");
+            views = testCase.one(st, "pc-view-tabs");
+            testCase.verifyEqual(views.SelectedTab.Tag, 'pc-panel-LaTeX');
+            testCase.verifyError(@() st.exportLatexTo(fullfile(d, "a.tex")), "phasecont:latex:missingDigits");
+            st.Latex.setDigits(5);
+            testCase.verifyTrue(st.readyToExport());
+            st.exportLatexTo(fullfile(d, "a.tex"));
+            testCase.verifySubstring(st.Status, "phase plane is not in the file");
+        end
+
         % ---- the opening picture ----
 
         function theOpeningWindowHoldsWhatItWouldCut(testCase)

@@ -100,7 +100,9 @@ classdef PhasePlane < handle
     % the picked equilibrium over the range of the slider, both ways.
     %
     % Time tab (phasecont.app.TimeView). The variables of the runs against
-    % t (n on a map). A one-variable ODE opens on it.
+    % t (n on a map). A one-variable ODE opens on it. The button Pop out
+    % above the plot copies the plot of the tab that is shown into a figure;
+    % popOut copies the plane.
     %
     % Fit. The button sets the window (and the z range) to the runs and
     % equilibria on screen with a margin of 5%. A run that stopped early
@@ -373,8 +375,8 @@ classdef PhasePlane < handle
         HeadingHeight = 18
         ButtonHeight = 26
         % The widths of the buttons above the plot: Nullclines, Arrows,
-        % Backward, Fill, Clear, Reset, Fit and More (fitButtons).
-        ButtonWidths = [76 56 70 36 46 46 36 50]
+        % Backward, Fill, Clear, Reset, Fit, More and Pop out (fitButtons).
+        ButtonWidths = [76 56 70 36 46 46 36 50 58]
         ColorLineHeight = 18
         CharPixels = 6.5
         % A check of closed orbits that took longer than this is not made
@@ -4386,7 +4388,7 @@ classdef PhasePlane < handle
             bar.Layout.Column = 2;
             bar.RowHeight = {app.HeadingHeight, app.ButtonHeight};
             ui.Heading = uilabel(bar, Text = "", Tag = "pc-equations", Interpreter = "none");
-            row = uigridlayout(bar, [1 9], Padding = [0 0 0 0], ColumnSpacing = 4);
+            row = uigridlayout(bar, [1 10], Padding = [0 0 0 0], ColumnSpacing = 4);
             row.Layout.Row = 2;
             row.RowHeight = {"1x"};
             row.ColumnWidth = [num2cell(app.ButtonWidths), {"1x"}];
@@ -4414,6 +4416,9 @@ classdef PhasePlane < handle
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.fitWindow()));
             ui.MoreBtn = uibutton(row, "state", Text = "More", Tag = "pc-more", ...
                 ValueChangedFcn = @(src, ~) app.onMore(src));
+            ui.PopBtn = uibutton(row, Text = "Pop out", Tag = "pc-pop-out-view", ...
+                Tooltip = "Copy the plot that is shown (plane or time) into a figure of its own.", ...
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.popShown()));
             ui.Bar = bar;
         end
 
@@ -6039,6 +6044,16 @@ classdef PhasePlane < handle
 
         function onStartEdited(app, src)
             app.guard(@() app.setStart(src.UserData, src.Value));
+        end
+
+        function popShown(app)
+            % The button Pop out above the plot: the plot of the tab that is
+            % shown, the plane or the variables against time.
+            if app.Ui.Tabs.SelectedTab == app.Ui.TimeTab
+                app.Studio.adoptFigure(app.Times.popOut());
+            else
+                app.popOut();
+            end
         end
 
         function onRunInitial(app)

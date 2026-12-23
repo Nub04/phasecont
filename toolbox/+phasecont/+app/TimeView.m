@@ -37,6 +37,38 @@ classdef TimeView < handle
             obj.draw();
         end
 
+        function fig = popOut(obj)
+            % Copy the time plot into a figure of its own and return it. The
+            % copy is a snapshot, as the one of the plane is.
+            obj.show();
+            src = obj.Ui.Axes;
+            window = obj.Plane.Figure;
+            fig = figure(Name = "PhaseCont time plot (copy)", Tag = "pc-pop-out-figure", ...
+                Visible = window.Visible);
+            if isprop(fig, "Theme") && isprop(window, "Theme")
+                fig.Theme = window.Theme.BaseColorStyle;
+            end
+            ax = axes(fig, Box = "on");
+            hold(ax, "on");
+            kids = src.Children;
+            % The first child is drawn last, and a new child goes to the front.
+            for k = numel(kids):-1:1
+                copyobj(kids(k), ax);
+            end
+            ax.XLim = src.XLim;
+            ax.YLim = src.YLim;
+            xlabel(ax, src.XLabel.String, Interpreter = "none");
+            ylabel(ax, src.YLabel.String, Interpreter = "none");
+            title(ax, src.Title.String);
+            grid(ax, "on");
+            keys = flip(findobj(ax, "Tag", "pc-time-key"));
+            if ~isempty(keys)
+                legend(ax, keys, {keys.DisplayName}, Location = "northoutside", ...
+                    Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
+            end
+            hold(ax, "off");
+        end
+
         function refresh(obj)
             % The runs of the plane changed: draw them when the tab is shown.
             if isvalid(obj.Tab) && obj.Tab.Parent.SelectedTab == obj.Tab
