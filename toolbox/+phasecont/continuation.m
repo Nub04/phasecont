@@ -271,10 +271,11 @@ function br = continuation(m, start, options)
 %                BR.Warnings holds the same finding. A delay model has no such
 %                warning.
 %     phasecont:continuation:startOutsideBounds
-%                The first point of the run lies outside Bounds (for cycles
-%                from a Hopf point that is the first orbit), so the branch
-%                has one point and BR.Stop is "Bounds". A start on a bound
-%                that leaves at once is not reported.
+%                START lies outside Bounds and the run stopped on them at its
+%                first point (for cycles from a Hopf point that is the first
+%                orbit), so the branch has one point and BR.Stop is "Bounds".
+%                A START inside Bounds or on a bound is not reported, also
+%                when its run has one point.
 %
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.

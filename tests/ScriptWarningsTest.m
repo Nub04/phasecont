@@ -143,6 +143,21 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.Alpha, 1.5);
         end
 
+        function aStartInsideBoundsDoesNotWarn(testCase)
+            % The first orbit from the Hopf point at b = 2 has b above the
+            % upper bound, so the branch has one point. The start itself
+            % lies inside, so it is not reported.
+            [m, eq] = testCase.brusselator();
+            ep = phasecont.continuation(m, eq, Free = "b", Bounds = [0.5 3]);
+            h = ep.points("H");
+            hi = h(1).P(2) + 1e-9;
+            br = testCase.verifyWarningFree(@() phasecont.continuation(m, h(1), ...
+                Type = "LC", Free = "b", NTST = 10, NCOL = 3, Bounds = [1 hi]));
+            testCase.verifyEqual(br.Stop, "Bounds");
+            testCase.assertSize(br.Alpha, [1 1]);
+            testCase.verifyGreaterThan(br.Alpha, hi);
+        end
+
         function aBatchWarnsOnceForEachKind(testCase)
             [m, eq] = testCase.brusselator();
             out = {m, eq, "Free", "b", "Bounds", [2 3]};

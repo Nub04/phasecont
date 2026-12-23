@@ -6,9 +6,9 @@ function warnStart(first, bounds, inBatch)
 %     phasecont:continuation:notHopf             the engine said that the
 %                                                start of a cycle run is not
 %                                                a Hopf point
-%     phasecont:continuation:startOutsideBounds  the run stopped on Bounds at
-%                                                its first point, which lies
-%                                                outside them
+%     phasecont:continuation:startOutsideBounds  the start lies outside
+%                                                Bounds and the run stopped
+%                                                on them at its first point
 %   With INBATCH true each kind is warned once, for all runs that have it,
 %   and the text names those runs. The branches are not changed.
 ids = ["phasecont:continuation:notHopf" "phasecont:continuation:startOutsideBounds"];
@@ -72,8 +72,9 @@ end
 
 function text = outside(br, bounds)
 % A run whose first point lies outside Bounds keeps that point and stops.
-% The engine adds no warning. A start on a bound that leaves at once also
-% gives one point, and it is not reported.
+% The engine adds no warning. A start inside Bounds or on a bound can also
+% give one point (it leaves at once, or the first orbit of a cycle run lands
+% outside), and it is not reported.
 text = "";
 if isempty(bounds) || br.Stop ~= "Bounds" || size(br.Alpha, 1) ~= 1
     return
@@ -81,7 +82,8 @@ end
 % A curve has its bounds on the second free parameter.
 value = br.Alpha(1, end);
 given = br.P(br.FreeIndex(end));
-if (value >= bounds(1) && value <= bounds(2)) || any(given == bounds)
+if (value >= bounds(1) && value <= bounds(2)) ...
+        || (given >= bounds(1) && given <= bounds(2))
     return
 end
 text = sprintf("The start lies outside Bounds: the first point has %s = %.15g, outside " ...
