@@ -2225,11 +2225,13 @@ classdef RunPanel < handle
                 % Columns: x side (1 right, -1 left), y side (1 up, -1
                 % down), steps of one label height further up.
                 tries = [1 1 0; 1 -1 0; -1 1 0; -1 -1 0; ones(8, 2) (1:8).'];
+                seeded = ~isempty(obj.SeedAt) ...
+                    && all(abs((at(1:2) - obj.SeedAt) .* [sx sy]) < 1);
                 for c = tries.'
                     off = [at(3) * sx, at(4) * sy];
-                    if ~isequal(c, [1; 1; 0]) && sx ~= 1
-                        % A moved label stays clear of the ring of the
-                        % seed, which can sit on the same point.
+                    if (seeded || ~isequal(c, [1; 1; 0])) && sx ~= 1
+                        % A moved label, and the label of the seed, stay
+                        % clear of the ring of the seed.
                         off = max(off, [9 12]);
                     end
                     x0 = at(1) * sx + c(1) * off(1);
@@ -2243,7 +2245,7 @@ classdef RunPanel < handle
                     end
                 end
                 placed(end+1, :) = box; %#ok<AGROW>
-                if ~isequal(c, [1; 1; 0])
+                if seeded || ~isequal(c, [1; 1; 0])
                     sides = ["right" "left"];
                     ends = ["top" "bottom"];
                     t.HorizontalAlignment = sides((c(1) > 0) + 1);

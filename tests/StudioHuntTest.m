@@ -230,6 +230,10 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             r.setBounds([-1 1]);
             testCase.runIt(r);
             r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            % The ring of the seed does not hide the name of its point.
+            h = findobj(st.Figure, "Tag", "pc-diagram-label", "String", "H");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyGreaterThan(h.Position(2) - h.UserData(2), h.UserData(4));
             r.setType("LC");
             r.setBounds([]);
             testCase.runIt(r);
