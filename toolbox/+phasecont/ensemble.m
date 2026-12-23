@@ -91,6 +91,11 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 the one that ran: "member", "warp", or "mixed" when an
 %                 "auto" run used both.
 %
+%   A model whose right-hand side uses a function from a "table" line, erf,
+%   erfc, lgamma or a Bessel function cannot run in an ensemble on any
+%   backend and raises phasecont:engine:unsupportedModel. A delay model
+%   raises phasecont:engine:badArg.
+%
 %   A trajectory that stops with "stepTooSmall", "maxSteps", "notFinite" or
 %   "recursionDepth" is reported with the warning ID
 %   phasecont:ensemble:memberStopped. A member ends with "recursionDepth"
