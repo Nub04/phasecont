@@ -12,7 +12,7 @@
 #
 # Jobs:
 #   gate                         for a v* tag: the tag matches buildfile.m, the
-#                                CHANGELOG has a dated section and ci.yml passed
+#                                CHANGELOG has its released section and ci.yml passed
 #                                for the commit; the builds wait for it
 #   lib-win, lib-linux, lib-mac  build the pckern library of each platform;
 #                                lib-mac builds Apple silicon and Intel
