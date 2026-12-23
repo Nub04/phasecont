@@ -84,7 +84,7 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
 
    Until a plane is open, the Run, Ensemble and Fit tabs hold a note. The commands `phasecont.app.ModelEditor`, `PhasePlane` and `LatexStudio` open the same window on their own panel.
 
-   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open without the opening run.
+   In the Model panel the initial values are optional. A model that you type or open there starts with its opening picture: the arrows, the nullclines, the equilibria in the window and one run from the initial values. Without them there is no run yet, and the status line asks for the missing ones by name. A `.ode` file with no `init` line starts at 0. An ODE with no `@ total` runs with T = 20, which the box marks "(default)". `Studio(Model = m)` and a session open without that picture; press Nullclines, Arrows or Run for what you want to see.
 4. Work in the plane. A click in the plot starts a run from that point. The buttons above the plot act on it:
    - Nullclines and Arrows draw the nullclines and the direction field.
    - Backward makes runs go both ways in time.
@@ -179,9 +179,7 @@ To find every equilibrium in a box, pass a matrix of starts, one per column. The
 raw.Group                                         % which Point each start reached, 0 if none
 ```
 
-You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned:
-
-The model above has one variable. These calls name two, so they use a second model:
+You can also give a box and let `equilibria` make the starts. `Window` is `[xlo xhi ylo yhi]`, a K-by-2 matrix for K free variables, or a struct with one `[lo hi]` per variable name. The starts are a grid over the box (`Grid` per axis; the default is 25 for one or two free variables, 9 for three, 5 for four and fewer above), the other variables sit at `At` (default: the model's initial state), and only points inside the box are returned. The model above has one variable, and the calls below name two, so they use a second model:
 
 ```matlab
 m2  = phasecont.Model.fromEquations(["x' = y" "y' = x - x^3 - 0.2*y"], ...
@@ -315,15 +313,17 @@ params = table("c", 0.1, VariableNames=["Name" "Value"]);
 m = phasecont.Model.fromTable(States=states, Params=params);
 ```
 
-A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation:
+A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation.
 
-For the function file below, save this as `pendulum.m`:
+The calls below also read a function file. Save this as `pendulum.m` first:
 
 ```matlab
 function dx = pendulum(t, x, p)
 dx = [x(2); -sin(x(1)) - p(1)*x(2)];
 end
 ```
+
+Then run:
 
 ```matlab
 m = phasecont.Model.fromFunction(@(t, x, p) [x(2); -x(1) - p(1)*x(2)], ...
