@@ -37,8 +37,8 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 size per trajectory, or
 %     Dt          step length of the fixed-step Runge-Kutta 4 method.
 %                 Give Rtol and Atol, or Dt, not both.
-%   A relative tolerance below what the precision resolves (13 times the
-%   unit roundoff: 7.8e-7 in single, 1.4e-15 in double) raises
+%   A relative tolerance below what the precision resolves (about 1.6e-6 in
+%   single, 3e-15 in double: 13 times 2^-23 and 13 times 2.3e-16) raises
 %   phasecont:ensemble:toleranceTooTight. It is never changed for you.
 %
 %   Other name-value options
