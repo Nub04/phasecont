@@ -379,11 +379,7 @@ impl<'e, 'a> Lw<'e, 'a> {
         }
         self.peak_depth = self.peak_depth.max(self.depth);
         if self.depth >= MAX_DEPTH {
-            return self.fail(
-                IrErrorKind::TooLarge,
-                e.span(),
-                "the formula is nested too deeply",
-            );
+            return self.fail(IrErrorKind::TooLarge, e.span(), TOO_DEEP);
         }
         self.depth += 1;
         let r = self.expr_inner(e);
@@ -1053,12 +1049,39 @@ thread_local! {
     pub(crate) static CALL_MEMO_CAP: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
+/// Why an expression at [`MAX_DEPTH`] is refused.
+const TOO_DEEP: &str = "the formula is nested too deeply";
+
+/// [`lower_pass`], and a second pass for a model that nests too deeply on the
+/// first: it lowers the fixed quantities and derived parameters in the order of
+/// the file, so a long chain of them, each using the one before, costs no depth.
+/// A model that lowers on the first pass keeps its nodes, and one that the
+/// second pass cannot lower either keeps the errors of the first.
 fn lower_impl(
     model: &Model,
     info: &ModelInfo,
     cap: usize,
     allow_delays: bool,
     limits: Limits,
+) -> Result<IrModel, Vec<IrError>> {
+    lower_pass(model, info, cap, allow_delays, limits, false).or_else(|errors| {
+        if errors.iter().any(|e| e.message == TOO_DEEP) {
+            lower_pass(model, info, cap, allow_delays, limits, true).map_err(|_| errors)
+        } else {
+            Err(errors)
+        }
+    })
+}
+
+/// One lowering of the model. `in_file_order` lowers every fixed quantity and
+/// derived parameter before the right sides, in the order of the file.
+fn lower_pass(
+    model: &Model,
+    info: &ModelInfo,
+    cap: usize,
+    allow_delays: bool,
+    limits: Limits,
+    in_file_order: bool,
 ) -> Result<IrModel, Vec<IrError>> {
     #[cfg(test)]
     LAST_WORK.with(|c| c.set(0));
@@ -1247,6 +1270,13 @@ fn lower_impl(
         lw.dag.add_table(block);
     }
 
+    if in_file_order {
+        for s in &stmts {
+            if let StmtKind::Derived { name, rhs } | StmtKind::Fixed { name, rhs } = &s.kind {
+                lw.named(name.key(), rhs, s.span);
+            }
+        }
+    }
     let f: Vec<NodeId> = rhs_of_state.iter().map(|e| lw.expr(e)).collect();
     let aux: Vec<NodeId> = aux_decl.iter().map(|(_, e)| lw.expr(e)).collect();
     lw.lower_bodies();
