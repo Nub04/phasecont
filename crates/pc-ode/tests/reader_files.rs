@@ -93,3 +93,28 @@ fn a_dangling_link_does_not_tell_whether_an_outside_file_exists() {
     let top = tmp.write("model/c.ode", b"#include loop.inc\nx'=-x\n");
     assert!(!messages(&top).is_empty());
 }
+
+#[test]
+fn a_file_that_is_not_utf8_names_the_line() {
+    let tmp = Tmp::new("latin1");
+    for (name, bytes, line) in [
+        ("lf.ode", &b"par a=1\n# 25 \xb0C\nx'=-a*x\n"[..], 2),
+        ("crlf.ode", b"par a=1\r\n\r\n# \xfc\r\n", 3),
+        ("cr.ode", b"par a=1\r# \xfc\r", 2),
+        ("first.ode", b"\xfc\n", 1),
+    ] {
+        let path = tmp.write(name, bytes);
+        let message = FsLoader::new()
+            .load_top(&mut SourceMap::new(), &path)
+            .expect_err("not UTF-8");
+        assert!(
+            message.contains("stream did not contain valid UTF-8"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("line {line}")),
+            "{name}: {message}"
+        );
+        assert!(message.contains("save the file as UTF-8"), "{message}");
+    }
+}
