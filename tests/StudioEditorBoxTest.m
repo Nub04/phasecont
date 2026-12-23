@@ -46,22 +46,22 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
         function constantArithmeticGivesWhatMatlabGives(testCase)
             cases = { ...
                 "1/3", 1/3; "2*pi", 2*pi; "pi", pi; "-pi", -pi; "pi/2", pi/2; ...
-                "2^3", 2^3; "-2^2", -2^2; "(-2)^2", (-2)^2; "2^-1", 2^-1; ...
-                "2^3^2", 2^3^2; "2^-1^2", 2^-1^2; "-2^-2^2", -2^-2^2; ...
+                "2^3", 2^3; "-2^2", -2^2; "(-2)^2", (-2)^2; "2^-1", 2^(-1); ...
+                "2^3^2", (2^3)^2; "2^-1^2", (2^(-1))^2; "-2^-2^2", -((2^(-2))^2); ...
                 "1/2/4", 1/2/4; "8-3-2", 8-3-2; "1+2*3", 1+2*3; ...
                 "(1+2)*3", (1+2)*3; "2*(3+4)/7", 2*(3+4)/7; "10/3*3", 10/3*3; ...
                 "1e3", 1e3; "1.5e-2", 1.5e-2; ".5", .5; "2.", 2.; "-(3)", -(3); ...
-                "--2", - -2; "2*-3", 2*-3; "2--3", 2 - -3; "2-+3", 2 - +3; ...
+                "--2", -(-2); "2*-3", 2*-3; "2--3", 2 - -3; "2-+3", 2 - +3; ...
                 "2*+3", 2*+3; "0.1+0.2", 0.1+0.2; "1/(1+1/3)", 1/(1+1/3); ...
                 "pi^2", pi^2; "-pi^2", -pi^2; "4^0.5", 4^0.5; "2^0.5", 2^0.5; ...
                 "8^(1/3)", 8^(1/3); "(1+pi)^2", (1+pi)^2; "1/(2*pi)", 1/(2*pi); ...
                 "3*pi/4", 3*pi/4; "100*1e-2", 100*1e-2; "1e-400", 1e-400; ...
                 "1/(1/0)", 1/(1/0); "((2))", ((2)); "2 * pi", 2 * pi; ...
                 " -  4 + 1", - 4 + 1; "7/3", 7/3; "1-1e-16", 1-1e-16; ...
-                "2^10-1", 2^10-1; "(-8)^3", (-8)^3; "10^-3", 10^-3; ...
+                "2^10-1", 2^10-1; "(-8)^3", (-8)^3; "10^-3", 10^(-3); ...
                 "1.23456789012345678", 1.23456789012345678; "0^0", 0^0; ...
                 "-0.5e1", -0.5e1; "5/2^2", 5/2^2; "-2*-2", -2*-2; ...
-                "3^-2*9", 3^-2*9; "1/3+1/3+1/3", 1/3+1/3+1/3; "(((1/7)))", 1/7};
+                "3^-2*9", (3^(-2))*9; "1/3+1/3+1/3", 1/3+1/3+1/3; "(((1/7)))", 1/7};
             n = size(cases, 1);
             testCase.assertGreaterThanOrEqual(n, 50);
             app = testCase.makeApp();
@@ -206,7 +206,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
                     ref.rhs([0.3; -0.7]), ...
                     strjoin(forms{k}, " | "), AbsTol = 1e-12);
             end
-            app.setEquations(["x(t+1) = 0.5*x(t)"]);
+            app.setEquations("x(t+1) = 0.5*x(t)");
             app.setInitial("x = 1");
             testCase.verifyTrue(app.check(), app.Status);
             testCase.verifyTrue(app.Model.IsMap);
@@ -312,10 +312,42 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(note.Text), "Equations");
         end
 
+        % ---- room (10, 33) ----
+
+        function theBoxesAndTheInitialValuesPanelHaveRoom(testCase)
+            st = testCase.makeStudio([1100 700]);
+            ed = st.Editor;
+            lorenz = ["x' = s*(y - x)"; "y' = r*x - y - x*z"; "z' = x*y - b*z"];
+            ed.setEquations(lorenz);
+            ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
+            ed.setInitial("x=1" + newline + "y=1" + newline + "z=1");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyBoxes(ed, 55);
+            testCase.verifySliceRows(st, 1);
+            % With a problem under the tabs every box still has two lines.
+            ed.setEquations(["x' = s*(y - x)"; "y' = r*x - y - x*z"; "z' = x*y - q*z"]);
+            testCase.verifyFalse(ed.check());
+            testCase.verifyBoxes(ed, 36);
+            % Six states: four rows of the Initial values panel show, and
+            % one while a problem needs the room of the boxes.
+            ed.setEquations(["a' = b"; "b' = c"; "c' = d"; "d' = e"; ...
+                "f' = a"; "e' = -a"]);
+            ed.setParameters("");
+            ed.setInitial("");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifySliceRows(st, 4);
+            ed.setEquations(["a' = b"; "b' = c"; "c' = d"; "d' = e"; ...
+                "f' = a"; "e' = -q"]);
+            testCase.verifyFalse(ed.check());
+            testCase.verifySliceRows(st, 1);
+            testCase.verifyBoxes(ed, 36);
+        end
     end
 
     methods
         function verifyBoxes(testCase, ed, least)
+            drawnow
+            pause(0.5)
             drawnow
             for tag = ["pc-editor-eq" "pc-editor-par" "pc-editor-ini"]
                 box = testCase.areaOf(ed, tag);
@@ -324,10 +356,7 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
         end
 
         function verifySliceRows(testCase, st, rows)
-            drawnow
-            tbl = findobj(st.Panels.Slice, "Type", "uitable");
-            testCase.assertNumElements(tbl, 1);
-            testCase.verifyGreaterThanOrEqual(tbl.Position(4), 24 + 22 * rows);
+            testCase.verifyEqual(st.Panels.Slice.Parent.RowHeight{3}, 59 + 23 * rows);
         end
     end
 end

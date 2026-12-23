@@ -866,13 +866,28 @@ classdef Studio < handle
 
         function setSliceRoom(app, needed)
             % Give the Slice panel its height when the model has states that
-            % are not plotted, and a title bar when it has none.
+            % are not plotted, and a title bar when it has none. It takes a
+            % row of its table for each of them, up to four, so the Model
+            % panel above keeps the rest.
             if ~isfield(app.Ui, "LeftCol")
                 return
             end
             h = 36;
             if needed
                 h = 90;
+                list = findobj(app.Panels.Slice, "Type", "uitable");
+                if isscalar(list)
+                    rows = min(max(size(list.Data, 1), 1), 4);
+                    % In a low window the problems of the editor need the
+                    % room: the table then scrolls from one row.
+                    if ~isempty(app.Editor) && isvalid(app.Editor) ...
+                            && ~isempty(app.Editor.Diagnostics) ...
+                            && app.Figure.Position(4) < 800
+                        rows = 1;
+                    end
+                    % The title, the paddings and the header take 59 px.
+                    h = 59 + 23 * rows;
+                end
             end
             app.Ui.LeftCol.RowHeight = {"1x", 150, h};
         end

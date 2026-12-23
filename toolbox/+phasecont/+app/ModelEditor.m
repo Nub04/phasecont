@@ -615,6 +615,15 @@ classdef ModelEditor < handle
                 items{k} = char(app.locate(d(k)) + d(k).Message);
             end
             app.Ui.List.Items = items;
+            % The Initial values panel gives up rows while there are
+            % problems in a low window, and takes them back.
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st)
+                list = findobj(st.Panels.Slice, "Type", "uitable");
+                if isscalar(list)
+                    st.setSliceRoom(list.Visible == "on");
+                end
+            end
             app.Ui.List.Tooltip = strjoin(string(items), newline);
             app.Ui.Hint.Text = char(hint);
             app.Ui.Hint.Visible = hint ~= "";
@@ -622,9 +631,9 @@ classdef ModelEditor < handle
                 app.Ui.Problems.RowHeight = {"1x", 0};
                 app.Ui.Problems.RowSpacing = 0;
                 % An empty list takes no room from the tabs.
-                app.Ui.Root.RowHeight{3} = 64 * ~isempty(items);
+                app.Ui.Root.RowHeight{3} = 40 * ~isempty(items);
             else
-                app.Ui.Problems.RowHeight = {44, "fit"};
+                app.Ui.Problems.RowHeight = {36, "fit"};
                 app.Ui.Problems.RowSpacing = 4;
                 app.Ui.Root.RowHeight{3} = "fit";
             end
@@ -689,7 +698,7 @@ classdef ModelEditor < handle
             host = app.Studio.claim("Model", app);
             root = host.Grid;
             % The status row fits its text, which can hold a long file path.
-            root.RowHeight = {"1x", 64, 0, "fit"};
+            root.RowHeight = {"1x", 50, 0, "fit"};
             ui = struct();
 
             ui.Group = host.Tabs;
@@ -703,10 +712,10 @@ classdef ModelEditor < handle
             g.ColumnWidth = {"1.5x", "1x"};
             % Tight, so the Parameters and Initial boxes keep a line in the
             % smallest window.
-            g.RowHeight = {18, "1x", 18, "1x"};
+            g.RowHeight = {16, "1x", 16, "1x"};
             g.RowSpacing = 2;
             g.ColumnSpacing = 6;
-            g.Padding = [4 4 4 4];
+            g.Padding = [4 2 4 2];
             place(uilabel(g, Text = "Equations", ...
                 Tooltip = "One equation per line: x' = ... or dx/dt = ...; a map is x(t+1) = ..."), 1, 1);
             ui.Eq = uitextarea(g, Tag = "pc-editor-eq", ...
@@ -763,8 +772,9 @@ classdef ModelEditor < handle
 
             buttons = uigridlayout(root, [2 2]);
             buttons.Padding = [0 0 0 0];
-            buttons.RowHeight = {28, 28};
-            buttons.RowSpacing = 4;
+            % Low rows: the tabs above need the room.
+            buttons.RowHeight = {24, 24};
+            buttons.RowSpacing = 2;
             buttons.Layout.Row = 2;
             ui.OpenFile = uibutton(buttons, Text = "Open file", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
