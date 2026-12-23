@@ -1696,8 +1696,8 @@ classdef RunPanel < handle
             ui.Hint.Text = 'Click a point to move the plane there.';
             ui.Axes.ButtonDownFcn = @(~, ev) obj.guard(@() obj.onAxesClick(ev));
             ui.Axes.HitTest = "on";
-            xlabel(ui.Axes, obj.Free);
-            ylabel(ui.Axes, obj.Model.Variables(1));
+            xlabel(ui.Axes, obj.Free, Interpreter = "none");
+            ylabel(ui.Axes, obj.Model.Variables(1), Interpreter = "none");
             title(ui.Axes, "Bifurcation diagram");
             obj.Ui = ui;
         end
@@ -1957,11 +1957,11 @@ classdef RunPanel < handle
             ax = obj.axesHandle();
             if phasecont.app.RunPanel.isCurveType(obj.Type)
                 parts = split(obj.View, "|");
-                xlabel(ax, parts(1));
-                ylabel(ax, parts(2));
+                xlabel(ax, parts(1), Interpreter = "none");
+                ylabel(ax, parts(2), Interpreter = "none");
             else
-                xlabel(ax, obj.Free);
-                ylabel(ax, obj.yLabel(obj.Type == "LC"));
+                xlabel(ax, obj.Free, Interpreter = "none");
+                ylabel(ax, obj.yLabel(obj.Type == "LC"), Interpreter = "none");
             end
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
@@ -2072,10 +2072,10 @@ classdef RunPanel < handle
             end
             obj.drawSeedMark();
             if drawn > 0
-                xlabel(ax, obj.DiagramFree);
+                xlabel(ax, obj.DiagramFree, Interpreter = "none");
                 cyc = any(cellfun(@(b) b.Type == "LC", obj.Branches( ...
                     cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
-                ylabel(ax, obj.yLabel(cyc));
+                ylabel(ax, obj.yLabel(cyc), Interpreter = "none");
                 obj.padLimits();
                 obj.placeLabels();
             else
@@ -2117,8 +2117,8 @@ classdef RunPanel < handle
             names = obj.Model.Parameters(:).';
             ip = find(names == pname, 1);
             iq = find(names == qname, 1);
-            xlabel(ax, pname);
-            ylabel(ax, qname);
+            xlabel(ax, pname, Interpreter = "none");
+            ylabel(ax, qname, Interpreter = "none");
             drawn = 0;
             for k = 1:numel(obj.Branches)
                 br = obj.Branches{k};

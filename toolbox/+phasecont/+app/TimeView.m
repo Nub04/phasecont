@@ -129,7 +129,7 @@ classdef TimeView < handle
             if isscalar(at)
                 label = vars(at);
             end
-            ylabel(ax, label);
+            ylabel(ax, label, Interpreter = "none");
             % A zoom or pan fixes the limits; new runs are shown whole.
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
@@ -195,7 +195,7 @@ classdef TimeView < handle
             end
             % Above the axes, so it never covers a run.
             legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
-                Orientation = "horizontal", AutoUpdate = "off");
+                Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
         end
     end
 end

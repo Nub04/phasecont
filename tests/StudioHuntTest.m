@@ -569,6 +569,36 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "phase plane is not in the file");
         end
 
+        function namesAreNotDrawnAsSubscripts(testCase)
+            [st, p] = testCase.open(["prey_n' = prey_n*(a_max - pred_n)"; "pred_n' = pred_n*(prey_n - 1)"; ...
+                "par a_max=1"; "init prey_n=2,pred_n=1"]);
+            p.showNullclines(true);
+            p.clickAt(2, 1);
+            p.selectPoint(numel(p.AutoEquilibria));
+            st.Runner.setBounds([0.5 1.5]);
+            testCase.runIt(st.Runner);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            tabs.SelectedTab = tabs.Children(3);
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(3)));
+            before = findall(groot, "Type", "figure");
+            f = p.popOut();
+            testCase.addTeardown(@() delete(setdiff(findall(groot, "Type", "figure"), before)));
+            axesList = [findall(st.Figure, "Type", "axes"); findall(f, "Type", "axes")];
+            named = 0;
+            for ax = axesList.'
+                for h = [ax.XLabel ax.YLabel ax.ZLabel]
+                    if contains(string(h.String), "_")
+                        named = named + 1;
+                        testCase.verifyEqual(string(h.Interpreter), "none", string(h.String));
+                    end
+                end
+            end
+            testCase.verifyGreaterThan(named, 5);
+            for lg = [findall(st.Figure, "Type", "legend"); findall(f, "Type", "legend")].'
+                testCase.verifyEqual(string(lg.Interpreter), "none");
+            end
+        end
+
         % ---- the opening picture ----
 
         function theOpeningWindowHoldsWhatItWouldCut(testCase)

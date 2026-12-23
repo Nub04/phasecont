@@ -1250,10 +1250,10 @@ classdef PhasePlane < handle
                 ax.ZLim = src.ZLim;
                 ax.PlotBoxAspectRatio = src.PlotBoxAspectRatio;
                 ax.View = src.View;
-                zlabel(ax, src.ZLabel.String);
+                zlabel(ax, src.ZLabel.String, Interpreter = "none");
             end
-            xlabel(ax, src.XLabel.String);
-            ylabel(ax, src.YLabel.String);
+            xlabel(ax, src.XLabel.String, Interpreter = "none");
+            ylabel(ax, src.YLabel.String, Interpreter = "none");
             if app.View == "line"
                 set(ax.YLabel, Rotation = src.YLabel.Rotation, ...
                     HorizontalAlignment = src.YLabel.HorizontalAlignment, ...
@@ -1873,7 +1873,7 @@ classdef PhasePlane < handle
             end
             if on
                 ax.ZLim = app.ZWindow;
-                zlabel(ax, app.axisLabel(3));
+                zlabel(ax, app.axisLabel(3), Interpreter = "none");
             end
         end
 
@@ -3582,7 +3582,8 @@ classdef PhasePlane < handle
             % The legend names the curves that are drawn; a nullcline with
             % no point in the box has no entry, and no curve means no legend.
             if any(drawn)
-                lg = legend(ax, hs(drawn), Location = "northeast", Tag = "pc-coord-legend");
+                lg = legend(ax, hs(drawn), Location = "northeast", Tag = "pc-coord-legend", ...
+                    Interpreter = "none");
                 lg.AutoUpdate = "off";
             else
                 legend(ax, "off");
@@ -3654,13 +3655,13 @@ classdef PhasePlane < handle
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
-            xlabel(ax, app.axisLabel(1));
+            xlabel(ax, app.axisLabel(1), Interpreter = "none");
             if app.View == "cobweb"
-                ylabel(ax, app.Model.Variables(1) + "(n+1)");
+                ylabel(ax, app.Model.Variables(1) + "(n+1)", Interpreter = "none");
             elseif app.View == "line"
-                ylabel(ax, app.Model.Variables(1) + "'");
+                ylabel(ax, app.Model.Variables(1) + "'", Interpreter = "none");
             else
-                ylabel(ax, app.axisLabel(2));
+                ylabel(ax, app.axisLabel(2), Interpreter = "none");
             end
             % Upright on the phase line: turned, the prime of x' reads as a
             % minus sign.
