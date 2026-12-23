@@ -376,6 +376,7 @@ classdef EnsemblePanel < handle
             m = obj.Model;
             obj.Dropped = 0;
             n = numel(m.Variables);
+            obj.requireInputs();
             g = obj.number(obj.Ui.Grid.Value, "Grid");
             if isnan(g) || g < 1 || g ~= fix(g)
                 error("phasecont:app:badOption", "Grid must be a whole number of 1 or more.");
@@ -467,6 +468,63 @@ classdef EnsemblePanel < handle
                 phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)));
         end
 
+        function requireInputs(obj)
+            % One error for every input that is still empty, so that nobody
+            % presses Start once per input. The id and the first sentence are
+            % those of the first one.
+            u = obj.Ui;
+            names = strings(1, 0);
+            ids = strings(1, 0);
+            says = strings(1, 0);
+            if strtrim(string(u.Grid.Value)) == ""
+                need("Grid", "phasecont:app:badOption", "Grid must be a whole number of 1 or more.");
+            end
+            if strtrim(string(u.T.Value)) == ""
+                need("T", "phasecont:app:badOption", ...
+                    "T is required: the end time (the end iterate of a map). It has no default.");
+            end
+            given = strings(1, 0);
+            readable = true;
+            try
+                args = phasecont.app.RunPanel.parseMore(string(u.More.Value));
+                given = string(args(1:2:end));
+            catch
+                % More cannot be read: the check of that box says why.
+                readable = false;
+            end
+            % A name counts in its own field or in More, as the run takes it:
+            % any case, also shortened.
+            has = @(name) strtrim(string(u.(name).Value)) ~= "" ...
+                || any(arrayfun(@(g) startsWith(name, g, IgnoreCase = true), given));
+            if readable && ~has("Precision")
+                need("Precision", "phasecont:ensemble:missingPrecision", ...
+                    "Precision is required: ""single"" or ""double"". It has no default.");
+            end
+            if readable && ~obj.Model.IsMap && ~has("Dt")
+                if ~has("Rtol") && ~has("Atol")
+                    need("Rtol and Atol (or Dt)", "phasecont:ensemble:missingMethod", ...
+                        "Give Rtol and Atol, or Dt. The step control has no default.");
+                elseif ~(has("Rtol") && has("Atol"))
+                    half = ["Rtol" "Atol"];
+                    need(half(1 + has("Rtol")), "phasecont:ensemble:missingTolerance", ...
+                        "Rtol and Atol are both required. They have no default.");
+                end
+            end
+            if ~isempty(ids)
+                text = says(1);
+                if numel(names) > 1
+                    text = text + " Also missing: " + strjoin(names(2:end), ", ") + ".";
+                end
+                error(ids(1), "%s", text);
+            end
+
+            function need(name, id, sentence)
+                names(end+1) = name;
+                ids(end+1) = id;
+                says(end+1) = sentence;
+            end
+        end
+
         function t = droppedText(obj)
             % A sentence for the status line when grid points of the window
             % had no model coordinates (a non-Euclidean plane), else "".
@@ -487,6 +545,9 @@ classdef EnsemblePanel < handle
             v = str2double(text);
             if isnan(v)
                 error("phasecont:app:badOption", "%s is not a number: ""%s"".", name, text);
+            end
+            if ~isfinite(v)
+                error("phasecont:app:badOption", "%s must be a finite number, not ""%s"".", name, text);
             end
         end
 

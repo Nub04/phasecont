@@ -1515,7 +1515,7 @@ classdef RunPanel < handle
         function v = number(~, text, name)
             v = str2double(string(text));
             if ~isfinite(v)
-                error("phasecont:app:badOption", "%s must be a number, not ""%s"".", name, string(text));
+                error("phasecont:app:badOption", "%s must be a finite number, not ""%s"".", name, string(text));
             end
         end
 

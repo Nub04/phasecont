@@ -208,8 +208,8 @@ classdef FitPanel < handle
             Q = [];
             for k = 1:numel(rows)
                 v = str2double(split(strtrim(regexprep(rows(k), "[,\s]+", " ")), " "));
-                if any(isnan(v))
-                    error("phasecont:app:badOption", "Starts holds a value that is not a number.");
+                if ~all(isfinite(v))
+                    error("phasecont:app:badOption", "Starts holds a value that is not a finite number.");
                 end
                 if k > 1 && numel(v) ~= size(Q, 2)
                     error("phasecont:app:badOption", "The rows of Starts have different lengths.");
@@ -264,16 +264,18 @@ classdef FitPanel < handle
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
             m = obj.Model;
+            obj.requireInputs();
             [t, Y] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
             fitNames = names(obj.Ui.Fit.Value);
             obsNames = names(obj.Ui.Observe.Value);
-            if isempty(fitNames)
-                error("phasecont:fit:missingFit", "Fit is required. It has no default.");
+            x0Text = strtrim(string(obj.Ui.X0.Value));
+            try
+                x0 = phasecont.app.RunPanel.parseState(x0Text);
+            catch
+                error("phasecont:app:badOption", ...
+                    "X0 must be numbers, like [0.1 0.2], not ""%s"". Press Use slice to copy the slice of the plane.", ...
+                    x0Text);
             end
-            if isempty(obsNames)
-                error("phasecont:fit:missingObserve", "Observe is required. It has no default.");
-            end
-            x0 = phasecont.app.RunPanel.parseState(strtrim(string(obj.Ui.X0.Value)));
             p = plane.Params(:);
             args = {"Fit", fitNames, "Observe", obsNames};
             Q = phasecont.app.FitPanel.parseStarts(obj.Ui.Starts.Value);
@@ -287,6 +289,77 @@ classdef FitPanel < handle
                 n = strtrim(split(strtrim(string(text)), [",", " "]));
                 n = n(n ~= "");
                 n = reshape(n, 1, []);
+            end
+        end
+
+        function requireInputs(obj)
+            % One error for every input that is still empty, so that nobody
+            % presses Fit once per input. The id and the first sentence are
+            % those of the first one, in the order of the checks of
+            % phasecont.fit. The options of a map are left to
+            % phasecont.fit, which refuses a map whatever they are.
+            u = obj.Ui;
+            names = strings(1, 0);
+            ids = strings(1, 0);
+            says = strings(1, 0);
+            if strtrim(string(u.Data.Value)) == ""
+                need("Data", "phasecont:app:badOption", ...
+                    "Data is required: a workspace variable or a file.");
+            end
+            if isempty(regexp(u.Fit.Value, "[^,\s]", "once"))
+                need("Fit", "phasecont:fit:missingFit", "Fit is required. It has no default.");
+            end
+            if isempty(regexp(u.Observe.Value, "[^,\s]", "once"))
+                need("Observe", "phasecont:fit:missingObserve", ...
+                    "Observe is required. It has no default.");
+            end
+            if strtrim(string(u.X0.Value)) == ""
+                need("X0 (or press Use slice)", "phasecont:app:badOption", ...
+                    "X0 is empty: type the start state in X0, or press Use slice.");
+            end
+            given = strings(1, 0);
+            readable = ~obj.Model.IsMap;
+            try
+                args = phasecont.app.RunPanel.parseMore(string(u.Options.Value));
+                given = string(args(1:2:end));
+            catch
+                % Options cannot be read: the check of that box says why.
+                readable = false;
+            end
+            if readable
+                % A name of the box counts as phasecont.fit takes it: any
+                % case, also shortened.
+                has = @(name) any(arrayfun(@(g) startsWith(name, g, IgnoreCase = true), given));
+                required = ["T0" "FdStep" "FdScale" "Tau" "GradTol" "StepTol" "MaxIter"];
+                kinds = ["missingTime" "missingFdStep" "missingFdScale" "missingTau" ...
+                    "missingGradTol" "missingStepTol" "missingMaxIter"];
+                for k = 1:numel(required)
+                    if ~has(required(k))
+                        need(required(k), "phasecont:fit:" + kinds(k), ...
+                            required(k) + " is required. It has no default.");
+                    end
+                end
+                if ~has("Dt") && ~has("Rtol") && ~has("Atol")
+                    need("Rtol and Atol (or Dt)", "phasecont:ensemble:missingMethod", ...
+                        "Give Rtol and Atol, or Dt. The step control has no default.");
+                elseif ~has("Dt") && ~(has("Rtol") && has("Atol"))
+                    half = ["Rtol" "Atol"];
+                    need(half(1 + has("Rtol")), "phasecont:ensemble:missingTolerance", ...
+                        "Rtol and Atol are both required. They have no default.");
+                end
+            end
+            if ~isempty(ids)
+                text = says(1);
+                if numel(names) > 1
+                    text = text + " Also missing: " + strjoin(names(2:end), ", ") + ".";
+                end
+                error(ids(1), "%s", text);
+            end
+
+            function need(name, id, sentence)
+                names(end+1) = name;
+                ids(end+1) = id;
+                says(end+1) = sentence;
             end
         end
 

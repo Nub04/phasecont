@@ -4608,7 +4608,8 @@ classdef PhasePlane < handle
                 value = NaN;
             end
             if ~(isnumeric(value) && isreal(value) && isscalar(value) && ~isinf(value))
-                error("phasecont:app:badValue", "A start value is a finite number, or empty.");
+                error("phasecont:app:badValue", ...
+                    "The start value of %s must be a finite number, or empty.", name);
             end
             app.Slice(idx) = double(value);
             app.refreshControls();
@@ -5672,7 +5673,18 @@ classdef PhasePlane < handle
 
         function onZWindowChanged(app)
             ui = app.Ui;
-            app.guard(@() app.setZWindow([ui.ZLo.Value ui.ZHi.Value]));
+            values = [ui.ZLo.Value ui.ZHi.Value];
+            app.guard(@() app.takeRange(@app.setZWindow, values, ["z from" "z to"]));
+        end
+
+        function takeRange(~, set, values, names)
+            % The boxes of a range: each needs a finite number, which the
+            % message names.
+            bad = find(~isfinite(values), 1);
+            if ~isempty(bad)
+                error("phasecont:app:badValue", "%s must be a finite number.", names(bad));
+            end
+            set(values);
         end
 
         function onAxesChanged(app)
@@ -5949,8 +5961,8 @@ classdef PhasePlane < handle
 
         function onWindowChanged(app)
             ui = app.Ui;
-            app.guard(@() app.setWindow([ui.XLo.Value ui.XHi.Value ...
-                ui.YLo.Value ui.YHi.Value]));
+            values = [ui.XLo.Value ui.XHi.Value ui.YLo.Value ui.YHi.Value];
+            app.guard(@() app.takeRange(@app.setWindow, values, ["x from" "x to" "y from" "y to"]));
         end
 
         function onParamEdited(app, src, ev)
@@ -5966,7 +5978,15 @@ classdef PhasePlane < handle
             if ischar(value) || isstring(value)
                 value = str2double(value);
             end
-            app.guard(@() app.setSlice(name, value));
+            app.guard(@() app.takeSlice(name, value));
+        end
+
+        function takeSlice(app, name, value)
+            % A cell of the slice table.
+            if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value))
+                error("phasecont:app:badValue", "Type a finite number for %s.", name);
+            end
+            app.setSlice(name, value);
         end
 
         function onClear(app)

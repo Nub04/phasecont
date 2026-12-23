@@ -46,7 +46,9 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         function type(testCase, st, tag, value)
             f = testCase.one(st, tag);
             f.Value = value;
-            f.ValueChangedFcn(f, struct());
+            if ~isempty(f.ValueChangedFcn)
+                f.ValueChangedFcn(f, struct());
+            end
         end
 
         function openMore(testCase, st)
@@ -250,6 +252,63 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Items{1}.X, ref.X);
             st = testCase.open(["x(t+1) = r*x*(1-x)"; "par r=2.5"; "init x=0.2"]);
             testCase.verifyEqual(string(testCase.one(st, "pc-max-steps").Enable), "off");
+        end
+
+        function aFieldThatIsNotFiniteIsNamed(testCase)
+            [st, p] = testCase.open(["x' = y"; "y' = -x - z"; "z' = -z"; "init x=1,y=0,z=0"]);
+            testCase.openMore(st);
+            w = p.Window;
+            f = findobj(st.Figure, "Type", "uinumericeditfield", "-and", ...
+                "Value", w(1), "-and", "Tag", "");
+            f = f(1);
+            f.Value = Inf;
+            f.ValueChangedFcn(f, struct());
+            testCase.verifySubstring(p.Status, "from must be a finite number");
+            testCase.verifyEqual(p.Window, w);
+            testCase.verifyTrue(isfinite(f.Value));
+            zz = findobj(st.Panels.Slice, "Type", "uitable");
+            zz.CellEditCallback(zz, struct("Indices", [1 2], "NewData", Inf));
+            testCase.verifySubstring(p.Status, "finite number for z");
+            testCase.verifyEqual(p.Slice(3), 0);
+            testCase.type(st, "pc-ens-t", '1');
+            testCase.type(st, "pc-ens-precision", 'double');
+            testCase.type(st, "pc-ens-dt", '0.1');
+            testCase.type(st, "pc-ens-grid", 'Inf');
+            testCase.press(st, "pc-ens-start");
+            testCase.verifySubstring(st.Status, "Grid must be a finite number");
+            q = @phasecont.app.FitPanel.parseStarts;
+            testCase.verifyError(@() q("1 Inf"), "phasecont:app:badOption");
+            testCase.type(st, "pc-slider-value-1", Inf);
+            testCase.verifySubstring(p.Status, "slider of x(0)");
+        end
+
+        function missingInputsAreListedTogether(testCase)
+            st = testCase.open(testCase.Two);
+            f = st.Fitter;
+            testCase.press(st, "pc-fit-run");
+            testCase.verifySubstring(st.Status, "Data is required");
+            testCase.verifySubstring(st.Status, "Also missing: Fit, Observe, X0 (or press Use slice), " ...
+                + "T0, FdStep, FdScale, Tau, GradTol, StepTol, MaxIter, Rtol and Atol (or Dt).");
+            assignin("base", "pcHuntData", [0 0 0; 1 0.3 0.1]);
+            testCase.addTeardown(@() evalin("base", "clear pcHuntData"));
+            f.setData("pcHuntData");
+            f.setFit("a");
+            f.setObserve(["x" "y"]);
+            testCase.verifyError(@() f.run(), "phasecont:app:badOption");
+            testCase.press(st, "pc-fit-run");
+            testCase.verifySubstring(st.Status, "X0 is empty");
+            testCase.verifySubstring(st.Status, "Use slice");
+            f.setX0([0 0]);
+            f.setOptions("T0 = 0, Dt = 0.01");
+            testCase.verifyError(@() f.run(), "phasecont:fit:missingFdStep");
+            testCase.press(st, "pc-fit-run");
+            testCase.verifySubstring(st.Status, "FdStep is required");
+            testCase.verifySubstring(st.Status, "Also missing: FdScale, Tau, GradTol, StepTol, MaxIter.");
+            e = st.Ensembler;
+            testCase.verifyError(@() e.start(), "phasecont:app:badOption");
+            testCase.press(st, "pc-ens-start");
+            testCase.verifySubstring(st.Status, "T is required");
+            testCase.verifySubstring(st.Status, "Also missing: Precision, Rtol and Atol (or Dt).");
         end
     end
 end

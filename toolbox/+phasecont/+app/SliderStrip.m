@@ -372,12 +372,22 @@ classdef SliderStrip < handle
                 if obj.Codes(k) == "t"
                     text = "The range of a time slider needs 0 < from < to.";
                 end
+                if any(~isfinite([lo hi]))
+                    text = "The from and to boxes of the slider of " + obj.targetName(k) ...
+                        + " need finite numbers.";
+                end
                 obj.Plane.say(text);
                 return
             end
             obj.Ranges(k, :) = [lo hi];
             obj.showRow(k);
             obj.Plane.say(sprintf("The slider runs from %g to %g.", lo, hi));
+        end
+
+        function name = targetName(obj, k)
+            % What the slider of row K moves, as its list shows it.
+            ui = obj.Ui(k);
+            name = string(ui.Target.Items(strcmp(ui.Target.ItemsData, char(obj.Codes(k)))));
         end
 
         function typed(obj, k, v)
@@ -396,7 +406,8 @@ classdef SliderStrip < handle
             % The box takes Inf, which no value of the plane may be.
             if ~isfinite(v)
                 obj.showRow(k);
-                obj.Plane.say("Type a finite number.");
+                obj.Plane.say("Type a finite number in the value box of the slider of " ...
+                    + obj.targetName(k) + ".");
                 return
             end
             if code == "t" && ~(v > 0)
