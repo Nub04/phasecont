@@ -631,6 +631,36 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, [0 2 -1 1]);
         end
 
+        function aPickOnATwoParameterCurveDoesNotKeepTheOldSeed(testCase)
+            [st, p] = testCase.open(["x' = a - x^2 + b"; "y' = -y"; "par a=1, b=0"; "init x=1,y=0"]);
+            r = st.Runner;
+            p.selectPoint(numel(p.AutoEquilibria));
+            r.setBounds([-1 2]);
+            r.setDirection(-1);
+            testCase.runIt(r);
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "LP", 1));
+            r.setType("LP");
+            r.setFree2("b");
+            r.setBounds([]);
+            r.setSteps(30);
+            testCase.runIt(r);
+            % One point of a curve is one row of Alpha, not one per parameter.
+            n = size(r.Branches{2}.Alpha, 1);
+            testCase.verifySubstring(st.Status, "LP curve in a, b: " + n + " points");
+            testCase.verifyEqual(r.Progress, n);
+            p.setParameter("a", 1);
+            p.setParameter("b", 0);
+            p.selectPoint(numel(p.AutoEquilibria));
+            r.setType("EP");
+            testCase.assertNotEmpty(r.Seed);
+            r.pickPoint(2, 10);
+            testCase.verifyNotEqual(p.Params, [1; 0]);
+            testCase.verifyTrue(isempty(r.Seed) || isequal(r.Seed.P(:), p.Params), ...
+                "the seed follows the parameters or is gone");
+            testCase.verifySubstring(st.Status, "Run seed");
+            testCase.verifyFalse(contains(st.Status, "picked before"), st.Status);
+        end
+
         function theOpeningRunFollowsTheInitialValues(testCase)
             st = testCase.typed(["x' = y"; "y' = -x - y"], "", ["x = 1"; "y = 0"]);
             st.Plane.clickAt(0.5, 0.5);

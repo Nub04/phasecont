@@ -1922,10 +1922,10 @@ classdef RunPanel < handle
                         hint = "raise Steps to go further";
                     end
                     parts(end+1) = sprintf("%s: %d points, %s, stopped after %d steps; %s", what, ...
-                        numel(br(k).Alpha), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
+                        size(br(k).Alpha, 1), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
                 else
                     parts(end+1) = sprintf("%s: %d points, stop %s, %s", what, ...
-                        numel(br(k).Alpha), br(k).Stop, spec); %#ok<AGROW>
+                        size(br(k).Alpha, 1), br(k).Stop, spec); %#ok<AGROW>
                 end
                 warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
             end
@@ -1937,7 +1937,7 @@ classdef RunPanel < handle
             for w = unique(warnings, "stable").'
                 text = text + " Warning: " + w + ".";
             end
-            obj.Progress = sum(arrayfun(@(b) numel(b.Alpha), br));
+            obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
         end
 
         % ---- drawing ----
@@ -2443,7 +2443,6 @@ classdef RunPanel < handle
                 done = onCleanup(@() obj.pickDone());
                 plane.moveTo(names.', pv.', u, orbit);
                 clear done
-                obj.noteParams();
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
             if ~isempty(also)
@@ -2476,7 +2475,11 @@ classdef RunPanel < handle
                 elseif phasecont.app.RunPanel.isCurveType(br.Type)
                     msg = msg + " A point of a curve starts no run.";
                 end
-                if ~isempty(obj.Seed)
+                % No new start: the one picked before follows the new values.
+                note = obj.seedChanged();
+                if note ~= ""
+                    msg = msg + " " + note;
+                elseif ~isempty(obj.Seed)
                     msg = msg + " The Run seed stays the " + obj.Seed.Label + " point picked before.";
                 end
             elseif special
@@ -2514,6 +2517,10 @@ classdef RunPanel < handle
                 obj.Seed = seed;
                 obj.offerTypes(types);
                 obj.showSeed();
+            end
+            if ~isempty(types)
+                % The new start belongs to the values the plane has now.
+                obj.noteParams();
             end
             obj.drawAll();
             obj.Studio.show("Run");
