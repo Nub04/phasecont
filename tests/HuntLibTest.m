@@ -38,6 +38,13 @@ classdef HuntLibTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "X0 has one column");
             testCase.verifySubstring(text, "repmat(X0(:), 1, 3)");
             testCase.verifyFalse(contains(text, "2-by-1 or 2-by-1"));
+            % One parameter with its values in a column: say the shape a sweep has.
+            m = phasecont.Model.fromEquations("x' = a - x", ...
+                Params = struct(a = 1), Init = struct(x = 1));
+            text = messageOf(@() phasecont.ensemble(m, 1, [1; 2; 3], [0 1], ...
+                Precision = "double", Dt = 0.1, Backend = "cpu"));
+            testCase.verifySubstring(text, "give P as 1-by-M");
+            testCase.verifySubstring(text, "repmat(X0(:), 1, M)");
         end
 
         function aStartThatIsNotOnePointSaysHowMany(testCase)
@@ -48,9 +55,11 @@ classdef HuntLibTest < matlab.unittest.TestCase
             text = messageOf(f);
             testCase.verifySubstring(text, "got 0");
             testCase.verifySubstring(text, "[BR.Specials.Label]");
+            testCase.verifySubstring(text, "phasecont.equilibria");
             two = [br.points("BP"); br.points("BP")];
             text = messageOf(@() phasecont.continuation(m, two, Free = "a"));
             testCase.verifySubstring(text, "got 2 (BP, BP)");
+            testCase.verifySubstring(text, "for example PTS(1)");
         end
 
         function freeWithoutEnoughParametersSaysSo(testCase)
@@ -58,6 +67,7 @@ classdef HuntLibTest < matlab.unittest.TestCase
             f = @() phasecont.continuation(m, 0, Free = "a");
             testCase.verifyError(f, "phasecont:model:unknownParameter");
             testCase.verifySubstring(messageOf(f), "has no parameters");
+            testCase.verifySubstring(messageOf(f), "Params = struct(a = 1)");
             f = @() phasecont.continuation(m, 0, Free = ["a" "b"], Type = "LP");
             testCase.verifyError(f, "phasecont:model:unknownParameter");
             testCase.verifySubstring(messageOf(f), "has no parameters");
