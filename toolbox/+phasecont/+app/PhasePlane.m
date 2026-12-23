@@ -69,7 +69,8 @@ classdef PhasePlane < handle
     % window is widened (never narrowed) to hold an equilibrium or the
     % opening run that the window cuts, and the equilibria are searched once
     % more. Reset gives this window. An edit of initial values only makes
-    % the opening run again from the new values.
+    % the opening run again from the new values; Reset then gives this
+    % window only while it holds the new start.
     %
     % A model edit that keeps the variables and the kind (ODE or map)
     % computes each run again from its own start point, over its own time
@@ -101,7 +102,7 @@ classdef PhasePlane < handle
     %
     % Time tab (phasecont.app.TimeView). The variables of the runs against
     % t (n on a map). A one-variable ODE opens on it. The button Pop out
-    % above the plot copies the plot of the tab that is shown into a figure;
+    % above the plot (on the 3D tab: below it) copies the plot that is shown;
     % popOut copies the plane.
     %
     % Fit. The button sets the window (and the z range) to the runs and
@@ -1710,6 +1711,9 @@ classdef PhasePlane < handle
             app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
             app.Ui.ColorLine.Tooltip = char(regexprep(strjoin(app.colorParts(), "   "), ...
                 ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]));
+            % Every change of the selected tab comes through here. The 3D tab
+            % has a button Pop out of its own, so the row shows none there.
+            app.Ui.PopBtn.Visible = app.Ui.Tabs.SelectedTab ~= app.Ui.Grid3.Parent;
         end
 
         function parts = colorParts(app)
@@ -5142,8 +5146,9 @@ classdef PhasePlane < handle
                 && ~m.IsDelay;
             app.Marks = bitand(s.Bits, bitor(app.PendingBit, app.DroppedBit));
             % Reset goes on to give the window the user saw at the opening.
-            % Not after new start values: that window was made for the old ones.
-            if bitand(s.Bits, app.WidenedBit) ~= 0 && ~restart && sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
+            % After new start values that is decided below, from the run.
+            widened = bitand(s.Bits, app.WidenedBit) ~= 0 && sameAxes && same(["xlo" "xhi" "ylo" "yhi"]);
+            if widened && ~restart
                 app.Marks = bitor(app.Marks, app.WidenedBit);
             end
             app.updateThreeDNote();
@@ -5202,14 +5207,35 @@ classdef PhasePlane < handle
                 end
             end
             if restart
+                % The widened window stays for Reset while it holds the start.
+                if widened && app.startShows(s.Opened)
+                    app.Marks = bitor(app.Marks, app.WidenedBit);
+                    app.Opened.Window = s.Opened;
+                end
                 app.sayOutside();
             end
+        end
+
+        function tf = startShows(app, w)
+            % True when the initial values of the model, where the opening
+            % run starts, lie in the window W. They need no run: Clear and
+            % a diagram click remove it.
+            idx = app.plottedIndices();
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            init = app.modelStart();
+            Q = app.toDisplay(reshape(init(idx), 1, []));
+            n = min(numel(idx), 2);
+            lo = w([1 3]);
+            hi = w([2 4]);
+            tf = all(Q(1:n) >= lo(1:n) & Q(1:n) <= hi(1:n));
         end
 
         function sayOutside(app)
             % The window stays on an edit, so new start values can put the
             % opening run where nothing of its start shows: say so.
-            if isempty(app.OpeningRuns)
+            if isempty(app.OpeningRuns) || app.startShows(app.Window)
                 return
             end
             idx = app.plottedIndices();
@@ -5217,15 +5243,8 @@ classdef PhasePlane < handle
                 idx = app.XIndex;
             end
             x0 = app.OpeningRuns{1}.X(1, idx);
-            Q = app.toDisplay(x0);
-            w = app.Window;
-            n = min(numel(idx), 2);
-            lo = w([1 3]);
-            hi = w([2 4]);
-            if any(Q(1:n) < lo(1:n) | Q(1:n) > hi(1:n))
-                app.setStatus(app.Status + " The start (" + strjoin(compose("%.4g", x0), ", ") ...
-                    + ") is outside the window: press Fit.");
-            end
+            app.setStatus(app.Status + " The start (" + strjoin(compose("%.4g", x0), ", ") ...
+                + ") is outside the window: press Fit.");
         end
 
         function n = userRunCount(app)

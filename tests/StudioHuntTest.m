@@ -230,6 +230,10 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             r.setBounds([-1 1]);
             testCase.runIt(r);
             r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            % The ring of the seed does not hide the name of its point.
+            h = findobj(st.Figure, "Tag", "pc-diagram-label", "String", "H");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyGreaterThan(h.Position(2) - h.UserData(2), h.UserData(4));
             r.setType("LC");
             r.setBounds([]);
             testCase.runIt(r);
@@ -406,6 +410,18 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             p2.setWindow([0 1 0 1]);
             p2.resetPlane();
             testCase.verifyEqual(p2.Window, [-6 6 -4 4]);
+            % The 3D tab has its own button Pop out; the row shows none.
+            tabs = testCase.one(st, "pc-plane-tabs");
+            row = testCase.one(st, "pc-pop-out-view");
+            testCase.verifyTrue(logical(row.Visible));
+            for k = [2 3 2 1]
+                tabs.SelectedTab = tabs.Children(k);
+                tabs.SelectionChangedFcn(tabs, struct("NewValue", tabs.Children(k)));
+                testCase.verifyEqual(logical(row.Visible), k ~= 2, "tab " + k);
+            end
+            p.setZAxis("z");
+            testCase.verifyFalse(logical(row.Visible));
+            testCase.verifyTrue(logical(testCase.one(st, "pc-pop-out").Enable));
         end
 
         function aSessionKeepsTheSliceAndAValueThatIsNotGiven(testCase)
@@ -665,6 +681,12 @@ classdef StudioHuntTest < matlab.unittest.TestCase
                 "the seed follows the parameters or is gone");
             testCase.verifySubstring(st.Status, "Run seed");
             testCase.verifyFalse(contains(st.Status, "picked before"), st.Status);
+            % A codim-2 point starts nothing: the seed stays as it was, and
+            % the status gives the values it has.
+            old = r.Seed;
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "NSA", 1));
+            testCase.verifyEqual(r.Seed, old);
+            testCase.verifySubstring(st.Status, "stays the EP point picked before, at a = ");
         end
 
         function startWithTheSearchOffSaysSo(testCase)
@@ -677,6 +699,14 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         function anEditThatStartsOutsideTheWindowSaysSo(testCase)
             st = testCase.typed(["x' = y"; "y' = -x - a*y"], "a = 0.5", ["x = 1"; "y = 0"]);
             testCase.verifyFalse(contains(st.Status, "outside the window"), st.Status);
+            % A new start inside the widened window keeps it for Reset, also
+            % when Clear (or a diagram click) removed the opening run.
+            w = st.Plane.Window;
+            st.Plane.clear();
+            st.Editor.setInitial(["x = 0.5"; "y = 0"]);
+            testCase.assertTrue(st.Editor.check());
+            st.Plane.resetPlane();
+            testCase.verifyEqual(st.Plane.Window, w, AbsTol = 1e-12);
             st.Editor.setInitial(["x = 40"; "y = 9"]);
             testCase.assertTrue(st.Editor.check());
             testCase.verifySubstring(st.Status, "(40, 9) is outside the window");
