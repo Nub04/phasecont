@@ -5139,7 +5139,8 @@ classdef PhasePlane < handle
                 && ~m.IsDelay;
             app.Marks = bitand(s.Bits, bitor(app.PendingBit, app.DroppedBit));
             % Reset goes on to give the window the user saw at the opening.
-            if bitand(s.Bits, app.WidenedBit) ~= 0 && sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
+            % Not after new start values: that window was made for the old ones.
+            if bitand(s.Bits, app.WidenedBit) ~= 0 && ~restart && sameAxes && same(["xlo" "xhi" "ylo" "yhi"])
                 app.Marks = bitor(app.Marks, app.WidenedBit);
             end
             app.updateThreeDNote();
@@ -5196,6 +5197,31 @@ classdef PhasePlane < handle
                 else
                     app.setStatus(app.Status + " " + why);
                 end
+            end
+            if restart
+                app.sayOutside();
+            end
+        end
+
+        function sayOutside(app)
+            % The window stays on an edit, so new start values can put the
+            % opening run where nothing of its start shows: say so.
+            if isempty(app.OpeningRuns)
+                return
+            end
+            idx = app.plottedIndices();
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            x0 = app.OpeningRuns{1}.X(1, idx);
+            Q = app.toDisplay(x0);
+            w = app.Window;
+            n = min(numel(idx), 2);
+            lo = w([1 3]);
+            hi = w([2 4]);
+            if any(Q(1:n) < lo(1:n) | Q(1:n) > hi(1:n))
+                app.setStatus(app.Status + " The start (" + strjoin(compose("%.4g", x0), ", ") ...
+                    + ") is outside the window: press Fit.");
             end
         end
 

@@ -673,6 +673,18 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Find equilibria");
         end
 
+        function anEditThatStartsOutsideTheWindowSaysSo(testCase)
+            st = testCase.typed(["x' = y"; "y' = -x - a*y"], "a = 0.5", ["x = 1"; "y = 0"]);
+            testCase.verifyFalse(contains(st.Status, "outside the window"), st.Status);
+            st.Editor.setInitial(["x = 40"; "y = 9"]);
+            testCase.assertTrue(st.Editor.check());
+            testCase.verifySubstring(st.Status, "(40, 9) is outside the window");
+            % Reset does not go back to the window of the old start.
+            st.Plane.resetPlane();
+            testCase.verifyGreaterThanOrEqual(st.Plane.Window(2), 40);
+            testCase.verifyGreaterThanOrEqual(st.Plane.Window(4), 9);
+        end
+
         function theOpeningRunFollowsTheInitialValues(testCase)
             st = testCase.typed(["x' = y"; "y' = -x - y"], "", ["x = 1"; "y = 0"]);
             st.Plane.clickAt(0.5, 0.5);
