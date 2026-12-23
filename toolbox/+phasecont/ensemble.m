@@ -566,8 +566,10 @@ end
 seam = phasecont.internal.ensembleHook();
 if isempty(seam)
     list = phasecont.gpuDevices();
+    order = phasecont.internal.autoBackendOrder();
 else
     list = seam.Devices;
+    order = seam.Order;
 end
 if precision == "single"
     list = list(list.Fp32, :);
@@ -575,7 +577,7 @@ else
     list = list(list.Fp64, :);
 end
 cands = struct("backend", {}, "device", {}, "name", {});
-for b = phasecont.internal.autoBackendOrder()
+for b = order
     hit = list(list.Backend == b, :);
     if b == "cpu"
         hit = hit(1:min(end, 1), :);

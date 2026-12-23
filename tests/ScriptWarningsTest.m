@@ -44,13 +44,17 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
         end
 
-        function log = fakeDevices(~, backends, fail)
+        function log = fakeDevices(~, backends, fail, onMac)
             % Installs a device list with one device of every name in
             % BACKENDS (Metal runs single precision only). FAIL has one
             % field per device that fails, "cuda0" for device 0 of CUDA,
             % whose value is {WHEN, ID, TEXT} with WHEN "start" or "poll".
             % A CPU job that does not fail runs in the engine. LOG collects
-            % the devices that were tried, in order.
+            % the devices that were tried, in order. ONMAC picks the order of
+            % "auto" (default false), so the test does not depend on the host.
+            if nargin < 4
+                onMac = false;
+            end
             backends = backends(:);
             index = zeros(numel(backends), 1);
             for k = 1:numel(backends)
@@ -61,6 +65,7 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
                 VariableNames = ["Backend" "Index" "Name" "Fp32" "Fp64"]);
             log = containers.Map("KeyType", "double", "ValueType", "char");
             phasecont.internal.ensembleHook(struct("Devices", devices, ...
+                "Order", phasecont.internal.autoBackendOrder(onMac), ...
                 "Start", @(m, job, x0, p) startFake(fail, log, m, job, x0, p)));
         end
 
@@ -145,7 +150,7 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             off = {m, [1 2.01], "Type", "LC", "Free", "b", "NTST", 10, ...
                 "NCOL", 3, "Params", struct("b", 2.01), "MaxSteps", 2};
             jobs = {out; fine; out; off};
-            text = string(evalc("brs = phasecont.continuationBatch(jobs);"));
+            text = squash(evalc("brs = phasecont.continuationBatch(jobs);"));
             testCase.verifyEqual(count(text, "lies outside Bounds"), 1);
             testCase.verifyEqual(count(text, "not a Hopf point"), 1);
             testCase.verifySubstring(text, "2 of 4 runs (jobs 1, 3)");
@@ -180,7 +185,7 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             late = {"poll", "phasecont:engine:gpuCompile", "GPU compile failed: late"};
             log = testCase.fakeDevices(["cpu" "opencl" "cuda" "metal" "cpu"], ...
                 struct("cuda0", {bad}, "opencl0", {late}));
-            text = string(evalc("r = testCase.runAuto(m);"));
+            text = squash(evalc("r = testCase.runAuto(m);"));
             testCase.verifyEqual(r.Label.Backend, "cpu");
             % Metal runs no double precision, and the CPU comes once, last.
             testCase.verifyEqual(string(values(log)), ["cuda0" "opencl0" "cpu0"]);
@@ -221,7 +226,7 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             testCase.fakeDevices(["cuda" "opencl"], struct( ...
                 "cuda0", {{"start", "phasecont:engine:gpuCompile", "one"}}, ...
                 "opencl0", {{"poll", "phasecont:engine:gpuCompile", "two"}}));
-            text = string(evalc("try, testCase.runAuto(m); catch err, end"));
+            text = squash(evalc("try, testCase.runAuto(m); catch err, end"));
             testCase.verifyEqual(string(err.identifier), "phasecont:engine:gpuCompile");
             testCase.verifyEqual(string(err.message), "two");
             testCase.verifyEqual(count(text, "Warning: Skipped"), 1);
@@ -234,6 +239,17 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             testCase.verifyError(@() testCase.runAuto(m, "FastMath", true), ...
                 "phasecont:engine:gpuCompile");
             testCase.verifyEqual(string(values(log)), "cuda0");
+        end
+
+        function theMacOrderStartsWithMetal(testCase)
+            m = testCase.decay();
+            compile = {"start", "phasecont:engine:gpuCompile", "no"};
+            log = testCase.fakeDevices(["cpu" "cuda" "opencl" "metal"], ...
+                struct("metal0", {compile}, "opencl0", {compile}), true);
+            [~] = evalc("r = phasecont.ensemble(m, [1 2], [], [0 1], " + ...
+                "Precision = ""single"", Dt = 0.1);");
+            testCase.verifyEqual(r.Label.Backend, "cpu");
+            testCase.verifyEqual(string(values(log)), ["metal0" "opencl0" "cpu0"]);
         end
 
         function aRunObjectGoesPastADeviceThatCannotCompile(testCase)
@@ -250,6 +266,11 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
                 Precision = "double", Dt = 0.1).result(), testCase.Skipped);
         end
     end
+end
+
+function text = squash(printed)
+% What was printed, as one line, so that a wrapped warning still matches.
+text = regexprep(string(printed), "\s+", " ");
 end
 
 function ens = startFake(fail, log, m, job, x0, p)
