@@ -326,3 +326,44 @@ fn form_feed_vertical_tab_and_a_last_ctrl_z_are_read() {
     let kept = value("x'=-x\n@ total=5\u{c}dt=1\ndone\n");
     assert!(kept.contains("\\u{c}"), "{kept}");
 }
+
+// --- what to type instead (SYN-9, SYN-10, files-6, SYN-11) -----------
+
+#[test]
+fn undeclared_names_from_other_languages_get_a_note() {
+    for (formula, hint) in [
+        ("floor(x)", "`flr`"),
+        ("heaviside(x)", "`heav`"),
+        ("sgn(x)", "`sign`"),
+        ("fabs(x)", "`abs`"),
+        ("arctan(x)", "`atan`"),
+        ("pow(x,2)", "`^`"),
+        ("fmod(x,2)", "`mod`"),
+        ("rand(1)", "`ran`"),
+        ("e^x", "`exp(1)`"),
+        ("x.^2", "without the dot"),
+    ] {
+        let all = diags(&format!("x'={formula}\ndone\n"));
+        assert!(
+            all.iter()
+                .any(|d| d.notes.iter().any(|(_, n)| n.contains(hint))),
+            "{formula}: {all:#?}"
+        );
+    }
+    // The message itself keeps its text.
+    let all = diags("x'=e^x\ndone\n");
+    assert!(
+        all.iter().any(|d| d.message == "`e` is not declared"),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_percent_comment_gets_a_hint() {
+    let all = diags("% decay\ndone\n");
+    assert!(
+        all.iter()
+            .any(|d| d.message.contains("start a comment with `#`")),
+        "{all:#?}"
+    );
+}

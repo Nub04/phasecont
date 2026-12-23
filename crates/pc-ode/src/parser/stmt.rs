@@ -846,6 +846,10 @@ impl StmtParser<'_> {
             }
             if !ends_line(self.kind(0)) {
                 self.malformed_block(percent);
+                // `%` starts a comment in MATLAB.
+                if let Some(d) = self.diags.last_mut() {
+                    d.message.push_str("; start a comment with `#`");
+                }
                 return;
             }
             self.block_tail(percent.start());

@@ -168,6 +168,26 @@ impl ModelInfo {
     }
 }
 
+/// What to write instead of an undeclared name that comes from MATLAB, C or
+/// Python.
+fn habit_note(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "floor" => "the function that rounds down is `flr`",
+        "heaviside" => "the step function is `heav`",
+        "sgn" => "the sign function is `sign`",
+        "fabs" => "the absolute value is `abs`",
+        "arctan" => "the inverse tangent is `atan`",
+        "pow" => "write a power with `^`, as in `a^b`",
+        "fmod" => "the remainder is `mod`",
+        "rand" => "a uniform random number is `ran`",
+        "e" => "for Euler's number write `exp(1)`",
+        _ if key.ends_with('.') => {
+            "write `*`, `/` and `^` without the dot; there are no element-wise operators"
+        }
+        _ => return None,
+    })
+}
+
 /// Why `key` cannot be declared, or `None` when it can.
 fn reserved_reason(key: &str) -> Option<&'static str> {
     match key {
@@ -790,7 +810,11 @@ impl<'a> Checker<'a> {
             }
             None => {
                 let message = format!("{what}`{}` is not declared", name.text);
-                self.report(UNDEFINED_NAME, name.span, message, Vec::new());
+                let notes = habit_note(name.key())
+                    .map(|note| (name.span, note.to_string()))
+                    .into_iter()
+                    .collect();
+                self.report(UNDEFINED_NAME, name.span, message, notes);
             }
         }
     }
