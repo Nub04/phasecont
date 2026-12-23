@@ -371,6 +371,7 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             box = testCase.one(st, "pc-auto-box");
             testCase.verifyEqual(string(box.Enable), "off");
             testCase.verifyFalse(logical(box.Value));
+            testCase.verifySubstring(st.Plane.Status, "A delay model");
         end
 
         % ---- the session ----
