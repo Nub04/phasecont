@@ -1280,6 +1280,14 @@ impl<'a> Checker<'a> {
                         name.text
                     ),
                 )),
+                Status::Delay if self.kind.is_some_and(|(k, _)| k == ModelKind::Map) => Some((
+                    UNSUPPORTED_DELAY,
+                    format!(
+                        "`{}` is not supported in a map; for a lag of one step add a state, \
+                         such as `y(t+1)=x`",
+                        name.text
+                    ),
+                )),
                 Status::Delay => Some((
                     UNSUPPORTED_DELAY,
                     format!(

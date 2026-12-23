@@ -53,3 +53,16 @@ fn a_chain_of_functions_keeps_the_depth_error() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn a_delay_in_a_map_names_the_lag_variable() {
+    let errors = lowered("x(t+1)=delay(x,1)\ndone\n")
+        .map(|_| ())
+        .expect_err("no delay in a map");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("y(t+1)=x"),
+        "{}",
+        errors[0].message
+    );
+}

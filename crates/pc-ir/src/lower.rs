@@ -913,7 +913,12 @@ fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_del
         for e in formulas(&s.kind) {
             each_call(e, &mut |name, span| match name.key() {
                 "delay" if !allow_delays => {
-                    let msg = "delay(...) is not supported";
+                    let msg = if info.kind == ModelKind::Map {
+                        "delay(...) is not supported in a map; for a lag of one step add a state, \
+                         such as y(t+1)=x"
+                    } else {
+                        "delay(...) is not supported"
+                    };
                     errors.push(IrError::new(IrErrorKind::Delay, span, msg));
                 }
                 "ran" | "normal" | "poisson" => {

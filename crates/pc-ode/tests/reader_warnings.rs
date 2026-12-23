@@ -408,3 +408,19 @@ fn no_blank_fix_joins_two_lines_or_a_function_name() {
     let plain = one("x'=1 2\ndone\n", BLANK_IN_TOKEN);
     assert_eq!(fixed("x'=1 2\ndone\n", &plain), "x'=12\ndone\n");
 }
+
+// --- a map with a delay (MAPS-6) -------------------------------------
+
+#[test]
+fn a_delay_in_a_map_names_the_lag_variable() {
+    for src in [
+        "x(t+1)=delay(x,1)\ndone\n",
+        "x'=delay(x,1)\n@ meth=discrete\ndone\n",
+    ] {
+        let all = diags(src);
+        let d = all.iter().find(|d| d.code == Code(54)).expect("ODE0054");
+        assert!(d.message.contains("map"), "{}", d.message);
+        assert!(d.message.contains("y(t+1)=x"), "{}", d.message);
+        assert!(!d.message.contains("continuation"), "{}", d.message);
+    }
+}
