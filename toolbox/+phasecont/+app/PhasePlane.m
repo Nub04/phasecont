@@ -5214,16 +5214,15 @@ classdef PhasePlane < handle
         end
 
         function tf = startShows(app, w)
-            % True when the start of the opening run lies in the window W.
-            tf = false;
-            if isempty(app.OpeningRuns)
-                return
-            end
+            % True when the initial values of the model, where the opening
+            % run starts, lie in the window W. They need no run: Clear and
+            % a diagram click remove it.
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
             end
-            Q = app.toDisplay(app.OpeningRuns{1}.X(1, idx));
+            init = app.modelStart();
+            Q = app.toDisplay(reshape(init(idx), 1, []));
             n = min(numel(idx), 2);
             lo = w([1 3]);
             hi = w([2 4]);
