@@ -9,6 +9,7 @@ const DONE_WITH_EQ: Code = Code(81);
 const XPPAUT_DROPS: Code = Code(82);
 const LINE_BREAK_CHAR: Code = Code(83);
 const POWER_AFTER_CMP: Code = Code(84);
+const BLANK_IN_TOKEN: Code = Code(12);
 
 fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
     let mut map = SourceMap::new();
@@ -394,4 +395,16 @@ fn a_function_array_is_refused_with_advice_that_loads() {
         "{all:#?}"
     );
     silent("f(u,j)=u*j\nx[1..3]'=f(1,[j])\ndone\n");
+}
+
+#[test]
+fn no_blank_fix_joins_two_lines_or_a_function_name() {
+    let gap = one("x'=-x \\\n decay\ny'=1\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(gap.fix_it, None, "{gap:#?}");
+    let call = one("x'=sin x\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(call.fix_it, None, "{call:#?}");
+    assert!(call.message.contains("sin(...)"), "{}", call.message);
+    // Any other blank keeps its fix.
+    let plain = one("x'=1 2\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(fixed("x'=1 2\ndone\n", &plain), "x'=12\ndone\n");
 }

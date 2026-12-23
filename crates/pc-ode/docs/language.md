@@ -247,7 +247,7 @@ Measured examples, each of which is a parser test:
 
 XPPAUT deletes every blank in a formula before parsing it (measured: `1 2` is 12, `si n(0)` is 0, `x * * 2` is 9, `3< =3` is 1, `1. 5` is 1.5). It handles `not` before that (`not 0` is 1).
 
-PhaseCont treats blanks as separators. Wherever deleting a blank would join its neighbors into one token, it reports an error with a fix-it that deletes the blank: a name or number followed by a name or number (`2 x`, `a x`, `1 2`, `si n`), `*` followed by `*`, and `<`, `>` or `=` followed by `=`. The words `not`, `if`, `then` and `else` are exempt as the left neighbor.
+PhaseCont treats blanks as separators. Wherever deleting a blank would join its neighbors into one token, it reports an error with a fix-it that deletes the blank (none when the left word is a builtin function, whose arguments need parentheses, or when the blank is a line continuation): a name or number followed by a name or number (`2 x`, `a x`, `1 2`, `si n`), `*` followed by `*`, and `<`, `>` or `=` followed by `=`. The words `not`, `if`, `then` and `else` are exempt as the left neighbor.
 
 ### Errors
 

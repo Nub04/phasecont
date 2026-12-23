@@ -24,6 +24,7 @@
 //! leave parenthesized operands alone, but they are not kept in the tree.
 
 use crate::ast::{BinaryOp, Expr, Ident, Index, IndexOp, UnaryOp};
+use crate::builtins::builtin;
 use crate::diag::{Code, Diagnostic, FixIt};
 use std::borrow::Cow;
 
@@ -629,13 +630,23 @@ impl Parser<'_, '_> {
             return false;
         }
         if word_left && word_right && blank {
-            let message = format!(
+            let mut message = format!(
                 "XPPAUT deletes this blank and joins `{}` and `{}` into one word; \
                  delete the blank or add an operator",
                 self.quote(left_span),
                 self.quote(right_span)
             );
-            self.report(BLANK_IN_TOKEN, gap, message, Some(Self::delete_fix(gap)));
+            // Deleting the blank makes no good formula after a function name
+            // (`sinx`), and across a line continuation it joins two lines.
+            let function = matches!(left_kind, Some(TokenKind::Name))
+                && builtin(&name_key(self.src(left_span))).is_some();
+            if function {
+                let name = self.quote(left_span);
+                message.push_str(&format!("; `{name}` is a function, so write `{name}(...)`"));
+            }
+            let lines = self.src(gap).contains(['\\', '\n', '\r']);
+            let fix = (!function && !lines).then(|| Self::delete_fix(gap));
+            self.report(BLANK_IN_TOKEN, gap, message, fix);
         } else {
             let message = format!(
                 "missing operator before `{}`; write `*` to multiply",
