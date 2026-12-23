@@ -251,9 +251,9 @@ jobs:
         run: |
           set -eu
           if [ -n "$RUST_TARGET" ]; then
-            cargo build --release -p pc-lsp --target "$RUST_TARGET"
+            cargo build --locked --release -p pc-lsp --target "$RUST_TARGET"
           else
-            cargo build --release -p pc-lsp
+            cargo build --locked --release -p pc-lsp
           fi
       - name: Place the server and check that it starts
         env:
@@ -640,13 +640,15 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly
+          # Pinned so that a new nightly cannot fail a run with no change in the
+          # repository. To move it, change the date here and in the two commands.
+          toolchain: nightly-2026-12-23
           components: rust-src
           targets: x86_64-unknown-linux-gnu
       - name: Test pc-ffi under AddressSanitizer
-        run: cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-ffi
+        run: cargo +nightly-2026-12-23 test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-ffi
       - name: Build pc-cli under AddressSanitizer
-        run: cargo +nightly build -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-cli
+        run: cargo +nightly-2026-12-23 build --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-cli
       - name: Run pc-cli cont on the fold and Lorenz models
         run: |
           set -eu
