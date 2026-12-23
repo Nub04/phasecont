@@ -29,6 +29,8 @@
  *   status = pckern("run_poll", r)
  *   rows = pckern("run_copy", r, branch, what, start, count, stride)
  *   pckern("run_cancel", r)
+ *   json = pckern("import", format, text [, optsJson])   format "sbml" or "matlab"; json
+ *                                          holds the result or the error
  *   json = pckern("ens_devices")           backends and devices as JSON
  *   e = pckern("ens_start", m, job, x0, p) x0 and p are vectors, member after member
  *   status = pckern("ens_poll", e)         JSON; a run that failed raises its error
@@ -305,9 +307,9 @@ static void load_api(void)
     if (!api)
         fail("phasecont:engine:load",
              "%s: pc_api_v1 returned NULL (a panic inside it was caught)", PC_LIB_NAME);
-    /* Members appended after model_jacobian (codec, model_rhs_many and
-     * model_jacobian_many) may be missing from an older library; the command
-     * that uses one checks has_member first. */
+    /* Members appended after model_jacobian (codec, model_rhs_many,
+     * model_jacobian_many and model_equilibrium_many) may be missing from an
+     * older library; the command that uses one checks has_member first. */
     if (api->abi_version != (uint32_t)PC_ABI_VERSION ||
         api->struct_size < (uint32_t)offsetof(pc_api_v1_t, codec))
         fail("phasecont:engine:load",
