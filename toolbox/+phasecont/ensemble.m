@@ -51,12 +51,13 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 order runs it. Other errors, such as a failed or timed out
 %                 launch, stay errors, and so does every error of a named
 %                 Backend. R.Label says which one ran.
-%                 A run of a map, or with Dt, whose right-hand side uses only
-%                 + - * / is tested to give the CPU's results bit for bit in the
-%                 same precision. A run with Rtol and Atol, or a model with
-%                 functions such as sin or exp, can differ from the CPU in the
-%                 last digits, and with Rtol and Atol in its step counts too. A
-%                 chaotic model makes such a difference grow with time.
+%                 Without FastMath, a run of a map, or with Dt, whose right-hand
+%                 side uses only + - * / is tested to give the CPU's results bit
+%                 for bit in the same precision. A run with Rtol and Atol, or a
+%                 model with functions such as sin or exp, can differ from the
+%                 CPU in the last digits, and with Rtol and Atol in its step
+%                 counts too. A chaotic model makes such a difference grow with
+%                 time.
 %     Device      index of the device within its backend, counting from 0, as
 %                 in phasecont.gpuDevices (default 0). Not with "auto".
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
