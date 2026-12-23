@@ -475,6 +475,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         "more lines that hold a statement or a comment than the limit",
     ),
     (Code(80), Severity::Error, "more tokens than the limit"),
+    // Statement parser: text that may not mean what it was written to mean.
+    (
+        Code(81),
+        Severity::Warning,
+        "a line read as `done` that holds `=`",
+    ),
 ];
 
 #[cfg(test)]

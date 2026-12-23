@@ -65,6 +65,9 @@ pub const UNSUPPORTED_FILE_TABLE: Code = Code(36);
 pub const UNSUPPORTED_SUM_OF: Code = Code(37);
 /// A line that starts with `"`.
 pub const UNSUPPORTED_ACTIVE_COMMENT: Code = Code(38);
+/// A line read as `done` that holds `=`: a formula whose blank made its
+/// first word the keyword.
+pub const DONE_WITH_EQUALS: Code = Code(81);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -959,7 +962,17 @@ impl StmtParser<'_> {
             }
             TokenKind::Name if self.keyword_position() => {
                 if let Some(keyword) = self.key_at(0).and_then(|key| keyword_of(&key)) {
-                    return self.keyword_statement(keyword);
+                    let blank = self.stray_blank(keyword);
+                    let reported = self.diags.len();
+                    let stmt = self.keyword_statement(keyword);
+                    if let (Some(word), Some(d)) = (blank, self.diags.get_mut(reported))
+                        && d.code != DONE_WITH_EQUALS
+                    {
+                        d.message.push_str(&format!(
+                            "; if this line is a formula, delete the blank after `{word}`"
+                        ));
+                    }
+                    return stmt;
                 }
             }
             _ => {}
@@ -974,11 +987,67 @@ impl StmtParser<'_> {
         (self.blank_at(1) || is_line_end(next)) && !matches!(next, TokenKind::Eq)
     }
 
+    /// The first word of the line, when a `(` or `'` follows the blank after
+    /// it, so that the line was likely meant as a formula such as `b(0)=5`.
+    fn stray_blank(&self, keyword: Keyword) -> Option<String> {
+        if !matches!(self.kind(1), TokenKind::LParen | TokenKind::Quote) || !self.blank_at(1) {
+            return None;
+        }
+        let key = self.key_at(0)?;
+        // A boundary condition may start with a parenthesis, but holds no
+        // `=`, and a `global` sign may be written in parentheses.
+        let usual = match keyword {
+            Keyword::Unsupported(Unsupported::Boundary) => !self.rest_holds_equals(),
+            Keyword::Global => key == "global",
+            _ => false,
+        };
+        (!usual).then(|| self.quote(self.span_at(0)))
+    }
+
+    /// True when a token after the first word of the line holds `=`. A
+    /// comment does not count.
+    fn rest_holds_equals(&self) -> bool {
+        let mut k = 1;
+        while !ends_line(self.kind(k)) {
+            if matches!(
+                self.kind(k),
+                TokenKind::Eq | TokenKind::EqEq | TokenKind::Le | TokenKind::Ge
+            ) {
+                return true;
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// [`DONE_WITH_EQUALS`] for a `done` line that holds `=`, which `end` is
+    /// the last byte of: a formula such as `dv /dt = -v` reads as `done`, and
+    /// with it goes the rest of the file.
+    fn done_with_equals(&mut self) {
+        if !self.rest_holds_equals() {
+            return;
+        }
+        let word = self.quote(self.span_at(0));
+        let mut k = 1;
+        while !ends_line(self.kind(k)) {
+            k += 1;
+        }
+        let line = self.span(self.span_at(0).start(), self.span_at(k - 1).end());
+        let message = format!(
+            "`{}` is read as `done`, because its first word starts with `d` and a blank \
+             follows it, so nothing after this line is read; to write a formula, delete \
+             the blank after `{word}`",
+            self.quote(line)
+        );
+        self.report(DONE_WITH_EQUALS, line, message, None);
+    }
+
     fn keyword_statement(&mut self, keyword: Keyword) -> Option<Stmt> {
         let start = self.span_at(0).start();
         match keyword {
             Keyword::Unsupported(family) => Some(self.unsupported(family)),
             Keyword::Done => {
+                self.done_with_equals();
                 let word = self.span_at(0);
                 let mut span = word;
                 let mut comment = None;
