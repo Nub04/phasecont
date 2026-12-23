@@ -12,8 +12,8 @@
 #
 # Jobs:
 #   gate                         for a v* tag: the tag matches buildfile.m, the
-#                                CHANGELOG has a dated section; the builds
-#                                wait for it
+#                                CHANGELOG has a dated section and ci.yml passed
+#                                for the commit; the builds wait for it
 #   lib-win, lib-linux, lib-mac  build the pckern library of each platform;
 #                                lib-mac builds Apple silicon and Intel
 #   licenses                     third-party license texts of the four targets
@@ -46,12 +46,14 @@ env:
 
 jobs:
   # Stops the run before any build when the tag, the version or the CHANGELOG
-  # is wrong. The job also runs on a manual run, with its check skipped, since a
-  # skipped job would skip every job that needs it.
+  # is wrong, or when ci.yml has not passed for the commit. The job also runs on
+  # a manual run, with its two checks skipped, since a skipped job would skip
+  # every job that needs it.
   gate:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read          # reads the runs of ci.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +68,22 @@ jobs:
             exit 1
           fi
           scripts/release-notes "$version" > /dev/null
+      # ci.yml does not run on tags, so this asks for its run on the same commit.
+      # It takes a push or manual run; a scheduled run skips the Rust tests.
+      - name: Check that ci passed for this commit
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" \
+            --status success --limit 100 --json event \
+            --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
+          echo "successful push or manual runs of ci.yml for $sha: $passed"
+          if [[ "$passed" -eq 0 ]]; then
+            echo "::error::ci.yml has not passed for $sha. Wait for its run, or start one with 'gh workflow run ci.yml --ref $GITHUB_REF_NAME', and then re-run this job."
+            exit 1
+          fi
 
   # Built in a digest-pinned Fedora 45 container with the MinGW versions that
   # scripts/mingw-fedora pins (msvcrt), the same set as the dev machine and the
