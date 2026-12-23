@@ -92,15 +92,14 @@ jobs:
   # pc-engine) builds on that target only, so the msvc leg of the rust job never
   # compiles it. This job runs clippy and the tests with the gnu host toolchain.
   # GitHub sets CI on every runner, so the hashes pinned to the dev machine
-  # compare their counts only, as on the other legs. continue-on-error keeps the
-  # job from blocking a merge until it has been green for a week of pushes on
-  # the pinned MinGW (see "x87 precision on windows-gnu" in docs/STATUS.md).
+  # compare their counts only, as on the other legs. The job blocks, like the rust
+  # job: it was green for a week of pushes on the pinned MinGW first (see "x87
+  # precision on windows-gnu" in docs/STATUS.md).
   # The job links with MinGW-Builds 16.2.0 (mingw-w64 v14, msvcrt), pinned by
   # SHA256, because Rust's windows-gnu std links msvcrt and the MinGW of the
   # runner image (15.2.0 ucrt on 2026-11-25) changes with the image.
   rust-windows-gnu:
     if: github.event_name != 'schedule'
-    continue-on-error: true
     runs-on: windows-latest
     defaults:
       run:
