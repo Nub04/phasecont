@@ -633,6 +633,13 @@ classdef ModelEditor < handle
             if whole
                 hint = string(items{1});
             end
+            % A longer text would take the room of the boxes above. The cut
+            % is in its middle, since what to type is at its end.
+            app.Ui.Hint.Tooltip = char(hint);
+            if strlength(hint) > 170
+                hint = extractBefore(hint, 66) + " ... " ...
+                    + extractAfter(hint, strlength(hint) - 95);
+            end
             app.Ui.Hint.Text = char(hint);
             app.Ui.Hint.Visible = hint ~= "";
             if hint == ""

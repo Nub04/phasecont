@@ -460,6 +460,26 @@ classdef StudioEditorBoxTest < matlab.unittest.TestCase
             ed.setParameters("s=10" + newline + "r=28" + newline + "b=e");
             testCase.verifyFalse(ed.check());
             testCase.verifyBoxes(ed, 36);
+            % A message longer than the room is cut in its middle: what to
+            % type stands at its end and the tooltip holds all of it.
+            ed.setParameters("s=10" + newline + "r=28" + newline ...
+                + "b=" + join(repmat("abcdefgh", 1, 30), ""));
+            testCase.verifyFalse(ed.check());
+            testCase.verifyBoxes(ed, 36);
+            label = findobj(ed.Figure, "Tag", "pc-editor-hint");
+            testCase.verifySubstring(label.Text, "for example a = 2*pi/3.");
+            testCase.verifySubstring(label.Text, "Parameters, line 3");
+            testCase.verifyEqual(string(label.Tooltip), ed.Diagnostics(1).Message);
+            % A message of the parser that quotes a long line with no blank.
+            ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
+            ed.setEquations(["x' = s*(y - x)"; "y' = r*x - y - x*z"; ...
+                "solve z = " + join(repmat("x*y", 1, 80), "+")]);
+            testCase.verifyFalse(ed.check());
+            testCase.verifyBoxes(ed, 36);
+            testCase.verifyLessThanOrEqual(strlength(label.Text), 170);
+            testCase.verifyGreaterThan(strlength(ed.Diagnostics(1).Message), 200);
+            testCase.verifyEqual(string(label.Tooltip), ed.Diagnostics(1).Message);
+            ed.setEquations(lorenz);
             ed.setParameters("s=10" + newline + "r=28" + newline + "b=8/3");
             % Six states: four rows of the Initial values panel show, two
             % while there is one warning and one while there is a problem

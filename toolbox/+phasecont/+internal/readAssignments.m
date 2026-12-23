@@ -158,6 +158,9 @@ end
         elseif ~isempty(regexp(word, '^\.?\d', 'once'))
             v = str2double(word);
         elseif ~isempty(regexp(word, '^[A-Za-z_]', 'once'))
+            if numel(word) > 20
+                word = [word(1:17) '...'];
+            end
             fail("""" + word + """ is not a number; only pi is known here");
         elseif strcmp(word, char(8722))
             fail("type a plain - for a minus");
