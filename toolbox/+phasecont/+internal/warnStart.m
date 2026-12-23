@@ -86,7 +86,22 @@ if (value >= bounds(1) && value <= bounds(2)) ...
         || (given >= bounds(1) && given <= bounds(2))
     return
 end
-text = sprintf("The start lies outside Bounds: the first point has %s = %.15g, outside " ...
-    + "[%.15g %.15g], so the branch has one point. Change Bounds or the start.", ...
-    br.Free(end), value, bounds(1), bounds(2));
+shown = compose("%.15g", [value bounds(1) bounds(2)]);
+if any(shown(2:3) == shown(1))
+    % A rounding step past a bound: print as many digits as tell them apart.
+    shown = arrayfun(@exact, [value bounds(1) bounds(2)]);
+end
+text = sprintf("The start lies outside Bounds: the first point has %s = %s, outside " ...
+    + "[%s %s], so the branch has one point. Change Bounds or the start.", ...
+    br.Free(end), shown);
+end
+
+function s = exact(v)
+% The shortest of 15 to 17 digits that reads back as V.
+for digits = 15:17
+    s = string(sprintf("%.*g", digits, v));
+    if str2double(s) == v
+        return
+    end
+end
 end

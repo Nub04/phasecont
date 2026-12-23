@@ -158,6 +158,16 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(br.Alpha, hi);
         end
 
+        function aStartJustOutsideShowsTheDifference(testCase)
+            % The start b = 1.5 is one rounding step below the lower bound.
+            [m, eq] = testCase.brusselator();
+            lastwarn("");
+            [~] = evalc("phasecont.continuation(m, eq, Free = ""b"", Bounds = [1.5+eps(1.5) 3]);");
+            [msg, id] = lastwarn;
+            testCase.verifyEqual(string(id), testCase.Outside);
+            testCase.verifySubstring(msg, "[1.5000000000000002 3]");
+        end
+
         function aBatchWarnsOnceForEachKind(testCase)
             [m, eq] = testCase.brusselator();
             out = {m, eq, "Free", "b", "Bounds", [2 3]};
