@@ -1,9 +1,10 @@
 //! The cycle normal form coefficients, pinned bit for bit. The values were taken from the
 //! code before the Condenser of each shape was kept between solves, so a change that
-//! alters a single bit of a coefficient fails here. Run with `PIN_PRINT=1 --nocapture` to
-//! print the bits instead of checking them. When `CI` is set the names and sizes are still
-//! checked but the bits only print, since the runners give other last bits (as in
-//! `hopf_curve_pin.rs`).
+//! alters a single bit of a coefficient fails here. They were taken again for 1.1.1, whose
+//! repair of the coefficients moves them by at most 7.2e-15 of their size. Run with
+//! `PIN_PRINT=1 --nocapture` to print the bits instead of checking them. When `CI` is set
+//! the names and sizes are still checked but the bits only print, since the runners give
+//! other last bits (as in `hopf_curve_pin.rs`).
 
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
@@ -122,18 +123,18 @@ fn coefficients_match_the_pinned_bits() {
         return;
     }
     let pinned: &[(&str, usize, u64, u64)] = &[
-        ("cyc_lpc", 20, 0xc010000000000002, 0),
-        ("cyc_lpc", 40, 0xc010000000000009, 0),
-        ("cyc_lpc_lin", 30, 0xc010000000000009, 0),
+        ("cyc_lpc", 20, 0xc010000000000006, 0),
+        ("cyc_lpc", 40, 0xc010000000000010, 0),
+        ("cyc_lpc_lin", 30, 0xc01000000000000b, 0),
         ("cyc_pd", 20, 0xbfd45f306dc8c635, 0),
-        ("cyc_pd", 40, 0xbfd45f306dc9c79b, 0),
-        ("cyc_pd_shear", 30, 0xbfd45f306dc9c393, 0),
-        ("cyc_pd_phase", 25, 0xbfd45f306dc99d6e, 0),
-        ("cyc_ns", 20, 0xbfe45f306dc8c63c, 0xbfd45f306dc8c63c),
-        ("cyc_ns", 40, 0xbfe45f306dc9c79f, 0xbfd45f306dc9c7a1),
-        ("cyc_ns_shear", 30, 0xbfe45f306dc9c180, 0xbfd45f306dc9c17f),
-        ("cyc_ns_radial", 25, 0xbfe45f306dc9b09b, 0xbfd45f306dc9b09b),
-        ("cyc_ns_phase", 35, 0xbfe45f306dc9c6f2, 0xbfd45f306dc9c6fe),
+        ("cyc_pd", 40, 0xbfd45f306dc9c79d, 0),
+        ("cyc_pd_shear", 30, 0xbfd45f306dc9c399, 0),
+        ("cyc_pd_phase", 25, 0xbfd45f306dc99d45, 0),
+        ("cyc_ns", 20, 0xbfe45f306dc8c63b, 0xbfd45f306dc8c63b),
+        ("cyc_ns", 40, 0xbfe45f306dc9c7a2, 0xbfd45f306dc9c7a4),
+        ("cyc_ns_shear", 30, 0xbfe45f306dc9c187, 0xbfd45f306dc9c188),
+        ("cyc_ns_radial", 25, 0xbfe45f306dc9b09f, 0xbfd45f306dc9b0a0),
+        ("cyc_ns_phase", 35, 0xbfe45f306dc9c6f6, 0xbfd45f306dc9c6fb),
     ];
     assert_eq!(pinned.len(), got.len(), "pins not filled in");
     let ci = std::env::var_os("CI").is_some();

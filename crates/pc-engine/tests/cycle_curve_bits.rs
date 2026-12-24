@@ -2,9 +2,10 @@
 //! of six runs hashed with FNV-1a over the debug text (shortest round-trip floats) and over
 //! the bits of u, alpha, the multipliers and the codim-2 tests. The hashes were recorded on
 //! the tree before PD and NS curves kept the factorization of N across `state_jacobian` and
-//! `accept`, and must stay equal. They are compared on Linux only and not when `CI` is set,
-//! since the runners give other last bits (as in `hopf_curve_pin.rs`); elsewhere the run
-//! prints.
+//! `accept`, and again for 1.1.1, whose repair of the coefficients moves only the values of
+//! the codim-2 tests (by at most 2.4e-18, all of them 0 in theory). They are compared on
+//! Linux only and not when `CI` is set, since the runners give other last bits (as in
+//! `hopf_curve_pin.rs`); elsewhere the run prints.
 
 #![allow(clippy::disallowed_methods)]
 
@@ -148,12 +149,12 @@ fn pd_and_ns_curves_keep_their_bits() {
     #[cfg(target_os = "linux")]
     {
         const WANT: [u64; 6] = [
-            0x7815ed489774af04,
-            0x4467fe6751fa6f3b,
-            0xc832606866897818,
-            0xb52c294407a7b0aa,
-            0x01e7138efb4f28b3,
-            0x2661401f7a0cd020,
+            0xd3b01c6df8e0b3ee,
+            0xe3b3fa3ad3044425,
+            0xe09973aaf94e3427,
+            0x7329f4606e543243,
+            0xee1cd88dd2f0ce61,
+            0x02b456fe69de8667,
         ];
         if std::env::var_os("CI").is_none() {
             assert_eq!(got, WANT);

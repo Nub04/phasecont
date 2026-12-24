@@ -1,7 +1,8 @@
 //! The collocation evaluations that residual, assemble and the gradient of the collocation
 //! form share at one x: the outputs of the LPC, PD and NS problems stay bit for bit what
-//! they were before the evaluations were shared (hashes taken at 9e74bcc), and one x costs
-//! one sweep of F, F_u and F_p over the collocation points.
+//! they were before the evaluations were shared (hashes taken at 9e74bcc, and again for
+//! 1.1.1, whose repair of the coefficients moves the codim-2 values by rounding), and one x
+//! costs one sweep of F, F_u and F_p over the collocation points.
 
 #![allow(clippy::disallowed_methods)]
 
@@ -161,14 +162,14 @@ fn outputs_are_bit_identical_to_the_unshared_evaluations() {
         (
             "bautin_lpc",
             0,
-            [0x9ca9_6ec0_8e42_6368_u64, 0x023f_4752_6227_9bf0],
+            [0xde99_1c4b_5372_58ec_u64, 0x8176_6037_f7c7_c2d9],
         ),
         (
             "pd_twist",
             1,
-            [0x8873_f6f8_224e_5fe0, 0x80a9_041f_0a18_a9c6],
+            [0x2046_b3b5_14bd_18ab, 0xcccb_f2b6_8fc4_92f6],
         ),
-        ("ns4", 2, [0xdbd6_1a37_3609_ebba, 0xdbd6_1a37_3609_ebba]),
+        ("ns4", 2, [0x4209_670a_f449_2694, 0x82dd_5b1c_e9f3_ebfd]),
     ];
     let mut bad = false;
     for (name, kind, want) in cases {

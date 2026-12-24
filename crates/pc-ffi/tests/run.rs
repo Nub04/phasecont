@@ -1752,6 +1752,7 @@ fn pin_lpc_curve_run() {
     let run = Id(run);
     let (st, inflight, _) = pin_wait(&run);
     assert_eq!(st["state"], "done", "{st}");
-    check_pin("lpc", pin_run(&run, &st), 0x4a165c8234803b81);
+    // Recorded again for 1.1.1, whose repair of the coefficients moves b by up to 5 ulp.
+    check_pin("lpc", pin_run(&run, &st), 0xd50f2f9471bae91e);
     check_pin("lpc-inflight", inflight, 0x5e63ebfce8c0b322);
 }
