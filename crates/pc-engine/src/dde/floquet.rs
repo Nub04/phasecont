@@ -65,14 +65,16 @@ pub struct DdeFloquet {
 }
 
 /// The warning of [`DdeFloquet::warning`] for the history reach `z`; `None` when the history
-/// of `nhist + 1` points can follow the oscillations that the delay terms allow.
+/// of `nhist + 1` points can follow the oscillations that the delay terms allow. The
+/// Chebyshev coefficients of `e^(i z x)` fall off only from the degree `e z / 2` on.
 pub(super) fn history_warning(z: f64, nhist: usize) -> Option<String> {
-    (z > nhist as f64).then(|| {
+    let need = 0.5 * std::f64::consts::E * z;
+    (need > nhist as f64).then(|| {
         format!(
             "the delay terms are strong for NHist = {nhist}: the stored history is too \
              coarse, so the multipliers may be wrong and false ones may appear, also above \
              1; compare with an NHist of at least {:.0}",
-            z.ceil()
+            need.ceil()
         )
     })
 }
@@ -98,13 +100,10 @@ impl Magnitudes {
                 }
             }
         }
-        // The states whose equation has a delay term, by rows.
-        let mut fed = vec![false; n];
         for (k, &s) in states.iter().enumerate() {
             for r in 0..n {
                 let v = self.lag[r + n * k];
                 b[r * n + s] += v;
-                fed[r] |= v > 0.0 && n > 64;
             }
         }
         if n <= 64 {

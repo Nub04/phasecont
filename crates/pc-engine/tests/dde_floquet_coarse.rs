@@ -78,7 +78,13 @@ fn a_coarse_history_of_a_strong_delay_term_is_said() {
         .warning
         .expect("no warning");
     assert!(said.contains("NHist = 8"), "{said}");
-    assert!(said.contains("at least 12"), "{said}");
+    assert!(said.contains("at least 16"), "{said}");
+    // 12 points are past the bound itself, and the coefficients do not fall off yet.
+    assert!(
+        multipliers(&scalar(c, tau), c, tau, 1, 12)
+            .warning
+            .is_some()
+    );
     assert_eq!(multipliers(&scalar(c, tau), c, tau, 1, 32).warning, None);
 }
 
