@@ -2383,3 +2383,26 @@ fn only_list_survives_a_write_and_a_reparse() {
     assert_eq!(again.info.only, first.info.only, "{written:?}");
     assert_eq!(dropped(&again), 5, "{written:?}");
 }
+
+#[test]
+fn an_implicit_product_after_a_sign_stays_one() {
+    // The sign after an operator has no parentheses, so that the product
+    // after it can still be written as juxtaposition.
+    for (src, want) in [
+        ("--1<2a", "--1 < 2a"),
+        ("--2x", "--2x"),
+        ("a*-2x", "a*-2x"),
+        ("a*-1<2x", "a*-1 < 2x"),
+        ("a*--2x", "a*--2x"),
+        ("a/-2x", "a/-2x"),
+        ("a<-2x", "a < -2x"),
+        ("b^-2x", "b^-2x"),
+        ("-b^-2x", "-b^-2x"),
+        ("a&-2x", "a&-2x"),
+    ] {
+        assert_canon_round_trip(src, want);
+    }
+    // Where no product follows, the parentheses stay.
+    assert_eq!(canon("a*-b"), "a*(-b)");
+    assert_eq!(canon("--b"), "-(-b)");
+}

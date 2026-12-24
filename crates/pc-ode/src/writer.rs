@@ -441,7 +441,8 @@ impl Out {
 /// An operand written two ways: `normal` with every parenthesis of
 /// [`Wrap`], and `relaxed` without the [`Wrap::Warning`] ones on its right
 /// edge (the right operands of binary nodes and the operands of prefix
-/// operators, down from the top). The relaxed form is used only for the
+/// operators, down from the top), and without those around a sign that follows
+/// an operator or a sign. The relaxed form is used only for the
 /// left operand of an implicit multiplication, where it lets the text end
 /// with a literal.
 struct Both {
@@ -487,6 +488,16 @@ fn unary_operand_wrap(op: UnaryOp, operand: &Expr, out: &Out) -> Wrap {
     } else {
         Wrap::No
     }
+}
+
+fn is_sign(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            ..
+        }
+    )
 }
 
 fn expr_text(e: &Expr) -> String {
@@ -536,7 +547,11 @@ fn expr(e: &Expr) -> Both {
             };
             let form = |o: Out, relaxed: bool| {
                 let wrap = unary_operand_wrap(*op, operand, &o);
-                let o = o.wrap_if(wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed));
+                // A sign may follow a sign, so the relaxed form writes `--1`.
+                let sign = relaxed && *op == UnaryOp::Neg && is_sign(operand);
+                let o = o.wrap_if(
+                    !sign && (wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed)),
+                );
                 let text = format!("{prefix}{}", o.text);
                 Out {
                     head: text.len(),
@@ -567,7 +582,11 @@ fn expr(e: &Expr) -> Both {
             };
             let form = |o: Out, relaxed: bool| {
                 let wrap = binary_child_wrap(*op, rhs, &o, true);
-                let o = o.wrap_if(wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed));
+                // A sign may follow an operator, so the relaxed form writes `a*-2`.
+                let sign = relaxed && is_sign(rhs);
+                let o = o.wrap_if(
+                    !sign && (wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed)),
+                );
                 binary_text(*op, *implicit, &left, o)
             };
             Both {
