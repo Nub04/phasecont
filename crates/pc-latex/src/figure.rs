@@ -110,14 +110,23 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     body.push_str("]\n");
 
     for (i, s) in series.iter().enumerate() {
-        // A line through one point draws nothing.
-        let mark = if s.x.len() == 1 { "*" } else { "none" };
+        // A line through one point draws nothing. A run of one point at the end of the run
+        // before it is already drawn by that line, as in `Branch.plot`.
+        let at_end =
+            |p: &Series| p.x.len() > 1 && p.x.last() == s.x.last() && p.y.last() == s.y.last();
+        let lone = s.x.len() == 1 && !(i > 0 && at_end(&series[i - 1]));
+        let mark = if lone { "*" } else { "none" };
         let mut opts = vec![format!("mark={mark}")];
         if let Some(style) = s.style {
             opts.push(style.to_string());
         }
         if let Some((r, g, b)) = s.color {
-            opts.push(format!("color={{rgb,255:red,{r};green,{g};blue,{b}}}"));
+            let color = format!("{{rgb,255:red,{r};green,{g};blue,{b}}}");
+            opts.push(format!("color={color}"));
+            // The cycle list of `addplot+` fills its marks in its own colour.
+            if lone {
+                opts.push(format!("mark options={{solid, fill={color}}}"));
+            }
         }
         if s.name.is_none() {
             opts.push("forget plot".to_string());
