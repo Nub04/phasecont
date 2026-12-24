@@ -14,6 +14,20 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// The exit code 2 with a message when `output` is the file `input`, also through a link or
+/// another spelling of the path. An output that does not exist yet is not the input.
+pub(crate) fn refuse_overwrite(input: &Path, output: &Path) -> Option<ExitCode> {
+    let out = std::fs::canonicalize(output).ok()?;
+    if std::fs::canonicalize(input).ok()? != out {
+        return None;
+    }
+    to_stderr(&format!(
+        "pc-cli: the output {} is the input file, which would be lost; give another name\n",
+        output.display()
+    ));
+    Some(ExitCode::from(2))
+}
+
 /// Renders `file` as `kind`. `standalone` sets the document's `standalone` key. Nothing
 /// is written unless the whole render succeeds.
 pub fn latex(kind: Kind, file: &Path, target: Option<&Path>, standalone: bool) -> ExitCode {
@@ -55,6 +69,12 @@ pub fn latex(kind: Kind, file: &Path, target: Option<&Path>, standalone: bool) -
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
+    let outputs = rendered.data_files.iter().map(|(name, _)| dir.join(name));
+    for path in outputs.chain([target.to_path_buf()]) {
+        if let Some(code) = refuse_overwrite(file, &path) {
+            return code;
+        }
+    }
     for (name, content) in &rendered.data_files {
         let path = dir.join(name);
         if let Err(e) = std::fs::write(&path, content) {

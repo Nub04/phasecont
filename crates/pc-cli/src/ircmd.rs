@@ -92,6 +92,9 @@ pub fn ir(file: &Path) -> ExitCode {
 
 /// `emit-c`: C code for F, JacU and JacP.
 pub fn emit_c(file: &Path, target: Option<&Path>) -> ExitCode {
+    if let Some(code) = target.and_then(|t| crate::latexcmd::refuse_overwrite(file, t)) {
+        return code;
+    }
     let Prepared { mut ir, .. } = match prepare(file) {
         Ok(p) => p,
         Err(code) => return code,
