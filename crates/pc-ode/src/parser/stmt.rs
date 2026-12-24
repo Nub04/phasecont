@@ -1916,8 +1916,8 @@ impl StmtParser<'_> {
                 }
                 _ => {}
             }
-            if matches!(self.kind(0), TokenKind::Name) && *self.kind(1) == TokenKind::LBracket {
-                self.indexed_option();
+            if self.refused_option() {
+                self.refuse_option();
                 dropped = true;
                 continue;
             }
@@ -1984,17 +1984,45 @@ impl StmtParser<'_> {
         self.end_statement(start, StmtKind::Options { entries }, true)
     }
 
-    /// ODE0020 for an option name with an index, `total[1]=2`, and skips to
-    /// the next comma or line end. XPPAUT reads it as `total1`, which sets
-    /// `total`, so it is not dropped.
-    fn indexed_option(&mut self) {
-        let message = format!(
-            "expected `=` after option `{}`, found {}",
-            self.quote(self.span_at(0)),
-            self.describe(1)
-        );
-        self.report(MALFORMED_STATEMENT, self.point_at(1), message, None);
-        while !ends_line(self.kind(0)) && *self.kind(0) != TokenKind::Comma {
+    /// True when the current token starts an entry that XPPAUT reads and this
+    /// reader does not, so it is not dropped. XPPAUT cuts the line at blanks
+    /// and commas, takes a key that starts with an option's name as that
+    /// option, and reads what follows the first `=`: `total:=2` sets `total`.
+    /// It reads `name[1]` as `name1`.
+    fn refused_option(&self) -> bool {
+        let Some(key) = self.key_at(0) else {
+            return false;
+        };
+        if self.at_option() {
+            return false;
+        }
+        let rest = &self.text[self.span_at(0).start()..];
+        let word = rest.split([' ', '\t', ',', '\n', '\r']).next();
+        *self.kind(1) == TokenKind::LBracket
+            || is_known_option(&key)
+                && word
+                    .and_then(|w| w.split_once('='))
+                    .is_some_and(|(_, value)| !value.is_empty())
+    }
+
+    /// ODE0020 for a [`refused_option`](Self::refused_option), and skips to
+    /// the next blank or comma.
+    fn refuse_option(&mut self) {
+        // The lexer has reported a stray character.
+        if *self.kind(1) != TokenKind::Unknown {
+            let message = format!(
+                "expected `=` after option `{}`, found {}",
+                self.quote(self.span_at(0)),
+                self.describe(1)
+            );
+            self.report(MALFORMED_STATEMENT, self.point_at(1), message, None);
+        }
+        let mut end = self.span_at(0).end();
+        while !ends_line(self.kind(0))
+            && *self.kind(0) != TokenKind::Comma
+            && self.span_at(0).start() <= end
+        {
+            end = self.span_at(0).end();
             self.advance();
         }
     }
@@ -2022,7 +2050,7 @@ impl StmtParser<'_> {
                 self.text.as_bytes()[..span.start()].last(),
                 Some(b' ' | b'\t' | b',' | b'\n' | b'\r')
             );
-            if span.start() > start && split && self.at_option() {
+            if span.start() > start && split && (self.at_option() || self.refused_option()) {
                 break;
             }
             if *self.kind(0) != TokenKind::Comma {

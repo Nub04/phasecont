@@ -1953,14 +1953,14 @@ fn many_unclosed_brackets_on_one_line_take_linear_time() {
 
 #[test]
 fn an_option_entry_that_cannot_be_read_is_dropped_and_the_others_stay() {
-    // XPPAUT 8.5.2 applies `dt=.5` in each of these (measured 2026-12-24).
+    // XPPAUT 8.5.2 applies `dt=.5` and ignores the dropped text in each of
+    // these (measured 2026-12-24).
     for (text, dropped) in [
         ("@ total,dt=.5", "total"),
         ("@ total 2 dt=.5", "total 2"),
         ("@ total,2,dt=.5", "total,2"),
         ("@ =2,dt=.5", "=2"),
         ("@ total=,dt=.5", "total="),
-        ("@ total==2,dt=.5", "total==2"),
         ("@ total ,= 2 dt=.5", "total ,= 2"),
         ("@ 2=3,dt=.5", "2=3"),
         ("@ dt=.5 total", "total"),
@@ -2015,4 +2015,47 @@ fn an_option_name_with_an_index_is_still_refused() {
     // XPPAUT reads `total[1]` as `total1`, which sets `total`, so it is not
     // dropped (probe idx-option-total).
     check_one("@ total[1]=2,dt=1", MALFORMED_STATEMENT, (7, 8), None);
+}
+
+#[test]
+fn an_entry_that_xppaut_reads_and_phasecont_does_not_stays_an_error() {
+    // XPPAUT 8.5.2 takes a key that starts with `total` as `total`, whatever
+    // follows it: `total:=2` and `total!=2` set 2 and `total==2` sets 0
+    // (measured 2026-12-24). Dropping such an entry would change the run.
+    for (text, code) in [
+        ("@ total==2", MALFORMED_STATEMENT),
+        ("@ total!=2", MALFORMED_STATEMENT),
+        ("@ total<=2", MALFORMED_STATEMENT),
+        ("@ total(1)=2", MALFORMED_STATEMENT),
+        ("@ total:=2", STRAY_CHARACTER),
+        ("@ total\"=2", STRAY_CHARACTER),
+        ("@ junk total==2 dt=.5", MALFORMED_STATEMENT),
+    ] {
+        assert!(codes(text).contains(&code), "{text:?}: {:?}", codes(text));
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().any(|d| d.severity == Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+    assert_eq!(
+        codes("@ junk total==2 dt=.5"),
+        vec![DROPPED_ENTRY, MALFORMED_STATEMENT]
+    );
+    // An unknown key, and words that XPPAUT splits at the blank, are ignored
+    // there, so they are dropped.
+    for text in ["@ zz:=2", "@ total == 2", "@ \"total\"=2", "@ $total=2"] {
+        assert_eq!(codes(text), vec![DROPPED_ENTRY], "{text:?}");
+    }
+}
+
+#[test]
+fn the_entries_after_a_refused_one_are_read() {
+    assert_eq!(codes("@ total==2,dt=.5"), vec![MALFORMED_STATEMENT]);
+    assert_eq!(
+        kinds("@ total==2,dt=.5"),
+        vec![StmtKind::Options {
+            entries: vec![raw("dt", ".5")],
+        }]
+    );
 }
