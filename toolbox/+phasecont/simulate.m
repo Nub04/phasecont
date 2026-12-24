@@ -90,6 +90,12 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
 
+if m.IsDelay
+    error("phasecont:engine:badArg", "The model has delay terms, and simulate is for " ...
+        + "ODE models and maps. For a delay model use phasecont.continuation " ...
+        + "with Roots = struct(N = ..., ReMin = ...).");
+end
+
 if m.IsMap
     % SPEC 8u: TSPAN first, then the options that do not apply to a map.
     tspan = mapSpan(tspan);

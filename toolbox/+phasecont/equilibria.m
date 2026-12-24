@@ -83,6 +83,12 @@ arguments
     options.Tol (1,1) {mustBeNumeric, mustBeReal} = 1e-10
     options.Iterate = []
 end
+% Iterate on a delay model keeps its own refusal below.
+if m.IsDelay && isempty(options.Iterate)
+    error("phasecont:engine:badArg", "The model has delay terms, and equilibria is for " ...
+        + "ODE models and maps. For a delay model use phasecont.continuation " ...
+        + "with Roots = struct(N = ..., ReMin = ...).");
+end
 n = numel(m.Variables);
 useWindow = ~isempty(options.Window) || isstruct(options.Window);
 if useWindow

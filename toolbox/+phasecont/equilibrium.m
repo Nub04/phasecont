@@ -37,6 +37,12 @@ end
 if ~(isfinite(options.Tol) && options.Tol > 0)
     error("phasecont:model:badOption", "Tol must be a positive finite number.");
 end
+% Iterate on a delay model keeps its own refusal below.
+if m.IsDelay && isempty(options.Iterate)
+    error("phasecont:engine:badArg", "The model has delay terms, and equilibrium is for " ...
+        + "ODE models and maps. For a delay model use phasecont.continuation " ...
+        + "with Roots = struct(N = ..., ReMin = ...).");
+end
 n = numel(m.Variables);
 if numel(x0) ~= n
     error("phasecont:engine:badArg", "The start vector needs %d states, got %d.", ...
