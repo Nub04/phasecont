@@ -187,6 +187,21 @@ pub trait Problem {
         Ok(false)
     }
 
+    /// Whether two branches cross within `reach` of the middle of the step from `from` to
+    /// `to`, so that the PALC loop can take a shorter step where that step does not lead back
+    /// to `from`. The default is false. An error is a cancel or a recursion cap error.
+    #[doc(hidden)]
+    fn branch_point_between(
+        &mut self,
+        _from: &Point,
+        _to: &Point,
+        _reach: f64,
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+
     /// Whether the Jacobian can stay singular along a whole branch, as with an equation
     /// without a linear term. A sign change of `psi_BP` is then looked at again before it
     /// is taken for a branch point.
