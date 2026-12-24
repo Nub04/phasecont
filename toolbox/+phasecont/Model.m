@@ -72,7 +72,7 @@ classdef Model < handle
         SourceSha256 (1,1) string = ""
         % Options holds the `@` options of the file as a struct of strings,
         % with lower-case field names and the last value of a repeated name.
-        % An option with blanks around `=` is left out: XPPAUT 8.0 ignores it.
+        % An option with blanks around `=` is left out: XPPAUT 8.5.2 ignores it.
         Options (1,1) struct = struct()
         Diagnostics (:,1) struct = repmat(struct("code", [], "severity", [], ...
             "file", [], "line", [], "col", [], "end_line", [], "end_col", [], ...
