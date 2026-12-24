@@ -508,8 +508,8 @@ classdef PhasePlane < handle
             end
             if k > numel(app.AutoEquilibria)
                 error("phasecont:app:badPoint", ...
-                    "The list has %d points, so point %d does not exist.", ...
-                    numel(app.AutoEquilibria), k);
+                    "The list has %s, so point %d does not exist.", ...
+                    counted(numel(app.AutoEquilibria), "point", "points"), k);
             end
             app.SelectedIndex = k;
             app.drawSelection();
@@ -1050,6 +1050,8 @@ classdef PhasePlane < handle
             end
             app.T = double(value);
             app.refreshControls();
+            % The T box of the Ensemble tab follows.
+            app.tellPanels("slice");
         end
 
         function setDirection(app, direction)
@@ -1393,6 +1395,12 @@ classdef PhasePlane < handle
             end
             if ~isempty(lines)
                 legend(ax, lines, names, AutoUpdate = "off", Interpreter = "none");
+            end
+            % The copied marks and labels hold the colors of the theme they
+            % were drawn in: they follow a later change of the theme.
+            if isprop(fig, "ThemeChangedFcn")
+                setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
+                fig.ThemeChangedFcn = @(~, ~) recolorCopy(ax);
             end
         end
 
@@ -2905,12 +2913,13 @@ classdef PhasePlane < handle
             app.AxisLine = false;
             app.RoughPoints = zeros(0, 3);
             app.UnevaluatedPoints = zeros(0, 3);
+            noStart = false;
             failure = "";
             % A delay model has no search: only a request for one says why.
             if app.EquilibriaOn && (announce || ~app.Model.IsDelay)
                 app.SearchCount = app.SearchCount + 1;
                 try
-                    app.AutoEquilibria = app.searchEquilibria();
+                    [app.AutoEquilibria, noStart] = app.searchEquilibria();
                     if app.Coordinates ~= "euclidean"
                         app.AutoSingular = app.searchSingular();
                         app.dropCovered();
@@ -2935,12 +2944,22 @@ classdef PhasePlane < handle
             elseif missing ~= ""
                 app.setStatus(app.Status + " " + missing);
             elseif announce
+                one = "equilibrium";
+                many = "equilibria";
+                if app.View == "map"
+                    one = "fixed point";
+                    many = "fixed points";
+                end
+                app.setStatus("Found " + counted(numel(app.AutoEquilibria) ...
+                    + numel(app.AutoSingular), one, many) + " in the window.");
+            end
+            if noStart && isempty(app.AutoSingular) && ~contains(app.Status, "can miss")
                 what = "equilibria";
                 if app.View == "map"
                     what = "fixed points";
                 end
-                app.setStatus(sprintf("Found %d %s in the window.", ...
-                    numel(app.AutoEquilibria) + numel(app.AutoSingular), what));
+                app.setStatus(app.Status + " Newton's method converged from no start. The search " ...
+                    + "can miss " + what + "; a smaller window helps.");
             end
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
@@ -2948,7 +2967,7 @@ classdef PhasePlane < handle
             end
         end
 
-        function pts = searchEquilibria(app)
+        function [pts, noStart] = searchEquilibria(app)
             % One phasecont.equilibria call with Window = the box of the
             % plotted variables (AutoGrid starts per axis in 2D, AutoGrid3 in
             % 3D) and the other variables at the slice values. The call keeps
@@ -2956,14 +2975,15 @@ classdef PhasePlane < handle
             % the same call in a script. A model written in polar,
             % cylindrical or spherical coordinates searches a model-coordinate
             % box instead.
+            % NOSTART is true when Newton's method converged from no start.
             if app.Coordinates ~= "euclidean"
-                pts = app.searchEquilibriaMapped();
+                [pts, noStart] = app.searchEquilibriaMapped();
                 return
             end
-            pts = app.searchBox(app.Window, app.ZWindow);
+            [pts, noStart] = app.searchBox(app.Window, app.ZWindow);
         end
 
-        function pts = searchBox(app, w, zw)
+        function [pts, noStart] = searchBox(app, w, zw)
             % phasecont.equilibria over the window W, and the z range ZW in
             % the 3D view.
             idx = app.plottedIndices();
@@ -2978,9 +2998,10 @@ classdef PhasePlane < handle
             % The search takes those from the box and does not use them.
             at = app.startValues(app.offAxes());
             at(isnan(at)) = 0;
-            pts = phasecont.equilibria(app.Model, Window = box, ...
+            [pts, raw] = phasecont.equilibria(app.Model, Window = box, ...
                 Variables = app.Model.Variables(idx), At = at, Grid = g, ...
                 Params = app.Params);
+            noStart = ~any(raw.Converged);
         end
 
         function pts = searchAround(app)
@@ -3843,7 +3864,7 @@ classdef PhasePlane < handle
             R = norm(v);
         end
 
-        function pts = searchEquilibriaMapped(app)
+        function [pts, noStart] = searchEquilibriaMapped(app)
             % The automatic search in a coordinate system: Newton's method
             % from a grid in the model coordinates (r in (0, R], one period
             % of each angle, the polar angle in (0, pi)), the points kept
@@ -3878,6 +3899,7 @@ classdef PhasePlane < handle
             X0 = repmat(app.startValues(app.offAxes()), 1, size(Q0, 1));
             X0(idx, :) = Q0.';
             pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
+            noStart = isempty(pts);
             if isempty(pts)
                 return
             end
@@ -4051,7 +4073,11 @@ classdef PhasePlane < handle
                         rows{j, c} = Q(c);
                     end
                 end
-                type = "singular point: " + s.Type;
+                type = s.Type;
+                if ~contains(type, "not classified")
+                    % The type first: a narrow column cuts the end.
+                    type = type + " (singular point)";
+                end
                 if ~isempty(others)
                     u = app.startValues(others);
                     type = strjoin(app.Model.Variables(others) ...
@@ -5704,6 +5730,10 @@ classdef PhasePlane < handle
                 return
             end
             if ~contains(app.Status, "Equilibrium search failed")
+                if ~isempty(app.AutoEquilibria)
+                    % The wider window has points: the search did not miss all.
+                    said = regexprep(said, " Newton's method converged from no start\.[^.]*\.", "");
+                end
                 app.setStatus(said);
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);
@@ -5851,6 +5881,8 @@ classdef PhasePlane < handle
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
             app.refreshControls();
+            % The panels of the new model opened with the T of the model.
+            app.tellPanels("slice");
             app.redraw();
             % The rotation, when the same variable is still on the z axis.
             if ~isempty(s.View) && app.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
@@ -6024,7 +6056,8 @@ classdef PhasePlane < handle
             app.raiseAuto();
             app.timeChanged();
             app.updateColorLine();
-            text = sprintf("Filled the window from %d starts over |t| up to %.4g.", numel(x0) - failed, T);
+            text = "Filled the window from " + counted(numel(x0) - failed, "start", "starts") ...
+                + sprintf(" over |t| up to %.4g.", T);
             stopped = nnz(cellfun(@(c) c.Stop ~= "End", runs));
             if stopped > 0
                 text = text + " " + counted(stopped, "run", "runs") + " stopped early.";
@@ -6157,6 +6190,7 @@ classdef PhasePlane < handle
             end
             app.T = value;
             app.showValues();
+            app.tellPanels("slice");
             budget = app.DragBudget;
             if release
                 budget = Inf;
@@ -7630,6 +7664,27 @@ end
 r = step * (1:ceil(R / step));
 end
 
+function recolorCopy(ax)
+% Give the marks and labels of the popped out plot AX that had the ink or the
+% text color of the theme those of the theme it has now.
+if ~isgraphics(ax)
+    return
+end
+old = getappdata(ax, "pcColors");
+new = [inkOf(ax); ax.XColor];
+for h = ax.Children.'
+    for name = ["Color" "MarkerFaceColor"]
+        if isprop(h, name)
+            k = find([isequal(h.(name), old(1, :)) isequal(h.(name), old(2, :))], 1);
+            if ~isempty(k)
+                h.(name) = new(k, :);
+            end
+        end
+    end
+end
+setappdata(ax, "pcColors", new);
+end
+
 function c = inkOf(ax)
 % Black on a light axes background and white on a dark one, for the marks
 % that the app draws in one strong color (equilibrium markers, eigenvector
@@ -7657,8 +7712,13 @@ end
 
 function [r, notes] = rangeFrom(o, lo, hi, notes)
 % The range [lo hi] from two @ options, or [] with a note when it is not
-% usable. Nothing is returned when neither option is set.
+% usable. Nothing is returned when neither option is set. With @ xp = t
+% the four limits are those of XPP's plot against time, not of the states,
+% and are not used.
 r = [];
+if isfield(o, "xp") && strcmpi(o.xp, "t")
+    return
+end
 hasLo = isfield(o, lo);
 hasHi = isfield(o, hi);
 if ~hasLo && ~hasHi

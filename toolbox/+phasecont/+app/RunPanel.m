@@ -741,9 +741,13 @@ classdef RunPanel < handle
             obj.requireIdle();
             obj.checkBranch(branch);
             if index > numel(obj.Branches{branch}.Alpha(:, 1))
+                word = "points";
+                if size(obj.Branches{branch}.Alpha, 1) == 1
+                    word = "point";
+                end
                 error("phasecont:app:badPoint", ...
-                    "Branch %d has %d points, not %d.", branch, ...
-                    size(obj.Branches{branch}.Alpha, 1), index);
+                    "Branch %d has %d %s, not %d.", branch, ...
+                    size(obj.Branches{branch}.Alpha, 1), word, index);
             end
             obj.applyPick(struct("Branch", branch, "Index", index, "Special", 0, "Label", ""));
         end
@@ -1917,8 +1921,11 @@ classdef RunPanel < handle
 
         function checkBranch(obj, k)
             if k > numel(obj.Branches)
-                error("phasecont:app:badPoint", ...
-                    "There are %d branches, not %d.", numel(obj.Branches), k);
+                have = sprintf("are %d branches", numel(obj.Branches));
+                if isscalar(obj.Branches)
+                    have = "is 1 branch";
+                end
+                error("phasecont:app:badPoint", "There %s, not %d.", have, k);
             end
         end
 
