@@ -677,6 +677,7 @@ classdef PhasePlane < handle
             app.openTimeTab();
             app.keepOpened();
             app.sayNoRun();
+            app.takeSessionRun(appFields);
         end
 
         function tr = clickAt(app, x, y)
@@ -1231,8 +1232,9 @@ classdef PhasePlane < handle
             % app holds as a session file. The view settings that differ
             % from those the model opens with are saved too (T, Direction,
             % window, axes, arrows, nullclines, parameters, slice, slider
-            % rows, Max steps, click mode). The z axis
-            % of a 3D view is not kept.
+            % rows, Max steps, click mode). The z axis of a 3D view is not
+            % kept. The boxes From, To, Steps, More, Roots N and ReMin of the
+            % Run tab are kept when they are filled.
             arguments
                 app (1,1) phasecont.app.PhasePlane
                 file (1,1) string
@@ -1249,6 +1251,14 @@ classdef PhasePlane < handle
                 if ~isempty(cases)
                     settings.cases = cases;
                 end
+            end
+            run = struct();
+            if ~isempty(app.Studio) && isvalid(app.Studio) && ~isempty(app.Studio.Runner) ...
+                    && isvalid(app.Studio.Runner)
+                run = app.Studio.Runner.fieldsToSave();
+            end
+            if ~isempty(fieldnames(run))
+                settings.run = run;
             end
             % One write: the file never holds the runs without the settings.
             s.saveWithApp(file, settings);
@@ -1307,6 +1317,7 @@ classdef PhasePlane < handle
             app.openTimeTab();
             app.keepOpened();
             app.sayNoRun();
+            app.takeSessionRun(phasecont.internal.sessionCodec.readApp(file));
         end
 
         function fig = popOut(app)
@@ -2615,6 +2626,20 @@ classdef PhasePlane < handle
             else
                 text = "A delay model: the plane draws no arrows, nullclines, " ...
                     + "equilibria or runs for it. Start runs in the Run tab.";
+            end
+        end
+
+        function takeSessionRun(app, f)
+            % The boxes of the Run tab that the session file F (from
+            % readApp, or empty) keeps under run. Without the key they stay
+            % as a new model has them.
+            if ~isfield(f, "run") || isempty(app.Studio) || ~isvalid(app.Studio) ...
+                    || isempty(app.Studio.Runner) || ~isvalid(app.Studio.Runner)
+                return
+            end
+            note = app.Studio.Runner.loadFields(f.run);
+            if note ~= ""
+                app.setStatus(app.Status + " " + note);
             end
         end
 

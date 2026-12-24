@@ -82,6 +82,73 @@ classdef StudioRestTest < matlab.unittest.TestCase
             phasecont.internal.sessionCodec.appendApp(b, struct("direction", "Backward"));
             testCase.verifyEqual(noTime(a), noTime(b));
         end
+
+        function aSessionKeepsTheBoxesOfTheRunTab(testCase)
+            st = testCase.open(testCase.Hopf);
+            r = st.Runner;
+            r.setBounds([-1 1]);
+            r.setSteps(300);
+            r.setMore("Hmax = 0.5");
+            file = testCase.temp("s.json");
+            st.Plane.saveSession(file);
+            app = phasecont.internal.sessionCodec.readApp(file);
+            testCase.assertTrue(isfield(app, "run"), "no key run");
+            testCase.verifyEqual(app.run, struct("From", '-1', "To", '1', ...
+                "Steps", '300', "More", 'Hmax = 0.5'));
+
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifyBoxes(st2, ["-1" "1" "300" "Hmax = 0.5"]);
+            p = phasecont.app.PhasePlane(file, Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            fig = p.Figure;
+            testCase.verifyEqual(string(findobj(fig, "Tag", "pc-run-more").Value), "Hmax = 0.5");
+
+            % Opened and saved again the file is the same but for its time.
+            again = testCase.temp("t.json");
+            st2.Plane.saveSession(again);
+            testCase.verifyEqual(noTime(again), noTime(file));
+        end
+
+        function aSessionWithoutRunSettingsOpensWithEmptyBoxes(testCase)
+            st = testCase.open(testCase.Hopf);
+            file = testCase.temp("plain.json");
+            st.Plane.saveSession(file);
+            testCase.verifyFalse(contains(string(fileread(file)), """app"""));
+            st2 = testCase.open(testCase.Hopf);
+            st2.Runner.setBounds([-1 1]);
+            st2.openSession(file);
+            testCase.verifyBoxes(st2, ["" "" "" ""]);
+            again = testCase.temp("again.json");
+            st2.Plane.saveSession(again);
+            testCase.verifyEqual(noTime(again), noTime(file));
+        end
+
+        function runSettingsThatCannotBeReadAreSaid(testCase)
+            st = testCase.open(testCase.Hopf);
+            file = testCase.temp("bad.json");
+            st.Plane.saveSession(file);
+            phasecont.internal.sessionCodec.appendApp(file, struct("run", 5));
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifySubstring(st2.Status, "Run settings");
+        end
+
+        function aDelaySessionRefillsTheRoots(testCase)
+            st = testCase.open(testCase.Wright);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("a");
+            r.setBounds([1 2]);
+            r.setRoots(20, -1);
+            testCase.runNow(st);
+            file = testCase.temp("d.json");
+            st.Plane.saveSession(file);
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifyEqual(string(testCase.one(st2, "pc-run-rootsn").Value), "20");
+            testCase.verifyEqual(string(testCase.one(st2, "pc-run-remin").Value), "-1");
+        end
     end
 
     methods
