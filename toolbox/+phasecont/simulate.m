@@ -148,7 +148,7 @@ if stop ~= "End"
     else
         warning("phasecont:simulate:stoppedEarly", ...
             "The run stopped at t = %.6g with reason ""%s"" before t = %.6g.%s", ...
-            tr.T(end), stop, tspan(2), tooTight(stop, options));
+            tr.T(end), stop, tspan(2), tooTight(stop, options) + usedUp(stop, options));
     end
 end
 end
@@ -177,6 +177,20 @@ if isempty(tol{2})
 end
 text = sprintf(" If the solution does not blow up there, loosen the tolerances " ...
     + "(RelTol = %g, AbsTol = %g).", tol{:});
+end
+
+function text = usedUp(stop, options)
+% What a run that took all its steps says about MaxSteps.
+text = "";
+if stop ~= "MaxSteps"
+    return
+end
+most = options.MaxSteps;
+if isempty(most)
+    most = 100000;
+end
+text = sprintf(" The run took all its steps (MaxSteps = %d). Give a larger MaxSteps to go on.", ...
+    double(most));
 end
 
 function problem = ivpProblem(tspan, options, aux, thin, forced)
