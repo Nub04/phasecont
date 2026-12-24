@@ -222,6 +222,38 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(key.Text), "");
         end
 
+        function foldAndHopfCurvesDifferAndAreNamed(testCase)
+            st = testCase.open(testCase.Bt);
+            r = st.Runner;
+            r.setState([-1 0]);
+            r.setFree("b1");
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            for label = ["LP" "H"]
+                [b, j] = testCase.special(r, label);
+                r.pickSpecial(b, j);
+                r.setType(label);
+                r.setFree2("b2");
+                r.setBounds([0 1]);
+                r.setSteps(30);
+                testCase.runNow(st);
+            end
+            curves = findobj(st.Figure, "Tag", "pc-diagram-curve");
+            testCase.assertNumElements(curves, 2);
+            testCase.verifyNotEqual(string(curves(1).LineStyle), string(curves(2).LineStyle));
+            names = findobj(st.Figure, "Tag", "pc-diagram-name");
+            testCase.verifyEqual(sort(string({names.String})), ["H curve" "LP curve"]);
+            % One mark at both parameters, under the curves.
+            now = testCase.one(st, "pc-diagram-now");
+            testCase.assertClass(now, "matlab.graphics.primitive.Line");
+            testCase.verifyEqual([now.XData now.YData], st.Plane.Params(1:2).');
+            st.Plane.setParameter("b2", 0.25);
+            now = testCase.one(st, "pc-diagram-now");
+            testCase.verifyEqual(now.YData, 0.25);
+            testCase.verifySameHandle(now.Parent.Children(end), now);
+            testCase.verifyEqual(string(testCase.one(st, "pc-diagram-key").Text), "");
+        end
+
         function bothPointsOfATwoCycleAreDrawn(testCase)
             st = testCase.open(testCase.Logistic);
             r = st.Runner;

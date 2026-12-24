@@ -1082,7 +1082,17 @@ classdef RunPanel < handle
             if isempty(k) || ~drawn
                 return
             end
-            xline(ax, plane.Params(k), ":", Color = [0.80 0.20 0.65], LineWidth = 1.5, ...
+            color = [0.80 0.20 0.65];
+            if obj.View ~= "branches"
+                % One mark at both parameters of the plane, under the curves.
+                j = find(obj.Model.Parameters == parts(2), 1);
+                h = line(ax, plane.Params(k), plane.Params(j), LineStyle = "none", ...
+                    Marker = "d", MarkerSize = 11, Color = color, MarkerFaceColor = color, ...
+                    Tag = "pc-diagram-now", PickableParts = "none", HitTest = "off");
+                uistack(h, "bottom");
+                return
+            end
+            xline(ax, plane.Params(k), ":", Color = color, LineWidth = 1.5, ...
                 Tag = "pc-diagram-now", PickableParts = "none", HitTest = "off");
         end
 
