@@ -509,6 +509,9 @@ classdef Studio < handle
             h = pos(4);
             ui.SideCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
             app.fitParameters();
+            % In a narrow and low window the run tabs stand beside the
+            % diagram, so that the diagram keeps its height.
+            app.fitRightColumn(mode == "narrow" && h < 800, w - left - gap);
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
             % The open settings take the place of the column beside the plane
@@ -1549,6 +1552,35 @@ classdef Studio < handle
                 app.Ui.LeftCol.RowHeight{2} = app.parameterRoom();
             end
         end
+
+        function fitRightColumn(app, beside, wide)
+            % The diagram stands above the run tabs, or with BESIDE left of
+            % them; WIDE is the width of their tab then.
+            col = app.Ui.RightCol;
+            tabs = app.Ui.RunTabs;
+            % Under 340 pixels the menus of the Run tab cut their words.
+            beside = beside && wide >= 580;
+            if beside
+                tabs.Layout.Row = 1;
+                tabs.Layout.Column = 2;
+                col.RowHeight = {"1x"};
+                col.ColumnWidth = {"1x", 340};
+                col.ColumnSpacing = 6;
+            else
+                tabs.Layout.Column = 1;
+                tabs.Layout.Row = 2;
+                col.ColumnWidth = {"1x"};
+                col.RowHeight = {"1x", 250};
+            end
+            % The tool row above a diagram beside the tabs can be narrow.
+            tools = app.Ui.DiagramVar.Parent;
+            if beside && wide < 660
+                tools.ColumnWidth = {0, 0, 0, 72, 92, 52, "1x"};
+            else
+                tools.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};
+            end
+        end
+
         function requireWindow(app)
             if isempty(app.Figure) || ~isvalid(app.Figure)
                 error("phasecont:app:closed", "The Studio window is closed.");

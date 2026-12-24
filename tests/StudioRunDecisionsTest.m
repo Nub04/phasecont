@@ -333,6 +333,23 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(col.RowHeight{2}, 150);
         end
 
+        function theDiagramIsTallInALowNarrowWindow(testCase)
+            st = testCase.hopfDiagram();
+            testCase.resize(st, 900, 600);
+            testCase.assertEqual(st.LayoutMode, "narrow");
+            st.show("Run");
+            drawnow;
+            ax = findobj(st.Figure, "Tag", "pc-panel-Diagram");
+            ax = findobj(ax, "Type", "axes");
+            testCase.assertNumElements(ax, 1);
+            testCase.verifyGreaterThan(ax.InnerPosition(4), 250);
+            testCase.resize(st, 1920, 1080);
+            testCase.verifyEqual(st.LayoutMode, "wide");
+            tabs = testCase.one(st, "pc-run-tabs");
+            testCase.verifyEqual(tabs.Layout.Row, 2);
+            testCase.verifyEqual(tabs.Layout.Column, 1);
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
