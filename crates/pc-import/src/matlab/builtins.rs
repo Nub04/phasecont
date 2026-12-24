@@ -293,10 +293,10 @@ pub(super) fn call(
             want(2, it, f)?;
             let mut v = vals.into_iter();
             let (a, b) = (v.next().unwrap_or(V::Empty), v.next().unwrap_or(V::Empty));
-            let (x, rx) = it.elems(f, at, a)?;
-            let (y, ry) = it.elems(f, at, b)?;
-            if x.len() != y.len() || (rx != ry && x.len() > 1) {
-                return Err(it.frame_err(f, at, Kind::Mismatch, "`dot` needs two vectors of the same size and orientation"));
+            let (x, _) = it.elems(f, at, a)?;
+            let (y, _) = it.elems(f, at, b)?;
+            if x.len() != y.len() {
+                return Err(it.frame_err(f, at, Kind::Mismatch, "`dot` needs two vectors of the same size"));
             }
             let mut terms = Vec::with_capacity(x.len());
             for (p, q) in x.iter().zip(&y) {

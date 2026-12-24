@@ -4068,7 +4068,8 @@ impl<'a> Interp<'a> {
             }
             Node::Call(n, args) => {
                 matches!(n.as_str(), "flr" | "ceil" | "sign")
-                    || (n == "abs" && args.len() == 1 && self.is_integral(&args[0]))
+                    || (matches!(n.as_str(), "abs" | "min" | "max")
+                        && args.iter().all(|a| self.is_integral(a)))
             }
             Node::UserCall(n, _, _) => matches!(n.as_str(), "pc_fix" | "pc_round" | "pc_rnd"),
             Node::If(_, a, b) => self.is_integral(a) && self.is_integral(b),

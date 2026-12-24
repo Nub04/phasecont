@@ -330,3 +330,22 @@ fn an_empty_output_list_is_a_syntax_error() {
     let e = import(&two("[] = x;\ndx = x;"), 2).unwrap_err();
     assert_eq!(e.kind, Kind::Syntax, "{e}");
 }
+
+#[test]
+fn dot_takes_a_row_and_a_column() {
+    let t = "@(t,x) dot(x, x.')*[1; 1]";
+    assert_eq!(rhs(t, &[2.0, 3.0]), [13.0, 13.0]);
+    let e = import("@(t,x) dot(x, [1; 2; 3])*[1; 1]", 2).unwrap_err();
+    assert!(e.message.contains("same size"), "{e}");
+}
+
+#[test]
+fn min_and_max_of_whole_numbers_may_end_a_range() {
+    let t = two("s = 0;\nfor i = 1:min(floor(x(1)), 3)\n s = s + i;\nend\ndx = [s; s];");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [3.0, 3.0]);
+    assert_eq!(rhs(&t, &[7.0, 3.0]), [6.0, 6.0]);
+    let t = two("s = 0;\nfor i = max(1, ceil(x(1))):3\n s = s + i;\nend\ndx = [s; s];");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [5.0, 5.0]);
+    let t = two("for i = 1:min(x(1), 3)\nend\ndx = x;");
+    assert!(import(&t, 2).is_err());
+}
