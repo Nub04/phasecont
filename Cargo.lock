@@ -966,7 +966,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pc-cli"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "pc-codegen",
  "pc-engine",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "pc-codegen"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "libloading",
  "pc-ir",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "pc-engine"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "libloading",
  "pc-codegen",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "pc-ensemble"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "cudarc",
  "libloading",
@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "pc-ffi"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "pc-codegen",
  "pc-engine",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "pc-import"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "pc-engine",
  "pc-ir",
@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "pc-ir"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "libm",
  "pc-ode",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "pc-jit"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "pc-latex"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "proptest",
  "serde_json",
@@ -1083,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "pc-linalg"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "faer",
  "rayon",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "pc-lsp"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "lsp-server",
  "lsp-types",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "pc-ode"
-version = "0.0.0"
+version = "1.1.1"
 dependencies = [
  "proptest",
 ]
