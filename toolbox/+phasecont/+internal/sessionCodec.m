@@ -270,12 +270,19 @@ classdef sessionCodec
             % (Name, Source, Sha256, Evaluator), Records (cell of RunRecord)
             % and Items (k-by-2). Every error is phasecont:session:badFile.
             file = string(file);
+            if isfolder(file)
+                phasecont.internal.displayError("phasecont:session:badFile", ...
+                    "Cannot read ""%s"": it is a folder.", file);
+            end
             if ~isfile(file)
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": no such file.", file);
             end
             try
-                fid = fopen(file, "r");
+                [fid, why] = fopen(file, "r");
+                if fid < 0
+                    error("phasecont:session:badFile", "%s", why);
+                end
                 closer = onCleanup(@() fclose(fid));
                 bytes = fread(fid, Inf, "*uint8").';
                 clear closer

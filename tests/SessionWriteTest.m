@@ -78,6 +78,30 @@ classdef SessionWriteTest < matlab.unittest.TestCase
             stamp = @(f) regexprep(string(fileread(f)), """created"": ""[^""]*""", "");
             testCase.verifyEqual(stamp(one), stamp(two));
         end
+        function theReasonOfAFailedSaveIsNamed(testCase)
+            [s, folder] = testCase.session();
+            file = fullfile(folder, "ro.pcsession.json");
+            writelines("the old file", file);
+            fileattrib(file, "-w");
+            testCase.addTeardown(@() fileattrib(file, "+w"));
+            old = readBytes(file);
+            msg = messageOf(@() save(s, file));
+            testCase.verifySubstring(msg, "denied");
+            testCase.verifyEqual(readBytes(file), old);
+            msg = messageOf(@() save(s, fullfile(folder, "no", "a.json")));
+            testCase.verifySubstring(msg, "No such file or directory");
+            msg = messageOf(@() save(s, folder));
+            testCase.verifySubstring(msg, "is a folder");
+            testCase.verifyOnly(folder, "ro.pcsession.json");
+        end
+
+        function openingAFolderSaysSo(testCase)
+            [~, folder] = testCase.session();
+            testCase.verifyError(@() phasecont.Session.load(folder), ...
+                "phasecont:session:badFile");
+            testCase.verifySubstring(messageOf(@() phasecont.Session.load(folder)), ...
+                "is a folder");
+        end
     end
 end
 
