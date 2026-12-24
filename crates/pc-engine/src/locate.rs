@@ -649,7 +649,12 @@ fn detect_inner(
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
         // index and is not asked about the LP, BP and H slots.
         let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
-        if t >= 3 && bracket && !p.crossing_ok(t - 3, stored.0, stored.1) {
+        // `Problem::noise_bracket` does the same from the eigenvalues at both ends.
+        if t >= 3
+            && bracket
+            && (!p.crossing_ok(t - 3, stored.0, stored.1)
+                || p.noise_bracket(t - 3, &pk.eigenvalues, &pk1.eigenvalues))
+        {
             continue;
         }
         // A run that starts on a Hopf point leaves psi_H at the rounding level of the crossing
@@ -1973,6 +1978,8 @@ mod rounding_end_tests {
     struct Line {
         at: f64,
         off: f64,
+        /// What `noise_bracket` answers.
+        noisy: bool,
     }
     impl Problem for Line {
         fn dim(&self) -> usize {
@@ -2000,6 +2007,9 @@ mod rounding_end_tests {
         ) -> Result<Vec<f64>, EngineError> {
             // Rounding keeps the value next to `at` off zero.
             Ok(vec![(x[1] - self.at) + self.off])
+        }
+        fn noise_bracket(&self, _i: usize, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> bool {
+            self.noisy
         }
         fn codim2_label(&self, _i: usize, _eigs: &[(f64, f64)]) -> Option<&'static str> {
             Some("ZZ")
@@ -2029,7 +2039,11 @@ mod rounding_end_tests {
         let mut w = Vec::new();
         let xk = [0.0, points[points.len() - 2].alpha];
         detect_step(
-            &mut Line { at, off },
+            &mut Line {
+                at,
+                off,
+                noisy: false,
+            },
             &xk,
             &[0.0, 1.0],
             0.05,
@@ -2096,5 +2110,34 @@ mod rounding_end_tests {
         let w = step((0.1, 0.0), &pts, &mut sp);
         assert!(sp.is_empty(), "{:?}", found(&sp));
         assert_eq!(w, ["could not locate ZZ between points 1 and 2"]);
+    }
+
+    #[test]
+    fn a_bracket_that_the_problem_calls_noise_is_dropped_without_a_warning() {
+        let pts = [pt(-0.05, -0.05), pt(0.05, 0.05)];
+        for (noisy, n) in [(false, 1), (true, 0)] {
+            let (mut w, mut sp) = (Vec::new(), Vec::new());
+            detect_step(
+                &mut Line {
+                    at: 0.0,
+                    off: 0.0,
+                    noisy,
+                },
+                &[0.0, -0.05],
+                &[0.0, 1.0],
+                0.1,
+                &pts,
+                &Options::default(),
+                &AtomicBool::new(false),
+                &mut w,
+                &mut sp,
+            )
+            .unwrap();
+            assert!(
+                sp.len() == n && w.is_empty(),
+                "{noisy}: {:?} {w:?}",
+                found(&sp)
+            );
+        }
     }
 }

@@ -86,6 +86,14 @@ pub trait Problem {
         true
     }
 
+    /// Whether the sign change or zero of codim-2 test `i` over a step comes from rounding
+    /// alone, judged from the eigenvalues `a` and `b` at the two ends of the step. Asked for
+    /// the same brackets as `crossing_ok`, and only for them. True drops the bracket without a
+    /// warning. The default is false.
+    fn noise_bracket(&self, _i: usize, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> bool {
+        false
+    }
+
     /// How many factors of codim-2 test `i`, a long product, are zero up to rounding at a
     /// point with these eigenvalues. Factors that are so at both ends of a step stay zero
     /// along it, and the test is taken without them there. The default is 0.
