@@ -282,3 +282,40 @@ fn a_fold_is_found_when_the_parameter_is_in_small_units() {
         b.warnings
     );
 }
+
+/// On a planar cycle the trivial multiplier is the value that is known: where the computed
+/// one is off by more than 0.01, the two are not reported but replaced by 1 and the
+/// determinant. Three points of this run were off by 0.011 to 0.012.
+#[test]
+fn a_planar_cycle_reports_no_multiplier_above_the_bound() {
+    let mut m = model("homoclinic_quad");
+    let start = HopfStart {
+        free: 0,
+        params: vec![-1.0, 1.0],
+        u0: vec![1.0, 0.0],
+        ntst: 80,
+        ncol: 4,
+    };
+    let opts = Options {
+        hmax: 0.05,
+        max_newton: 15,
+        max_steps: 1700,
+        ..Options::default()
+    };
+    let b = cycle(m.as_mut(), CycleStart::Hopf(start), &opts);
+    assert!(b.points.len() > 1000, "{}", b.points.len());
+    for (k, p) in b.points.iter().enumerate() {
+        let largest = p
+            .eigenvalues
+            .iter()
+            .fold(0.0_f64, |a, m| a.max(m.0.hypot(m.1)));
+        assert!(largest <= 1.01, "point {k}: {largest}");
+    }
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("no trivial Floquet multiplier within 0.01 of 1")),
+        "{:?}",
+        b.warnings
+    );
+}

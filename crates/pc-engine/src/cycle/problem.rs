@@ -179,9 +179,14 @@ pub(super) const GATE: u8 = 2;
 /// zero amplitude, and no accepted orbit has grown since.
 pub(super) const CROSSED: u8 = 4;
 /// The multipliers of a point are used when one of them is within this of 1, the one
-/// multiplier whose value is known. A planar cycle also needs the other one this close,
-/// relative to max(1, D), to D, the determinant by Liouville's formula.
+/// multiplier whose value is known. A planar cycle needs it within `PLANAR_TOL`, and the
+/// other one this close, relative to max(1, D), to D, the determinant by Liouville's
+/// formula.
 pub(super) const MULTIPLIER_TOL: f64 = 0.1;
+
+/// How far the trivial multiplier of a planar cycle may be off 1 before 1 and D, both
+/// accurate there, are reported instead.
+pub(super) const PLANAR_TOL: f64 = 0.01;
 
 /// A sign change of the LPC test whose two ends are both at most this may be rounding
 /// noise. The test is the alpha component of the unit tangent; on the flat part of the
@@ -946,7 +951,8 @@ impl<'a> CycleProblem<'a> {
         else {
             return Ok(Some(mono));
         };
-        let trusted = dist(&eigs[near]) <= MULTIPLIER_TOL;
+        let off = if n == 2 { PLANAR_TOL } else { MULTIPLIER_TOL };
+        let trusted = dist(&eigs[near]) <= off;
         let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
         let trusted = trusted
             && !(n == 2 && det.is_finite() && {

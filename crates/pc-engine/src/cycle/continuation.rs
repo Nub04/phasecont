@@ -13,8 +13,8 @@ use super::codim2::nontrivial;
 use super::mesh;
 use super::normal;
 use super::problem::{
-    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, check_dims,
-    side_of_one, try_zeros,
+    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, PLANAR_TOL,
+    check_dims, side_of_one, try_zeros,
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
@@ -752,9 +752,10 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
             "they are left out, the stability is not known and no PD or NS point is \
              placed there"
         };
+        let off = if planar { PLANAR_TOL } else { MULTIPLIER_TOL };
         let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
-             multipliers (no trivial Floquet multiplier within {MULTIPLIER_TOL} of 1)"
+             multipliers (no trivial Floquet multiplier within {off} of 1)"
         );
         let why = if jumps == 0 {
             mesh_reason(branch, true)
