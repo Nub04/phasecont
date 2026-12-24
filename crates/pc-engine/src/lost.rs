@@ -6,6 +6,8 @@
 //! the two ends of each step is compared with what the special points reported on the step
 //! explain. Only warnings come of it: no point, label or number changes.
 
+use crate::palc::num;
+
 /// A value this close to the imaginary axis or the unit circle, relative to
 /// `max(1, |lambda|)`, is on neither side. Measured: rounding leaves the real parts of
 /// centres and the distance of multipliers -1 from the circle below 1e-15, and a coupled
@@ -115,8 +117,8 @@ fn explains(label: &str) -> usize {
 }
 
 /// `v` with six significant digits, for a message.
-fn short(v: f64) -> f64 {
-    format!("{v:.5e}").parse().unwrap_or(v)
+fn short(v: f64) -> String {
+    num(format!("{v:.5e}").parse().unwrap_or(v))
 }
 
 /// The warnings for the steps whose certain change is larger than the special points on them
@@ -140,7 +142,7 @@ pub(crate) fn lost_points<'a>(
         }
     }
     let mut out = Vec::new();
-    let (mut more, mut last) = (0_usize, (0.0, 0.0));
+    let (mut more, mut last) = (0_usize, (String::new(), String::new()));
     for k in usize::from(skip_first)..steps {
         let ((a0, Some(c0)), (a1, Some(c1))) = (points[k], points[k + 1]) else {
             continue;
@@ -248,5 +250,12 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         let w = lost_points(Spectrum::Flow, &points, std::iter::empty(), false, &[0]);
         assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn a_parameter_value_at_rounding_level_is_written_with_an_exponent() {
+        assert_eq!(short(3.087808e-16), "3.08781e-16");
+        assert_eq!(short(-0.024171628), "-0.0241716");
+        assert_eq!(short(0.0), "0");
     }
 }

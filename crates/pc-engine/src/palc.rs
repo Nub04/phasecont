@@ -360,8 +360,8 @@ pub(crate) fn check_step_options(opts: &Options) -> Result<(), EngineError> {
     Ok(())
 }
 
-/// A step option in a message: with an exponent where the plain form is a row of zeros.
-fn num(x: f64) -> String {
+/// A number in a message: with an exponent where the plain form is a row of zeros.
+pub(crate) fn num(x: f64) -> String {
     if x != 0.0 && !(1e-4..1e6).contains(&x.abs()) {
         format!("{x:e}")
     } else {
