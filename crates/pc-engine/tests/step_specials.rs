@@ -36,6 +36,15 @@ fn flow(src: &str, r0: f64, u0: Option<&[f64]>, rest: &[f64], o: &Options) -> Br
     continue_ep(m.as_mut(), &setup, o, &AtomicBool::new(false), &mut |_| {}).unwrap()
 }
 
+/// The branch of fixed points of a map from the origin in the first parameter.
+fn map_branch(src: &str, r0: f64, o: &Options) -> Branch {
+    let mut m = model(src);
+    let n = m.n();
+    let mut g = MapAsRoot::new(m.as_mut());
+    let setup = EpSetup::new(0, vec![r0], vec![0.0; n]);
+    continue_ep(&mut g, &setup, o, &AtomicBool::new(false), &mut |_| {}).unwrap()
+}
+
 /// The labels and parameter values of the specials.
 fn specials(b: &Branch) -> Vec<(String, f64)> {
     b.specials
@@ -179,6 +188,9 @@ fn a_branch_point_stays_where_the_rows_differ_in_size_or_the_units_are_slow() {
     }
 }
 
+/// A rotation by 1 rad with modulus r / 1.5: its pair reaches the circle at r = 1.5.
+const ROTATION: &str = "y(t+1)=(r/1.5)*(cos(1)*y-sin(1)*v)\nv(t+1)=(r/1.5)*(sin(1)*y+cos(1)*v)";
+
 /// The labels and values of a map run with PD and NS kept.
 fn flips_and_tori(b: &Branch) -> Vec<(String, f64)> {
     specials(b)
@@ -257,6 +269,36 @@ fn a_torus_point_is_found_beside_a_pair_that_stays_on_the_circle() {
         let o = opts(1.5, 2.3);
         let b = continue_ep(&mut g, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
         one(&b, "NS", 2.0, case);
+    }
+}
+
+#[test]
+fn a_torus_point_is_found_among_many_fast_states() {
+    // x = 0 flips at r = 1 and the rotation pair crosses the circle at r = 1.5. The pair
+    // product spans many orders of magnitude on one step.
+    for (n, mu) in [(20usize, -0.9), (8, -0.7)] {
+        let mut src = format!("par r=0.5\nx(t+1)=-r*x+x^3\n{ROTATION}\n");
+        for k in 1..=n {
+            src += &format!("z{k}(t+1)=({mu})*z{k}\n");
+        }
+        src += "done\n";
+        let o = Options {
+            h0: 0.1,
+            hmax: 0.3,
+            ..opts(0.0, 2.0)
+        };
+        let b = map_branch(&src, 0.5, &o);
+        let case = format!("{n} states at {mu}");
+        let got = flips_and_tori(&b);
+        assert!(
+            got.len() == 2
+                && got[0].0 == "PD"
+                && (got[0].1 - 1.0).abs() < 1e-6
+                && got[1].0 == "NS"
+                && (got[1].1 - 1.5).abs() < 1e-6,
+            "{case}: {got:?}; {:?}",
+            b.warnings
+        );
     }
 }
 

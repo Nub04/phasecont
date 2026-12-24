@@ -225,8 +225,9 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
 ///
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
-/// for LP, BP or H that used all `max_locate` trials and left a bracket wider than
-/// `WIDE_BRACKET` is finished by up to `max_locate` bisection steps. The `bool` returned is
+/// that used all `max_locate` trials and left a bracket wider than `WIDE_BRACKET` is finished
+/// by up to `max_locate` bisection steps; a codim-2 search only when it would be dropped.
+/// The `bool` returned is
 /// true when a bisected search still has such a bracket. A search that ended on a failed
 /// trial is not bisected and does not warn.
 #[allow(clippy::too_many_arguments)]
@@ -302,9 +303,13 @@ fn locate_one(
     }
     let wide = |lo: f64, hi: f64| (hi - lo) * st.h > WIDE_BRACKET;
     let mut unfinished = false;
-    // A codim-2 search that creeps is dropped by the pole guard below or has a value near
-    // zero. Its extra trials would only change what a problem keeps between evaluations.
-    if t < 3 && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
+    let tol = POLE_TOL * fa.abs().min(fb.abs());
+    // A codim-2 search that creeps and has a value below `tol` is left as it is, since extra
+    // trials would only change what a problem keeps between evaluations. One that the pole
+    // guard below would drop is bisected as well: a product over many multipliers can change
+    // by many powers of ten in one step.
+    let kept = t >= 3 && best.as_ref().is_some_and(|(_, v, _)| *v <= tol);
+    if !kept && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
         // Bisection halves the bracket whatever the values are.
         let mut last = None;
         for _ in 0..opts.max_locate {
@@ -342,7 +347,6 @@ fn locate_one(
         }
     }
     // A search that ended on a failed trial still returns the best valid trial so far.
-    let tol = POLE_TOL * fa.abs().min(fb.abs());
     Ok(best
         .filter(|(_, v, _)| t < 3 || *v <= tol)
         .map(|(s, _, pt)| (s, pt, unfinished)))
@@ -2015,7 +2019,8 @@ mod rounding_end_tests {
         // before that shows that it is not.
         let pts = [pt(-0.05, -0.9), pt(0.0, -1.0), pt(0.05, 1e11)];
         let mut sp = Vec::new();
-        let w = step((0.03, 0.0), &pts, &mut sp);
+        // The trials have no zero on the step, so the search fails.
+        let w = step((0.1, 0.0), &pts, &mut sp);
         assert!(sp.is_empty(), "{:?}", found(&sp));
         assert_eq!(w, ["could not locate ZZ between points 1 and 2"]);
     }
