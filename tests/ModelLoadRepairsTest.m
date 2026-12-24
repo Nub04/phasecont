@@ -344,6 +344,24 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function bothContentsFilesListEveryFunction(testCase)
+            toolbox = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+            names = publicNames(toolbox);
+            testCase.assertTrue(all(ismember( ...
+                ["phasecont.Model" "phasecont.continuation" "phasecont.simulate"], names)));
+            for file = [fullfile(toolbox, "Contents.m") ...
+                    fullfile(toolbox, "+phasecont", "Contents.m")]
+                testCase.assertTrue(isfile(file), file);
+                text = string(fileread(file));
+                for name = reshape(names, 1, [])
+                    testCase.verifyNotEmpty(regexp(text, ...
+                        regexptranslate("escape", name) + "(?![\w.])", "once"), ...
+                        file + " lists " + name);
+                end
+            end
+            testCase.verifySubstring(string(help("phasecont")), "phasecont.simulate");
+        end
+
     end
 end
 
