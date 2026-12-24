@@ -94,12 +94,20 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(st));
             drawnow
             st.Figure.WindowState = "minimized";
+            % The window system reports the state late: let it settle, as
+            % it has long before MATLAB is closed.
+            pause(2); drawnow
+            testCase.assertEqual(string(st.Figure.WindowState), "minimized");
             other = uifigure;
             testCase.addTeardown(@() delete(other));
             figure(other);
             drawnow
             st.comeToFront();
-            drawnow
+            t0 = tic;
+            while toc(t0) < 5 && string(st.Figure.WindowState) == "minimized"
+                pause(0.2); drawnow
+            end
+            pause(1); drawnow
             testCase.verifyNotEqual(string(st.Figure.WindowState), "minimized");
             all = allchild(groot);
             testCase.verifyEqual(all(1), st.Figure);
