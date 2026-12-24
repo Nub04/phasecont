@@ -112,6 +112,30 @@ classdef AotRecordTest < matlab.unittest.TestCase
             testCase.verifyRebuilt();
         end
 
+        function aFolderThatCannotBeEvictedKeepsItsRecord(testCase)
+            % A loaded library cannot be deleted on Windows. The trim must
+            % then leave the whole folder, or the next run finds a library
+            % without its record and cannot replace it.
+            testCase.assumeTrue(ispc, "a loaded library can be deleted on Unix");
+            root = string(tempname);
+            mkdir(root);
+            testCase.addTeardown(@() testCase.removeFolder(root));
+            folder = fullfile(root, string(repmat('a', 1, 80)) + "_loaded");
+            mkdir(folder);
+            lib = fullfile(folder, "pcaot_loaded." + mexext);
+            record = fullfile(folder, "library.sha256");
+            testCase.put(lib, testCase.Good);
+            testCase.put(record, testCase.bytes(testCase.Record));
+            testCase.addTeardown(@() delete(testCase.Model));
+            phasecont.internal.gateway("model_compile", testCase.Model.Id, ...
+                jsonencode(struct("evaluator", "aot", "aot_lib", char(lib))));
+            [fits, report] = phasecont.internal.aotCacheTrim(root, 1, 1, strings(1, 0));
+            testCase.verifyFalse(fits);
+            testCase.verifyEmpty(report.Evicted);
+            testCase.verifyTrue(isfile(lib));
+            testCase.verifyTrue(isfile(record));
+        end
+
         function anIntactLibraryIsNotBuiltAgain(testCase)
             d1 = dir(testCase.Lib);
             pause(1.1);

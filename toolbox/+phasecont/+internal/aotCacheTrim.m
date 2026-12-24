@@ -154,6 +154,19 @@ ok = same && ~java.nio.file.Files.isSymbolicLink(p.toPath());
 end
 
 function ok = removeFolder(folder)
+% The libraries go first. One that cannot be deleted, as one that another
+% Windows process has loaded, leaves the folder whole, so its record stays
+% and the library is still used.
+libs = dir(fullfile(folder, "pcaot_*." + mexext));
+for k = 1:numel(libs)
+    lib = fullfile(folder, libs(k).name);
+    file = java.io.File(char(lib));
+    file.setWritable(true);
+    if ~file.delete() && isfile(lib)
+        ok = false;
+        return
+    end
+end
 [ok, ~] = rmdir(folder, "s");
 ok = ok && ~isfolder(folder);
 end
