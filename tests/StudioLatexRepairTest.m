@@ -68,7 +68,7 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
         end
 
         function app = latex(testCase, varargin)
-            app = phasecont.app.LatexStudio(Visible = "off", varargin{:});
+            app = phasecont.app.LatexStudio("Visible", "off", varargin{:});
             testCase.addTeardown(@() delete(app));
         end
 

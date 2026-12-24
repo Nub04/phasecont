@@ -28,7 +28,7 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
         end
 
         function st = open(testCase, text, varargin)
-            st = phasecont.app.Studio(Visible = "off", Model = testCase.model(text), varargin{:});
+            st = phasecont.app.Studio("Visible", "off", "Model", testCase.model(text), varargin{:});
             testCase.addTeardown(@() delete(st));
         end
 
