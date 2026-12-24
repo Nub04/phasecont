@@ -363,6 +363,24 @@ classdef PanelRepairTest < matlab.unittest.TestCase
             testCase.verifyTrue(isequaln(out.trajectories{1}.X, tr.X));
         end
 
+        function theScriptKeepsARunWithoutACap(testCase)
+            m = phasecont.Model.fromSource("x'=-x+sin(t)" + newline + "y'=-y" + newline + ...
+                "init x=0,y=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            tr = phasecont.simulate(m, [0 1], [0 10], Hmax = Inf);
+            file = string(tempname) + ".pcsession.json";
+            testCase.addTeardown(@() delete(file));
+            session = phasecont.Session(m, {tr});
+            session.save(file);
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openSession(file);
+            txt = st.scriptText();
+            testCase.verifySubstring(txt, "Hmax = Inf");
+            out = testCase.runScript(txt);
+            testCase.verifyTrue(isequaln(out.trajectories{1}.X, tr.X));
+        end
+
         function theFigureOfTheScriptHasTheWindow(testCase)
             st = testCase.makeStudio(testCase.Circle);
             st.Plane.setWindow([-3 3 -2 2]);
