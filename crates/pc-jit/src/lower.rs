@@ -12,6 +12,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use pc_ir::SPARSE_ABOVE;
 use pc_ir::dag::{Cmp, Dag, Fn1, Fn2, NodeId, Op};
 use pc_ir::machine::EvalError;
 use pc_ir::math::table_ok;
@@ -427,6 +428,38 @@ impl Count<'_> {
     }
 }
 
+/// Whether node `id` is the constant 0.0 or -0.0.
+fn is_zero_const(dag: &Dag, id: NodeId) -> bool {
+    (id.0 as usize) < dag.len() && matches!(*dag.op(id), Op::Const(bits) if bits << 1 == 0)
+}
+
+/// Writes +0.0 into `out[0..len]`, four values a turn and then the rest.
+fn clear(b: &mut FunctionBuilder, ptr: Type, out: ir::Value, len: usize) {
+    let zero = b.ins().f64const(0.0);
+    let turned = len / 4 * 4;
+    if turned > 0 {
+        let turns = b.create_block();
+        let done = b.create_block();
+        let at = b.append_block_param(turns, ptr);
+        let end = b.ins().iadd_imm_s(out, turned as i64 * 8);
+        b.ins().jump(turns, &[BlockArg::Value(out)]);
+        b.switch_to_block(turns);
+        for off in [0, 8, 16, 24] {
+            b.ins().store(MemFlagsData::trusted(), zero, at, off);
+        }
+        let next = b.ins().iadd_imm_s(at, 32);
+        let more = b.ins().icmp(IntCC::UnsignedLessThan, next, end);
+        b.ins()
+            .brif(more, turns, &[BlockArg::Value(next)], done, &[]);
+        b.seal_block(turns);
+        b.switch_to_block(done);
+        b.seal_block(done);
+    }
+    for k in turned..len {
+        store(b, Float::F64, zero, out, k);
+    }
+}
+
 /// Builds the body of one entry into `func`, whose signature is already set.
 pub(crate) fn build(
     func: &mut ir::Function,
@@ -496,7 +529,17 @@ pub(crate) fn build(
     }
 
     if let Some(out) = out {
+        // The Jacobian of a large sparse model is nearly all zeros. A store for each of them
+        // took gigabytes to compile, so `out` is cleared by a loop instead.
+        let sparse = c.derivative && fl == Float::F64 && c.outputs.len() > SPARSE_ABOVE;
+        if sparse {
+            clear(&mut b, c.ptr, out, c.outputs.len());
+        }
         for (k, o) in c.outputs.iter().enumerate() {
+            // A zero of either sign is stored as +0, which `out` already holds.
+            if sparse && is_zero_const(c.dag, *o) {
+                continue;
+            }
             let r = match vals.get(o.0 as usize).copied().flatten() {
                 Some(v) => v,
                 // An output id outside the DAG reads as NaN; an output of a node in the DAG

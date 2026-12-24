@@ -6,11 +6,29 @@
 //! `out[i + n*j] = df_i/du_j`, `JacP` gives n*n_p values in the same layout, and
 //! `Dir(slots)` gives n values of `D^k f[(dirs)]` with `k = slots.len()`.
 
-use crate::dag::{Checkpoint, NoDerivative, NodeId};
+use crate::dag::{Checkpoint, NoDerivative, NodeId, Op};
 use crate::diff::{Wrt, d};
 use crate::error::{IrError, IrErrorKind};
 use crate::lower::IrModel;
 use pc_ode::DUMMY_SPAN;
+
+/// A Jacobian with more entries than this is built as a sparse one: a derivative is asked for
+/// only where the equation reads the variable, and the compiled code clears `out` once and
+/// stores only the entries that are not the constant 0. Up to 128 states stay below, so their
+/// DAG and their code are as without this.
+pub const SPARSE_ABOVE: usize = 1 << 14;
+
+/// Which states, or which parameters, each equation reads: bit `j` of row `i`.
+struct Reads {
+    words: usize,
+    bits: Vec<u64>,
+}
+
+impl Reads {
+    fn get(&self, i: usize, j: usize) -> bool {
+        self.bits[i * self.words + j / 64] >> (j % 64) & 1 != 0
+    }
+}
 
 /// What a direction of a [`EntryKind::Dir`] entry covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,10 +166,48 @@ impl IrModel {
             .retain(|_, e| e.outputs.iter().all(|o| (o.0 as usize) < keep));
     }
 
+    /// The variables that each equation reaches. A row that reaches a call of a function, or a
+    /// formal, has every bit set, so that its derivative is walked, and refused, as it is in a
+    /// small model. Elsewhere a variable that the equation does not reach has the derivative 0
+    /// in every evaluator, since each rule skips a zero tangent.
+    fn reads(&self, cols: usize, wrt_u: bool) -> Reads {
+        let words = cols.div_ceil(64);
+        let mut bits = vec![0u64; self.n() * words];
+        // The row plus 1 that visited the node last.
+        let mut seen = vec![0usize; self.dag.len()];
+        let mut stack = Vec::new();
+        for (i, (&f, row)) in self.f.iter().zip(bits.chunks_mut(words.max(1))).enumerate() {
+            if self.dag.has_call(f) || self.dag.arg_dep(f) {
+                row.fill(u64::MAX);
+                continue;
+            }
+            stack.push(f);
+            while let Some(id) = stack.pop() {
+                if std::mem::replace(&mut seen[id.0 as usize], i + 1) == i + 1 {
+                    continue;
+                }
+                let j = match *self.dag.op(id) {
+                    Op::Var(j) if wrt_u => j as usize,
+                    // The time slot is `n_p`, past the last column.
+                    Op::Param(j) if !wrt_u => j as usize,
+                    ref op => {
+                        crate::eval::children(op, &mut |c| stack.push(c));
+                        continue;
+                    }
+                };
+                if j < cols {
+                    row[j / 64] |= 1 << (j % 64);
+                }
+            }
+        }
+        Reads { words, bits }
+    }
+
     /// `n` rows by `cols` columns, column major: `out[i + n*j] = df_i/dw_j`.
     fn jacobian(&mut self, cols: usize, wrt_u: bool) -> Vec<NodeId> {
         let n = self.n();
         let mut out = Vec::with_capacity(n * cols);
+        let reads = (n.saturating_mul(cols) > SPARSE_ABOVE).then(|| self.reads(cols, wrt_u));
         for j in 0..cols {
             let w = if wrt_u {
                 Wrt::U(j as u32)
@@ -161,7 +217,10 @@ impl IrModel {
             for i in 0..n {
                 let fi = self.f.get(i).copied();
                 let di = match fi {
-                    Some(fi) => d(&mut self.dag, &mut self.diff_memo, fi, w),
+                    Some(fi) if reads.as_ref().is_none_or(|r| r.get(i, j)) => {
+                        d(&mut self.dag, &mut self.diff_memo, fi, w)
+                    }
+                    Some(_) => self.dag.konst(0.0),
                     None => {
                         self.dag.note_refusal(NoDerivative::NoRule);
                         self.dag.konst(f64::NAN)
