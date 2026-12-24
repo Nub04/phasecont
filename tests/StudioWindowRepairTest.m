@@ -89,5 +89,20 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             st = testCase.open(testCase.One);
             testCase.verifyEqual(st.Figure.Position(3:4), [1400 850]);
         end
+        function theWindowComesToTheFrontForTheQuestion(testCase)
+            st = phasecont.app.Studio();
+            testCase.addTeardown(@() delete(st));
+            drawnow
+            st.Figure.WindowState = "minimized";
+            other = uifigure;
+            testCase.addTeardown(@() delete(other));
+            figure(other);
+            drawnow
+            st.comeToFront();
+            drawnow
+            testCase.verifyNotEqual(string(st.Figure.WindowState), "minimized");
+            all = allchild(groot);
+            testCase.verifyEqual(all(1), st.Figure);
+        end
     end
 end

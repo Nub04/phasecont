@@ -698,11 +698,22 @@ classdef Studio < handle
                 tf = app.Confirm(app.Figure, message);
             elseif ~batchStartupOptionUsed
                 % Nobody can answer in a batch run.
+                app.comeToFront();
                 choice = uiconfirm(app.Figure, message, "Unsaved branches", ...
                     Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
                     CancelOption = "Cancel", Icon = "warning");
                 tf = strcmp(choice, "Discard");
             end
+        end
+
+        function comeToFront(app)
+            % Show the window before it asks something: it may lie behind
+            % the MATLAB desktop or be minimized, and then a close of
+            % MATLAB seems to hang.
+            if string(app.Figure.WindowState) == "minimized"
+                app.Figure.WindowState = "normal";
+            end
+            figure(app.Figure);
         end
 
         function openAsked(app, file)
