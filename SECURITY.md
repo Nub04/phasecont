@@ -62,11 +62,22 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    timeout, leaves behind. Both run under the cache lock and delete only
    folders whose canonical path is directly inside the cache root. A symbolic
    link that points elsewhere is skipped and not followed; junctions rely on
-   the canonical path check and have not been tested on Windows. The default evaluator is the JIT and is not affected.
+   the canonical path check and have not been tested on Windows. The cache
+   root itself is not used, and the model runs on the JIT, when it is a link or
+   a junction to another place or belongs to another user. The default
+   evaluator is the JIT and is not affected.
 4. **Included text in lines.** The loader caps included text at 16 MiB in
    total, counted in bytes. A file of 16 MiB of newlines passes that cap and
    makes the source map hold one entry per line, which takes a few hundred MiB
    of memory.
+5. **`.mat` files.** A `.mat` file from somebody else can run code in MATLAB
+   when MATLAB loads it, with or without PhaseCont, so open only `.mat` files
+   of people you trust. `.ode`, `.pcsession.json`, `.xml` and `.csv` files are
+   data. From a version 7.3 `.mat` file the Fit panel loads only the variables
+   that the file marks as numbers or tables. This keeps a figure or another
+   object that is saved beside the data out. It does not stop a file made for
+   the purpose: the marks are the file's own, a table can hold other objects,
+   and a file of an older version is loaded whole.
 
 ## MATLAB current folder
 

@@ -65,6 +65,11 @@ classdef ModelEditor < handle
     % Properties (read only)
     %   Model, Source, Diagnostics, Tab, Status, Figure
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (SetAccess = private)
         % The last model that built without a diagnostic, or empty. Its Init
         % is NaN at a state whose initial value was not given.
@@ -83,7 +88,7 @@ classdef ModelEditor < handle
         Figure
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
         % The Studio window that holds the editor, and whether the editor
         % made it (the command phasecont.app.ModelEditor does).
@@ -130,6 +135,7 @@ classdef ModelEditor < handle
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
                 options.Studio = []
             end
+            app.Mark = phasecont.internal.sessionMark();
             if isempty(options.Studio)
                 st = phasecont.app.Studio(Visible = options.Visible, Live = string.empty(1, 0));
                 app.OwnsStudio = true;
@@ -378,6 +384,9 @@ classdef ModelEditor < handle
     methods
 
         function delete(app)
+            if ~phasecont.internal.sessionMark(app.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Close the window when the editor opened it, else take the
             % editor out of the Studio window.
             app.dropStudio();

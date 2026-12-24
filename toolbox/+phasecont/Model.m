@@ -38,6 +38,11 @@ classdef Model < handle
     % Model.AotInfo holds Compiler, Version, Flags and Library of the AOT
     % library ("" for every other evaluator).
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (SetAccess = private)
         File (1,1) string = ""
         Source (1,1) string = ""
@@ -225,6 +230,9 @@ classdef Model < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             if isempty(obj.Id) || obj.Id == 0
                 return
             end
@@ -518,6 +526,15 @@ classdef Model < handle
             % "jit" and "fallback") does not start the C compiler: the
             % Codegen setting picks the evaluator instead, as it does for a
             % session file.
+            %
+            % MATLAB passes a struct when the saved object does not fit the
+            % class. Its fields are whatever the file holds, a function
+            % handle named like a method too, so nothing is done with it.
+            if ~isa(s, "phasecont.Model")
+                phasecont.internal.displayError("phasecont:model:badSave", ...
+                    "This saved phasecont.Model cannot be restored. " + ...
+                    "Build the model again from its .ode file.");
+            end
             obj = s;
             obj.Id = uint64(0);
             if ~any(string(obj.Evaluator) == ["jit" "fallback"])
@@ -549,6 +566,8 @@ classdef Model < handle
     methods (Access = private)
         function build(obj)
             % Parse, compile and read back the model for obj.Source.
+            % Set before the id, for delete; loadobj ends here too.
+            obj.Mark = phasecont.internal.sessionMark();
             text = obj.Source;
             file = obj.File;
             [id, diag, msg] = phasecont.internal.gateway("model_from_ode", char(text));

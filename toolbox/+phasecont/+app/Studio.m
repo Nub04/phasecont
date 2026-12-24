@@ -84,7 +84,13 @@ classdef Studio < handle
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
-    properties (SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    % A window is of its session: none of it is saved with the object.
+    properties (SetAccess = private, Transient)
         Figure matlab.ui.Figure
         Theme (1,1) string = "auto"
         Panels (1,1) struct = struct()
@@ -120,7 +126,7 @@ classdef Studio < handle
         Busy
     end
 
-    properties (Hidden)
+    properties (Hidden, Transient)
         % Pixels the plane axes need before the right column stays beside it.
         MinAxesWidth (1,1) double = 420
         % Asks the user before unsaved branches are thrown away: a function
@@ -128,7 +134,7 @@ classdef Studio < handle
         Confirm = []
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui = struct()
         AutoTheme (1,1) string = "light"
         Live (1,:) string = string.empty(1, 0)
@@ -177,6 +183,7 @@ classdef Studio < handle
                 error("phasecont:app:badSource", ...
                     "Give the model by its name: phasecont.app.Studio(Model = m).");
             end
+            app.Mark = phasecont.internal.sessionMark();
             app.Live = reshape(options.Live, 1, []);
             app.buildUi(options.Visible);
             app.setTheme(options.Theme);
@@ -642,6 +649,9 @@ classdef Studio < handle
         end
 
         function delete(app)
+            if ~phasecont.internal.sessionMark(app.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Free the panels and the figure. Safe to call twice and from
             % the close callback.
             app.detachRunner();
@@ -970,15 +980,25 @@ classdef Studio < handle
 
         function note = loadCases(app, list)
             % Put the cases of a session file into the bar. NOTE says why
-            % they could not be read, or is "".
+            % they could not be read or how many were left out, or is "".
             note = "";
             if isempty(app.CaseBar) || ~isvalid(app.CaseBar)
                 return
             end
             try
-                app.CaseBar.setCases(list);
+                left = app.CaseBar.setCases(list);
                 app.casesChanged();
                 app.fitCases();
+                if left > 0
+                    words = ["cases" "were" "them"];
+                    if left == 1
+                        words = ["case" "was" "it"];
+                    end
+                    note = sprintf("%d %s of the file %s left out: the " + ...
+                        "bar holds at most %d. The file keeps %s only if " + ...
+                        "it is not saved again.", left, words(1), words(2), ...
+                        phasecont.app.CaseBar.MaxCases, words(3));
+                end
             catch err
                 note = "The cases of the session were not read: " + string(err.message);
             end

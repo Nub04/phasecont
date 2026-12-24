@@ -22,25 +22,31 @@ classdef CaseBar < handle
     % cases() returns a struct array with the fields Name and Values, where
     % each value is text with 17 digits ("0.10000000000000001", "-0",
     % "Inf"). It goes through jsonencode and jsondecode with every bit, and
-    % setCases takes it back in any shape that jsondecode gives.
+    % setCases takes it back in any shape that jsondecode gives. It makes
+    % buttons for at most MaxCases cases and says how many it left out.
     %
     % The bar wraps its buttons into rows of 26 pixels and shows two rows at
     % most; more rows scroll. Height is the height the bar asks for, and
     % HeightChangedFcn, when set, is called with it when it changes.
 
-    properties (Hidden)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    properties (Hidden, Transient)
         % Called as HeightChangedFcn(pixels) when Height changes.
         HeightChangedFcn = []
     end
 
-    properties (Hidden, SetAccess = private)
+    properties (Hidden, SetAccess = private, Transient)
         % The panel that holds the bar. Set its Layout to place the bar.
         Panel
         % The height in pixels that the bar asks for: one or two rows.
         Height (1,1) double = 26
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         GetValues
         Choose
         SetStatus
@@ -65,6 +71,11 @@ classdef CaseBar < handle
         % The buttons in each row, and the width it was made for.
         Plan = {}
         Width = 0
+    end
+
+    properties (Constant, Hidden)
+        % A list of a session file gives at most this many buttons.
+        MaxCases = 200
     end
 
     properties (Constant, Access = private)
@@ -92,6 +103,7 @@ classdef CaseBar < handle
                 choose (1,1) function_handle
                 setStatus (1,1) function_handle
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.GetValues = getValues;
             obj.Choose = choose;
             obj.SetStatus = setStatus;
@@ -127,10 +139,12 @@ classdef CaseBar < handle
             end
         end
 
-        function setCases(obj, list)
-            % setCases(obj, LIST) puts back what cases() gave, also after
-            % jsonencode and jsondecode. A LIST that cannot be read raises
-            % phasecont:app:badOption and changes nothing.
+        function left = setCases(obj, list)
+            % left = setCases(obj, LIST) puts back what cases() gave, also
+            % after jsonencode and jsondecode. The first MaxCases entries get
+            % a button, and LEFT is the number of the others. A LIST that
+            % cannot be read raises phasecont:app:badOption and changes
+            % nothing.
             if isempty(list)
                 items = {};
             elseif iscell(list)
@@ -140,14 +154,27 @@ classdef CaseBar < handle
             else
                 badCases();
             end
-            names = strings(1, 0);
-            values = cell(1, numel(items));
+            kept = min(numel(items), obj.MaxCases);
+            left = numel(items) - kept;
+            names = strings(1, kept);
+            values = cell(1, kept);
+            % The number that unique_ gave for each name, where it goes on.
+            tried = containers.Map("KeyType", "char", "ValueType", "double");
             for k = 1:numel(items)
-                [name, values{k}] = readCase(items{k});
+                [name, v] = readCase(items{k});
+                if k > kept
+                    continue
+                end
                 if name == ""
                     name = "Case " + k;
                 end
-                names(k) = unique_(name, names);
+                key = char(name);
+                n = 1;
+                if isKey(tried, key)
+                    n = tried(key);
+                end
+                [names(k), tried(key)] = unique_(name, names(1:k-1), n);
+                values{k} = v;
             end
             if ~obj.alive()
                 return
@@ -187,6 +214,9 @@ classdef CaseBar < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             obj.dropMenus();
             if ~isempty(obj.Panel) && isvalid(obj.Panel)
                 delete(obj.Panel);
@@ -614,10 +644,16 @@ for k = 1:numel(names)
 end
 end
 
-function name = unique_(name, taken)
-% NAME, or NAME with the first number from 2 that is not taken.
+function [name, k] = unique_(name, taken, k)
+% NAME, or NAME with the first number from 2 that is not taken. K, when
+% given, is the number that an earlier call gave for this NAME: the names
+% below it are still taken, so the search starts there.
 base = name;
-k = 1;
+if nargin < 3
+    k = 1;
+elseif k > 1
+    name = base + " (" + k + ")";
+end
 while any(taken == name)
     k = k + 1;
     name = base + " (" + k + ")";

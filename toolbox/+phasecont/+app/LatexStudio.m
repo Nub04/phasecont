@@ -45,6 +45,11 @@ classdef LatexStudio < handle
     % Errors, Command, TimedOut) for the last Compile. Digits is NaN while
     % the field is empty or is not a number.
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (Dependent, SetAccess = private)
         % The text of the editor.
         Source (1,1) string
@@ -67,7 +72,7 @@ classdef LatexStudio < handle
         Figure
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
         % The Studio window that holds the studio, and whether the studio
         % made it (the command phasecont.app.LatexStudio does).
@@ -118,6 +123,7 @@ classdef LatexStudio < handle
                 options.Opener = []
                 options.Studio = []
             end
+            app.Mark = phasecont.internal.sessionMark();
             if ~isempty(options.Opener) && ~isa(options.Opener, "function_handle")
                 error("phasecont:app:badOpener", ...
                     "Opener must be a function handle that takes the PDF path.");
@@ -455,6 +461,9 @@ classdef LatexStudio < handle
         end
 
         function delete(app)
+            if ~phasecont.internal.sessionMark(app.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Close the window when the studio opened it, else take the
             % studio out of the Studio window. Remove the build folders it made.
             app.dropStudio();

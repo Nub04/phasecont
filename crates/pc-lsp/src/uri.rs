@@ -40,7 +40,19 @@ pub fn path_from_uri(uri: &str) -> Option<String> {
 
 /// A `file:` URI for `path`. `None` when the path is empty or relative.
 pub fn uri_from_path(path: &str) -> Option<Uri> {
-    let path = path.replace('\\', "/");
+    uri_for(path, cfg!(windows))
+}
+
+/// [`uri_from_path`] for the system that `windows` names, so that a test sees
+/// both forms.
+fn uri_for(path: &str, windows: bool) -> Option<Uri> {
+    // A `\` separates names in a Windows path. In a path of Linux or macOS,
+    // which starts with `/`, it is a character of a name and becomes `%5C`.
+    let path = if windows || !path.starts_with('/') {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
     let (host, rest) = match path.strip_prefix("//") {
         Some(unc) => {
             let i = unc.find('/')?;
@@ -120,5 +132,7 @@ fn encode(text: &str, keep_slash: bool) -> String {
     out
 }
 
+#[cfg(test)]
+mod path_tests;
 #[cfg(test)]
 mod tests;

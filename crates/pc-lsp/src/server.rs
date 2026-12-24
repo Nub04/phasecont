@@ -31,7 +31,7 @@ use crate::convert::LineIndex;
 use crate::diagnostics::to_lsp;
 use crate::features;
 use crate::guard::guarded;
-use crate::overlay::{Overlay, normalize};
+use crate::overlay::{Overlay, normalize_path};
 use crate::uri::{path_from_uri, uri_from_path};
 
 /// How a session ended.
@@ -364,7 +364,7 @@ impl State {
         let path = path_from_uri(uri.as_str());
         let name = path
             .as_deref()
-            .map_or_else(|| uri.as_str().to_string(), normalize);
+            .map_or_else(|| uri.as_str().to_string(), normalize_path);
         let dir = path.as_ref().and_then(|_| {
             name.rsplit_once('/')
                 .map(|(dir, _)| if dir.is_empty() { "/" } else { dir }.to_string())
@@ -428,7 +428,7 @@ impl State {
             let Some(path) = path_from_uri(change.uri.as_str()) else {
                 continue;
             };
-            let name = normalize(&path);
+            let name = normalize_path(&path);
             if !self.names.contains_key(&name) {
                 self.mark_readers_dirty(&name, None);
                 // A folder that is deleted, renamed or brought back can be
@@ -450,7 +450,7 @@ impl State {
         let mut roots: Vec<String> = self
             .roots
             .iter()
-            .filter(|r| !removed.iter().any(|x| normalize(x) == **r))
+            .filter(|r| !removed.iter().any(|x| normalize_path(x) == **r))
             .cloned()
             .collect();
         roots.extend(

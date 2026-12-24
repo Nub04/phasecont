@@ -18,7 +18,9 @@ classdef FitPanel < handle
     %             whose other columns are the observed values, one column per
     %             name in Observe, in that order. A table works like a matrix.
     %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
-    %             or is a .mat file with one numeric variable
+    %             or is a .mat file with one numeric variable.
+    %             A .mat file can run code when MATLAB loads it, so take a
+    %             .mat file only from someone you trust, or use a .csv file
     %   Fit       the parameters to fit, names separated by commas or spaces
     %   Observe   the variables the data belongs to
     %   X0        the start state, numbers. It holds the Initial values of the
@@ -62,8 +64,17 @@ classdef FitPanel < handle
     %   Result (a phasecont.FitResult or empty), Overlay (n-by-(S+1) states of
     %   the fitted trajectory at T0 and T), Busy
 
-    properties (SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    % The window is of its session: it is not saved with the object.
+    properties (SetAccess = private, Transient)
         Studio
+    end
+
+    properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         Result = []
@@ -73,7 +84,7 @@ classdef FitPanel < handle
         Data (:,:) double = zeros(0, 0)
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
         % The bits X0Bit (X0 holds the Initial values of the plane, as filled
         % in) and ApplyingBit (useEstimates sets the parameters now, so the
@@ -101,6 +112,7 @@ classdef FitPanel < handle
             arguments
                 studio (1,1) phasecont.app.Studio
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.Studio = studio;
             obj.Model = studio.Model;
             host = studio.panelHost("Fit");
@@ -188,6 +200,9 @@ classdef FitPanel < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             st = obj.Studio;
             obj.Studio = [];
             obj.Busy = false;
@@ -292,7 +307,7 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    S = load(text);
+                    S = phasecont.app.FitPanel.loadData(text);
                     names = string(fieldnames(S));
                     isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
                     if nnz(isNum) ~= 1
@@ -336,6 +351,34 @@ classdef FitPanel < handle
             end
             t = D(:, 1);
             Y = D(:, 2:end);
+        end
+
+        function S = loadData(file)
+            % MATLAB runs code of a .mat file when it loads a variable of it.
+            % A version 7.3 file tells the class of a variable without loading
+            % it, so of such a file only numbers and tables are loaded.
+            head = '';
+            fid = fopen(file, "r");
+            if fid >= 0
+                head = fread(fid, [1 19], "*char");
+                fclose(fid);
+            end
+            if ~strcmp(head, 'MATLAB 7.3 MAT-file')
+                S = load(file);
+                return
+            end
+            data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
+                "int32" "uint32" "int64" "uint64" "table"];
+            names = string(who("-file", file));
+            % load reads a name with * as a pattern and one with - as an
+            % option. MATLAB gives no variable such a name.
+            wanted = arrayfun(@(n) isvarname(n) && any(data == ...
+                string(h5readatt(file, "/" + n, "MATLAB_class"))), names);
+            keep = cellstr(names(logical(wanted)));
+            S = struct();
+            if ~isempty(keep)
+                S = load(file, keep{:});
+            end
         end
     end
 
@@ -651,7 +694,8 @@ classdef FitPanel < handle
             g.ColumnWidth = {48, "1x", 48, "1x"};
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
-                "A workspace variable or a file: times in column 1, one column per observed variable");
+                "A workspace variable or a file: times in column 1, one column per observed variable. " + ...
+                "A .mat file can run code when MATLAB loads it, so take one only from someone you trust, or use a .csv file");
             lbl(g, 2, 1, "Fit");
             ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...
                 Tooltip = "Parameters to fit");

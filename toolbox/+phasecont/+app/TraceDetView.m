@@ -23,18 +23,23 @@ classdef TraceDetView < handle
     % move of a slider. The axes and the table are made by the first show and
     % removed by showNote.
 
-    properties (Hidden, SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    properties (Hidden, SetAccess = private, Transient)
         % The grid that holds the view. Set its Layout to place the view.
         Grid
     end
 
-    properties (Hidden)
+    properties (Hidden, Transient)
         % Called with the number of a point of the last show when its mark
         % or its table row is clicked, or empty.
         Picked = []
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Note
         Axes = []
         Table = []
@@ -75,6 +80,7 @@ classdef TraceDetView < handle
 
     methods (Hidden)
         function obj = TraceDetView(parent)
+            obj.Mark = phasecont.internal.sessionMark();
             obj.Grid = uigridlayout(parent, [3 1], RowHeight = {'1x', 0, 0}, ...
                 ColumnWidth = {'1x'}, Padding = [0 0 0 0], RowSpacing = 4, ...
                 Tag = "pc-td-view");
@@ -149,6 +155,9 @@ classdef TraceDetView < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             if ~isempty(obj.Grid) && isvalid(obj.Grid)
                 delete(obj.Grid);
             end

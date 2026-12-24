@@ -11,6 +11,11 @@ classdef Ens < handle
     % loop stops the run. The run keeps its own copy of the model, so it does
     % not depend on the Model object after it starts.
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (Constant)
         % The what selectors of the engine's ens_copy.
         States = 0
@@ -21,8 +26,8 @@ classdef Ens < handle
         Rejected = 5
     end
 
-    % Id is Transient: an object read from a MAT-file holds 0, so its delete
-    % cannot free the handle of another object.
+    % Id is Transient, so a saved object does not carry it. A file made by
+    % hand can still give one, so delete also asks for the mark.
     properties (Hidden, Transient, SetAccess = private)
         Id (1,1) uint64 = uint64(0)
     end
@@ -35,6 +40,7 @@ classdef Ens < handle
                 x0 (:,1) double
                 p (:,1) double
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.Id = phasecont.internal.gateway("ens_start", m.Id, char(job), x0, p);
         end
 
@@ -56,6 +62,9 @@ classdef Ens < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             if isempty(obj.Id) || obj.Id == 0
                 return
             end
