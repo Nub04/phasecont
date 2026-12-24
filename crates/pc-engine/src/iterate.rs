@@ -7,7 +7,7 @@
 
 use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
-use crate::ivp::{OnRow, row_point};
+use crate::ivp::{OnRow, no_row_memory, row_point};
 use crate::model::{ModelEval, aux_row};
 use crate::palc::classify;
 use pc_ir::EntryKind;
@@ -47,6 +47,7 @@ pub fn iterate(
         let p = row_point(k, x, aux, h);
         on_point(&p);
         points.push(p);
+        true
     })?;
     Ok(Branch {
         points,
@@ -82,7 +83,9 @@ pub(crate) fn iterate_rows(
             return Ok(classify(e));
         }
     }
-    on_row(setup.n0 as f64, &x, &aux, 0.0);
+    if !on_row(setup.n0 as f64, &x, &aux, 0.0) {
+        return Ok(no_row_memory());
+    }
     let mut k = setup.n0;
     let stop = loop {
         if k == setup.n1 {
@@ -103,7 +106,9 @@ pub(crate) fn iterate_rows(
                 break classify(e);
             }
         }
-        on_row(k as f64, &x, &aux, 1.0);
+        if !on_row(k as f64, &x, &aux, 1.0) {
+            break no_row_memory();
+        }
     };
     Ok(stop)
 }

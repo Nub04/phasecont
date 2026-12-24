@@ -15,6 +15,7 @@ use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
 use crate::model::{ModelEval, aux_row};
 use crate::palc::classify;
+use crate::rows::NO_ROW_MEMORY;
 use pc_ir::EntryKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -311,6 +312,7 @@ pub fn integrate(
         let p = row_point(t, x, aux, h);
         on_point(&p);
         points.push(p);
+        true
     })?;
     Ok(Branch {
         points,
@@ -322,8 +324,14 @@ pub fn integrate(
 
 /// The point of one row: `alpha` the time, `u` the state followed by the aux values.
 /// The callback a row core calls once a row: `(alpha, x, aux, h)`, with `alpha` the time or
-/// the iterate number and `h` the step that reached the row (0 at the start row).
-pub(crate) type OnRow<'a> = dyn FnMut(f64, &[f64], &[f64], f64) + 'a;
+/// the iterate number and `h` the step that reached the row (0 at the start row). False when
+/// the row could not be kept; the run then stops.
+pub(crate) type OnRow<'a> = dyn FnMut(f64, &[f64], &[f64], f64) -> bool + 'a;
+
+/// The stop of a run whose row could not be kept.
+pub(crate) fn no_row_memory() -> StopReason {
+    StopReason::Error(EngineError::BadProblem(NO_ROW_MEMORY.into()))
+}
 
 pub(crate) fn row_point(alpha: f64, x: &[f64], aux: &[f64], h: f64) -> Point {
     let mut u = Vec::with_capacity(x.len() + aux.len());
@@ -369,7 +377,9 @@ pub(crate) fn integrate_rows(
             return Ok(classify(e));
         }
     }
-    on_row(x, &y, &aux, 0.0);
+    if !on_row(x, &y, &aux, 0.0) {
+        return Ok(no_row_memory());
+    }
     let mut k: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; n]);
     let mut ytmp = vec![0.0; n];
     let mut y1 = vec![0.0; n];
@@ -453,7 +463,9 @@ pub(crate) fn integrate_rows(
                     break classify(e);
                 }
             }
-            on_row(x, &y, &aux, h);
+            if !on_row(x, &y, &aux, h) {
+                break no_row_memory();
+            }
             if last {
                 break StopReason::End;
             }
@@ -560,5 +572,75 @@ mod tests {
         assert!((b - 1.0).abs() < 1e-15);
         let e: f64 = E.iter().sum();
         assert!(e.abs() < 1e-15, "b and bhat both sum to one, e sums to {e}");
+    }
+
+    /// y' = 1.
+    struct One;
+
+    impl ModelEval for One {
+        fn n(&self) -> usize {
+            1
+        }
+        fn n_p(&self) -> usize {
+            0
+        }
+        fn eval(
+            &mut self,
+            _kind: &EntryKind,
+            _x: &[f64],
+            _p: &[f64],
+            _v: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), EngineError> {
+            out[0] = 1.0;
+            Ok(())
+        }
+    }
+
+    /// A row that cannot be kept ends an initial value run and an iteration with the memory
+    /// error, after the rows that were kept.
+    #[test]
+    fn a_row_that_cannot_be_kept_ends_the_run() {
+        let cancel = AtomicBool::new(false);
+        for room in [0, 5] {
+            let mut kept = 0;
+            let mut on_row = |_: f64, _: &[f64], _: &[f64], _: f64| {
+                let fits = kept < room;
+                kept += usize::from(fits);
+                fits
+            };
+            let setup = IvpSetup {
+                x0: vec![0.0],
+                params: Vec::new(),
+                t0: 0.0,
+                t1: 1e300,
+                n_aux: 0,
+            };
+            let stop = integrate_rows(
+                &mut One,
+                &setup,
+                &IvpOptions::default(),
+                &cancel,
+                &mut on_row,
+            );
+            assert_eq!(stop, Ok(no_row_memory()));
+            assert_eq!(kept, room);
+            let mut kept = 0;
+            let mut on_row = |_: f64, _: &[f64], _: &[f64], _: f64| {
+                let fits = kept < room;
+                kept += usize::from(fits);
+                fits
+            };
+            let setup = crate::iterate::IterSetup {
+                x0: vec![0.0],
+                params: Vec::new(),
+                n0: 0,
+                n1: 100,
+                n_aux: 0,
+            };
+            let stop = crate::iterate::iterate_rows(&mut One, &setup, &cancel, &mut on_row);
+            assert_eq!(stop, Ok(no_row_memory()));
+            assert_eq!(kept, room);
+        }
     }
 }
