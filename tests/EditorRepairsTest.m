@@ -71,6 +71,33 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(app.Diagnostics(1).Message, "Initial values, line 1");
         end
 
+        function theHintForAProductSaysToWriteAStar(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {
+                "r' = r(1 - r^2)", "", "write r*(...)"
+                "x' = x(3 - x - 2*x)", "", "write x*(...)"
+                "x' = x (1 - x/K)", "K = 1", "write x*(...)"
+                "x' = r(1 - x)", "r = 1", "write r*(...)"
+                "x' = a(1 - x)", "a = 1", "write a*(...)"
+                "x' = a(1 - x)", "", "write a*(...)"
+                "x' = rx - x^3", "r = 1", "write r*x"
+                "x' = ay", "a = 1" , "`ay` is not declared"
+                "x' = x^2 - ax", "a = 1", "write a*x"
+                "x' = e^(-x)", "", "exp("
+                "x' = e^x", "", "exp("
+                "x' = mu x", "mu = 1", "write mu*x"
+                ["x' = y, y' = -x"], "", "a line of its own"
+                ["x' = y; y' = -x"], "", "a line of its own"
+                });
+            testCase.verifyFalse(contains(app.Diagnostics(1).Message, "Give it a value"));
+            % What was said before stays for a plain argument.
+            testCase.hints(app, {
+                "x' = -x(1)", "", "Write x alone"
+                "x' = -x(t-1)", "", "delay(x, "
+                "x' = -x - c*y", "", "Give it a value in Parameters, or write an equation c' = ..."
+                });
+        end
+
     end
 
     methods

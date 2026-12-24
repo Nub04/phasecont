@@ -538,7 +538,19 @@ classdef ModelEditor < handle
                     "tokens", "once");
                 other = "";
                 if app.Tab == "Equations"
-                    other = spellingHint(app.lines(app.Ui.Eq), d(k));
+                    % mu x: the engine says to delete the blank, which
+                    % makes one name of two.
+                    joined = regexp(d(k).Message, ...
+                        '^XPPAUT deletes this blank and joins `(\w+)` and `(\w+)` into one word', ...
+                        "tokens", "once");
+                    if ~isempty(joined)
+                        hint = "To multiply write " + joined{1} + "*" + joined{2} + ".";
+                        d(k).Message = "A blank between `" + joined{1} + "` and `" ...
+                            + joined{2} + "` is no product. " + hint;
+                        continue
+                    end
+                    other = spellingHint(app.lines(app.Ui.Eq), d(k), ...
+                        app.lines(app.Ui.Par));
                 end
                 if other ~= ""
                     hint = other;
@@ -1096,7 +1108,7 @@ for k = 1:numel(typed.names)
 end
 end
 
-function hint = spellingHint(lines, d)
+function hint = spellingHint(lines, d, par)
 % What to type instead of a spelling that the .ode form does not have and that
 % has no single meaning, for the diagnostic D of the Equations tab; else "".
 hint = "";
@@ -1107,6 +1119,20 @@ end
 second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
 state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
 undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
+constant = regexp(d.Message, '^`(\w+)` is a parameter, not a function$', "tokens", "once");
+called = regexp(d.Message, '^function `(\w+)` is not declared$', "tokens", "once");
+if ~isempty(state) || ~isempty(constant) || ~isempty(called)
+    hint = productHint(line, [state constant called], isempty(called));
+    if hint ~= ""
+        return
+    end
+end
+if ~isempty(undeclared)
+    hint = undeclaredHint(lines, line, string(undeclared(1)), par);
+    if hint ~= ""
+        return
+    end
+end
 if ~isempty(second)
     name = second(1);
     hint = "Write a second derivative as two equations: " + name ...
@@ -1134,6 +1160,65 @@ elseif contains(d.Message, "unexpected character")
     else
         hint = "Write the equation with plain characters: letters, digits, " ...
             + "+ - * / ^ and ( ).";
+    end
+end
+end
+
+function hint = productHint(line, name, declared)
+% r(1 - r^2) is meant as a product: what to write in place of NAME(...) on
+% LINE; "" when the argument is a time or a plain number, as in x(t - 1) and
+% x(1). A name that is not declared is a product only when the argument holds
+% an operator, as in a(1 - x).
+name = string(name);
+hint = "";
+[at, from] = regexp(line, "(?<![A-Za-z0-9_])" + name + "\s*\(", "start", "end", "once");
+if isempty(at)
+    return
+end
+text = char(line);
+depth = 1;
+last = from;
+while depth > 0 && last < numel(text)
+    last = last + 1;
+    depth = depth + (text(last) == '(') - (text(last) == ')');
+end
+inside = strtrim(string(text(from+1:last-1)));
+if ~isempty(regexp(inside, '^(t(\s*[-+].*)?|[-+]?[\d.]+([eE][-+]?\d+)?)$', "once"))
+    return
+end
+if ~declared && isempty(regexp(inside, '[-+*/^]', "once"))
+    return
+end
+hint = "To multiply write " + name + "*(...).";
+if declared
+    hint = hint + " " + name + " alone is its value now.";
+end
+end
+
+function hint = undeclaredHint(lines, line, name, par)
+% A hint for a name that is not declared because of how LINE is written; "".
+% PAR holds the lines of the Parameters box.
+hint = "";
+if name == "e" && ~isempty(regexp(line, '(?<![A-Za-z0-9_])e\s*(\^|\*\*)', "once"))
+    hint = "For e to a power write exp(...), such as exp(-x).";
+    return
+end
+if ~isempty(regexp(line, "[,;]\s*(d\s*)?" + name + "(\s*'|\s*/\s*dt)\s*=", "once"))
+    hint = "Put each equation on a line of its own.";
+    return
+end
+% rx with the parameter r and the variable x is meant as r*x.
+params = regexp(regexprep(par, '[%#].*$', ''), '[A-Za-z_]\w*(?=\s*=)', "match");
+params = string([params{:}]);
+states = regexp(lines, "^\s*(?:([A-Za-z_]\w*)'|d([A-Za-z_]\w*)\s*/\s*dt)\s*=", ...
+    "tokens", "once");
+states = string([states{:}]);
+for k = 1:strlength(name) - 1
+    first = extractBefore(name, k + 1);
+    rest = extractAfter(name, k);
+    if any(strcmpi(params, first)) && any(strcmpi([states(:); params(:)], rest))
+        hint = "To multiply write " + first + "*" + rest + ".";
+        return
     end
 end
 end
