@@ -319,16 +319,41 @@ impl CompiledModel {
             _ => 0,
         };
         let Some((f, out_len, calls)) = hit else {
-            let e = &self.walked[kind];
-            check_lengths(n, n_p, v_len, e.outputs.len(), x, p, v, out)?;
-            return try_eval_entry(&self.ir.dag, e, x, p, v, out)
-                .map(drop)
-                .map_err(JitError::Eval);
+            return self.call_walked(kind, v_len, x, p, v, out);
         };
         check_lengths(n, n_p, v_len, out_len, x, p, v, out)?;
         // SAFETY: `f` came from a JitEntries in `self.sets`, which lives as long as
         // `self`, and the lengths were checked above.
         unsafe { invoke(f, calls, x, p, v, out) }
+    }
+
+    /// [`CompiledModel::call`] for an entry that is evaluated on the DAG. It is kept out of
+    /// `call`, which models run in their inner loops.
+    #[cold]
+    #[inline(never)]
+    fn call_walked(
+        &self,
+        kind: &EntryKind,
+        v_len: usize,
+        x: &[f64],
+        p: &[f64],
+        v: &[f64],
+        out: &mut [f64],
+    ) -> Result<(), JitError> {
+        let e = &self.walked[kind];
+        check_lengths(
+            self.ir.n(),
+            self.ir.n_p(),
+            v_len,
+            e.outputs.len(),
+            x,
+            p,
+            v,
+            out,
+        )?;
+        try_eval_entry(&self.ir.dag, e, x, p, v, out)
+            .map(drop)
+            .map_err(JitError::Eval)
     }
 
     /// The columns `cols` of `JacP` into `out` (n values each, in the order of `cols`),
