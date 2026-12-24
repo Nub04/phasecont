@@ -1014,8 +1014,8 @@ end
 if endsWith(name, [".sty" ".cls"])
     s = " TeX has no " + name + ". Install that package, then click Compile.";
 else
-    s = " " + name + " was not found: Compile reads only the text in this tab, " ...
-        + "so save the document and compile it in its own folder.";
+    s = " " + name + " was not found: Compile reads only the text in this tab. " ...
+        + "Save the document and run latexmk yourself in its folder.";
 end
 end
 
