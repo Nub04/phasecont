@@ -120,7 +120,8 @@ classdef PhasePlane < handle
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
-    % line, the equilibria on it and the runs along it. A click starts at its
+    % line with an arrow in each interval between two zeros, the equilibria
+    % on it and the runs along it. A click starts at its
     % x value. There is no direction field, nullcline or guide grid.
     %
     % A map (x(t+1)=... or @ meth=discrete) opens one of two views (SPEC 8z).
@@ -4268,7 +4269,8 @@ classdef PhasePlane < handle
 
         function drawLineBackground(app)
             % The phase line: the zero line, and the graph of the right-hand
-            % side over the x range for a model that does not use t.
+            % side over the x range for a model that does not use t, and on
+            % the zero line the arrows of the flow.
             ax = app.Axes;
             w = app.Window;
             hz = line(ax, w(1:2), [0 0], LineStyle = "-", Color = [0.55 0.55 0.55], ...
@@ -4279,8 +4281,41 @@ classdef PhasePlane < handle
                 hg = line(ax, gx, gy, LineStyle = "-", Color = inkOf(ax), LineWidth = 1.2, ...
                     Tag = "pc-line-graph", PickableParts = "none");
                 app.sendToBottom(hg);
+                app.drawFlowArrows(gx, gy);
             end
             app.sendToBottom(hz);
+        end
+
+        function drawFlowArrows(app, x, f)
+            % One arrow head on the zero line in each interval between two
+            % zeros of the graph (X, F), pointing where x goes: right where
+            % x' > 0. A gap of the graph (a pole) and a place where the graph
+            % touches zero also end an interval.
+            side = sign(f);
+            side(~isfinite(f)) = 0;
+            height = abs(f);
+            height(~isfinite(f)) = 0;
+            touch = [false, height(2:end-1) <= height(1:end-2) ...
+                & height(2:end-1) < height(3:end) ...
+                & height(2:end-1) <= 1e-3 * max(height), false];
+            side(touch) = 0;
+            edge = find([true, diff(side) ~= 0, true]);
+            color = inkOf(app.Axes);
+            for k = 1:numel(edge) - 1
+                first = edge(k);
+                last = edge(k+1) - 1;
+                % Fewer than three samples are rounding noise at a zero.
+                if side(first) == 0 || last - first < 2
+                    continue
+                end
+                head = ">";
+                if side(first) < 0
+                    head = "<";
+                end
+                line(app.Axes, (x(first) + x(last)) / 2, 0, Marker = head, ...
+                    LineStyle = "none", MarkerSize = 8, Color = color, ...
+                    MarkerFaceColor = color, Tag = "pc-line-arrow", PickableParts = "none");
+            end
         end
 
         function yr = lineRange(app, xr)
@@ -4378,7 +4413,7 @@ classdef PhasePlane < handle
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
             app.applyAspect();
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|line-graph|line-zero|grid|delay-note)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|line-graph|line-zero|line-arrow|grid|delay-note)$"));
             if ~isempty(ax.Legend)
                 legend(ax, "off");
             end
@@ -5405,7 +5440,7 @@ classdef PhasePlane < handle
             end
             said = strings(1, 0);
             if app.View == "line"
-                said(end+1) = "One variable: no arrows or nullclines.";
+                said(end+1) = "One variable: no direction field or nullclines.";
             elseif app.View == "cobweb"
                 said(end+1) = "Cobweb view: no arrows or nullclines.";
             elseif ~m.Autonomous

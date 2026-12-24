@@ -206,5 +206,29 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             p.setZAxis("(none)");
             testCase.verifyEqual(count(), 0);
         end
+
+        function thePhaseLineHasArrowsThatPointWithTheFlow(testCase)
+            [~, p] = testCase.open(testCase.Cubic);
+            p.setWindow([-2 2 -3 3]);
+            p.setWindow([-2 2 -3 3.5]);
+            a = findobj(p.Axes, "Tag", "pc-line-arrow");
+            testCase.assertNumElements(a, 4);
+            [x, order] = sort(arrayfun(@(h) h.XData, a));
+            a = a(order);
+            testCase.verifyEqual(sign(x(:)).', [-1 -1 1 1]);
+            testCase.verifyEqual(string(arrayfun(@(h) string(h.Marker), a)).', [">" "<" ">" "<"]);
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            testCase.verifyNumElements(findobj(fig, "Tag", "pc-line-arrow"), 4);
+        end
+
+        function arrowsAtATouchingZeroPointTheSameWay(testCase)
+            [~, p] = testCase.open(testCase.Square);
+            p.setWindow([-1.1 1 -0.2 1.3]);
+            a = findobj(p.Axes, "Tag", "pc-line-arrow");
+            testCase.assertNumElements(a, 2);
+            testCase.verifyEqual(string(arrayfun(@(h) string(h.Marker), a)).', [">" ">"]);
+            testCase.verifyEqual(sort(sign(arrayfun(@(h) h.XData, a))).', [-1 1]);
+        end
     end
 end
