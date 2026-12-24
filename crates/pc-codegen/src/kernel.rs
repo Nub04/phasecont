@@ -557,3 +557,56 @@ fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32, pf: ProductForm) {
         let _ = writeln!(b, "    const pc_real {} = {r};", v(i));
     }
 }
+
+/// From this many math calls in its right-hand side a CUDA kernel makes them out of line
+/// ([`cuda_far_calls`]).
+///
+/// Measured on an RTX 5060 laptop GPU with NVRTC 13.5, compile and load for 64 members with
+/// the driver cache off, models of `sin`, `exp`, `pow` and `log` calls in double precision:
+/// inline 1.8 to 3.1 s at 50 calls, 2.5 to 5.4 s at 100 and 7 to 19 s at 200; out of line
+/// 0.3 s, 0.4 to 0.7 s and 0.9 to 1.3 s. A step takes about the same time or less out of line,
+/// except with `exp` alone, which is 8 to 11 percent slower.
+pub const CUDA_FAR_CALLS: usize = 100;
+
+/// The CUDA right-hand side `rhs` with its math calls out of line when it makes `at` of them or
+/// more, and `rhs` as it is otherwise.
+///
+/// NVRTC inlines every call of a math function, and the time NVRTC and the driver need grows
+/// much faster than the number of inlined bodies. Out of line, each name of [`C_TABLE`] that
+/// `rhs` uses is one `__noinline__` device function `pc_far_<name>` around `pc_<name>`, and
+/// the calls go there. The functions are the same, so the results of a kernel compiled with
+/// `--fmad=false` do not change. With `--fmad=true` they change in the last bit, so the FMA
+/// tier does not use this.
+/// `sqrt`, `fabs`, `floor` and `ceil` are single instructions and stay as they are.
+pub fn cuda_far_calls(rhs: String, at: usize) -> String {
+    let mut calls = 0;
+    // Bit `i`: `rhs` calls `C_TABLE[i]`.
+    let mut used = 0u16;
+    for (i, name) in C_TABLE.iter().enumerate() {
+        let n = rhs.matches(&format!("pc_{name}(")).count();
+        calls += n;
+        used |= u16::from(n > 0) << i;
+    }
+    if calls < at || used == 0 {
+        return rhs;
+    }
+    let mut head = String::new();
+    let mut body = rhs;
+    for (i, name) in C_TABLE.iter().enumerate() {
+        if used & (1 << i) == 0 {
+            continue;
+        }
+        let (formals, actuals) = if matches!(*name, "atan2" | "pow" | "fmod") {
+            ("pc_real a, pc_real b", "a, b")
+        } else {
+            ("pc_real a", "a")
+        };
+        let _ = writeln!(
+            head,
+            "__device__ __noinline__ pc_real pc_far_{name}({formals}) {{\n    return pc_{name}({actuals});\n}}"
+        );
+        body = body.replace(&format!("pc_{name}("), &format!("pc_far_{name}("));
+    }
+    head.push_str(&body);
+    head
+}
