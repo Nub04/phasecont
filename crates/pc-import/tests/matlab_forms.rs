@@ -60,7 +60,7 @@ fn refused_for_the_vectors_alive_at_once(text: &str) {
     let e = import(text, 2).unwrap_err();
     assert_eq!(e.kind, Kind::TooLarge, "{e}");
     assert!(
-        e.message.contains("16777216 vector elements at once") && e.message.contains("shorter"),
+        e.message.contains("4194304 vector elements at once") && e.message.contains("shorter"),
         "{e}"
     );
 }
@@ -70,14 +70,14 @@ fn vectors_that_are_alive_at_once_have_a_bound() {
     // 32 variables of 2^19 elements each.
     let kept: String = (1..=32).map(|i| format!("b{i} = a;\n")).collect();
     refused_for_the_vectors_alive_at_once(&two(&format!("{LONG}{kept}dx = x;")));
-    // An `if` on the state keeps a copy of the variables until its `end`. Eight vectors load,
-    // and four nested `if` statements hold them five times.
-    let eight: String = (1..=7).map(|i| format!("b{i} = a;\n")).collect();
-    ok(&two(&format!("{LONG}{eight}dx = x;")), 2);
+    // An `if` on the state keeps a copy of the variables until its `end`. Four vectors load, and
+    // two nested `if` statements hold them three times.
+    let four: String = (1..=3).map(|i| format!("b{i} = a;\n")).collect();
+    ok(&two(&format!("{LONG}{four}dx = x;")), 2);
     let nested = format!(
-        "{LONG}{eight}c = 0;\n{}c = 1;\n{}dx = x;",
-        "if x(1) > 0\n".repeat(4),
-        "end\n".repeat(4)
+        "{LONG}{four}c = 0;\n{}c = 1;\n{}dx = x;",
+        "if x(1) > 0\n".repeat(2),
+        "end\n".repeat(2)
     );
     refused_for_the_vectors_alive_at_once(&two(&nested));
 }
