@@ -42,8 +42,8 @@ for k = 1:numel(lines)
                 fail("a decimal takes a point, as in 1.5");
             end
             if isstrprop(tok{at}(1), 'alpha')
-                fail("a name uses only the letters a to z: spell a Greek " + ...
-                    "letter, as in lambda");
+                fail("a name takes only a to z, digits and _: spell a " + ...
+                    "Greek letter, as in lambda");
             end
             fail("a name is expected");
         end

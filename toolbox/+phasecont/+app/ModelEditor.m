@@ -1366,8 +1366,8 @@ elseif contains(d.Message, "unexpected character")
     elseif contains(line, string(char([8727 8901].')))
         hint = "To multiply type * for times.";
     elseif any(isstrprop(char(line), 'alpha') & char(line) > 127)
-        hint = "Names use only the letters a to z: spell a Greek letter, " ...
-            + "as in alpha.";
+        hint = "A name takes only a to z, digits and _: spell a Greek " ...
+            + "letter, as in alpha.";
     else
         hint = "Write the equation with plain characters: letters, digits, " ...
             + "+ - * / ^ and ( ).";
