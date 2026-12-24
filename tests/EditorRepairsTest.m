@@ -256,6 +256,14 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(app.Diagnostics(1).Message, "x*and"));
         end
 
+        function aGreekLetterSaysToSpellIt(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {
+                "x' = " + char(945) + "*x", "", "spell a Greek letter"
+                "x' = -k*x", char(955) + " = 1", "spell a Greek letter"
+                });
+        end
+
         function theSourceTabFollowsTheModel(testCase)
             st = testCase.makeStudio([1100 700]);
             ed = st.Editor;

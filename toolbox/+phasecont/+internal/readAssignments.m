@@ -41,6 +41,10 @@ for k = 1:numel(lines)
                     && ~isempty(regexp(tok{at}, '^\.?\d', 'once'))
                 fail("a decimal takes a point, as in 1.5");
             end
+            if isstrprop(tok{at}(1), 'alpha')
+                fail("a name uses only the letters a to z: spell a Greek " + ...
+                    "letter, as in lambda");
+            end
             fail("a name is expected");
         end
         name = string(tok{at});
