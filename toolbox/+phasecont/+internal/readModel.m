@@ -19,5 +19,7 @@ problem = "";
 if numel(bytes) >= 2 && (isequal(bytes(1:2), uint8([255 254])) ...
         || isequal(bytes(1:2), uint8([254 255])))
     problem = "utf16";
+elseif ~isempty(bytes) && ~isequal(unicode2native(chars, "UTF-8"), bytes)
+    problem = "notUtf8";
 end
 end

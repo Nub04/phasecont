@@ -287,6 +287,7 @@ classdef ModelEditor < handle
             options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
+            problem = "";
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
@@ -305,7 +306,11 @@ classdef ModelEditor < handle
                         error("phasecont:import:file", ...
                             "Cannot open the file %s.", file);
                     end
-                    ode = phasecont.internal.readText(file, KeepBom=true);
+                    [ode, problem] = phasecont.internal.readModel(file);
+                    if problem == "utf16"
+                        error("phasecont:engine:badArg", ...
+                            "%s is UTF-16 text. Save it as UTF-8 and open it again.", file);
+                    end
                 else
                     ode = phasecont.internal.importText("sbml", ...
                         phasecont.internal.readSbml(file));
@@ -319,7 +324,10 @@ classdef ModelEditor < handle
             % Another file is another model: the plane does not keep what
             % it showed for the one before.
             app.Fresh = true;
-            app.check();
+            if app.check() && problem == "notUtf8"
+                app.setStatus(app.Status + " Warning: the file is not valid UTF-8; " ...
+                    + "the bytes that do not fit were replaced.");
+            end
         end
 
         function saveOde(app, file)

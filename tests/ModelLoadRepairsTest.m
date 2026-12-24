@@ -253,6 +253,42 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function bytesThatAreNotUtf8LoadWithAWarning(testCase)
+            tail = uint8(['x''=-x' newline 'init x=1' newline 'done' newline]);
+            f = testCase.write("latin.ode", [uint8('# caf') uint8([233 10]) tail]);
+            m = testCase.verifyWarning(@() phasecont.Model(f), ...
+                "phasecont:model:parseWarning");
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(m.Variables, "x");
+            testCase.verifySubstring(m.Source, string(char(65533)));
+            [~, said] = lastwarn;
+            testCase.verifyEqual(string(said), "phasecont:model:parseWarning");
+            testCase.verifySubstring(lastwarn, "latin.ode");
+            testCase.verifySubstring(lastwarn, "UTF-8");
+            R = phasecont.scanModel(f);
+            row = R.Findings(R.Findings.Rule == "SCAN004", :);
+            testCase.verifySubstring(row.Message, "not valid UTF-8");
+            % Valid text warns about nothing: a byte order mark, a character
+            % above U+FFFF, CRLF line ends and a U+FFFD that the file holds.
+            good = {
+                [uint8([239 187 191]) tail]
+                [uint8('# ') uint8([240 159 152 128 10]) tail]
+                uint8(strrep(char(tail), newline, sprintf('\r\n')))
+                [uint8('# ') uint8([239 191 189 10]) tail]
+                };
+            for k = 1:numel(good)
+                f = testCase.write("good" + k + ".ode", good{k});
+                m = testCase.verifyWarningFree(@() phasecont.Model(f));
+                delete(m);
+                R = phasecont.scanModel(f);
+                testCase.verifyFalse(any(contains(R.Findings.Message, "not valid UTF-8")));
+            end
+            app = phasecont.app.ModelEditor(Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            app.openFile(fullfile(testCase.Dir, "latin.ode"));
+            testCase.verifySubstring(app.Status, "not valid UTF-8");
+        end
+
     end
 end
 

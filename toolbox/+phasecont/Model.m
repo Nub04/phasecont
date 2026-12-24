@@ -103,6 +103,7 @@ classdef Model < handle
                     "The PhaseCont engine (pckern.%s) was not found. " + ...
                     "Reinstall the toolbox.", mexext);
             end
+            problem = "";
             if ismissing(options.Source)
                 full = phasecont.internal.absolutePath(file);
                 if ~isfile(full)
@@ -146,6 +147,12 @@ classdef Model < handle
                         " Use phasecont.Model.fromFile for this file.");
                 end
                 rethrow(err);
+            end
+            if problem == "notUtf8"
+                phasecont.internal.displayWarning("phasecont:model:parseWarning", ...
+                    "%s is not valid UTF-8: the bytes that do not fit were " + ...
+                    "replaced, so the model text differs from the file. Save " + ...
+                    "the file as UTF-8.", full);
             end
         end
 

@@ -36,7 +36,10 @@ function R = scanModel(source, options)
 %                      anywhere but the first character) that is not on a
 %                      plain comment line. One finding: the count, the
 %                      distinct code points and the first line
-%     SCAN004 info     count of other non-ASCII characters
+%     SCAN004 info     count of other non-ASCII characters. For a file that
+%                      is not valid UTF-8 the row also says so: the bytes
+%                      that do not fit are replaced, the model loads and
+%                      phasecont.Model warns
 %     SCAN005 info     a line of more than 1000 characters
 %     SCAN006 warning  #include line; the MATLAB front end refuses includes
 %     SCAN007 warning  @ option dll_lib or dll_fun (recorded, not acted on),
@@ -52,7 +55,7 @@ function R = scanModel(source, options)
 %                      out of its list of 1000
 %     SCAN010 refused  the engine refused the model: a parse error, a limit
 %                      (lines, tokens, tables, table points, inlining work),
-%                      text over 16 MiB, text that is not UTF-8 or an internal
+%                      text over 16 MiB, a UTF-16 file or an internal
 %                      error. The row gives the first error, or the error of
 %                      the line or token limit when there is one
 %     SCAN011 warning  more than 1000 states
@@ -239,7 +242,11 @@ nOther = nnz(c > 127 & bitand(flags, bitor(BIDI, ZERO)) == 0 & c ~= 65279 & ...
     ~(c >= 56320 & c <= 57343));
 flags = [];
 if nOther > 0
-    add("SCAN004", NaN, sprintf("%d other non-ASCII character(s).", nOther));
+    replaced = "";
+    if problem == "notUtf8"
+        replaced = " The file is not valid UTF-8: the bytes that do not fit were replaced.";
+    end
+    add("SCAN004", NaN, sprintf("%d other non-ASCII character(s).%s", nOther, replaced));
 end
 
 % SCAN005
