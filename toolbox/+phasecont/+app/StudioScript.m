@@ -271,14 +271,7 @@ classdef StudioScript
                 if isa(it, "phasecont.Trajectory")
                     iTr = iTr + 1;
                     ts = it.TSpan;
-                    if it.Map
-                        extra = "";
-                    else
-                        extra = ", Hmax = " + val(abs(ts(2) - ts(1)) / 500);
-                    end
-                    if ~it.Map && ~isempty(plane.MaxSteps)
-                        extra = extra + ", MaxSteps = " + val(plane.MaxSteps);
-                    end
+                    extra = phasecont.app.StudioScript.runOptions(it, m, plane);
                     L(end+1, 1) = sprintf("trajectories{%d} = phasecont.simulate(m, %s, %s, Params = %s%s);", ...
                         iTr, val(it.X0(:).'), val(ts), val(pv), extra); %#ok<AGROW>
                 elseif isa(it, "phasecont.Point")
@@ -367,6 +360,50 @@ classdef StudioScript
                 s(end+1) = phasecont.app.StudioScript.value(piece); %#ok<AGROW>
             end
             s = join(s, " + ");
+        end
+
+        function extra = runOptions(it, m, plane)
+            % The options of the run in the window, from its record, as
+            % arguments of simulate with ", " in front.
+            val = @phasecont.app.StudioScript.value;
+            extra = "";
+            if it.Map
+                return
+            end
+            o = struct();
+            if ~isempty(it.Record)
+                problem = jsondecode(it.Record.Problem);
+                if isfield(problem, "options")
+                    o = problem.options;
+                end
+            end
+            if isfield(o, "hmax")
+                extra = ", Hmax = " + val(o.hmax);
+            elseif isempty(it.Record)
+                % No record: the step the plane takes.
+                divisor = 500;
+                if ~m.Autonomous
+                    divisor = 2000;
+                end
+                extra = ", Hmax = " + val(abs(it.TSpan(2) - it.TSpan(1)) / divisor);
+            elseif ~m.Autonomous
+                % The run had no cap, and simulate would set one.
+                extra = ", Hmax = Inf";
+            end
+            if isfield(o, "rtol")
+                extra = extra + ", RelTol = " + val(o.rtol);
+            end
+            if isfield(o, "atol")
+                extra = extra + ", AbsTol = " + val(o.atol);
+            end
+            if isfield(o, "max_steps")
+                extra = extra + ", MaxSteps = " + val(o.max_steps);
+            elseif ~isempty(plane.MaxSteps)
+                extra = extra + ", MaxSteps = " + val(plane.MaxSteps);
+            end
+            if ~isempty(it.Thin)
+                extra = extra + ", Thin = " + val(it.Thin);
+            end
         end
 
         function s = startText(start, branches, emitted)
