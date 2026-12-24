@@ -134,5 +134,18 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             st.setTheme("auto");
             testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
         end
+        function theBusyMessageReadsAsEnglish(testCase)
+            st = testCase.open(testCase.Two);
+            st.claimBusy("ensemble");
+            testCase.addTeardown(@() st.releaseBusy("ensemble"));
+            m = testCase.model(testCase.One);
+            said = "";
+            try
+                st.openModel(m);
+            catch err
+                said = string(err.message);
+            end
+            testCase.verifyEqual(said, "An ensemble is going. Cancel it or wait for it to end.");
+        end
     end
 end

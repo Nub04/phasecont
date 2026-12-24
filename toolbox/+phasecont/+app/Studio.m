@@ -1230,8 +1230,12 @@ classdef Studio < handle
                 who (1,1) string = ""
             end
             if app.BusyOwner ~= "" && app.BusyOwner ~= who
+                article = "A";
+                if app.BusyOwner == "ensemble"
+                    article = "An";
+                end
                 error("phasecont:app:busy", ...
-                    "A %s is going. Cancel it or wait for it to end.", app.BusyOwner);
+                    "%s %s is going. Cancel it or wait for it to end.", article, app.BusyOwner);
             end
         end
 
