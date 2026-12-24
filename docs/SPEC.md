@@ -1609,7 +1609,7 @@ Step 3 of E9b puts the Floquet multipliers of Section 8m on the branch of Sectio
 - *Without `floquet`.* The tests are $[\mathrm{LPC}, \mathrm{NaN}, \mathrm{NaN}]$, so only LPC is labeled.
 - *The points.* A point keeps its profile, period and $\alpha$. With `floquet` it also gets the leading `count` multipliers by modulus and `trivial_error` of Section 8m. The corrector does not use them, so they do not change the points. A run with `floquet` in which some point has `trivial_error` above $10^{-6}$ or NaN gets one warning that counts those points.
 - *The phase reference.* As in Section 8n, a trial point of the locator uses the phase reference of the previous accepted point.
-- *Cancellation.* The state block has no cancel flag, so $\Phi(T)$ is built without one. A flag set during a run stops it at the next step, as in Section 8n.
+- *Cancellation.* $\Phi(T)$ polls the cancel flag of the run once per mesh interval, since one matrix can take many seconds on a fine mesh. A flag that is set while the matrix of a point is built stops the run there with the points before it, as in Section 8n. While the matrix of the first point is built there is no point yet, and the call gives `Err(Cancelled)`.
 
 **The API.** In `pc_engine::dde`, re-exported with the `dde_` prefix:
 - `continue_cycle_floquet(model, setup, start, opts, floquet, cancel) -> Result<DdeCycleBranch, EngineError>`, with `floquet: Option<&DdeFloquetOptions>` of Section 8m. `continue_cycle` of Section 8n is the call with `None`.

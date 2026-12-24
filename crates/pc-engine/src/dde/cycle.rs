@@ -211,9 +211,9 @@ struct DdeCycleProblem<'a> {
     /// The Floquet options of a run that looks for LPC, PD and NS points; `None` leaves the
     /// multipliers out and only the LPC test is defined.
     floquet: Option<DdeFloquetOptions>,
-    /// Never set. `state_jacobian` has no cancel argument, so a run is cancelled between
-    /// steps and not inside one monodromy matrix.
-    never: AtomicBool,
+    /// The cancel flag of the run. A monodromy matrix polls it once per mesh interval, since
+    /// one matrix can take many seconds on a fine mesh.
+    cancel: &'a AtomicBool,
     /// The largest history reach of a monodromy matrix of the run (`history_warning`).
     reach: f64,
     /// For each state, the power of two below its largest value on the orbit of the last
@@ -331,6 +331,7 @@ impl<'a> DdeCycleProblem<'a> {
         n: usize,
         dim: usize,
         reference: &[f64],
+        cancel: &'a AtomicBool,
     ) -> Result<Self, EngineError> {
         let basis = CollocationBasis::new(s.ncol)?;
         let (phase, phase0) = reference_row(&basis, n, s.ntst, reference)?;
@@ -345,7 +346,7 @@ impl<'a> DdeCycleProblem<'a> {
             phase,
             phase0,
             floquet: None,
-            never: AtomicBool::new(false),
+            cancel,
             reach: 0.0,
             units: vec![1.0; n],
             mesh: (0..=s.ntst).map(|j| j as f64 / s.ntst as f64).collect(),
@@ -608,8 +609,8 @@ impl Problem for DdeCycleProblem<'_> {
         };
         let (setup, start) = self.orbit_at(x)?;
         let mesh = (!self.uniform).then_some(self.mesh.as_slice());
-        let (m, never, reach) = (&mut *self.m, &self.never, &mut self.reach);
-        let (phi, _) = monodromy_noting(m, &setup, &start, &options, mesh, never, reach)?;
+        let (m, cancel, reach) = (&mut *self.m, self.cancel, &mut self.reach);
+        let (phi, _) = monodromy_noting(m, &setup, &start, &options, mesh, cancel, reach)?;
         Ok(Some(phi))
     }
 
@@ -623,7 +624,7 @@ impl Problem for DdeCycleProblem<'_> {
         };
         let (setup, start) = self.orbit_at(x)?;
         let mesh = (!self.uniform).then_some(self.mesh.as_slice());
-        refine(self.m, &setup, &start, &options, mesh, &self.never, eigs)
+        refine(self.m, &setup, &start, &options, mesh, self.cancel, eigs)
     }
 
     fn codim2_labels(&self) -> &'static [&'static str] {
@@ -800,7 +801,8 @@ pub fn cycle_residual(
 ) -> Result<Vec<f64>, EngineError> {
     let (n, dim) = check_setup(model, setup)?;
     check_profile(reference, n, setup)?;
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, reference)?;
+    let never = AtomicBool::new(false);
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, reference, &never)?;
     let mut out = try_zeros(Some(dim - 1))?;
     p.fill(x, Some(&mut out), None)?;
     Ok(out)
@@ -816,7 +818,8 @@ pub fn cycle_jacobian(
 ) -> Result<Vec<f64>, EngineError> {
     let (n, dim) = check_setup(model, setup)?;
     check_profile(reference, n, setup)?;
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, reference)?;
+    let never = AtomicBool::new(false);
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, reference, &never)?;
     let mut out = try_zeros((dim - 1).checked_mul(dim))?;
     p.fill(x, None, Some(&mut out))?;
     Ok(out)
@@ -872,7 +875,7 @@ pub fn correct_cycle(
     let (n, dim) = check_setup(model, setup)?;
     check_profile(&start.profile, n, setup)?;
     check_period(start.period)?;
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, &start.profile)?;
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, &start.profile, cancel)?;
     let mut x0 = start.profile.clone();
     x0.push(start.period);
     x0.push(setup.params[setup.free]);
@@ -932,7 +935,7 @@ pub fn hopf_cycle(
             "the critical vector gives a zero profile".into(),
         ));
     }
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, &guess)?;
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, &guess, cancel)?;
     let alpha0 = setup.params[setup.free];
     let t0 = 2.0 * PI / hopf.omega;
     let mut xk = try_zeros(Some(dim))?;
@@ -1335,7 +1338,7 @@ fn continue_cycle_on(
     let opts = run_options(opts, bpc);
 
     let first = correct_cycle(model, setup, start, &opts, cancel)?;
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, &first.profile)?;
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, &first.profile, cancel)?;
     p.floquet = floquet.cloned();
     p.adapt_every = adapt.map(|a| a.every);
     p.bpc = bpc;
@@ -1487,7 +1490,8 @@ pub fn switch_cycle_bpc(
     chord.iter_mut().for_each(|v| *v /= len);
 
     let rows = dim - 1;
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, &sp.point.profile)?;
+    let never = AtomicBool::new(false);
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, &sp.point.profile, &never)?;
     let mut jac = try_zeros(rows.checked_mul(dim))?;
     p.fill(&xb, None, Some(&mut jac))?;
     let svd = pc_linalg::svd_null(&jac, rows, dim, 2, 1)?;
@@ -1572,7 +1576,7 @@ pub fn continue_cycle_switch(
     }
     check_run_tail(model, setup, n, floquet, None)?;
     let opts = run_options(opts, bpc);
-    let mut p = DdeCycleProblem::new(model, setup, n, dim, &sw.start.profile)?;
+    let mut p = DdeCycleProblem::new(model, setup, n, dim, &sw.start.profile, cancel)?;
     p.floquet = floquet.cloned();
     p.bpc = bpc;
     let count = floquet.map_or(0, |f| f.count);
@@ -1686,7 +1690,8 @@ mod tests {
     ) -> DdeCycleProblem<'a> {
         let st = setup(params, free);
         let (n, dim) = check_setup(m, &st).expect("setup");
-        DdeCycleProblem::new(m, &st, n, dim, reference).expect("problem")
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        DdeCycleProblem::new(m, &st, n, dim, reference, &NEVER).expect("problem")
     }
 
     /// A point that is not on the orbit: the exact profile with a smooth bump, `T` and
@@ -1732,6 +1737,25 @@ mod tests {
             }
         }
         worst
+    }
+
+    /// A cancel does not wait for the monodromy matrix that is being built.
+    #[test]
+    fn a_cancel_ends_a_monodromy_matrix() {
+        let mut m = osc();
+        let mut x = sine_profile(&uniform_mesh());
+        x.extend([2.0 * PI, 0.3]);
+        let cancel = AtomicBool::new(true);
+        let mut p = problem(&mut m, &[0.3, FRAC_PI_2], 0, &x[..x.len() - 2]);
+        p.floquet = Some(DdeFloquetOptions { nhist: 3, count: 1 });
+        p.cancel = &cancel;
+        assert_eq!(p.state_jacobian(&x), Err(EngineError::Cancelled));
+        let mut eigs = vec![(1.0, 0.0)];
+        let refined = p.refine_eigenvalues(&x, &mut eigs);
+        assert_eq!(refined, Err(EngineError::Cancelled));
+        cancel.store(false, Ordering::Relaxed);
+        assert!(matches!(p.state_jacobian(&x), Ok(Some(_))));
+        assert_eq!(p.refine_eigenvalues(&x, &mut eigs), Ok(()));
     }
 
     #[test]
