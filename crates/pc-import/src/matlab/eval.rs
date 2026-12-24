@@ -44,6 +44,8 @@ const BRK: &str = "$brk";
 pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
+/// Most elements a join of vectors may have.
+pub const MAX_JOINED_ELEMS: usize = 1 << 20;
 
 // ---- values --------------------------------------------------------------------------------
 
@@ -1983,6 +1985,24 @@ impl<'a> Interp<'a> {
         let mut nonscalar_rows = 0;
         let mut orient_row = horizontal;
         for (v, pos) in parts {
+            // Checked before the vector grows: one that doubles in a loop would otherwise take
+            // all the memory before any other limit is reached.
+            let more = match &v {
+                V::S(_) => 1,
+                V::Vec(e, _) => e.len(),
+                _ => 0,
+            };
+            if more > MAX_JOINED_ELEMS.saturating_sub(out.len()) {
+                return Err(self.e(
+                    f,
+                    pos,
+                    Kind::TooLarge,
+                    format!(
+                        "a vector of more than {MAX_JOINED_ELEMS} elements; join fewer or \
+                         shorter vectors"
+                    ),
+                ));
+            }
             match v {
                 V::Empty => {}
                 V::S(s) => {
