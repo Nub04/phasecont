@@ -639,10 +639,15 @@ classdef ModelEditor < handle
                     joined = regexp(d(k).Message, ...
                         '^XPPAUT deletes this blank and joins `(\w+)` and `(\w+)` into one word', ...
                         "tokens", "once");
-                    if ~isempty(joined)
-                        hint = "To multiply write " + joined{1} + "*" + joined{2} + ".";
+                    if ~isempty(joined) && ~twoEquations(app.lines(app.Ui.Eq), d(k))
+                        hint = blankHint(joined{1}, joined{2});
                         d(k).Message = "A blank between `" + joined{1} + "` and `" ...
                             + joined{2} + "` is no product. " + hint;
+                        continue
+                    end
+                    if ~isempty(joined)
+                        hint = "Put each equation on a line of its own.";
+                        d(k).Message = hint;
                         continue
                     end
                     other = spellingHint(app.lines(app.Ui.Eq), d(k), ...
@@ -1269,6 +1274,10 @@ line = "";
 if d.Line >= 1 && d.Line <= numel(lines)
     line = lines(d.Line);
 end
+if twoEquations(lines, d)
+    hint = "Put each equation on a line of its own.";
+    return
+end
 second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
 state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
 undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
@@ -1358,6 +1367,27 @@ elseif contains(d.Message, "unexpected character")
         hint = "Write the equation with plain characters: letters, digits, " ...
             + "+ - * / ^ and ( ).";
     end
+end
+end
+
+function tf = twoEquations(lines, d)
+% True when the line of the diagnostic D holds two equations, x' = ... y' = ...
+tf = false;
+if d.Line >= 1 && d.Line <= numel(lines)
+    left = "([A-Za-z_]\w*''|d[A-Za-z_]\w*\s*/\s*dt)\s*=";
+    tf = ~isempty(regexp(regexprep(lines(d.Line), '#.*$', ''), ...
+        "^\s*" + left + ".*?[\s,;]" + left, "once"));
+end
+end
+
+function hint = blankHint(first, second)
+% What to do about the blank between the words FIRST and SECOND.
+if strcmpi(second, "if") || strcmpi(first, "if")
+    hint = "Write a condition as if(x>0)then(a)else(b).";
+elseif any(strcmpi(["then" "else" "and" "or" "not" "for" "when" "where" "with"], second))
+    hint = "Remove the word " + second + ".";
+else
+    hint = "To multiply write " + first + "*" + second + ".";
 end
 end
 

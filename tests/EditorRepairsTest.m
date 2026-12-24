@@ -237,6 +237,25 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
         end
 
+        function twoEquationsOnOneLineAreNotAProduct(testCase)
+            app = testCase.makeApp();
+            lines = ["x' = -x y' = x", "x' = -x,  y' = x", ...
+                "dx/dt = -x dy/dt = x"];
+            for line = lines
+                testCase.hints(app, {line, "", "Put each equation on a line of its own."});
+                testCase.verifyFalse( ...
+                    contains(app.Diagnostics(1).Message, "To multiply"), line);
+            end
+        end
+
+        function aKeywordAfterABlankIsNotAFactor(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {"x' = -x if x>0", "", "if(x>0)then(a)else(b)"});
+            testCase.verifyFalse(contains(app.Diagnostics(1).Message, "x*if"));
+            testCase.hints(app, {"x' = -x and x", "", "no product"});
+            testCase.verifyFalse(contains(app.Diagnostics(1).Message, "x*and"));
+        end
+
         function theSourceTabFollowsTheModel(testCase)
             st = testCase.makeStudio([1100 700]);
             ed = st.Editor;
