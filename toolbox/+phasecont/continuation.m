@@ -804,6 +804,14 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
                 && contains(err.message, "bordered matrix")
             error(err.identifier, "%s\n%s", err.message, hopfStartHint(start, free));
         end
+        % The engine refuses a start by its residual, not by its label.
+        if isCurve && isa(start, "phasecont.Point") && isscalar(start) ...
+                && start.Label ~= type && err.identifier == "phasecont:engine:badProblem" ...
+                && contains(err.message, "the start")
+            error(err.identifier, "%s\nSTART is %s point; a Type = ""%s"" " + ...
+                "curve starts near %s point, for example br.points(""%s"").", ...
+                err.message, withArticle(start.Label), type, withArticle(type), type);
+        end
         if isempty(detected) || ~startsWith(err.identifier, "phasecont:engine:")
             rethrow(err);
         end

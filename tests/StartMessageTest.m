@@ -141,5 +141,13 @@ classdef StartMessageTest < matlab.unittest.TestCase
             testCase.verifyMessage(@() phasecont.equilibria(m), ...
                 "phasecont:model:badOption", ["X0" "Window"]);
         end
+        function aCurveFromTheWrongPointNamesItsLabel(testCase)
+            [m, eq] = testCase.brus();
+            br = phasecont.continuation(m, eq, Free = "b", Bounds = [0.5 3]);
+            h = br.points("H");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyMessage(@() phasecont.continuation(m, h, Type = "LP", ...
+                Free = ["a" "b"]), "phasecont:engine:badProblem", "START is an H point");
+        end
     end
 end
