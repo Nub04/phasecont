@@ -904,7 +904,17 @@ fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_del
             StmtKind::Global { .. } | StmtKind::Markov { .. } | StmtKind::Wiener { .. } => {
                 sim_span.get_or_insert(s.span);
             }
-            StmtKind::Unsupported { family, text } if *family != Unsupported::ActiveComment => {
+            // A boundary condition, an `options` file line and a `hom_bcs` line add no term
+            // to the equations: the reader has warned, and the model is built without them.
+            StmtKind::Unsupported { family, text }
+                if !matches!(
+                    family,
+                    Unsupported::ActiveComment
+                        | Unsupported::Boundary
+                        | Unsupported::OptionsFile
+                        | Unsupported::HomBcs
+                ) =>
+            {
                 let msg = format!("unsupported statement `{}`", text.trim());
                 errors.push(IrError::new(IrErrorKind::Unsupported, s.span, msg));
             }

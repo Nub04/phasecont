@@ -85,10 +85,19 @@ fn refuses_delay_with_call_span() {
 
 #[test]
 fn refuses_unsupported_statement() {
-    let src = "x'=-x\nbndry x-1\ndone\n";
+    let src = "x'=-x\nspecial s=conv(1,5,3,0,x)\ndone\n";
     let e = errs(src);
     assert!(e.iter().all(|e| e.kind == K::Unsupported), "{e:?}");
     assert_eq!(e.len(), 1);
+}
+
+#[test]
+fn lines_that_add_no_term_are_left_out() {
+    let plain = ir("x'=-x\ndone\n");
+    let with = ir("x'=-x\nbdry x-1\nbndry x'\noptions saved.opt\nhom_bcs 1\ndone\n");
+    assert_eq!(with.f.len(), plain.f.len());
+    assert_eq!(with.dag.len(), plain.dag.len());
+    assert_eq!(with.param_names, plain.param_names);
 }
 
 #[test]

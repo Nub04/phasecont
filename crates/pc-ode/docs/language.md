@@ -80,11 +80,12 @@ The first word of a line decides what the line is.
 | Wiener | `wiener w1,w2` | white noise | simulation only |
 | End | `done` | end of file | full |
 | Volterra | `volt` forms, `x(t)=...int...` | integral equation | unsupported, warning |
-| Boundary value | `bndry`, `bdry` | BVP conditions | unsupported, warning |
+| Boundary value | `bndry`, `bdry` | BVP conditions | unsupported, warning; adds no term, so the model runs without it |
 | DAE | `0=...`, `solv` | algebraic constraint | unsupported, warning |
-| Others | `special`, `export`, `options file`, `hom_bcs` | | unsupported, warning |
+| Others | `special`, `export` | | unsupported, warning |
+| Other lines | `options file`, `hom_bcs` | | unsupported, warning; adds no term, so the model runs without it |
 
-Unsupported statements stay in the AST as raw text, so the writer reproduces them.
+Unsupported statements stay in the AST as raw text, so the writer reproduces them. A `bdry` line, an `options` file line and a `hom_bcs` line add no term to the equations, so after their warning the model is built without them. XPPAUT 8.5.2 integrates such files (measured 2026-12-23). It reads an `options` file and applies its settings, which PhaseCont does not. The other unsupported statements may change the equations, and a model that holds one is refused.
 
 ### Lists
 

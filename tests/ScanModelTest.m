@@ -352,8 +352,9 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(height(row), 1);
             testCase.verifyEqual(row.Line, 3);
             testCase.verifySubstring(row.Message, "not supported");
-            % The engine does not lower a model with such a statement.
-            testCase.verifyEqual(R.Verdict, "refused");
+            % A boundary condition adds no term to the equations: the
+            % model runs without the line.
+            testCase.verifyEqual(R.Verdict, "warnings");
             testCase.verifyEqual(row.Tier, "warning");
         end
 

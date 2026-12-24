@@ -57,10 +57,10 @@ Parsing rules:
 | Global flags | `global -1 {u-.2} {m=.5*m}` | simulation only |
 | Markov, Wiener | `markov z 2`, `wiener w` | simulation only |
 | Delay | `delay(x,tau)` | accepted for a state and a delay time that is a number or a `par`, and used by `build_dde`, `phasecont.continuation` (equilibria, Hopf curves and periodic orbits from a Hopf point, Section 8s), `pc-cli dde-eq`, `dde-branch`, `dde-hopf`, `dde-lyap`, `dde-zh`, `dde-hh` and `dde-cycle` only (Sections 8d to 8m); other forms warn (ODE0054) |
-| Volterra, BVP | `volt`, `bdry` | warn; unsupported |
+| Volterra, BVP | `volt`, `bdry` | warn; unsupported. A `bdry` line adds no term to the equations, so the model is built without it |
 | DAEs | `0=...`, `solv` | warn; unsupported |
 | Output columns | `only x,y,aux1` | the `Output` table of a simulation (Section 11); continuation ignores it with a warning |
-| Other constructs | `special`, `export`, `options`, `shift`, `del_shft`, `sum(..)of(..)`, `hom_bcs` | warn; unsupported |
+| Other constructs | `special`, `export`, `options`, `shift`, `del_shft`, `sum(..)of(..)`, `hom_bcs` | warn; unsupported. An `options` file line and a `hom_bcs` line add no term, so the model is built without them |
 | End | `done` | full |
 
 **Expressions.**
@@ -88,7 +88,7 @@ Parsing rules:
 - Fixed quantities and user functions are inlined. Inline formula tables are tabulated when the model is lowered and read with linear interpolation.
 - Time `t` is a hidden parameter slot `p[n_p]`, so every entry keeps the same signature. The IR records whether the model is autonomous.
 - Every transcendental goes through one table of shims in `pc-ir`, backed by the `libm` crate. The interpreter, the DAG evaluator, the JIT and the AOT code all call the same functions.
-- `pc-ir` refuses simulation-only models, unsupported statements and any form of `delay` outside Section 8d with an error that points at the source. `build` refuses a model that uses `delay` at all; only `build_dde` accepts it. A DAG over 1,000,000 nodes is an error.
+- `pc-ir` leaves out the lines that add no term to the equations (boundary conditions, `options` file lines and `hom_bcs` lines, after their warning). It refuses simulation-only models, the other unsupported statements and any form of `delay` outside Section 8d with an error that points at the source. `build` refuses a model that uses `delay` at all; only `build_dde` accepts it. A DAG over 1,000,000 nodes is an error.
 
 **Derivatives produced by symbolic forward differentiation on the DAG.** Each one is a new DAG that goes through CSE again:
 - $f(u,\alpha)$
