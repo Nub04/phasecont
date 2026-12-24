@@ -412,4 +412,35 @@ mod tests {
         let n = FACTOR_COUNT.with(|c| c.get()) - before;
         println!("FACT pd: {n} factorizations over {} points", b.points.len());
     }
+
+    /// The bound that the test above only prints: a step costs a few factorizations of N,
+    /// about 5 to 6 on this run, and a change that factors far more often fails here.
+    #[test]
+    fn a_curve_run_bounds_its_factorizations() {
+        const BOUND_PER_POINT: usize = 8;
+        let mut m = model("pd_twist");
+        let o = Options {
+            max_newton: 15,
+            hmax: 0.05,
+            bounds: (0.1, 0.5),
+            ..Options::default()
+        };
+        let before = FACTOR_COUNT.with(|c| c.get());
+        let b = continue_pd_curve(
+            m.as_mut(),
+            &pd_start(0.04, 0.2, 40, 4),
+            &o,
+            &AtomicBool::new(false),
+            &mut |_| (),
+        )
+        .unwrap();
+        let n = FACTOR_COUNT.with(|c| c.get()) - before;
+        let points = b.points.len();
+        println!("FACT bound: {n} over {points}");
+        assert!(points > 3, "{points} points");
+        assert!(
+            n <= BOUND_PER_POINT * points,
+            "{n} factorizations over {points} points"
+        );
+    }
 }
