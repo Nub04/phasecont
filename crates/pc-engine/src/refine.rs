@@ -18,6 +18,7 @@ use crate::branch::{Branch, Options, SpecialPoint, StopReason};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::special_coefficient;
+use crate::palc::FLOOR;
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{Lu, eigenvalues, eigvec, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -576,13 +577,16 @@ fn norm_inf(v: &[f64]) -> f64 {
     })
 }
 
-/// Whether every |g_i| is at most `tol` times the size of row i of the `n` by `n` column-major
-/// matrix `jac`, the sum of the moduli of its entries, or `tol` where that sum is below 1. A
-/// matrix with `n` rows and more columns, such as [F_u F_alpha], works too.
-fn within_rows(g: &[f64], jac: &[f64], n: usize, tol: f64) -> bool {
+/// Whether every |g_i| is at most `tol` times the size of row i of the column-major matrix
+/// `jac` (the sum of the moduli of its entries, at least 1), or at the rounding floor of
+/// equation i, `FLOOR` times sum_j |J_ij z_j|. `jac` has `g.len()` rows and `z.len()` columns.
+fn within_rows(g: &[f64], jac: &[f64], z: &[f64], tol: f64) -> bool {
+    let n = g.len();
     g.iter().enumerate().all(|(i, v)| {
-        let row: f64 = jac.iter().skip(i).step_by(n).map(|a| a.abs()).sum();
-        v.abs() <= tol * row.max(1.0)
+        let entries = || jac.iter().skip(i).step_by(n);
+        let row: f64 = entries().map(|a| a.abs()).sum();
+        let terms: f64 = entries().zip(z).map(|(a, z)| (a * z).abs()).sum();
+        v.abs() <= (tol * row.max(1.0)).max(FLOOR * terms)
     })
 }
 
@@ -649,7 +653,7 @@ pub fn newton(
     // Jacobian, the one of the last step.
     if short {
         sys.residual(&z, &mut g)?;
-        if within_rows(&g, &jac, dim, opts.tol_f) {
+        if within_rows(&g, &jac, &z, opts.tol_f) {
             return Ok(NewtonResult { z, log });
         }
     }
@@ -765,7 +769,7 @@ fn solve_special(
     let mut off = None;
     if sp.label == "BP" {
         let f = ctx.f(&u_new)?;
-        if !within_rows(&f, &ctx.f_x(&u_new)?, n, opts.tol_f) {
+        if !within_rows(&f, &ctx.f_x(&u_new)?, &z[..n + 1], opts.tol_f) {
             off = Some(norm_inf(&f));
         }
     }

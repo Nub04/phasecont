@@ -10,7 +10,7 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
-use crate::palc::run_branch;
+use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::refine_specials;
 use pc_ir::EntryKind;
@@ -355,6 +355,8 @@ pub(crate) fn newton_equilibrium(
     let mut f = vec![0.0; n];
     let mut jac = vec![0.0; n * n];
     let mut res = f64::INFINITY;
+    // Whether the last step was at the rounding floor.
+    let mut small = false;
     // Largest |F| at the iterate before the last completed step; infinite before a step.
     let mut before = f64::INFINITY;
     // Largest |dx| of the last completed step and of the one before it; infinite before a step.
@@ -397,11 +399,16 @@ pub(crate) fn newton_equilibrium(
         }
         prev_step = last_step;
         last_step = dxn;
+        small = step_at_floor(&f, &u, opts.tol_x);
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
             return finite_state(u);
         }
+    }
+    // At a large state rounding error alone can fail both tests (SPEC section 5).
+    if small && residual_at_floor(&f, &jac, &u, opts.tol_f) {
+        return finite_state(u);
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,

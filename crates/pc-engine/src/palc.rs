@@ -74,6 +74,12 @@ pub(crate) fn correct(
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
     let mut dx = vec![0.0; n];
+    // The rounding floor needs the rows of the Jacobian, so it is for dense problems only.
+    let dense = p.jacobian_len() == (n - 1) * n;
+    // Whether the last step was at the floor, and the first iterate that was at it in both
+    // the step and the residual.
+    let mut small = false;
+    let mut floor_at = None;
     for it in 1..=opts.max_newton {
         if cancel.load(Ordering::Relaxed) {
             return Corrected::Stop(StopReason::Cancelled);
@@ -86,6 +92,9 @@ pub(crate) fn correct(
                 EngineError::NotFinite(_) => Corrected::Failed,
                 e => Corrected::Stop(classify(e)),
             };
+        }
+        if small && floor_at.is_none() && residual_at_floor(&f, &jac, &x, opts.tol_f) {
+            floor_at = Some(it - 1);
         }
         for i in 0..n - 1 {
             rhs[i] = -f[i];
@@ -113,6 +122,7 @@ pub(crate) fn correct(
         for i in 0..n {
             x[i] += dx[i];
         }
+        small = dense && step_at_floor(&dx, &x, opts.tol_x);
         if norm_inf(&dx) <= opts.tol_x {
             match p.residual(&x, &mut f) {
                 Ok(()) if norm_inf(&f) <= opts.tol_f => return Corrected::Done { x, iters: it },
@@ -122,7 +132,54 @@ pub(crate) fn correct(
             }
         }
     }
+    // Every iteration missed the test. At large states or parameters rounding error alone
+    // can do that, so the last iterate is accepted when it is at the rounding floor. The
+    // iteration count is that of the first iterate that was there, which keeps the step
+    // control of a run that converges.
+    if small {
+        match p.residual(&x, &mut f) {
+            Ok(()) if residual_at_floor(&f, &jac, &x, opts.tol_f) => {
+                let iters = floor_at.unwrap_or(opts.max_newton);
+                return Corrected::Done { x, iters };
+            }
+            Ok(()) => {}
+            Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+            Err(e) => return Corrected::Stop(classify(e)),
+        }
+    }
     Corrected::Failed
+}
+
+/// The rounding floor in units of `f64::EPSILON` times the size of a value or of the terms
+/// of an equation (SPEC section 5).
+pub(crate) const FLOOR: f64 = 16.0 * f64::EPSILON;
+
+/// Whether every |dx_i| is at most `tol_x` or at the rounding floor of the unknowns, `FLOOR`
+/// times the largest |x_j|. The rounding error of one large unknown reaches the step of every
+/// unknown that is coupled to it, also of one that is zero, so the size is not that of x_i
+/// alone.
+pub(crate) fn step_at_floor(dx: &[f64], x: &[f64], tol_x: f64) -> bool {
+    let tol = tol_x.max(FLOOR * norm_inf(x));
+    dx.iter().all(|d| d.abs() <= tol)
+}
+
+/// Whether every |f_i| is at most `tol_f` or at the rounding floor of equation i, whose terms
+/// have the size sum_j |J_ij x_j|. `jac` is column-major with `f.len()` rows and `x.len()`
+/// columns.
+pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -> bool {
+    let n = f.len();
+    f.iter().enumerate().all(|(i, v)| {
+        v.abs() <= tol_f || {
+            let terms: f64 = jac
+                .iter()
+                .skip(i)
+                .step_by(n)
+                .zip(x)
+                .map(|(a, x)| (a * x).abs())
+                .sum();
+            v.abs() <= FLOOR * terms
+        }
+    })
 }
 
 /// Unit tangent at `x` from the bordered system with the given border. Returns the
@@ -262,7 +319,8 @@ struct Landed {
 ///
 /// The best trial (smallest `|g|`) is kept. A trial with `|g| <= opts.tol_refine` ends the
 /// search. When no trial gets there, as when rounding noise in F holds alpha off the bound,
-/// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)`, and the caller warns. A
+/// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)` or `|g|` is at the
+/// rounding floor of the unknowns, and the caller warns. A
 /// corrector failure inside the landing returns `NewtonFailed`; it does not shrink `s`.
 #[allow(clippy::too_many_arguments)]
 fn land_on_bound(
@@ -321,7 +379,16 @@ fn land_on_bound(
         }
     }
     match best {
-        Some(l) if g(&l.x).abs() <= opts.tol_refine.max(opts.tol_x * (1.0 + bound.abs())) => Ok(l),
+        // The last term is the rounding floor of alpha where states or parameters are large.
+        Some(l)
+            if g(&l.x).abs()
+                <= opts
+                    .tol_refine
+                    .max(opts.tol_x * (1.0 + bound.abs()))
+                    .max(FLOOR * norm_inf(&l.x)) =>
+        {
+            Ok(l)
+        }
         Some(l) => Err(StopReason::Error(EngineError::NewtonFailed {
             iters: opts.max_locate,
             residual: g(&l.x).abs(),
