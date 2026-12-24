@@ -13,6 +13,7 @@ use crate::normal::attach_map_coefficients;
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::{broken_branch_point, refine_specials};
+use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -277,27 +278,45 @@ impl Problem for EpProblem<'_> {
         )
     }
 
-    /// A PD or NS bracket of a map is noise when the same number of multipliers (pairs for
-    /// NS), at least one, sits at the bifurcation value at both ends of the step, and the
-    /// product of the other factors keeps its sign. Otherwise another one crosses there.
-    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    /// The multipliers of a map (pairs for NS) that sit at the bifurcation value of the test
+    /// up to rounding.
+    fn sitting_factors(&self, i: usize, eigs: &[(f64, f64)]) -> usize {
         if !self.map {
-            return false;
+            return 0;
         }
-        let split = |mu: &[(f64, f64)]| match i {
-            0 => Some(split_factors(
-                mu.iter().map(|m| (m.0 + 1.0, m.1)),
-                SITTING_TOL,
-            )),
-            1 => Some(split_factors(pair_factors(mu), SITTING_TOL)),
-            _ => None,
-        };
-        match (split(a), split(b)) {
-            (Some((na, ra)), Some((nb, rb))) => {
-                na > 0 && na == nb && ((ra > 0.0 && rb > 0.0) || (ra < 0.0 && rb < 0.0))
-            }
-            _ => false,
+        split_factors(map_factors(i, eigs).into_iter(), SITTING_TOL).0
+    }
+
+    fn codim2_without(&self, i: usize, eigs: &[(f64, f64)], m: usize) -> (f64, f64) {
+        sign_log_without(&map_factors(i, eigs), m)
+    }
+
+    /// An NS point is judged by the pair nearest to 1 among those that do not sit there.
+    fn codim2_label_without(
+        &self,
+        i: usize,
+        eigs: &[(f64, f64)],
+        m: usize,
+    ) -> Option<&'static str> {
+        if i != 1 || m == 0 {
+            return self.codim2_label(i, eigs);
         }
+        // The pairs (j, k) in the order of `pair_factors`.
+        let pairs: Vec<(usize, usize)> = (0..eigs.len())
+            .flat_map(|j| (j + 1..eigs.len()).map(move |k| (j, k)))
+            .collect();
+        let at = *by_modulus(&map_factors(i, eigs)).get(m)?;
+        let (j, k) = pairs[at];
+        nearest_pair_is_complex(&[eigs[j], eigs[k]]).then_some("NS")
+    }
+}
+
+/// The factors of codim-2 test `i` of a map: `mu + 1` for PD, `mu_j mu_k - 1` for NS.
+fn map_factors(i: usize, mu: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    match i {
+        0 => mu.iter().map(|m| (m.0 + 1.0, m.1)).collect(),
+        1 => pair_factors(mu).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -716,40 +735,57 @@ mod tests {
         assert_eq!(model.jac_p, 2);
     }
 
+    /// The signs of test `i` at both ends of a step without the factors that sit at both.
+    fn rest(ep: &EpProblem, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> (usize, f64, f64) {
+        let m = ep.sitting_factors(i, a).min(ep.sitting_factors(i, b));
+        (
+            m,
+            ep.codim2_without(i, a, m).0,
+            ep.codim2_without(i, b, m).0,
+        )
+    }
+
     #[test]
-    fn a_bracket_from_a_held_multiplier_alone_is_noise() {
+    fn a_held_multiplier_is_left_out_of_the_test() {
         let mut model = Counting { jac_u: 0, jac_p: 0 };
         let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
         let held = (-1.0 + 2e-16, 0.0);
         let a = [held, (-0.9, 0.0)];
         let b = [(-1.0 - 2e-16, 0.0), (-0.95, 0.0)];
-        // Off the residual of a map nothing is noise.
-        assert!(!ep.noise_bracket(0, &a, &b));
+        // Off the residual of a map nothing is left out.
+        assert_eq!(rest(&ep, 0, &a, &b).0, 0);
         ep.map = true;
-        assert!(ep.noise_bracket(0, &a, &b));
-        // Another multiplier crosses -1 in the same step.
-        assert!(!ep.noise_bracket(0, &a, &[held, (-1.1, 0.0)]));
-        // The number that sits differs between the ends.
-        assert!(!ep.noise_bracket(0, &a, &[(-1.0 - 1e-9, 0.0), (-0.95, 0.0)]));
-        assert!(!ep.noise_bracket(0, &a, &[held, (-1.0, 0.0)]));
+        // The other multiplier stays on one side of -1.
+        assert_eq!(rest(&ep, 0, &a, &b), (1, 1.0, 1.0));
+        // It crosses -1 in the same step.
+        assert_eq!(rest(&ep, 0, &a, &[held, (-1.1, 0.0)]), (1, 1.0, -1.0));
+        // The number that sits differs between the ends: the fewer count.
+        let c = [(-1.0 - 1e-9, 0.0), (-0.95, 0.0)];
+        assert_eq!(rest(&ep, 0, &a, &c).0, 0);
+        assert_eq!(rest(&ep, 0, &a, &[held, (-1.0, 0.0)]).0, 1);
         // Nothing sits.
-        assert!(!ep.noise_bracket(0, &[(-0.9, 0.0)], &[(-1.1, 0.0)]));
+        assert_eq!(rest(&ep, 0, &[(-0.9, 0.0)], &[(-1.1, 0.0)]).0, 0);
     }
 
     #[test]
-    fn a_bracket_from_a_held_neutral_pair_alone_is_noise() {
+    fn a_held_neutral_pair_is_left_out_of_the_test_and_of_the_label() {
         let mut model = Counting { jac_u: 0, jac_p: 0 };
         let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
         ep.map = true;
         // A pair on the unit circle and a second pair of modulus `r`.
         let at = |r: f64| [(0.6, 0.8), (0.6, -0.8), (0.0, r), (0.0, -r)];
-        assert!(ep.noise_bracket(1, &at(0.9), &at(0.95)));
+        let (m, x, y) = rest(&ep, 1, &at(0.9), &at(0.95));
+        assert_eq!((m, x), (1, y));
         // The second pair leaves the circle in the same step.
-        assert!(!ep.noise_bracket(1, &at(0.9), &at(1.1)));
+        let (m, x, y) = rest(&ep, 1, &at(0.9), &at(1.1));
+        assert_eq!((m, x), (1, -y));
+        assert_eq!(ep.codim2_label_without(1, &at(1.0 + 1e-9), 1), Some("NS"));
+        // Beside the held pair a real pair with product 1 is a neutral saddle.
+        let saddle = [(0.6, 0.8), (0.6, -0.8), (2.0, 0.0), (0.5, 0.0)];
+        assert_eq!(ep.codim2_label_without(1, &saddle, 1), None);
         // No pair sits.
-        let free = |r: f64| [(0.0, r), (0.0, -r)];
-        assert!(!ep.noise_bracket(1, &free(0.9), &free(1.1)));
+        assert_eq!(rest(&ep, 1, &[(0.0, 0.9), (0.0, -0.9)], &at(0.9)).0, 0);
         // Other tests of the problem have no such rule.
-        assert!(!ep.noise_bracket(2, &at(0.9), &at(0.95)));
+        assert_eq!(rest(&ep, 2, &at(0.9), &at(0.95)).0, 0);
     }
 }

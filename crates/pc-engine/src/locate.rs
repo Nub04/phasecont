@@ -120,6 +120,8 @@ enum Score<'a> {
     /// `Problem::codim2_scaled` in units of 2^(500 k) with this k, for a long product whose
     /// stored value at an end of the step underflowed.
     Product(i32),
+    /// `Problem::codim2_without` this many factors, against this log modulus.
+    Without(f64, usize),
 }
 
 /// The value of test `t` that `how` names, at the point `x` with these stored values.
@@ -139,6 +141,7 @@ fn score(
         Score::Product(k0) => p
             .codim2_scaled(t - 3, x, eigs)
             .map_or(f64::NAN, |(m, k)| times_two_500(m, k - k0)),
+        Score::Without(l, held) => tests_fn::over_reference(p.codim2_without(t - 3, eigs, held), l),
     }
 }
 
@@ -170,20 +173,28 @@ fn same_sign(a: f64, b: f64) -> bool {
     (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0)
 }
 
+/// What a test of a step is taken without, since it stays zero along the whole step.
+#[derive(Clone, Copy)]
+struct Without<'a> {
+    /// Pairs of eigenvalues that sum to zero there (test H).
+    pairs: &'a [Pair],
+    /// The number of factors of a codim-2 long product that sit at zero there.
+    factors: usize,
+}
+
 /// Label of a zero of test `t` at a point with these eigenvalues; `None` for a zero of
 /// psi_H that has no pair behind it. Tests 0..3 are the equilibrium tests; `3 + i` is codim-2
-/// test `i` of the problem, which names it. A zero of psi_H is judged without the `sitting`
-/// pairs.
-fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<&'static str> {
+/// test `i` of the problem, which names it. Both are judged without what `left` names.
+fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> Option<&'static str> {
     match t {
         LP => Some("LP"),
         BP => Some(p.bp_label().unwrap_or("BP")),
-        H => match classify_h_zero_without(eigs, sitting) {
+        H => match classify_h_zero_without(eigs, left.pairs) {
             HopfZero::Hopf => Some("H"),
             HopfZero::NeutralSaddle => Some("NSA"),
             HopfZero::NoPair => None,
         },
-        _ => p.codim2_label(t - 3, eigs),
+        _ => p.codim2_label_without(t - 3, eigs, left.factors),
     }
 }
 
@@ -534,6 +545,29 @@ fn detect_inner(
                 Score::Hopf(la, sitting),
             )
         };
+        // The same for a factor of a long product that sits at zero at both ends: it leaves
+        // the product exactly 0 or of the sign of rounding.
+        let held = if t >= 3 && !a.is_nan() && !b.is_nan() {
+            p.sitting_factors(t - 3, &pk.eigenvalues)
+                .min(p.sitting_factors(t - 3, &pk1.eigenvalues))
+        } else {
+            0
+        };
+        let (a, b, how) = if held == 0 {
+            (a, b, how)
+        } else {
+            let (sa, la) = p.codim2_without(t - 3, &pk.eigenvalues, held);
+            let end = p.codim2_without(t - 3, &pk1.eigenvalues, held);
+            (
+                sa,
+                tests_fn::over_reference(end, la),
+                Score::Without(la, held),
+            )
+        };
+        let without = Without {
+            pairs: sitting,
+            factors: held,
+        };
         // Where the Jacobian stays singular the sign of psi_BP is that of rounding.
         if t == BP
             && (opposite(a, b) || a == 0.0 || b == 0.0)
@@ -554,21 +588,16 @@ fn detect_inner(
         // coefficient of a model that has none is zero on the whole curve.
         // A problem can refuse a codim-2 bracket by its values (`Problem::crossing_ok`), which
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
-        // index and is not asked about the LP, BP and H slots. `Problem::noise_bracket` does the
-        // same from the eigenvalues at both ends.
+        // index and is not asked about the LP, BP and H slots.
         let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
-        if t >= 3
-            && bracket
-            && (!p.crossing_ok(t - 3, stored.0, stored.1)
-                || p.noise_bracket(t - 3, &pk.eigenvalues, &pk1.eigenvalues))
-        {
+        if t >= 3 && bracket && !p.crossing_ok(t - 3, stored.0, stored.1) {
             continue;
         }
         if k == 0
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label(&*p, t, &pk.eigenvalues, sitting)
+            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -577,7 +606,7 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label(&*p, t, &pk1.eigenvalues, sitting) {
+            if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
@@ -591,12 +620,12 @@ fn detect_inner(
                 ((a, b), how)
             };
             match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
-                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, sitting) {
+                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, without) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
                             refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
-                                .filter(|r| label(&*p, t, &r.eigenvalues, sitting) == Some(l))
+                                .filter(|r| label(&*p, t, &r.eigenvalues, without) == Some(l))
                         } else {
                             None
                         };
@@ -617,7 +646,7 @@ fn detect_inner(
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
                     None if t >= 3 => {}
-                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, sitting),
+                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
                 },
                 // A codim-2 value at the start of at most `POLE_TOL` times the value at the
                 // second point is a zero at the start by the same measure the pole guard
@@ -625,13 +654,13 @@ fn detect_inner(
                 // label, as it does for an exact zero. Rounding decides which side of zero
                 // such a value falls on, and only a sign change reaches this arm.
                 None if k == 0 && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
-                    if let Some(l) = label(&*p, t, &pk.eigenvalues, sitting) {
+                    if let Some(l) = label(&*p, t, &pk.eigenvalues, without) {
                         found.push((0.0, special(l, 0, pk.clone())));
                     }
                 }
                 // No point was located, so the end of the step is the nearest guide to
                 // which kind of zero (H or NSA) was being looked for.
-                None => warn(warnings, &*p, t, &pk1.eigenvalues, k, sitting),
+                None => warn(warnings, &*p, t, &pk1.eigenvalues, k, without),
             }
         }
     }
@@ -651,11 +680,11 @@ fn slot_name(p: &dyn Problem, t: usize) -> &'static str {
     }
 }
 
-fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], sitting: &[Pair]) -> &'static str {
+fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> &'static str {
     if t >= 3 {
         slot_name(p, t)
     } else {
-        label(p, t, eigs, sitting).unwrap_or_else(|| slot_name(p, t))
+        label(p, t, eigs, left).unwrap_or_else(|| slot_name(p, t))
     }
 }
 
@@ -665,9 +694,9 @@ fn warn(
     t: usize,
     eigs: &[(f64, f64)],
     k: usize,
-    sitting: &[Pair],
+    left: Without,
 ) {
-    let name = test_name(p, t, eigs, sitting);
+    let name = test_name(p, t, eigs, left);
     warnings.push(format!(
         "could not locate {name} between points {k} and {}",
         k + 1

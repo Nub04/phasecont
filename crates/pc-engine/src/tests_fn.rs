@@ -156,6 +156,33 @@ pub(crate) fn psi_h_relative(eigs: &[(f64, f64)], log_ref: f64) -> f64 {
     over_reference(product_sign_log(eigs, &[]), log_ref)
 }
 
+/// The indices of `factors` from the smallest modulus to the largest.
+pub(crate) fn by_modulus(factors: &[(f64, f64)]) -> Vec<usize> {
+    let size: Vec<f64> = factors.iter().map(|f| f.0.hypot(f.1)).collect();
+    let mut order: Vec<usize> = (0..factors.len()).collect();
+    order.sort_by(|&i, &j| size[i].total_cmp(&size[j]));
+    order
+}
+
+/// Sign and log modulus of the product of `factors` without the `m` of smallest modulus, as
+/// `psi_h_without` gives them.
+pub(crate) fn sign_log_without(factors: &[(f64, f64)], m: usize) -> (f64, f64) {
+    let (mut ur, mut ui, mut log) = (1.0_f64, 0.0_f64, 0.0_f64);
+    for &i in by_modulus(factors).iter().skip(m) {
+        let (fr, fi) = factors[i];
+        let size = fr.hypot(fi);
+        if size == 0.0 {
+            return (0.0, f64::NEG_INFINITY);
+        }
+        (ur, ui) = (
+            ur * (fr / size) - ui * (fi / size),
+            ur * (fi / size) + ui * (fr / size),
+        );
+        log += size.ln();
+    }
+    (if ur < 0.0 { -1.0 } else { 1.0 }, log)
+}
+
 /// The value `sign exp(log - log_ref)` of `psi_h_relative`.
 pub(crate) fn over_reference((sign, log): (f64, f64), log_ref: f64) -> f64 {
     if sign == 0.0 {

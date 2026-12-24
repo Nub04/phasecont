@@ -5,7 +5,7 @@
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
-use pc_engine::{Branch, EpSetup, Evaluator, ModelEval, Options, build, continue_ep};
+use pc_engine::{Branch, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, build, continue_ep};
 use pc_ode::{MapLoader, SourceMap, load};
 use std::sync::atomic::AtomicBool;
 
@@ -173,6 +173,115 @@ fn a_branch_point_stays_where_the_rows_differ_in_size_or_the_units_are_slow() {
             bp.len() == 1 && (bp[0].1 - 1.0).abs() < 1e-6,
             "{case}: {bp:?}"
         );
+    }
+}
+
+/// The labels and values of a map run with PD and NS kept.
+fn flips_and_tori(b: &Branch) -> Vec<(String, f64)> {
+    specials(b)
+        .into_iter()
+        .filter(|s| s.0 == "PD" || s.0 == "NS")
+        .collect()
+}
+
+fn one(b: &Branch, label: &str, alpha: f64, case: &str) {
+    let got = flips_and_tori(b);
+    assert!(
+        got.len() == 1 && got[0].0 == label && (got[0].1 - alpha).abs() < 1e-6,
+        "{case}: {got:?}, want {label} at {alpha}; {:?}",
+        b.warnings
+    );
+}
+
+#[test]
+fn a_flip_is_found_beside_a_multiplier_that_stays_at_minus_one() {
+    // x = 0 of the logistic map has its multiplier at -1 where r = -1, and the other fixed
+    // point 1 - 1/r at r = 3. The second block is -x for every r.
+    let plain = "par r=2.5\n\
+         z(t+1)=r*z*(1-z)\n\
+         x(t+1)=-x\n\
+         init z=0.6\n\
+         done\n";
+    // The same two blocks in the coordinates u = z + 2 x, v = z + 3 x.
+    let mixed = "par r=2.5\n\
+         z=3*u-2*v\n\
+         x=v-u\n\
+         u(t+1)=r*z*(1-z)-2*x\n\
+         v(t+1)=r*z*(1-z)-3*x\n\
+         init u=0.6, v=0.6\n\
+         done\n";
+    for (case, src, u0, hmax) in [
+        ("plain", plain, [0.6, 0.0], 0.1),
+        ("mixed, h 0.03", mixed, [0.6, 0.6], 0.03),
+        ("mixed, h 0.05", mixed, [0.6, 0.6], 0.05),
+        ("mixed, h 0.1", mixed, [0.6, 0.6], 0.1),
+    ] {
+        let mut m = model(src);
+        let mut g = MapAsRoot::new(m.as_mut());
+        let setup = EpSetup::new(0, vec![2.5], u0.to_vec());
+        let o = Options {
+            h0: hmax,
+            hmax,
+            ..opts(2.5, 3.5)
+        };
+        let b = continue_ep(&mut g, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        one(&b, "PD", 3.0, case);
+    }
+}
+
+#[test]
+fn a_torus_point_is_found_beside_a_pair_that_stays_on_the_circle() {
+    // The delayed logistic map has its NS point at r = 2; multipliers of product 1 for
+    // every r sit beside it.
+    for (case, block) in [
+        ("2 and 0.5", "p(t+1)=2*p\nq(t+1)=0.5*q"),
+        ("3 and 1/3", "p(t+1)=3*p\nq(t+1)=q/3"),
+        (
+            "rotation by 1",
+            "p(t+1)=cos(1)*p-sin(1)*q\nq(t+1)=sin(1)*p+cos(1)*q",
+        ),
+    ] {
+        let src = format!(
+            "par r=1.5\n\
+             x(t+1)=r*x*(1-y)\n\
+             y(t+1)=x\n\
+             {block}\n\
+             done\n"
+        );
+        let mut m = model(&src);
+        let mut g = MapAsRoot::new(m.as_mut());
+        let setup = EpSetup::new(0, vec![1.5], vec![1.0 / 3.0, 1.0 / 3.0, 0.0, 0.0]);
+        let o = opts(1.5, 2.3);
+        let b = continue_ep(&mut g, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        one(&b, "NS", 2.0, case);
+    }
+}
+
+#[test]
+fn a_start_on_a_flip_or_torus_point_of_a_map_does_not_report_it_again() {
+    let cases = [
+        (
+            "par r=2.5\nx(t+1)=r*x*(1-x)\ndone\n",
+            3.0,
+            vec![2.0 / 3.0],
+            3.3,
+        ),
+        (
+            "par r=1.5\nx(t+1)=r*x*(1-y)\ny(t+1)=x\ndone\n",
+            2.0,
+            vec![0.5, 0.5],
+            2.3,
+        ),
+    ];
+    for (src, r0, u0, hi) in cases {
+        let mut m = model(src);
+        let mut g = MapAsRoot::new(m.as_mut());
+        let mut setup = EpSetup::new(0, vec![r0], u0);
+        setup.start_is_special = true;
+        let o = opts(1.2, hi);
+        let b = continue_ep(&mut g, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert!(b.points.len() > 3, "{r0}");
+        assert!(flips_and_tori(&b).is_empty(), "{r0}: {:?}", specials(&b));
     }
 }
 
