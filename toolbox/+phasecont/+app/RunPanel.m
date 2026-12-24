@@ -490,19 +490,8 @@ classdef RunPanel < handle
                 args = [args, {"Free", char(obj.Free)}];
             end
             args = [args, {"Direction", obj.directionValue()}];
-            lo = strtrim(string(obj.Ui.From.Value));
-            hi = strtrim(string(obj.Ui.To.Value));
-            if lo ~= "" || hi ~= ""
-                if lo == "" || hi == ""
-                    error("phasecont:app:badOption", ...
-                        "Enter both bounds, From and To, or neither.");
-                end
-                bounds = [obj.number(lo, "From") obj.number(hi, "To")];
-                if bounds(1) >= bounds(2)
-                    error("phasecont:model:badOption", ...
-                        "From must be smaller than To, but From is %.15g and To is %.15g.", ...
-                        bounds(1), bounds(2));
-                end
+            bounds = obj.boundsTyped();
+            if ~isempty(bounds)
                 args = [args, {"Bounds", bounds}];
             end
             steps = strtrim(string(obj.Ui.Steps.Value));
@@ -1396,7 +1385,29 @@ classdef RunPanel < handle
                 startArg = call{2};
                 extra = [{"Switch", char(obj.Pending.Switch)}, ...
                     phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value))];
-                args = phasecont.app.RunPanel.mergePairs(call(3:end), extra);
+                % From, To, Direction and Steps show the values of the call;
+                % what was typed there since then goes into it.
+                args = call(3:end);
+                now = obj.boxTexts();
+                was = obj.Pending.Boxes;
+                if any(now(1:2) ~= was(1:2))
+                    args = dropPair(args, "Bounds");
+                    bounds = obj.boundsTyped();
+                    if ~isempty(bounds)
+                        args = [args, {"Bounds", bounds}];
+                    end
+                end
+                if now(3) ~= was(3)
+                    args = phasecont.app.RunPanel.mergePairs(args, ...
+                        {"Direction", obj.directionValue()});
+                end
+                if now(4) ~= was(4)
+                    args = dropPair(args, "MaxSteps");
+                    if now(4) ~= ""
+                        args = [args, {"MaxSteps", obj.number(now(4), "Steps")}];
+                    end
+                end
+                args = phasecont.app.RunPanel.mergePairs(args, extra);
                 return
             end
             args = obj.options();
@@ -1446,6 +1457,32 @@ classdef RunPanel < handle
             else
                 text = "There is no seed. Pick a row of the Points list or a labeled point of the diagram, or type a State.";
             end
+        end
+
+        function bounds = boundsTyped(obj)
+            % [From To] of the boxes, or empty when both are empty.
+            bounds = [];
+            lo = strtrim(string(obj.Ui.From.Value));
+            hi = strtrim(string(obj.Ui.To.Value));
+            if lo == "" && hi == ""
+                return
+            end
+            if lo == "" || hi == ""
+                error("phasecont:app:badOption", ...
+                    "Enter both bounds, From and To, or neither.");
+            end
+            bounds = [obj.number(lo, "From") obj.number(hi, "To")];
+            if bounds(1) >= bounds(2)
+                error("phasecont:model:badOption", ...
+                    "From must be smaller than To, but From is %.15g and To is %.15g.", ...
+                    bounds(1), bounds(2));
+            end
+        end
+
+        function texts = boxTexts(obj)
+            % From, To, Direction and Steps as the boxes hold them.
+            texts = strtrim([string(obj.Ui.From.Value), string(obj.Ui.To.Value), ...
+                string(obj.Ui.Direction.Value), string(obj.Ui.Steps.Value)]);
         end
 
         function checkSeed(obj)
@@ -2668,8 +2705,9 @@ classdef RunPanel < handle
                 count = sum(string({br.Specials(1:hit.Special).Label}) == label);
                 obj.clearStart();
                 obj.Pending = struct("Call", {call}, "Switch", label + count, ...
-                    "Branch", hit.Branch);
+                    "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4));
                 obj.fillFromCall(call);
+                obj.Pending.Boxes = obj.boxTexts();
                 obj.Ui.Switch.Value = char(label + count);
                 obj.offerTypes(types);
                 obj.showSeed();
@@ -2814,6 +2852,10 @@ classdef RunPanel < handle
             names = string(args(1:2:end));
             vals = args(2:2:end);
             more = strings(1, 0);
+            % What the call does not name shows as its default.
+            obj.setBounds([]);
+            obj.setSteps([]);
+            obj.setDirection(1);
             for k = 1:numel(names)
                 v = vals{k};
                 switch lower(names(k))
@@ -2901,6 +2943,12 @@ for r = 1:numel(first)
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), x(rows), y(rows), rows(:));
 end
+end
+
+function args = dropPair(args, name)
+% ARGS without the Name, Value pair NAME.
+at = 2 * find(strcmpi(string(args(1:2:end)), name)) - 1;
+args([at, at + 1]) = [];
 end
 
 function text = stopAdvice(br)

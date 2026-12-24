@@ -1,0 +1,168 @@
+classdef StudioRunDecisionsTest < matlab.unittest.TestCase
+    % The Run tab, the diagram and the LaTeX tab as the owner decided on
+    % 2026-12-23: the Diagram button, the Run settings of a session, the
+    % marks and the key of the diagram, warnings, clicks, questions before
+    % something is lost and delay runs. The windows are hidden unless a test
+    % is about a question, which only a shown window asks.
+
+    properties (Constant)
+        % A Hopf point at mu = 0.
+        Hopf = "par mu=-0.5" + newline + "x'=mu*x-y-x*(x^2+y^2)" + newline + ...
+            "y'=x+mu*y-y*(x^2+y^2)" + newline + "init x=0.1,y=0" + newline + "done" + newline
+        % Two delay states with a Hopf point at a = pi/2.
+        Wright = "par a=1, tau=1" + newline + "x'=-a*delay(x,tau)" + newline + ...
+            "y'=-y" + newline + "init x=0.1,y=0" + newline + "done" + newline
+        % An LP point at b1 = 0 and a Hopf point at b1 = -0.25 for b2 = 0.5.
+        Bt = "par b1=-1,b2=0.5" + newline + "x'=y" + newline + ...
+            "y'=b1+b2*y+x^2+x*y" + newline + "init x=-1,y=0" + newline + "done" + newline
+        % A period doubling at r = 3.
+        Logistic = "par r=2.5" + newline + "x(t+1)=r*x*(1-x)" + newline + ...
+            "init x=0.6" + newline + "done" + newline
+        % Side branches x = +-sqrt(r) from the branch point at r = 0.
+        Pitchfork = "par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0" + ...
+            newline + "done" + newline
+        Eight = "par a=1,b=1,c=1,d=1,e=1,f=1,g=1,h=1" + newline + ...
+            "x'=a+b+c+d-x" + newline + "y'=e+f+g+h-y" + newline + "done" + newline
+        VdP = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(1-x^2)*y-x" + ...
+            newline + "init x=0.5,y=0" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text, visible)
+            if nargin < 3
+                visible = "off";
+            end
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = visible, Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function press(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function runNow(testCase, st)
+            st.Runner.start();
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function diagram(testCase, st)
+            testCase.press(st, "pc-slider-diagram-1");
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function [b, j] = special(testCase, r, label)
+            for b = 1:numel(r.Branches)
+                j = find(string({r.Branches{b}.Specials.Label}) == label, 1);
+                if ~isempty(j)
+                    return
+                end
+            end
+            testCase.assertFail("no " + label + " point");
+        end
+
+        function v = option(~, args, name)
+            v = [];
+            for k = 3:2:numel(args)
+                if strcmpi(string(args{k}), name)
+                    v = args{k+1};
+                end
+            end
+        end
+
+        function st = hopfDiagram(testCase, visible)
+            if nargin < 2
+                visible = "off";
+            end
+            st = testCase.open(testCase.Hopf, visible);
+            testCase.diagram(st);
+            testCase.assertNumElements(st.Runner.Branches, 2);
+        end
+
+        function st = delayBranch(testCase)
+            st = testCase.open(testCase.Wright);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("a");
+            r.setBounds([1 2]);
+            r.setRoots(20, -1);
+            testCase.runNow(st);
+        end
+
+        function resize(~, st, w, h)
+            p = st.Figure.Position;
+            st.Figure.Position = [p(1) p(2) w h];
+            st.applyLayout();
+        end
+
+        function st = document(testCase, visible)
+            st = testCase.open(testCase.Hopf, visible);
+            st.show("LaTeX");
+        end
+    end
+
+    methods (Test)
+        % ---- faults of the second look ----
+
+        function theBoxesOfABranchPointRunAreUsed(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            r = st.Runner;
+            r.setState(0);
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            [b, j] = testCase.special(r, "BP");
+            % Nothing changed by hand: the call of the branch, and the switch.
+            r.pickSpecial(b, j);
+            testCase.runNow(st);
+            testCase.verifyEqual(testCase.option(r.LastCall, "Bounds"), [-1 1]);
+            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), 1);
+            testCase.assertNumElements(r.Branches, 3, st.Status);
+            testCase.verifyEqual(max(r.Branches{3}.Alpha), 1, AbsTol = 1e-8);
+            % What is typed after the click goes into the run.
+            r.pickSpecial(b, j);
+            r.setBounds([-1 0.5]);
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 5, st.Status);
+            testCase.verifyEqual(max(r.Branches{5}.Alpha), 0.5, AbsTol = 1e-8);
+            r.pickSpecial(b, j);
+            r.setDirection(-1);
+            testCase.runNow(st);
+            testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), -1);
+        end
+
+    end
+
+    methods
+        function pressText(testCase, st, text)
+            b = findobj(st.Panels.LaTeX, "Type", "uibutton", "Text", text);
+            testCase.assertNumElements(b, 1, text);
+            b.ButtonPushedFcn(b, struct());
+        end
+    end
+end
+
+function deleteIf(files)
+for f = files
+    if isfile(f)
+        delete(f);
+    end
+end
+end
