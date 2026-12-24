@@ -46,7 +46,8 @@ classdef PhasePlane < handle
     % the plane only), and saveSession writes them again with the runs. A
     % session file also holds each view setting that differs from how the
     % model opens (T, direction, axes, window, arrows, nullclines,
-    % parameters, slice; the z axis of a 3D view is not kept). The button
+    % parameters, slice, slider rows, Max steps, click mode; the z axis of
+    % a 3D view is not kept). The button
     % Open asks first when the diagram has branches that are in no saved
     % session; openSession does not ask.
     %
@@ -351,6 +352,8 @@ classdef PhasePlane < handle
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
         DragFrom = []
+        % The slider rows of a session file, until the strip is there.
+        SessionRows = []
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
@@ -608,6 +611,7 @@ classdef PhasePlane < handle
             if owns
                 % A session shows its own cases; openModel keeps those
                 % of the window.
+                app.takeSessionRows();
                 app.takeCases(appFields);
             end
             app.openTimeTab();
@@ -1167,7 +1171,8 @@ classdef PhasePlane < handle
             % SAVESESSION(APP, FILE) saves the model and every item the
             % app holds as a session file. The view settings that differ
             % from those the model opens with are saved too (T, Direction,
-            % window, axes, arrows, nullclines, parameters, slice). The z axis
+            % window, axes, arrows, nullclines, parameters, slice, slider
+            % rows, Max steps, click mode). The z axis
             % of a 3D view is not kept.
             arguments
                 app (1,1) phasecont.app.PhasePlane
@@ -1228,6 +1233,7 @@ classdef PhasePlane < handle
             end
             app.Studio.setModel(app.Model);
             app.resetToModel();
+            app.SessionRows = [];
             app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
                 struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();
@@ -1238,6 +1244,7 @@ classdef PhasePlane < handle
             app.handBranches(file);
             app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
+            app.takeSessionRows();
             app.takeCases(phasecont.internal.sessionCodec.readApp(file));
             app.checkOrbits(false);
             app.openTimeTab();
@@ -1335,7 +1342,8 @@ classdef PhasePlane < handle
             % What Reset goes back to.
             app.Opened = struct("Params", app.Params, "Slice", app.Slice, "T", app.T, ...
                 "Direction", app.Direction, "Window", app.Window, ...
-                "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates);
+                "Pair", [app.XIndex app.YIndex], "Coordinates", app.Coordinates, ...
+                "MaxSteps", app.MaxSteps);
         end
 
         function init = modelStart(app)
@@ -2483,6 +2491,14 @@ classdef PhasePlane < handle
 
         % ---- the side column ----
 
+        function takeSessionRows(app)
+            % The slider rows of the session file that was just read.
+            if ~isempty(app.SessionRows) && ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.setRows(app.SessionRows);
+            end
+            app.SessionRows = [];
+        end
+
         function P = orbitAxesPoints(app, P)
             % Model states (2-by-K, in the order of the variables) as points
             % of the axes.
@@ -3109,7 +3125,8 @@ classdef PhasePlane < handle
             % stops the file from opening. The z axis is not one of them.
             plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
-            for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice"]
+            for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice" ...
+                    "sliders" "maxSteps" "clickMode"]
                 if ~isfield(f, key)
                     continue
                 end
@@ -3137,6 +3154,35 @@ classdef PhasePlane < handle
             vars = reshape(m.Variables, 1, []);
             v = f.(key);
             switch key
+                case "maxSteps"
+                    ok = isnumeric(v) && isscalar(v) && isreal(v) && v >= 1 && v <= flintmax && v == fix(v);
+                    if ok && v ~= app.DefaultMaxSteps
+                        app.MaxSteps = double(v);
+                    end
+                case "clickMode"
+                    ok = isTextField(v) && any(string(v) == ["Integrate" "Equilibrium"]);
+                    if ok
+                        app.ClickMode = string(v);
+                    end
+                case "sliders"
+                    % One object per row: what it moves and its range.
+                    known = ["p:" + reshape(m.Parameters, 1, []), "s:" + vars, "t"];
+                    ok = isstruct(v) && ~isempty(v) && numel(v) <= 3 ...
+                        && all(isfield(v, ["target" "from" "to"]));
+                    codes = strings(1, 0);
+                    ranges = zeros(0, 2);
+                    for k = 1:numel(v) * ok
+                        r = [givenOrNaN(v(k).from), givenOrNaN(v(k).to)];
+                        ok = ok && isTextField(v(k).target) && any(known == string(v(k).target)) ...
+                            && (all(isnan(r)) || (all(isfinite(r)) && r(1) < r(2)));
+                        if ok
+                            codes(end+1) = string(v(k).target); %#ok<AGROW>
+                            ranges(end+1, :) = r; %#ok<AGROW>
+                        end
+                    end
+                    if ok
+                        app.SessionRows = struct("Codes", codes, "Ranges", ranges);
+                    end
                 case "x"
                     if ~plain
                         return
@@ -3242,6 +3288,20 @@ classdef PhasePlane < handle
             end
             if app.NullclinesOn
                 f.nullclines = true;
+            end
+            if ~isempty(app.MaxSteps)
+                f.maxSteps = app.MaxSteps;
+            end
+            if app.ClickMode ~= "Integrate"
+                f.clickMode = char(app.ClickMode);
+            end
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                init = app.modelStart();
+                rows = app.Sliders.rows();
+                if ~isequaln(rows, app.Sliders.openedRows(init(1)))
+                    f.sliders = struct("target", cellstr(rows.Codes).', ...
+                        "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
+                end
             end
             if ~isequal(app.Params, m.ParameterValues)
                 f.parameters = struct("names", {cellstr(reshape(m.Parameters, 1, []))}, ...
@@ -5616,7 +5676,7 @@ classdef PhasePlane < handle
             app.Params = o.Params;
             app.Slice = o.Slice;
             app.T = o.T;
-            app.MaxSteps = [];
+            app.MaxSteps = o.MaxSteps;
             app.Direction = o.Direction;
             app.Moved = [];
             app.Items = cell(1, 0);
@@ -7139,6 +7199,14 @@ end
 function v = givenOrZero(v)
 % The center of a default window: 0 for a value that is not given.
 v(isnan(v)) = 0;
+end
+
+function v = givenOrNaN(v)
+% V as one number: NaN where a session file holds null or no number.
+if ~(isnumeric(v) && isreal(v) && isscalar(v))
+    v = NaN;
+end
+v = double(v);
 end
 
 function r = paddedRange(v)

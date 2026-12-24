@@ -196,5 +196,64 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyEmpty(other.casesToSave());
         end
 
+        % ---- slider ranges, Max steps and click mode in a session ----
+
+        function aDefaultPlaneWritesNoSettings(testCase)
+            [~, st] = testCase.shown("par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            st.saveSession(testCase.file("plain"));
+            testCase.verifyEmpty(phasecont.internal.sessionCodec.readApp(testCase.file("plain")));
+        end
+
+        function aSessionKeepsSliderRangesMaxStepsAndClickMode(testCase)
+            text = "par a=1,b=2" + newline + "x'=a-x" + newline + "y'=b-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline;
+            [p, st] = testCase.shown(text);
+            testCase.enter(st, "pc-slider-from-1", -7);
+            testCase.enter(st, "pc-slider-to-1", 9);
+            testCase.push(st, "pc-slider-add");
+            testCase.push(st, "pc-slider-add");
+            testCase.enter(st, "pc-slider-target-2", 't');
+            testCase.enter(st, "pc-slider-from-2", 2);
+            testCase.enter(st, "pc-slider-to-2", 30);
+            testCase.enter(st, "pc-slider-target-3", 's:y');
+            p.editMaxSteps(5000);
+            p.setClickMode("Equilibrium");
+            st.saveSession(testCase.file("set"));
+            [~, other] = testCase.shown(text);
+            other.openSession(testCase.file("set"));
+            q = other.Plane;
+            testCase.verifyEqual(q.MaxSteps, 5000);
+            testCase.verifyEqual(q.ClickMode, "Equilibrium");
+            testCase.verifyEqual(string(testCase.one(other, "pc-max-steps").Value), "5000");
+            testCase.verifyEqual(testCase.one(other, "pc-slider-from-1").Value, -7);
+            testCase.verifyEqual(testCase.one(other, "pc-slider-to-1").Value, 9);
+            testCase.verifyEqual(string(testCase.one(other, "pc-slider-target-2").Value), "t");
+            testCase.verifyEqual(testCase.one(other, "pc-slider-to-2").Value, 30);
+            testCase.verifyEqual(string(testCase.one(other, "pc-slider-target-3").Value), "s:y");
+            other.saveSession(testCase.file("twice"));
+            testCase.verifyEqual(fileread(testCase.file("twice")), fileread(testCase.file("set")));
+            % The constructor reads the file the same way.
+            r = phasecont.app.PhasePlane(testCase.file("set"), Visible = "off");
+            testCase.addTeardown(@() delete(r));
+            testCase.verifyEqual(r.MaxSteps, 5000);
+            testCase.verifyEqual(r.ClickMode, "Equilibrium");
+        end
+
+        function settingsOfASessionThatDoNotFitAreLeftOut(testCase)
+            text = "par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline;
+            [~, st] = testCase.shown(text);
+            st.saveSession(testCase.file("bad"));
+            phasecont.internal.sessionCodec.appendApp(testCase.file("bad"), ...
+                struct("sliders", "wide", "maxSteps", -3, "clickMode", "Jump"));
+            [~, other] = testCase.shown(text);
+            other.openSession(testCase.file("bad"));
+            q = other.Plane;
+            testCase.verifyEmpty(q.MaxSteps);
+            testCase.verifyEqual(q.ClickMode, "Integrate");
+            testCase.verifySubstring(strjoin(q.Notes, " "), "sliders, maxSteps, clickMode");
+        end
+
     end
 end

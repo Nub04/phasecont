@@ -123,6 +123,19 @@ classdef SliderStrip < handle
             end
         end
 
+        function s = openedRows(obj, first)
+            % The rows of a window that has just opened the model, as rows()
+            % gives them: one row on the first target, over the range of the
+            % model's own value. FIRST is the initial value of the first
+            % state, for a model without parameters.
+            codes = obj.targets();
+            v = first;
+            if startsWith(codes(1), "p:")
+                v = obj.Model.ParameterValues(1);
+            end
+            s = struct("Codes", codes(1), "Ranges", obj.rangeFor(codes(1), v));
+        end
+
         function reopen(obj)
             % Each row gets the range that the value of now would open with
             % (the button Reset, after the values are back).
