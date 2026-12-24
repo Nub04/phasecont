@@ -306,6 +306,15 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:import:unsupported", ["delay" "fromEquations" ".ode file"]);
         end
 
+        function aPackageFunctionSaysThatPackagesAreNotRead(testCase)
+            mkdir(fullfile(testCase.Dir, "+ckpk"));
+            testCase.write(fullfile("+ckpk", "fpk.m"), ...
+                ["function dx = fpk(t, x)", "dx = -x;", "end", ""]);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(testCase.Dir));
+            testCase.says(@() phasecont.Model.fromFunction(@ckpk.fpk, Init = 0.5), ...
+                "phasecont:import:unsupported", ["ckpk.fpk" "Package functions"]);
+        end
+
     end
 end
 
