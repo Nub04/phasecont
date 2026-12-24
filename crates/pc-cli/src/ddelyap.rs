@@ -9,7 +9,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pc_engine::{DdeLyapunov, DdeLyapunov2, Evaluator, build_dde, dde_lyapunov, dde_lyapunov2};
+use pc_engine::{
+    DdeLyapunov, DdeLyapunov2, Evaluator, build_dde, dde_kernel_in_doubt, dde_lyapunov,
+    dde_lyapunov2,
+};
 use serde_json::{Value, json};
 
 use crate::ddeeq::{BAD_PROBLEM, check_keys, engine_error, load_dde, number, required, to_stderr};
@@ -92,6 +95,17 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return engine_error(&e, &shown.to_string()),
     };
+    // SPEC 8g refuses such a pair, but its test misses some, and then l1 is printed.
+    if matches!(
+        dde_kernel_in_doubt(&mut model, &problem.x0, &params, problem.omega),
+        Ok(true)
+    ) {
+        to_stderr(
+            "pc-cli: warning: the pair i omega occurs 2 or more times (Delta(i omega) vanishes \
+             in 2 or more directions), so l1 is not defined: the value printed depends on the \
+             order of the equations\n",
+        );
+    }
     let mut text = value.to_string();
     text.push('\n');
     out(&text, 0)
