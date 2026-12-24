@@ -199,6 +199,10 @@ pub(super) fn refine(
 }
 
 /// The matching of [`refine`]. Both lists hold their complex values in exact conjugate pairs.
+///
+/// The multiplier closest to 1 is the trivial one, whose value is known. Where it has no
+/// partner, it takes the Gauss value that is left and closer to 1, so that a sharp orbit, on
+/// which the two methods differ by more than [`REFINE_DISTANCE`], does not report the worse one.
 fn take_partners(all: &mut [(f64, f64)], gauss: &[(f64, f64)]) {
     let size = |z: (f64, f64)| z.0.hypot(z.1);
     // The reals and the upper halves of the pairs, the largest modulus first.
@@ -206,6 +210,9 @@ fn take_partners(all: &mut [(f64, f64)], gauss: &[(f64, f64)]) {
         .filter(|&i| all[i].1 >= 0.0 && size(all[i]) > REFINE_FLOOR)
         .collect();
     order.sort_by(|&i, &j| size(all[j]).total_cmp(&size(all[i])));
+    let off = |z: (f64, f64)| (z.0 - 1.0).hypot(z.1);
+    let trivial = (0..all.len()).min_by(|&i, &j| off(all[i]).total_cmp(&off(all[j])));
+    let mut paired = false;
     let mut used = vec![0_u64; gauss.len().div_ceil(64)];
     for i in order {
         let z = all[i];
@@ -218,11 +225,21 @@ fn take_partners(all: &mut [(f64, f64)], gauss: &[(f64, f64)]) {
             continue;
         };
         used[k >> 6] |= 1 << (k & 63);
+        paired |= trivial == Some(i);
         if z.1 > 0.0
             && let Some(j) = all.iter().position(|&w| w == (z.0, -z.1))
         {
             all[j] = (gauss[k].0, -gauss[k].1);
         }
+        all[i] = gauss[k];
+    }
+    let real = |z: (f64, f64)| z.1 == 0.0;
+    if let Some(i) = trivial.filter(|&i| !paired && real(all[i]) && size(all[i]) > REFINE_FLOOR)
+        && let Some(k) = (0..gauss.len())
+            .filter(|&k| used[k >> 6] & (1 << (k & 63)) == 0 && real(gauss[k]))
+            .min_by(|&k, &l| off(gauss[k]).total_cmp(&off(gauss[l])))
+        && off(gauss[k]) < off(all[i])
+    {
         all[i] = gauss[k];
     }
 }
@@ -951,6 +968,31 @@ mod tests {
         // 0.2 has no partner within 5 %, 0.009 is below the floor, and -0.4 is real.
         want.extend([(0.2, 0.0), (0.009, 0.0), (-0.4, 0.0)]);
         assert_eq!(all, want);
+    }
+
+    /// The multiplier closest to 1 is the trivial one. Where it has no partner close to it, it
+    /// takes the Gauss value that is closer to 1. No other value does.
+    #[test]
+    fn a_trivial_multiplier_without_a_partner_takes_the_value_closer_to_one() {
+        let rest = [(-4e-9, 1e-10), (-4e-9, -1e-10)];
+        let after = |radau: (f64, f64), gauss: &[(f64, f64)]| {
+            let mut all = vec![radau, rest[0], rest[1]];
+            take_partners(&mut all, gauss);
+            assert_eq!(all[1..], rest, "{gauss:?}");
+            all[0]
+        };
+        assert_eq!(after((1.917, 0.0), &[(0.949, 0.0)]), (0.949, 0.0));
+        assert_eq!(after((1.02, 0.0), &[(0.9, 0.0), (0.3, 0.0)]), (1.02, 0.0));
+        // One with a partner keeps the partner, though another value is closer to 1.
+        assert_eq!(
+            after((1.03, 0.0), &[(1.031, 0.0), (0.999_999, 0.0)]),
+            (1.031, 0.0)
+        );
+        assert_eq!(after((1.0, 0.5), &[(1.0, 0.0)]), (1.0, 0.5));
+        // Without a trivial multiplier above the floor nothing takes a value near 1.
+        let mut all = vec![(1e-9, 0.0), (1e-10, 0.0)];
+        take_partners(&mut all, &[(0.95, 0.0)]);
+        assert_eq!(all, [(1e-9, 0.0), (1e-10, 0.0)]);
     }
 
     #[test]
