@@ -1281,7 +1281,10 @@ classdef PhasePlane < handle
                     VerticalAlignment = src.YLabel.VerticalAlignment);
             end
             title(ax, src.Title.String);
-            grid(ax, "on");
+            % The window switches the Cartesian grid off under a guide grid.
+            ax.XGrid = src.XGrid;
+            ax.YGrid = src.YGrid;
+            ax.ZGrid = src.ZGrid;
             hold(ax, "off");
             % A legend is not a child of the axes, and the key of the window
             % stays there: name the copied nullclines.

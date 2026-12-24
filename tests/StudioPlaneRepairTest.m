@@ -557,6 +557,17 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(lg.Interpreter), "none");
         end
 
+        function aPopOutKeepsTheGridOfTheWindow(testCase)
+            [~, p] = testCase.open(testCase.Three);
+            p.setZAxis("z");
+            p.setGrid("cylindrical");
+            f = p.popOut();
+            testCase.addTeardown(@() delete(f));
+            ax = findall(f, "Type", "axes");
+            testCase.verifyEqual([ax.XGrid ax.YGrid ax.ZGrid], [p.Axes.XGrid p.Axes.YGrid p.Axes.ZGrid]);
+            testCase.verifyEqual(string(ax.XGrid), "off");
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
