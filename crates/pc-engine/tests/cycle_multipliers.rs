@@ -8,8 +8,8 @@ mod common;
 
 use common::load_in;
 use pc_engine::{
-    Branch, CollocationBasis, CycleStart, Evaluator, HopfStart, ModelEval, Options, Point, build,
-    continue_cycle,
+    Branch, CollocationBasis, CycleSetup, CycleStart, Evaluator, HopfStart, ModelEval, Options,
+    Point, build, continue_cycle,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -381,4 +381,56 @@ fn a_determinant_past_the_largest_number_gives_no_multiplier() {
         );
     }
     assert!(past > 5, "{past}");
+}
+
+/// The determinant by Liouville's formula is not accurate where the model has a kink: a
+/// quadrature over an interval with a jump of the trace is off by percents. Such a model
+/// keeps the multipliers of the monodromy matrix. The exact multiplier 0.221674 is from a
+/// fine integration.
+#[test]
+fn a_model_with_a_kink_keeps_the_multipliers_of_its_monodromy_matrix() {
+    let mut m = model("lienard_kink");
+    let f = |u: [f64; 2]| {
+        let x = u[0];
+        [u[1] - 0.5 * (x - (x + 1.0).abs() + (x - 1.0).abs()), -x]
+    };
+    let step = |u: [f64; 2], h: f64| {
+        let at = |k: [f64; 2], c: f64| [u[0] + c * k[0], u[1] + c * k[1]];
+        let k1 = f(u);
+        let k2 = f(at(k1, h / 2.0));
+        let k3 = f(at(k2, h / 2.0));
+        let k4 = f(at(k3, h));
+        [
+            u[0] + h / 6.0 * (k1[0] + 2.0 * k2[0] + 2.0 * k3[0] + k4[0]),
+            u[1] + h / 6.0 * (k1[1] + 2.0 * k2[1] + 2.0 * k3[1] + k4[1]),
+        ]
+    };
+    // One period, 6.351996..., from a point of the cycle on the positive x axis.
+    let (ntst, ncol, period) = (20, 4, 6.351_996_3);
+    let mut u = [2.0, 0.0];
+    for _ in 0..200_000 {
+        u = step(u, 1e-3);
+    }
+    while !(u[1] > 0.0 && step(u, 1e-4)[1] <= 0.0) {
+        u = step(u, 1e-4);
+    }
+    let points = ntst * ncol;
+    let mut profile = Vec::new();
+    for _ in 0..=points {
+        profile.extend_from_slice(&u);
+        for _ in 0..1000 {
+            u = step(u, period / (points * 1000) as f64);
+        }
+    }
+    let start = CycleStart::Orbit(CycleSetup::new(0, vec![0.5], ntst, ncol, profile, period));
+    let opts = Options {
+        bounds: (0.3, 1.0),
+        hmax: 0.1,
+        max_steps: 3,
+        ..Options::default()
+    };
+    let b = cycle(m.as_mut(), start, &opts);
+    let p = &b.points[0];
+    let nontrivial = p.eigenvalues.iter().fold(1.0_f64, |v, e| v.min(e.0));
+    assert!((nontrivial - 0.221674).abs() < 3e-3, "{:?}", p.eigenvalues);
 }

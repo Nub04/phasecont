@@ -1,0 +1,5 @@
+# Lienard cycle with a piecewise linear damping: f' jumps at x = -1 and x = 1
+par mu=0.5
+x'=y-mu*(x-abs(x+1)+abs(x-1))
+y'=-x
+done

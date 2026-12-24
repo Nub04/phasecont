@@ -13,12 +13,24 @@ const MOD: u8 = 1 << 3;
 const FLR: u8 = 1 << 4;
 const CEIL: u8 = 1 << 5;
 const COMPARISON: u8 = 1 << 6;
+/// An `abs`, `min` or `max`. It does not jump, so `scan` does not give it.
+const KINK: u8 = 1 << 7;
 const NAMES: [&str; 7] = ["if", "sign", "heav", "mod", "flr", "ceil", "a comparison"];
 
 /// The kinds of jumping operations in the right-hand side of `ir`, one bit each, whose
 /// argument reads a state or one of the parameters `free`, so that it can cross a switching
 /// value during a run that moves only those. A switch on a constant cannot.
 pub(crate) fn scan(ir: &IrModel, free: &[usize]) -> u8 {
+    walk(ir, free) & !KINK
+}
+
+/// Whether the right-hand side of `ir` has a kink whose argument can move, as for `scan`.
+pub(crate) fn kinks(ir: &IrModel, free: &[usize]) -> bool {
+    walk(ir, free) & KINK != 0
+}
+
+/// The bits of `scan` and `KINK`.
+fn walk(ir: &IrModel, free: &[usize]) -> u8 {
     // Bit i of `formals`: some call passes a value that moves as argument i (every
     // position above 62 shares bit 63). Bodies read their formals by position, so the walk
     // is repeated until no call adds a position; a recursion counter stays still.
@@ -86,6 +98,8 @@ fn pass(ir: &IrModel, free: &[usize], formals: u64) -> (u8, u64) {
             Op::Call1(Fn1::Floor, a) if moves(a) => FLR,
             Op::Call1(Fn1::Ceil, a) if moves(a) => CEIL,
             Op::Call2(Fn2::Mod, ..) if any => MOD,
+            Op::Call1(Fn1::Abs, a) if moves(a) => KINK,
+            Op::Call2(Fn2::Min | Fn2::Max, ..) if any => KINK,
             Op::Cmp(..) | Op::And(..) | Op::Or(..) | Op::Not(_) if any => COMPARISON,
             _ => 0,
         };

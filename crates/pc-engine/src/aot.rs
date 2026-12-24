@@ -300,6 +300,12 @@ impl ModelEval for AotEval {
             .map_or(0, |ir| crate::jumps::scan(ir, free))
     }
 
+    fn kinks(&self, free: &[usize]) -> bool {
+        self.ir
+            .as_ref()
+            .is_some_and(|ir| crate::jumps::kinks(ir, free))
+    }
+
     fn n_p(&self) -> usize {
         self.n_p
     }

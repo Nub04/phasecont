@@ -63,6 +63,12 @@ pub trait ModelEval {
     fn jumps(&self, _free: &[usize]) -> u8 {
         0
     }
+
+    /// Whether the right-hand side has a kink, as of `abs`, `min` or `max`, that a run which
+    /// moves the parameters `free` can cross.
+    fn kinks(&self, _free: &[usize]) -> bool {
+        false
+    }
 }
 
 /// The checks of [`ModelEval::eval_jac_p_cols`] on its arguments.
@@ -166,6 +172,10 @@ impl ModelEval for CompiledModel {
     fn jumps(&self, free: &[usize]) -> u8 {
         jumps::scan(self.ir(), free)
     }
+
+    fn kinks(&self, free: &[usize]) -> bool {
+        jumps::kinks(self.ir(), free)
+    }
 }
 
 /// [`Fallback`] with the sizes it was built for, so that lengths can be checked here
@@ -189,6 +199,10 @@ impl ModelEval for FallbackEval {
 
     fn jumps(&self, free: &[usize]) -> u8 {
         jumps::scan(&self.ir, free)
+    }
+
+    fn kinks(&self, free: &[usize]) -> bool {
+        jumps::kinks(&self.ir, free)
     }
 
     fn n_p(&self) -> usize {
