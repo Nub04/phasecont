@@ -495,3 +495,29 @@ fn a_branch_point_stays_where_the_states_are_in_small_units() {
         }
     }
 }
+
+#[test]
+fn a_hopf_point_at_the_start_stays_beside_a_pair_that_always_sums_to_zero() {
+    // Two Hopf normal forms in rotated coordinates: the pair +-0.9 i of the second stays on
+    // the axis along the branch in b1, and the first crosses it at the start, b1 = 0.
+    let src = include_str!("models/hh_rot.ode");
+    let rest = [
+        0.0, 2.0, 0.9, -0.8, 0.3, 1.7, -0.4, 0.6, 0.5, -1.1, 0.2, 0.7, -0.5, 1.1, 0.4,
+    ];
+    for direction in [1.0, -1.0] {
+        let o = Options {
+            h0: 0.05,
+            hmax: 0.2,
+            max_steps: 150,
+            direction,
+            ..opts(-2.0, 2.0)
+        };
+        let b = flow(src, 0.0, None, &rest, &o);
+        let h: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "H").collect();
+        assert!(
+            h.len() == 1 && h[0].1.abs() < 1e-12,
+            "direction {direction}: {h:?}; {:?}",
+            b.warnings
+        );
+    }
+}

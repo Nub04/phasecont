@@ -652,6 +652,21 @@ fn detect_inner(
         if t >= 3 && bracket && !p.crossing_ok(t - 3, stored.0, stored.1) {
             continue;
         }
+        // A run that starts on a Hopf point leaves psi_H at the rounding level of the crossing
+        // pair there. Without the sitting pairs that value is not noise all along the step, so
+        // it is the point, on either side of zero. With the sitting pairs in it such a value
+        // was exactly 0 or was noise, so only steps with sitting pairs come here.
+        if k == 0
+            && t == H
+            && !sitting.is_empty()
+            && a != 0.0
+            && b != 0.0
+            && a.abs() <= ROUND_END * b.abs()
+            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+        {
+            found.push((0.0, special(l, 0, pk.clone())));
+            continue;
+        }
         if k == 0
             && a == 0.0
             && !b.is_nan()
