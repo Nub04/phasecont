@@ -213,3 +213,95 @@ fn a_zero_hopf_point_on_a_curve_gives_no_warning_about_gh() {
     assert_eq!(labels, ["GH", "ZH"], "{:?}", b.warnings);
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
+
+#[test]
+fn a_curve_starts_at_a_large_frequency() {
+    // x' = -a x(t - tau) - b x has the Hopf point omega cot(omega tau) = -b,
+    // a sin(omega tau) = omega. A delay of 1 ms in seconds gives omega near 1600.
+    let src = "par a=1500, b=100, tau=0.001\nx'=-a*delay(x,tau)-b*x\ndone\n";
+    let (a, omega) = (1_635.055_392_596_559_2, 1_631.994_527_214_8);
+    let mut o = opts(50.0, (50.0, 300.0));
+    o.h0 = 1.0;
+    let b = curve(src, [0, 1], &[a, 100.0, 0.001], &[0.0], omega, &o, false);
+    assert!(b.points.len() > 5, "{} {:?}", b.points.len(), b.stop);
+    assert!(matches!(b.stop, StopReason::Bounds), "{:?}", b.stop);
+    for p in &b.points {
+        let [a, bb] = p.alpha;
+        let w = p.omega.expect("omega");
+        assert!((w / (w * 0.001).tan() + bb).abs() < 1e-7 * w);
+        assert!((a * (w * 0.001).sin() - w).abs() < 1e-7 * w);
+        assert!((p.kappa - w * w).abs() <= 1e-9 * w * w);
+    }
+}
+
+#[test]
+fn a_curve_runs_in_another_unit_of_time() {
+    // Hutchinson has the Hopf curve r tau = pi/2 with omega = r.
+    let src = "par r=1.5, tau=1\nx'=r*x*(1-delay(x,tau))\ndone\n";
+    for alpha in [1e3, 1e6] {
+        let mut o = opts(0.05 * alpha, (0.5 / alpha, 3.0 / alpha));
+        o.h0 = 0.01 * alpha;
+        o.hmin = 1e-8;
+        // At 1e6 the rounding of r is above the default tol_x, which the corrector of a
+        // curve reads as it is.
+        if alpha > 1e3 {
+            (o.tol_x, o.tol_f) = (1e-8, 1e-7);
+        }
+        let b = curve(
+            src,
+            [0, 1],
+            &[1.57 * alpha, 1.0 / alpha],
+            &[1.001],
+            1.57 * alpha,
+            &o,
+            false,
+        );
+        assert!(b.points.len() > 10, "alpha {alpha:e}: {:?}", b.stop);
+        assert!(
+            matches!(b.stop, StopReason::Bounds),
+            "alpha {alpha:e}: {:?}",
+            b.stop
+        );
+        for p in &b.points {
+            let [r, tau] = p.alpha;
+            assert!(
+                (r * tau - FRAC_PI_2).abs() < 1e-7,
+                "alpha {alpha:e}: {r} {tau}"
+            );
+            assert!((p.omega.unwrap() - r).abs() < 1e-7 * r, "alpha {alpha:e}");
+        }
+    }
+}
+
+#[test]
+fn a_curve_that_stops_at_a_large_state_says_why() {
+    // x = K: one rounding of the state is above the default tol_x.
+    let src = "par r=1.5, tau=1, k=1e8\nx'=r*x*(1-delay(x,tau)/k)\ndone\n";
+    let setup = DdeHopfSetup {
+        free: [0, 1],
+        params: vec![1.57, 1.0, 1e8],
+        x0: vec![1.001e8],
+        omega: 1.57,
+    };
+    let mut o = opts(0.05, (0.5, 3.0));
+    o.max_steps = 20;
+    let run = |o: &Options| {
+        dde_continue_hopf(&mut model(src), &setup, o, &AtomicBool::new(false)).unwrap()
+    };
+    let b = run(&o);
+    let said = b.warnings.iter().any(|w| w.contains("raise tol_x"));
+    assert!(
+        b.points.len() > 10 || said,
+        "{} points, {:?}",
+        b.points.len(),
+        b.warnings
+    );
+    (o.tol_x, o.tol_f) = (1e-7, 1e-7);
+    let b = run(&o);
+    assert!(
+        b.points.len() > 10,
+        "{} points, {:?}",
+        b.points.len(),
+        b.warnings
+    );
+}
