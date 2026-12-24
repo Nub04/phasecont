@@ -10,6 +10,7 @@ const XPPAUT_DROPS: Code = Code(82);
 const LINE_BREAK_CHAR: Code = Code(83);
 const POWER_AFTER_CMP: Code = Code(84);
 const BLANK_IN_TOKEN: Code = Code(12);
+const TABLE_OF_STATE: Code = Code(87);
 
 fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
     let mut map = SourceMap::new();
@@ -504,4 +505,61 @@ fn a_spaced_option_that_xppaut_drops_gets_one_warning() {
         "{}",
         d.message
     );
+}
+
+// --- a table that reads a state (G_COMBOS-6) -------------------------
+
+/// XPPAUT 8.5.2 fills the table once too: with the initial value when the `init` line comes
+/// before the table, and with 0 when it comes after it.
+#[test]
+fn a_table_that_reads_a_state_warns_once_for_each_table() {
+    let head = "x'=1-h(x)\ny'=1-y\ninit y=3\n";
+    for (lines, through) in [
+        ("table h % 3 -2 2 y*t\n", None),
+        ("a=2*y\ntable h % 3 -2 2 a*t\n", Some("`a`")),
+        ("f(u)=u*y\ntable h % 3 -2 2 f(t)\n", Some("`f`")),
+        ("f(u)=u*y\na=f(2)\ntable h % 3 -2 2 a*t\n", Some("`a`")),
+    ] {
+        let src = format!("{lines}{head}done\n");
+        let d = one(&src, TABLE_OF_STATE);
+        assert_eq!(d.severity, Severity::Warning);
+        for part in ["`h`", "`y`", "initial value", "function"] {
+            assert!(d.message.contains(part), "{lines:?}: {}", d.message);
+        }
+        match through {
+            None => assert_eq!(&src[d.span.start()..d.span.end()], "y", "{lines:?}"),
+            Some(name) => assert!(d.message.contains(name), "{lines:?}: {}", d.message),
+        }
+    }
+    // Two tables that share a fixed quantity, and a table that reads another table.
+    let src = format!("a=2*y\ntable h % 3 -2 2 a*t\ntable g % 3 -2 2 a+t\n{head}done\n");
+    let all = diags(&src);
+    let named: Vec<bool> = all
+        .iter()
+        .filter(|d| d.code == TABLE_OF_STATE)
+        .map(|d| d.message.contains("`g`") || d.message.contains("`h`"))
+        .collect();
+    assert_eq!(named, [true, true], "{all:#?}");
+    let src = format!("table h % 3 -2 2 y*t\ntable g % 3 -2 2 h(t)\n{head}done\n");
+    let all = diags(&src);
+    assert_eq!(
+        all.iter().filter(|d| d.code == TABLE_OF_STATE).count(),
+        2,
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_table_that_reads_no_state_stays_silent() {
+    for lines in [
+        "table h % 3 -2 2 sin(t)\n",
+        // The formal hides the state of the same name.
+        "f(y)=y^2\ntable h % 3 -2 2 f(t)\n",
+        "number c=3\ntable h % 3 -2 2 c*t\n",
+    ] {
+        without(
+            &format!("{lines}x'=1-h(x)\ny'=1-y\ninit y=3\ndone\n"),
+            TABLE_OF_STATE,
+        );
+    }
 }

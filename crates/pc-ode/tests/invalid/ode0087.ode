@@ -1,0 +1,5 @@
+# ODE0087 a table formula reads a state, so the table keeps its initial value
+table h % 3 -2 2 y*t
+x'=1-h(x)
+y'=1-y
+init y=3

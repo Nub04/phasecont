@@ -22,6 +22,7 @@
 //! dropped by `expand` would have declared ([`Model::suppressed`]) are not
 //! reported as undefined.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::{BinaryOp, Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
@@ -82,6 +83,11 @@ pub const ONLY_DROPPED: Code = Code(77);
 /// An `argK` in a function body that the function does not declare, with `K`
 /// up to the parameter count. PhaseCont reads argument `K`; XPPAUT 8.2.2 stops.
 pub const POSITIONAL_ARG: Code = Code(78);
+/// A table whose formula reads a state. The table is filled once, from the initial values.
+pub const TABLE_OF_STATE: Code = Code(87);
+
+/// The names an expression uses, each with its symbol.
+type Uses<'e> = Vec<(&'e Ident, usize)>;
 
 /// Longest name XPPAUT 8.0 keeps whole.
 const XPP_NAME_LEN: usize = 10;
@@ -281,6 +287,8 @@ pub(crate) fn check_counted(model: &Model) -> (ModelInfo, Vec<Diagnostic>, usize
     c.check_only();
     c.at(None);
     c.report_graph();
+    c.report_tables_of_states();
+    c.at(None);
     c.report_long_names();
     c.add_collapse_notes();
     let (mut diags, dropped) = c.diags.finish();
@@ -1561,6 +1569,123 @@ impl<'a> Checker<'a> {
         }
         self.edges = edges;
         self.at(None);
+    }
+
+    /// The names that `e` uses in the scope `owner`, each with its symbol, in the order of
+    /// the text.
+    fn uses<'e>(&self, e: &'e Expr, owner: Owner<'a>, out: &mut Uses<'e>) {
+        let mut add = |id: &'e Ident| {
+            let hidden = id.index.is_some()
+                || Self::is_param(id.key(), owner)
+                || (builtin(id.key()).is_some() && !self.own_name(id.key()));
+            if !hidden && let Some(s) = self.lookup(id.key()) {
+                out.push((id, s));
+            }
+        };
+        match e {
+            Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => {}
+            Expr::Name(id) => add(id),
+            Expr::Unary { operand, .. } => self.uses(operand, owner, out),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.uses(lhs, owner, out);
+                self.uses(rhs, owner, out);
+            }
+            Expr::If {
+                cond, then, else_, ..
+            } => {
+                self.uses(cond, owner, out);
+                self.uses(then, owner, out);
+                self.uses(else_, owner, out);
+            }
+            Expr::Call { name, args, .. } => {
+                add(name);
+                for a in args {
+                    self.uses(a, owner, out);
+                }
+            }
+        }
+    }
+
+    /// Warns about each table whose formula reads a state, directly or through a fixed
+    /// quantity, a function or another table: the table is filled once and does not follow the
+    /// state. XPPAUT 8.5.2 fills it once as well, with 0 when the `init` line of the state
+    /// comes after the table (measured 2026-12-24).
+    ///
+    /// Every formula is walked once, however many tables reach it, and nothing recurses along
+    /// a chain of definitions, so a long chain costs neither time nor stack.
+    fn report_tables_of_states(&mut self) {
+        let model = self.model;
+        let mut tables: Vec<(usize, &Ident, Uses)> = Vec::new();
+        for (i, stmt) in model.statements.iter().enumerate() {
+            if let StmtKind::Table { name, rhs, .. } = &stmt.kind
+                && name.index.is_none()
+            {
+                let mut used = Vec::new();
+                self.uses(rhs, Owner::Formula, &mut used);
+                tables.push((i, name, used));
+            }
+        }
+        // What the tables reach: for each symbol its users, and the states among them.
+        let mut todo: Vec<usize> = tables
+            .iter()
+            .flat_map(|t| t.2.iter().map(|u| u.1))
+            .collect();
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut users: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut states: Vec<usize> = Vec::new();
+        while let Some(s) = todo.pop() {
+            if !seen.insert(s) {
+                continue;
+            }
+            let (rhs, owner) = match &model.statements[self.symbols[s].stmt].kind {
+                _ if matches!(self.symbols[s].kind, SymbolKind::State(_)) => {
+                    states.push(s);
+                    continue;
+                }
+                StmtKind::Fixed { rhs, .. } | StmtKind::Table { rhs, .. } => (rhs, Owner::Formula),
+                StmtKind::Function { params, rhs, .. } => (rhs, Owner::Function(None, params)),
+                _ => continue,
+            };
+            let mut used = Vec::new();
+            self.uses(rhs, owner, &mut used);
+            for (_, w) in used {
+                users.entry(w).or_default().push(s);
+                todo.push(w);
+            }
+        }
+        // The state that each of them reads; the first one declared when there are several.
+        states.sort_unstable();
+        let mut reads: HashMap<usize, usize> = HashMap::new();
+        for &state in &states {
+            let mut todo = vec![state];
+            while let Some(s) = todo.pop() {
+                if let Entry::Vacant(slot) = reads.entry(s) {
+                    slot.insert(state);
+                    todo.extend(users.get(&s).into_iter().flatten());
+                }
+            }
+        }
+        for (i, name, used) in tables {
+            let Some((id, state)) = used.iter().find_map(|&(id, s)| Some((id, *reads.get(&s)?)))
+            else {
+                continue;
+            };
+            let y = self.symbols[state].name.text.to_string();
+            let through = if *id.key() == *self.symbols[state].name.key() {
+                String::new()
+            } else {
+                format!(" through `{}`", id.text)
+            };
+            let message = format!(
+                "the formula of table `{}` reads the state `{y}`{through}, but a table is filled \
+                 only once, with the initial value of `{y}`, and does not follow it; write a \
+                 function instead when the value must follow `{y}`",
+                name.text
+            );
+            let notes = self.declared_note(state);
+            self.at(Some(i));
+            self.report(TABLE_OF_STATE, id.span, message, notes);
+        }
     }
 
     /// Portability warning for names longer than XPPAUT 8.0 keeps. XPPAUT

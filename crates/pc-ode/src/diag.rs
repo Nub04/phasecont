@@ -509,6 +509,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "an entry of an `@` line that is not an option, dropped",
     ),
+    // Tables (`check.rs`).
+    (
+        Code(87),
+        Severity::Warning,
+        "a table formula that reads a state, whose initial value the table keeps",
+    ),
 ];
 
 #[cfg(test)]
