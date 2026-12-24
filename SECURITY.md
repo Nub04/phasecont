@@ -62,7 +62,10 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    timeout, leaves behind. Both run under the cache lock and delete only
    folders whose canonical path is directly inside the cache root. A symbolic
    link that points elsewhere is skipped and not followed; junctions rely on
-   the canonical path check and have not been tested on Windows. The default evaluator is the JIT and is not affected.
+   the canonical path check and have not been tested on Windows. The cache
+   root itself is not used, and the model runs on the JIT, when it is a link or
+   a junction to another place or belongs to another user. The default
+   evaluator is the JIT and is not affected.
 4. **Included text in lines.** The loader caps included text at 16 MiB in
    total, counted in bytes. A file of 16 MiB of newlines passes that cap and
    makes the source map hold one entry per line, which takes a few hundred MiB
