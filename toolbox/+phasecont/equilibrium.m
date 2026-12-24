@@ -18,7 +18,8 @@ function pt = equilibrium(m, x0, options)
 %     Params   struct or numeric vector of parameter values; a struct changes
 %              only the fields it names (default M.ParameterValues)
 %     MaxIter  most Newton iterations (default 50)
-%     Tol      tolerance on the step and the residual (default 1e-10)
+%     Tol      tolerance on the step and the residual (default 1e-10),
+%              both absolute: for states far below 1 give a smaller Tol
 %     Iterate  for a map, the iterate K of F to solve for, a whole number
 %              from 1 to 1e6 (default 1); an ODE or delay model refuses it
 %              with phasecont:model:badOption

@@ -62,7 +62,11 @@ function [pts, raw] = equilibria(m, X0, options)
 %   Name-value options
 %     Window, Variables, At, Grid  the box form, as above
 %     MergeTol  relative distance under which two points are the same
-%               equilibrium, a positive finite number (default 1e-6)
+%               equilibrium, a positive finite number (default 1e-6).
+%               The distance is compared with MergeTol*max(1, largest
+%               |state|), so below 1 it is absolute, as Tol is. For states
+%               far below 1, such as concentrations in mol/L, give a
+%               smaller Tol and MergeTol.
 %     Params, MaxIter, Tol, Iterate  as in phasecont.equilibrium
 %
 %   See also phasecont.equilibrium.

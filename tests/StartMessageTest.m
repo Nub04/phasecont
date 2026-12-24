@@ -173,5 +173,16 @@ classdef StartMessageTest < matlab.unittest.TestCase
                 Free = "r", NTST = 20, NCOL = 4, Eps = 50), "phasecont:engine:numeric", ...
                 ["Newton failed" "smaller Eps"]);
         end
+        function smallStatesAreFoundWithSmallerTolerances(testCase)
+            % c' = 1e6 (1e-9 - c)^2 - 1e-3 c has the roots (3 -+ sqrt 5)/2 e-9.
+            m = testCase.model("c' = 1e6*(1e-9 - c)^2 - 1e-3*c", Init = struct(c = 1e-9));
+            pts = phasecont.equilibria(m, Window = [0 4e-9], Tol = 1e-20, ...
+                MergeTol = 1e-12);
+            want = (3 + [-1 1]*sqrt(5))/2*1e-9;
+            testCase.assertNumElements(pts, 2);
+            testCase.verifyEqual(sort([pts.U]), want, RelTol = 1e-6);
+            testCase.verifySubstring(string(help("phasecont.equilibria")), ...
+                "far below 1");
+        end
     end
 end
