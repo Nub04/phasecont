@@ -2564,6 +2564,7 @@ classdef RunPanel < handle
             plane = obj.Studio.Plane;
             % A zoom of the diagram stays over a click.
             zoomed = obj.userLimits();
+            removed = 0;
             obj.PickedBranch = hit.Branch;
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
@@ -2617,7 +2618,9 @@ classdef RunPanel < handle
                 also = compose("%s = %.6g", names(other), pv(other));
                 obj.Flags = bitor(obj.Flags, obj.PickBit);
                 done = onCleanup(@() obj.pickDone());
+                had = plane.userRunCount();
                 plane.moveTo(names.', pv.', u, orbit);
+                removed = had - plane.userRunCount();
                 clear done
             end
             msg = strjoin(compose("%s = %.6g", br.Free(:), values(:)), ", ") + ".";
@@ -2717,6 +2720,10 @@ classdef RunPanel < handle
             end
             obj.drawAll(zoomed);
             obj.Studio.show("Run");
+            % The line of the window replaced the plane's own note.
+            if removed > 0
+                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
+            end
             obj.setStatus(msg);
         end
 
