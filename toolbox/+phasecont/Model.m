@@ -483,6 +483,15 @@ classdef Model < handle
             % "jit" and "fallback") does not start the C compiler: the
             % Codegen setting picks the evaluator instead, as it does for a
             % session file.
+            %
+            % MATLAB passes a struct when the saved object does not fit the
+            % class. Its fields are whatever the file holds, a function
+            % handle named like a method too, so nothing is done with it.
+            if ~isa(s, "phasecont.Model")
+                phasecont.internal.displayError("phasecont:model:badSave", ...
+                    "This saved phasecont.Model cannot be restored. " + ...
+                    "Build the model again from its .ode file.");
+            end
             obj = s;
             obj.Id = uint64(0);
             if ~any(string(obj.Evaluator) == ["jit" "fallback"])
