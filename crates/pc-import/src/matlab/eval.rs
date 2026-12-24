@@ -174,11 +174,11 @@ fn one_way_text(name: &str, at_if: Option<(u32, u32)>) -> String {
         format!("`{name}`")
     };
     let of = at_if.map_or_else(String::new, |(line, col)| {
-        format!(" of the `if` at line {line}, column {col}")
+        format!(" (the `if` at line {line}, column {col})")
     });
     format!(
-        "an element of {what} is assigned on one path only{of}; give every way the full value, \
-         for example the literal `[0;0]`, before each `return`"
+        "an element of {what} is assigned on one path only{of}; before each `return`, give the \
+         full value, for two elements for example `[0;0]`"
     )
 }
 
@@ -3871,8 +3871,8 @@ impl<'a> Interp<'a> {
                 at,
                 Kind::Mismatch,
                 "the outputs differ in size or kind between the paths of the function; give the \
-                 output the same size and orientation on every way: the full value, for example \
-                 the literal `[0;0]`, before each `return`",
+                 output the same size and orientation on every way: before each `return`, give \
+                 the full value, for two elements for example `[0;0]`",
             )),
         }
     }

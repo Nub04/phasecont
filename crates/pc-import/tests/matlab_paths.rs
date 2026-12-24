@@ -899,8 +899,8 @@ fn p60_the_advice_for_an_element_of_one_way_loads() {
             2,
             &[
                 "an element of `dx` is assigned on one path only",
-                &format!("the `if` at line {line},"),
-                "for example the literal `[0;0]`, before each `return`",
+                &format!("(the `if` at line {line},"),
+                "before each `return`, give the full value, for two elements for example `[0;0]`",
             ],
         );
     }
@@ -930,7 +930,7 @@ fn p61_the_mismatch_message_asks_for_the_full_value() {
         2,
         &[
             "differ in size or kind",
-            "the full value, for example the literal `[0;0]`, before each `return`",
+            "before each `return`, give the full value, for two elements for example `[0;0]`",
         ],
     );
 }
