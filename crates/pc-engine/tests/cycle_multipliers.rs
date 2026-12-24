@@ -319,3 +319,34 @@ fn a_planar_cycle_reports_no_multiplier_above_the_bound() {
         b.warnings
     );
 }
+
+/// Where the determinant of a planar cycle is past the largest number and the trivial
+/// multiplier is lost as well, a point has no multipliers, and the warning says so instead
+/// of naming 1 and the determinant for all the points it counts.
+#[test]
+fn a_determinant_that_is_not_finite_is_said_to_give_no_multipliers() {
+    let mut m = model("reversed_relaxation");
+    let b = hopf(
+        0,
+        &[0.0, 40.0],
+        &[0.0, 0.0],
+        30,
+        (-0.1, 2.0),
+        1.0,
+        100,
+        m.as_mut(),
+    );
+    let none = b.points.iter().filter(|p| p.eigenvalues.is_empty()).count();
+    assert!(none > 0, "no point without multipliers");
+    let w = b
+        .warnings
+        .iter()
+        .find(|w| w.contains("cannot give the Floquet multipliers"))
+        .expect("the warning");
+    assert!(
+        w.contains(&format!(
+            "at the other {none} that number is not finite, so they are left out"
+        )),
+        "{none}: {w}"
+    );
+}

@@ -739,18 +739,29 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
     };
-    let count = branch
-        .points
-        .iter()
-        .filter(|pt| gated.contains(&key(pt)))
-        .count();
+    let gated = || branch.points.iter().filter(|pt| gated.contains(&key(pt)));
+    let count = gated().count();
     if count > 0 {
         let total = branch.points.len();
-        let what = if planar {
-            "they are 1 and exp of the integral of the trace of the Jacobian there"
-        } else {
+        // A planar point has none when the determinant is not a finite number.
+        let none = gated().filter(|pt| pt.eigenvalues.is_empty()).count();
+        let given = "1 and exp of the integral of the trace of the Jacobian";
+        let what = if !planar {
             "they are left out, the stability is not known and no PD or NS point is \
              placed there"
+                .into()
+        } else if none == 0 {
+            format!("they are {given} there")
+        } else if none == count {
+            "exp of the integral of the trace of the Jacobian, one of them, is not a finite \
+             number there, so they are left out and the stability is not known"
+                .into()
+        } else {
+            format!(
+                "they are {given} at {} of them; at the other {none} that number is not \
+                 finite, so they are left out and the stability is not known",
+                count - none
+            )
         };
         let off = if planar { PLANAR_TOL } else { MULTIPLIER_TOL };
         let head = format!(

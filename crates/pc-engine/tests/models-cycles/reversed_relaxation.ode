@@ -1,0 +1,6 @@
+# Van der Pol's cycle in reversed time: unstable, and its multiplier grows past what
+# an f64 holds.
+par a=0, mu=40
+x'=-y
+y'=x-mu*(a-x^2)*y
+done
