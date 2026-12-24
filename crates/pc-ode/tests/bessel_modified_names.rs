@@ -115,3 +115,24 @@ fn the_warning_on_an_aux_name_does_not_say_that_xppaut_refuses_it() {
         assert!(messages[0].contains("aux quantity"), "{messages:?}");
     }
 }
+
+/// No formula can read an aux quantity, so one of the name leaves the builtin callable, as in
+/// XPPAUT 8.5.2 (measured with `aux besseli=besseli(0,x)`, which gives 1.2660658 at x = 1).
+#[test]
+fn an_aux_quantity_of_the_name_leaves_the_builtin() {
+    for text in [
+        "x'=-x\naux besseli=besseli(0,x)\ndone\n",
+        "x'=-x+besselis(1,x)\naux besselis=x\ndone\n",
+        "aux besseli=x\nv=besseli(0,x)\nx'=-v\ndone\n",
+    ] {
+        let l = loaded(text);
+        assert!(
+            codes(&l, Severity::Error).is_empty(),
+            "{text:?}: {:?}",
+            l.diagnostics
+        );
+        assert_eq!(codes(&l, Severity::Warning), ["ODE0013"], "{text:?}");
+    }
+    let l = loaded("x'=-x\naux besselis=besselis(0,x)\ndone\n");
+    assert!(!l.info.smooth);
+}

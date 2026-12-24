@@ -81,3 +81,16 @@ fn completion_lists_an_own_name_once() {
         assert_eq!(of(other).len(), 1, "{text:?}");
     }
 }
+
+/// An aux quantity of the name cannot be read by a formula, so the builtin stays on the list.
+#[test]
+fn completion_keeps_the_builtin_beside_an_aux_quantity() {
+    let a = analysis("x'=-x\naux besseli=besseli(0,x)\ndone\n");
+    let mut found: Vec<String> = completion(&a, a.top, Position::new(1, 0))
+        .iter()
+        .filter(|i| i.label == "besseli")
+        .map(|i| i.detail.clone().unwrap_or_default())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["aux quantity", "builtin function of 2 arguments"]);
+}

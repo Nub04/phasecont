@@ -358,3 +358,17 @@ fn the_slope_of_besseli_is_the_halved_sum_elsewhere() {
         }
     }
 }
+
+/// An aux quantity of the name leaves the builtin callable, as in XPPAUT 8.5.2.
+#[test]
+fn an_aux_quantity_of_the_name_calls_the_builtin() {
+    let (mut ir, l) = build("init x=1\nx'=-x\naux besseli=besseli(0,x)\ndone\n");
+    let fb = Fallback::new(&l.expanded, &l.info, &ir);
+    // `p` is `[t]`: the model has no parameter.
+    let e = ir.entry(&EntryKind::Aux).expect("entry");
+    let (mut dag, mut other) = ([f64::MAX], [f64::MIN]);
+    eval(&ir.dag, &e.outputs, &[1.0], &[0.0], &[], &mut dag);
+    fb.eval(&EntryKind::Aux, &[1.0], &[0.0], &[], &mut other);
+    assert_eq!(dag[0].to_bits(), other[0].to_bits());
+    close(dag[0], 1.2660658777520084, 1e-15, "aux besseli at x = 1");
+}

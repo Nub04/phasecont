@@ -282,10 +282,15 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
     }
     let mut items: Vec<CompletionItem> = BUILTINS
         .iter()
-        // A name that the model declares itself is listed as the model's.
+        // A name that the model declares itself is listed as the model's. No formula can read an
+        // aux quantity, so the builtin stays beside one.
         .filter(|b| {
             !(yields_to_model(b.name)
-                && a.loaded.info.symbols.iter().any(|s| s.name.key() == b.name))
+                && a.loaded
+                    .info
+                    .symbols
+                    .iter()
+                    .any(|s| s.name.key() == b.name && s.kind != SymbolKind::Aux))
         })
         .map(|b| CompletionItem {
             label: b.name.to_string(),

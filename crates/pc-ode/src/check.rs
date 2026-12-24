@@ -544,9 +544,13 @@ impl<'a> Checker<'a> {
         !(kind == SymbolKind::Aux && self.with_aux.contains(&first))
     }
 
-    /// True when the model itself declares `key`, a builtin name that it may use.
+    /// True when a formula that reads `key`, a builtin name that a model may use, means the
+    /// model's own. No formula can read an aux quantity, so one of the name changes nothing.
     fn own_name(&self, key: &str) -> bool {
-        yields_to_model(key) && self.lookup(key).is_some()
+        yields_to_model(key)
+            && self
+                .lookup(key)
+                .is_some_and(|s| self.symbols[s].kind != SymbolKind::Aux)
     }
 
     /// Records a declaration. Names with an index are skipped; reserved and
@@ -566,9 +570,8 @@ impl<'a> Checker<'a> {
             // with such an `aux` quantity and only reports it (measured 2026-12-24).
             let message = if kind == SymbolKind::Aux {
                 format!(
-                    "XPPAUT 8.5.2 has a builtin `{}` and reports this aux quantity as a \"duplicate \
-                     name\", though it loads the file. PhaseCont takes the name as the model's own, \
-                     so no formula here can call the builtin. Give the aux quantity another name",
+                    "XPPAUT 8.5.2 has a builtin `{0}` and reports this aux quantity as a \"duplicate \
+                     name\", though it loads the file; a formula that calls `{0}` means the builtin",
                     name.text
                 )
             } else {
