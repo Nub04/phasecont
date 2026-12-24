@@ -19,8 +19,8 @@ use lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
     DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentSymbolParams,
-    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, HoverParams,
-    HoverProviderCapability, OneOf, PublishDiagnosticsParams, ServerCapabilities,
+    DocumentSymbolResponse, FileChangeType, GotoDefinitionParams, GotoDefinitionResponse,
+    HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams, ServerCapabilities,
     TextDocumentContentChangeEvent, TextDocumentSyncCapability, TextDocumentSyncKind,
     TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
@@ -277,6 +277,23 @@ impl State {
         }
     }
 
+    /// Marks every open document that reads a file below the folder `name`.
+    fn mark_readers_below(&mut self, name: &str) {
+        let below = |file: &String| {
+            file.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let readers: Vec<Uri> = self
+            .reads
+            .iter()
+            .filter(|(_, files)| files.iter().any(below))
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        for uri in readers {
+            self.mark_dirty(&uri);
+        }
+    }
+
     // Notifications.
 
     fn notification(&mut self, note: Notification) {
@@ -389,6 +406,11 @@ impl State {
             let name = normalize(&path);
             if !self.names.contains_key(&name) {
                 self.mark_readers_dirty(&name, None);
+                // A folder that is deleted, renamed or brought back can be
+                // reported by its own name only.
+                if change.typ != FileChangeType::CHANGED {
+                    self.mark_readers_below(&name);
+                }
             }
         }
     }

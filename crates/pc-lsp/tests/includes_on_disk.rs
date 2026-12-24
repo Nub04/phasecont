@@ -190,3 +190,28 @@ fn a_change_of_another_file_or_of_an_open_document_costs_no_analysis() {
     c.flush(&main);
     assert_eq!(c.finish().analyses, 1);
 }
+
+#[test]
+fn a_folder_of_includes_that_goes_or_comes_is_noticed() {
+    let dir = TempDir::new("folder");
+    let text = "#include lib/a.inc\nx'=-kk*x\ndone\n";
+    let main = uri(&dir.write("m.ode", text));
+    std::fs::create_dir(dir.name("lib")).unwrap();
+    dir.write("lib/a.inc", "par kk=2\n");
+    let folder = uri(&dir.name("lib"));
+    let mut c = Client::start(&dir);
+    c.open(&main, text);
+    assert_eq!(c.codes(&main), Vec::<String>::new());
+    // Editors can report a folder that is deleted or renamed by its own name only.
+    std::fs::rename(dir.name("lib"), dir.name("old")).unwrap();
+    c.changed_on_disk(&folder, DELETED);
+    assert!(c.codes(&main).contains(&"ODE0060".to_string()));
+    std::fs::rename(dir.name("old"), dir.name("lib")).unwrap();
+    c.changed_on_disk(&folder, CREATED);
+    assert_eq!(c.codes(&main), Vec::<String>::new());
+    // A folder whose content changed says nothing about the files read.
+    c.changed_on_disk(&folder, CHANGED);
+    c.changed_on_disk(&uri(&dir.name("li")), DELETED);
+    c.flush(&main);
+    assert_eq!(c.finish().analyses, 3);
+}
