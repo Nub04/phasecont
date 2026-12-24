@@ -3,10 +3,12 @@
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
 //! The name at a position is the one the lexer reads there, so a comment and
-//! the text after `done` have none. Inside a function definition a name that is one of its parameters stands
-//! for that parameter. Any other name is looked up in the declared symbols of
-//! the model first and then in the builtin table of `pc-ode`. A name that the model builds from an
-//! array template (`x1` from `x[1..3]`) is found, and its definition is the
+//! the text after `done` have none. Inside a function definition a name that
+//! is one of its parameters stands for that parameter. Any other name is looked
+//! up in the declared symbols of the model first and then in the builtin table
+//! of `pc-ode`. The name an array is written with, `x` in `x[j]`, stands for
+//! the names its lines declare. A name that the model builds from an array
+//! template (`x1` from `x[1..3]`) is found, and its definition is the
 //! template line.
 
 use std::collections::HashMap;
@@ -118,6 +120,27 @@ fn argument_of<'a>(
     })
 }
 
+/// True when a `[` follows the name that ends at `end`.
+fn is_indexed(text: &str, end: usize) -> bool {
+    text[end..].trim_start_matches([' ', '\t']).starts_with('[')
+}
+
+/// Of the names that array lines declare for `root`, written `root[..]`,
+/// those with the lowest and the highest index.
+fn array_of<'a>(a: &'a Analysis, root: &str) -> Option<(&'a Symbol, &'a Symbol)> {
+    let members = a.loaded.info.symbols.iter().filter_map(|s| {
+        a.loaded.expanded.statements.get(s.stmt)?.array_template?;
+        let index: i64 = s.name.key().get(root.len()..)?.parse().ok()?;
+        // The line that declares the name has the root and then the index.
+        let source = a.map.text(s.name.span.file).get(s.name.span.start()..)?;
+        let written = source.get(..root.len())?.eq_ignore_ascii_case(root);
+        (written && is_indexed(source, root.len())).then_some((index, s))
+    });
+    let low = members.clone().min_by_key(|m| m.0)?;
+    let high = members.max_by_key(|m| m.0)?;
+    Some((low.1, high.1))
+}
+
 fn plural(n: usize) -> String {
     if n == 1 {
         "1 argument".to_string()
@@ -212,6 +235,14 @@ pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
         }
     } else if let Some(symbol) = symbol_of(a, word) {
         format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind))
+    } else if let Some((low, high)) = is_indexed(text, end).then(|| array_of(a, word)).flatten() {
+        let kind = describe(a, low.kind);
+        let (low, high) = (&low.name.text, &high.name.text);
+        if low == high {
+            format!("`{word}`: array, `{low}` ({kind})")
+        } else {
+            format!("`{word}`: array, `{low}` to `{high}` ({kind})")
+        }
     } else {
         let b = builtin(&word.to_ascii_lowercase())?;
         format!("`{}`: {}", b.name, describe_builtin(b))
@@ -315,7 +346,11 @@ pub fn definition(
     let word = &text[start..end];
     let target = match argument_of(a, file, word, start) {
         Some((_, param)) => param.span,
-        None => symbol_of(a, word)?.name.span,
+        None => match symbol_of(a, word) {
+            Some(symbol) => symbol.name.span,
+            None if is_indexed(text, end) => array_of(a, word)?.0.name.span,
+            None => return None,
+        },
     };
     let range = span_range(a, target)?;
     let uri = uri_of(a.map.name(target.file))?;
