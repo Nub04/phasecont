@@ -12,7 +12,7 @@ use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
+use crate::refine::{broken_branch_point, jumped_branch, refine_specials, refined_hopf};
 use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
@@ -319,6 +319,26 @@ impl Problem for EpProblem<'_> {
             &self.p[..n_p],
             self.free,
             at,
+            reach,
+            opts,
+            cancel,
+        )
+    }
+
+    fn jumped_branch(
+        &mut self,
+        from: &Point,
+        to: &Point,
+        reach: f64,
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        let n_p = self.model.n_p();
+        jumped_branch(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            [from, to],
             reach,
             opts,
             cancel,

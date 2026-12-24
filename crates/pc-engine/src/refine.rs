@@ -753,6 +753,46 @@ pub(crate) fn broken_branch_point(
     }
 }
 
+/// Whether the step between `ends` went over a simple branch point onto the other branch
+/// there: the branch point system from the middle of the step converges within `reach` to
+/// an equilibrium, and the tangent at the end of the step is nearer the branch that the
+/// tangent at its start does not name. Only a cancel or a recursion cap error is an `Err`.
+pub(crate) fn jumped_branch(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    [from, to]: [&Point; 2],
+    reach: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let mut mid = from.clone();
+    for (a, b) in mid.u.iter_mut().zip(&to.u) {
+        *a = 0.5 * (*a + b);
+    }
+    mid.alpha = 0.5 * (from.alpha + to.alpha);
+    let sp = SpecialPoint {
+        label: "BP".to_string(),
+        index: 0,
+        point: mid,
+        extras: Extras::default(),
+    };
+    let bp = match solve_special(model, params, free, &sp, &[], opts, cancel) {
+        Ok(Some((r, None))) if moved(&r, &sp.point) <= reach => r,
+        Err(e @ EngineError::Cancelled) => return Err(e),
+        Err(e) if e.is_call_limit() => return Err(e),
+        _ => return Ok(false),
+    };
+    match branch_tangents(model, params, free, &bp.u, bp.alpha, &from.tangent) {
+        Ok((followed, other)) => {
+            let along = |t: &[f64]| dot(&to.tangent, t).abs();
+            Ok(along(&other) > along(&followed))
+        }
+        Err(e) if e.is_call_limit() => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
 /// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
 /// does not converge to one. Only a cancel or a recursion cap error is an `Err`.
 pub(crate) fn refined_hopf(

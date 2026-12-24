@@ -217,6 +217,10 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
 /// sign of `psi_BP` at a point says anything.
 const NOISE_REACH: f64 = 10.0;
 
+/// The cosine of the angle between the tangents at the two ends of a step below which the
+/// step is looked at for a jump onto another branch (about 26 degrees).
+const TURN_COS: f64 = 0.9;
+
 /// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
 /// least its own size when x moves by `NOISE_REACH` times what the corrector leaves open,
 /// which is the next Newton step from the point together with the rounding floor of each
@@ -528,6 +532,15 @@ fn broken_step(
         {
             return Ok(true);
         }
+    }
+    // A step over a branch point onto the other branch keeps the sign of every test.
+    let (from, to) = (&points[k - 1], &points[k]);
+    if !located
+        && dot(&from.tangent, &to.tangent) < TURN_COS
+        && p.jumped_branch(from, to, h, opts, cancel)
+            .map_err(classify)?
+    {
+        return Ok(true);
     }
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
         return Ok(false);
