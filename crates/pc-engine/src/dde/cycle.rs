@@ -1060,7 +1060,7 @@ pub fn continue_cycle_bpc(
 /// `setup.params[setup.free]` at its parameter value. It is [`continue_cycle_floquet`], with
 /// `adapt` [`continue_cycle_adapt`] and with `bpc` [`continue_cycle_bpc`], except that the
 /// branch leaves the Hopf point with growing amplitude: `opts.direction` is ignored, with a
-/// warning when it is negative, as for a cycle of an ODE (SPEC section 8n).
+/// warning when it is negative and the parameter increases there (SPEC section 8n).
 #[allow(clippy::too_many_arguments)]
 pub fn continue_cycle_from_hopf(
     model: &mut DdeModel,
@@ -1247,9 +1247,13 @@ fn continue_cycle_on(
     x0.push(first.alpha);
     let (mut opts, mut early, mut tangent) = (opts, Vec::new(), None);
     if from_hopf {
-        let what = "a Hopf point; the branch leaves it with growing amplitude";
-        opts = switched(&opts, what, &mut early);
+        let asked = opts.clone();
         (opts.direction, tangent) = growing(&mut p, &x0)?;
+        // A direction of -1 is ignored only where the branch leaves the other way.
+        if opts.direction > 0.0 {
+            let what = "a Hopf point; the branch leaves it with growing amplitude";
+            switched(&asked, what, &mut early);
+        }
     }
     let mut branch = run_branch(
         &mut p,
