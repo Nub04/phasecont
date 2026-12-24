@@ -54,6 +54,15 @@ pub(crate) enum Corrected {
     Stop(StopReason),
 }
 
+/// Numbers of work vectors per unknown that one step may take beside its two Jacobians: the
+/// new point twice (kept and handed to the reader) with its state, tangent and mesh, and
+/// the vectors of the corrector, the tangent and the tests.
+const STEP_VECTORS: usize = 64;
+
+/// What a step says when the memory does not give what it takes.
+const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
+    states or, for a cycle, a smaller NTST";
+
 /// Newton on G(x) = 0 for the hyperplane `vᵀ(x - xk) = hh`, starting at `start`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn correct(
@@ -70,6 +79,14 @@ pub(crate) fn correct(
     let mut f = vec![0.0; n - 1];
     if let Err(e) = pc_linalg::room(1, p.jacobian_len()) {
         return Corrected::Stop(StopReason::Error(e.into()));
+    }
+    // A step also takes the memory of the point it gives and of its work vectors, in many
+    // blocks that end the process when they are refused, and a long branch fills the memory
+    // with its points. So ask for all of it first. `room` does not ask for small problems.
+    let step = (p.jacobian_len().saturating_mul(2)).saturating_add(n.saturating_mul(STEP_VECTORS));
+    if pc_linalg::room(1, step).is_err() {
+        let e = EngineError::BadProblem(NO_STEP_MEMORY.into());
+        return Corrected::Stop(StopReason::Error(e));
     }
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
@@ -201,6 +218,10 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
 /// the error and a determinant that is zero there goes as the error to the power m - 1, so
 /// 10 reaches past the error far enough for m up to 4.
 const NOISE_REACH: f64 = 10.0;
+
+/// The cosine of the angle between the tangents at the two ends of a step below which the
+/// step is looked at for a jump onto another branch (about 26 degrees).
+const TURN_COS: f64 = 0.9;
 
 /// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
 /// least its own size when each unknown x_j moves by `NOISE_REACH` times its part of the next
@@ -520,6 +541,15 @@ fn broken_step(
         {
             return Ok(true);
         }
+    }
+    // A step over a branch point onto the other branch keeps the sign of every test.
+    let (from, to) = (&points[k - 1], &points[k]);
+    if !located
+        && dot(&from.tangent, &to.tangent) < TURN_COS
+        && p.jumped_branch(from, to, h, opts, cancel)
+            .map_err(classify)?
+    {
+        return Ok(true);
     }
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
         return Ok(false);
@@ -909,6 +939,10 @@ pub(crate) fn run_branch(
             }
         }
     };
+    // A caller of the C interface reads the warnings, not the text of the stop.
+    if matches!(&stop, StopReason::Error(EngineError::BadProblem(m)) if m == NO_STEP_MEMORY) {
+        warnings.push(NO_STEP_MEMORY.into());
+    }
     if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
         warnings.push(format!(
             "no step was taken: H0 = {} is below Hmin = {}; raise H0 or lower Hmin",

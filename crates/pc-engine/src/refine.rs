@@ -19,7 +19,8 @@ use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::special_coefficient;
 use crate::palc::FLOOR;
-use crate::tests_fn::{Pair, conjugate_pair, leave_out, sitting_pairs};
+use crate::switch::branch_tangents;
+use crate::tests_fn::{LP, Pair, conjugate_pair, leave_out, sitting_pairs};
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{Lu, eigenvalues, eigvec, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -808,6 +809,46 @@ pub(crate) fn branch_point_on(
     Ok(false)
 }
 
+/// Whether the step between `ends` went over a simple branch point onto the other branch
+/// there: the branch point system from the middle of the step converges within `reach` to
+/// an equilibrium, and the tangent at the end of the step is nearer the branch that the
+/// tangent at its start does not name. Only a cancel or a recursion cap error is an `Err`.
+pub(crate) fn jumped_branch(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    [from, to]: [&Point; 2],
+    reach: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let mut mid = from.clone();
+    for (a, b) in mid.u.iter_mut().zip(&to.u) {
+        *a = 0.5 * (*a + b);
+    }
+    mid.alpha = 0.5 * (from.alpha + to.alpha);
+    let sp = SpecialPoint {
+        label: "BP".to_string(),
+        index: 0,
+        point: mid,
+        extras: Extras::default(),
+    };
+    let bp = match solve_special(model, params, free, &sp, &[], opts, cancel) {
+        Ok(Some((r, None))) if moved(&r, &sp.point) <= reach => r,
+        Err(e @ EngineError::Cancelled) => return Err(e),
+        Err(e) if e.is_call_limit() => return Err(e),
+        _ => return Ok(false),
+    };
+    match branch_tangents(model, params, free, &bp.u, bp.alpha, &from.tangent) {
+        Ok((followed, other)) => {
+            let along = |t: &[f64]| dot(&to.tangent, t).abs();
+            Ok(along(&other) > along(&followed))
+        }
+        Err(e) if e.is_call_limit() => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
 /// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
 /// does not converge to one. Only a cancel or a recursion cap error is an `Err`.
 pub(crate) fn refined_hopf(
@@ -911,6 +952,101 @@ fn solve_special(
     Ok(Some((refined, off)))
 }
 
+/// How small the parameter part of the unit tangent of the followed branch at a branch
+/// point must be, against the larger LP test at the two ends of the step, for the branch to
+/// turn there.
+const TURN_TOL: f64 = 1e-8;
+
+/// The fold system is singular where the followed branch itself turns at a branch point, as
+/// the curved branch of a pitchfork does, so Newton cannot refine that LP. It then takes the
+/// point of the refined BP of the same step, counts as refined and loses its warnings. An LP
+/// beside a BP at which the branch does not turn is left as it is.
+fn take_branch_point(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    cancel: &AtomicBool,
+    branch: &mut Branch,
+) {
+    for k in 0..branch.specials.len() {
+        let lp = &branch.specials[k];
+        if lp.label != "LP" || lp.extras.refined || lp.index == 0 {
+            continue;
+        }
+        let Some(bp) = branch
+            .specials
+            .iter()
+            .find(|s| s.label == "BP" && s.index == lp.index && s.extras.refined)
+        else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (branch.points.get(lp.index - 1), branch.points.get(lp.index))
+        else {
+            continue;
+        };
+        let near = 2.0 * b.h.max(lp.point.h);
+        let off = lp
+            .point
+            .u
+            .iter()
+            .zip(&bp.point.u)
+            .chain(std::iter::once((&lp.point.alpha, &bp.point.alpha)))
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        if off > near || cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        // The secant of the step names the followed branch. The tangent of the located BP
+        // cannot: the bordered matrix is nearly singular there.
+        let secant: Vec<f64> =
+            b.u.iter()
+                .zip(&a.u)
+                .chain(std::iter::once((&b.alpha, &a.alpha)))
+                .map(|(x, y)| x - y)
+                .collect();
+        let tangents = branch_tangents(model, params, free, &bp.point.u, bp.point.alpha, &secant);
+        let followed = match tangents {
+            Ok((followed, _)) => followed,
+            Err(e) if e.is_call_limit() => {
+                branch.end_with_error(e);
+                return;
+            }
+            Err(_) => continue,
+        };
+        // The parameter part of the tangent is the LP test of an equilibrium branch.
+        let ends = a.tests[LP].abs().max(b.tests[LP].abs());
+        let turn = followed.last().map_or(f64::NAN, |t| t.abs());
+        // A NaN keeps the LP as it is.
+        if turn
+            .partial_cmp(&(TURN_TOL * ends))
+            .is_none_or(|o| o.is_gt())
+        {
+            continue;
+        }
+        let (u, alpha, eigenvalues) = (
+            bp.point.u.clone(),
+            bp.point.alpha,
+            bp.point.eigenvalues.clone(),
+        );
+        let index = lp.index;
+        let sp = &mut branch.specials[k];
+        sp.point.u = u;
+        sp.point.alpha = alpha;
+        sp.point.eigenvalues = eigenvalues;
+        sp.extras.refined = true;
+        for stale in [
+            format!("could not refine LP near point {index}"),
+            format!(
+                "the search for LP between points {} and {index} did not converge",
+                index - 1
+            ),
+        ] {
+            if let Some(at) = branch.warnings.iter().position(|w| *w == stale) {
+                branch.warnings.remove(at);
+            }
+        }
+    }
+}
+
 /// Refines every LP, BP and H in `branch.specials`. A refined point takes the Newton
 /// `(u, alpha)` and the eigenvalues of A there, and gets `refined = true` (and `omega`
 /// for H); its tangent and tests stay those of the located point. A failure keeps the
@@ -931,6 +1067,9 @@ pub fn refine_specials(
     branch: &mut Branch,
 ) {
     refine_each(model, params, free, opts, cancel, branch);
+    if !cancel.load(Ordering::Relaxed) {
+        take_branch_point(model, params, free, cancel, branch);
+    }
     // `refine_each` clears the label of a special that is none.
     branch.specials.retain(|sp| !sp.label.is_empty());
 }

@@ -201,6 +201,22 @@ pub trait Problem {
         Ok(false)
     }
 
+    /// Whether the step from `from` to `to`, of length `reach`, went over a branch point and
+    /// ends on the other branch there, which changes no test function, so that the PALC loop
+    /// takes a shorter step. The default is false. An error is a cancel or a recursion cap
+    /// error.
+    #[doc(hidden)]
+    fn jumped_branch(
+        &mut self,
+        _from: &Point,
+        _to: &Point,
+        _reach: f64,
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+
     /// Whether the Jacobian can stay singular along a whole branch, as with an equation
     /// without a linear term. A sign change of `psi_BP` is then looked at again before it
     /// is taken for a branch point.

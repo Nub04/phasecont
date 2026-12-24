@@ -3,7 +3,7 @@
 use crate::branch::{Branch, Options, Point, START_NEWTON, StopReason};
 use crate::cycle::{
     nearest_pair_is_complex, pair_factors, pair_product, pair_product_scaled, shifted_product,
-    shifted_product_scaled, split_factors,
+    shifted_product_scaled, split_factors, times_two_500,
 };
 use crate::error::EngineError;
 use crate::jumps;
@@ -12,7 +12,9 @@ use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::{branch_point_on, broken_branch_point, refine_specials, refined_hopf};
+use crate::refine::{
+    branch_point_on, broken_branch_point, jumped_branch, refine_specials, refined_hopf,
+};
 use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
@@ -75,6 +77,18 @@ pub struct EpProblem<'a> {
 /// first step. At a period doubling of F^k the multiplier of F^(2k) is 1 and the factor of PD
 /// is 2; a located PD or NS point keeps its factor far below this.
 const FIRST_STEP_FACTOR: f64 = 1e-4;
+
+/// `psi_PD`, the product of mu_i + 1. Where the plain product leaves the range of f64 it is
+/// NaN, which reads as "not defined here", so it is then taken from the scaled product, which
+/// saturates to a signed infinity. The plain value keeps its bits wherever it is finite.
+fn pd_test(eigs: &[(f64, f64)]) -> f64 {
+    let plain = shifted_product(eigs, 1.0);
+    if plain.is_finite() || !eigs.iter().all(|e| e.0.is_finite() && e.1.is_finite()) {
+        return plain;
+    }
+    let (m, k) = shifted_product_scaled(eigs, 1.0);
+    times_two_500(m, k)
+}
 
 /// Names of the codim-2 tests of a fixed point branch of a map.
 const MAP_LABELS: [&str; 2] = ["PD", "NS"];
@@ -261,7 +275,7 @@ impl Problem for EpProblem<'_> {
         }
         let have = !eigs.is_empty();
         let pd = if self.detect_pd && have {
-            shifted_product(eigs, 1.0)
+            pd_test(eigs)
         } else {
             f64::NAN
         };
@@ -324,6 +338,26 @@ impl Problem for EpProblem<'_> {
             &self.p[..n_p],
             self.free,
             at,
+            reach,
+            opts,
+            cancel,
+        )
+    }
+
+    fn jumped_branch(
+        &mut self,
+        from: &Point,
+        to: &Point,
+        reach: f64,
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        let n_p = self.model.n_p();
+        jumped_branch(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            [from, to],
             reach,
             opts,
             cancel,

@@ -559,9 +559,14 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     let ev = if root_bound(p) * tau_max < NO_DELAY {
         // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
         // roots, which are those of the equation without delays.
+        pc_linalg::room(p.dim, p.dim)?;
         eigenvalues(&without_delays(p), p.dim)?
     } else {
+        // Each large matrix is asked for right before it is made: `vec!` ends the process
+        // where the memory does not give it. The first one is held beside the second.
+        pc_linalg::room(o.n + 1, o.n + 1)?;
         let nodes = Nodes::chebyshev(o.n, tau_max);
+        pc_linalg::room(order, order)?;
         eigenvalues(&assemble(p, &nodes, o.n), order)?
     };
     let slack = START_SLACK * (floor + o.re_min.abs());

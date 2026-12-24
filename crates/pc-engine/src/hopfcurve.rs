@@ -45,7 +45,7 @@
 //!   that zero is a conjugate pair (`classify_h_zero`).
 
 use crate::branch::{Branch, Options, Point};
-use crate::codim2::{BT_NORMALIZATION, bt_coefficients};
+use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
@@ -56,7 +56,9 @@ use crate::normal::{
 };
 use crate::palc::run_branch;
 use crate::problem::Problem;
-use crate::tests_fn::{HopfZero, classify_h_zero, critical_pair, psi_h};
+use crate::tests_fn::{
+    HopfZero, classify_h_zero, classify_h_zero_without, critical_pair, psi_h, psi_h_without,
+};
 use pc_linalg::{Lu, eigenvalues, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -540,6 +542,36 @@ impl Problem for HopfCurveProblem<'_> {
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
         label_for(i, eigs)
+    }
+
+    fn sitting_factors(&self, i: usize, eigs: &[(f64, f64)]) -> usize {
+        // HH is the fourth test of `codim2_tests`, a product of pair sums.
+        if i != 3 {
+            return 0;
+        }
+        real_zero_sums(&outside_pair(eigs)).len()
+    }
+
+    fn codim2_without(&self, _i: usize, eigs: &[(f64, f64)], m: usize) -> (f64, f64) {
+        let rest = outside_pair(eigs);
+        let mut sitting = real_zero_sums(&rest);
+        sitting.truncate(m);
+        psi_h_without(&rest, &sitting)
+    }
+
+    fn codim2_label_without(
+        &self,
+        i: usize,
+        eigs: &[(f64, f64)],
+        m: usize,
+    ) -> Option<&'static str> {
+        if i != 3 || m == 0 {
+            return label_for(i, eigs);
+        }
+        let rest = outside_pair(eigs);
+        let mut sitting = real_zero_sums(&rest);
+        sitting.truncate(m);
+        (classify_h_zero_without(&rest, &sitting) == HopfZero::Hopf).then_some("HH")
     }
 }
 
