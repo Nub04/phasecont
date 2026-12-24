@@ -147,8 +147,8 @@ if stop ~= "End"
             tr.T(end), stop, tspan(2));
     else
         warning("phasecont:simulate:stoppedEarly", ...
-            "The run stopped at t = %.6g with reason ""%s"" before t = %.6g.", ...
-            tr.T(end), stop, tspan(2));
+            "The run stopped at t = %.6g with reason ""%s"" before t = %.6g.%s", ...
+            tr.T(end), stop, tspan(2), tooTight(stop, options));
     end
 end
 end
@@ -160,6 +160,23 @@ key = "";
 if any(ismember(lower(m.Only), lower(m.AuxNames)))
     key = ",""aux"":true";
 end
+end
+
+function text = tooTight(stop, options)
+% What a run that could not go on says about its tolerances.
+text = "";
+if stop ~= "StepTooSmall"
+    return
+end
+tol = {options.RelTol, options.AbsTol};
+if isempty(tol{1})
+    tol{1} = 1e-8;
+end
+if isempty(tol{2})
+    tol{2} = 1e-10;
+end
+text = sprintf(" If the solution does not blow up there, loosen the tolerances " ...
+    + "(RelTol = %g, AbsTol = %g).", tol{:});
 end
 
 function problem = ivpProblem(tspan, options, aux, thin, forced)
