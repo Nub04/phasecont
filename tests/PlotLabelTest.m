@@ -41,5 +41,27 @@ classdef PlotLabelTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aFailedLivePlotKeepsTheAxes(testCase)
+            m = testCase.fold();
+            ax = testCase.newAxes();
+            old = line(ax, [1 2 3], [1 2 3]);
+            xlabel(ax, "mine");
+            testCase.verifyError(@() phasecont.continuation(m, 1e200, ...
+                Free = "a", Plot = true), "phasecont:engine:numeric");
+            testCase.verifyTrue(isvalid(old));
+            testCase.verifyEqual(string(ax.XLabel.String), "mine");
+        end
+
+        function aLivePlotStillDraws(testCase)
+            m = testCase.fold();
+            ax = testCase.newAxes();
+            line(ax, [1 2 3], [1 2 3]);
+            br = phasecont.continuation(m, -1, Free = "a", MaxSteps = 20, Plot = true);
+            testCase.verifyEqual(string(ax.XLabel.String), "a");
+            testCase.verifyEqual(string(ax.YLabel.String), "x");
+            testCase.verifyEmpty(findobj(ax, "Type", "line", "XData", [1 2 3]));
+            testCase.verifyNotEmpty(findobj(ax, "Tag", "pc-stable"));
+            testCase.verifyGreaterThan(numel(br.Alpha), 1);
+        end
     end
 end

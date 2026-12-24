@@ -737,21 +737,10 @@ if ~isCurve && (options.Plot || ~isempty(options.Var))
     varIdx = phasecont.internal.variableIndex(options.Var, numel(m.Variables), ...
         m.Variables);
 end
+% The axes are taken when the first point is drawn, so a run that fails at
+% its start leaves the current plot as it was.
 ax = [];
 liveIndex = 1;
-if options.Plot
-    ax = newplot;
-    % The live lines use up colors of the color order, so the index is put
-    % back before the styled plot, which then starts with the same color.
-    liveIndex = ax.ColorOrderIndex;
-    if isCurve
-        xlabel(ax, free(1));
-        ylabel(ax, free(2));
-    else
-        xlabel(ax, free);
-        ylabel(ax, m.Variables(varIdx));
-    end
-end
 
 n = numel(m.Variables);
 % Live plot rows: a curve draws a2 against a1, which sits after the n states,
@@ -841,6 +830,9 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
             one.attachRecord(record, b);
             res(1, b) = one;
         end
+        if options.Plot && isempty(ax)
+            startPlot();
+        end
         if options.Plot && isgraphics(ax)
             % Replace the live lines with the styled plot. A closed figure
             % ends the drawing and not the run.
@@ -857,9 +849,29 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
         end
     end
 
+    function startPlot()
+        ax = newplot;
+        % The live lines use up colors of the color order, so the index is put
+        % back before the styled plot, which then starts with the same color.
+        liveIndex = ax.ColorOrderIndex;
+        if isCurve
+            xlabel(ax, free(1));
+            ylabel(ax, free(2));
+        else
+            xlabel(ax, free);
+            ylabel(ax, m.Variables(varIdx));
+        end
+    end
+
     function drawLive(pts, ~)
         % Draws the rows copied so far, one line per branch. The run goes on
         % when the figure has been closed.
+        if isempty(ax)
+            if all(cellfun(@(q) size(q, 2), pts) == 0)
+                return
+            end
+            startPlot();
+        end
         if ~isgraphics(ax)
             return
         end
