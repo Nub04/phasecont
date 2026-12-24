@@ -84,7 +84,7 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 ""]);
             testCase.applyFixture( ...
                 matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
-            testCase.says(@() run(fullfile(testCase.Dir, "ck_script.m")), ...
+            testCase.says(@() runScript(fullfile(testCase.Dir, "ck_script.m")), ...
                 "phasecont:import:unsupported", ["script" "its own .m file"]);
         end
 
@@ -244,7 +244,7 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 end
                 f = testCase.write("wide_" + order + ".ode", bytes);
                 testCase.says(@() phasecont.Model(f), "phasecont:engine:badArg", ...
-                    ["wide_" + order + ".ode" "UTF-16" "save it as UTF-8"]);
+                    ["wide_" + order + ".ode" "UTF-16" "Save it as UTF-8"]);
                 R = phasecont.scanModel(f);
                 testCase.verifyEqual(R.Verdict, "refused");
                 row = R.Findings(R.Findings.Rule == "SCAN010", :);
@@ -377,8 +377,8 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.assertTrue(isfile(file));
             json = jsondecode(fileread(file));
             want = optionNames(toolbox);
-            testCase.assertTrue(isKey(want, "phasecont.continuation"));
-            testCase.assertTrue(isKey(want, "phasecont.Model.fromFile"));
+            testCase.assertTrue(isKey(want, 'phasecont.continuation'));
+            testCase.assertTrue(isKey(want, 'phasecont.Model.fromFile'));
             text = string(fileread(file));
             keys_ = string(regexp(text, '"(phasecont[\w.]*)"\s*:', "tokens"));
             testCase.verifyEqual(sort(reshape(keys_, 1, [])), sort(string(want.keys)));
@@ -448,11 +448,13 @@ for name = publicNames(toolbox)
     count = 0;
     for k = 1:numel(lines)
         line = lines(k);
-        if ~isempty(regexp(line, "^\s*methods\b", "once"))
+        % \b is a backspace to regexp, not the end of a word.
+        if ~isempty(regexp(line, "^\s*methods(?!\w)", "once"))
             shown = isempty(regexp(line, "Hidden|private|protected", "once"));
             continue
         end
-        tok = regexp(line, "^\s*function\s+(?:[^=(]*=\s*)?([\w.]+)", "tokens", "once");
+        % No "(" inside the group: regexp then returns no token.
+        tok = regexp(line, "^\s*function\s+(?:[^=]*=\s*)?([\w.]+)", "tokens", "once");
         if ~isempty(tok)
             count = count + 1;
             current = "";
@@ -485,4 +487,9 @@ for name = publicNames(toolbox)
         end
     end
 end
+end
+
+function runScript(file)
+% A script makes variables, so it needs a workspace that takes new ones.
+run(file);
 end

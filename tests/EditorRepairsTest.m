@@ -163,7 +163,7 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyFalse(app.check());
             testCase.verifySubstring(app.Diagnostics(1).Message, "not case sensitive");
             app.setParameters("");
-            app.setEquations(["x' = -x"; "y' = Sin(x) - y # X is here"]);
+            app.setEquations(["# X is here"; "x' = -x"; "y' = Sin(x) - y"]);
             testCase.verifyTrue(app.check(), app.Status);
             testCase.verifyFalse(contains(app.Status, "same name"));
             app.selectTab("Table");
@@ -300,7 +300,10 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(st.Runner.Branches);
             box = findobj(ed.Figure, "Tag", "pc-editor-eq");
             testCase.verifyEqual(string(box.Value{1}), "x' = r*x - x^5");
-            list = findobj(ed.Figure, "Type", "uilistbox");
+            % The list of problems of the editor sits above its hint.
+            hint = findobj(ed.Figure, "Tag", "pc-editor-hint");
+            list = findobj(hint.Parent, "Type", "uilistbox");
+            testCase.assertNumElements(list, 1);
             testCase.verifyEqual(string(list.Items), ...
                 "Not in use yet: the diagram holds unsaved branches. " ...
                 + "Save the session, then press Check.");
