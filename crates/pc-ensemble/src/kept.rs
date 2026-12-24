@@ -5,7 +5,7 @@
 //! the entry, so a sticky driver error does not reach the next run. The table lives in a
 //! `static`, which Rust never drops, so a context is not destroyed while the driver unloads.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// Values by key, one each. The key is a device index.
 pub struct Kept<T> {
@@ -87,13 +87,43 @@ impl<T> Default for Kept<T> {
 /// backends keep their compiled kernels in one of these inside the kept device entry.
 ///
 /// `V` is cheap to clone (an `Arc`, or a handle that holds one), so a run takes a clone and
-/// keeps using it after the list dropped its own. The list stays locked while `make` runs, so
-/// threads that need one value compile it once. A value that the list drops is dropped here,
-/// so a caller must call `get_or_make` where a panic is caught.
+/// keeps using it after the list dropped its own. The list is not locked while `make` runs, so
+/// a kept value and the build of another key do not wait for it, and threads that need one
+/// value still compile it once: the others wait for that build. A value that the list drops is
+/// dropped here, so a caller must call `get_or_make` where a panic is caught.
 pub struct Lru<K, V> {
     bound: usize,
+    state: Mutex<LruState<K, V>>,
+    /// Signalled when a build ends.
+    built: Condvar,
+}
+
+struct LruState<K, V> {
     /// Oldest first, most recently used last.
-    slots: Mutex<Vec<(K, V)>>,
+    slots: Vec<(K, V)>,
+    /// The keys whose values are being built, each with the number of its build.
+    building: Vec<(u64, K)>,
+    next: u64,
+}
+
+/// The mark of one build. Dropping it takes the key off the list of builds, if it is still
+/// there, and wakes the threads that wait, also when `make` fails or panics.
+struct Building<'a, K, V> {
+    lru: &'a Lru<K, V>,
+    number: u64,
+}
+
+impl<K, V> Drop for Building<'_, K, V> {
+    fn drop(&mut self) {
+        let mut state = self
+            .lru
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.building.retain(|(n, _)| *n != self.number);
+        drop(state);
+        self.lru.built.notify_all();
+    }
 }
 
 impl<K: PartialEq, V: Clone> Lru<K, V> {
@@ -101,39 +131,76 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
     pub fn new(bound: usize) -> Self {
         Lru {
             bound: bound.max(1),
-            slots: Mutex::new(Vec::new()),
+            state: Mutex::new(LruState {
+                slots: Vec::new(),
+                building: Vec::new(),
+                next: 0,
+            }),
+            built: Condvar::new(),
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, LruState<K, V>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The value for `key`, which becomes the most recently used. `make` builds it when there is
     /// none. A `make` that fails keeps nothing and drops nothing.
     pub fn get_or_make<E>(&self, key: K, make: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
-        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = slots.iter().position(|(k, _)| *k == key) {
-            let hit = slots.remove(at);
-            let value = hit.1.clone();
-            slots.push(hit);
-            return Ok(value);
+        let mut state = self.lock();
+        loop {
+            if let Some(at) = state.slots.iter().position(|(k, _)| *k == key) {
+                let hit = state.slots.remove(at);
+                let value = hit.1.clone();
+                state.slots.push(hit);
+                return Ok(value);
+            }
+            if !state.building.iter().any(|(_, k)| *k == key) {
+                break;
+            }
+            state = self
+                .built
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
+        let number = state.next;
+        state.next += 1;
+        state.building.push((number, key));
+        drop(state);
+        // Dropped after the value is in the list, so a waiter finds one or the other.
+        let mark = Building { lru: self, number };
         let value = make()?;
-        if slots.len() >= self.bound {
-            slots.remove(0);
+        let mut state = self.lock();
+        let mut oldest = None;
+        if let Some(at) = state.building.iter().position(|(n, _)| *n == number) {
+            let (_, key) = state.building.swap_remove(at);
+            if state.slots.len() >= self.bound {
+                oldest = Some(state.slots.remove(0));
+            }
+            state.slots.push((key, value.clone()));
         }
-        slots.push((key, value.clone()));
+        drop(state);
+        drop(mark);
+        drop(oldest);
         Ok(value)
     }
 
     /// The value for `key` when one is kept, without making one and without changing the order.
     pub fn peek(&self, key: &K) -> Option<V> {
-        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        slots.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        let state = self.lock();
+        state
+            .slots
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
     }
 
     /// How many values are kept.
     pub fn len(&self) -> usize {
-        self.slots
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .slots
             .len()
     }
 
@@ -444,5 +511,99 @@ mod lru_tests {
         lru.get_or_make(0, make(&built, 0)).unwrap();
         assert_eq!(built.load(Ordering::SeqCst), 1);
         assert_eq!(lru.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// The sender that releases a held build, and the thread that builds.
+    type Held = (
+        mpsc::Sender<Result<u32, String>>,
+        std::thread::JoinHandle<Result<Arc<u32>, String>>,
+    );
+
+    /// A thread that builds `key` and stays in `make` until it is told what `make` returns.
+    fn held_build(lru: &Arc<Lru<u32, Arc<u32>>>, key: u32) -> Held {
+        let (started, has_started) = mpsc::channel();
+        let (release, released) = mpsc::channel::<Result<u32, String>>();
+        let lru = Arc::clone(lru);
+        let handle = std::thread::spawn(move || {
+            lru.get_or_make(key, || {
+                started.send(()).unwrap();
+                released.recv().unwrap().map(Arc::new)
+            })
+        });
+        has_started.recv_timeout(LONG).expect("make runs");
+        (release, handle)
+    }
+
+    #[test]
+    fn a_kept_value_and_another_key_do_not_wait_for_a_build() {
+        let lru = Arc::new(Lru::<u32, Arc<u32>>::new(2));
+        lru.get_or_make(1, || Ok::<_, String>(Arc::new(10)))
+            .unwrap();
+        let (release, building) = held_build(&lru, 2);
+        let (done, is_done) = mpsc::channel();
+        let other = {
+            let lru = Arc::clone(&lru);
+            std::thread::spawn(move || {
+                // What is being built is not kept yet.
+                let seen = (lru.peek(&1), lru.peek(&2), lru.len());
+                let hit = lru.get_or_make(1, || Err::<Arc<u32>, _>("made again".to_owned()));
+                let new = lru.get_or_make(3, || Ok::<_, String>(Arc::new(30)));
+                done.send((seen, hit, new)).unwrap();
+            })
+        };
+        let got = is_done.recv_timeout(LONG);
+        release.send(Ok(20)).unwrap();
+        assert_eq!(*building.join().unwrap().unwrap(), 20);
+        other.join().unwrap();
+        let (seen, hit, new) = got.expect("a kept value waited for the build of another key");
+        assert_eq!(seen, (Some(Arc::new(10)), None, 1));
+        assert_eq!(*hit.unwrap(), 10);
+        assert_eq!(*new.unwrap(), 30);
+        assert_eq!(lru.len(), 2);
+    }
+
+    #[test]
+    fn a_waiter_builds_the_value_itself_when_the_first_build_fails_or_panics() {
+        for panics in [false, true] {
+            let lru = Arc::new(Lru::<u32, Arc<u32>>::new(2));
+            let (release, building) = held_build(&lru, 5);
+            let built = Arc::new(AtomicUsize::new(0));
+            let waiter = {
+                let (lru, built) = (Arc::clone(&lru), Arc::clone(&built));
+                std::thread::spawn(move || {
+                    lru.get_or_make(5, || {
+                        built.fetch_add(1, Ordering::SeqCst);
+                        Ok::<_, String>(Arc::new(7))
+                    })
+                })
+            };
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(
+                built.load(Ordering::SeqCst),
+                0,
+                "one build per key at a time"
+            );
+            if panics {
+                // The dropped sender makes `recv` in `make` fail, so `make` panics.
+                drop(release);
+                assert!(building.join().is_err());
+            } else {
+                release.send(Err("compile".to_owned())).unwrap();
+                assert_eq!(building.join().unwrap().unwrap_err(), "compile");
+            }
+            assert_eq!(*waiter.join().unwrap().unwrap(), 7);
+            assert_eq!(built.load(Ordering::SeqCst), 1);
+            assert_eq!(lru.len(), 1);
+        }
     }
 }
