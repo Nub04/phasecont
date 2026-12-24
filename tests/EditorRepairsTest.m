@@ -152,6 +152,12 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             app.setEquations(["x' = y - x"; "y = x^2"]);
             testCase.verifyTrue(app.check(), app.Status);
             testCase.verifyFalse(contains(app.Status, "fixed constant"));
+            % x0 that an equation reads is a constant of the model.
+            app.setEquations(["x' = -(x - x0)"; "x0 = 1"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, ...
+                "x0 is a fixed constant; put it in Parameters to get a slider.");
+            testCase.verifyFalse(contains(app.Status, "write x(0)"));
         end
 
         function twoSpellingsOfANameSayThatCaseIsIgnored(testCase)
