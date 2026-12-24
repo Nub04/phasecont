@@ -53,24 +53,53 @@ fn a_join_up_to_the_cap_still_loads() {
     assert_eq!(import(&t, 2).unwrap_err().kind, Kind::TooLarge);
 }
 
+// 2^19 elements.
+const LONG: &str = "a = 1;\nfor i = 1:19\n a = [a; a];\nend\n";
+
+fn refused_for_the_vectors_alive_at_once(text: &str) {
+    let e = import(text, 2).unwrap_err();
+    assert_eq!(e.kind, Kind::TooLarge, "{e}");
+    assert!(
+        e.message.contains("16777216 vector elements at once") && e.message.contains("shorter"),
+        "{e}"
+    );
+}
+
 #[test]
-fn work_on_long_vectors_has_a_bound_over_the_whole_import() {
-    // 2^19 elements. A line below copies them once, so 32 lines pass the bound.
-    let long = "a = 1;\nfor i = 1:19\n a = [a; a];\nend\n";
-    let copies = two(&format!("{long}{}dx = x;", "b = a;\n".repeat(32)));
-    // An `if` on the state copies the variables too, although no line of it reads `a`.
-    let ifs = two(&format!(
-        "{long}{}dx = x;",
-        "c = 0;\nif x(1) > 0\n c = 1;\nend\n".repeat(32)
-    ));
-    for t in [copies, ifs] {
-        let e = import(&t, 2).unwrap_err();
-        assert_eq!(e.kind, Kind::TooLarge, "{e}");
-        assert!(
-            e.message.contains("16777216 vector elements") && e.message.contains("shorter"),
-            "{e}"
-        );
-    }
+fn vectors_that_are_alive_at_once_have_a_bound() {
+    // 32 variables of 2^19 elements each.
+    let kept: String = (1..=32).map(|i| format!("b{i} = a;\n")).collect();
+    refused_for_the_vectors_alive_at_once(&two(&format!("{LONG}{kept}dx = x;")));
+    // An `if` on the state keeps a copy of the variables until its `end`. Eight vectors load,
+    // and four nested `if` statements hold them five times.
+    let eight: String = (1..=7).map(|i| format!("b{i} = a;\n")).collect();
+    ok(&two(&format!("{LONG}{eight}dx = x;")), 2);
+    let nested = format!(
+        "{LONG}{eight}c = 0;\n{}c = 1;\n{}dx = x;",
+        "if x(1) > 0\n".repeat(4),
+        "end\n".repeat(4)
+    );
+    refused_for_the_vectors_alive_at_once(&two(&nested));
+}
+
+#[test]
+fn vectors_and_copies_that_are_freed_again_do_not_count() {
+    // 40 vectors of 2^19 elements are built one after the other, and two are alive.
+    ok(&two(&format!("{LONG}{}dx = x;", "b = a;\n".repeat(40))), 2);
+    // A call of an anonymous function copies what it captured until it returns.
+    ok(
+        &two(&format!(
+            "{LONG}r = @(i) a(i)*x(1);\nfor i = 1:40\n s = r(i);\nend\ndx = x;"
+        )),
+        2,
+    );
+    // An ordinary loop over many states with an `if` in it: each `if` copies the variables.
+    let n = 3000;
+    let body = format!(
+        "n = {n};\ndx = zeros(n,1);\nfor i = 1:n\n if x(i) > 0\n  dx(i) = -x(i);\n else\n  \
+         dx(i) = x(i);\n end\nend"
+    );
+    ok(&two(&body), n);
 }
 
 // ---- zeros(size(x)) ---------------------------------------------------------------------------

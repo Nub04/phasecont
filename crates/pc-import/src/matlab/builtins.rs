@@ -398,12 +398,14 @@ fn two(
     let b = it.as_vec(f, at, b)?;
     Ok(vec![match (a, b) {
         (V::S(x), V::S(y)) => V::S(g(it, f, &x, &y)?),
-        (V::S(x), V::Vec(ys, r)) => {
-            V::Vec(map_all(it, f, &ys, &mut |it, f, y| g(it, f, &x, y))?, r)
-        }
-        (V::Vec(xs, r), V::S(y)) => {
-            V::Vec(map_all(it, f, &xs, &mut |it, f, x| g(it, f, x, &y))?, r)
-        }
+        (V::S(x), V::Vec(ys, r)) => V::Vec(
+            map_all(it, f, &ys, &mut |it, f, y| g(it, f, &x, y))?.into(),
+            r,
+        ),
+        (V::Vec(xs, r), V::S(y)) => V::Vec(
+            map_all(it, f, &xs, &mut |it, f, x| g(it, f, x, &y))?.into(),
+            r,
+        ),
         (V::Vec(xs, rx), V::Vec(ys, ry)) => {
             if xs.len() != ys.len() || (rx != ry && xs.len() > 1) {
                 return Err(it.frame_err(
@@ -417,7 +419,7 @@ fn two(
             for (x, y) in xs.iter().zip(&ys) {
                 out.push(g(it, f, x, y)?);
             }
-            V::Vec(out, rx)
+            V::Vec(out.into(), rx)
         }
         (V::Empty, _) | (_, V::Empty) => V::Empty,
         _ => {
@@ -541,7 +543,7 @@ fn size_like(
             if nargout >= 2 {
                 return Ok(vec![num(r)?, num(c)?]);
             }
-            Ok(vec![V::Vec(vec![Sc::num(r)?, Sc::num(c)?], true)])
+            Ok(vec![V::Vec(vec![Sc::num(r)?, Sc::num(c)?].into(), true)])
         }
     }
 }
@@ -618,7 +620,7 @@ fn zeros_ones(
         return Ok(vec![if r == 0 && c == 0 {
             V::Empty
         } else {
-            V::Vec(Vec::new(), r == 0 && c != 0 || r == 1)
+            V::Vec(Vec::new().into(), r == 0 && c != 0 || r == 1)
         }]);
     }
     let row = r == 1;

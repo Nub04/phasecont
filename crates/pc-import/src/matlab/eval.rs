@@ -8,6 +8,7 @@
 //! with known bounds runs its body once per trip. The right-hand sides are never simplified:
 //! `x*0` stays `x*0`.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -44,10 +45,9 @@ const BRK: &str = "$brk";
 pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
-/// Most vector elements one import builds, counted over every vector value that an expression
-/// gives and every copy of the variables. Measured at the bound (2026-12-24, release build): a
-/// peak of 0.6 GB when the vectors are freed again, and of 2.2 GB when all of them are kept.
-pub const MAX_BUILT_ELEMS: u64 = 1 << 24;
+/// Most vector elements one import holds at once, over the variables, their copies and the values
+/// being computed. Measured at about this many (2026-12-24, release build): a peak of 2.2 GB.
+pub const MAX_LIVE_ELEMS: u64 = 1 << 24;
 /// Most elements a join of vectors may have.
 pub const MAX_JOINED_ELEMS: usize = 1 << 20;
 
@@ -379,11 +379,77 @@ enum Target {
     Builtin(Rc<str>),
 }
 
+thread_local! {
+    /// Vector elements that are alive on this thread (`MAX_LIVE_ELEMS`).
+    static LIVE_ELEMS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The elements of a vector value, counted in `LIVE_ELEMS` from where they are built or copied to
+/// where they are dropped. Their number does not change while they are held.
+#[derive(Debug)]
+pub struct Elems(Vec<Sc>);
+
+impl Elems {
+    pub fn into_vec(mut self) -> Vec<Sc> {
+        let v = std::mem::take(&mut self.0);
+        LIVE_ELEMS.set(LIVE_ELEMS.get().saturating_sub(v.len() as u64));
+        v
+    }
+}
+
+impl From<Vec<Sc>> for Elems {
+    fn from(v: Vec<Sc>) -> Elems {
+        LIVE_ELEMS.set(LIVE_ELEMS.get().saturating_add(v.len() as u64));
+        Elems(v)
+    }
+}
+
+impl Clone for Elems {
+    fn clone(&self) -> Elems {
+        Elems::from(self.0.clone())
+    }
+}
+
+impl Drop for Elems {
+    fn drop(&mut self) {
+        LIVE_ELEMS.set(LIVE_ELEMS.get().saturating_sub(self.0.len() as u64));
+    }
+}
+
+impl std::ops::Deref for Elems {
+    type Target = [Sc];
+    fn deref(&self) -> &[Sc] {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Elems {
+    fn deref_mut(&mut self) -> &mut [Sc] {
+        &mut self.0
+    }
+}
+
+impl IntoIterator for Elems {
+    type Item = Sc;
+    type IntoIter = std::vec::IntoIter<Sc>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_vec().into_iter()
+    }
+}
+
+impl<'e> IntoIterator for &'e Elems {
+    type Item = &'e Sc;
+    type IntoIter = std::slice::Iter<'e, Sc>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum V {
     S(Sc),
     /// A vector with `elems.len() != 1` elements. `row` is its orientation.
-    Vec(Vec<Sc>, bool),
+    Vec(Elems, bool),
     /// `[]`.
     Empty,
     State,
@@ -497,8 +563,8 @@ pub struct Interp<'a> {
     used: HashSet<String>,
     idents: HashSet<String>,
     steps: u64,
-    /// Vector elements built so far (`MAX_BUILT_ELEMS`).
-    built: u64,
+    /// `LIVE_ELEMS` when this import began.
+    live_base: u64,
     state_arg: String,
     pub max_state: usize,
     entry: Option<FRef>,
@@ -583,7 +649,7 @@ impl<'a> Interp<'a> {
             used: HashSet::new(),
             idents: HashSet::new(),
             steps: 0,
-            built: 0,
+            live_base: LIVE_ELEMS.get(),
             state_arg: String::new(),
             max_state: 0,
             entry: None,
@@ -760,30 +826,30 @@ impl<'a> Interp<'a> {
         Ok(())
     }
 
-    /// Counts `n` more vector elements, and refuses past `MAX_BUILT_ELEMS`: without a bound a
-    /// few lines of work on long vectors take all the memory and end the process.
-    fn count_built(&mut self, f: &Frame, at: usize, n: usize) -> Result<()> {
-        self.built = self.built.saturating_add(n as u64);
-        if self.built > MAX_BUILT_ELEMS {
+    /// Refuses when the vector elements alive now and `more` of them pass `MAX_LIVE_ELEMS`: without
+    /// a bound a few lines of work on long vectors take all the memory and end the process.
+    fn check_live(&self, f: &Frame, at: usize, more: usize) -> Result<()> {
+        let live = LIVE_ELEMS.get().saturating_sub(self.live_base);
+        if live.saturating_add(more as u64) > MAX_LIVE_ELEMS {
             return Err(self.e(
                 f,
                 at,
                 Kind::TooLarge,
                 format!(
-                    "the function builds more than {MAX_BUILT_ELEMS} vector elements over all \
-                     its statements; use shorter vectors or fewer operations on whole vectors"
+                    "the function holds more than {MAX_LIVE_ELEMS} vector elements at once; use \
+                     shorter vectors or keep fewer of them"
                 ),
             ));
         }
         Ok(())
     }
 
-    /// [`Interp::count_built`] for a copy of the variables `env`.
-    fn count_copy(&mut self, f: &Frame, at: usize, env: &HashMap<String, V>) -> Result<()> {
+    /// [`Interp::check_live`] before a copy of the variables `env`.
+    fn check_copy(&self, f: &Frame, at: usize, env: &HashMap<String, V>) -> Result<()> {
         let n = env
             .values()
             .map(|v| if let V::Vec(e, _) = v { e.len() } else { 0 });
-        self.count_built(f, at, n.sum())
+        self.check_live(f, at, n.sum())
     }
 
     /// Takes the name of a parameter, a state or a captured value. A reserved name is written
@@ -1117,7 +1183,7 @@ impl<'a> Interp<'a> {
             let s = self.cap_scalar(f, at, &caps, name, (pname, *v, c.logical))?;
             elems.push(s);
         }
-        Ok(Some(V::Vec(elems, c.row)))
+        Ok(Some(V::Vec(elems.into(), c.row)))
     }
 
     /// The `i`th element (1-based) of the captured vector `name`, read by index.
@@ -1539,7 +1605,7 @@ impl<'a> Interp<'a> {
                 for y in &ys {
                     out.push(self.checked(f, at, op, &x, y)?);
                 }
-                Ok(V::Vec(out, row))
+                Ok(V::Vec(out.into(), row))
             }
             (V::Vec(xs, row), V::S(y)) => {
                 self.check_nonscalar_op(f, at, op, true, false)?;
@@ -1547,7 +1613,7 @@ impl<'a> Interp<'a> {
                 for x in &xs {
                     out.push(self.checked(f, at, op, x, &y)?);
                 }
-                Ok(V::Vec(out, row))
+                Ok(V::Vec(out.into(), row))
             }
             (V::Vec(xs, rx), V::Vec(ys, ry)) => {
                 self.check_nonscalar_op(f, at, op, true, true)?;
@@ -1572,7 +1638,7 @@ impl<'a> Interp<'a> {
                 for (x, y) in xs.iter().zip(&ys) {
                     out.push(self.checked(f, at, op, x, y)?);
                 }
-                Ok(V::Vec(out, rx))
+                Ok(V::Vec(out.into(), rx))
             }
             _ => Err(self.e(
                 f,
@@ -1725,7 +1791,7 @@ impl<'a> Interp<'a> {
                     }
                     out.push(g(self, f, s)?);
                 }
-                Ok(V::Vec(out, row))
+                Ok(V::Vec(out.into(), row))
             }
             V::Empty => Ok(V::Empty),
             _ => Err(self.e(
@@ -1750,7 +1816,7 @@ impl<'a> Interp<'a> {
                         "a vector element is read before it is assigned",
                     ));
                 }
-                Ok((e, row))
+                Ok((e.into_vec(), row))
             }
             V::Empty => Ok((Vec::new(), true)),
             _ => Err(self.e(
@@ -1811,8 +1877,8 @@ impl<'a> Interp<'a> {
         self.enter(f, ex.at)?;
         let r = self.eval_in(f, ex);
         self.budget -= 1;
-        if let Ok(V::Vec(e, _)) = &r {
-            self.count_built(f, ex.at, e.len())?;
+        if r.is_ok() {
+            self.check_live(f, ex.at, 0)?;
         }
         r
     }
@@ -1872,7 +1938,7 @@ impl<'a> Interp<'a> {
                 Ok(outs.remove(0))
             }
             Ek::Anon(a) => {
-                self.count_copy(f, ex.at, &f.env)?;
+                self.check_copy(f, ex.at, &f.env)?;
                 Ok(V::Clo(Rc::new(Closure {
                     target: Target::Anon(a.clone()),
                     env: f.env.clone(),
@@ -1938,7 +2004,7 @@ impl<'a> Interp<'a> {
                 for s in &e {
                     out.push(one(self, s)?);
                 }
-                Ok(V::Vec(out, row))
+                Ok(V::Vec(out.into(), row))
             }
             V::Empty => Ok(V::Empty),
             _ => Err(self.e(f, at, Kind::Unsupported, "this value cannot be negated")),
@@ -2424,7 +2490,7 @@ impl<'a> Interp<'a> {
         let v = self.as_vec(f, a.at, v)?;
         let (elems, vector) = match v {
             V::S(s) => (vec![s], false),
-            V::Vec(e, _) => (e, true),
+            V::Vec(e, _) => (e.into_vec(), true),
             V::Empty => (Vec::new(), true),
             _ => {
                 return Err(self.e(
@@ -2585,7 +2651,7 @@ impl<'a> Interp<'a> {
             ));
         }
         self.tick(f, ex.at)?;
-        self.count_copy(f, ex.at, &c.env)?;
+        self.check_copy(f, ex.at, &c.env)?;
         let mut env = c.env.clone();
         let mut vals = vals;
         let src = match &c.target {
@@ -3171,7 +3237,7 @@ impl<'a> Interp<'a> {
                 for s in e {
                     out.push(self.deep_hoist(f, at, name, s)?);
                 }
-                V::Vec(out, row)
+                V::Vec(out.into(), row)
             }
             other => other,
         };
@@ -3202,7 +3268,7 @@ impl<'a> Interp<'a> {
         let (mut elems, row) = match cur {
             V::Empty => (Vec::new(), true),
             V::S(s) => (vec![s], true),
-            V::Vec(e, r) => (e, r),
+            V::Vec(e, r) => (e.into_vec(), r),
             _ => {
                 return Err(self.e(
                     f,
@@ -3227,13 +3293,13 @@ impl<'a> Interp<'a> {
         let iv = self.as_vec(f, at, iv?)?;
         let ids: Vec<Sc> = match iv {
             V::S(s) => vec![s],
-            V::Vec(e, _) => e,
+            V::Vec(e, _) => e.into_vec(),
             _ => return Err(self.e(f, args[0].at, Kind::Unsupported, "an index must be numbers")),
         };
         let v = self.as_vec(f, at, v)?;
         let vals: Vec<Sc> = match v {
             V::S(s) => vec![s; ids.len()],
-            V::Vec(e, _) => e,
+            V::Vec(e, _) => e.into_vec(),
             V::Empty => {
                 return Err(self.e(
                     f,
@@ -3381,7 +3447,7 @@ impl<'a> Interp<'a> {
         if f.dyn_depth >= MAX_DYN_NEST {
             return Err(self.e(f, st.at, Kind::TooLarge, format!("`if` statements with a run-time condition are nested more than {MAX_DYN_NEST} levels deep")));
         }
-        self.count_copy(f, st.at, &f.env)?;
+        self.check_copy(f, st.at, &f.env)?;
         let before = f.env.clone();
         let saved_ret = f.ret.take();
         f.dyn_depth += 1;
@@ -3727,7 +3793,7 @@ impl<'a> Interp<'a> {
                 for s in e {
                     out.push(self.shorten(f, at, name, s)?);
                 }
-                V::Vec(out, row)
+                V::Vec(out.into(), row)
             }
             rest => rest,
         };
@@ -3758,7 +3824,7 @@ impl<'a> Interp<'a> {
                 for (p, q) in x.iter().zip(y) {
                     out.push(self.select_sc(f, at, "", c, p, q)?);
                 }
-                Ok(V::Vec(out, *rx))
+                Ok(V::Vec(out.into(), *rx))
             }
             (V::Empty, V::Empty) => Ok(V::Empty),
             _ => Err(self.e(
@@ -3929,7 +3995,7 @@ impl<'a> Interp<'a> {
                     }
                     out.push(self.select_sc(f, at, name, c, p, q)?);
                 }
-                Ok(V::Vec(out, rx))
+                Ok(V::Vec(out.into(), rx))
             }
             (V::Empty, V::Empty) => Ok(V::Empty),
             (V::State, V::State) => Ok(V::State),
@@ -3999,7 +4065,7 @@ impl<'a> Interp<'a> {
     ) -> Result<Flow> {
         let snap = self.snapshot(f, body);
         if snap.is_some() {
-            self.count_copy(f, st.at, &f.env)?;
+            self.check_live(f, st.at, 0)?;
         }
         // The values of the loop are read once, before the first trip.
         let mut parts: Option<[Sc; 3]> = None;
@@ -4043,8 +4109,8 @@ impl<'a> Interp<'a> {
             match self.as_vec(f, range.at, v)? {
                 V::S(s) => vec![s],
                 V::Empty => Vec::new(),
-                V::Vec(e, true) => e,
-                V::Vec(e, false) if e.len() == 1 => e,
+                V::Vec(e, true) => e.into_vec(),
+                V::Vec(e, false) if e.len() == 1 => e.into_vec(),
                 V::Vec(e, false) => {
                     return Err(self.e(
                         f,
@@ -4114,7 +4180,7 @@ impl<'a> Interp<'a> {
     fn exec_while(&mut self, f: &mut Frame, st: &St, cond: &Ex, body: &[St]) -> Result<Flow> {
         let snap = self.snapshot(f, body);
         if snap.is_some() {
-            self.count_copy(f, st.at, &f.env)?;
+            self.check_live(f, st.at, 0)?;
         }
         let depth0 = f.loops.len();
         f.loops.push(f.dyn_depth);
@@ -4589,7 +4655,7 @@ impl<'a> Interp<'a> {
                 }
                 let v = match c.row {
                     None => V::S(vals.remove(0)),
-                    Some(row) => V::Vec(vals, row),
+                    Some(row) => V::Vec(vals.into(), row),
                 };
                 f.env.insert(c.name.clone(), v);
             }
@@ -4643,7 +4709,7 @@ impl<'a> Interp<'a> {
             lg,
             un: false,
         };
-        self.count_copy(f, at, &f.env)?;
+        self.check_copy(f, at, &f.env)?;
         let mut env = f.env.clone();
         let mut outs: Vec<String> = Vec::with_capacity(carry.len() + 1);
         for c in carry {
@@ -4660,7 +4726,7 @@ impl<'a> Interp<'a> {
                 c.name.clone(),
                 match c.row {
                     None => V::S(scs.remove(0)),
-                    Some(row) => V::Vec(scs, row),
+                    Some(row) => V::Vec(scs.into(), row),
                 },
             );
             outs.push(c.name.clone());
@@ -4987,7 +5053,7 @@ pub fn norm(mut e: Vec<Sc>, row: bool) -> V {
     if e.len() == 1 {
         V::S(e.remove(0))
     } else {
-        V::Vec(e, row)
+        V::Vec(e.into(), row)
     }
 }
 
