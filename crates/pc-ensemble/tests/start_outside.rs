@@ -6,8 +6,9 @@ mod common;
 use common::shim::check;
 use common::*;
 use pc_ensemble::device::{Backend, BackendState, find_device, list_devices};
+use pc_ensemble::order::{REPAY, set_repay_factor};
 use pc_ensemble::run::run_on;
-use pc_ensemble::{EnsembleResult, Job, Method, Output, Precision, Status};
+use pc_ensemble::{EnsembleResult, Job, Method, Output, Params, Precision, StackLayout, Status};
 
 /// Halves each iterate.
 const HALF_MAP: &str = "x(t+1)=0.5*x\ndone\n";
@@ -146,6 +147,83 @@ fn a_cuda_device_stops_the_same_members() {
             if name != "dp5" {
                 assert_eq!(bits(&r.states), bits(&run(&j).states), "{name} {p:?}");
             }
+        }
+    }
+}
+
+/// Puts the factor of the compile gate back, also when the test panics.
+struct Reset;
+
+impl Drop for Reset {
+    fn drop(&mut self) {
+        set_repay_factor(REPAY);
+    }
+}
+
+/// A recursive decay `x' = -x` whose right-hand side takes k + 1 frames, with k per member.
+const DEEP_DECAY: &str = "par k=3\ns(n)=if(n<1)then(0)else(1+s(n-1))\nx'=-s(k)*x/k\ndone\n";
+
+/// A device may run the members in another order (a warp stack sorts them by depth), and a
+/// stopped member must stay the one that started outside. The second job has none left.
+#[test]
+fn a_cuda_device_keeps_the_stopped_members_in_their_places() {
+    let state = list_devices()
+        .backends
+        .iter()
+        .find(|(b, _)| *b == Backend::Cuda)
+        .map(|(_, s)| s.clone())
+        .expect("cuda is listed");
+    let device = match state {
+        BackendState::Available => find_device(Backend::Cuda, 0).expect("device 0"),
+        BackendState::Unavailable(why) => return skip_gpu("cuda", &why),
+        BackendState::NotBuilt => return skip_gpu("cuda", "not built into this binary"),
+    };
+    let m = build_model(DEEP_DECAY);
+    const N: usize = 4096;
+    let k: Vec<f64> = (0..N).map(|i| (1 + (i * 37) % 251) as f64).collect();
+    let some: Vec<f64> = (0..N)
+        .map(|i| {
+            if i % 7 == 3 {
+                2.0
+            } else {
+                1.0 - 1e-4 * (i % 13) as f64
+            }
+        })
+        .collect();
+    let all = vec![3.0; N];
+    // With the factor at 0 `auto` passes its compile gate once the member kernel is kept,
+    // so it sorts the members by depth and puts them back afterwards.
+    let _reset = Reset;
+    set_repay_factor(0.0);
+    for x0 in [&some, &all] {
+        for stack in [StackLayout::Member, StackLayout::Warp, StackLayout::Auto] {
+            let mut j = job(
+                &m,
+                N,
+                x0,
+                &[],
+                1.0,
+                Method::Rk4 { dt: 0.1 },
+                Precision::Double,
+            );
+            j.params = Params::PerMember(&k);
+            j.bounds = 1.5;
+            j.stack = stack;
+            let want = run(&j);
+            let got = run_on(&device, &j, &NO_CANCEL()).expect("the job runs on the device");
+            eprintln!(
+                "cuda {stack:?} ran {:?} sorted {}",
+                got.label.stack_ran, got.label.sorted
+            );
+            assert_eq!(got.status, want.status, "{stack:?}");
+            assert_eq!(got.accepted, want.accepted, "{stack:?}");
+            assert_eq!(bits(&got.t_reached), bits(&want.t_reached), "{stack:?}");
+            assert_eq!(bits(&got.states), bits(&want.states), "{stack:?}");
+            if stack == StackLayout::Auto {
+                assert!(got.label.sorted, "the members ran in another order");
+            }
+            let stopped = got.status.iter().filter(|&&s| s == Status::Bounds).count();
+            assert_eq!(stopped, x0.iter().filter(|&&v| v > 1.5).count());
         }
     }
 }
