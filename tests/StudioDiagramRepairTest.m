@@ -189,5 +189,29 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.assertNumElements(r.Branches{end}.Alpha, 1, st.Status);
             testCase.verifySubstring(st.Status, "leaves From and To (-2 to 0) at its start");
         end
+        function aPointOfACycleGivesPeriodExtremaAndStability(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.range(st, -1, 0.5);
+            testCase.diagram(st);
+            r = st.Runner;
+            [k, j] = testCase.newest(r, "H");
+            r.pickSpecial(k, j);
+            r.setType("LC");
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            br = r.Branches{end};
+            testCase.assertEqual(br.Type, "LC");
+            i = numel(br.Alpha);
+            r.pickPoint(numel(r.Branches), i);
+            a = sqrt(br.Alpha(i));
+            said = sprintf("mu = %.6g. Period %.6g, x from %.4g to %.4g, stable.", ...
+                br.Alpha(i), br.Period(i), -a, a);
+            testCase.verifySubstring(st.Status, "Period 6.283");
+            testCase.verifySubstring(st.Status, ", stable.");
+            testCase.verifySubstring(st.Status, "x from -0.");
+            testCase.verifySubstring(st.Status, ...
+                sprintf("Point %d of the cycle branch: the start of a HOM run (give Free 2).", i));
+            testCase.log(st.Status + " | exact radius gives " + said);
+        end
     end
 end

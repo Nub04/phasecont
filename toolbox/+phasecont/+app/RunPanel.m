@@ -2496,6 +2496,9 @@ classdef RunPanel < handle
             if ~isempty(also)
                 msg = msg + " Also set " + strjoin(also, ", ") + ", as on this branch.";
             end
+            if ~special && br.Type == "LC"
+                msg = msg + " " + obj.cycleFacts(br, hit.Index, orbit);
+            end
             types = phasecont.app.RunPanel.typesFor(obj.Model, br.Type, label);
             call = cell(1, 0);
             if hit.Branch <= numel(obj.BranchCalls)
@@ -2587,6 +2590,25 @@ classdef RunPanel < handle
             obj.drawAll();
             obj.Studio.show("Run");
             obj.setStatus(msg);
+        end
+
+        function text = cycleFacts(obj, br, k, orbit)
+            % The period, the largest and smallest value on the y axis and
+            % the stability of point K of a cycle branch, whose orbit is
+            % ORBIT. A delay model has no stability test for cycles.
+            name = obj.YAxis;
+            if name == "norm"
+                y = sqrt(sum(orbit .^ 2, 2));
+                name = "the norm";
+            else
+                y = orbit(:, obj.Model.Variables == name);
+            end
+            text = sprintf("Period %.6g, %s from %.4g to %.4g", br.Period(k), name, min(y), max(y));
+            if ~obj.Model.IsDelay
+                words = ["unstable" "stable"];
+                text = text + ", " + words(1 + br.Stable(k));
+            end
+            text = text + ".";
         end
 
         function setFreeFromBranch(obj, free)
