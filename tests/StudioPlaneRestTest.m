@@ -57,6 +57,47 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             plain = testCase.open(text + "done" + newline);
             testCase.verifyEqual(st.Plane.Window, plain.Plane.Window);
         end
+
+        function theTBoxOfTheEnsembleTabFollowsThePlane(testCase)
+            st = testCase.open(testCase.Line2);
+            box = testCase.one(st, "pc-ens-t");
+            st.Plane.setT(7);
+            testCase.verifyEqual(string(box.Value), "7");
+            st.Plane.editT(8);
+            testCase.verifyEqual(string(box.Value), "8");
+            st.Plane.dragT(9, true);
+            testCase.verifyEqual(string(box.Value), "9");
+            % An edit of the model keeps the T of the plane.
+            m = testCase.model("par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline + "done" + newline);
+            st.openEdited(m, false);
+            testCase.assertEqual(st.Plane.T, 9);
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "9");
+        end
+
+        function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
+            st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
+            testCase.assertEqual(shownTab(st), "Time");
+            e = st.Ensembler;
+            e.setGrid(3);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            testCase.verifyEqual(shownTab(st), "2D");
+        end
+
+        function theOverlayOfAOneVariableFitIsShownOnThePhaseLine(testCase)
+            st = testCase.open("par a=2" + newline + "x'=a-x" + newline + "init x=0" + newline + "done" + newline);
+            testCase.assertEqual(shownTab(st), "Time");
+            t = (0.5:0.5:3).';
+            assignin("base", "pcPlaneRestData", [t, 1 - exp(-t)]);
+            testCase.addTeardown(@() evalin("base", "clear pcPlaneRestData"));
+            f = st.Fitter;
+            f.setData("pcPlaneRestData");
+            f.setFit("a");
+            f.setObserve("x");
+            f.setX0(0);
+            f.run();
+            testCase.verifyEqual(shownTab(st), "2D");
+        end
     end
 end
 

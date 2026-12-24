@@ -1049,6 +1049,8 @@ classdef PhasePlane < handle
             end
             app.T = double(value);
             app.refreshControls();
+            % The T box of the Ensemble tab follows.
+            app.tellPanels("slice");
         end
 
         function setDirection(app, direction)
@@ -5843,6 +5845,8 @@ classdef PhasePlane < handle
             app.dropWrongGrid();
             app.RerunHook = s.RerunHook;
             app.refreshControls();
+            % The panels of the new model opened with the T of the model.
+            app.tellPanels("slice");
             app.redraw();
             % The rotation, when the same variable is still on the z axis.
             if ~isempty(s.View) && app.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
@@ -6149,6 +6153,7 @@ classdef PhasePlane < handle
             end
             app.T = value;
             app.showValues();
+            app.tellPanels("slice");
             budget = app.DragBudget;
             if release
                 budget = Inf;
