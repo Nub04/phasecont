@@ -565,5 +565,14 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Status, ...
                 "Pick the fixed point to start from in the Points list, then press Diagram.");
         end
+
+        function aPickWritesRoundingResidueAsZeroAsTheListDoes(testCase)
+            [~, p] = testCase.open("x'=1e-16-x" + newline + "y'=-3e-17-y" + newline + "done" + newline);
+            p.showEquilibria(true);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            testCase.assertNotEqual(p.AutoEquilibria.U(1), 0);
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "at x = 0, y = 0.");
+        end
     end
 end

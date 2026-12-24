@@ -3040,7 +3040,11 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", pt.U(:).'), ", ");
+            % As in the list, a coordinate at rounding level of the window
+            % shows as 0.
+            u = pt.U(:).';
+            u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
         end
 
         function drawSelection(app)
