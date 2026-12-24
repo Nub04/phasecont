@@ -1,0 +1,132 @@
+classdef StudioPlaneRepairTest < matlab.unittest.TestCase
+    % Repairs of the phase plane of phasecont.app.Studio: the Points table,
+    % the tab of a new model, a run that is computed while the model
+    % changes, the Closed orbits panel over an edit, the slider ranges after
+    % Reset, the pop-out windows and some texts. The windows are hidden.
+
+    properties (Constant)
+        Competition = "x'=x*(1-x/100-0.005*y)" + newline + "y'=0.5*y*(1-y/80-0.004*x)" ...
+            + newline + "init x=5,y=5" + newline + "done" + newline
+        Decay = "par a=1" + newline + "x'=-a*x" + newline + "y'=-y" + newline + ...
+            "init x=1,y=1" + newline + "done" + newline
+        Sinks = "x'=-x" + newline + "y'=-2*y" + newline + "init x=1,y=1" + newline + "done" + newline
+        Steeper = "x'=-x" + newline + "y'=-3*y" + newline + "init x=1,y=1" + newline + "done" + newline
+        Other = "u'=-u" + newline + "v'=-v" + newline + "init u=1,v=1" + newline + "done" + newline
+        Cubic = "par r=1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" + newline + "done" + newline
+        Spread = "x'=-(x-0.000012345)" + newline + "y'=-(y+123456)" + newline + "done" + newline
+        Three = "x'=-x" + newline + "y'=-y" + newline + "z'=3-z" + newline + ...
+            "init x=0.5,y=0.5,z=0" + newline + "done" + newline
+        Henon = "x(t+1)=1-1.4*x^2+y" + newline + "y(t+1)=0.3*x" + newline + ...
+            "init x=0.1,y=0.1" + newline + "done" + newline
+    end
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = t.Folder;
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function [st, p] = open(testCase, text)
+            m = testCase.model(text);
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function enter(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            if ~isempty(f.ValueChangedFcn)
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function editParam(testCase, st, row, value)
+            tbl = findobj(st.Panels.Parameters, "Type", "uitable");
+            testCase.assertNumElements(tbl, 1);
+            tbl.CellEditCallback(tbl, struct("Indices", [row 2], "NewData", value));
+        end
+
+        function choose(testCase, st, title)
+            tabs = testCase.one(st, "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == title);
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+        end
+
+        function t = selected(testCase, st)
+            t = string(testCase.one(st, "pc-plane-tabs").SelectedTab.Title);
+        end
+
+        function r = runs(~, p)
+            r = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function duringRun(~, p, action)
+            p.ClickHook = [];
+            action();
+        end
+
+        function t = orbitText(testCase, st)
+            t = strjoin(string(testCase.one(st, "pc-orbit-result").Value), newline);
+        end
+
+        function r = region(testCase, st)
+            r = zeros(1, 4);
+            tags = "pc-orbit-" + ["x0" "x1" "y0" "y1"];
+            for k = 1:4
+                r(k) = testCase.one(st, tags(k)).Value;
+            end
+        end
+    end
+
+    methods (Test)
+        % ---- sliders, cases, pop-outs and texts ----
+
+        function thePopOutsAreNotDocked(testCase)
+            old = get(groot, "DefaultFigureWindowStyle");
+            testCase.addTeardown(@() set(groot, "DefaultFigureWindowStyle", old));
+            [st, p] = testCase.open(testCase.Decay);
+            p.clickAt(1, 1);
+            set(groot, "DefaultFigureWindowStyle", "docked");
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            testCase.verifyEqual(string(fig.WindowStyle), "normal");
+            testCase.choose(st, "Time");
+            before = findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure");
+            testCase.push(st, "pc-pop-out-view");
+            new = setdiff(findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure"), before);
+            testCase.assertNumElements(new, 1);
+            testCase.addTeardown(@() delete(new));
+            testCase.verifyEqual(string(new.WindowStyle), "normal");
+        end
+    end
+end

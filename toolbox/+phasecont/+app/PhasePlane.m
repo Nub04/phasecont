@@ -1230,7 +1230,7 @@ classdef PhasePlane < handle
             end
             src = app.Axes;
             fig = figure(Name = "PhaseCont phase plane (copy)", Tag = "pc-pop-out-figure", ...
-                Visible = app.Figure.Visible);
+                Visible = app.Figure.Visible, WindowStyle = "normal");
             if isprop(fig, "Theme") && isprop(app.Figure, "Theme")
                 fig.Theme = app.Figure.Theme.BaseColorStyle;
             end
