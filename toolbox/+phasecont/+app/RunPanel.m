@@ -2754,7 +2754,9 @@ classdef RunPanel < handle
             obj.drawAll(zoomed);
             obj.Studio.show("Run");
             % The line of the window replaced the plane's own note.
-            if removed > 0
+            if removed == 1
+                msg = msg + " Removed 1 trajectory or equilibrium computed with the old values.";
+            elseif removed > 1
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
             obj.setStatus(msg);

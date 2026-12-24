@@ -179,7 +179,7 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
             st.Plane.addTrajectory(0.1, 0.1);
             r.pickSpecial(1, testCase.special(r, 1, "H"));
             testCase.verifySubstring(st.Status, ...
-                "Removed 1 trajectories and equilibria computed with the old values.");
+                "Removed 1 trajectory or equilibrium computed with the old values.");
             r.pickSpecial(1, testCase.special(r, 1, "H"));
             testCase.verifyFalse(contains(st.Status, "Removed"), st.Status);
         end
