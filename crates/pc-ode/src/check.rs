@@ -1337,11 +1337,7 @@ impl<'a> Checker<'a> {
             }
             SymbolKind::Table => self.arity(name, 1, nargs, span, notes),
             _ => {
-                let mut message = format!("`{}` is {}, not a function", name.text, noun(kind));
-                // `x(t-tau)` is how a textbook writes a delayed value.
-                if matches!(kind, SymbolKind::State(StateKind::Ode)) && nargs == 1 {
-                    message.push_str("; for a delayed value write `delay(x,tau)`");
-                }
+                let message = format!("`{}` is {}, not a function", name.text, noun(kind));
                 self.report(NOT_CALLABLE, name.span, message, notes);
             }
         }
