@@ -799,6 +799,11 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected
         % period says which period the start used.
+        if hasSwitch && contains(err.message, "not a BP")
+            error(err.identifier, "%s\nSwitch = ""%s"" does not name a " + ...
+                "branch point (BP). Branch switching starts at a BP, " + ...
+                "for example Switch = ""BP1"".", err.message, sw);
+        end
         if isempty(detected) || ~startsWith(err.identifier, "phasecont:engine:")
             rethrow(err);
         end
@@ -1050,6 +1055,9 @@ if isa(start, "phasecont.Point")
     u0 = start.U;
     p = start.P;
     special = start.Label ~= "EP";
+    if numel(u0) ~= n && isstruct(start.Data) && isfield(start.Data, "period")
+        cyclePointError(start.Label);
+    end
     if numel(u0) ~= n || numel(p) ~= np
         error("phasecont:model:badStart", ...
             "The start point needs %d states and %d parameters.", n, np);
@@ -1093,6 +1101,18 @@ end
 
 function text = capitalized(text)
 text = upper(extractBefore(text, 2)) + extractAfter(text, 1);
+end
+
+function cyclePointError(label)
+% The error of a point of a cycle branch given where a state is needed.
+advice = "Only LPC, PD and NS points of it start a curve, and a PD " + ...
+    "point starts a branch of orbits with Type = ""LC"".";
+if any(label == ["LPC" "PD" "NS"])
+    advice = "Pass Type = """ + label + """ for the curve of these points.";
+end
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "The start point is %s point of a cycle branch: its U holds a " + ...
+    "whole orbit, not a state. %s", withArticle(label), advice);
 end
 
 function otherModel(what, advice)
@@ -1575,7 +1595,15 @@ if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) ...
         "%s must be a positive finite number.", name);
 end
 if isCount && value ~= round(value)
-    error("phasecont:model:badOption", "%s must be an integer.", name);
+    hint = "";
+    if name == "MaxSteps"
+        hint = " MaxSteps is the number of steps; Hmax is the longest step.";
+    end
+    error("phasecont:model:badOption", "%s must be an integer.%s", name, hint);
+end
+% The engine counts in 64 bits.
+if isCount && value >= 2^64
+    error("phasecont:model:badOption", "%s must be at most 1.8e19.", name);
 end
 s = """" + key + """:" + phasecont.internal.num2json(double(value));
 end

@@ -92,5 +92,28 @@ classdef StartMessageTest < matlab.unittest.TestCase
                     Free = "a", NTST = 20, NCOL = 4), "phasecont:engine:numeric", "at rest");
             end
         end
+        function aCyclePointAsAStartIsNamed(testCase)
+            [m, ~] = testCase.brus();
+            data = struct("period", 6, "mesh", linspace(0, 1, 11), "ntst", 10, "ncol", 4);
+            p = phasecont.Point(U = zeros(82, 1), P = [1; 1.5], Label = "NS", ...
+                Data = data, Model = m);
+            testCase.verifyMessage(@() phasecont.continuation(m, p, Free = "a"), ...
+                "phasecont:model:badStart", ["NS point of a cycle branch" "Type = ""NS"""]);
+        end
+
+        function aSwitchAtAFoldNamesTheLabel(testCase)
+            m = testCase.fold();
+            testCase.verifyMessage(@() phasecont.continuation(m, -1, "Free", "a", ...
+                Switch = "LP1", MaxSteps = 60), "phasecont:engine:badProblem", ...
+                ["Switch = ""LP1""" "branch point"]);
+        end
+
+        function aHugeCountIsRefusedAsTooLarge(testCase)
+            m = testCase.fold();
+            for name = ["MaxSteps" "MaxNewton"]
+                testCase.verifyMessage(@() phasecont.continuation(m, -1, "Free", "a", ...
+                    name, 1e300), "phasecont:model:badOption", [name "at most"]);
+            end
+        end
     end
 end
