@@ -89,6 +89,46 @@ fn a_hom_start_adapts_its_mesh_to_the_orbit() {
         );
     }
 }
+
+/// The rounding of the terms of an equation is above TolF once the states are near 1e3. The
+/// curve is the one of unit 1, and no tolerance has to be raised to follow it. The steps are
+/// lengths in the units of the states.
+#[test]
+fn a_hom_curve_does_not_depend_on_the_units_of_large_states() {
+    let end = |unit: f64| {
+        let start = HomStart {
+            kind: HomStartKind::Orbit,
+            free: [0, 1],
+            params: vec![0.0, 0.0, unit],
+            orbit: mel_loop(30.0, 60, 4).iter().map(|v| unit * v).collect(),
+            period: 30.0,
+            mesh: None,
+            ntst: 60,
+            ncol: 4,
+            inclination_flips: false,
+        };
+        let opts = Options {
+            h0: 0.01 * unit,
+            hmax: 0.1 * unit,
+            bounds: (-0.1, 0.1),
+            ..Options::default()
+        };
+        let b = hom_run(model("mel_small").as_mut(), start, &opts);
+        assert_eq!(b.stop, StopReason::Bounds, "unit {unit:e}");
+        let last = b.points.last().unwrap();
+        assert!((last.alpha - 0.1).abs() < 1e-9, "unit {unit:e}");
+        last.u[last.u.len() - 1]
+    };
+    let want = end(1.0);
+    for unit in [1e3, 3e3, 1e4, 1e6] {
+        let got = end(unit);
+        assert!(
+            (got - want).abs() < 1e-7 * want.abs(),
+            "unit {unit:e}: {got} against {want}"
+        );
+    }
+}
+
 fn labels(b: &Branch, label: &str) -> Vec<f64> {
     b.specials
         .iter()

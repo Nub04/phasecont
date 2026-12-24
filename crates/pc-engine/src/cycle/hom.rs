@@ -17,7 +17,7 @@ use super::continuation::{Scaled, constant_orbit, fixed_alpha};
 use super::curve::{CycleCurveStart, run_curve};
 use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_adjoint};
 use super::mesh;
-use super::problem::{CycleProblem, CycleSetup, Extra, check_dims};
+use super::problem::{CORRECTOR_FLOOR, CycleProblem, CycleSetup, Extra, at_floor, check_dims};
 use crate::branch::{Branch, Options, Point};
 use crate::ep::{EpSetup, newton_equilibrium, rounding_warning};
 use crate::error::{EngineError, keep_call_limit};
@@ -748,6 +748,53 @@ impl Problem for HomProblem<'_> {
 
     fn ep_tests(&self) -> bool {
         false
+    }
+
+    /// The floor of a cycle branch, with the largest value of a state along the orbit as the
+    /// size of all its values: next to the saddle, where the orbit ends, a state can be zero.
+    fn floor_step(&self, x: &[f64], dx: &[f64], tol_x: f64) -> bool {
+        let (n, ext) = (self.n, self.ext());
+        let mut size = vec![0.0_f64; n];
+        for u in x[..ext].chunks_exact(n) {
+            for (s, v) in size.iter_mut().zip(u) {
+                *s = s.max(v.abs());
+            }
+        }
+        let size_of = |i: usize| match i {
+            i if i < ext => size[i % n],
+            i if i > ext && i <= ext + n => size[i - ext - 1].max(x[i].abs()),
+            i => x[i].abs(),
+        };
+        dx.iter()
+            .enumerate()
+            .all(|(i, d)| at_floor(*d, tol_x, CORRECTOR_FLOOR, size_of(i)))
+    }
+
+    fn floor_residual(&mut self, x: &[f64], tol_f: f64) -> Result<bool, EngineError> {
+        let mut f = vec![0.0; self.dim() - 1];
+        self.residual(x, &mut f)?;
+        // The collocation rows and the phase row are those of a cycle, the others are not.
+        let mut size = self.outer.row_scale(x)?;
+        let (n, ns, ext) = (self.n, self.ns, self.ext());
+        let (ls, lu) = self.bases(x)?;
+        let a = self.saddle_jacobian(x)?;
+        let last = ext - n;
+        let x0 = &x[ext + 1..ext + 1 + n];
+        for r in 0..n {
+            let (l, end) = if r < ns {
+                (&ls[n * r..n * (r + 1)], &x[..n])
+            } else {
+                (&lu[n * (r - ns)..n * (r - ns + 1)], &x[last..ext])
+            };
+            size[last + r] = (0..n)
+                .map(|c| l[c].abs() * (end[c].abs() + x0[c].abs()))
+                .sum();
+        }
+        size.extend((0..n).map(|r| (0..n).map(|c| (a[r + n * c] * x0[c]).abs()).sum::<f64>()));
+        size.push(x[ext].abs() + self.period0.abs());
+        Ok(f.iter()
+            .zip(&size)
+            .all(|(v, s)| at_floor(*v, tol_f, CORRECTOR_FLOOR, *s)))
     }
 
     fn codim2_labels(&self) -> &'static [&'static str] {

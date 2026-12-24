@@ -222,11 +222,11 @@ const NEWTON_FLOOR: f64 = (1_u32 << 24) as f64;
 /// on meshes of 160 to 600 intervals. At 2^24 a Brusselator start with a first step of
 /// 1e-7, below that noise, is accepted and gives a false LPC label. This is 2^18, about
 /// 2.6e5; at a tenth of it the Lorenz start fails on some of these meshes.
-const CORRECTOR_FLOOR: f64 = (1_u32 << 18) as f64;
+pub(super) const CORRECTOR_FLOOR: f64 = (1_u32 << 18) as f64;
 
 /// Whether `d` is at most `tol`, or at the rounding floor `c` eps of values of the size
 /// `size`.
-fn at_floor(d: f64, tol: f64, c: f64, size: f64) -> bool {
+pub(super) fn at_floor(d: f64, tol: f64, c: f64, size: f64) -> bool {
     d.abs() <= tol.max(c * f64::EPSILON * size.abs())
 }
 
@@ -980,7 +980,7 @@ impl<'a> CycleProblem<'a> {
 
     /// For each row of the residual at x, sum_j |J_ij x_j| without the alpha column: the
     /// size of the terms whose rounding the row cannot go below.
-    fn row_scale(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
+    pub(super) fn row_scale(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
         let (n, m, ntst) = (self.model.n(), self.basis.m(), self.ntst);
         let period = self.read_extras(x);
         self.fill_evals(x, HAVE_F | HAVE_J)?;
