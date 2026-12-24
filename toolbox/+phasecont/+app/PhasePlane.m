@@ -350,6 +350,9 @@ classdef PhasePlane < handle
         Opened (1,1) struct = struct()
         % The number of listed points before a drag of a parameter slider.
         DragFrom = []
+        % The 3D view that was left last, as struct(Name, Range, View), for
+        % the 3D tab to bring back; empty when there is none.
+        Last3D = []
         % The widgets of the side column: a phasecont.app.TraceDetView and a
         % phasecont.app.OrbitPanel.
         TraceView = []
@@ -907,6 +910,8 @@ classdef PhasePlane < handle
                         "%s coordinates need the z axis. Choose Euclidean or polar coordinates for the 2D view.", ...
                         app.Coordinates);
                 end
+                app.Last3D = struct("Name", app.Model.Variables(app.ZIndex), ...
+                    "Range", app.ZWindow, "View", app.Axes.View);
                 app.ZIndex = 0;
                 app.afterZChange("Back to the 2D view.");
                 return
@@ -1390,6 +1395,7 @@ classdef PhasePlane < handle
             n = numel(m.Variables);
             notes = strings(0, 1);
             o = m.Options;
+            app.Last3D = [];
             app.DragFrom = [];
             app.Params = m.ParameterValues;
             app.MaxSteps = [];
@@ -1881,7 +1887,20 @@ classdef PhasePlane < handle
                 app.setStatus("The 3D view needs a model with three states or more.");
                 return
             end
+            last = app.Last3D;
+            if ~isempty(last) && any(app.Model.Variables(others) == last.Name)
+                app.guard(@() app.comeBack3D(last));
+                return
+            end
             app.guard(@() app.setZAxis(app.Model.Variables(others(1))));
+        end
+
+        function comeBack3D(app, last)
+            % The 3D view as it was left: the z variable, its range and the
+            % rotation.
+            app.setZAxis(last.Name);
+            app.setZWindow(last.Range);
+            app.Axes.View = last.View;
         end
 
         function syncView(app)
@@ -5214,7 +5233,8 @@ classdef PhasePlane < handle
             s.Init = app.modelStart();
             s.Options = m.Options;
             for name = ["Params" "Slice" "T" "Direction" "ClickMode" "XIndex" "YIndex" ...
-                    "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook" "MaxSteps"]
+                    "ZIndex" "Window" "ZWindow" "Coordinates" "Convention" "Grid" "RerunHook" "MaxSteps" ...
+                    "Last3D"]
                 s.(name) = app.(name);
             end
             % A toggle that this model could not have is on for the next,
@@ -5283,6 +5303,7 @@ classdef PhasePlane < handle
             app.Direction = s.Direction;
             app.MaxSteps = s.MaxSteps;
             app.ClickMode = s.ClickMode;
+            app.Last3D = s.Last3D;
             app.Coordinates = s.Coordinates;
             app.Convention = s.Convention;
             app.Grid = s.Grid;

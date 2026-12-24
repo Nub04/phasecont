@@ -481,5 +481,30 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             p.setWindow([-1 1 -1 1]);
             testCase.verifyEqual(note(), " The point is outside the window: press Fit.");
         end
+
+        % ---- the 3D view ----
+
+        function the3DViewComesBackAfterAVisitToThe2DTab(testCase)
+            text = "x'=-x" + newline + "y'=-y" + newline + "z'=3-z" + newline + "w'=-w" + newline ...
+                + "init x=0.5,y=0.5,z=0,w=0.2" + newline + "done" + newline;
+            [st, p] = testCase.open(text);
+            p.setZAxis("w");
+            p.setZWindow([-5 9]);
+            p.Axes.View = [30 10];
+            testCase.choose(st, "2D");
+            testCase.assertEqual(p.ZIndex, 0);
+            testCase.choose(st, "3D");
+            testCase.verifyEqual(p.ZIndex, 4);
+            testCase.verifyEqual(p.ZWindow, [-5 9]);
+            testCase.verifyEqual(p.Axes.View, [30 10]);
+            % Also over an edit that is made in the 2D tab.
+            testCase.choose(st, "2D");
+            st.openEdited(testCase.model(replace(text, "3-z", "2-z")), false);
+            p = st.Plane;
+            testCase.choose(st, "3D");
+            testCase.verifyEqual(p.ZIndex, 4);
+            testCase.verifyEqual(p.ZWindow, [-5 9]);
+            testCase.verifyEqual(p.Axes.View, [30 10]);
+        end
     end
 end
