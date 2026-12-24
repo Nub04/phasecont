@@ -154,6 +154,14 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
 
         % ---- sliders, cases, pop-outs and texts ----
 
+        function aMapWithoutNSaysToGiveNFirst(testCase)
+            [st, p] = testCase.open(testCase.Henon);
+            testCase.verifyTrue(startsWith(p.Status, "Give N, then click in the plot."), p.Status);
+            testCase.choose(st, "Time");
+            h = testCase.one(st, "pc-time-empty");
+            testCase.verifyEqual(string(h.String), "Press Run, or click in the 2D tab");
+        end
+
         function thePopOutsAreNotDocked(testCase)
             old = get(groot, "DefaultFigureWindowStyle");
             testCase.addTeardown(@() set(groot, "DefaultFigureWindowStyle", old));

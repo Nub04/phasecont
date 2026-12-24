@@ -164,7 +164,7 @@ classdef TimeView < handle
             if isempty(at)
                 msg = "Choose a variable in the list";
             elseif isempty(runs)
-                msg = "Click the plane or press Run";
+                msg = "Press Run, or click in the 2D tab";
             end
             if msg ~= ""
                 % Over the middle of the axes, whatever their limits.

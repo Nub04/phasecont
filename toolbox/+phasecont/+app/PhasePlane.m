@@ -586,6 +586,8 @@ classdef PhasePlane < handle
             elseif m.IsDelay
                 app.setStatus("A delay model: the plane draws no arrows, nullclines, " ...
                     + "equilibria or runs for it. Start runs in the Run tab.");
+            elseif m.IsMap && isempty(app.runTime())
+                app.setStatus("Give N, then click in the plot.");
             else
                 app.setStatus("Click in the plot to start a run.");
             end

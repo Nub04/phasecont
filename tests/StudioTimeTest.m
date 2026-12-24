@@ -180,13 +180,13 @@ classdef StudioTimeTest < matlab.unittest.TestCase
         function anEmptyTimeTabSaysHowToStart(testCase)
             [st, p] = testCase.open(testCase.Linear);
             testCase.choose(st, "Time");
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
             testCase.push(st, "pc-run-initial");
             testCase.verifyEqual(testCase.emptyText(st), "");
             testCase.verifyNumElements(testCase.series(st), 2);
             p.clear();
             testCase.verifyEmpty(testCase.series(st));
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
         end
 
         function theListChoosesTheVariables(testCase)
@@ -211,7 +211,7 @@ classdef StudioTimeTest < matlab.unittest.TestCase
         function aOneVariableOdeOpensOnTheTimeTab(testCase)
             [st, p] = testCase.open(testCase.Cubic);
             testCase.verifyEqual(testCase.selected(st), "Time");
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
             p.setT(2);
             testCase.push(st, "pc-run-initial");
             tr = p.Items{end};
