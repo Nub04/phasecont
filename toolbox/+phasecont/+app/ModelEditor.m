@@ -1379,7 +1379,7 @@ function tf = twoEquations(lines, d)
 % True when the line of the diagnostic D holds two equations, x' = ... y' = ...
 tf = false;
 if d.Line >= 1 && d.Line <= numel(lines)
-    left = "([A-Za-z_]\w*''|d[A-Za-z_]\w*\s*/\s*dt)\s*=";
+    left = "([A-Za-z_]\w*'|d[A-Za-z_]\w*\s*/\s*dt)\s*=";
     tf = ~isempty(regexp(regexprep(lines(d.Line), '#.*$', ''), ...
         "^\s*" + left + ".*?[\s,;]" + left, "once"));
 end
