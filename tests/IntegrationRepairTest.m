@@ -250,6 +250,16 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
                 MaxIter = 200));
         end
 
+        function theCheckOfAFitWithManyDataPointsFits(testCase)
+            % Two columns that only differ in length, then two that differ.
+            t = linspace(0, 1, 2e5).';
+            testCase.verifyEqual(phasecont.internal.weakParameters([t 2 * t]), [true; true]);
+            testCase.verifyEqual(phasecont.internal.weakParameters([t t.^2]), [false; false]);
+            % Fewer rows than columns: the last two only act together.
+            testCase.verifyEqual(phasecont.internal.weakParameters([1 0 0; 0 1 1]), ...
+                [false; true; true]);
+        end
+
         % ---- figures ----
 
         function theCobwebGraphIsReadableOnADarkAxes(testCase)
