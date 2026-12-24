@@ -610,5 +610,13 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             st.openEdited(testCase.model(replace(testCase.Three, "3-z", "2-z")), false);
             testCase.verifyEqual(st.Plane.Axes.View, [10 20]);
         end
+
+        function theTimeTabOfADelayModelDoesNotAskForARun(testCase)
+            st = testCase.open("x'=y" + newline + "y'=-delay(x,1)" + newline + "init x=1,y=0" ...
+                + newline + "done" + newline);
+            testCase.choose(st, "Time");
+            h = testCase.one(st, "pc-time-empty");
+            testCase.verifyEqual(string(h.String), "The plane has no time plot for a delay model.");
+        end
     end
 end

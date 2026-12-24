@@ -195,6 +195,8 @@ classdef TimeView < handle
             msg = "";
             if isempty(at)
                 msg = "Choose a variable in the list";
+            elseif m.IsDelay
+                msg = "The plane has no time plot for a delay model.";
             elseif isempty(runs)
                 msg = "Press Run, or click in the 2D tab";
             end
