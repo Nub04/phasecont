@@ -115,12 +115,13 @@ typedef struct pc_api_v1_t {
   /* Builds the evaluator. opts_json is NULL or an object with the keys
    * "evaluator" ("jit", "fallback", "aot" or "none"), "aot_lib" (needed by and
    * only valid with "aot") and "emit_c" (a folder for the model's C text); any
-   * other key is PC_ERR_BAD_ARG. NULL means "jit". "none" needs "emit_c": it
-   * writes the C file and builds no evaluator, and it leaves the evaluator of
-   * an already compiled handle as it is. "aot" loads a library built from the
-   * C text of this model and gives PC_ERR_MODEL when the library reports
-   * another pc_aot_tag, another pc_aot_digest or other pc_aot_shape sizes
-   * than the model has. Whatever the evaluator, a delay model that reads t
+   * other key is PC_ERR_BAD_ARG, and so is an empty "emit_c". NULL means "jit".
+   * "none" needs "emit_c": it writes the C file and builds no evaluator, and it
+   * leaves the evaluator of an already compiled handle as it is. "aot" loads a
+   * library built from the C text of this model and gives PC_ERR_MODEL when the
+   * library reports another pc_aot_tag, another pc_aot_digest or other
+   * pc_aot_shape sizes than the model has. Whatever the evaluator, a delay
+   * model that reads t
    * gives PC_ERR_NON_AUTONOMOUS, and a model with a formula table that reads
    * a parameter gives PC_ERR_BAD_PROBLEM (in that order); model_info reports
    * that refusal as compile_refusal before any compile. See docs/SPEC.md

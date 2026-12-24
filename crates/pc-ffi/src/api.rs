@@ -135,6 +135,14 @@ fn compile_options(opts: *const c_char) -> Result<CompileOptions> {
     }
     let lib = string_option(map, "aot_lib")?;
     out.emit_c = string_option(map, "emit_c")?.map(PathBuf::from);
+    // An empty name is the current folder of the process, which nobody chose.
+    if out
+        .emit_c
+        .as_ref()
+        .is_some_and(|d| d.as_os_str().is_empty())
+    {
+        return Err(bad_arg("emit_c: the folder name is empty"));
+    }
     out.evaluator = match string_option(map, "evaluator")? {
         None | Some("jit") => Some(Build::Jit),
         Some("fallback") => Some(Build::Fallback),
