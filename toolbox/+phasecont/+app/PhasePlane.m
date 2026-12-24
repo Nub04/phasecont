@@ -6145,12 +6145,19 @@ classdef PhasePlane < handle
             app.guard(@() app.takeRange(@app.setZWindow, values, ["z from" "z to"]));
         end
 
-        function takeRange(~, set, values, names)
+        function takeRange(app, set, values, names)
             % The boxes of a range: each needs a finite number, which the
-            % message names.
+            % message names. A lower end that does not lie under the upper
+            % one yet stays in its box, so that both are applied when they
+            % fit: an error would put the boxes back.
             bad = find(~isfinite(values), 1);
             if ~isempty(bad)
                 error("phasecont:app:badValue", "%s must be a finite number.", names(bad));
+            end
+            wrong = find(values(1:2:end) >= values(2:2:end), 1);
+            if ~isempty(wrong)
+                app.setStatus(names(2 * wrong - 1) + " must be smaller than " + names(2 * wrong) + ".");
+                return
             end
             set(values);
         end

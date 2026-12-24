@@ -106,6 +106,31 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
                 r(k) = testCase.one(st, tags(k)).Value;
             end
         end
+
+        function f = windowBox(testCase, st, name, side)
+            % The box "NAME from" (SIDE 1) or "to" (SIDE 2) under More.
+            label = findall(st.Figure, "Type", "uilabel", "Text", char(name + " from"));
+            testCase.assertNumElements(label, 1);
+            kids = label.Parent.Children;
+            row = kids(arrayfun(@(k) isa(k, "matlab.ui.container.GridLayout") ...
+                && isequal(k.Layout.Row, label.Layout.Row), kids));
+            testCase.assertNumElements(row, 1);
+            boxes = findall(row, "Type", "uinumericeditfield");
+            columns = arrayfun(@(b) b.Layout.Column, boxes);
+            [~, order] = sort(columns);
+            f = boxes(order(side));
+        end
+
+        function typeBox(~, f, value)
+            f.Value = value;
+            f.ValueChangedFcn(f, struct());
+        end
+
+        function toggle(testCase, st, tag, value)
+            b = testCase.one(st, tag);
+            b.Value = value;
+            b.ValueChangedFcn(b, struct());
+        end
     end
 
     methods (Test)
@@ -329,6 +354,29 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.assertNumElements(new, 1);
             testCase.addTeardown(@() delete(new));
             testCase.verifyEqual(string(new.WindowStyle), "normal");
+        end
+
+        % ---- the window boxes and the status line ----
+
+        function aWindowEndThatDoesNotFitYetStaysInItsBox(testCase)
+            [st, p] = testCase.open(testCase.Three);
+            p.setWindow([-1 3 -1 1]);
+            testCase.typeBox(testCase.windowBox(st, "x", 1), 5);
+            testCase.verifySubstring(p.Status, "x from must be smaller than x to");
+            testCase.verifyEqual(testCase.windowBox(st, "x", 1).Value, 5);
+            testCase.verifyEqual(p.Window, [-1 3 -1 1]);
+            testCase.typeBox(testCase.windowBox(st, "x", 2), 10);
+            testCase.verifyEqual(p.Window, [5 10 -1 1]);
+            testCase.typeBox(testCase.windowBox(st, "y", 2), -4);
+            testCase.verifySubstring(p.Status, "y from must be smaller than y to");
+            testCase.typeBox(testCase.windowBox(st, "y", 1), -6);
+            testCase.verifyEqual(p.Window, [5 10 -6 -4]);
+            p.setZAxis("z");
+            p.setZWindow([0 2]);
+            testCase.typeBox(testCase.one(st, "pc-z-from"), 4);
+            testCase.verifySubstring(p.Status, "z from must be smaller than z to");
+            testCase.typeBox(testCase.one(st, "pc-z-to"), 8);
+            testCase.verifyEqual(p.ZWindow, [4 8]);
         end
     end
 end
