@@ -49,6 +49,29 @@ classdef FitDataFileTest < matlab.unittest.TestCase
             testCase.forget();
             testCase.addTeardown(@() close("all", "force"));
         end
+
+        function file = withNames(testCase, names)
+            % A 7.3 file with the data, the figure of withAFigure and
+            % variables under NAMES.
+            data = [0 1; 1 2; 2 4];
+            g = figure(Visible = "off");
+            g.CreateFcn = "setappdata(0, '" + testCase.Ran + "', true)";
+            extra = 1;
+            other = 2;
+            file = char(testCase.Folder + "/names" + numel(names) + ".mat");
+            save(file, "data", "g", "extra", "other", "-v7.3");
+            delete(g);
+            drawnow
+            testCase.forget();
+            old = ["extra" "other"];
+            fid = H5F.open(file, "H5F_ACC_RDWR", "H5P_DEFAULT");
+            for k = 1:numel(names)
+                H5L.move(fid, char("/" + old(k)), fid, char("/" + names(k)), ...
+                    "H5P_DEFAULT", "H5P_DEFAULT");
+            end
+            H5F.close(fid);
+            testCase.addTeardown(@() close("all", "force"));
+        end
     end
 
     methods (Test)
@@ -93,6 +116,29 @@ classdef FitDataFileTest < matlab.unittest.TestCase
             [t, Y] = phasecont.app.FitPanel.readData(file);
             testCase.verifyEqual(t, [0; 1]);
             testCase.verifyEqual(Y, [1; 2]);
+        end
+
+        function aNameThatLoadTakesForAPatternLoadsNothingElse(testCase)
+            % MATLAB gives no variable such a name, but a 7.3 file can hold
+            % one, and load takes g* for a pattern and -regexp for an
+            % option.
+            for odd = {"g*", ["-regexp" ".*"]}
+                file = testCase.withNames(odd{1});
+                S = phasecont.app.FitPanel.loadData(file);
+                drawnow
+                testCase.verifyFalse(isappdata(0, testCase.Ran), ...
+                    "the figure was built");
+                testCase.verifyTrue(isfield(S, "data"));
+                testCase.verifyFalse(isfield(S, "g"));
+            end
+        end
+
+        function aVersion73FileWithNothingInItIsRefused(testCase)
+            file = testCase.Folder + "/none.mat";
+            nothing = struct();
+            save(file, "-struct", "nothing", "-v7.3");
+            testCase.verifyError(@() phasecont.app.FitPanel.readData(file), ...
+                "phasecont:app:badOption");
         end
 
         function theHelpAndTheTooltipSayThatAMatFileCanRunCode(testCase)

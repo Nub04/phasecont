@@ -288,8 +288,11 @@ classdef FitPanel < handle
             data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
                 "int32" "uint32" "int64" "uint64" "table"];
             names = string(who("-file", file));
-            kind = arrayfun(@(n) string(h5readatt(file, "/" + n, "MATLAB_class")), names);
-            keep = cellstr(names(ismember(kind, data)));
+            % load reads a name with * as a pattern and one with - as an
+            % option. MATLAB gives no variable such a name.
+            wanted = arrayfun(@(n) isvarname(n) && any(data == ...
+                string(h5readatt(file, "/" + n, "MATLAB_class"))), names);
+            keep = cellstr(names(logical(wanted)));
             S = struct();
             if ~isempty(keep)
                 S = load(file, keep{:});
