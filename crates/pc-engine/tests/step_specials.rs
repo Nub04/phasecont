@@ -595,3 +595,63 @@ fn a_zero_eigenvalue_at_a_state_that_is_not_zero_gives_no_branch_point() {
     let bp: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "BP").collect();
     assert!(bp.is_empty(), "{bp:?}");
 }
+
+#[test]
+fn a_broken_branch_point_is_none_under_a_stiff_coupling() {
+    // A small d breaks the branch point of x = y apart, so the branch from r = -1 keeps to
+    // one side. TolF times the size of a row of F_x is far more than d here.
+    for (case, nl, d, k) in [
+        ("pitchfork", "r*x-x^3", 1e-5, 1e5),
+        ("transcritical", "r*x-x^2", 1e-4, 1e6),
+        ("transcritical, k 4e5", "r*x-x^2", 1e-4, 4e5),
+    ] {
+        let src = format!("par r=-1\nx'={d}+{nl}+{k}*(y-x)\ny'={k}*(x-y)\ndone\n");
+        let o = Options {
+            hmax: 0.1,
+            ..opts(-1.0, 1.0)
+        };
+        let b = flow(&src, -1.0, None, &[], &o);
+        assert!(
+            specials(&b).iter().all(|s| s.0 != "BP"),
+            "{case}: {:?}; {:?}",
+            specials(&b),
+            b.warnings
+        );
+        let last = b.points.last().unwrap().u[0];
+        assert!((last - 1.0).abs() < 1e-3, "{case}: ends at x = {last}");
+    }
+}
+
+#[test]
+fn a_branch_point_stays_under_a_stiff_coupling() {
+    // x = 0.7 s and a second branch cross at r = 0.03, with y = x or y = x / 3.
+    for k in [1.0, 1e2, 1e4, 1e6, 1e8] {
+        for s in [1e-3, 1.0, 1e3] {
+            let a = 0.7 * s;
+            for nl in [
+                format!("(r-0.03)*(x-{a})-(x-{a})^2/{s}"),
+                format!("(r-0.03)*(x-{a})-(x-{a})^3/{}", s * s),
+            ] {
+                for (coupling, y0) in [
+                    (format!("+{k}*(y-x)\ny'={k}*(x-y)"), a),
+                    (format!("+{k}*(3*y-x)\ny'={k}*(x/3-y)"), a / 3.0),
+                ] {
+                    let src = format!("par r=-0.1\nx'={nl}{coupling}\ndone\n");
+                    let o = Options {
+                        hmax: 0.01,
+                        ..opts(-0.1, 0.17)
+                    };
+                    let b = flow(&src, -0.1, Some(&[a, y0]), &[], &o);
+                    one_bp(&b, 0.03, &src);
+                    assert!(
+                        !b.warnings
+                            .iter()
+                            .any(|w| w.contains("no branch point near")),
+                        "{src}: {:?}",
+                        b.warnings
+                    );
+                }
+            }
+        }
+    }
+}
