@@ -44,7 +44,7 @@ use cudarc::driver::{
     PushKernelArg, ValidAsZeroBits, result, sys as dsys,
 };
 use cudarc::nvrtc::{self, CompileError, CompileOptions, Ptx, compile_ptx_with_opts, sys as nsys};
-use pc_codegen::kernel::{Dialect, Scalar};
+use pc_codegen::kernel::{CUDA_FAR_CALLS, Dialect, Scalar};
 
 use crate::abi::ctl_done;
 use crate::abi::{Packed, integrator_of, try_pack_in};
@@ -56,9 +56,7 @@ use crate::job::{
     validate,
 };
 use crate::kept::{Kept, Lru};
-use crate::kernel::{
-    Integrator, Layout, Stack, kernel_source_in, kernel_source_with, private_reals, stack_of,
-};
+use crate::kernel::{Integrator, Layout, Stack, kernel_source_far, private_reals, stack_of};
 use crate::order::{self, AfterProbe, AutoPlan, Choice, Depth, Judge};
 use crate::real::Real;
 use crate::tape::Tape;
@@ -275,6 +273,29 @@ fn forced_layout() -> Option<Layout> {
         2 => Some(Layout::Global),
         _ => None,
     }
+}
+
+/// The threshold of math calls above which a CUDA kernel makes them out of line, as a test or
+/// a bench set it.
+static FAR_AT: AtomicUsize = AtomicUsize::new(CUDA_FAR_CALLS);
+
+/// The threshold of one kernel. The FMA tier keeps every call inline: with `--fmad=true` the
+/// last bit of a result differed on the device between calls in line and out of line, probably
+/// because a product inside a math function is fused with an add of the model.
+fn far_at(math: Math) -> usize {
+    match math {
+        Math::Exact => FAR_AT.load(Ordering::SeqCst),
+        Math::Fma => usize::MAX,
+    }
+}
+
+/// Sets the number of math calls from which the CUDA kernels of this process make their math
+/// calls out of line (1 for every kernel that has one, `usize::MAX` for none), or puts
+/// [`CUDA_FAR_CALLS`] back with `None`. The bit test uses it to run one model both ways. It
+/// is not part of the API.
+#[doc(hidden)]
+pub fn force_far_calls(at: Option<usize>) {
+    FAR_AT.store(at.unwrap_or(CUDA_FAR_CALLS), Ordering::SeqCst);
 }
 
 /// What to add to an allocation error when the work buffer is large because the scratch of
@@ -755,8 +776,16 @@ pub fn compile_ptx_text_in(
     math: Math,
 ) -> Result<String, EnsembleError> {
     ensure_nvrtc().map_err(EnsembleError::GpuUnavailable)?;
-    let src =
-        kernel_source_in(tape, integrator, scalar, Dialect::Cuda, layout).map_err(kernel_err)?;
+    let src = kernel_source_far(
+        tape,
+        integrator,
+        scalar,
+        Dialect::Cuda,
+        layout,
+        StackLayout::Member,
+        far_at(math),
+    )
+    .map_err(kernel_err)?;
     let opts = CompileOptions {
         options: options(arch, math),
         ..Default::default()
@@ -821,7 +850,8 @@ pub fn run_cuda(
         let capacity = capacity_of(entry)?;
         let layout = pick(forced_layout(), tape.n, integrator, real_bytes, capacity);
         let text = |stack| {
-            kernel_source_with(&tape, integrator, scalar, Dialect::Cuda, layout, stack)
+            let far = far_at(job.math);
+            kernel_source_far(&tape, integrator, scalar, Dialect::Cuda, layout, stack, far)
                 .map_err(kernel_err)
         };
         let cc = entry
@@ -1132,13 +1162,14 @@ pub fn device_keys(
         })?;
         let capacity = capacity_of(&entry)?;
         let layout = pick(forced_layout(), tape.n, integrator, real_bytes, capacity);
-        let src = kernel_source_with(
+        let src = kernel_source_far(
             &tape,
             integrator,
             scalar,
             Dialect::Cuda,
             layout,
             StackLayout::Auto,
+            far_at(job.math),
         )
         .map_err(kernel_err)?;
         let cc = entry

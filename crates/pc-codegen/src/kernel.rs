@@ -557,3 +557,65 @@ fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32, pf: ProductForm) {
         let _ = writeln!(b, "    const pc_real {} = {r};", v(i));
     }
 }
+
+/// From this many math calls in its right-hand side a CUDA kernel makes calls out of line
+/// ([`cuda_far_calls`]).
+///
+/// Measured on an RTX 5060 laptop GPU, models of 200 calls of one function on 4 states, driver
+/// cache off: compile and load take 6 to 68 s in line and 0.5 to 1.4 s out of line in double
+/// precision, 1.2 to 18.5 s and 0.3 to 1 s in single. A step costs at most about 8 percent more
+/// out of line in double precision. In single precision it costs 1.5 to 2.8 times as much for
+/// most functions, see [`FAR_SINGLE`].
+pub const CUDA_FAR_CALLS: usize = 100;
+
+/// The functions of [`C_TABLE`] that also go out of line in single precision, bit `i` for
+/// `C_TABLE[i]`: `sin`, `cos`, `tan` and `fmod`, whose step is not slower out of line. The
+/// others stay in line, where their step is fast.
+const FAR_SINGLE: u16 = 0b100_0000_0000_0111;
+
+/// The CUDA right-hand side `rhs` with math calls out of line when it makes `at` of them or
+/// more, and `rhs` as it is otherwise. In double precision every function goes out of line, in
+/// single precision those of [`FAR_SINGLE`].
+///
+/// NVRTC inlines every call of a math function, and the time NVRTC and the driver need grows
+/// much faster than the number of inlined bodies. Out of line, each name of [`C_TABLE`] that
+/// goes out of line is one `__noinline__` device function `pc_far_<name>` around `pc_<name>`,
+/// and the calls go there. The functions are the same, so the results of a kernel compiled with
+/// `--fmad=false` do not change. With `--fmad=true` they change in the last bit, so the FMA
+/// tier does not use this.
+/// `sqrt`, `fabs`, `floor` and `ceil` are single instructions and stay as they are.
+pub fn cuda_far_calls(rhs: String, at: usize, scalar: Scalar) -> String {
+    let mut calls = 0;
+    // Bit `i`: `rhs` calls `C_TABLE[i]`.
+    let mut used = 0u16;
+    for (i, name) in C_TABLE.iter().enumerate() {
+        let n = rhs.matches(&format!("pc_{name}(")).count();
+        calls += n;
+        used |= u16::from(n > 0) << i;
+    }
+    if scalar == Scalar::F32 {
+        used &= FAR_SINGLE;
+    }
+    if calls < at || used == 0 {
+        return rhs;
+    }
+    let mut head = String::new();
+    let mut body = rhs;
+    for (i, name) in C_TABLE.iter().enumerate() {
+        if used & (1 << i) == 0 {
+            continue;
+        }
+        let (formals, actuals) = if matches!(*name, "atan2" | "pow" | "fmod") {
+            ("pc_real a, pc_real b", "a, b")
+        } else {
+            ("pc_real a", "a")
+        };
+        let _ = writeln!(
+            head,
+            "__device__ __noinline__ pc_real pc_far_{name}({formals}) {{\n    return pc_{name}({actuals});\n}}"
+        );
+        body = body.replace(&format!("pc_{name}("), &format!("pc_far_{name}("));
+    }
+    head.push_str(&body);
+    head
+}

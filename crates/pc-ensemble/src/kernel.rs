@@ -21,7 +21,8 @@
 //! declarations differ, so both layouts run the same operations in the same order.
 
 use pc_codegen::kernel::{
-    Dialect, KernelError, ProductForm, Scalar, emit_rhs_with, float_literal, prelude,
+    CUDA_FAR_CALLS, Dialect, KernelError, ProductForm, Scalar, cuda_far_calls, emit_rhs_with,
+    float_literal, prelude,
 };
 
 use crate::job::StackLayout;
@@ -130,9 +131,37 @@ pub fn kernel_source_with(
     layout: Layout,
     stack: StackLayout,
 ) -> Result<String, KernelError> {
+    kernel_source_far(
+        tape,
+        integrator,
+        scalar,
+        dialect,
+        layout,
+        stack,
+        CUDA_FAR_CALLS,
+    )
+}
+
+/// [`kernel_source_with`] with the CUDA threshold `far_at` in place of [`CUDA_FAR_CALLS`]:
+/// from that many math calls on, the right-hand side makes them out of line. The device bit
+/// test builds both forms of one model with it.
+#[doc(hidden)]
+pub fn kernel_source_far(
+    tape: &Tape,
+    integrator: Integrator,
+    scalar: Scalar,
+    dialect: Dialect,
+    layout: Layout,
+    stack: StackLayout,
+    far_at: usize,
+) -> Result<String, KernelError> {
     // The prelude comes first so that a dialect without the scalar reports that first.
     let mut s = prelude(dialect, scalar)?;
     let pf = ProductForm::of(dialect);
+    let far = |rhs: String| match dialect {
+        Dialect::Cuda => cuda_far_calls(rhs, far_at, scalar),
+        _ => rhs,
+    };
     let entry = match dialect {
         Dialect::C => ENTRY_C,
         Dialect::Cuda => ENTRY_CUDA,
@@ -173,14 +202,8 @@ pub fn kernel_source_with(
         ProductForm::Rounded => rounded_products(&body, integrator),
     };
     if tape.units.is_empty() {
-        s.push_str(&emit_rhs_with(
-            &tape.ops,
-            &tape.outputs,
-            tape.n_p,
-            scalar,
-            "pc_rhs",
-            pf,
-        )?);
+        let rhs = emit_rhs_with(&tape.ops, &tape.outputs, tape.n_p, scalar, "pc_rhs", pf)?;
+        s.push_str(&far(rhs));
         s.push_str(BAD_STATE);
         s.push_str(&body);
         s.push_str(entry);
@@ -189,7 +212,7 @@ pub fn kernel_source_with(
         let (rhs, stride) = emit_calls_rhs(tape, scalar, stack, pf)?;
         s.push_str("#define PC_RECURSION_DEPTH 6u\n");
         s.push_str(&format!("#define PC_STK {}u\n", KERNEL_FRAMES * stride));
-        s.push_str(&rhs);
+        s.push_str(&far(rhs));
         s.push_str(BAD_STATE);
         s.push_str(&with_calls(integrator, &body, entry, stack, layout));
     }

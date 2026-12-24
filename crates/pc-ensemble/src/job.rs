@@ -7,9 +7,11 @@
 use core::fmt;
 
 use pc_ir::IrModel;
+use pc_ir::dag::Op;
 
 use crate::device::Backend;
 use crate::real::Real;
+use crate::tape::Tape;
 
 /// The scalar type the integration runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,7 +182,8 @@ pub enum Output {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Method {
     /// Classical fourth order Runge-Kutta. `dt` is the largest step: the span between two
-    /// output times is cut into the fewest equal steps that are not longer than `dt`.
+    /// output times is cut into the fewest equal steps that are not longer than `dt`, where a
+    /// span that is a whole number of steps up to rounding gets that number.
     Rk4 { dt: f64 },
     /// Dormand-Prince 5(4) with the controller of `pc_engine::integrate`, one step size
     /// per member. `hmax` may be infinite.
@@ -188,6 +191,50 @@ pub enum Method {
     /// Iteration of a map, x(k+1) = F(x(k), p, t = k), one call of F per iterate (SPEC
     /// section 8aa). The times are whole numbers.
     Iter,
+}
+
+/// The most that [`rk4_steps`] takes away from `q` as rounding, in steps. It binds only where
+/// the times are so large against `dt` that rounding cannot be told from a part of a step.
+const RK4_SLACK_MOST: f64 = 1.0 / 1024.0;
+
+/// The number of fixed RK4 steps between the output times `a` and `b` of a job whose times
+/// are at most `s` in magnitude: the fewest equal steps that are not longer than `dt`, where
+/// a span that is a whole number of steps up to rounding gets that number. With
+/// `q = (b - a) / dt` it is `max(1, ceil(q - slack))`, `slack = 4 eps (s / dt + q)`, the
+/// slack held to [`RK4_SLACK_MOST`]. The times as the user wrote them are each off by up to
+/// half a unit in the last place of `s` once they are numbers, so `q` of a whole number of
+/// steps lands within `eps (s / dt + 2 q)` of it. A count that overflows stays infinite, and
+/// the step limit refuses it.
+pub(crate) fn rk4_steps(a: f64, b: f64, dt: f64, s: f64) -> f64 {
+    let q = (b - a) / dt;
+    // `min` also takes the finite side when `s / dt` or `q` overflowed.
+    let slack = (4.0 * f64::EPSILON * (s / dt + q)).min(RK4_SLACK_MOST);
+    (q - slack).ceil().max(1.0)
+}
+
+/// The most that single precision may move `t0` or an output time, as a part of the run
+/// `t1 - t0`.
+const SINGLE_MOVE_MOST: f64 = 1e-3;
+
+/// The way out of a job whose times single numbers cannot hold. A job that starts at 0 is not
+/// told to do so.
+fn times_way_out(t0: f64) -> &'static str {
+    if t0 == 0.0 {
+        "use double precision"
+    } else {
+        "use double precision, or a time that starts at 0"
+    }
+}
+
+/// True when a right-hand side of `model`, or a function it calls, reads `t`. A model that
+/// reads `t` in an aux quantity only does not. A model the engine cannot run counts as one that
+/// does not, since building its tape reports it.
+fn rhs_reads_t(model: &IrModel) -> bool {
+    Tape::build(model).is_ok_and(|tape| {
+        tape.ops
+            .iter()
+            .any(|op| matches!(op, Op::Param(j) if *j as usize == tape.n_p))
+    })
 }
 
 /// A native right-hand side of a model, compiled by the caller (pc-jit), for CPU runs. A run
@@ -449,6 +496,21 @@ fn bad<T>(m: impl Into<String>) -> Result<T, EnsembleError> {
     Err(EnsembleError::BadJob(m.into()))
 }
 
+/// A number in a message. Plain form writes 1e308 with 309 digits, so a number of 1e16 or more
+/// and one below 1e-5 are written in exponent form.
+struct Short(f64);
+
+impl fmt::Display for Short {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = self.0;
+        if v.is_finite() && v != 0.0 && !(1e-5..1e16).contains(&v.abs()) {
+            write!(f, "{v:e}")
+        } else {
+            write!(f, "{v}")
+        }
+    }
+}
+
 /// `len` copies of `v`, or `None` when the memory for them cannot be reserved. A buffer whose
 /// size grows with members x samples x states is built with this, since a failed `vec!`
 /// aborts the process.
@@ -537,7 +599,9 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             for (i, &s) in t.iter().enumerate() {
                 if !s.is_finite() || s <= prev || s > job.t1 {
                     return bad(format!(
-                        "sample time {i} ({s}) must be finite, greater than the one before it and at most t1"
+                        "sample time {i} ({}) must be finite, greater than {} and at most t1",
+                        Short(s),
+                        before(i, job.t0)
                     ));
                 }
                 prev = s;
@@ -549,14 +613,20 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
         }
     };
     match job.precision {
-        Precision::Single => check_times::<f32>(job.t0, &times)?,
+        Precision::Single => {
+            check_times::<f32>(job.t0, &times)?;
+            check_single_moves(job.t0, job.t1, &times)?;
+        }
         Precision::Double => check_times::<f64>(job.t0, &times)?,
     }
     match job.method {
         Method::Rk4 { dt } => {
             if !(dt.is_finite() && dt > 0.0) {
-                return bad(format!("dt must be positive and finite, got {dt}"));
+                return bad(format!("dt must be positive and finite, got {}", Short(dt)));
             }
+            let forced_single = job.precision == Precision::Single
+                && !job.model.autonomous
+                && rhs_reads_t(job.model);
             // The step counters of a kernel are 32 bit, and in single precision the step
             // index is exact only up to 2^24.
             let cap = match job.precision {
@@ -565,25 +635,50 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             };
             let mut a = job.t0;
             for &b in &times {
-                let m = ((b - a) / dt).ceil().max(1.0);
+                let m = rk4_steps(a, b, dt, job.t0.abs().max(job.t1.abs()));
                 if m > cap || m.is_nan() {
                     return bad(format!(
-                        "dt {dt:e} needs {m:e} steps between {a} and {b}, over the step limit of {cap:e} per sample interval in {} precision",
+                        "dt {dt:e} needs {m:e} steps between {} and {}, over the step limit of {cap:e} per sample interval in {} precision",
+                        Short(a),
+                        Short(b),
                         job.precision.name()
                     ));
+                }
+                // The times of a step are `a + i h`: where h is below the spacing of single
+                // numbers they stay the same for several steps, which only a model that
+                // reads t sees.
+                if forced_single {
+                    let (fa, fb) = (a as f32, b as f32);
+                    let top = fa.abs().max(fb.abs());
+                    let spacing = top - top.next_down();
+                    if (fb - fa) / (m as f32) < spacing {
+                        return bad(format!(
+                            "in single precision dt {} gives steps smaller than the spacing {} of single numbers at t = {}, so the time of this model does not advance at every step; {}, or a larger dt",
+                            Short(dt),
+                            Short(f64::from(spacing)),
+                            Short(f64::from(top)),
+                            times_way_out(job.t0)
+                        ));
+                    }
                 }
                 a = b;
             }
         }
         Method::Dp5 { rtol, atol, hmax } => {
             if !(rtol.is_finite() && rtol > 0.0) {
-                return bad(format!("rtol must be positive and finite, got {rtol}"));
+                return bad(format!(
+                    "rtol must be positive and finite, got {}",
+                    Short(rtol)
+                ));
             }
             if !(atol.is_finite() && atol > 0.0) {
-                return bad(format!("atol must be positive and finite, got {atol}"));
+                return bad(format!(
+                    "atol must be positive and finite, got {}",
+                    Short(atol)
+                ));
             }
             if hmax.is_nan() || hmax <= 0.0 {
-                return bad(format!("hmax must be positive, got {hmax}"));
+                return bad(format!("hmax must be positive, got {}", Short(hmax)));
             }
             let uround = match job.precision {
                 Precision::Single => <f32 as Real>::UROUND_F64,
@@ -607,14 +702,18 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             };
             for &v in std::iter::once(&job.t0).chain(&times) {
                 if v.fract() != 0.0 {
-                    return bad(format!("method iter needs whole-number times, got {v}"));
+                    return bad(format!(
+                        "method iter needs whole-number times, got {}",
+                        Short(v)
+                    ));
                 }
             }
             for &v in std::iter::once(&job.t0).chain(&times) {
                 if v.abs() > limit {
                     return bad(format!(
-                        "method iter in {} precision needs times of magnitude at most {limit}, got {v}",
-                        job.precision.name()
+                        "method iter in {} precision needs times of magnitude at most {limit}, got {}",
+                        job.precision.name(),
+                        Short(v)
                     ));
                 }
             }
@@ -634,14 +733,24 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
     Ok(Checked { n, n_p, times })
 }
 
+/// What sample time `i` must be later than, in a message.
+fn before(i: usize, t0: f64) -> String {
+    if i == 0 {
+        format!("t0 ({})", Short(t0))
+    } else {
+        "the one before it".to_owned()
+    }
+}
+
 /// Every input must be finite and must stay finite after rounding to `T`.
 fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), EnsembleError> {
     for (i, &v) in job.x0.iter().enumerate() {
         if !T::from_f64(v).is_finite() {
             return bad(format!(
-                "x0[{}] of member {} ({v}) is not finite in {} precision",
+                "x0[{}] of member {} ({}) is not finite in {} precision",
                 i % n,
                 i / n,
+                Short(v),
                 T::NAME
             ));
         }
@@ -652,8 +761,13 @@ fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), Ensemble
     for (i, &v) in p.iter().enumerate() {
         if !T::from_f64(v).is_finite() {
             return bad(format!(
-                "parameter {} ({v}) is not finite in {} precision",
+                "parameter {}{} ({}) is not finite in {} precision",
                 i % n_p.max(1),
+                match job.params {
+                    Params::PerMember(_) => format!(" of member {}", i / n_p.max(1)),
+                    Params::Shared(_) => String::new(),
+                },
+                Short(v),
                 T::NAME
             ));
         }
@@ -666,6 +780,30 @@ fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), Ensemble
     Ok(())
 }
 
+/// In single precision the integrator runs between the rounded times. A time that moves by
+/// more than [`SINGLE_MOVE_MOST`] of the run makes a member of another run under the times
+/// that were asked for, so such a job is refused.
+fn check_single_moves(t0: f64, t1: f64, times: &[f64]) -> Result<(), EnsembleError> {
+    let most = SINGLE_MOVE_MOST * (t1 - t0);
+    for (i, &t) in std::iter::once(&t0).chain(times).enumerate() {
+        let r = f64::from(t as f32);
+        if (r - t).abs() > most {
+            let what = match i {
+                0 => "t0".to_owned(),
+                _ if t == t1 => "t1".to_owned(),
+                _ => format!("sample time {}", i - 1),
+            };
+            return bad(format!(
+                "{what} ({}) becomes {} in single precision, which is off by more than 1/1000 of the run from t0 to t1; {}",
+                Short(t),
+                Short(r),
+                times_way_out(t0)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The output times must stay strictly increasing after rounding to `T`.
 fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
     let mut prev = T::from_f64(t0);
@@ -673,9 +811,22 @@ fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
         let r = T::from_f64(s);
         // A NaN sample time is refused here too, since it compares as neither greater nor less.
         if r.partial_cmp(&prev) != Some(std::cmp::Ordering::Greater) {
+            // The end of the run is named `t1`: a job without a sample list has no sample.
+            let what = if times.get(i + 1).is_none() {
+                "t1".to_owned()
+            } else {
+                format!("sample time {i}")
+            };
             return bad(format!(
-                "sample time {i} ({s}) is not later than the one before it in {} precision",
-                T::NAME
+                "{what} ({}) is not later than {} in {} precision{}",
+                Short(s),
+                before(i, t0),
+                T::NAME,
+                if T::NAME == Precision::Single.name() {
+                    format!("; {}", times_way_out(t0))
+                } else {
+                    String::new()
+                }
             ));
         }
         prev = r;

@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use crate::device::{Backend, DeviceInfo};
 use crate::gpu::guard;
-use crate::job::{EnsembleError, EnsembleResult, Job, Label, Params, validate};
+use crate::job::{EnsembleError, EnsembleResult, Job, Label, Params, Precision, validate};
 use crate::run::run_on;
 
 /// The stack of a lane thread, the size of the ens worker's (8 MiB). The worker's own constant
@@ -673,6 +673,8 @@ pub fn run_lanes_with(
 ) -> Result<MultiRun, EnsembleError> {
     let bad = |m: String| EnsembleError::BadJob(m);
     let checked = validate(job)?;
+    // `validate` has refused an empty sample list.
+    let first_time = checked.times[0];
     if lanes.is_empty() {
         return Err(bad("a multi-device run needs at least one lane".into()));
     }
@@ -713,7 +715,7 @@ pub fn run_lanes_with(
     let shared = Shared {
         job,
         times: checked.times,
-        probe: probe_of(job),
+        probe: probe_of(job, first_time),
         lanes,
         caller: caller_cancel,
         stop: AtomicBool::new(false),
@@ -732,10 +734,19 @@ pub fn run_lanes_with(
 
 /// The job that builds a lane's kernel: the first member for one step, in the precision, math
 /// and method of `job`. The kernel text depends on none of what this changes (the member count,
-/// the output times and the step limit).
-fn probe_of<'j>(job: &Job<'j>) -> Job<'j> {
+/// the output times and the step limit). It ends at `first`, the first output time of `job`: the
+/// whole span as one sample interval can be over the step limit of a job that is valid.
+fn probe_of<'j>(job: &Job<'j>, first: f64) -> Job<'j> {
     let mut one = slice(job, 0..1);
     one.output = crate::job::Output::Final;
+    one.t1 = first;
+    // Single precision refuses a time that moves by a part of the run, and the probe is a
+    // much shorter run than the job. It takes the job's times as single numbers, which do not
+    // move.
+    if job.precision == Precision::Single {
+        one.t0 = f64::from(job.t0 as f32);
+        one.t1 = f64::from(first as f32);
+    }
     one.max_steps = 1;
     one
 }
