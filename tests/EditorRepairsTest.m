@@ -227,6 +227,48 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
         end
 
+        function theSourceTabFollowsTheModel(testCase)
+            st = testCase.makeStudio([1100 700]);
+            ed = st.Editor;
+            f = fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "zw.ode");
+            writelines(["par q=7"; "z'=-q*z"; "w'=-w"; "init z=1,w=1"; "done"], f);
+            ed.openFile(f);
+            testCase.verifyEqual(string(st.Model.Variables), ["z" "w"]);
+            % The tab of the editor is tagged with its name.
+            tab = findobj(ed.Figure, "Tag", "Source");
+            testCase.assertNumElements(tab, 1);
+            src = findobj(tab, "Type", "uitextarea");
+            testCase.assertNumElements(src, 1);
+            for tab = ["Equations" "Table"]
+                ed.selectTab(tab);
+                if tab == "Equations"
+                    ed.setEquations(["x' = y"; "y' = -x"]);
+                else
+                    ed.setTable(States = table(["a"; "b"], ["b"; "-a"], [1; 0], ...
+                        VariableNames = ["Name" "Rhs" "Init"]));
+                end
+                testCase.verifyTrue(ed.check(), ed.Status);
+                testCase.verifyEqual(strtrim(strjoin(string(src.Value), newline)), ...
+                    strtrim(ed.Source), tab);
+                names = string(st.Model.Variables);
+                ed.selectTab("Source");
+                testCase.verifyTrue(ed.check(), ed.Status);
+                testCase.verifyEqual(string(st.Model.Variables), names, tab);
+            end
+            % Equations without initial values: a check of their .ode text
+            % starts them at 0, and says so.
+            ed.selectTab("Equations");
+            ed.setInitial("");
+            ed.setEquations(["x' = y"; "y' = -x"]);
+            testCase.verifyTrue(ed.check(), ed.Status);
+            ed.selectTab("Source");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(ed.Model.Init, [0; 0]);
+            testCase.verifySubstring(ed.Status, ...
+                "x, y had no initial value and now start at 0.");
+        end
+
     end
 
     methods

@@ -247,10 +247,23 @@ classdef ModelEditor < handle
                 ok = false;
                 return
             end
+            % A check of the .ode text starts a variable without an init
+            % line at 0: say so for one that had no value before.
+            zeroed = strings(1, 0);
+            if app.Tab == "Source" && ~isempty(app.Model)
+                zeroed = app.Model.Variables(isnan(app.Model.Init));
+                zeroed = zeroed(ismember(zeroed, m.Variables(~isnan(m.Init))));
+            end
             before = app.Source;
             app.Model = m;
             app.Source = m.Source;
             app.emptyOtherTabs(app.Tab, before);
+            if app.Tab ~= "Source"
+                % The Source tab follows the model, so a Check there keeps it.
+                app.setSource(m.Source);
+                [~, stem] = fileparts(m.File);
+                app.SourceName = stem + ".ode";
+            end
             app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
@@ -263,6 +276,10 @@ classdef ModelEditor < handle
             if ~isempty(app.Diagnostics)
                 status = status + sprintf(" %d warning(s), see the list.", ...
                     numel(app.Diagnostics));
+            end
+            if ~isempty(zeroed)
+                status = status + " " + join(zeroed, ", ") ...
+                    + " had no initial value and now start at 0.";
             end
             typed = app.Typed;
             if app.Tab == "Equations" && ~isempty(typed.names)
