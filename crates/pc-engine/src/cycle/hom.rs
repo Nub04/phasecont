@@ -974,7 +974,7 @@ fn end_warning(branch: &mut Branch, n: usize, period: f64) {
         "at {count} of {} points (first: point {first}) an end of the orbit lies more than {} \
          percent of its size away from the saddle (at most {:.0} percent): the run keeps the \
          time T = {period} of its start, which is too short there, so the parameter values \
-         drift off the curve; start again near that point from a longer orbit or from a cycle \
+         can drift off the curve; start again near that point from a longer orbit or from a cycle \
          of longer period",
         gaps.len(),
         100.0 * END_LIMIT,
