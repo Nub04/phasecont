@@ -131,6 +131,8 @@ classdef StudioFitTest < matlab.unittest.TestCase
 
         function noOptionHasADefault(testCase)
             [st, f, ~] = testCase.makeStudio(testCase.Hidden);
+            % The panel opens with usual values; empty them first.
+            f.setX0([]); f.setOptions("");
             testCase.verifyError(@() f.run(), "phasecont:app:badOption");           % no data
             assignin("base", "pcFitData", testCase.data());
             testCase.addTeardown(@() evalin("base", "clear pcFitData"));

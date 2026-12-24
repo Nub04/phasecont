@@ -331,6 +331,8 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         function missingInputsAreListedTogether(testCase)
             st = testCase.open(testCase.Two);
             f = st.Fitter;
+            % The panel opens with usual values; empty them first.
+            f.setX0([]); f.setOptions("");
             testCase.press(st, "pc-fit-run");
             testCase.verifySubstring(st.Status, "Data is required");
             testCase.verifySubstring(st.Status, "Also missing: Fit, Observe, X0 (or press Use slice), " ...
@@ -351,6 +353,7 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "FdStep is required");
             testCase.verifySubstring(st.Status, "Also missing: FdScale, Tau, GradTol, StepTol, MaxIter.");
             e = st.Ensembler;
+            e.setT(""); e.setPrecision(""); e.setRtol(""); e.setAtol("");
             testCase.verifyError(@() e.start(), "phasecont:app:badOption");
             testCase.press(st, "pc-ens-start");
             testCase.verifySubstring(st.Status, "T is required");

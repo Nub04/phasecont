@@ -5,10 +5,12 @@ classdef FitPanel < handle
     % Fit calls phasecont.fit(model, X0, P, T, Y, Fit = ..., Observe = ...,
     % ...) with the settings of the panel and shows the fitted values in a
     % table, the cost and the stop reason in the status line, and the fitted
-    % trajectory in the plane. The panel holds no numerics and no defaults:
-    % every option that phasecont.fit requires is a field that starts empty,
-    % and phasecont.fit's own error names the one that is missing. A map is
-    % refused by phasecont.fit (phasecont:fit:mapModel).
+    % trajectory in the plane. The panel holds no numerics. It opens with the
+    % Initial values in X0 and with the options of the example in help
+    % phasecont.fit in Options, where they can be changed; phasecont.fit
+    % itself still asks for every one, and its error names the one that is
+    % missing. A map is refused by phasecont.fit (phasecont:fit:mapModel), a
+    % delay model by the panel.
     %
     % Fields
     %   Data      a variable of the base workspace, or the path of a file.
@@ -19,7 +21,8 @@ classdef FitPanel < handle
     %             or is a .mat file with one numeric variable
     %   Fit       the parameters to fit, names separated by commas or spaces
     %   Observe   the variables the data belongs to
-    %   X0        the start state, numbers; "Use slice" copies the slice of the
+    %   X0        the start state, numbers. It holds the Initial values of the
+    %             plane until one is typed; "Use slice" copies the slice of the
     %             plane into the field
     %   Starts    optional, one column per start and one row per name in Fit,
     %             rows separated by semicolons: 1 2 3; 0.5 1 1.5
@@ -67,6 +70,25 @@ classdef FitPanel < handle
 
     properties (Access = private)
         Ui (1,1) struct = struct()
+        % The bits X0Bit (X0 holds the Initial values of the plane, as filled
+        % in) and ApplyingBit (useEstimates sets the parameters now, so the
+        % result stays).
+        Flags (1,1) uint8 = 1
+        % The states along the fitted trajectory, n-by-k, for the line.
+        Path (:,:) double = zeros(0, 0)
+    end
+
+    properties (Constant, Access = private)
+        X0Bit = uint8(1)
+        ApplyingBit = uint8(2)
+    end
+
+    properties (Constant, Hidden)
+        % The options of the example in help phasecont.fit.
+        UsualOptions = "T0 = 0, Dt = 0.01, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, " ...
+            + "GradTol = 1e-8, StepTol = 1e-8, MaxIter = 200"
+        % The output times of the line of the fitted trajectory.
+        PathPoints = 1001
     end
 
     methods
@@ -78,6 +100,12 @@ classdef FitPanel < handle
             obj.Model = studio.Model;
             host = studio.panelHost("Fit");
             obj.build(host);
+            % The usual values, in their boxes where the user sees them. The
+            % function fit itself still asks for every one.
+            if ~obj.Model.IsMap && ~obj.Model.IsDelay
+                obj.Ui.Options.Value = char(obj.UsualOptions);
+            end
+            obj.refreshX0();
         end
 
         function setData(obj, text)
@@ -93,7 +121,12 @@ classdef FitPanel < handle
         end
 
         function setX0(obj, x)
-            obj.Ui.X0.Value = char(strjoin(compose("%.17g", x(:).'), " "));
+            text = "";
+            if ~isempty(x)
+                text = strjoin(compose("%.17g", x(:).'), " ");
+            end
+            obj.Ui.X0.Value = char(text);
+            obj.typedX0();
         end
 
         function useSlice(obj)
@@ -169,6 +202,11 @@ classdef FitPanel < handle
             % "clear" remove the result, the overlay and the table. NOTE is
             % a sentence for the status line, or "" when nothing changed.
             note = "";
+            obj.refreshX0();
+            if bitand(obj.Flags, obj.ApplyingBit) && kind == "params"
+                % The parameters take the estimates: the result is still true.
+                return
+            end
             if isempty(obj.Result)
                 return
             end
@@ -421,6 +459,53 @@ classdef FitPanel < handle
             end
         end
 
+        function refreshX0(obj)
+            % The X0 box follows the Initial values of the plane while the
+            % user typed none. It stays empty while one of them is missing.
+            plane = obj.Studio.Plane;
+            if ~bitand(obj.Flags, obj.X0Bit) || isempty(plane) || ~isvalid(plane)
+                return
+            end
+            x = plane.Slice(:).';
+            text = "";
+            if ~isempty(x) && all(isfinite(x))
+                text = strjoin(arrayfun(@phasecont.internal.exactText, x), " ");
+            end
+            obj.Ui.X0.Value = char(text);
+        end
+
+        function typedX0(obj)
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.X0Bit));
+        end
+
+        function applied(obj)
+            obj.Flags = bitand(obj.Flags, bitcmp(obj.ApplyingBit));
+        end
+
+        function text = apartText(obj)
+            % A sentence when the data fix only a combination of parameters.
+            text = "";
+            weak = phasecont.internal.weakParameters(obj.Result.Jacobian);
+            if any(weak)
+                text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
+                    + " apart: only a combination of them is fixed. Fit one of them fewer.";
+            end
+        end
+
+        function text = lineText(obj)
+            % Where the marks of a one-variable model are, when another tab
+            % of the plane shows.
+            text = "";
+            plane = obj.Studio.Plane;
+            if numel(obj.Model.Variables) > 1 || isempty(plane) || ~isvalid(plane)
+                return
+            end
+            tab = ancestor(plane.Axes, "uitab");
+            if ~isempty(tab) && tab.Parent.SelectedTab ~= tab
+                text = " The fitted values are on the phase line, in the 2D tab.";
+            end
+        end
+
         function fillTable(obj)
             r = obj.Result;
             if isempty(r)
@@ -523,6 +608,7 @@ classdef FitPanel < handle
                 Tooltip = "Start state of the model at T0");
             ui.X0.Layout.Row = 4;
             ui.X0.Layout.Column = [2 3];
+            ui.X0.ValueChangedFcn = @(~, ~) obj.guard(@() obj.typedX0());
             ui.Slice = uibutton(g, Text = "Use slice", Tag = "pc-fit-slice", ...
                 Tooltip = "Copy the slice of the plane into X0", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.useSlice()));
@@ -531,7 +617,7 @@ classdef FitPanel < handle
             ui.Starts = wide(g, 5, "Starts", "pc-fit-starts", ...
                 "Optional start values: one row per fitted parameter, one column per start, rows separated by ;");
             ui.Options = wide(g, 6, "Options", "pc-fit-options", ...
-                "T0 = 0, Dt = 0.01, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, GradTol = 1e-8, StepTol = 1e-8, MaxIter = 100 (all required, no defaults)");
+                "Name = value pairs, all required. Opens with the example of help phasecont.fit");
             ui.Run = uibutton(g, Text = "Fit", Tag = "pc-fit-run", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.run()));
             ui.Run.Layout.Row = 3;
