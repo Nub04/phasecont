@@ -522,6 +522,8 @@ pub(crate) fn run_branch(
         let mut h = opts.h0.min(opts.hmax);
         // Whether the last failed corrector met a singular matrix.
         let mut singular = false;
+        // The bound and the error of a landing that the last attempt failed at.
+        let mut landing = None;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
@@ -532,6 +534,12 @@ pub(crate) fn run_branch(
             // Corrector, halving h on failure.
             let (x1, iters) = loop {
                 if h < opts.hmin {
+                    if let Some((bound, e)) = landing {
+                        warnings.push(format!(
+                            "the point on the bound {bound} could not be computed with any step"
+                        ));
+                        break 'run e;
+                    }
                     // A singular matrix that no shorter step avoided is the reason.
                     break 'run if singular {
                         StopReason::Singular
@@ -541,6 +549,7 @@ pub(crate) fn run_branch(
                 }
                 let start: Vec<f64> = x.iter().zip(&v).map(|(a, t)| a + h * t).collect();
                 let failed = correct(p, &x, &v, h, start, opts, cancel);
+                landing = None;
                 singular = matches!(failed, Corrected::Stop(StopReason::Singular));
                 match failed {
                     Corrected::Done { x, iters } => break (x, iters),
@@ -609,6 +618,17 @@ pub(crate) fn run_branch(
                             )
                         };
                         break 'run found.err().unwrap_or(reason);
+                    }
+                    // A landing that fails is tried again from a shorter step, as a failed
+                    // corrector is.
+                    Err(
+                        e @ (StopReason::Singular
+                        | StopReason::Error(EngineError::NewtonFailed { .. })),
+                    ) => {
+                        landing = Some((bound, e));
+                        h /= 2.0;
+                        p.adapt(&mut x, &mut v, true);
+                        continue;
                     }
                     Err(r) => break 'run r,
                 }

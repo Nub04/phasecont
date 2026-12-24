@@ -161,6 +161,7 @@ $$G(x) = \begin{pmatrix} F(x) \\ v_k^\top (x - x_k) - h \end{pmatrix} = 0.$$
 - If Newton converges in 3 or fewer iterations, set $h \leftarrow \min(1.3h, h_{\max})$.
 - If it fails after 6 iterations (configurable), set $h \leftarrow h/2$ and retry.
 - A singular bordered matrix at a Newton iterate of a step fails that step like a missed convergence: a smaller step may pass it. Below $h_{\min}$ the reason is then the singular matrix.
+- A landing on a bound that cannot be computed fails the step too. If no shorter step is left, the branch stops with the error of the landing and the warning `the point on the bound <bound> could not be computed with any step`.
 - Below $h_{\min}$, stop the branch and report the reason.
 - A branch also stops at the maximum step count, at a bound on $\alpha$ (the last step is cut back so that $\alpha$ lands on the bound, within `tol_refine`, or, where rounding noise in $F$ does not allow that, within `tol_x` $(1 + |\text{bound}|)$ with the warning `the point on the bound <bound> is <distance> away from it`), when the bordered matrix is singular at the start or at every step down to $h_{\min}$, and on cancel. Each stop records its reason.
 
