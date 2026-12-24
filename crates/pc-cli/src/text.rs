@@ -102,11 +102,15 @@ pub fn read_input(path: &std::path::Path) -> std::io::Result<String> {
     Ok(text)
 }
 
+/// Most repeated keys that get a warning line of their own; the rest are counted.
+const MAX_KEY_LINES: usize = 10;
+
 /// The keys that one object of the JSON `text` holds more than once. `text` has already
 /// been read as JSON, so only its strings and brackets need to be followed. One pass.
 fn repeated_keys(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
+    let mut named = HashSet::new();
     // The keys of each open object; an array has none.
     let mut open: Vec<Option<HashSet<String>>> = Vec::new();
     let mut i = 0;
@@ -129,7 +133,7 @@ fn repeated_keys(text: &str) -> Vec<String> {
                     && let Some(Some(keys)) = open.last_mut()
                     && let Ok(key) = serde_json::from_str::<String>(&text[start..=i])
                     && let Some(key) = keys.replace(key)
-                    && !found.contains(&key)
+                    && named.insert(key.clone())
                 {
                     found.push(key);
                 }
@@ -141,12 +145,20 @@ fn repeated_keys(text: &str) -> Vec<String> {
     found
 }
 
-/// One warning for each key that the input file `path` gives twice in one object. JSON
-/// readers keep the last value, and the command runs with it.
+/// One warning for each key that the input file `path` gives twice in one object, at most
+/// [`MAX_KEY_LINES`] of them and one more line with the count of the others. JSON readers
+/// keep the last value, and the command runs with it.
 pub fn warn_repeated_keys(path: &std::path::Path, text: &str) {
-    for key in repeated_keys(text) {
+    let keys = repeated_keys(text);
+    for key in keys.iter().take(MAX_KEY_LINES) {
         to_stderr(&format!(
             "pc-cli: warning: {}: the key \"{key}\" is given more than once; the last value is used\n",
+            path.display()
+        ));
+    }
+    if let Some(more @ 1..) = keys.len().checked_sub(MAX_KEY_LINES) {
+        to_stderr(&format!(
+            "pc-cli: warning: {}: {more} more keys are given more than once; the last value of each is used\n",
             path.display()
         ));
     }
