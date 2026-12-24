@@ -240,7 +240,7 @@ impl Problem for EpProblem<'_> {
         }
         let mut tests = 0;
         for i in 0..MAP_LABELS.len() {
-            let near = split_factors(map_factors(i, a).into_iter(), FIRST_STEP_FACTOR).0;
+            let near = near_factors(i, a, FIRST_STEP_FACTOR);
             if near == self.sitting_factors(i, a).min(self.sitting_factors(i, b)) {
                 tests |= 1 << (3 + i);
             }
@@ -325,7 +325,7 @@ impl Problem for EpProblem<'_> {
         if !self.map {
             return 0;
         }
-        split_factors(map_factors(i, eigs).into_iter(), SITTING_TOL).0
+        near_factors(i, eigs, SITTING_TOL)
     }
 
     fn codim2_without(&self, i: usize, eigs: &[(f64, f64)], m: usize) -> (f64, f64) {
@@ -349,6 +349,16 @@ impl Problem for EpProblem<'_> {
         let at = *by_modulus(&map_factors(i, eigs)).get(m)?;
         let (j, k) = pairs[at];
         nearest_pair_is_complex(&[eigs[j], eigs[k]]).then_some("NS")
+    }
+}
+
+/// How many factors of codim-2 test `i` of a map have a modulus of at most `tol`. Asked at
+/// every step, so it builds no list.
+fn near_factors(i: usize, mu: &[(f64, f64)], tol: f64) -> usize {
+    match i {
+        0 => split_factors(mu.iter().map(|m| (m.0 + 1.0, m.1)), tol).0,
+        1 => split_factors(pair_factors(mu), tol).0,
+        _ => 0,
     }
 }
 

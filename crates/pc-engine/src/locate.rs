@@ -605,12 +605,13 @@ fn detect_inner(
         };
         // The same for a factor of a long product that sits at zero at both ends: it leaves
         // the product exactly 0 or of the sign of rounding.
-        let held = if t >= 3 && !a.is_nan() && !b.is_nan() {
-            p.sitting_factors(t - 3, &pk.eigenvalues)
-                .min(p.sitting_factors(t - 3, &pk1.eigenvalues))
-        } else {
-            0
-        };
+        let mut held = 0;
+        if t >= 3 && !a.is_nan() && !b.is_nan() {
+            held = p.sitting_factors(t - 3, &pk.eigenvalues);
+            if held > 0 {
+                held = held.min(p.sitting_factors(t - 3, &pk1.eigenvalues));
+            }
+        }
         let (a, b, how) = if held == 0 {
             (a, b, how)
         } else {
@@ -687,9 +688,15 @@ fn detect_inner(
             let located = locate_one(p, &st, t, ends, how, opts, cancel, scratch, &mut left)?;
             // The bisection may have gone to another zero of the step than the one that the
             // earlier trials closed in on. A Hopf point that the defining system reaches
-            // from the trial it left is one more point of this step.
+            // from the trial it left is one more point of this step. It is not sought where
+            // the search found an H and one pair of eigenvalues crossed the axis.
+            let unstable = |pt: &Point| pt.eigenvalues.iter().filter(|e| e.0 > 0.0).count();
             if t == H
                 && let Some(from) = left
+                && !(unstable(pk).abs_diff(unstable(pk1)) == 2
+                    && located.as_ref().is_some_and(|(_, pt, _)| {
+                        label(&*p, t, &pt.eigenvalues, without) == Some("H")
+                    }))
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
