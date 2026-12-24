@@ -626,6 +626,21 @@ pub fn check_switch(name: &str) -> bool {
     }
 }
 
+/// One warning for each key of a delay-equation cycle run that the run of `kind`, an IVP or
+/// ITER run, takes without using it.
+pub fn ignored_run_keys(v: &Value, kind: Kind) -> Vec<String> {
+    if !matches!(kind, Kind::Ivp | Kind::Iter) {
+        return Vec::new();
+    }
+    ["bpc", "switch_direction"]
+        .into_iter()
+        .filter(|key| v.get(key).is_some())
+        .map(|key| {
+            format!("the key \"{key}\" is ignored: only a delay-equation cycle run takes it")
+        })
+        .collect()
+}
+
 /// Reads and checks a problem object against the model.
 pub fn parse_problem(v: &Value, ir: &IrModel, mode: Mode) -> Result<Problem, String> {
     let top = v

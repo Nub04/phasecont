@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use pc_engine::{EngineError, Evaluator, Point, Run, RunState, SpecialPoint, StopReason};
 use pckern::error::MAP_MODEL;
-use pckern::json::problem::{Mode, map_type_runs, parse_problem, with_name_kind};
+use pckern::json::problem::{Mode, ignored_run_keys, map_type_runs, parse_problem, with_name_kind};
 use serde_json::{Value, json};
 
 use crate::ircmd::{Prepared, prepare};
@@ -89,12 +89,13 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
             interp: None,
         }
     };
+    let notes = ignored_run_keys(&value, problem.kind);
     let mut run = Run::start(problem.into_spec(source, evaluator));
     // `join` would consume the run and with it the branches, so block on `wait`, which joins
     // the worker thread and keeps the run. The worker sets the final state last.
     run.wait();
     let state = run.poll().state;
-    report(&run, &state)
+    report(&run, &state, &notes)
 }
 
 /// Most bytes of the JSON that are held before they go to stdout. A run that ended for lack of
@@ -121,7 +122,15 @@ fn spill(text: &mut Vec<u8>, failed: &mut Option<std::io::Error>) {
 /// piece by piece. A `serde_json::Value` per point would allocate eight map keys for each of the
 /// points, which takes longer than the run itself on a small model. The keys come out in
 /// alphabetical order, as `json!` printed them.
-fn report(run: &Run, state: &RunState) -> ExitCode {
+fn report(run: &Run, state: &RunState, notes: &[String]) -> ExitCode {
+    // `notes`, warnings about the problem text, follow those of the first branch.
+    let warnings_of = |b: usize| {
+        let mut w = run.warnings(b);
+        if b == 0 {
+            w.extend_from_slice(notes);
+        }
+        w
+    };
     let counts = run.poll().points;
     let mut err = String::new();
     for b in 0..counts.len() {
@@ -129,7 +138,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         for s in &run.specials(b) {
             let _ = writeln!(err, "{}", special_line(s));
         }
-        for w in &run.warnings(b) {
+        for w in &warnings_of(b) {
             let _ = writeln!(err, "branch {b} warning: {}", escaped(w));
         }
         if let Some(StopReason::Error(e)) = &run.stop(b)
@@ -192,7 +201,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         }
         let specials = run.specials(b);
         let stop = run.stop(b);
-        let warnings = run.warnings(b);
+        let warnings = warnings_of(b);
         // A panic leaves the placeholder stop on the branch it cut short.
         let cut_short =
             b + 1 == counts.len() && matches!(state, RunState::Panicked { .. } | RunState::Running);

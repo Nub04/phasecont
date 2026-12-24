@@ -20,7 +20,8 @@ use crate::ensemble::{self, EnsHandle};
 use crate::error::{Error, PC_ERR_NUMERIC, Result, bad_arg};
 use crate::import;
 use crate::json::problem::{
-    Kind, Mode, map_type_runs, parse_iterate, parse_options, parse_problem, with_name_kind,
+    Kind, Mode, ignored_run_keys, map_type_runs, parse_iterate, parse_options, parse_problem,
+    with_name_kind,
 };
 use crate::latex;
 use crate::model::{Build, DELAY_MODEL, ModelHandle, NOT_COMPILED, Start, equilibrium_workers};
@@ -385,6 +386,7 @@ pub unsafe extern "C" fn run_start(
         let kind = problem.kind;
         // The aux count of the model, or 0 when the key `aux` is off (round E, SPEC 10).
         let naux = problem.n_aux;
+        let notes = ignored_run_keys(&v, kind);
         let spec = problem.into_spec(h.source(), evaluator);
         let run = Run::start(spec);
         // A worker that cannot be started is no fault of the problem text.
@@ -396,6 +398,7 @@ pub unsafe extern "C" fn run_start(
             kind,
             n: h.n(),
             naux,
+            notes,
         });
         Ok(())
     })
@@ -1034,6 +1037,7 @@ pub unsafe extern "C" fn debug_panic(where_: i32, run: *mut u64) -> i32 {
                     kind: Kind::Ep,
                     n: 0,
                     naux: 0,
+                    notes: Vec::new(),
                 });
                 Ok(())
             }

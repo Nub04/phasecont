@@ -15,6 +15,8 @@ pub(crate) struct RunHandle {
     /// The aux values after the state in each row of an IVP or ITER run, 0 for none and for
     /// every other run (round E, SPEC 10).
     pub naux: usize,
+    /// Warnings about the problem text, which follow those of the first branch.
+    pub notes: Vec<String>,
 }
 
 impl Handle for RunHandle {
@@ -279,10 +281,14 @@ pub(crate) fn poll_json(h: &RunHandle, st: &Status) -> Result<Value> {
                     })
                 })
                 .collect();
+            let mut warnings = h.run.warnings(b);
+            if b == 0 {
+                warnings.extend_from_slice(&h.notes);
+            }
             let mut branch = json!({
                 "points": count,
                 "stop": stop.as_ref().map(stop_name),
-                "warnings": h.run.warnings(b),
+                "warnings": warnings,
                 "specials": specials,
             });
             // A map EP or map curve run gives the k of F^k of each branch (SPEC 8y).
