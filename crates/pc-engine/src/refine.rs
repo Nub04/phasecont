@@ -577,7 +577,8 @@ fn norm_inf(v: &[f64]) -> f64 {
 }
 
 /// Whether every |g_i| is at most `tol` times the size of row i of the `n` by `n` column-major
-/// matrix `jac`, the sum of the moduli of its entries, or `tol` where that sum is below 1.
+/// matrix `jac`, the sum of the moduli of its entries, or `tol` where that sum is below 1. A
+/// matrix with `n` rows and more columns, such as [F_u F_alpha], works too.
 fn within_rows(g: &[f64], jac: &[f64], n: usize, tol: f64) -> bool {
     g.iter().enumerate().all(|(i, v)| {
         let row: f64 = jac.iter().skip(i).step_by(n).map(|a| a.abs()).sum();
@@ -685,6 +686,29 @@ pub fn refine_special(
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Refined>, EngineError> {
+    match solve_special(model, params, free, sp, opts, cancel)? {
+        Some((_, Some(off))) => Err(EngineError::BadProblem(format!(
+            "no branch point here: the equations of an equilibrium are off by {off:.1e} \
+             at the solution of the branch point system"
+        ))),
+        r => Ok(r.map(|(refined, _)| refined)),
+    }
+}
+
+/// A solution of the defining system of a special point. The second value is set when a
+/// branch point system converged to a point that is no equilibrium, and holds the largest
+/// |F| there.
+type Solution = Option<(Refined, Option<f64>)>;
+
+/// The Newton solve behind [`refine_special`].
+fn solve_special(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    sp: &SpecialPoint,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Solution, EngineError> {
     let n = model.n();
     // On the residual of a map the stored eigenvalues are the multipliers, those of G_u + I.
     let shift = model.map_residual();
@@ -736,13 +760,23 @@ pub fn refine_special(
         }
     }
     let eigenvalues = eigenvalues(&a, n)?;
-    Ok(Some(Refined {
+    // A branch point is an equilibrium. The branch point system also has solutions with
+    // b != 0, where F = -b phi, near a branch point that a small term has broken apart.
+    let mut off = None;
+    if sp.label == "BP" {
+        let f = ctx.f(&u_new)?;
+        if !within_rows(&f, &ctx.f_x(&u_new)?, n, opts.tol_f) {
+            off = Some(norm_inf(&f));
+        }
+    }
+    let refined = Refined {
         u: u_new,
         alpha: alpha_new,
         omega,
         eigenvalues,
         log,
-    }))
+    };
+    Ok(Some((refined, off)))
 }
 
 /// Refines every LP, BP and H in `branch.specials`. A refined point takes the Newton
@@ -754,8 +788,22 @@ pub fn refine_special(
 /// that moved the point by more than twice the step length (the larger of the located
 /// point's and the step that reached it) counts as a failure, since Newton then found a
 /// different solution. `Cancelled` sets `branch.stop` to
-/// `Cancelled` and ends the loop.
+/// `Cancelled` and ends the loop. A BP whose system converged to a point that is no
+/// equilibrium is no branch point: it is removed from the list, with a warning.
 pub fn refine_specials(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    opts: &Options,
+    cancel: &AtomicBool,
+    branch: &mut Branch,
+) {
+    refine_each(model, params, free, opts, cancel, branch);
+    // `refine_each` clears the label of a special that is none.
+    branch.specials.retain(|sp| !sp.label.is_empty());
+}
+
+fn refine_each(
     model: &mut dyn ModelEval,
     params: &[f64],
     free: usize,
@@ -769,8 +817,8 @@ pub fn refine_specials(
             return;
         }
         let sp = &branch.specials[k];
-        match refine_special(model, params, free, sp, opts, cancel) {
-            Ok(Some(r)) => {
+        match solve_special(model, params, free, sp, opts, cancel) {
+            Ok(Some((r, off))) => {
                 let reach = 2.0
                     * branch
                         .points
@@ -788,12 +836,6 @@ pub fn refine_specials(
                     branch.warnings.push(msg);
                     continue;
                 }
-                let sp = &mut branch.specials[k];
-                sp.point.u = r.u;
-                sp.point.alpha = r.alpha;
-                sp.point.eigenvalues = r.eigenvalues;
-                sp.extras.omega = r.omega;
-                sp.extras.refined = true;
                 // The search that gave up on this point no longer describes it.
                 let stale = format!(
                     "the search for {} between points {} and {} did not converge",
@@ -801,6 +843,24 @@ pub fn refine_specials(
                     sp.index.saturating_sub(1),
                     sp.index
                 );
+                if let Some(off) = off {
+                    let msg = format!(
+                        "no branch point near point {}: the equations of an equilibrium are \
+                         off by {off:.1e} where one was found, so it has no label; the run \
+                         may have changed branch there, so check it with a smaller Hmax",
+                        sp.index
+                    );
+                    branch.warnings.retain(|w| *w != stale);
+                    branch.warnings.push(msg);
+                    branch.specials[k].label.clear();
+                    continue;
+                }
+                let sp = &mut branch.specials[k];
+                sp.point.u = r.u;
+                sp.point.alpha = r.alpha;
+                sp.point.eigenvalues = r.eigenvalues;
+                sp.extras.omega = r.omega;
+                sp.extras.refined = true;
                 branch.warnings.retain(|w| *w != stale);
                 // LP and H also get their normal form coefficient at the refined point.
                 let sp = &branch.specials[k];
