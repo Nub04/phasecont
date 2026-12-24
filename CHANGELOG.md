@@ -5,7 +5,7 @@
 ### Added
 
 - Studio draws a model that you type, check or open: arrows, nullclines, the equilibria in the window and one run.
-- Sliders for parameters, initial values and T, "+ Case" for sets of parameter values, and new buttons such as Fill, Reset and Fit.
+- Sliders for parameters, initial values and T, with a Diagram button that follows an equilibrium over a slider's range, "+ Case" for sets of parameter values, and new buttons such as Fill, Reset and Fit.
 - Tabs for time series, the trace-determinant plane and closed orbits. A one-variable ODE gets a phase line, and delay models with one variable open too.
 - Sessions keep the view of the plane, the cases and the sliders. The LaTeX tab saves a PDF, the Fit tab has Use estimates, and Tab completes option names.
 - Warnings. `phasecont:continuation:checkBranch` (a branch ended early or has notes in `br.Warnings`), `:notHopf` and `:startOutsideBounds` (the start), and `phasecont:fit:notIdentifiable`. `br.Warnings` also reports a model that can jump, crossings that no special point explains and a delay multiplier that fails its check.
@@ -18,7 +18,7 @@
 - Studio runs an ODE that has no `@ total` with T = 20. The `Theme` "auto" follows the MATLAB desktop.
 - The editor no longer needs initial values and reads more spellings, such as `%` comments, `x'(t)`, `.^` and `1/3` in a value box.
 - `phasecont.continuation` accepts a one-sided `Bounds`, a lower-case `Type` and a start from a saved branch of a model with the same text and parameter names. `MaxStep` is refused: the step length is `Hmax`.
-- `phasecont.ensemble` with `Backend="auto"` skips a GPU that cannot compile the model and warns. `refine` refuses a logical mask: pass `find(mask)`.
+- `phasecont.ensemble` with `Backend="auto"` skips a GPU that cannot compile the model and warns `phasecont:ensemble:gpuSkipped`. `refine` refuses a logical mask: pass `find(mask)`.
 
 Results that can differ from 1.1.0, and why the new ones are right:
 
@@ -30,11 +30,11 @@ Results that can differ from 1.1.0, and why the new ones are right:
 - Branches reach their bounds where rounding noise stopped them, and a step that would leave its branch is halved. Some runs take other points with the same special points.
 - Very different time scales or units: a matrix that looked singular is factored again with scaled rows and columns. This removes false or misplaced branch points and lets cycle branches leave a Hopf point.
 - Hopf curves with a frequency of 32 or more place their points elsewhere on the same curve, and there `h0` and `hmax` count in the scaled frequency. At about 1000 and more they now reach their bounds with the default settings.
-- Special points: LP, BP, H, PD and NS are found when their test values are very small, and a BP needs an equilibrium. Homoclinic curves locate ZES and ZEU. Labels and coefficients that came from rounding noise (GH, ZH, CP, GPD, CH and others) are gone.
+- Special points: LP, BP, H, PD and NS are found when their test values are very small, and a BP needs an equilibrium. A zero search that stalls finishes by bisection and warns when it stays wide. Homoclinic curves now find their ZES and ZEU points. Labels and coefficients that came from rounding noise (GH, ZH, CP, GPD, CH and others) are gone.
 - Maps: PD and NS points from a multiplier that stays on the circle are gone, and an NS point takes the angle and coefficient of the pair that crosses.
-- Cycles: the coefficients at LPC, PD and NS points come from boundary value problems, so stiff cycles give a value that converges with the mesh. Multipliers and LPC points that were rounding noise are gone, so a very unstable cycle is no longer called stable. A branch ends where the amplitude reaches zero instead of running back. A homoclinic run first adapts the mesh to its start orbit.
-- Delay cycles: the multipliers come from a new integration of the history (Radau IIA), and most are nearer the converged values. On a sharp orbit with a coarse mesh the trivial multiplier can be less accurate (logistic delay model, r = 3, 40 intervals: 1.012); use a finer mesh.
-- Delay models: a multiple characteristic root is listed as often as it occurs, so counts of unstable roots can go up, and a warning says when `N` is too small to see them all. Badly scaled states and large frequencies now give roots and coefficients. Runs with `MeshAdapt` take other step lengths.
+- Cycles: the coefficients at LPC, PD and NS points come from boundary value problems, so stiff cycles give a value that converges with the mesh. Multipliers and LPC points that were rounding noise are gone, so a very unstable cycle is no longer called stable. A branch ends where the amplitude reaches zero instead of running back. Other coefficients differ in the last digits. A homoclinic run first adapts the mesh to its start orbit, so it can place other points.
+- Delay cycles: the multipliers come from a new integration of the history (Radau IIA), and most are nearer the converged values; those near 0 change altogether. On a sharp orbit with a coarse mesh the trivial multiplier can be less accurate (logistic delay model, r = 3, 40 intervals: 1.012); use a finer mesh.
+- Delay models: a multiple characteristic root is listed as often as it occurs, so counts of unstable roots can go up, and a warning says when `N` is too small to see them all. Badly scaled states and large frequencies now give roots and coefficients. Runs with `MeshAdapt` take other step lengths, and a Hopf curve with a free delay below 1e-4 moves in its last digits.
 - The slope of `x^p` at `x = 0`, with `p` a parameter, is 0 instead of NaN.
 - An imported MATLAB function with `return` whose output is set only in some `if` blocks now gives MATLAB's values.
 
@@ -42,10 +42,10 @@ Sessions saved by 1.1.0 and earlier open. Replay uses the settings each run was 
 
 ### Fixed
 
-- Studio. The Run tab says why a run did not start or stopped early. A click on a diagram point sets every parameter of that point. A model that the plane cannot show keeps the open plane and diagram.
-- Plots and LaTeX figures. One legend entry per branch, labels that do not overlap, a solid part that ends at the mark where stability changes, dotted delay cycles (their stability is not computed), and underscores and Greek names as typed.
-- Model files. `2*-3` loads. A file that is not UTF-8 names the first bad line.
-- Import of MATLAB functions and SBML. `zeros(size(x))`, captured function handles and SBML species reference ids are accepted. A relative SBML file name is read from the current folder only. A joined vector in an imported function may hold at most 1048576 elements.
+- Studio. The Run tab says why a run did not start or stopped early. A click on a diagram point sets every parameter of that point. A model that the plane cannot show keeps the open plane and diagram. Changes made while a run computes no longer mix old and new results.
+- Plots and LaTeX figures. One legend entry per branch, labels that do not overlap, a solid part that ends at the mark where stability changes, dotted delay cycles (their stability is not marked), and underscores and Greek names as typed.
+- Model files. A comment after a statement and `2*-3` load, the comment with a warning. A file that is not UTF-8 names the first bad line, and characters above U+FFFF are kept.
+- Import of MATLAB functions and SBML. `zeros(size(x))`, captured function handles, `dx(1) = ...` after `dx = x`, names such as `x1` and SBML species reference ids are accepted. A relative SBML file name is read from the current folder only. A joined vector in an imported function may hold at most 1048576 elements.
 - Sessions. A file with a byte order mark loads, and a save writes a new file and then renames it over the old one.
 - Memory and time. Models and runs that do not fit in memory give an error, or run without compiling, instead of ending MATLAB. Long recursive evaluations can be cancelled. A loaded `phasecont.Run` no longer frees the handle of another object.
 - Command line. `pc-cli` reports the warnings of each branch and refuses huge counts. `pc-cli session replay` also compares labels and stop reasons, and fails on a session with no runs.
