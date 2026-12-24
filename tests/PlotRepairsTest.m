@@ -71,5 +71,25 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function aLegendHasOneEntryPerBranch(testCase)
+            m = testCase.model("x' = a*x - x^3", Params = struct(a = -1), ...
+                Init = struct(x = 0));
+            brs = phasecont.continuation(m, 0, Free = "a", Bounds = [-2 2], ...
+                Switch = "BP1");
+            testCase.assertNumElements(brs, 2);
+            ax = testCase.newAxes();
+            plot(brs(1), Parent = ax);
+            hold(ax, "on");
+            plot(brs(2), Parent = ax);
+            lg = legend(ax, "trivial", "bifurcated");
+            drawnow
+            testCase.verifyEqual(string(lg.String), ["trivial" "bifurcated"]);
+            colors = vertcat(lg.PlotChildren.Color);
+            testCase.verifyEqual(size(unique(colors, "rows"), 1), 2);
+            delete(lg);
+            lg = legend(ax);
+            testCase.verifyNumElements(lg.String, 2);
+        end
+
     end
 end

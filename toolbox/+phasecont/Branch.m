@@ -233,7 +233,8 @@ classdef Branch < handle
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
             % max and the min of Var over each orbit, both styled by
-            % stability, with its special points at the max.
+            % stability, with its special points at the max. legend gives one
+            % entry per branch.
             % On 2-D axes a line with more rows than 4 times the axes width
             % in pixels is drawn through the rows that keep it within half
             % a pixel of every row, again after each zoom, pan or resize.
@@ -256,7 +257,9 @@ classdef Branch < handle
                 ax = options.Parent;
             end
             for k = 1:numel(br)
-                h = [h; br(k).drawOne(ax, options.Var)]; %#ok<AGROW>
+                one = br(k).drawOne(ax, options.Var);
+                oneLegendEntry(one);
+                h = [h; one]; %#ok<AGROW>
             end
             if nargout == 0
                 clear h
@@ -542,6 +545,16 @@ order = ax.ColorOrder;
 idx = ax.ColorOrderIndex;
 color = order(mod(idx - 1, size(order, 1)) + 1, :);
 ax.ColorOrderIndex = mod(idx, size(order, 1)) + 1;
+end
+
+function oneLegendEntry(h)
+% Only the first line of a branch is listed by legend. The handles stay
+% visible to findobj.
+for k = 2:numel(h)
+    if isa(h(k), "matlab.graphics.primitive.Line")
+        h(k).Annotation.LegendInformation.IconDisplayStyle = "off";
+    end
+end
 end
 
 function h = stabilityRuns(ax, x, y, stable, color)
