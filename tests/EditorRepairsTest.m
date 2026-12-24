@@ -355,6 +355,44 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(asked('n'), 0);
         end
 
+        function theTablesShowEveryColumnAndButton(testCase)
+            sizes = {[1100 700], [1400 850]};
+            for k = 1:numel(sizes)
+                st = testCase.makeStudio(sizes{k});
+                ed = st.Editor;
+                ed.selectTab("Table");
+                ed.setTable(States = table(["x"; "y"], ["y"; "-x"], [1; 0], ...
+                    VariableNames = ["Name" "Rhs" "Init"]), ...
+                    Params = table("a", 1, VariableNames = ["Name" "Value"]), ...
+                    Aux = table("e", "x^2", VariableNames = ["Name" "Expr"]));
+                drawnow;
+                tables = ["pc-editor-states" "pc-editor-params" "pc-editor-aux"];
+                wide = zeros(1, 3);
+                top = zeros(1, 3);
+                for j = 1:3
+                    t = findobj(ed.Figure, "Tag", tables(j));
+                    p = testCase.settled(t);
+                    wide(j) = p(3);
+                    top(j) = p(2);
+                    % A header and one row, and two rows of States.
+                    testCase.verifyGreaterThanOrEqual(p(4), 45, tables(j));
+                end
+                testCase.verifyGreaterThan(min(wide), 200);
+                testCase.verifyTrue(issorted(flip(top), "strictascend"), ...
+                    "States above Parameters above Aux");
+                for text = ["Add row" "Delete row"]
+                    b = findobj(ed.Figure, "Type", "uibutton", "Text", text);
+                    testCase.assertNumElements(b, 3);
+                    for j = 1:3
+                        p = testCase.settled(b(j));
+                        testCase.verifyGreaterThanOrEqual(p(3), 60, text);
+                        testCase.verifyGreaterThanOrEqual(p(4), 20, text);
+                    end
+                end
+                delete(st);
+            end
+        end
+
     end
 
     methods

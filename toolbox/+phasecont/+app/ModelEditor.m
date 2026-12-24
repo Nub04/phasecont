@@ -718,14 +718,14 @@ classdef ModelEditor < handle
             if ~keep
                 rows = {"fit"};
             end
-            ui.TableGrid.RowHeight(4) = rows;
+            ui.TableGrid.RowHeight(7) = rows;
         end
 
         function hideTableNote(app)
             % A row is there to type into or filled: the Table tab is not
             % empty any more.
             app.Ui.TableNote.Visible = "off";
-            app.Ui.TableGrid.RowHeight(4) = {0};
+            app.Ui.TableGrid.RowHeight(7) = {0};
         end
 
         function showDiagnostics(app, hint)
@@ -877,9 +877,11 @@ classdef ModelEditor < handle
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
-            t = uigridlayout(ui.Tabs.Table, [4 3]);
-            t.ColumnWidth = {"1.6x", "1x", "1x"};
-            t.RowHeight = {18, "1x", 24, 0};
+            % The three tables one above the other: side by side, a narrow
+            % model column hides the value columns and cuts the buttons.
+            t = uigridlayout(ui.Tabs.Table, [7 1]);
+            t.ColumnWidth = {"1x"};
+            t.RowHeight = {22, "1.4x", 22, "1x", 22, "1x", 0};
             t.RowSpacing = 2;
             t.Padding = [4 4 4 4];
             defs = {"States", "States", ...
@@ -890,7 +892,16 @@ classdef ModelEditor < handle
                     {'Name', 'Expr'}, {'char', 'char'}};
             for k = 1:3
                 key = defs{k, 1};
-                place(uilabel(t, Text = defs{k, 2}), 1, k);
+                b = uigridlayout(t, [1 3]);
+                b.ColumnWidth = {"1x", 70, 80};
+                b.Padding = [0 0 0 0];
+                b.ColumnSpacing = 4;
+                place(b, 2*k - 1, 1);
+                uilabel(b, Text = defs{k, 2});
+                uibutton(b, Text = "Add row", ...
+                    ButtonPushedFcn = @(~, ~) app.onAddRow(key));
+                uibutton(b, Text = "Delete row", ...
+                    ButtonPushedFcn = @(~, ~) app.onDeleteRow(key));
                 ui.(key) = uitable(t, ColumnName = defs{k, 3}, ...
                     ColumnFormat = defs{k, 4}, ...
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
@@ -898,19 +909,12 @@ classdef ModelEditor < handle
                     CellSelectionCallback = @(~, ev) app.onSelect(key, ev), ...
                     CellEditCallback = @(~, ~) app.onTableEdit());
                 ui.(key).Tag = char("pc-editor-" + lower(key));
-                place(ui.(key), 2, k);
-                b = uigridlayout(t, [1 2]);
-                b.Padding = [0 0 0 0];
-                place(b, 3, k);
-                uibutton(b, Text = "Add row", ...
-                    ButtonPushedFcn = @(~, ~) app.onAddRow(key));
-                uibutton(b, Text = "Delete row", ...
-                    ButtonPushedFcn = @(~, ~) app.onDeleteRow(key));
+                place(ui.(key), 2*k, 1);
             end
 
             ui.TableNote = uilabel(t, Text = "", Tag = "pc-editor-table-note", ...
                 WordWrap = "on", Visible = "off");
-            place(ui.TableNote, 4, [1 3]);
+            place(ui.TableNote, 7, 1);
             ui.TableGrid = t;
 
             s = uigridlayout(ui.Tabs.Source, [1 1]);
