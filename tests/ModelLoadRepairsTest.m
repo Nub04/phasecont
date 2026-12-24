@@ -74,6 +74,20 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:import:file");
         end
 
+        function aLocalFunctionOfAScriptSaysWhereToPutIt(testCase)
+            testCase.write("ck_script.m", [
+                "warning(""off"", ""backtrace"");"
+                "m = phasecont.Model.fromFunction(@decay, Init = 1);"
+                "function dx = decay(t, x, p)"
+                "dx = -3*x;"
+                "end"
+                ""]);
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
+            testCase.says(@() run(fullfile(testCase.Dir, "ck_script.m")), ...
+                "phasecont:import:unsupported", ["script" "its own .m file"]);
+        end
+
     end
 end
 
