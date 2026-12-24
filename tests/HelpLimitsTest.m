@@ -37,6 +37,11 @@ classdef HelpLimitsTest < matlab.unittest.TestCase
                 "phasecont:engine:badArg");
         end
 
+        function rootsSayThatOneSearchIsNotInterrupted(testCase)
+            testCase.says("phasecont.continuation", ...
+                "The root search of one point is not interrupted");
+        end
+
     end
 
     methods
