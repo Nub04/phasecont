@@ -506,5 +506,13 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.ZWindow, [-5 9]);
             testCase.verifyEqual(p.Axes.View, [30 10]);
         end
+
+        function the3DRotationSurvivesAnEdit(testCase)
+            [st, p] = testCase.open(testCase.Three);
+            p.setZAxis("z");
+            p.Axes.View = [10 20];
+            st.openEdited(testCase.model(replace(testCase.Three, "3-z", "2-z")), false);
+            testCase.verifyEqual(st.Plane.Axes.View, [10 20]);
+        end
     end
 end

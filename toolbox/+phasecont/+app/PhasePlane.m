@@ -5262,6 +5262,10 @@ classdef PhasePlane < handle
                     s.ItemBits(k) = bitor(s.ItemBits(k), app.InitialBit);
                 end
             end
+            s.View = [];
+            if app.ZIndex > 0
+                s.View = app.Axes.View;
+            end
             s.Rows = app.Sliders.rows();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
             s.Orbits = [];
@@ -5348,6 +5352,10 @@ classdef PhasePlane < handle
             app.RerunHook = s.RerunHook;
             app.refreshControls();
             app.redraw();
+            % The rotation, when the same variable is still on the z axis.
+            if ~isempty(s.View) && app.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
+                app.Axes.View = s.View;
+            end
             app.Sliders.setRows(s.Rows);
             if s.Tab == "Time"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
