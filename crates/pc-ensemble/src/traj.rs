@@ -721,6 +721,10 @@ impl<T: Real> Traj<T> {
             *dst = T::from_f64(s);
         }
         ctx.rhs.bind(wk.p, wk.vals);
+        // A start outside Bounds stops the member at t0, as a step that leaves them does.
+        if self.reject_state(ctx, wk.y) {
+            return;
+        }
         let Kind::Dp5(par) = &ctx.kind else {
             return;
         };

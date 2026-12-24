@@ -134,9 +134,17 @@ pub fn try_pack_in<T: Real>(
         .checked_mul(ns * n)
         .and_then(|len| filled(len, T::NAN))
         .ok_or_else(too_large)?;
+    let x0: Vec<T> = job.x0.iter().map(|&v| T::from_f64(v)).collect();
     let mut ctl = vec![0u32; members * CTL];
-    for m in 0..members {
-        ctl[m * CTL] = u32::from(Status::Running.code());
+    for (m, start) in x0.chunks_exact(n).enumerate() {
+        // As on the CPU, a start outside Bounds ends the member at t0. The kernel leaves a
+        // member that is not running alone.
+        let status = if start.iter().any(|v| v.abs() > ctx.lim) {
+            Status::Bounds
+        } else {
+            Status::Running
+        };
+        ctl[m * CTL] = u32::from(status.code());
     }
     Ok(Packed {
         n,
@@ -144,7 +152,7 @@ pub fn try_pack_in<T: Real>(
         ns,
         rc,
         segm,
-        x0: job.x0.iter().map(|&v| T::from_f64(v)).collect(),
+        x0,
         par,
         pstride,
         work,
@@ -193,14 +201,17 @@ impl<T: Real> Packed<T> {
                 Some(s) => status.push(s),
             }
         }
+        // A member with no accepted step that ends with `bounds` is at t0, the first of
+        // `rc`. The kernel of a member that started outside Bounds never wrote its time to
+        // `work`.
         let t_reached = (0..self.members)
-            .map(|m| {
-                if status[m] == Status::Ok {
-                    t_end
-                } else {
-                    self.work[m * wl].to_f64()
-                }
-            })
+            .map(
+                |m| match (status[m], self.ctl[m * CTL + 2], self.rc.first()) {
+                    (Status::Ok, _, _) => t_end,
+                    (Status::Bounds, 0, Some(t0)) => t0.to_f64(),
+                    _ => self.work[m * wl].to_f64(),
+                },
+            )
             .collect();
         Ok(EnsembleResult {
             n: self.n,
