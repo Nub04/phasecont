@@ -279,7 +279,7 @@ A power without parentheses on the right of a comparison (`a<b^c`, `a==b**2`) ha
 
 ### Portability warning
 
-One warning code, "XPPAUT 8.5.2 rejects this", covers implicit multiplication, `ceil` and names longer than 10 characters. Each message names the construct.
+One warning code, "XPPAUT 8.5.2 rejects this", covers implicit multiplication, `ceil`, names longer than 10 characters, and a model's own `besseli` or `besselis`. Each message names the construct.
 
 ## Arrays
 
@@ -405,7 +405,7 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0010 | error | `not` after an operator, as in `5*not 0`, or a sign right after `not`. The fix-it adds parentheses ([Prefix operators](#prefix-operators)). |
 | ODE0011 | error | A unary `+` that does not follow an operator ([Prefix operators](#prefix-operators)). |
 | ODE0012 | error | A blank sits inside what XPPAUT 8.0 reads as one token, such as `1 2` or `x * * 2`. The fix-it deletes the blank ([Blanks inside formulas](#blanks-inside-formulas)). |
-| ODE0013 | warning | XPPAUT 8.0 rejects the construct: implicit multiplication, a builtin XPPAUT 8.0 lacks (`ceil`), or a name longer than 10 characters, which XPPAUT 8.0 cannot read in a formula ([Portability warning](#portability-warning)). |
+| ODE0013 | warning | XPPAUT rejects the construct: implicit multiplication, a builtin XPPAUT 8.0 lacks (`ceil`), a name longer than 10 characters, which XPPAUT 8.0 cannot read in a formula, or a declaration of `besseli` or `besselis`, which XPPAUT 8.5.2 refuses ([Portability warning](#portability-warning)). |
 | ODE0014 | warning | An operator mix whose XPPAUT 8.0 precedence differs from C, such as `2*x>1` or `a^b^c`. The fix-it adds parentheses ([Precedence warnings](#precedence-warnings)). |
 | ODE0015 | error | An array index form that is not `[i1..i2]`, `[j]`, `[j+n]`, `[j-n]`, `[j*n]` or `[n]` with unsigned integers that fit in 32 bits, a range `[i1..i2]` used as a value instead of after a name, or a constant index `[n]` on its own or on a name where it is not read as part of the name (an initial value, `map`, `markov`, `set`, `wiener`, `global` target or option name) ([Arrays](#arrays)). |
 | ODE0016 | error | An `if(c)then(a)else(b)` expression that is missing a part or a closing parenthesis. |

@@ -90,6 +90,8 @@ fn the_language_reference_names_the_exception() {
         "- Reserved names cannot be declared",
         "- Function parameters follow the same rules",
         "| ODE0040 |",
+        "| ODE0013 |",
+        "One warning code, \"XPPAUT",
     ] {
         let line = text.lines().find(|l| l.starts_with(start)).expect(start);
         for name in ["`besseli`", "`besselis`"] {
