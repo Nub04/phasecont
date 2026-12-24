@@ -48,6 +48,32 @@ fn l1_follows_the_units_of_a_state_that_is_only_driven() {
     }
 }
 
+#[test]
+fn a_wrong_frequency_stays_refused_with_a_large_coupling() {
+    for k in [0.0, 1.0, 100.0, 1000.0, 1e5] {
+        for w in [1.0, 3.0, 7.0] {
+            let r = dde_lyapunov(&mut model(&wright(k)), &[0.0, 0.0], &[FRAC_PI_2, 0.0], w);
+            assert!(
+                matches!(&r, Err(EngineError::BadProblem(m)) if m.contains("not a Hopf frequency")),
+                "k {k:e} omega {w}: {r:?}"
+            );
+            let z = dde_zero_hopf(&mut model(&wright(k)), &[0.0, 0.0], &[FRAC_PI_2, 0.0], w);
+            assert!(z.is_err(), "k {k:e} omega {w}: {z:?}");
+        }
+        // The right frequency has no zero root.
+        let z = dde_zero_hopf(
+            &mut model(&wright(k)),
+            &[0.0, 0.0],
+            &[FRAC_PI_2, 0.0],
+            FRAC_PI_2,
+        );
+        assert!(
+            matches!(&z, Err(EngineError::BadProblem(m)) if m.contains("no zero root")),
+            "k {k:e}: {z:?}"
+        );
+    }
+}
+
 /// The zero-Hopf model `x' = -(a + y) x - x(t - 1)`, `y' = a - y^2`, with quadratic and
 /// cubic terms, and with `y` measured in a unit `1/s`.
 fn zero_hopf_model(s: f64) -> String {

@@ -49,6 +49,10 @@ pub const RESONANCE_MIN: f64 = 1e-8;
 /// every matrix by the same factor (SPEC section 8g).
 pub(super) const OMEGA_MIN: f64 = 1e-8;
 
+/// How far the entries may be above `rho(B)` before the residual that accepts a frequency is
+/// also measured in scaled states.
+const RESIDUAL_SCALED: f64 = 4.0;
+
 /// The vectors `q` and `p` in the units of the states, from the ones of the scaled matrices:
 /// multiplies both so that `|D q|_2 = 1` and keeps `p q`. Nothing without `D`.
 pub(super) fn unit_in_states(q: &mut [C], p: &mut [C], d: Option<&[f64]>) {
@@ -72,6 +76,26 @@ pub(super) fn border(v: &[C]) -> f64 {
     } else {
         1.0 / n
     }
+}
+
+/// The larger of the relative residual `r` of `q` as a null vector of `Delta(i sigma)` and the
+/// one in scaled states. One large entry of the matrices makes `r` small for any `sigma`,
+/// because it is divided by that entry. `sigma` is 0 or a frequency.
+pub(super) fn residual_gate(lin: &LinearDde, sigma: f64, q: &[C], r: f64) -> f64 {
+    let Some((scaled, d)) = scaled_copy(lin, RESIDUAL_SCALED) else {
+        return r;
+    };
+    let y: Vec<C> = q.iter().zip(&d).map(|(z, d)| z.scale(1.0 / d)).collect();
+    let n = lin.dim;
+    let top = norm2(&matvec(&delta(&scaled, sigma, 0), n, &y));
+    let size = sigma
+        + frobenius_real(&scaled.a0)
+        + scaled
+            .delays
+            .iter()
+            .map(|(_, a)| frobenius_real(a))
+            .sum::<f64>();
+    r.max(top / (norm2(&y) * size))
 }
 
 /// The coefficient at one Hopf point.
@@ -341,10 +365,11 @@ pub(super) fn pair(lin: &LinearDde, omega: f64) -> Result<Pair, EngineError> {
     let q = unstack(&right, n);
     let scale = omega + matrix_size(lin);
     let null_residual = norm2(&matvec(&d, n, &q)) / scale;
-    if null_residual.is_nan() || null_residual > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, omega, &q, null_residual);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "omega = {omega} is not a Hopf frequency of this equation: the relative residual \
-             of Delta(i omega) q is {null_residual:e}, above {NULL_RESIDUAL_MAX:e}"
+             of Delta(i omega) q is {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
     check_simple_kernel(second_ratio(&d, n)?, "Delta(i omega)", "i omega")?;

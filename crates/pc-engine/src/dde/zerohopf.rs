@@ -24,8 +24,8 @@ use super::balance::balanced;
 use super::eq::{check_params, check_state, linearize, residual};
 use super::lyap::{
     C, NULL_RESIDUAL_MAX, PAIRING_MIN, bilinear, border, check_omega_finite, check_omega_floor,
-    check_regular, check_simple_kernel, delta, embed, frobenius_real, matvec, norm2, second_ratio,
-    solve, transpose, unit_in_states, unstack,
+    check_regular, check_simple_kernel, delta, embed, frobenius_real, matvec, norm2, residual_gate,
+    second_ratio, solve, transpose, unit_in_states, unstack,
 };
 use super::lyap2::{Ctx, add, conj_all};
 use super::roots::LinearDde;
@@ -218,16 +218,18 @@ fn vectors(lin: &LinearDde, omega: f64) -> Result<Vectors, EngineError> {
     );
     let s1 = bilinear(&pt1, &matvec(&d1p, n, &q1));
 
-    if null_zero.is_nan() || null_zero > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, 0.0, &q0, null_zero);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "this point has no zero root: the relative residual of Delta(0) q0 is \
-             {null_zero:e}, above {NULL_RESIDUAL_MAX:e}"
+             {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
-    if null_hopf.is_nan() || null_hopf > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, omega, &q1, null_hopf);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "omega = {omega} is not a Hopf frequency of this equation: the relative residual \
-             of Delta(i omega) q1 is {null_hopf:e}, above {NULL_RESIDUAL_MAX:e}"
+             of Delta(i omega) q1 is {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
     check_simple_kernel(second_zero, "Delta(0)", "0")?;
