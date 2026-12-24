@@ -268,7 +268,7 @@ classdef SliderStrip < handle
 
         function setColumns(obj, row)
             if obj.Narrow
-                row.ColumnWidth = {54, 40, "1x", 40, 50, 56, 20};
+                row.ColumnWidth = {64, 38, "1x", 38, 48, 56, 20};
                 row.ColumnSpacing = 2;
             else
                 row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
