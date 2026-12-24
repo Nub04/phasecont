@@ -4,9 +4,10 @@
 //! characteristic equation with a normalized null vector refines them, and the result is
 //! kept only when the scaled residual is small.
 
+use super::balance::{BADLY_SCALED, root_bound, scaled_copy};
 use super::nodes::Nodes;
 use crate::error::EngineError;
-use pc_linalg::{Lu, eigenvalues};
+use pc_linalg::{LinalgError, Lu, eigenvalues};
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// Largest `d (n + 1)`, the order of the pseudospectral matrix.
@@ -21,6 +22,21 @@ const STEP_TOL: f64 = 1e-13;
 const DEDUPE_TOL: f64 = 1e-11;
 /// Starts with real part down to `re_min - START_SLACK (1 + |re_min|)` are refined.
 const START_SLACK: f64 = 1e-6;
+/// Eigenvalues of the pseudospectral matrix within `MULTIPLE_TOL (1 + |lambda|)` of a root
+/// count for its multiplicity.
+const MULTIPLE_TOL: f64 = 1e-4;
+/// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
+/// without delays.
+const NO_DELAY: f64 = 1e-8;
+/// The line of the second count is `Re lambda = AXIS_OFFSET` times the absolute part of the
+/// tolerances.
+const AXIS_OFFSET: f64 = 1e-9;
+/// The second count evaluates `det Delta` at most `COUNT_WORK / d^3` times and never more
+/// than `COUNT_SAMPLES` times.
+const COUNT_WORK: u64 = 2_000_000;
+const COUNT_SAMPLES: u64 = 100_000;
+/// The absolute part of the tolerances is 1 for matrices of a size from 1 to this.
+const FLOOR_ONE_TO: f64 = 1e4;
 /// Shift of the inverse iteration, relative to `1 + |lambda|`.
 pub(super) const SHIFT: f64 = 1e-8;
 
@@ -300,7 +316,7 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
         let off = start
             .re
             .abs()
-            .max(f64::EPSILON.sqrt() * (1.0 + start.abs()));
+            .max(f64::EPSILON.sqrt() * (tolerance_floor(norms) + start.abs()));
         if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off))
             && (r < rho || !rho.is_finite())
         {
@@ -311,20 +327,23 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
 }
 
 /// One Newton run of [`refine`]: the last iterate, its scaled residual and whether a step
-/// met the step tolerance.
+/// met the step tolerance. `None` when no start vector can be computed or an iterate is not
+/// finite. A Jacobian that cannot be factored ends the iteration, and the residual then
+/// decides.
 fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
+    let floor = tolerance_floor(norms);
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
-    let shifted = C::new(start.re + SHIFT * (1.0 + start.abs()), start.im);
-    let lu = Lu::new(&embed(&delta(p, shifted).0, d), 2 * d).ok()?;
+    let shifted = C::new(start.re + SHIFT * (floor + start.abs()), start.im);
+    let factor = Factor::new(&embed(&delta(p, shifted).0, d), 2 * d)?;
     let mut v: Vec<C> = (0..d)
         .map(|i| C::new(1.0 + i as f64 / (d as f64 + 1.0), 0.0))
         .collect();
     for _ in 0..2 {
         let mut rhs: Vec<f64> = v.iter().map(|z| z.re).collect();
         rhs.extend(v.iter().map(|z| z.im));
-        lu.solve(&mut rhs).ok()?;
+        factor.solve(&mut rhs)?;
         v = (0..d).map(|i| C::new(rhs[i], rhs[d + i])).collect();
         let nrm = norm2(&v);
         if !nrm.is_finite() || nrm == 0.0 {
@@ -360,7 +379,12 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         rhs.push(-(chv.re - 1.0));
         rhs.extend(dv.iter().map(|z| -z.im));
         rhs.push(-chv.im);
-        Lu::new(&embed(&j, k), 2 * k).ok()?.solve(&mut rhs).ok()?;
+        if Factor::new(&embed(&j, k), 2 * k)
+            .and_then(|f| f.solve(&mut rhs))
+            .is_none()
+        {
+            break;
+        }
         for i in 0..d {
             v[i] = v[i] + C::new(rhs[i], rhs[k + i]);
         }
@@ -375,32 +399,174 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         if !lam.is_finite() || v.iter().any(|z| !z.is_finite()) {
             return None;
         }
-        if step.abs() <= STEP_TOL * (1.0 + lam.abs()) {
+        if step.abs() <= STEP_TOL * (floor + lam.abs()) {
             settled = true;
             break;
         }
     }
     let (dl, _) = delta(p, lam);
-    let rho = norm2(&mat_vec(&dl, &v, d)) / (norm2(&v) * scale(p, norms, lam));
+    let top = norm2(&mat_vec(&dl, &v, d));
+    // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
+    let rho = if top == 0.0 {
+        0.0
+    } else {
+        top / (norm2(&v) * scale(p, norms, lam))
+    };
     Some((lam, rho, settled))
+}
+
+/// A factorization of a real square matrix for one Newton or inverse iteration step. These
+/// matrices are close to singular on purpose, so a matrix that `Lu` calls singular is
+/// factored again by an elimination that refuses only a pivot that is exactly 0.
+enum Factor {
+    Lu(Lu),
+    Near(NearLu),
+}
+
+impl Factor {
+    /// `a` is `n` by `n`, column-major.
+    fn new(a: &[f64], n: usize) -> Option<Factor> {
+        match Lu::new(a, n) {
+            Ok(lu) => Some(Factor::Lu(lu)),
+            Err(LinalgError::Singular) => NearLu::new(a, n).map(Factor::Near),
+            Err(_) => None,
+        }
+    }
+
+    /// Overwrites `b` with the solution; `None` when it is not finite.
+    fn solve(&self, b: &mut [f64]) -> Option<()> {
+        match self {
+            Factor::Lu(lu) => lu.solve(b).ok()?,
+            Factor::Near(lu) => lu.solve(b),
+        }
+        b.iter().all(|v| v.is_finite()).then_some(())
+    }
+}
+
+/// Gaussian elimination with partial pivoting, column-major.
+struct NearLu {
+    n: usize,
+    a: Vec<f64>,
+    /// Row exchanged with row `k` at step `k`.
+    swaps: Vec<usize>,
+}
+
+impl NearLu {
+    /// `None` when a pivot is 0 or not finite.
+    fn new(a: &[f64], n: usize) -> Option<NearLu> {
+        let mut a = a.to_vec();
+        let mut swaps = Vec::with_capacity(n);
+        for k in 0..n {
+            let p = (k..n).max_by(|&i, &j| a[i + n * k].abs().total_cmp(&a[j + n * k].abs()))?;
+            swaps.push(p);
+            for c in 0..n {
+                a.swap(k + n * c, p + n * c);
+            }
+            let pivot = a[k + n * k];
+            if pivot == 0.0 || !pivot.is_finite() {
+                return None;
+            }
+            for i in k + 1..n {
+                a[i + n * k] /= pivot;
+            }
+            for c in k + 1..n {
+                let top = a[k + n * c];
+                for i in k + 1..n {
+                    a[i + n * c] -= a[i + n * k] * top;
+                }
+            }
+        }
+        Some(NearLu { n, a, swaps })
+    }
+
+    fn solve(&self, b: &mut [f64]) {
+        let n = self.n;
+        for (k, &p) in self.swaps.iter().enumerate() {
+            b.swap(k, p);
+        }
+        for k in 0..n {
+            for i in k + 1..n {
+                b[i] -= self.a[i + n * k] * b[k];
+            }
+        }
+        for k in (0..n).rev() {
+            b[k] /= self.a[k + n * k];
+            for i in 0..k {
+                b[i] -= self.a[i + n * k] * b[k];
+            }
+        }
+    }
+}
+
+/// The Frobenius norms of `A_0` and of every `A_j`.
+fn frobenius_norms(p: &LinearDde) -> (f64, Vec<f64>) {
+    (
+        frobenius(&p.a0),
+        p.delays.iter().map(|(_, a)| frobenius(a)).collect(),
+    )
+}
+
+/// The size that stands beside `|lambda|` in the absolute part of a tolerance: 1 while the
+/// matrices have a size from 1 to 1e4, and in proportion to their size outside, so that
+/// another unit of time moves the tolerances with the roots. 1 when all matrices are 0.
+fn tolerance_floor(norms: &(f64, Vec<f64>)) -> f64 {
+    let size = norms.0 + norms.1.iter().sum::<f64>();
+    if size == 0.0 || (1.0..=FLOOR_ONE_TO).contains(&size) {
+        1.0
+    } else if size < 1.0 {
+        size
+    } else {
+        size / FLOOR_ONE_TO
+    }
+}
+
+/// `A_0 + sum_j A_j`, column-major: the matrix of the equation without its delays.
+fn without_delays(p: &LinearDde) -> Vec<f64> {
+    let d = p.dim;
+    let mut out = vec![0.0; d * d];
+    for r in 0..d {
+        for c in 0..d {
+            let k = r * d + c;
+            out[c * d + r] = p.delays.iter().fold(p.a0[k], |s, (_, a)| s + a[k]);
+        }
+    }
+    out
 }
 
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let order = validate(p, o)?;
+    let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
+    if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
+        // det Delta = lambda^d.
+        let root = CharRoot {
+            re: 0.0,
+            im: 0.0,
+            residual: 0.0,
+        };
+        return Ok(RootSet {
+            n: o.n,
+            roots: vec![root; if o.re_min <= 0.0 { p.dim } else { 0 }],
+            unrefined: Vec::new(),
+        });
+    }
+    // The roots of D^-1 A D are those of A.
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
-    let nodes = Nodes::chebyshev(o.n, tau_max);
-    let a = assemble(p, &nodes, o.n);
-    let ev = eigenvalues(&a, order)?;
-    let norms = (
-        frobenius(&p.a0),
-        p.delays
-            .iter()
-            .map(|(_, a)| frobenius(a))
-            .collect::<Vec<_>>(),
-    );
-    let slack = START_SLACK * (1.0 + o.re_min.abs());
-    let mut found: Vec<(C, f64)> = Vec::new();
+    let norms = frobenius_norms(p);
+    let floor = tolerance_floor(&norms);
+    let ev = if root_bound(p) * tau_max < NO_DELAY {
+        // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
+        // roots, which are those of the equation without delays.
+        eigenvalues(&without_delays(p), p.dim)?
+    } else {
+        let nodes = Nodes::chebyshev(o.n, tau_max);
+        eigenvalues(&assemble(p, &nodes, o.n), order)?
+    };
+    let slack = START_SLACK * (floor + o.re_min.abs());
+    // Each root with its residual and the eigenvalue it was refined from.
+    let mut found: Vec<(C, f64, C)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
     for &(re, im) in &ev {
         if im < 0.0 || re < o.re_min - slack {
@@ -411,7 +577,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
-                    found.push((lam, rho));
+                    found.push((lam, rho, C::new(re, im)));
                 }
             }
             _ => {
@@ -426,29 +592,49 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     }
     // Two starts can refine to the same root. Keep the one with the smaller residual.
     found.sort_by(|x, y| x.1.total_cmp(&y.1));
-    let mut kept: Vec<(C, f64)> = Vec::new();
-    for (lam, rho) in found {
-        let same = kept
-            .iter()
-            .any(|(k, _)| (lam - *k).abs() <= DEDUPE_TOL * (1.0 + lam.abs()));
-        if !same {
-            kept.push((lam, rho));
+    // Each kept root, its residual and its multiplicity.
+    let mut kept: Vec<(C, f64, usize)> = Vec::new();
+    for (lam, rho, start) in found {
+        let tol = DEDUPE_TOL * (floor + lam.abs());
+        let at = match kept.iter().position(|(k, _, _)| (lam - *k).abs() <= tol) {
+            Some(i) => i,
+            None => {
+                kept.push((lam, rho, 0));
+                kept.len() - 1
+            }
+        };
+        // The eigenvalues that the pseudospectral matrix has at the root give its
+        // multiplicity. A start far from the root does not count.
+        let root = kept[at].0;
+        let away = (start - root).abs();
+        if away <= MULTIPLE_TOL * (floor + root.abs()) {
+            let real = 2.0 * root.im <= DEDUPE_TOL * (floor + root.abs());
+            kept[at].2 += if real {
+                // A start above the axis stands for its conjugate too.
+                1 + usize::from(start.im > 0.0)
+            } else {
+                usize::from(away <= root.im)
+            };
         }
     }
     let mut roots = Vec::with_capacity(2 * kept.len());
-    for (lam, rho) in kept {
-        roots.push(CharRoot {
+    for (lam, rho, times) in kept {
+        let times = times.clamp(1, p.dim * (o.n + 1));
+        let root = CharRoot {
             re: lam.re,
             im: lam.im,
             residual: rho,
-        });
+        };
+        roots.extend(std::iter::repeat_n(root, times));
         // A root this close to the real axis is its own conjugate within the tolerance.
-        if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (1.0 + lam.abs()) {
-            roots.push(CharRoot {
-                re: lam.re,
-                im: -lam.im,
-                residual: rho,
-            });
+        if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()) {
+            roots.extend(std::iter::repeat_n(
+                CharRoot {
+                    im: -lam.im,
+                    ..root
+                },
+                times,
+            ));
         }
     }
     roots.sort_by(|x, y| y.re.total_cmp(&x.re).then(y.im.total_cmp(&x.im)));
@@ -458,6 +644,191 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         roots,
         unrefined,
     })
+}
+
+/// What a second count of the roots with a positive real part adds to a root set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missed {
+    /// There are `all` such roots, and the set lists `listed` of them (both right of the
+    /// line of the count).
+    Count { all: usize, listed: usize },
+    /// The count was needed and could not be made.
+    NotCounted,
+}
+
+/// The number of roots with a positive real part, when it differs from what `set`, the
+/// result of [`characteristic_roots`] for `p` and `o`, lists (SPEC section 8c, "A second
+/// count"): the degree `n` is then too small, or a root was lost. `None` when the two agree
+/// and when `n` is large enough for the check to be left out.
+pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Option<Missed> {
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
+    let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
+    let bound = root_bound(p);
+    // A root with Re >= 0 has |lambda| <= bound, and the pseudospectral matrix of degree n
+    // resolves exp(lambda theta) on the delay interval far beyond |lambda| tau_max = n/2.
+    let reach = bound * tau_max;
+    if reach.is_nan() || reach <= o.n as f64 / 2.0 {
+        return None;
+    }
+    // The line of the count stands a little to the right of the axis, so that a root on the
+    // axis, at a Hopf point or a fold, is not on it.
+    let sigma = AXIS_OFFSET * tolerance_floor(&frobenius_norms(p));
+    let Some(count) = winding_count(p, sigma, bound, tau_max) else {
+        return Some(Missed::NotCounted);
+    };
+    let found = set.roots.iter().filter(|r| r.re > sigma).count();
+    (count != found).then_some(Missed::Count {
+        all: count,
+        listed: found,
+    })
+}
+
+/// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
+/// is near the inverse of the distance to the nearest root, and of the absolute value of the
+/// real part of its trace, which is the rate of the angle along the line. `None` when `Delta`
+/// cannot be factored.
+fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
+    let d = p.dim;
+    let (mut a, mut b) = delta(p, lam);
+    let mut arg = 0.0;
+    // Gaussian elimination with partial pivoting of [Delta | Delta'].
+    for k in 0..d {
+        let at = (k..d).max_by(|&i, &j| a[i * d + k].abs().total_cmp(&a[j * d + k].abs()))?;
+        if at != k {
+            arg += std::f64::consts::PI;
+            for c in 0..d {
+                a.swap(k * d + c, at * d + c);
+                b.swap(k * d + c, at * d + c);
+            }
+        }
+        let pivot = a[k * d + k];
+        let size = pivot.re * pivot.re + pivot.im * pivot.im;
+        if !(size > 0.0 && size.is_finite()) {
+            return None;
+        }
+        arg += pivot.im.atan2(pivot.re);
+        let inv = pivot.conj().scale(1.0 / size);
+        for i in k + 1..d {
+            let f = a[i * d + k] * inv;
+            for c in k + 1..d {
+                a[i * d + c] = a[i * d + c] - f * a[k * d + c];
+            }
+            for c in 0..d {
+                b[i * d + c] = b[i * d + c] - f * b[k * d + c];
+            }
+        }
+    }
+    let mut norm = 0.0;
+    let mut trace = C::new(0.0, 0.0);
+    for k in (0..d).rev() {
+        let pivot = a[k * d + k];
+        let inv = pivot
+            .conj()
+            .scale(1.0 / (pivot.re * pivot.re + pivot.im * pivot.im));
+        for c in 0..d {
+            let mut v = b[k * d + c];
+            for j in k + 1..d {
+                v = v - a[k * d + j] * b[j * d + c];
+            }
+            let v = v * inv;
+            b[k * d + c] = v;
+            norm += v.re * v.re + v.im * v.im;
+            if c == k {
+                trace = trace + v;
+            }
+        }
+    }
+    norm.is_finite()
+        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs())))
+}
+
+/// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.
+fn wrap(a: f64) -> f64 {
+    let turn = 2.0 * std::f64::consts::PI;
+    a - turn * (a / turn).round()
+}
+
+/// `arg det(I - M/lambda)` with `M = lambda I - Delta(lambda)`, followed from infinity, for
+/// `|lambda| >= 2 bound`. `wrapped` is its value up to a multiple of `2 pi`. The eigenvalues
+/// of `M` are at most `bound` in size there, so the angle is `-sum_k Im tr((M/lambda)^k) / k`,
+/// and `K` terms with `2^K > d` leave an error below 1/2, which settles the multiple.
+fn tail_angle(p: &LinearDde, lambda: C, wrapped: f64) -> f64 {
+    let d = p.dim;
+    let inverse = lambda
+        .conj()
+        .scale(1.0 / (lambda.re * lambda.re + lambda.im * lambda.im));
+    let mut m = delta(p, lambda).0;
+    for (k, v) in m.iter_mut().enumerate() {
+        let diagonal = if k % (d + 1) == 0 {
+            lambda
+        } else {
+            C::new(0.0, 0.0)
+        };
+        *v = (diagonal - *v) * inverse;
+    }
+    let terms = usize::BITS - d.leading_zeros();
+    let mut power = m.clone();
+    let mut series = 0.0;
+    for k in 1..=terms {
+        series -= (0..d).map(|i| power[i * (d + 1)].im).sum::<f64>() / f64::from(k);
+        if k < terms {
+            let mut next = vec![C::new(0.0, 0.0); d * d];
+            for (row, out) in power.chunks(d).zip(next.chunks_mut(d)) {
+                for (a, right) in row.iter().zip(m.chunks(d)) {
+                    for (o, b) in out.iter_mut().zip(right) {
+                        *o = *o + *a * *b;
+                    }
+                }
+            }
+            power = next;
+        }
+    }
+    let turn = 2.0 * std::f64::consts::PI;
+    wrapped + turn * ((series - wrapped) / turn).round()
+}
+
+/// The zeros of `det Delta` with `Re lambda > sigma`, by the argument principle on the line
+/// `Re lambda = sigma`. With `N` that number and `phi` the change of `arg det Delta(sigma +
+/// i omega)` from `omega = 0` to infinity, `N = d/2 - phi/pi`. Above `omega = R = 2 bound`
+/// the determinant is `lambda^d det(I - M/lambda)`, and `tail_angle` gives the rest of `phi`.
+fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<usize> {
+    let d = p.dim as f64;
+    let end = 2.0 * bound + sigma;
+    if !(end.is_finite() && end > 0.0) {
+        return None;
+    }
+    // The delayed terms turn once in 2 pi / tau_max.
+    let longest = (2.0 / tau_max).min(end / 16.0);
+    // A budget in flops, so that a large model or a very stiff one ends without a count.
+    let mut budget = (COUNT_WORK / (p.dim as u64).pow(3)).clamp(1_000, COUNT_SAMPLES);
+    let (mut at, mut omega) = (phase(p, C::new(sigma, 0.0))?, 0.0);
+    let mut step = longest.min(0.75 / at.1);
+    let mut turned = 0.0;
+    while omega < end {
+        budget = budget.checked_sub(1)?;
+        let h = step.min(end - omega);
+        let next = phase(p, C::new(sigma, omega + h))?;
+        let change = wrap(next.0 - at.0);
+        // A step that is long against the distance to a root can hide a whole turn.
+        if change.abs() > 1.0 || h * next.1 > 1.0 {
+            step = 0.5 * h;
+            if omega + step <= omega {
+                return None;
+            }
+            continue;
+        }
+        turned += change;
+        omega += h;
+        at = next;
+        step = longest.min(0.75 / at.1);
+    }
+    let half = std::f64::consts::FRAC_PI_2;
+    let angle = end.atan2(sigma);
+    let rest = tail_angle(p, C::new(sigma, end), wrap(at.0 - d * angle));
+    let phi = turned + d * (half - angle) - rest;
+    let n = d / 2.0 - phi / std::f64::consts::PI;
+    ((n - n.round()).abs() < 0.1 && n.round() >= 0.0).then(|| n.round() as usize)
 }
 
 #[cfg(test)]

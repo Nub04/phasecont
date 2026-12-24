@@ -56,8 +56,8 @@ pub use dde::{
     DdeHopfPoint, DdeHopfSpecial, DdeMeshAdapt, DdePoint, DdeSpecial, HhCase as DdeHhCase,
     HopfExtras as DdeHopfExtras, HopfHopf as DdeHopfHopf, HopfPairs as DdeHopfPairs,
     HopfSetup as DdeHopfSetup, LinearDde, Lyapunov as DdeLyapunov, Lyapunov2 as DdeLyapunov2,
-    OMEGA_MIN as DDE_HOPF_OMEGA_MIN, RootOptions, RootSet, ZeroHopf as DdeZeroHopf,
-    characteristic_roots, check_cycle_floquet as dde_check_cycle_floquet,
+    Missed as DdeMissed, OMEGA_MIN as DDE_HOPF_OMEGA_MIN, RootOptions, RootSet,
+    ZeroHopf as DdeZeroHopf, characteristic_roots, check_cycle_floquet as dde_check_cycle_floquet,
     coefficient_warning as dde_coefficient_warning, continue_cycle as dde_continue_cycle,
     continue_cycle_adapt as dde_continue_cycle_adapt, continue_cycle_bpc as dde_continue_cycle_bpc,
     continue_cycle_floquet as dde_continue_cycle_floquet,
@@ -70,10 +70,10 @@ pub use dde::{
     floquet_multipliers as dde_floquet_multipliers, hopf_cycle as dde_hopf_cycle,
     hopf_hopf as dde_hopf_hopf, hopf_pairs as dde_hopf_pairs,
     kernel_in_doubt as dde_kernel_in_doubt, linearize as dde_linearize, lyapunov as dde_lyapunov,
-    lyapunov2 as dde_lyapunov2, residual as dde_residual,
-    special_coefficients as dde_special_coefficients, stability as dde_stability,
-    switch_cycle_bpc as dde_switch_cycle_bpc, unfolding_case as dde_unfolding_case,
-    zero_hopf as dde_zero_hopf,
+    lyapunov2 as dde_lyapunov2, missed_unstable_roots as dde_missed_unstable_roots,
+    residual as dde_residual, special_coefficients as dde_special_coefficients,
+    stability as dde_stability, switch_cycle_bpc as dde_switch_cycle_bpc,
+    unfolding_case as dde_unfolding_case, zero_hopf as dde_zero_hopf,
 };
 pub use ep::{EpProblem, EpSetup, continue_ep, equilibrium, equilibrium_degenerate};
 pub use error::EngineError;

@@ -59,6 +59,7 @@ use crate::palc::run_branch;
 use crate::problem::Problem;
 use pc_ir::DelayTime;
 use pc_linalg::{Lu, null_right};
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Codim-2 labels of the Hopf curve of a delay equilibrium, in the order of the tests.
@@ -315,35 +316,22 @@ fn not_values(n: usize) -> Vec<usize> {
     std::iter::once(0).chain(2..2 * n + 2).collect()
 }
 
-/// The difference step of a column of a delay time `tau > 0`, from the step `h` of any other
-/// column. It is `h` itself wherever `tau - h` stays positive, so that a curve that runs
-/// keeps every bit.
-fn delay_step(tau: f64, h: f64) -> f64 {
-    if h < tau { h } else { 0.5 * tau }
-}
-
 impl HopfProblem<'_> {
+    /// Bit `k` is set when free parameter `k` is a delay time.
+    fn delay_mask(&self) -> u8 {
+        self.m.delays.iter().fold(0, |mask, d| match d.time {
+            DelayTime::Param(j) if j == self.free[0] => mask | 1,
+            DelayTime::Param(j) if j == self.free[1] => mask | 2,
+            _ => mask,
+        })
+    }
+
     /// The declared parameters with the two free values set.
     fn declared(&self, a1: f64, a2: f64) -> Vec<f64> {
         let mut p = self.params.clone();
         p[self.free[0]] = a1;
         p[self.free[1]] = a2;
         p
-    }
-
-    /// Whether unknown `j` is a free parameter that is a delay time.
-    fn is_delay_column(&self, j: usize) -> bool {
-        let free = if j == 3 * self.n {
-            self.free[0]
-        } else if j == 3 * self.n + 2 {
-            self.free[1]
-        } else {
-            return false;
-        };
-        self.m
-            .delays
-            .iter()
-            .any(|s| matches!(s.time, DelayTime::Param(p) if p == free))
     }
 
     /// The linearization at `x` with the free parameters taken from `x`.
@@ -543,26 +531,8 @@ impl Problem for HopfProblem<'_> {
     }
 
     fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
-        let cols = x.len();
-        let rows = cols - 1;
-        let mut xp = x.to_vec();
-        let mut fp = vec![0.0; rows];
-        let mut fm = vec![0.0; rows];
-        for j in 0..cols {
-            let mut h = 1e-6 * (1.0 + x[j].abs());
-            if x[j] > 0.0 && self.is_delay_column(j) {
-                h = delay_step(x[j], h);
-            }
-            xp[j] = x[j] + h;
-            self.residual(&xp, &mut fp)?;
-            xp[j] = x[j] - h;
-            self.residual(&xp, &mut fm)?;
-            xp[j] = x[j];
-            for i in 0..rows {
-                out[i + rows * j] = (fp[i] - fm[i]) / (2.0 * h);
-            }
-        }
-        Ok(())
+        let delays = self.delay_mask();
+        central_differences(self, x, out, delays)
     }
 
     fn ep_tests(&self) -> bool {
@@ -594,6 +564,199 @@ impl Problem for HopfProblem<'_> {
         }
         Ok(tests)
     }
+}
+
+/// The smallest `kappa` at the start that is scaled.
+const KAPPA_SCALE_MIN: f64 = 1024.0;
+
+/// The start Newton iteration takes a step or a residual of this many roundings as
+/// converged, after it has failed the tolerances.
+const NOISE: f64 = 64.0;
+
+/// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
+/// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
+/// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of
+/// `R(kappa) a - kappa S(kappa) b` are divided by `r` and the last row is `c.(b r) = 0`. For
+/// `S = 1`, which is
+/// every start with `kappa` below `KAPPA_SCALE_MIN`, every number is that of
+/// `HopfProblem`.
+struct ScaledHopf<'a, 'm> {
+    inner: &'a mut HopfProblem<'m>,
+    s: f64,
+    r: f64,
+}
+
+impl<'a, 'm> ScaledHopf<'a, 'm> {
+    /// The scaling for the start value `kappa`.
+    fn new(inner: &'a mut HopfProblem<'m>, kappa: f64) -> Self {
+        let (s, r) = if kappa >= KAPPA_SCALE_MIN && kappa.is_finite() {
+            // The exponent of kappa, and half of it.
+            let e = (kappa.to_bits() >> 52) - 1023;
+            let power = |e: u64| f64::from_bits((1023 + e) << 52);
+            (power(e), power(e >> 1))
+        } else {
+            (1.0, 1.0)
+        };
+        ScaledHopf { inner, s, r }
+    }
+
+    /// The unknowns of `HopfProblem` as these.
+    fn scale(&self, x: &mut [f64]) {
+        let n = self.inner.n;
+        for v in &mut x[2 * n..3 * n] {
+            *v *= self.r;
+        }
+        x[3 * n + 1] /= self.s;
+    }
+
+    /// These unknowns as those of `HopfProblem`.
+    fn plain<'x>(&self, x: &'x [f64]) -> Cow<'x, [f64]> {
+        if self.s == 1.0 {
+            return Cow::Borrowed(x);
+        }
+        let n = self.inner.n;
+        let mut y = x.to_vec();
+        for v in &mut y[2 * n..3 * n] {
+            *v /= self.r;
+        }
+        y[3 * n + 1] *= self.s;
+        Cow::Owned(y)
+    }
+}
+
+impl Problem for ScaledHopf<'_, '_> {
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+
+    fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        let y = self.plain(x);
+        self.inner.residual(&y, out)?;
+        if self.s != 1.0 {
+            let n = self.inner.n;
+            for v in &mut out[n..2 * n] {
+                *v /= self.r;
+            }
+            out[3 * n + 1] *= self.r;
+        }
+        Ok(())
+    }
+
+    fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        if self.s == 1.0 {
+            return self.inner.jacobian(x, out);
+        }
+        let delays = self.inner.delay_mask();
+        central_differences(self, x, out, delays)
+    }
+
+    fn ep_tests(&self) -> bool {
+        self.inner.ep_tests()
+    }
+
+    fn codim2_labels(&self) -> &'static [&'static str] {
+        self.inner.codim2_labels()
+    }
+
+    fn codim2_tests(
+        &mut self,
+        x: &[f64],
+        tangent: &[f64],
+        eigs: &[(f64, f64)],
+    ) -> Result<Vec<f64>, EngineError> {
+        let y = self.plain(x);
+        self.inner.codim2_tests(&y, tangent, eigs)
+    }
+}
+
+/// Newton at fixed `a2` on the square system of the start: the Jacobian of `p` without its
+/// last column. The tolerances can be below the rounding of large unknowns or large terms;
+/// with `rounding`, when every iteration has failed them, a last step and residual at
+/// rounding level also pass.
+fn start_newton(
+    p: &mut dyn Problem,
+    x: &mut [f64],
+    opts: &Options,
+    rounding: bool,
+    cancel: &AtomicBool,
+) -> Result<(), EngineError> {
+    let ns = x.len() - 1;
+    let mut f = vec![0.0; ns];
+    let mut jac = vec![0.0; ns * (ns + 1)];
+    let mut step = vec![0.0; ns];
+    let mut res = f64::INFINITY;
+    for _ in 0..opts.max_newton {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
+        p.residual(x, &mut f)?;
+        p.jacobian(x, &mut jac)?;
+        let lu = Lu::new(&jac[..ns * ns], ns)?;
+        for v in f.iter_mut() {
+            *v = -*v;
+        }
+        lu.solve(&mut f)?;
+        step.copy_from_slice(&f);
+        let mut dxn = 0.0_f64;
+        for (xi, d) in x.iter_mut().zip(&f) {
+            *xi += d;
+            dxn = dxn.max(d.abs());
+        }
+        p.residual(x, &mut f)?;
+        res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
+        if dxn <= opts.tol_x && res <= opts.tol_f {
+            return Ok(());
+        }
+    }
+    let small = |v: f64, tol: f64, size: f64| v.abs() <= tol.max(NOISE * f64::EPSILON * size);
+    let at_rounding = rounding
+        && step
+            .iter()
+            .zip(x.iter())
+            .all(|(d, x)| small(*d, opts.tol_x, x.abs()))
+        && f.iter().enumerate().all(|(i, v)| {
+            let size = (0..ns).map(|j| (jac[i + ns * j] * x[j]).abs()).sum();
+            small(*v, opts.tol_f, size)
+        });
+    if at_rounding {
+        Ok(())
+    } else {
+        Err(EngineError::NewtonFailed {
+            iters: opts.max_newton,
+            residual: res,
+        })
+    }
+}
+
+/// The Jacobian of `p` by central differences in every column, column-major.
+fn central_differences(
+    p: &mut dyn Problem,
+    x: &[f64],
+    out: &mut [f64],
+    delays: u8,
+) -> Result<(), EngineError> {
+    let cols = x.len();
+    let rows = cols - 1;
+    let mut xp = x.to_vec();
+    let mut fp = vec![0.0; rows];
+    let mut fm = vec![0.0; rows];
+    for j in 0..cols {
+        let mut h = 1e-6 * (1.0 + x[j].abs());
+        // A delay time must stay positive, so its step is also at most a hundredth of it.
+        let free = [cols - 3, cols - 1].iter().position(|&c| c == j);
+        if free.is_some_and(|k| delays >> k & 1 == 1) {
+            h = h.min(1e-2 * x[j].abs());
+        }
+        xp[j] = x[j] + h;
+        p.residual(&xp, &mut fp)?;
+        xp[j] = x[j] - h;
+        p.residual(&xp, &mut fm)?;
+        xp[j] = x[j];
+        for i in 0..rows {
+            out[i + rows * j] = (fp[i] - fm[i]) / (2.0 * h);
+        }
+    }
+    Ok(())
 }
 
 /// The codim-2 labels of a run, in the order of its tests.
@@ -799,43 +962,35 @@ fn run_hopf(
         hh_lost: 0,
         last: None,
     };
-    // Newton at fixed a2 on the square system: the Jacobian without its last column.
-    let ns = 3 * n + 2;
-    let mut f = vec![0.0; ns];
-    let mut jac = vec![0.0; ns * (ns + 1)];
-    let mut res = f64::INFINITY;
-    let mut converged = false;
-    for _ in 0..opts.max_newton {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(EngineError::Cancelled);
+    // The system as it is first. Only when its start iteration fails for a large kappa is
+    // it run again with the frequency scaled, so a run that worked keeps its numbers.
+    let kappa = x[3 * n + 1];
+    let large = kappa >= KAPPA_SCALE_MIN && kappa.is_finite();
+    let start = x.clone();
+    let mut system = ScaledHopf {
+        inner: &mut prob,
+        s: 1.0,
+        r: 1.0,
+    };
+    if let Err(unscaled) = start_newton(&mut system, &mut x, opts, !large, cancel) {
+        if !large || unscaled == EngineError::Cancelled || unscaled.is_call_limit() {
+            return Err(unscaled);
         }
-        prob.residual(&x, &mut f)?;
-        prob.jacobian(&x, &mut jac)?;
-        let lu = Lu::new(&jac[..ns * ns], ns)?;
-        for v in f.iter_mut() {
-            *v = -*v;
-        }
-        lu.solve(&mut f)?;
-        let mut dxn = 0.0_f64;
-        for (xi, d) in x.iter_mut().zip(&f) {
-            *xi += d;
-            dxn = dxn.max(d.abs());
-        }
-        prob.residual(&x, &mut f)?;
-        res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
-        if dxn <= opts.tol_x && res <= opts.tol_f {
-            converged = true;
-            break;
-        }
+        system = ScaledHopf::new(system.inner, kappa);
+        x = start;
+        system.scale(&mut x);
+        // The message of the first attempt: its residual is in the units of the model.
+        start_newton(&mut system, &mut x, opts, true, cancel).map_err(|e| {
+            if e == EngineError::Cancelled || e.is_call_limit() {
+                e
+            } else {
+                unscaled
+            }
+        })?;
     }
-    if !converged {
-        return Err(EngineError::NewtonFailed {
-            iters: opts.max_newton,
-            residual: res,
-        });
-    }
-    check_hh_start(&mut prob, &x)?;
-    let mut tangent = start_tangent(&mut prob, &x)?;
+    let plain = system.plain(&x).into_owned();
+    check_hh_start(system.inner, &plain)?;
+    let mut tangent = start_tangent(&mut system, &x)?;
     let last = tangent[3 * n + 2];
     if last.abs() > 1e-8 && last < 0.0 {
         for t in tangent.iter_mut() {
@@ -843,7 +998,7 @@ fn run_hopf(
         }
     }
     let mut branch = run_branch(
-        &mut prob,
+        &mut system,
         &x,
         Some(&tangent),
         opts,
@@ -859,11 +1014,12 @@ fn run_hopf(
         opts,
     );
     let hh_on = extras.hh.is_some();
+    let s = system.s;
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
         x: p.u[..n].to_vec(),
-        kappa: p.u[3 * n + 1],
-        omega: (p.u[3 * n + 1] > 0.0).then(|| p.u[3 * n + 1].sqrt()),
+        kappa: s * p.u[3 * n + 1],
+        omega: (p.u[3 * n + 1] > 0.0).then(|| (s * p.u[3 * n + 1]).sqrt()),
         l1: if lyapunov {
             p.codim2.get(2).copied().filter(|v| v.is_finite())
         } else {
@@ -940,6 +1096,50 @@ fn run_hopf(
             }
         }
     }
+    // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
+    // 8g-2) and the failed location of one says nothing to the user.
+    for s in specials.iter().filter(|s| s.label == "ZH" && s.index > 0) {
+        let pole = format!(
+            "could not locate GH between points {} and {}",
+            s.index - 1,
+            s.index
+        );
+        warnings.retain(|w| *w != pole);
+    }
+    // A curve that cannot leave its start because an unknown is so large that its last
+    // digit is above the absolute `tol_x` says so.
+    if matches!(stop, StopReason::StepTooSmall)
+        && let [only] = branch.points.as_slice()
+    {
+        let size = only.u.iter().fold(only.alpha.abs(), |m, v| m.max(v.abs()));
+        if NOISE * f64::EPSILON * size > opts.tol_x {
+            warnings.push(format!(
+                "the curve stopped at its start: its values reach {size:.0e}, where the last \
+                 digit is too large for tol_x = {:e}; raise tol_x and tol_f to about {:.0e}",
+                opts.tol_x,
+                8.0 * f64::EPSILON * size
+            ));
+        }
+    }
+    let points: Vec<DdeHopfPoint> = branch.points.iter().map(point_of).collect();
+    if lyapunov {
+        let refused: Vec<usize> = (0..points.len())
+            .filter(|&i| points[i].l1.is_none() && points[i].omega.is_some())
+            .collect();
+        if let Some(&first) = refused.first() {
+            let q = &points[first];
+            let p = prob.declared(q.alpha[0], q.alpha[1]);
+            let why = super::lyap::lyapunov(prob.m, &q.x, &p, q.kappa.sqrt())
+                .err()
+                .map_or_else(|| "it is not finite".to_string(), |e| e.to_string());
+            warnings.push(format!(
+                "l1 could not be computed at {} of {} points of the curve (first: point \
+                 {first}: {why}), so a GH point there is not found",
+                refused.len(),
+                points.len()
+            ));
+        }
+    }
     if prob.hh_unrefined > 0 {
         warnings.push(format!(
             "hh_unrefined: {} evaluations of the Hopf-Hopf test had roots that did not \
@@ -955,7 +1155,7 @@ fn run_hopf(
         ));
     }
     Ok(DdeHopfBranch {
-        points: branch.points.iter().map(point_of).collect(),
+        points,
         specials,
         stop,
         warnings,
@@ -1080,20 +1280,6 @@ mod tests {
         branch.points[1].u[0] = 1e7;
         rounding_warning(&mut branch, &[1.0, 1.0], &[0, 1], &not_values(n), &opts);
         assert_eq!(branch.warnings.len(), 1);
-    }
-
-    /// A delay time above the common step keeps that step, so a curve that runs keeps its
-    /// bits; at or below it the step is half the delay, so both sides stay positive.
-    #[test]
-    fn the_delay_step_changes_only_where_the_delay_would_not_stay_positive() {
-        for tau in [1.0, 1e-3, 1.9e-6, 1.5e-6, 1.1e-6] {
-            let h = 1e-6 * (1.0 + tau);
-            assert_eq!(delay_step(tau, h).to_bits(), h.to_bits(), "tau = {tau}");
-        }
-        for tau in [1e-6, 3e-7, 1e-12] {
-            let h = 1e-6 * (1.0 + tau);
-            assert_eq!(delay_step(tau, h), 0.5 * tau, "tau = {tau}");
-        }
     }
 
     fn model(src: &str) -> DdeModel {

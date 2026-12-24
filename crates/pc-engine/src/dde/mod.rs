@@ -1,6 +1,7 @@
 //! Delay equations, step 1 of phase E9a (SPEC section 8c): the characteristic roots of a
 //! linear equation with discrete delays.
 
+mod balance;
 mod branch;
 mod cycle;
 mod eq;
@@ -32,4 +33,6 @@ pub use lyap::{Lyapunov, kernel_in_doubt, lyapunov};
 pub use lyap2::{Lyapunov2, lyapunov2};
 pub use zerohopf::{ZeroHopf, zero_hopf};
 
-pub use roots::{CharRoot, LinearDde, RootOptions, RootSet, characteristic_roots};
+pub use roots::{
+    CharRoot, LinearDde, Missed, RootOptions, RootSet, characteristic_roots, missed_unstable_roots,
+};

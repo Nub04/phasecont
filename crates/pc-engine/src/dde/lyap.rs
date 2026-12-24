@@ -23,7 +23,11 @@
 //! A complex argument is split into its real and imaginary parts, so that a form of `r`
 //! complex arguments is a sum of `2^r` real evaluations.
 
-use super::eq::{check_params, check_state, full_params, linearize, residual, time_of};
+use super::balance::{BADLY_SCALED, balanced, scaled_copy};
+use super::eq::{check_params, check_state, linearize, residual};
+#[cfg(test)]
+use super::eq::{full_params, time_of};
+use super::lyap2::Ctx;
 use super::roots::LinearDde;
 use crate::error::EngineError;
 use crate::model::DdeModel;
@@ -44,6 +48,55 @@ pub const RESONANCE_MIN: f64 = 1e-8;
 /// [`matrix_size`]. The floor is relative because a rescaling of time multiplies `omega` and
 /// every matrix by the same factor (SPEC section 8g).
 pub(super) const OMEGA_MIN: f64 = 1e-8;
+
+/// How far the entries may be above `rho(B)` before the residual that accepts a frequency is
+/// also measured in scaled states.
+const RESIDUAL_SCALED: f64 = 4.0;
+
+/// The vectors `q` and `p` in the units of the states, from the ones of the scaled matrices:
+/// multiplies both so that `|D q|_2 = 1` and keeps `p q`. Nothing without `D`.
+pub(super) fn unit_in_states(q: &mut [C], p: &mut [C], d: Option<&[f64]>) {
+    let Some(d) = d else { return };
+    let size = q
+        .iter()
+        .zip(d)
+        .map(|(z, d)| (z.re * z.re + z.im * z.im) * d * d)
+        .sum::<f64>()
+        .sqrt();
+    q.iter_mut().for_each(|z| *z = z.scale(1.0 / size));
+    p.iter_mut().for_each(|z| *z = z.scale(size));
+}
+
+/// The factor that brings a border `v` of a bordered solve to unit length when it is far
+/// from it, as in scaled states; 1 otherwise. The solution does not depend on it.
+pub(super) fn border(v: &[C]) -> f64 {
+    let n = norm2(v);
+    if (0.5..=2.0).contains(&n) {
+        1.0
+    } else {
+        1.0 / n
+    }
+}
+
+/// The larger of the relative residual `r` of `q` as a null vector of `Delta(i sigma)` and the
+/// one in scaled states. One large entry of the matrices makes `r` small for any `sigma`,
+/// because it is divided by that entry. `sigma` is 0 or a frequency.
+pub(super) fn residual_gate(lin: &LinearDde, sigma: f64, q: &[C], r: f64) -> f64 {
+    let Some((scaled, d)) = scaled_copy(lin, RESIDUAL_SCALED) else {
+        return r;
+    };
+    let y: Vec<C> = q.iter().zip(&d).map(|(z, d)| z.scale(1.0 / d)).collect();
+    let n = lin.dim;
+    let top = norm2(&matvec(&delta(&scaled, sigma, 0), n, &y));
+    let size = sigma
+        + frobenius_real(&scaled.a0)
+        + scaled
+            .delays
+            .iter()
+            .map(|(_, a)| frobenius_real(a))
+            .sum::<f64>();
+    r.max(top / (norm2(&y) * size))
+}
 
 /// The coefficient at one Hopf point.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,12 +134,13 @@ fn lyapunov_scaled(
     check_omega_finite(omega, "omega")?;
     check_params(m, p)?;
     check_state(m, x)?;
-    let lin = linearize(m, x, p)?;
+    let (lin, d) = balanced(linearize(m, x, p)?);
     check_omega_floor(&lin, omega, "omega")?;
-    let pr = pair(&lin, omega)?;
+    let mut pr = pair(&lin, omega)?;
+    unit_in_states(&mut pr.q, &mut pr.p, d.as_deref());
     let q: Vec<C> = pr.q.iter().map(|c| c.scale(q_norm)).collect();
     let pv: Vec<C> = pr.p.iter().map(|c| c.scale(1.0 / q_norm)).collect();
-    let c1 = coefficient(m, &lin, x, p, omega, &q, &pv)?;
+    let c1 = coefficient_in(&mut Ctx::new(m, x, p).scaled(d), &lin, omega, &q, &pv)?;
     Ok(Lyapunov {
         omega,
         c1: [c1.re, c1.im],
@@ -255,6 +309,8 @@ pub fn kernel_in_doubt(
 
 /// `|A_0|_F + sum_j |A_j|_F`, the size of the linearization (SPEC section 8g).
 pub(super) fn matrix_size(lin: &LinearDde) -> f64 {
+    let scaled = scaled_copy(lin, BADLY_SCALED);
+    let lin = scaled.as_ref().map_or(lin, |(l, _)| l);
     frobenius_real(&lin.a0)
         + lin
             .delays
@@ -328,10 +384,11 @@ pub(super) fn pair(lin: &LinearDde, omega: f64) -> Result<Pair, EngineError> {
     let q = unstack(&right, n);
     let scale = omega + matrix_size(lin);
     let null_residual = norm2(&matvec(&d, n, &q)) / scale;
-    if null_residual.is_nan() || null_residual > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, omega, &q, null_residual);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "omega = {omega} is not a Hopf frequency of this equation: the relative residual \
-             of Delta(i omega) q is {null_residual:e}, above {NULL_RESIDUAL_MAX:e}"
+             of Delta(i omega) q is {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
     check_simple_kernel(second_ratio(&d, n)?, "Delta(i omega)", "i omega")?;
@@ -446,6 +503,7 @@ pub(super) fn form(
 }
 
 /// `c1` for the given vectors. The caller supplies `q` and `p` with `p Delta' q = 1`.
+#[cfg(test)]
 fn coefficient(
     m: &mut DdeModel,
     lin: &LinearDde,
@@ -455,25 +513,34 @@ fn coefficient(
     q: &[C],
     pv: &[C],
 ) -> Result<C, EngineError> {
+    coefficient_in(&mut Ctx::new(m, x, p_decl), lin, omega, q, pv)
+}
+
+/// `c1` with the forms of `cx`, which sets the coordinates of `lin`, `q` and `pv`.
+fn coefficient_in(
+    cx: &mut Ctx,
+    lin: &LinearDde,
+    omega: f64,
+    q: &[C],
+    pv: &[C],
+) -> Result<C, EngineError> {
     let n = lin.dim;
     let d0 = delta(lin, 0.0, 0);
     let d2 = delta(lin, 2.0 * omega, 0);
     check_regular(&d0, n, "Delta(0)")?;
     check_regular(&d2, n, "Delta(2 i omega)")?;
-    let full = full_params(m, x, p_decl, 0.0);
-    let times: Vec<f64> = m.delays.iter().map(|s| time_of(s, p_decl)).collect();
     let qbar: Vec<C> = q.iter().map(|c| c.conj()).collect();
-    let phi = direction(m, &times, q, omega);
-    let phib = direction(m, &times, &qbar, -omega);
-    let b_pp = form(m, x, &full, &[&phi, &phi])?;
-    let b_pb = form(m, x, &full, &[&phi, &phib])?;
+    let phi = cx.dir(q, omega);
+    let phib = cx.dir(&qbar, -omega);
+    let b_pp = cx.b(&phi, &phi)?;
+    let b_pb = cx.b(&phi, &phib)?;
     let h2000 = solve(&d2, n, &b_pp)?;
     let h1100 = solve(&d0, n, &b_pb)?;
-    let dir_h2000 = direction(m, &times, &h2000, 2.0 * omega);
-    let dir_h1100 = direction(m, &times, &h1100, 0.0);
-    let t1 = form(m, x, &full, &[&phib, &dir_h2000])?;
-    let t2 = form(m, x, &full, &[&phi, &dir_h1100])?;
-    let t3 = form(m, x, &full, &[&phi, &phi, &phib])?;
+    let dir_h2000 = cx.dir(&h2000, 2.0 * omega);
+    let dir_h1100 = cx.dir(&h1100, 0.0);
+    let t1 = cx.b(&phib, &dir_h2000)?;
+    let t2 = cx.b(&phi, &dir_h1100)?;
+    let t3 = cx.c(&phi, &phi, &phib)?;
     let w: Vec<C> = (0..n).map(|i| t1[i] + t2[i].scale(2.0) + t3[i]).collect();
     Ok(bilinear(pv, &w).scale(0.5))
 }

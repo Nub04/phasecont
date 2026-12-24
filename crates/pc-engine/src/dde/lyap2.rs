@@ -18,14 +18,16 @@
 //! `c2`, and so `l2 = Re c2 / omega`, is a normal-form coefficient only where `Re c1 = 0`.
 //! The function does not refuse any other point.
 
+use super::balance::balanced;
 use super::eq::{check_params, check_state, full_params, linearize, residual, time_of};
 use super::lyap::{
-    C, Q_NORM, bilinear, check_omega_finite, check_omega_floor, check_regular, delta, direction,
-    form, matvec, pair, solve,
+    C, Q_NORM, bilinear, border, check_omega_finite, check_omega_floor, check_regular, delta,
+    direction, form, matvec, pair, solve, unit_in_states,
 };
 use super::roots::LinearDde;
 use crate::error::EngineError;
 use crate::model::DdeModel;
+use std::borrow::Cow;
 
 /// The coefficients at one point.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,13 +70,14 @@ fn lyapunov2_scaled(
     check_omega_finite(omega, "omega")?;
     check_params(m, p)?;
     check_state(m, x)?;
-    let lin = linearize(m, x, p)?;
+    let (lin, d) = balanced(linearize(m, x, p)?);
     check_omega_floor(&lin, omega, "omega")?;
     let n = lin.dim;
-    let pr = pair(&lin, omega)?;
+    let mut pr = pair(&lin, omega)?;
+    unit_in_states(&mut pr.q, &mut pr.p, d.as_deref());
     let q: Vec<C> = pr.q.iter().map(|c| *c * s).collect();
     let pv: Vec<C> = pr.p.iter().map(|c| c.div(s)).collect();
-    let mut cx = Ctx::new(m, x, p);
+    let mut cx = Ctx::new(m, x, p).scaled(d);
     let f = first_order(&mut cx, &lin, &q, &pv, omega)?;
     let c1 = f.c1;
     let phi = &f.phi;
@@ -152,35 +155,75 @@ pub(super) struct Ctx<'a> {
     pub(super) x: &'a [f64],
     pub(super) full: Vec<f64>,
     pub(super) times: Vec<f64>,
+    /// The diagonal of `D` when the vectors are those of `D^-1 A D` (see `balance`): every
+    /// vector of the states is multiplied by it on the way into a form and the value of a
+    /// form is divided by it.
+    d: Option<Vec<f64>>,
 }
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(m: &'a mut DdeModel, x: &'a [f64], p: &[f64]) -> Ctx<'a> {
         let full = full_params(m, x, p, 0.0);
         let times = m.delays.iter().map(|s| time_of(s, p)).collect();
-        Ctx { m, x, full, times }
+        Ctx {
+            m,
+            x,
+            full,
+            times,
+            d: None,
+        }
+    }
+
+    pub(super) fn scaled(mut self, d: Option<Vec<f64>>) -> Ctx<'a> {
+        self.d = d;
+        self
+    }
+
+    /// `D v`.
+    fn states<'v>(&self, v: &'v [C]) -> Cow<'v, [C]> {
+        match &self.d {
+            None => Cow::Borrowed(v),
+            Some(d) => v.iter().zip(d).map(|(z, d)| z.scale(*d)).collect(),
+        }
+    }
+
+    fn form(&mut self, args: &[&[C]]) -> Result<Vec<C>, EngineError> {
+        let mut out = form(self.m, self.x, &self.full, args)?;
+        if let Some(d) = &self.d {
+            out.iter_mut()
+                .zip(d)
+                .for_each(|(z, d)| *z = z.scale(1.0 / d));
+        }
+        Ok(out)
     }
 
     /// The direction of `exp(i sigma theta) h`.
     pub(super) fn dir(&self, h: &[C], sigma: f64) -> Vec<C> {
-        direction(&*self.m, &self.times, h, sigma)
+        direction(&*self.m, &self.times, &self.states(h), sigma)
     }
 
     /// The direction of `exp(i sigma theta)(v + c theta w)`.
     pub(super) fn poly(&self, v: &[C], sigma: f64, c: C, w: &[C]) -> Vec<C> {
-        direction_poly(&*self.m, &self.times, v, sigma, c, w)
+        direction_poly(
+            &*self.m,
+            &self.times,
+            &self.states(v),
+            sigma,
+            c,
+            &self.states(w),
+        )
     }
 
     pub(super) fn b(&mut self, a: &[C], b: &[C]) -> Result<Vec<C>, EngineError> {
-        form(self.m, self.x, &self.full, &[a, b])
+        self.form(&[a, b])
     }
 
     pub(super) fn c(&mut self, a: &[C], b: &[C], c: &[C]) -> Result<Vec<C>, EngineError> {
-        form(self.m, self.x, &self.full, &[a, b, c])
+        self.form(&[a, b, c])
     }
 
     pub(super) fn d(&mut self, a: &[C], b: &[C], c: &[C], d: &[C]) -> Result<Vec<C>, EngineError> {
-        form(self.m, self.x, &self.full, &[a, b, c, d])
+        self.form(&[a, b, c, d])
     }
 
     pub(super) fn e(
@@ -191,7 +234,7 @@ impl<'a> Ctx<'a> {
         d: &[C],
         e: &[C],
     ) -> Result<Vec<C>, EngineError> {
-        form(self.m, self.x, &self.full, &[a, b, c, d, e])
+        self.form(&[a, b, c, d, e])
     }
 }
 
@@ -302,12 +345,13 @@ fn h2100_vectors(
     let d1q = matvec(&d1, n, q);
     let k = n + 1;
     let mut mat = vec![C::ZERO; k * k];
+    let (left, right) = (border(pv), border(q));
     for i in 0..n {
         for j in 0..n {
             mat[i * k + j] = d[i * n + j];
         }
-        mat[i * k + n] = pv[i].conj();
-        mat[n * k + i] = q[i].conj();
+        mat[i * k + n] = pv[i].conj().scale(left);
+        mat[n * k + i] = q[i].conj().scale(right);
     }
     let mut rhs = vec![C::ZERO; k];
     for i in 0..n {

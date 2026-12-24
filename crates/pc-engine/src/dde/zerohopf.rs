@@ -20,11 +20,12 @@
 //! The paper states neither, so `g200`, `g110` and `g011` match its values only up to that
 //! sign.
 
+use super::balance::balanced;
 use super::eq::{check_params, check_state, linearize, residual};
 use super::lyap::{
-    C, NULL_RESIDUAL_MAX, PAIRING_MIN, bilinear, check_omega_finite, check_omega_floor,
-    check_regular, check_simple_kernel, delta, embed, frobenius_real, matvec, norm2, second_ratio,
-    solve, transpose, unstack,
+    C, NULL_RESIDUAL_MAX, PAIRING_MIN, bilinear, border, check_omega_finite, check_omega_floor,
+    check_regular, check_simple_kernel, delta, embed, frobenius_real, matvec, norm2, residual_gate,
+    second_ratio, solve, transpose, unit_in_states, unstack,
 };
 use super::lyap2::{Ctx, add, conj_all};
 use super::roots::LinearDde;
@@ -84,7 +85,7 @@ fn zero_hopf_scaled(
     check_omega_finite(omega, "omega")?;
     check_params(m, p)?;
     check_state(m, x)?;
-    let lin = linearize(m, x, p)?;
+    let (lin, d) = balanced(linearize(m, x, p)?);
     check_omega_floor(&lin, omega, "omega")?;
     let n = lin.dim;
     let mut v = vectors(&lin, omega)?;
@@ -93,7 +94,22 @@ fn zero_hopf_scaled(
     v.p0.iter_mut().for_each(|c| *c = c.scale(1.0 / s0));
     v.q1.iter_mut().for_each(|c| *c = *c * s1);
     v.p1.iter_mut().for_each(|c| *c = c.div(s1));
-    let mut cx = Ctx::new(m, x, p);
+    if let Some(d) = d.as_deref() {
+        unit_in_states(&mut v.q0, &mut v.p0, Some(d));
+        unit_in_states(&mut v.q1, &mut v.p1, Some(d));
+        // The sign rule of q0 reads its components in the units of the states.
+        let threshold = 1.0 / (2.0 * (n as f64).sqrt());
+        let first = v.q0.iter().zip(d).map(|(z, d)| z.re * d);
+        if first
+            .into_iter()
+            .find(|v| v.abs() >= threshold)
+            .is_some_and(|v| v < 0.0)
+        {
+            v.q0.iter_mut().for_each(|c| *c = c.scale(-1.0));
+            v.p0.iter_mut().for_each(|c| *c = c.scale(-1.0));
+        }
+    }
+    let mut cx = Ctx::new(m, x, p).scaled(d);
     let g = compute(&mut cx, &lin, &v, omega)?;
     let product = (g.g200 * g.g011).re;
     let s = if product > 0.0 {
@@ -202,16 +218,18 @@ fn vectors(lin: &LinearDde, omega: f64) -> Result<Vectors, EngineError> {
     );
     let s1 = bilinear(&pt1, &matvec(&d1p, n, &q1));
 
-    if null_zero.is_nan() || null_zero > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, 0.0, &q0, null_zero);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "this point has no zero root: the relative residual of Delta(0) q0 is \
-             {null_zero:e}, above {NULL_RESIDUAL_MAX:e}"
+             {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
-    if null_hopf.is_nan() || null_hopf > NULL_RESIDUAL_MAX {
+    let gate = residual_gate(lin, omega, &q1, null_hopf);
+    if gate.is_nan() || gate > NULL_RESIDUAL_MAX {
         return Err(EngineError::BadProblem(format!(
             "omega = {omega} is not a Hopf frequency of this equation: the relative residual \
-             of Delta(i omega) q1 is {null_hopf:e}, above {NULL_RESIDUAL_MAX:e}"
+             of Delta(i omega) q1 is {gate:e}, above {NULL_RESIDUAL_MAX:e}"
         )));
     }
     check_simple_kernel(second_zero, "Delta(0)", "0")?;
@@ -280,12 +298,13 @@ fn bordered(
     let d1q = matvec(&d1, n, q);
     let k = n + 1;
     let mut mat = vec![C::ZERO; k * k];
+    let (left, right) = (border(pv), border(q));
     for i in 0..n {
         for j in 0..n {
             mat[i * k + j] = d[i * n + j];
         }
-        mat[i * k + n] = pv[i].conj();
-        mat[n * k + i] = q[i].conj();
+        mat[i * k + n] = pv[i].conj().scale(left);
+        mat[n * k + i] = q[i].conj().scale(right);
     }
     let mut rhs = vec![C::ZERO; k];
     for i in 0..n {

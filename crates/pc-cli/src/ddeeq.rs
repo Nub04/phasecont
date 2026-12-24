@@ -117,14 +117,17 @@ pub fn dde_eq(problem_file: &Path) -> ExitCode {
         .iter()
         .map(|&(re, im)| json!({"re": re, "im": im}))
         .collect();
-    let mut text = json!({
+    let mut value = json!({
         "x": x,
         "residual": residual,
         "delays": delays,
         "roots": roots,
         "unrefined": unrefined,
-    })
-    .to_string();
+    });
+    if let Some(warning) = crate::ddecmd::missing_roots(&lin, &problem.roots, &set) {
+        value["warnings"] = json!([warning]);
+    }
+    let mut text = value.to_string();
     text.push('\n');
     out(&text, 0)
 }

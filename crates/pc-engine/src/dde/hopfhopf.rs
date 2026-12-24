@@ -24,11 +24,12 @@
 //! and `g0021` by `|d2|^2`. So `theta` and `delta` do not depend on the scale, while the four
 //! coefficients and the product do.
 
+use super::balance::balanced;
 use super::eq::{check_params, check_state, linearize, residual};
 use super::lyap::{
     C, NULL_RESIDUAL_MAX, PAIRING_MIN, RESONANCE_MIN, bilinear, check_omega_finite,
-    check_omega_floor, check_regular, delta, embed, frobenius_real, matvec, norm2, solve,
-    transpose, unstack,
+    check_omega_floor, check_regular, delta, embed, frobenius_real, matvec, norm2, residual_gate,
+    solve, transpose, unit_in_states, unstack,
 };
 use super::lyap2::{Ctx, add, conj_all};
 use super::roots::LinearDde;
@@ -98,7 +99,7 @@ fn hopf_hopf_scaled(
     }
     check_params(m, p)?;
     check_state(m, x)?;
-    let lin = linearize(m, x, p)?;
+    let (lin, d) = balanced(linearize(m, x, p)?);
     check_omega_floor(&lin, omega1, "omega1")?;
     check_omega_floor(&lin, omega2, "omega2")?;
     let n = lin.dim;
@@ -116,7 +117,9 @@ fn hopf_hopf_scaled(
     v.p1.iter_mut().for_each(|c| *c = c.div(d1));
     v.q2.iter_mut().for_each(|c| *c = *c * d2);
     v.p2.iter_mut().for_each(|c| *c = c.div(d2));
-    let mut cx = Ctx::new(m, x, p);
+    unit_in_states(&mut v.q1, &mut v.p1, d.as_deref());
+    unit_in_states(&mut v.q2, &mut v.p2, d.as_deref());
+    let mut cx = Ctx::new(m, x, p).scaled(d);
     let g = compute(&mut cx, &lin, &v, omega1, omega2)?;
     let Classes {
         product,
@@ -163,6 +166,8 @@ struct Raw {
     null: f64,
     pairing: C,
     second_ratio: f64,
+    /// The residual that is compared with `NULL_RESIDUAL_MAX`, see `residual_gate`.
+    gate: f64,
 }
 
 fn raw_pair(lin: &LinearDde, omega: f64, norms: f64) -> Result<Raw, EngineError> {
@@ -179,6 +184,7 @@ fn raw_pair(lin: &LinearDde, omega: f64, norms: f64) -> Result<Raw, EngineError>
     };
     let q = unstack(&null_right(&embed(&d, n), 2 * n, 2 * n, 1)?.remove(0), n);
     let null = norm2(&matvec(&d, n, &q)) / (omega + norms);
+    let gate = residual_gate(lin, omega, &q, null);
     let pt = unstack(
         &null_right(&embed(&transpose(&d, n), n), 2 * n, 2 * n, 1)?.remove(0),
         n,
@@ -188,6 +194,7 @@ fn raw_pair(lin: &LinearDde, omega: f64, norms: f64) -> Result<Raw, EngineError>
         q,
         pt,
         null,
+        gate,
         pairing,
         second_ratio,
     })
@@ -207,11 +214,11 @@ fn vectors(lin: &LinearDde, omega1: f64, omega2: f64) -> Result<Vectors, EngineE
     let r1 = raw_pair(lin, omega1, norms)?;
     let r2 = raw_pair(lin, omega2, norms)?;
     for (r, omega, name) in [(&r1, omega1, "omega1"), (&r2, omega2, "omega2")] {
-        if r.null.is_nan() || r.null > NULL_RESIDUAL_MAX {
+        if r.gate.is_nan() || r.gate > NULL_RESIDUAL_MAX {
             return Err(EngineError::BadProblem(format!(
                 "{name} = {omega} is not a Hopf frequency of this equation: the relative \
                  residual of Delta(i {name}) q is {:e}, above {NULL_RESIDUAL_MAX:e}",
-                r.null
+                r.gate
             )));
         }
     }

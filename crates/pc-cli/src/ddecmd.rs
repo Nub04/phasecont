@@ -7,7 +7,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pc_engine::{EngineError, LinearDde, RootOptions, characteristic_roots};
+use pc_engine::{
+    DdeMissed, EngineError, LinearDde, RootOptions, RootSet, characteristic_roots,
+    dde_missed_unstable_roots,
+};
 use serde_json::{Map, Value, json};
 
 use crate::out;
@@ -63,7 +66,11 @@ pub fn dde_roots(problem_file: &Path) -> ExitCode {
                 .iter()
                 .map(|&(re, im)| json!({"re": re, "im": im}))
                 .collect();
-            let mut text = json!({"n": set.n, "roots": roots, "unrefined": unrefined}).to_string();
+            let mut value = json!({"n": set.n, "roots": roots, "unrefined": unrefined});
+            if let Some(warning) = missing_roots(&problem, &options, &set) {
+                value["warnings"] = json!([warning]);
+            }
+            let mut text = value.to_string();
             text.push('\n');
             out(&text, 0)
         }
@@ -79,6 +86,26 @@ pub fn dde_roots(problem_file: &Path) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// A warning when `set` lacks roots with a positive real part, or when that could not be
+/// checked (SPEC section 8c).
+pub(crate) fn missing_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Option<String> {
+    let n = set.n;
+    Some(match dde_missed_unstable_roots(p, o, set)? {
+        DdeMissed::Count { all, listed } if all > listed => format!(
+            "n = {n} is too small for this delay: roots with a positive real part are missing \
+             ({listed} of {all} found); raise n"
+        ),
+        DdeMissed::Count { all, listed } => format!(
+            "n = {n} is too small for this delay: the roots do not match a second count \
+             ({listed} listed with a positive real part, {all} counted); raise n"
+        ),
+        DdeMissed::NotCounted => format!(
+            "the delay is long for n = {n}: the unstable roots could not be counted a second \
+             way, so some may be missing; compare with a larger n"
+        ),
+    })
 }
 
 /// Reports the first key of `obj` that is not in `allowed`.
