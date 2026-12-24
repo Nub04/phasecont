@@ -64,7 +64,12 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
                 ),
             ));
         }
-        let mut cells = vec![escape(&label), escape(&kind)];
+        let mut first = escape(&label);
+        // The row before ends with `\\`, which would read a `*` that follows it as its own.
+        if first.starts_with('*') {
+            first.insert_str(0, "{}");
+        }
+        let mut cells = vec![first, escape(&kind)];
         cells.extend(values.iter().map(|v| format_tex_math(*v, digits)));
         body.push_str(&format!("{} \\\\\n", cells.join(" & ")));
     }
