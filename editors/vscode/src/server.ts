@@ -88,3 +88,16 @@ export function resolveServer(env: ServerEnv): Resolution {
 function isWindowsAbsolute(p: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\");
 }
+
+/**
+ * How the server program is started. Its current folder is the folder of the
+ * program and not the workspace folder: Windows also looks for a DLL in the
+ * current folder.
+ */
+export function launchOptions(command: string): {
+  command: string;
+  args: string[];
+  options: { cwd: string };
+} {
+  return { command, args: [], options: { cwd: path.dirname(command) } };
+}

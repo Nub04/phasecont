@@ -5,7 +5,7 @@ import {
   type LanguageClientOptions,
   type ServerOptions,
 } from "vscode-languageclient/node";
-import { resolveServer } from "./server";
+import { launchOptions, resolveServer } from "./server";
 
 /** How long a stop waits for a server that is still starting. */
 const STOP_WAIT_MS = 2000;
@@ -69,10 +69,7 @@ function startClient(context: vscode.ExtensionContext): Promise<void> {
   }
   output?.appendLine(`Starting ${resolution.command} (${resolution.source})`);
 
-  const serverOptions: ServerOptions = {
-    command: resolution.command,
-    args: [],
-  };
+  const serverOptions: ServerOptions = launchOptions(resolution.command);
   const clientOptions: LanguageClientOptions = {
     // pc-lsp reads file: URIs only, so unsaved untitled buffers are skipped.
     documentSelector: [{ scheme: "file", language: "ode" }],
