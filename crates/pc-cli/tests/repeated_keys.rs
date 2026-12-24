@@ -4,13 +4,19 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use common::{code, run, stderr, stdout};
 
 fn scratch() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("repeated_keys");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("decay.ode"), "par a=1\nx'=-a*x\ninit x=1\ndone\n").unwrap();
+    // Once: the tests run at the same time, and a second write would empty the model
+    // while another test reads it.
+    static MODEL: Once = Once::new();
+    MODEL.call_once(|| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("decay.ode"), "par a=1\nx'=-a*x\ninit x=1\ndone\n").unwrap();
+    });
     dir
 }
 
