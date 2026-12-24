@@ -9,8 +9,9 @@ function fig = figureFromBranch(br, options)
 %   "H", "LPC", "PD", "NS" or "HOM", and "LP", "PD" or "NS" of a map) is
 %   one series in the plane of its two free parameters and takes no Var.
 %   Stable runs are solid and unstable runs dashed, and they meet at the
-%   special point where the stability changes, as in plot(BR). Each special
-%   point is a mark with its label.
+%   special point where the stability changes, as in plot(BR). The cycles of
+%   a delay model are dotted, since their stability is not computed. Each
+%   special point is a mark with its label.
 %
 %   Options
 %     Var    name or index of the state variable, default the first
@@ -106,6 +107,10 @@ if ~isempty(br.Alpha)
         series = [stabilityRuns(br.Alpha, ymax, br.Stable, color, sp, px, py); ...
             stabilityRuns(br.Alpha, ymin, br.Stable, color, sp, px, low)];
         ylabel = "max, min " + ylabel;
+        if size(br.Tests, 2) == 0
+            % A delay model: the stability is not computed.
+            [series.Class] = deal("unknown");
+        end
     else
         series = stabilityRuns(br.Alpha, br.U(:, vi), br.Stable, color, sp, px, py);
     end

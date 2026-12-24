@@ -504,7 +504,7 @@ fig = phasecont.latex.figureFromBranch(br, Var = "x", Title = "Equilibria");
 r = phasecont.latex.pgfplots(fig, Digits = 6, Folder = "paper");
 ```
 
-`r.Tex` holds the text and `paper/figure.tex` holds the same text, ready for `\input{figure}`. Stable runs are solid, unstable runs are dashed and each special point has a mark and a label. The points are written into the `.tex` file. Pass `Data = "external"` to write one `.dat` table per series next to it instead. Edit the fields of `fig` (`XLabel`, `YLabel`, `Title`) before you render to rename the axes.
+`r.Tex` holds the text and `paper/figure.tex` holds the same text, ready for `\input{figure}`. Stable runs are solid, unstable runs are dashed, the cycles of a delay model are dotted and each special point has a mark and a label. The points are written into the `.tex` file. Pass `Data = "external"` to write one `.dat` table per series next to it instead. Edit the fields of `fig` (`XLabel`, `YLabel`, `Title`) before you render to rename the axes.
 
 The special points of a branch come out as a table the same way:
 

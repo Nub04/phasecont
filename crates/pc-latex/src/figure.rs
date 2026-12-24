@@ -12,7 +12,8 @@ use serde_json::Value;
 
 struct Series {
     name: Option<String>,
-    unstable: bool,
+    /// The pgfplots line style: none (solid), `dashed` or `dotted`.
+    style: Option<&'static str>,
     color: Option<(u8, u8, u8)>,
     x: Vec<f64>,
     y: Vec<f64>,
@@ -96,8 +97,8 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
 
     for (i, s) in series.iter().enumerate() {
         let mut opts = vec!["mark=none".to_string()];
-        if s.unstable {
-            opts.push("dashed".to_string());
+        if let Some(style) = s.style {
+            opts.push(style.to_string());
         }
         if let Some((r, g, b)) = s.color {
             opts.push(format!("color={{rgb,255:red,{r};green,{g};blue,{b}}}"));
@@ -184,14 +185,16 @@ fn take_series(items: Vec<Value>) -> Result<Vec<Series>, LatexError> {
         let name = take_opt_string(&mut s, "name")?;
         let class = take_string(&mut s, "class")
             .map_err(|e| LatexError::new(e.kind(), format!("series {n}: {e}")))?;
-        let unstable = match class.as_str() {
-            "stable" => false,
-            "unstable" => true,
+        let style = match class.as_str() {
+            "stable" => None,
+            "unstable" => Some("dashed"),
+            // Stability not computed (a delay cycle).
+            "unknown" => Some("dotted"),
             other => {
                 return Err(LatexError::new(
                     ErrorKind::BadInput,
                     format!(
-                        "series {n}: `class` must be \"stable\" or \"unstable\", got {other:?}"
+                        "series {n}: `class` must be \"stable\", \"unstable\" or \"unknown\", got {other:?}"
                     ),
                 ));
             }
@@ -228,7 +231,7 @@ fn take_series(items: Vec<Value>) -> Result<Vec<Series>, LatexError> {
         }
         out.push(Series {
             name,
-            unstable,
+            style,
             color,
             x,
             y,

@@ -169,5 +169,28 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function aDelayCycleIsDotted(testCase)
+            m = phasecont.Model.fromSource("par r=1.3,tau=1" + newline + ...
+                "x'=r*x*(1-delay(x,tau))" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            eq = phasecont.continuation(m, 1, Free = "r", ...
+                Roots = struct(N = 30, ReMin = -0.5), Bounds = [1.2 2.0], ...
+                Direction = 1, Hmax = 0.05);
+            lc = phasecont.continuation(m, eq.points("H"), Type = "LC", ...
+                Free = "r", NTST = 20, NCOL = 4, Eps = 0.1, MaxSteps = 5);
+            ax = testCase.newAxes();
+            plot(lc, Parent = ax);
+            ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
+            testCase.assertNumElements(ln, 2);
+            for k = 1:2
+                testCase.verifyEqual(string(ln(k).Tag), "pc-unstable");
+                testCase.verifyEqual(string(ln(k).LineStyle), ":");
+            end
+            fig = phasecont.latex.figureFromBranch(lc);
+            testCase.verifyEqual(string({fig.Series.Class}), ["unknown" "unknown"]);
+            r = phasecont.latex.pgfplots(fig, Digits = 6);
+            testCase.verifyEqual(count(string(r.Tex), "dotted"), 2);
+        end
+
     end
 end

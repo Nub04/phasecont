@@ -227,9 +227,11 @@ classdef Branch < handle
             % PLOT(BR, Var = "x") picks the variable by name or index,
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
-            % unstable runs dashed (Tag "pc-unstable"). Where solid turns
-            % dashed, the located special point is a vertex of both lines, so
-            % the solid part ends at the H, LP, BP or PD mark. Special points get a marker (Tag
+            % unstable runs dashed (Tag "pc-unstable"). The cycles of a delay
+            % model are dotted (Tag "pc-unstable"), since their stability is
+            % not computed. Where solid turns dashed, the located special
+            % point is a vertex of both lines, so the solid part ends at the
+            % H, LP, BP or PD mark. Special points get a marker (Tag
             % "pc-special") and a text label (Tag "pc-label"); a label that
             % would lie on an earlier one goes to another side of its point.
             % A curve (Type "LP", "H", "LPC", "PD", "NS" or "HOM") is one solid line
@@ -464,6 +466,10 @@ classdef Branch < handle
                 h = [stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
                     stabilityRuns(ax, alpha, ymin, br.Stable, color, sp, px, low)];
                 ylab = "max, min " + ylab;
+                if size(br.Tests, 2) == 0 && numel(alpha) > 1
+                    % A delay model: the stability is not computed.
+                    set(h, "LineStyle", ":");
+                end
             else
                 y = br.U(:, vi);
                 h = stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
