@@ -1697,7 +1697,8 @@ classdef RunPanel < handle
             ui.YBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.setYAxis(string(s.Value)));
             ui.Clear.ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearDiagram());
             ui.ViewBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.chooseView(string(s.Value)));
-            ui.Hint.Text = 'Click a point to move the plane there.';
+            ui.Hint.Text = 'Click a point';
+            ui.Hint.Tooltip = 'Click a point to move the plane there.';
             ui.Axes.ButtonDownFcn = @(~, ev) obj.guard(@() obj.onAxesClick(ev));
             ui.Axes.HitTest = "on";
             xlabel(ui.Axes, obj.Free, Interpreter = "none");

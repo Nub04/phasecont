@@ -213,6 +213,33 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
                 sprintf("Point %d of the cycle branch: the start of a HOM run (give Free 2).", i));
             testCase.log(st.Status + " | exact radius gives " + said);
         end
+        function theDiagramHintIsNotCut(testCase)
+            st = testCase.open(testCase.Hopf);
+            hint = testCase.one(st, "pc-diagram-hint");
+            testCase.verifyEqual(string(hint.Tooltip), "Click a point to move the plane there.");
+            probe = figure(Visible = "off");
+            testCase.addTeardown(@() delete(probe));
+            for wh = {[1100 700], [1500 900], [1920 1000]}
+                st.Figure.Position = [10 10 wh{1}];
+                st.applyLayout();
+                st.show("Diagram");
+                widest = wh{1}(1);
+                if st.LayoutMode == "wide"
+                    widest = 430;
+                end
+                t0 = tic;
+                while toc(t0) < 10 && (hint.Parent.Position(3) > widest ...
+                        || hint.Position(3) > hint.Parent.Position(3))
+                    drawnow
+                    pause(0.05)
+                end
+                testCase.assertLessThanOrEqual(hint.Parent.Position(3), widest, "layout not settled");
+                e = text(axes(probe), 0, 0, hint.Text, Units = "pixels", ...
+                    FontUnits = "pixels", FontName = hint.FontName, FontSize = hint.FontSize);
+                testCase.verifyGreaterThanOrEqual(hint.Position(3), e.Extent(3), ...
+                    mat2str(wh{1}) + " " + hint.Text);
+            end
+        end
         function theLpcLabelIsClearOfTheCurve(testCase)
             st = testCase.open(testCase.Fold);
             st.Figure.Position = [10 10 1400 850];

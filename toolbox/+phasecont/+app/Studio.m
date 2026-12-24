@@ -1209,6 +1209,7 @@ classdef Studio < handle
             app.Ui.DiagramVar.Enable = "off";
             app.Ui.DiagramClear.Enable = "off";
             app.Ui.DiagramHint.Text = '';
+            app.Ui.DiagramHint.Tooltip = '';
             app.Ui.DiagramView.Items = {'Branches'};
             app.Ui.DiagramView.ItemsData = {'branches'};
             app.Ui.DiagramView.Value = 'branches';
@@ -1810,7 +1811,9 @@ classdef Studio < handle
             tb.Layout.Row = 1;
             tb.Padding = [0 0 0 0];
             tb.ColumnSpacing = 6;
-            tb.ColumnWidth = {0, 0, "fit", 96, 112, 56, "1x"};
+            % The last column holds the hint; at its narrowest in the wide
+            % layout it still shows "Click a point".
+            tb.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};
             % Two empty columns first: the older tests find the plane controls by
             % (row, column) over the whole window.
             yl = uilabel(tb, Text = "y axis", HorizontalAlignment = "right");
