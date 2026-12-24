@@ -65,8 +65,9 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             ));
         }
         let mut first = escape(&label);
-        // The row before ends with `\\`, which would read a `*` that follows it as its own.
-        if first.starts_with('*') {
+        // The row before ends with `\\`, which would read a `*` that follows it, spaces or
+        // not, as its own.
+        if first.trim_start().starts_with('*') {
             first.insert_str(0, "{}");
         }
         let mut cells = vec![first, escape(&kind)];
