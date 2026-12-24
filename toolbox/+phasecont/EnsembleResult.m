@@ -99,16 +99,23 @@ classdef EnsembleResult < handle
             %   precision on the CPU. A map is iterated again over the same
             %   TSPAN with the same Bounds. It returns a phasecont.EnsembleResult
             %   whose Label says "cpu" and "double". Use R.Final(:, k) as a
-            %   start point for continuation.
+            %   start point for continuation. IDX holds member numbers: for a
+            %   logical mask, pass find(MASK).
             arguments
                 obj (1,1) phasecont.EnsembleResult
-                idx (1,:) double
+                idx (1,:)
             end
-            if isempty(idx) || ~all(isfinite(idx)) || any(idx ~= fix(idx)) ...
+            % A mask would turn into ones and zeros and repeat member 1.
+            if islogical(idx)
+                error("phasecont:ensemble:badIndex", ...
+                    "IDX must hold member numbers, not a logical mask: use refine(find(MASK)).");
+            end
+            if ~isnumeric(idx) || isempty(idx) || ~all(isfinite(idx)) || any(idx ~= fix(idx)) ...
                     || any(idx < 1) || any(idx > obj.Members)
                 error("phasecont:ensemble:badIndex", ...
                     "IDX must list members from 1 to %d.", obj.Members);
             end
+            idx = double(idx);
             j = obj.Job;
             args = {"Backend", "cpu", "Precision", "double", "Bounds", j.Bounds};
             if j.Method == "rk4"
