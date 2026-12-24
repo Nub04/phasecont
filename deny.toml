@@ -13,6 +13,10 @@ ignore = [
 
 [licenses]
 # Allowed licenses for third-party Rust dependencies. Ask before adding to this list.
+# faer 0.24.4 says MIT, which is all that cargo deny reads. Its file COPYING.EIGEN.MPL2 puts
+# the divide and conquer SVD, ported from Eigen, under MPL-2.0. The owner accepted that for
+# faer alone (2026-12-23), so MPL-2.0 is not on the list. THIRD_PARTY_NOTICES.md names the
+# source, and `pc-cli licenses` refuses any other license file of this kind.
 allow = [
     "MIT",
     "Apache-2.0",
