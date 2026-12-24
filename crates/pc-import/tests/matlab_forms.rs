@@ -49,3 +49,32 @@ fn a_join_up_to_the_cap_still_loads() {
     let t = two("a = 1;\nfor i = 1:20\n a = [a; a];\nend\nb = [a; 1];\ndx = x;");
     assert_eq!(import(&t, 2).unwrap_err().kind, Kind::TooLarge);
 }
+
+// ---- zeros(size(x)) ---------------------------------------------------------------------------
+
+#[test]
+fn zeros_and_ones_take_the_size_of_a_vector() {
+    for make in [
+        "zeros(size(x))",
+        "ones(size(x))",
+        "zeros(size(p))",
+        "zeros([2 1])",
+    ] {
+        let t =
+            format!("function dx = f(t,x,p)\ndx = {make};\ndx(1) = x(2);\ndx(2) = -x(1);\nend\n");
+        let params = [("a".to_string(), 1.0), ("b".to_string(), 2.0)];
+        let imp = from_function(&FunctionInput {
+            text: &t,
+            params: &params,
+            init: &[1.0, 1.0],
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| panic!("{make}: {e}"));
+        let got = load(&imp.ode).f(&[2.0, 3.0], &[1.0, 2.0], 0.0);
+        assert_eq!(got, [3.0, -2.0], "{make}");
+    }
+    let e = import(&two("a = zeros([2 2]);\ndx = x;"), 2).unwrap_err();
+    assert!(e.message.contains("matrix"), "{e}");
+    let e = import(&two("a = zeros([x(1) 1]);\ndx = x;"), 2).unwrap_err();
+    assert!(e.message.contains("must be known"), "{e}");
+}

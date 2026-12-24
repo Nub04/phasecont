@@ -538,6 +538,11 @@ fn zeros_ones(
     name: &str,
     vals: Vec<V>,
 ) -> Result<Vec<V>> {
+    // `zeros(size(x))`: one vector holds the sizes.
+    let vals = match vals.as_slice() {
+        [V::Vec(e, _)] if !e.is_empty() => e.iter().cloned().map(V::S).collect(),
+        _ => vals,
+    };
     let mut dims = Vec::new();
     for v in vals {
         let s = it.sc(f, at, v)?;
