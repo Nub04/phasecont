@@ -167,15 +167,31 @@ pub fn warn_repeated_keys(path: &std::path::Path, text: &str) {
 /// One warning for each name of `params` that a later one gives again in another case.
 /// Parameter names ignore case, so the last value of a parameter is the one used.
 pub fn warn_same_parameter(params: &[(String, f64)]) {
-    for (i, (name, _)) in params.iter().enumerate() {
-        let key = name.to_lowercase();
-        let mut after = params[i + 1..].iter().rev();
-        if let Some((last, _)) = after.find(|(n, _)| n.to_lowercase() == key) {
-            to_stderr(&format!(
-                "pc-cli: warning: params: \"{name}\" and \"{last}\" name the same parameter; the value of \"{last}\" is used\n"
-            ));
-        }
+    for (i, last) in same_parameter(params) {
+        let (name, last) = (&params[i].0, &params[last].0);
+        to_stderr(&format!(
+            "pc-cli: warning: params: \"{name}\" and \"{last}\" name the same parameter; the value of \"{last}\" is used\n"
+        ));
     }
+}
+
+/// Each entry of `params` that a later one names again, as its index and the
+/// index of the last such one, in the order of `params`.
+fn same_parameter(params: &[(String, f64)]) -> Vec<(usize, usize)> {
+    let keys: Vec<String> = params.iter().map(|(n, _)| n.to_lowercase()).collect();
+    // The index of the last entry of each name, case ignored: one pass, so
+    // that a long list of parameters stays quick.
+    let mut last = std::collections::HashMap::with_capacity(keys.len());
+    for (i, key) in keys.iter().enumerate() {
+        last.insert(key.as_str(), i);
+    }
+    keys.iter()
+        .enumerate()
+        .filter_map(|(i, key)| {
+            let j = last[key.as_str()];
+            (j != i).then_some((i, j))
+        })
+        .collect()
 }
 
 /// `s` as a JSON string, with each bidirectional control written as a `\u`
@@ -348,6 +364,9 @@ pub fn render(map: &SourceMap, loaded: &Expanded) -> String {
     let _ = writeln!(out, "{} errors, {} warnings", s.errors, s.warnings);
     out
 }
+
+#[cfg(test)]
+mod same_parameter_tests;
 
 #[cfg(test)]
 mod tests {
