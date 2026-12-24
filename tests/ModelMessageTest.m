@@ -26,6 +26,14 @@ classdef ModelMessageTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.rhs(eye(2)), -eye(2));
         end
 
+        function oneRowIsNotCalledRows(testCase)
+            m = phasecont.Model.fromSource("init x=1" + newline + ...
+                "x'=-x" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            text = testCase.refusal(@() m.rhs([]));
+            testCase.verifySubstring(text, "needs 1 row, one per variable (x)");
+        end
+
         function equationsInPlaceOfAFileNameAreNamed(testCase)
             text = testCase.refusal(@() phasecont.Model("x'=-x"));
             testCase.verifySubstring(text, "does not exist");

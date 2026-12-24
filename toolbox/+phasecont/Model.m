@@ -215,9 +215,13 @@ classdef Model < handle
             single = isempty(x) || (isvector(x) && (numel(x) == n || n ~= 1));
             if single
                 if numel(x) ~= n
+                    rows = "rows";
+                    if n == 1
+                        rows = "row";
+                    end
                     phasecont.internal.displayError("phasecont:engine:badArg", ...
-                        "x needs %d rows, one per variable (%s), got %d values.", ...
-                        n, strjoin(obj.Variables, ", "), numel(x));
+                        "x needs %d %s, one per variable (%s), but has %d.", ...
+                        n, rows, strjoin(obj.Variables, ", "), numel(x));
                 end
                 if haveT
                     f = phasecont.internal.gateway("model_rhs", obj.Id, double(x), p, double(t));
