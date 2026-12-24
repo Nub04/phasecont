@@ -249,14 +249,19 @@ fn option_items() -> Vec<CompletionItem> {
 /// The names declared in `file`, in declaration order, as a flat list.
 #[allow(deprecated)] // `DocumentSymbol::deprecated` has no default in lsp-types.
 pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
+    if file.0 as usize >= a.map.file_count() {
+        return Vec::new();
+    }
+    // One index for all of them: building it reads the whole file.
+    let index = LineIndex::new(a.map.text(file));
     a.loaded
         .info
         .symbols
         .iter()
         .filter(|s| s.name.span.file == file)
-        .filter_map(|s| {
-            let range = span_range(a, s.name.span)?;
-            Some(DocumentSymbol {
+        .map(|s| {
+            let range = index.range(s.name.span.start(), s.name.span.end());
+            DocumentSymbol {
                 name: s.name.text.to_string(),
                 detail: Some(describe(a, s.kind)),
                 kind: symbol_kind(s.kind),
@@ -265,7 +270,7 @@ pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
                 range,
                 selection_range: range,
                 children: None,
-            })
+            }
         })
         .collect()
 }
