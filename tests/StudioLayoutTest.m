@@ -479,7 +479,12 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             h = findobj(p.Axes, "Tag", "pc-nullcline");
             for k = 1:2
                 name = string(h(k).UserData);
-                hex = lower(sprintf("#%02x%02x%02x", round(255 * h(k).Color)));
+                % The text takes a shade of the line color that can be read.
+                shade = ["#b8450d" "#0073bd"];
+                if string(st.Figure.Theme.BaseColorStyle) == "dark"
+                    shade = ["#f28040" "#4da6f2"];
+                end
+                hex = shade(1 + (name == "y"));
                 testCase.verifySubstring(text(), "color=""" + hex + """", name);
                 style = "-";
                 if name == "y"
