@@ -20,7 +20,8 @@ function [h, tr] = cobweb(m, x0, N, options)
 %   "pc-cobweb" and "pc-start". The graph and the diagonal span the
 %   smallest to the largest finite iterate, widened by a tenth of that width
 %   on each side (by a tenth of max(1, |x|) when every iterate is the same),
-%   with 401 samples of F at the parameter values of the run. The staircase
+%   with 401 samples of F at the parameter values of the run. The graph is
+%   black on light axes and white on dark ones. The staircase
 %   takes the next color of the color order of the axes, and the next plot
 %   takes the color after it.
 %
@@ -79,7 +80,7 @@ hold(ax, "on");
 restore = onCleanup(@() restoreHold(ax, wasHeld));
 [color, after] = phasecont.internal.nextColor(ax);
 h = struct();
-h.Graph = plot(ax, gx, gy, "-", Color = [0 0 0], LineWidth = 1.2, ...
+h.Graph = plot(ax, gx, gy, "-", Color = inkOf(ax), LineWidth = 1.2, ...
     Tag = "pc-cobweb-graph");
 h.Diagonal = plot(ax, gx([1 end]), gx([1 end]), "--", ...
     Color = [0.55 0.55 0.55], Tag = "pc-cobweb-diagonal");
@@ -93,6 +94,15 @@ ylabel(ax, name + "(n+1)");
 clear restore
 if nargout == 0
     clear h
+end
+end
+
+function c = inkOf(ax)
+% Black on light axes and white on dark ones, as the phase plane draws F.
+c = [0 0 0];
+back = ax.Color;
+if isnumeric(back) && mean(back) < 0.5
+    c = [1 1 1];
 end
 end
 
