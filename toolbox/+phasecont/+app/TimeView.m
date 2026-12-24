@@ -153,12 +153,21 @@ classdef TimeView < handle
                     end
                 end
             end
+            limits = obj.cutLimits(runs, at);
+            if ~isempty(limits)
+                ax.YLim = limits;
+            end
             if stopped == 0
                 title(ax, "");
-            elseif stopped == 1
-                title(ax, "1 run stopped early (x)");
             else
-                title(ax, stopped + " runs stopped early (x)");
+                head = "1 run stopped early (x)";
+                if stopped > 1
+                    head = stopped + " runs stopped early (x)";
+                end
+                if ~isempty(limits)
+                    head = head + "; the plot does not follow a blow-up";
+                end
+                title(ax, head);
             end
             msg = "";
             if isempty(at)
@@ -170,6 +179,67 @@ classdef TimeView < handle
                 % Over the middle of the axes, whatever their limits.
                 text(ax, 0.5, 0.5, char(msg), Units = "normalized", ...
                     HorizontalAlignment = "center", Tag = "pc-time-empty");
+            end
+        end
+
+        function limits = cutLimits(obj, runs, at)
+            % The y limits when a run that blows up would flatten the others,
+            % else []. Such a run (stopped with Error or StepTooSmall) counts
+            % only until it leaves a box ten times as wide as the window, or
+            % as the values of the other runs; MATLAB scales the rest.
+            limits = [];
+            blown = cellfun(@(r) any(r.Stop == ["Error" "StepTooSmall"]), runs);
+            if ~any(blown) || isempty(at)
+                return
+            end
+            lo = zeros(1, numel(at));
+            hi = lo;
+            for j = 1:numel(at)
+                v = cellfun(@(r) r.X(:, at(j)), runs(~blown), UniformOutput = false);
+                v = [vertcat(v{:}); obj.usualRange(at(j))];
+                v = v(isfinite(v));
+                lo(j) = min(v);
+                hi(j) = max(v);
+            end
+            center = (lo + hi) / 2;
+            reach = 5 * (hi - lo);
+            seen = cell(numel(runs), 1);
+            cut = false;
+            for k = 1:numel(runs)
+                Q = runs{k}.X(:, at);
+                if blown(k)
+                    far = any(~(abs(Q - center) <= reach), 2);
+                    Q = Q(1:find([far; true], 1) - 1, :);
+                    cut = cut || size(Q, 1) < size(runs{k}.X, 1);
+                end
+                seen{k} = Q(:);
+            end
+            v = vertcat(seen{:});
+            v = v(isfinite(v));
+            if ~cut || isempty(v)
+                return
+            end
+            margin = 0.05 * (max(v) - min(v));
+            if margin == 0
+                margin = 1;
+            end
+            limits = [min(v) - margin, max(v) + margin];
+        end
+
+        function r = usualRange(obj, i)
+            % The range of variable I before any run: the window of the
+            % plane, or its start value +/- max(1, |value|).
+            p = obj.Plane;
+            if p.Coordinates == "euclidean" && i == p.XIndex
+                r = p.Window(1:2).';
+            elseif p.Coordinates == "euclidean" && i == p.YIndex
+                r = p.Window(3:4).';
+            else
+                u = p.Slice(i);
+                if isnan(u)
+                    u = 0;
+                end
+                r = u + max(1, abs(u)) * [-1; 1];
             end
         end
 

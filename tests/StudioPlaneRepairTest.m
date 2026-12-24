@@ -568,6 +568,21 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(ax.XGrid), "off");
         end
 
+        function theTimePlotStaysReadableAfterABlowUp(testCase)
+            [st, p] = testCase.open("x'=x^2" + newline + "y'=-y" + newline + "done" + newline);
+            p.clickAt(0.5, 0.5);
+            p.clickAt(-0.5, -0.5);
+            testCase.choose(st, "Time");
+            ax = testCase.one(st, "pc-time-axes");
+            testCase.verifyGreaterThan(ax.YLim(1), -100);
+            testCase.verifyLessThan(ax.YLim(2), 100);
+            testCase.verifyLessThan(ax.YLim(1), -0.5);
+            testCase.verifyGreaterThan(ax.YLim(2), 0.5);
+            st = testCase.open("x'=x^2" + newline + "init x=0.5" + newline + "done" + newline);
+            ax = testCase.one(st, "pc-time-axes");
+            testCase.verifyLessThan(ax.YLim(2), 100);
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
