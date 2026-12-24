@@ -50,14 +50,14 @@
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::curve2::{CurveSetup, Model2, dot, norm, start_tangent};
 use crate::cycle::{
-    kappa_roots, nearest_pair, nearest_pair_is_complex, pair_product, pair_product_scaled,
-    remove_nearest, rest_product, rest_product_scaled,
+    kappa_roots, nearest_pair, nearest_pair_is_complex, pair_factors, pair_product,
+    pair_product_scaled, remove_nearest, rest_product, rest_product_scaled, split_factors,
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
 use crate::hopfcurve::{matmul, matvec, matvec_t, orthonormalize};
 use crate::model::ModelEval;
-use crate::normal::map_ns_core;
+use crate::normal::{Noise, SITTING_TOL, Sizes, map_ns_core, size_of, zero_to_rounding};
 use crate::palc::{Corrected, correct, run_branch};
 use crate::problem::Problem;
 use pc_linalg::{Lu, eigenvalues, null_left, null_right};
@@ -91,6 +91,19 @@ fn shifted(a: &[f64], n: usize, sigma: f64) -> Vec<f64> {
         b[i + n * i] += sigma;
     }
     b
+}
+
+/// Whether a sign change of a product test over a step is rounding noise, from the split of
+/// its factors at both ends (`split_factors`): the same number of factors, at least one,
+/// vanishes at both ends, and the product of the others keeps its sign. The rule of the PD
+/// and NS tests of a map branch (SPEC section 8v).
+fn held(a: Option<(usize, f64)>, b: Option<(usize, f64)>) -> bool {
+    match (a, b) {
+        (Some((na, ra)), Some((nb, rb))) => {
+            na > 0 && na == nb && ((ra > 0.0 && rb > 0.0) || (ra < 0.0 && rb < 0.0))
+        }
+        _ => false,
+    }
 }
 
 /// `A^2 - 2 kappa A + I` for the n by n column-major `a`.
@@ -176,6 +189,8 @@ pub struct MapLpPdProblem<'a> {
     w_b: Vec<f64>,
     /// The starting unknown `(u, a1, a2)`.
     x0: Vec<f64>,
+    /// The CP or GPD values that are rounding noise.
+    noise: Noise,
 }
 
 impl<'a> MapLpPdProblem<'a> {
@@ -203,6 +218,7 @@ impl<'a> MapLpPdProblem<'a> {
             v_b,
             w_b,
             x0,
+            noise: Noise::default(),
         })
     }
 
@@ -248,9 +264,25 @@ impl<'a> MapLpPdProblem<'a> {
         mu
     }
 
+    /// CP = <w, B(v, v)> with `bvv = B(v, v)`, noted where it is rounding noise. A recursion cap
+    /// error is returned as an error (SPEC 8af-5).
+    fn cp(&mut self, u: &[f64], vh: &[f64], wh: &[f64], bvv: &[f64]) -> Result<f64, EngineError> {
+        let cp = dot(wh, bvv);
+        let mut terms = || -> Result<f64, EngineError> {
+            let v = (vh.to_vec(), Vec::new());
+            let s = Sizes::new(&mut self.m.at(u), &v)?;
+            Ok(size_of(
+                &wh.iter().map(|x| x.abs()).collect::<Vec<_>>(),
+                |i| bvv[i].abs() + s.b[i] + s.bu[i],
+            ))
+        };
+        let size = keep_call_limit(terms(), |_| 0.0)?;
+        Ok(self.noise.note(cp, size))
+    }
+
     /// GPD = <w, C(v, v, v) + 3 B(v, h)> / 6 with (I - A) h = B(v, v) and `bvv = B(v, v)`,
-    /// NaN where the solve fails or the value is not finite. A recursion cap error is returned
-    /// as an error and never becomes NaN (SPEC 8af-5).
+    /// noted where it is rounding noise and NaN where the solve fails or the value is not finite.
+    /// A recursion cap error is returned as an error and never becomes NaN (SPEC 8af-5).
     fn gpd(
         &mut self,
         u: &[f64],
@@ -268,7 +300,21 @@ impl<'a> MapLpPdProblem<'a> {
             h.iter_mut().for_each(|c| *c = -*c);
             let c = self.m.c(u, vh, vh, vh)?;
             let bvh = self.m.b(u, vh, &h)?;
-            Ok((dot(wh, &c) + 3.0 * dot(wh, &bvh)) / 6.0)
+            let gpd = (dot(wh, &c) + 3.0 * dot(wh, &bvh)) / 6.0;
+            let mut terms = || -> Result<f64, EngineError> {
+                let v = (vh.to_vec(), Vec::new());
+                let at = &mut self.m.at(u);
+                let s = Sizes::new(at, &v)?;
+                let habs: Vec<f64> = h.iter().map(|x| x.abs()).collect();
+                let beside = s.beside(at, &v, &lu, &[(1.0, &habs)])?;
+                Ok(
+                    size_of(&wh.iter().map(|x| x.abs()).collect::<Vec<_>>(), |i| {
+                        c[i].abs() + s.c[i] + 3.0 * (bvh[i].abs() + beside[i])
+                    }) / 6.0,
+                )
+            };
+            let size = keep_call_limit(terms(), |_| 0.0)?;
+            Ok(self.noise.note(gpd, size))
         };
         keep_call_limit(go(), |_| f64::NAN).map(|g| if g.is_finite() { g } else { f64::NAN })
     }
@@ -352,7 +398,7 @@ impl Problem for MapLpPdProblem<'_> {
         let lppd = rest_product(&rest, -self.sigma);
         let ns = pair_product(&rest);
         let third = if self.sigma < 0.0 {
-            dot(&wh, &bvv)
+            self.cp(u, &vh, &wh, &bvv)?
         } else {
             self.gpd(u, &a, &vh, &wh, &bvv)?
         };
@@ -370,6 +416,28 @@ impl Problem for MapLpPdProblem<'_> {
         }
     }
 
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        // LPPD is the product of mu - sigma and the second test the pair products, both
+        // over the rest set.
+        let split = |mu: &[(f64, f64)]| {
+            let rest = self.rest(mu);
+            match i {
+                0 => Some(split_factors(
+                    rest.iter().map(|m| (m.0 - self.sigma, m.1)),
+                    SITTING_TOL,
+                )),
+                1 => Some(split_factors(pair_factors(&rest), SITTING_TOL)),
+                _ => None,
+            }
+        };
+        held(split(a), split(b))
+    }
+
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        // CP or GPD is the third test of `codim2_tests`.
+        i != 2 || !self.noise.both(a, b)
+    }
+
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
         let labels = self.labels();
         if i == 1 {
@@ -381,6 +449,54 @@ impl Problem for MapLpPdProblem<'_> {
     }
 }
 
+/// The warning for an NS start where a second complex pair of `eigs` is on the unit circle
+/// beside the pair of `taken`, both within `START_RESIDUAL_MAX`: two NS curves pass there,
+/// and rounding decides which one the run follows.
+fn second_pair_warning(eigs: &[(f64, f64)], taken: (f64, f64)) -> Option<String> {
+    let on_circle = |m: (f64, f64)| (m.0 * m.0 + m.1 * m.1 - 1.0).abs() <= START_RESIDUAL_MAX;
+    // The angle with 6 decimals, so that 1 reads as 1.
+    let angle = |m: (f64, f64)| (m.1.abs().atan2(m.0) * 1e6).round() / 1e6;
+    if !on_circle(taken) {
+        return None;
+    }
+    // The pair of `taken` is the one with the same real part and modulus of the imaginary part.
+    let same = |m: (f64, f64)| {
+        (m.0 - taken.0).abs() <= START_RESIDUAL_MAX
+            && (m.1.abs() - taken.1.abs()).abs() <= START_RESIDUAL_MAX
+    };
+    let other = eigs
+        .iter()
+        .copied()
+        .find(|&m| m.1 > 0.0 && on_circle(m) && !same(m))?;
+    let (first, second) = (angle(taken), angle(other));
+    Some(format!(
+        "the start has two complex pairs of multipliers on the unit circle, at the angles \
+         {first} rad and {second} rad: this curve follows the pair at {first} rad. To follow \
+         the other one, change a parameter a little, so that its pair is nearer to the circle \
+         than this one"
+    ))
+}
+
+/// The noise rule for LPNS, PDNS and NSNS (test `i`) of an NS curve: see `held`.
+fn ns_curve_held(i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    // The factors over all multipliers. The critical pair of the curve adds only factors
+    // that are positive, or one that counts as sitting (its own product) at both ends, so
+    // the sign of the other factors is that of the test.
+    let split = |mu: &[(f64, f64)]| match i {
+        4 => Some(split_factors(
+            mu.iter().map(|m| (m.0 - 1.0, m.1)),
+            SITTING_TOL,
+        )),
+        5 => Some(split_factors(
+            mu.iter().map(|m| (m.0 + 1.0, m.1)),
+            SITTING_TOL,
+        )),
+        NSNS => Some(split_factors(pair_factors(mu), SITTING_TOL)),
+        _ => None,
+    };
+    held(split(a), split(b))
+}
+
 /// The NS curve of fixed points of a map.
 pub struct MapNsProblem<'a> {
     m: Model2<'a>,
@@ -390,6 +506,8 @@ pub struct MapNsProblem<'a> {
     w_b: Vec<f64>,
     /// The starting unknown `(u, a1, kappa, a2)`.
     x0: Vec<f64>,
+    /// The warning for a start with a second pair of multipliers on the unit circle.
+    start_warning: Option<String>,
 }
 
 impl<'a> MapNsProblem<'a> {
@@ -420,13 +538,20 @@ impl<'a> MapNsProblem<'a> {
             ));
         };
         let kappa = eigs[i].0;
+        let start_warning = second_pair_warning(&eigs, eigs[i]);
         let mm = ns_matrix(&a, n, kappa);
         let v_b = null_right(&mm, n, n, 2)?.concat();
         let w_b = null_left(&mm, n, n, 2)?.concat();
         let mut x0 = s[..n + 1].to_vec();
         x0.push(kappa);
         x0.push(s[n + 1]);
-        Ok(MapNsProblem { m, v_b, w_b, x0 })
+        Ok(MapNsProblem {
+            m,
+            v_b,
+            w_b,
+            x0,
+            start_warning,
+        })
     }
 
     /// The starting unknown `(u, a1, kappa, a2)`.
@@ -586,7 +711,7 @@ impl Problem for MapNsProblem<'_> {
             .flatten()
             .map_or(f64::NAN, |c| {
                 let r = c.c1.0.hypot(c.c1.1);
-                if r.is_finite() && r > 0.0 {
+                if r.is_finite() && !zero_to_rounding(r, c.c1_size) {
                     c.d / r
                 } else {
                     f64::NAN
@@ -618,6 +743,10 @@ impl Problem for MapNsProblem<'_> {
         } else {
             MAP_NS_CURVE_LABELS.get(i).copied()
         }
+    }
+
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        ns_curve_held(i, a, b)
     }
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
@@ -732,6 +861,7 @@ pub fn continue_map_ns_curve(
     let mut problem = MapNsProblem::new(model, setup)?;
     let x = problem.start().to_vec();
     let mut branch = follow(&mut problem, x, "NS", opts, cancel, on_point)?;
+    branch.warnings.extend(problem.start_warning.take());
     // A point ends with a1 and kappa.
     rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
     Ok(branch)
@@ -773,5 +903,28 @@ mod tests {
     fn shifted_adds_to_the_diagonal() {
         let a = [1.0, 2.0, 3.0, 4.0];
         assert_eq!(shifted(&a, 2, -1.0), vec![0.0, 2.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn an_nsns_sign_change_of_a_sitting_pair_is_noise_and_a_crossing_is_not() {
+        let pair = |r: f64, th: f64| [(r * th.cos(), r * th.sin()), (r * th.cos(), -r * th.sin())];
+        let two = |r: f64, q: f64| -> Vec<(f64, f64)> {
+            pair(r, 1.0).into_iter().chain(pair(q, 2.0)).collect()
+        };
+        // The critical pair and a second one stay on the circle to rounding.
+        let noise = f64::EPSILON;
+        assert!(ns_curve_held(
+            NSNS,
+            &two(1.0, 1.0 - noise),
+            &two(1.0, 1.0 + noise)
+        ));
+        // The second pair goes through the circle, fast or slowly.
+        for del in [0.1, 1e-7] {
+            assert!(!ns_curve_held(
+                NSNS,
+                &two(1.0, 1.0 - del),
+                &two(1.0, 1.0 + del)
+            ));
+        }
     }
 }

@@ -42,6 +42,7 @@ use faer::{Accum, Conj, MatMut, MatRef, Par};
 use rayon::prelude::*;
 
 use crate::dense::{LinalgError, Lu};
+use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
 
 /// The interval work above which [`CondenseShape::parallel_pays`] holds. Measured with
 /// `timing_sequential_and_parallel` in release mode on 12 logical CPUs (m = 4, k = 2):
@@ -302,11 +303,25 @@ fn faer_err(e: FaerError) -> LinalgError {
     }
 }
 
-/// Relative pivot test on the diagonal of U, taken in elimination order. A pivot that
-/// is 0 or at most dim·EPSILON times the largest pivot before the first non-finite one
+/// Which pivot test a factorization uses.
+#[derive(Clone, Copy)]
+enum PivotLimit {
+    /// Singular at a pivot of at most dim·EPSILON times the largest one.
+    Plain,
+    /// The scaled retry: singular at a pivot of at most [`MARGIN`] times the larger of the
+    /// largest pivot and this size of the scaled system.
+    Scaled(f64),
+}
+
+/// Relative pivot test on the diagonal of U, taken in elimination order. A pivot that is 0
+/// or at most `limit` allows, against the largest pivot before the first non-finite one,
 /// means `Singular`. A non-finite pivot after that (an overflow, since the input is
 /// finite) means `NotFinite`.
-fn check_pivots(diag: impl Iterator<Item = f64>, dim: usize) -> Result<(), LinalgError> {
+fn check_pivots(
+    diag: impl Iterator<Item = f64>,
+    dim: usize,
+    limit: PivotLimit,
+) -> Result<(), LinalgError> {
     let mut umin = f64::INFINITY;
     let mut umax = 0.0_f64;
     let mut finite = true;
@@ -318,7 +333,11 @@ fn check_pivots(diag: impl Iterator<Item = f64>, dim: usize) -> Result<(), Linal
         umin = umin.min(d.abs());
         umax = umax.max(d.abs());
     }
-    if umin == 0.0 || umin <= dim as f64 * f64::EPSILON * umax {
+    let low = match limit {
+        PivotLimit::Plain => dim as f64 * f64::EPSILON * umax,
+        PivotLimit::Scaled(size) => MARGIN * umax.max(size),
+    };
+    if umin == 0.0 || umin <= low {
         return Err(LinalgError::Singular);
     }
     if finite {
@@ -326,6 +345,138 @@ fn check_pivots(diag: impl Iterator<Item = f64>, dim: usize) -> Result<(), Linal
     } else {
         Err(LinalgError::NotFinite)
     }
+}
+
+/// The exponents of a block system scaled by powers of two, `diag(2^-row) A diag(2^-col)`:
+/// `row` in the order of the right-hand side, `col` in the order of the unknowns.
+struct Scaling {
+    row: Vec<i32>,
+    col: Vec<i32>,
+}
+
+/// A block system scaled by powers of two, with its scaling and its largest entry.
+struct ScaledSystem {
+    blocks: Vec<f64>,
+    bc: Vec<f64>,
+    border: Vec<f64>,
+    scaling: Scaling,
+    size: f64,
+}
+
+impl ScaledSystem {
+    fn system(&self) -> BlockSystem<'_> {
+        BlockSystem {
+            blocks: &self.blocks,
+            bc: &self.bc,
+            border: &self.border,
+        }
+    }
+
+    /// Scales the columns and then the rows of `sys`, or the rows first, by the rules of
+    /// [`column_exponent`] and [`row_exponent`]. `None` when nothing is scaled.
+    fn new(
+        s: &CondenseShape,
+        sys: &BlockSystem<'_>,
+        columns_first: bool,
+    ) -> Result<Option<ScaledSystem>, LinalgError> {
+        let dim = s.dim();
+        let mut blocks = try_filled(sys.blocks.len(), 0.0)?;
+        blocks.copy_from_slice(sys.blocks);
+        let mut bc = try_filled(sys.bc.len(), 0.0)?;
+        bc.copy_from_slice(sys.bc);
+        let mut border = try_filled(sys.border.len(), 0.0)?;
+        border.copy_from_slice(sys.border);
+        let mut row = try_filled(dim, 0)?;
+        let mut col = try_filled(dim, 0)?;
+        let mut max = try_filled(dim, 0.0_f64)?;
+        for columns in [columns_first, !columns_first] {
+            max.fill(0.0);
+            for_each_value(s, &mut blocks, &mut bc, &mut border, |i, j, v| {
+                let k = if columns { j } else { i };
+                max[k] = max[k].max(v.abs());
+            });
+            let e = if columns { &mut col } else { &mut row };
+            for (e, &m) in e.iter_mut().zip(&max) {
+                *e = if columns {
+                    column_exponent(m)
+                } else {
+                    row_exponent(m)
+                };
+            }
+            let e = &*e;
+            for_each_value(s, &mut blocks, &mut bc, &mut border, |i, j, v| {
+                *v = times_pow2(*v, -e[if columns { j } else { i }]);
+            });
+        }
+        if row.iter().chain(&col).all(|&e| e == 0) {
+            return Ok(None);
+        }
+        let mut size = 0.0_f64;
+        for_each_value(s, &mut blocks, &mut bc, &mut border, |_, _, v| {
+            size = size.max(v.abs());
+        });
+        Ok(Some(ScaledSystem {
+            blocks,
+            bc,
+            border,
+            scaling: Scaling { row, col },
+            size,
+        }))
+    }
+}
+
+/// Visits every stored value of a block system with its row and its column in the full
+/// matrix.
+fn for_each_value(
+    s: &CondenseShape,
+    blocks: &mut [f64],
+    bc: &mut [f64],
+    border: &mut [f64],
+    mut f: impl FnMut(usize, usize, &mut f64),
+) {
+    let (n, m, nint, k) = (s.n, s.m, s.nint, s.k);
+    let (nm, bcols) = (s.block_rows(), s.block_cols());
+    let extras = n * (nint * m + 1);
+    for (j, blk) in blocks.chunks_mut(nm * bcols).enumerate() {
+        for (q, column) in blk.chunks_mut(nm).enumerate() {
+            let col = if q < n * (m + 1) {
+                j * m * n + q
+            } else {
+                extras + q - n * (m + 1)
+            };
+            for (r, v) in column.iter_mut().enumerate() {
+                f(j * nm + r, col, v);
+            }
+        }
+    }
+    for (q, column) in bc.chunks_mut(n).enumerate() {
+        let col = if q < n {
+            q
+        } else if q < 2 * n {
+            nint * m * n + q - n
+        } else {
+            extras + q - 2 * n
+        };
+        for (r, v) in column.iter_mut().enumerate() {
+            f(nint * nm + r, col, v);
+        }
+    }
+    if k > 0 {
+        for (col, column) in border.chunks_mut(k).enumerate() {
+            for (r, v) in column.iter_mut().enumerate() {
+                f(nint * nm + n + r, col, v);
+            }
+        }
+    }
+}
+
+/// `v[i] * 2^-e[i]`.
+fn scale_by(v: &[f64], e: &[i32]) -> Result<Vec<f64>, LinalgError> {
+    let mut out = try_filled(v.len(), 0.0)?;
+    for ((o, &v), &e) in out.iter_mut().zip(v).zip(e) {
+        *o = times_pow2(v, -e);
+    }
+    Ok(out)
 }
 
 /// Solver for block systems of one shape. It keeps the condensed intervals and the
@@ -345,6 +496,10 @@ pub struct Condenser {
     valid: bool,
     /// The reduced LU of that system is factored too.
     factored: bool,
+    /// The scaling of the factored system when the plain factorization found it singular.
+    scale: Option<Box<Scaling>>,
+    /// The pivot test of the factorization in progress.
+    limit: PivotLimit,
 }
 
 impl Condenser {
@@ -412,6 +567,8 @@ impl Condenser {
             red,
             valid: false,
             factored: false,
+            scale: None,
+            limit: PivotLimit::Plain,
         })
     }
 
@@ -427,6 +584,11 @@ impl Condenser {
     /// infinity in the input or the result, `Singular` when an interval's interior
     /// columns or the reduced system are singular to working precision, and
     /// `OutOfMemory` when a workspace cannot be allocated.
+    ///
+    /// Where the plain factorization reports a singular matrix, the system is scaled by
+    /// powers of two and factored once more (SPEC section 5, "Scaled retry"). This
+    /// holds for [`Condenser::condense_intervals`] and [`Condenser::factor`] too, and the
+    /// later factored solves and [`Condenser::monodromy`] speak of the unscaled system.
     pub fn solve(
         &mut self,
         sys: &BlockSystem<'_>,
@@ -439,13 +601,22 @@ impl Condenser {
             return Err(LinalgError::BadShape);
         }
         self.check_system(sys, rhs)?;
-        self.valid = false;
-        self.factored = false;
-        self.condense_all(sys, rhs, parallel)?;
-        self.factor_reduced(sys)?;
-        self.reduced_rhs(rhs);
-        self.solve_reduced()?;
-        self.back_substitute(sol, parallel);
+        self.with_retry(sys, |c, sys| {
+            let scaled;
+            let rhs = match &c.scale {
+                Some(s) => {
+                    scaled = scale_by(rhs, &s.row)?;
+                    &scaled[..]
+                }
+                None => rhs,
+            };
+            c.condense_all(sys, rhs, parallel)?;
+            c.factor_reduced(sys)?;
+            c.reduced_rhs(rhs);
+            c.solve_reduced()?;
+            c.back_substitute(sol, parallel);
+            c.unscale_solution(sol)
+        })?;
         self.valid = true;
         self.factored = true;
         Ok(())
@@ -460,9 +631,7 @@ impl Condenser {
         parallel: bool,
     ) -> Result<(), LinalgError> {
         self.check_system(sys, &[])?;
-        self.valid = false;
-        self.factored = false;
-        self.condense_all(sys, &[], parallel)?;
+        self.with_retry(sys, |c, sys| c.condense_all(sys, &[], parallel))?;
         self.valid = true;
         Ok(())
     }
@@ -473,12 +642,59 @@ impl Condenser {
     /// those of [`Condenser::solve`] for the matrix.
     pub fn factor(&mut self, sys: &BlockSystem<'_>, parallel: bool) -> Result<(), LinalgError> {
         self.check_system(sys, &[])?;
-        self.valid = false;
-        self.factored = false;
-        self.condense_all(sys, &[], parallel)?;
-        self.factor_reduced(sys)?;
+        self.with_retry(sys, |c, sys| {
+            c.condense_all(sys, &[], parallel)?;
+            c.factor_reduced(sys)
+        })?;
         self.valid = true;
         self.factored = true;
+        Ok(())
+    }
+
+    /// Runs `run` on `sys`. When it reports a singular matrix, runs it again on `sys`
+    /// scaled columns first, then on `sys` scaled rows first, with the pivot test of the
+    /// scaled retry. `self.scale` then holds the scaling of the run that succeeded.
+    fn with_retry(
+        &mut self,
+        sys: &BlockSystem<'_>,
+        mut run: impl FnMut(&mut Condenser, &BlockSystem<'_>) -> Result<(), LinalgError>,
+    ) -> Result<(), LinalgError> {
+        self.valid = false;
+        self.factored = false;
+        self.scale = None;
+        self.limit = PivotLimit::Plain;
+        let plain = run(self, sys);
+        if plain != Err(LinalgError::Singular) {
+            return plain;
+        }
+        for columns_first in [true, false] {
+            let Some(s) = ScaledSystem::new(&self.shape, sys, columns_first)? else {
+                continue;
+            };
+            let copy = s.system();
+            self.limit = PivotLimit::Scaled(s.size);
+            self.scale = Some(Box::new(Scaling {
+                row: s.scaling.row.clone(),
+                col: s.scaling.col.clone(),
+            }));
+            match run(self, &copy) {
+                Err(LinalgError::Singular) => self.scale = None,
+                r => return r,
+            }
+        }
+        Err(LinalgError::Singular)
+    }
+
+    /// Takes the column scaling of a scaled system out of its solution.
+    fn unscale_solution(&self, sol: &mut [f64]) -> Result<(), LinalgError> {
+        if let Some(s) = &self.scale {
+            for (v, &e) in sol.iter_mut().zip(&s.col) {
+                *v = times_pow2(*v, -e);
+            }
+            if sol.iter().any(|v| !v.is_finite()) {
+                return Err(LinalgError::NotFinite);
+            }
+        }
         Ok(())
     }
 
@@ -493,6 +709,14 @@ impl Condenser {
         parallel: bool,
     ) -> Result<(), LinalgError> {
         self.check_factored(rhs, sol)?;
+        let scaled;
+        let rhs = match &self.scale {
+            Some(s) => {
+                scaled = scale_by(rhs, &s.row)?;
+                &scaled[..]
+            }
+            None => rhs,
+        };
         let s = self.shape;
         let (nm, stride) = (s.block_rows(), s.stride());
         let inner = &rhs[..s.nint * nm];
@@ -515,6 +739,7 @@ impl Condenser {
         self.reduced_rhs(rhs);
         self.solve_reduced()?;
         self.back_substitute(sol, parallel);
+        self.unscale_solution(sol)?;
         if sol.iter().any(|v| !v.is_finite()) {
             return Err(LinalgError::NotFinite);
         }
@@ -532,6 +757,16 @@ impl Condenser {
         parallel: bool,
     ) -> Result<(), LinalgError> {
         self.check_factored(rhs, sol)?;
+        // A^T y = c for the scaled system takes c over the column scaling and gives y
+        // times the row scaling.
+        let scaled;
+        let rhs = match &self.scale {
+            Some(s) => {
+                scaled = scale_by(rhs, &s.col)?;
+                &scaled[..]
+            }
+            None => rhs,
+        };
         let s = self.shape;
         let (n, m, nint, k) = (s.n, s.m, s.nint, s.k);
         let (nm, ni, ne) = (s.block_rows(), s.ni(), s.ne());
@@ -648,6 +883,11 @@ impl Condenser {
         }
         tail[..n].copy_from_slice(&xr[nint * n..nmesh]);
         tail[n..].copy_from_slice(&xr[nmesh..]);
+        if let Some(s) = &self.scale {
+            for (v, &e) in sol.iter_mut().zip(&s.row) {
+                *v = times_pow2(*v, -e);
+            }
+        }
         if sol.iter().any(|v| !v.is_finite()) {
             return Err(LinalgError::NotFinite);
         }
@@ -695,6 +935,7 @@ impl Condenser {
     ) -> Result<(), LinalgError> {
         let s = self.shape;
         let (nm, stride) = (s.block_rows(), s.stride());
+        let limit = self.limit;
         if parallel {
             self.store
                 .par_chunks_mut(stride)
@@ -704,13 +945,13 @@ impl Condenser {
                     || Work::try_new(&s),
                     |w, (j, (slot, perm))| {
                         let w = w.as_mut().map_err(|e| *e)?;
-                        condense(&s, sys, rhs, j, slot, perm, w)
+                        condense(&s, sys, rhs, j, slot, perm, w, limit)
                     },
                 )
         } else {
             let slots = self.store.chunks_mut(stride).zip(self.perms.chunks_mut(nm));
             for (j, (slot, perm)) in slots.enumerate() {
-                condense(&s, sys, rhs, j, slot, perm, &mut self.work)?;
+                condense(&s, sys, rhs, j, slot, perm, &mut self.work, limit)?;
             }
             Ok(())
         }
@@ -768,7 +1009,7 @@ impl Condenser {
         })?;
         let u = red.lu.u_factor_unsorted();
         let (cp, uv) = (u.symbolic().col_ptr(), u.val());
-        check_pivots((0..rdim).map(|j| uv[cp[j + 1] - 1]), rdim)
+        check_pivots((0..rdim).map(|j| uv[cp[j + 1] - 1]), rdim, self.limit)
     }
 
     /// Assembles the reduced right-hand side into `red.x` from the rhs column of the
@@ -882,12 +1123,24 @@ impl Condenser {
         let mut cl = vec![0.0; n * n];
         let mut cr = vec![0.0; n * n];
         let mut next = vec![0.0; n * n];
-        for slot in self.store.chunks(s.stride()) {
+        for (j, slot) in self.store.chunks(s.stride()).enumerate() {
             let y = &slot[nm * ni..];
             for q in 0..n {
                 for i in 0..n {
                     cl[i + n * q] = y[ni + i + nm * q];
                     cr[i + n * q] = y[ni + i + nm * (n + q)];
+                }
+            }
+            // The blocks of a scaled system act on the unknowns times their column
+            // scales, which the transfer of one interval takes out.
+            if let Some(sc) = &self.scale {
+                let at = |jj: usize| &sc.col[jj * s.m * n..][..n];
+                for (part, e) in [(&mut cl, at(j)), (&mut cr, at(j + 1))] {
+                    for (column, &e) in part.chunks_mut(n).zip(e) {
+                        for v in column {
+                            *v = times_pow2(*v, e);
+                        }
+                    }
                 }
             }
             let lu = Lu::new(&cr, n)?;
@@ -915,6 +1168,7 @@ impl Condenser {
 /// interior columns, Y = P (rest | rhs) with Y1 <- L11^-1 Y1 and Y2 <- Y2 - L21 Y1, and
 /// the border contribution g^T Y1 with U^T g = the border entries of the interior
 /// columns. An empty `rhs` stands for zeros.
+#[allow(clippy::too_many_arguments)]
 fn condense(
     s: &CondenseShape,
     sys: &BlockSystem<'_>,
@@ -923,6 +1177,7 @@ fn condense(
     slot: &mut [f64],
     perm: &mut [usize],
     w: &mut Work,
+    limit: PivotLimit,
 ) -> Result<(), LinalgError> {
     let (n, m, k) = (s.n, s.m, s.k);
     let (nm, ni, ne, bcols) = (s.block_rows(), s.ni(), s.ne(), s.block_cols());
@@ -940,7 +1195,7 @@ fn condense(
         Default::default(),
     );
     let l = MatRef::from_column_major_slice(lu, nm, ni);
-    check_pivots((0..ni).map(|i| l[(i, i)]), nm)?;
+    check_pivots((0..ni).map(|i| l[(i, i)]), nm, limit)?;
     for q in 0..ne {
         let src = &blk[nm * rest_col(s, q)..][..nm];
         for (r, d) in y[nm * q..nm * (q + 1)].iter_mut().enumerate() {
@@ -1307,6 +1562,146 @@ mod tests {
             Err(LinalgError::NotFinite)
         );
         assert_eq!(c.monodromy(), Err(LinalgError::BadShape));
+    }
+
+    /// `diag(2^row) A diag(2^col)` and the right-hand side `diag(2^row) b` of a system.
+    fn rescaled(s: &CondenseShape, sys: &Sys, row: &[i32], col: &[i32]) -> Sys {
+        let mut out = Sys {
+            blocks: sys.blocks.clone(),
+            bc: sys.bc.clone(),
+            border: sys.border.clone(),
+            rhs: sys.rhs.clone(),
+        };
+        for_each_value(
+            s,
+            &mut out.blocks,
+            &mut out.bc,
+            &mut out.border,
+            |i, j, v| {
+                *v = times_pow2(*v, row[i] + col[j]);
+            },
+        );
+        for (v, &e) in out.rhs.iter_mut().zip(row) {
+            *v = times_pow2(*v, e);
+        }
+        out
+    }
+
+    /// Units for a system: every second variable is measured in units of 2^-unit and its
+    /// equation carries the rate 2^rate. The matrix then has rows and columns of very
+    /// different size.
+    fn units(s: &CondenseShape, unit: i32, rate: i32) -> (Vec<i32>, Vec<i32>) {
+        let (n, m, nint, k) = (s.n(), s.m(), s.nint(), s.k());
+        let of = |v: usize| (unit * (v % 2) as i32, rate * (v % 2) as i32);
+        let row = (0..nint * m * n)
+            .chain(0..n)
+            .map(|i| of(i % n))
+            .map(|(u, r)| r - u)
+            .chain((0..k).map(|_| 0))
+            .collect();
+        let col = (0..n * (nint * m + 1))
+            .map(|j| of(j % n).0)
+            .chain((0..k).map(|_| 0))
+            .collect();
+        (row, col)
+    }
+
+    #[test]
+    fn a_badly_scaled_system_is_solved_as_the_well_scaled_one() {
+        let mut rng = Rng(21);
+        let mut retried = 0;
+        for (n, m, nint, k) in FACTOR_SHAPES {
+            let s = CondenseShape::new(n, m, nint, k).unwrap();
+            let sys = Sys::random(&s, &mut rng);
+            let dim = s.dim();
+            let mut plain = Condenser::new(s).unwrap();
+            let mut x = vec![0.0; dim];
+            plain.solve(&sys.view(), &sys.rhs, &mut x, false).unwrap();
+            assert!(plain.scale.is_none(), "{n} {m} {nint} {k}");
+            let mono = plain.monodromy().unwrap();
+            let lu = Lu::new(&sys.dense(&s), dim).unwrap();
+            let mut xt = sys.rhs.clone();
+            lu.solve_transpose(&mut xt).unwrap();
+            for (unit, rate) in [(27, 0), (0, 55), (30, 25)] {
+                let (row, col) = units(&s, unit, rate);
+                let bad = rescaled(&s, &sys, &row, &col);
+                for parallel in [false, true] {
+                    let mut c = Condenser::new(s).unwrap();
+                    let mut y = vec![0.0; dim];
+                    c.solve(&bad.view(), &bad.rhs, &mut y, parallel).unwrap();
+                    retried += usize::from(c.scale.is_some());
+                    let back: Vec<f64> = y
+                        .iter()
+                        .zip(&col)
+                        .map(|(&v, &e)| times_pow2(v, e))
+                        .collect();
+                    let tag = format!("{n} {m} {nint} {k} unit {unit} rate {rate}");
+                    let err = max_diff(&back, &x);
+                    assert!(err <= 1e-8 * max_abs(&x), "{tag}: solve {err}");
+
+                    c.factor(&bad.view(), parallel).unwrap();
+                    c.solve_factored(&bad.rhs, &mut y, parallel).unwrap();
+                    let back: Vec<f64> = y
+                        .iter()
+                        .zip(&col)
+                        .map(|(&v, &e)| times_pow2(v, e))
+                        .collect();
+                    let err = max_diff(&back, &x);
+                    assert!(err <= 1e-8 * max_abs(&x), "{tag}: factored {err}");
+
+                    let b: Vec<f64> = sys
+                        .rhs
+                        .iter()
+                        .zip(&col)
+                        .map(|(&v, &e)| times_pow2(v, e))
+                        .collect();
+                    c.solve_transpose_factored(&b, &mut y, parallel).unwrap();
+                    let back: Vec<f64> = y
+                        .iter()
+                        .zip(&row)
+                        .map(|(&v, &e)| times_pow2(v, e))
+                        .collect();
+                    let err = max_diff(&back, &xt);
+                    assert!(err <= 1e-8 * max_abs(&xt), "{tag}: transpose {err}");
+
+                    let end = nint * m * n;
+                    let got = c.monodromy().unwrap();
+                    let back: Vec<f64> = (0..n * n)
+                        .map(|p| times_pow2(got[p], col[end + p % n] - col[p / n]))
+                        .collect();
+                    let err = max_diff(&back, &mono);
+                    assert!(err <= 1e-8 * max_abs(&mono), "{tag}: monodromy {err}");
+
+                    let mut d = Condenser::new(s).unwrap();
+                    d.condense_intervals(&bad.view(), parallel).unwrap();
+                    assert!(d.monodromy().is_ok(), "{tag}");
+                }
+            }
+        }
+        assert!(retried > 10, "only {retried} systems needed the retry");
+    }
+
+    #[test]
+    fn a_singular_system_stays_singular_after_the_retry() {
+        let mut rng = Rng(22);
+        for (n, m, nint, k) in FACTOR_SHAPES {
+            if k == 0 {
+                continue;
+            }
+            let s = CondenseShape::new(n, m, nint, k).unwrap();
+            let mut sys = Sys::random(&s, &mut rng);
+            let dim = s.dim();
+            // The first border row is zero, and then it is the last boundary row.
+            for col in 0..dim {
+                sys.border[k * col] = 0.0;
+            }
+            let (row, col) = units(&s, 0, 55);
+            for sys in [&sys, &rescaled(&s, &sys, &row, &col)] {
+                let mut c = Condenser::new(s).unwrap();
+                assert_eq!(c.factor(&sys.view(), false), Err(LinalgError::Singular));
+                assert!(c.scale.is_none());
+            }
+        }
     }
 
     /// Shapes with k from 0 to 4 for the factored solves.

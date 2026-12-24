@@ -9,6 +9,7 @@ mod dense;
 mod eig;
 mod invariant;
 mod null;
+mod scale;
 
 pub use block::solve_shifted;
 pub use condense::{BlockSystem, CondenseShape, Condenser, PARALLEL_WORK};

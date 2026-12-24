@@ -10,6 +10,8 @@ use faer::mat::MatMut;
 use faer::perm::PermRef;
 use faer::{Conj, Mat, get_global_parallelism};
 
+use crate::scale::{MARGIN, column_exponent, row_exponent, times_pow2};
+
 /// Failure of a dense linear algebra call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinalgError {
@@ -119,6 +121,12 @@ fn ldexp_saturating(m: f64, e: i64) -> f64 {
 /// The factors are kept packed in one faer `Mat`: L below the diagonal with an implicit
 /// unit diagonal, U on and above it. The `Mat` has the same layout as the copy that
 /// `PartialPivLu::new` factors, so the arithmetic is the same.
+///
+/// Where the plain factorization reports a singular matrix, [`Lu::new`] and
+/// [`Lu::from_fn`] try once more on the matrix with its rows and columns scaled by powers
+/// of two (SPEC section 5, "Scaled retry"). `det`, `solve`, `solve_transpose` and
+/// `min_pivot` then still speak of the unscaled matrix. A matrix that the plain
+/// factorization takes is not touched.
 pub struct Lu {
     n: usize,
     lu: Mat<f64>,
@@ -126,62 +134,27 @@ pub struct Lu {
     perm_bwd: Box<[usize]>,
     det: f64,
     min_pivot: f64,
+    /// Set when the factors are those of the scaled matrix.
+    scale: Option<Box<Scale>>,
 }
 
-impl Lu {
-    /// Factors the n-by-n column-major matrix `a`.
-    ///
-    /// Returns `Singular` when a pivot is 0 or min |u_ii| <= n * EPSILON * max |u_ii|.
-    ///
-    /// At a branch point the bordered tangent matrix of a continuation is singular, and the
-    /// threshold is relative, so the result there is `Singular` and not a tiny determinant.
-    /// Callers on a branch treat `Singular` from that matrix as a zero of the branch-point
-    /// test function, not as a failure of the run.
-    pub fn new(a: &[f64], n: usize) -> Result<Lu, LinalgError> {
-        let len = n.checked_mul(n).ok_or(LinalgError::BadShape)?;
-        if a.len() != len {
-            return Err(LinalgError::BadShape);
-        }
-        check(a, n, n)?;
-        if n == 0 {
-            return Ok(Lu::empty());
-        }
-        room(n, n)?;
-        Lu::factor(Mat::from_fn(n, n, |i, j| a[i + n * j]), n)
-    }
+/// The factored matrix is `diag(2^-row) A diag(2^-col)`.
+struct Scale {
+    row: Vec<i32>,
+    col: Vec<i32>,
+}
 
-    /// Factors the n-by-n matrix whose entry (i, j) is `f(i, j)`, without a column-major
-    /// copy of it. `f` is called once per entry. `NotFinite` when `f` returns NaN or
-    /// infinity, before any factoring.
-    pub fn from_fn(n: usize, mut f: impl FnMut(usize, usize) -> f64) -> Result<Lu, LinalgError> {
-        if n == 0 {
-            return Ok(Lu::empty());
-        }
-        room(n, n)?;
-        let mut finite = true;
-        let m = Mat::from_fn(n, n, |i, j| {
-            let v = f(i, j);
-            finite &= v.is_finite();
-            v
-        });
-        if !finite {
-            return Err(LinalgError::NotFinite);
-        }
-        Lu::factor(m, n)
-    }
+/// Factors and the extreme pivot magnitudes, before any pivot test.
+struct Factors {
+    lu: Mat<f64>,
+    perm_fwd: Vec<usize>,
+    perm_bwd: Vec<usize>,
+    umin: f64,
+    umax: f64,
+}
 
-    fn empty() -> Lu {
-        Lu {
-            n: 0,
-            lu: Mat::zeros(0, 0),
-            perm_fwd: Box::new([]),
-            perm_bwd: Box::new([]),
-            det: 1.0,
-            min_pivot: f64::INFINITY,
-        }
-    }
-
-    fn factor(mut m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
+impl Factors {
+    fn of(mut m: Mat<f64>, n: usize) -> Factors {
         let par = get_global_parallelism();
         let mut perm_fwd = vec![0usize; n];
         let mut perm_bwd = vec![0usize; n];
@@ -205,9 +178,158 @@ impl Lu {
             umin = umin.min(d.abs());
             umax = umax.max(d.abs());
         }
-        if umin == 0.0 || umin <= (n as f64) * f64::EPSILON * umax {
+        Factors {
+            lu: m,
+            perm_fwd,
+            perm_bwd,
+            umin,
+            umax,
+        }
+    }
+}
+
+impl Lu {
+    /// Factors the n-by-n column-major matrix `a`.
+    ///
+    /// Returns `Singular` when a pivot is 0 or min |u_ii| <= n * EPSILON * max |u_ii|, and
+    /// the scaled retry does not find the matrix regular either.
+    ///
+    /// At a branch point the bordered tangent matrix of a continuation is singular, and the
+    /// threshold is relative, so the result there is `Singular` and not a tiny determinant.
+    /// Callers on a branch treat `Singular` from that matrix as a zero of the branch-point
+    /// test function, not as a failure of the run.
+    pub fn new(a: &[f64], n: usize) -> Result<Lu, LinalgError> {
+        match Lu::new_unscaled(a, n) {
+            Err(LinalgError::Singular) => Lu::scaled(n, |i, j| a[i + n * j]),
+            r => r,
+        }
+    }
+
+    /// [`Lu::new`] without the scaled retry, for the equilibrium search, whose rule for a
+    /// singular Jacobian is stated on the plain pivot test (SPEC section 8ai-2).
+    pub fn new_unscaled(a: &[f64], n: usize) -> Result<Lu, LinalgError> {
+        let len = n.checked_mul(n).ok_or(LinalgError::BadShape)?;
+        if a.len() != len {
+            return Err(LinalgError::BadShape);
+        }
+        check(a, n, n)?;
+        if n == 0 {
+            return Ok(Lu::empty());
+        }
+        room(n, n)?;
+        Lu::factor(Mat::from_fn(n, n, |i, j| a[i + n * j]), n)
+    }
+
+    /// Factors the n-by-n matrix whose entry (i, j) is `f(i, j)`, without a column-major
+    /// copy of it. `f` is called once per entry, and again for each entry when the plain
+    /// factorization finds the matrix singular. `NotFinite` when `f` returns NaN or
+    /// infinity, before any factoring.
+    pub fn from_fn(n: usize, mut f: impl FnMut(usize, usize) -> f64) -> Result<Lu, LinalgError> {
+        if n == 0 {
+            return Ok(Lu::empty());
+        }
+        room(n, n)?;
+        let mut finite = true;
+        let m = Mat::from_fn(n, n, |i, j| {
+            let v = f(i, j);
+            finite &= v.is_finite();
+            v
+        });
+        if !finite {
+            return Err(LinalgError::NotFinite);
+        }
+        match Lu::factor(m, n) {
+            Err(LinalgError::Singular) => Lu::scaled(n, f),
+            r => r,
+        }
+    }
+
+    fn empty() -> Lu {
+        Lu {
+            n: 0,
+            lu: Mat::zeros(0, 0),
+            perm_fwd: Box::new([]),
+            perm_bwd: Box::new([]),
+            det: 1.0,
+            min_pivot: f64::INFINITY,
+            scale: None,
+        }
+    }
+
+    fn factor(m: Mat<f64>, n: usize) -> Result<Lu, LinalgError> {
+        let f = Factors::of(m, n);
+        if f.umin == 0.0 || f.umin <= (n as f64) * f64::EPSILON * f.umax {
             return Err(LinalgError::Singular);
         }
+        Lu::finish(f, n, None)
+    }
+
+    /// The scaled retry. The matrix is scaled columns first and, in a second attempt, rows
+    /// first: rows first suits rows with rates of very different size, columns first
+    /// suits variables in very different units. The attempt whose smallest pivot is
+    /// largest against the size of its scaled matrix is taken, if it is above
+    /// [`MARGIN`]; `Singular` otherwise.
+    fn scaled(n: usize, mut f: impl FnMut(usize, usize) -> f64) -> Result<Lu, LinalgError> {
+        let mut best: Option<(f64, Factors, Scale)> = None;
+        for columns_first in [true, false] {
+            // A second copy of a large matrix must not end the process either.
+            room(n, n)?;
+            let mut m = Mat::from_fn(n, n, &mut f);
+            let mut s = Scale {
+                row: vec![0; n],
+                col: vec![0; n],
+            };
+            for columns in [columns_first, !columns_first] {
+                for k in 0..n {
+                    let at = |l: usize| if columns { (l, k) } else { (k, l) };
+                    let max = (0..n).fold(0.0_f64, |a, l| a.max(m[at(l)].abs()));
+                    let e = if columns {
+                        column_exponent(max)
+                    } else {
+                        row_exponent(max)
+                    };
+                    if e != 0 {
+                        for l in 0..n {
+                            m[at(l)] = times_pow2(m[at(l)], -e);
+                        }
+                        if columns {
+                            s.col[k] = e;
+                        } else {
+                            s.row[k] = e;
+                        }
+                    }
+                }
+            }
+            if s.row.iter().chain(&s.col).all(|&e| e == 0) {
+                continue;
+            }
+            let mut size = 0.0_f64;
+            for j in 0..n {
+                for i in 0..n {
+                    size = size.max(m[(i, j)].abs());
+                }
+            }
+            let fac = Factors::of(m, n);
+            let ratio = fac.umin / fac.umax.max(size);
+            if ratio > MARGIN && best.as_ref().is_none_or(|b| ratio > b.0) {
+                best = Some((ratio, fac, s));
+            }
+        }
+        match best {
+            Some((_, fac, s)) => Lu::finish(fac, n, Some(Box::new(s))),
+            None => Err(LinalgError::Singular),
+        }
+    }
+
+    /// Determinant and smallest pivot of factors that passed their pivot test.
+    fn finish(f: Factors, n: usize, scale: Option<Box<Scale>>) -> Result<Lu, LinalgError> {
+        let Factors {
+            lu: m,
+            perm_fwd,
+            perm_bwd,
+            mut umin,
+            ..
+        } = f;
         if (0..n).any(|i| !m[(i, i)].is_finite()) {
             return Err(LinalgError::NotFinite);
         }
@@ -221,6 +343,18 @@ impl Lu {
             let (mm, e2) = frexp(mant * mm);
             mant = mm;
             exp += i64::from(e) + i64::from(e2);
+        }
+        if let Some(s) = &scale {
+            exp += s
+                .row
+                .iter()
+                .chain(&s.col)
+                .map(|&e| i64::from(e))
+                .sum::<i64>();
+            // The pivots of the unscaled matrix in the same pivot order.
+            umin = (0..n).fold(f64::INFINITY, |a, i| {
+                a.min(times_pow2(m[(i, i)].abs(), s.row[perm_fwd[i]] + s.col[i]))
+            });
         }
         let mut det = ldexp_saturating(mant, exp);
         // Sign of the row permutation: (-1)^(n - number of cycles).
@@ -246,12 +380,16 @@ impl Lu {
             perm_bwd: perm_bwd.into_boxed_slice(),
             det,
             min_pivot: umin,
+            scale,
         })
     }
 
     /// Overwrites `b` with A^-1 b. `BadShape` when `b.len() != n`.
     pub fn solve(&self, b: &mut [f64]) -> Result<(), LinalgError> {
         self.check_rhs(b)?;
+        if let Some(s) = &self.scale {
+            Lu::unscale(b, &s.row);
+        }
         if self.n > 0 {
             let par = get_global_parallelism();
             // The packed matrix is both factors: the unit lower solve reads only the strict
@@ -268,12 +406,18 @@ impl Lu {
                 ))),
             );
         }
+        if let Some(s) = &self.scale {
+            Lu::unscale(b, &s.col);
+        }
         Ok(())
     }
 
     /// Overwrites `b` with A^-T b. `BadShape` when `b.len() != n`.
     pub fn solve_transpose(&self, b: &mut [f64]) -> Result<(), LinalgError> {
         self.check_rhs(b)?;
+        if let Some(s) = &self.scale {
+            Lu::unscale(b, &s.col);
+        }
         if self.n > 0 {
             let par = get_global_parallelism();
             solve_transpose_in_place_with_conj(
@@ -289,7 +433,17 @@ impl Lu {
                 >(self.n, 1, par))),
             );
         }
+        if let Some(s) = &self.scale {
+            Lu::unscale(b, &s.row);
+        }
         Ok(())
+    }
+
+    /// `b[i] * 2^-e[i]`, the scaling of a right-hand side or of a solution.
+    fn unscale(b: &mut [f64], e: &[i32]) {
+        for (v, &e) in b.iter_mut().zip(e) {
+            *v = times_pow2(*v, -e);
+        }
     }
 
     fn perm(&self) -> PermRef<'_, usize> {

@@ -21,6 +21,15 @@
 //! they are replaced at each evaluation of the codim-2 tests by an orthonormal basis of the
 //! columns of `X` and `Y`; `VᵀX = I` keeps their orientation continuous.
 //!
+//! The unknown that is continued is `k = kappa / S`, and the two equations are `g / S`, where
+//! `S` is a power of two fixed at the start: the largest one up to `kappa` there when that is
+//! at least 2^10, and 1 below. Without it `kappa = omega^2` and `g` carry the square of the
+//! time unit, so at large `omega` their rounding error is above the tolerances and `kappa`
+//! alone makes the arclength. The bordered system is solved with `M / S`, which gives the
+//! same `X` and `Y` and `G / S`. Points and their tangents are reported in `kappa`; the
+//! step length `h` is measured in `k`. With `S = 1` every number is that of the unscaled
+//! system.
+//!
 //! On a curve `Point.u` is `(state, a1, kappa)` and `Point.alpha` is `a2`; `Options::bounds`
 //! apply to `a2`.
 //!
@@ -42,8 +51,8 @@ use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{
-    GH_NORMALIZATION, double_hopf_at, first_lyapunov_at, second_lyapunov_at, store_double_hopf,
-    store_zero_hopf, zero_hopf_at,
+    GH_NORMALIZATION, Noise, double_hopf_at, first_lyapunov_sized, note_zero_hopf,
+    second_lyapunov_at, store_double_hopf, store_zero_hopf, zero_hopf_at,
 };
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -189,6 +198,48 @@ fn label_for(i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
     }
 }
 
+/// The smallest `kappa` at the start that is scaled.
+const KAPPA_SCALE_MIN: f64 = 1024.0;
+
+/// `S` of the module comment for the value of `kappa` at the start.
+fn kappa_scale(kappa: f64) -> f64 {
+    if kappa >= KAPPA_SCALE_MIN && kappa.is_finite() {
+        // The power of two with the exponent of kappa.
+        f64::from_bits(kappa.to_bits() & (0x7ff << 52))
+    } else {
+        1.0
+    }
+}
+
+/// `M / S` for `M = A^2 + kappa I` and `kappa = k S`.
+fn scaled_m(a: &[f64], n: usize, k: f64, scale: f64) -> Vec<f64> {
+    let mut m = m_matrix(a, n, k * scale);
+    let inv = scale.recip();
+    for v in &mut m {
+        *v *= inv;
+    }
+    m
+}
+
+/// Turns the entry `k = kappa / S` of a point, and of its tangent, into `kappa`. The tangent
+/// keeps unit length. Nothing changes for `S = 1`.
+fn to_kappa(point: &mut Point, scale: f64) {
+    if scale == 1.0 {
+        return;
+    }
+    let Some(k) = point.u.len().checked_sub(1) else {
+        return;
+    };
+    point.u[k] *= scale;
+    if let Some(t) = point.tangent.get_mut(k) {
+        *t *= scale;
+        let len = norm(&point.tangent);
+        for t in &mut point.tangent {
+            *t /= len;
+        }
+    }
+}
+
 /// `F = 0, g = 0` over a model with two free parameters.
 pub struct HopfCurveProblem<'a> {
     m: Model2<'a>,
@@ -196,10 +247,14 @@ pub struct HopfCurveProblem<'a> {
     v_b: Vec<f64>,
     /// n by 2, column-major.
     w_b: Vec<f64>,
-    /// The starting unknown `(u, a1, kappa, a2)`.
+    /// The starting unknown `(u, a1, kappa / S, a2)`.
     x0: Vec<f64>,
+    /// `S` of the module comment.
+    scale: f64,
     /// `A` and the bordered LU at the x of the last `residual`, for the next `jacobian`.
     cache: Option<BorderedCache>,
+    /// The GH values that are rounding noise.
+    gh_noise: Noise,
 }
 
 impl<'a> HopfCurveProblem<'a> {
@@ -232,22 +287,25 @@ impl<'a> HopfCurveProblem<'a> {
         let mu = 0.5 * (eigs[i].0 + eigs[j].0);
         let omega = 0.5 * (eigs[i].1 - eigs[j].1).abs();
         let kappa = omega * omega - mu * mu;
-        let mm = m_matrix(&a, n, kappa);
+        let scale = kappa_scale(kappa);
+        let mm = scaled_m(&a, n, kappa / scale, scale);
         let v_b = null_right(&mm, n, n, 2)?.concat();
         let w_b = null_left(&mm, n, n, 2)?.concat();
         let mut x0 = s[..n + 1].to_vec();
-        x0.push(kappa);
+        x0.push(kappa / scale);
         x0.push(s[n + 1]);
         Ok(HopfCurveProblem {
             m,
             v_b,
             w_b,
             x0,
+            scale,
             cache: None,
+            gh_noise: Noise::default(),
         })
     }
 
-    /// The starting unknown `(u, a1, kappa, a2)`.
+    /// The starting unknown `(u, a1, kappa / S, a2)`.
     pub fn start(&self) -> &[f64] {
         &self.x0
     }
@@ -326,7 +384,7 @@ impl<'a> HopfCurveProblem<'a> {
                         let omega = kappa.sqrt();
                         let z = zero_hopf_at(&mut self.m.at(u), omega).map(Some);
                         if let Some(z) = keep_call_limit(z, |e| {
-                            note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_zero_hopf(&mut branch.warnings, sp.point.alpha, &e)
                         })? {
                             store_zero_hopf(&mut sp.extras, &z, omega);
                         }
@@ -376,7 +434,7 @@ impl Problem for HopfCurveProblem<'_> {
         self.m.f(u, &mut out[..n])?;
         self.cache = None;
         let a = self.m.jac_u(u)?;
-        let mm = m_matrix(&a, n, x[n + 1]);
+        let mm = scaled_m(&a, n, x[n + 1], self.scale);
         let s = n + 2;
         let lu = Lu::new(&self.bordered(&mm), s)?;
         let mut xg = vec![0.0; s];
@@ -400,7 +458,7 @@ impl Problem for HopfCurveProblem<'_> {
             }
             _ => {
                 let a = self.m.jac_u(u)?;
-                let (xs, ys) = self.solves(&m_matrix(&a, n, x[n + 1]))?;
+                let (xs, ys) = self.solves(&scaled_m(&a, n, x[n + 1], self.scale))?;
                 (a, xs, ys)
             }
         };
@@ -410,6 +468,7 @@ impl Problem for HopfCurveProblem<'_> {
         let ax0 = matvec(&a, n, x0);
         let aty = [matvec_t(&a, n, y[0]), matvec_t(&a, n, y[1])];
         out.fill(0.0);
+        let inv = self.scale.recip();
         for j in 0..n {
             out[rows * j..rows * j + n].copy_from_slice(&a[n * j..n * (j + 1)]);
         }
@@ -426,7 +485,7 @@ impl Problem for HopfCurveProblem<'_> {
                 let t1 = self.m.a_z_q(u, &ax0, k)?;
                 let t2 = self.m.a_z_q(u, x0, k)?;
                 for i in 0..2 {
-                    out[n + i + rows * col] = -(dot(y[i], &t1) + dot(&aty[i], &t2));
+                    out[n + i + rows * col] = -(dot(y[i], &t1) + dot(&aty[i], &t2)) * inv;
                 }
             }
         }
@@ -456,22 +515,27 @@ impl Problem for HopfCurveProblem<'_> {
         let n = self.m.n;
         self.m.set_pair(x[n], x[n + 2]);
         let u = &x[..n];
-        let kappa = x[n + 1];
+        let kappa = x[n + 1] * self.scale;
         let gh = if kappa > 0.0 {
-            keep_call_limit(first_lyapunov_at(&mut self.m.at(u), kappa.sqrt()), |_| {
-                f64::NAN
-            })?
+            let l1 = first_lyapunov_sized(&mut self.m.at(u), kappa.sqrt());
+            let (l1, size) = keep_call_limit(l1, |_| (f64::NAN, 0.0))?;
+            self.gh_noise.note(l1, size)
         } else {
             f64::NAN
         };
         let (zh, hh) = zh_hh_tests(kappa, eigs);
         // New borders from the solution of the bordered systems at this point.
         let a = self.m.jac_u(u)?;
-        let (xs, ys) = self.solves(&m_matrix(&a, n, kappa))?;
+        let (xs, ys) = self.solves(&scaled_m(&a, n, x[n + 1], self.scale))?;
         self.cache = None;
         self.v_b = orthonormalize(&xs, n, "Hopf")?;
         self.w_b = orthonormalize(&ys, n, "Hopf")?;
         Ok(vec![gh, kappa, zh, hh])
+    }
+
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        // GH is the first test of `codim2_tests`.
+        i != 0 || !self.gh_noise.both(a, b)
     }
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
@@ -494,6 +558,7 @@ pub fn continue_hopf_curve(
         return Err(EngineError::Cancelled);
     }
     let mut problem = HopfCurveProblem::new(model, setup)?;
+    let scale = problem.scale;
     let x = problem.start().to_vec();
     let mut f = vec![0.0; x.len() - 1];
     problem.residual(&x, &mut f)?;
@@ -505,6 +570,16 @@ pub fn continue_hopf_curve(
         )));
     }
     let tangent = start_tangent(&mut problem, &x)?;
+    // The points are reported in kappa while the run is under way, as at its end.
+    let mut report = |p: &Point| {
+        if scale == 1.0 {
+            on_point(p);
+        } else {
+            let mut q = p.clone();
+            to_kappa(&mut q, scale);
+            on_point(&q);
+        }
+    };
     let mut branch = run_branch(
         &mut problem,
         &x,
@@ -512,8 +587,14 @@ pub fn continue_hopf_curve(
         opts,
         false,
         cancel,
-        on_point,
+        &mut report,
     )?;
+    for p in &mut branch.points {
+        to_kappa(p, scale);
+    }
+    for sp in &mut branch.specials {
+        to_kappa(&mut sp.point, scale);
+    }
     // A recursion cap error in an annotation ends the run with that error and keeps the branch.
     if let Err(e) = problem.annotate(&mut branch) {
         branch.end_with_error(e);

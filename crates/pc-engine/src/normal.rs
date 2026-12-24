@@ -15,8 +15,8 @@
 //! eq. (9).
 
 use crate::branch::{Branch, Extras, SpecialPoint};
-use crate::cycle::nearest_pair;
-use crate::error::EngineError;
+use crate::cycle::{nearest_pair, remove_nearest};
+use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use pc_ir::complex::dir_complex;
 use pc_ir::{EntryKind, Slot};
@@ -107,6 +107,115 @@ fn herm(a: &Cv, b: &Cv) -> (f64, f64) {
 
 fn conj(a: &Cv) -> Cv {
     (a.0.clone(), a.1.iter().map(|x| -x).collect())
+}
+
+/// A coefficient of at most this many times `eps` times the size of the terms that make it is
+/// zero to rounding (SPEC sections 6 and 8x).
+const ZERO_ULPS: f64 = 1024.0;
+
+/// Whether `x` is rounding noise for terms of the size `size`. NaN is not.
+pub(crate) fn zero_to_rounding(x: f64, size: f64) -> bool {
+    size.is_finite() && x.abs() <= ZERO_ULPS * f64::EPSILON * size
+}
+
+/// The modulus of every entry of `v`.
+pub(crate) fn moduli(v: &Cv) -> Vec<f64> {
+    let im = |i: usize| v.1.get(i).copied().unwrap_or(0.0);
+    v.0.iter()
+        .enumerate()
+        .map(|(i, &re)| re.hypot(im(i)))
+        .collect()
+}
+
+pub(crate) fn length(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |s, x| s.hypot(*x))
+}
+
+/// The values of a test that are rounding noise where they were computed. A sign change
+/// between two of them is noise and gets no label (SPEC sections 6 and 8x). The values
+/// themselves stay, so a test that is not noise is located as without this rule.
+#[derive(Default)]
+pub(crate) struct Noise(std::collections::HashSet<u64>);
+
+impl Noise {
+    /// `x` itself, noted when it is zero to rounding for terms of the size `size`.
+    pub(crate) fn note(&mut self, x: f64, size: f64) -> f64 {
+        if zero_to_rounding(x, size) {
+            self.0.insert(x.to_bits());
+        }
+        x
+    }
+
+    /// Whether `a` and `b` are both noted.
+    pub(crate) fn both(&self, a: f64, b: f64) -> bool {
+        self.0.contains(&a.to_bits()) && self.0.contains(&b.to_bits())
+    }
+}
+
+/// The sizes, component by component, of the derivatives of F on the direction `a`, the
+/// moduli of one critical eigenvector scaled to length 1. `a` carries the sizes of the
+/// eigenvector and none of its signs or phases, so a form that vanishes on the critical
+/// space by a symmetry, or only in these coordinates, need not vanish on `a`.
+///
+/// Every size is made of components of the same state as the term it bounds, so the unit
+/// of a state does not decide what is noise.
+pub(crate) struct Sizes {
+    /// `|B(a, a)|`.
+    pub b: Vec<f64>,
+    /// `|C(a, a, |u|)|`: how far the rounding of `u` moves `B`, in units of `eps`.
+    pub bu: Vec<f64>,
+    /// `|C(a, a, a)|`.
+    pub c: Vec<f64>,
+}
+
+impl Sizes {
+    pub(crate) fn new(at: &mut At, q: &Cv) -> Result<Sizes, EngineError> {
+        let mut a = moduli(q);
+        let len = length(&a);
+        if len > 0.0 {
+            a.iter_mut().for_each(|x| *x /= len);
+        }
+        let a: Cv = (a, Vec::new());
+        let u: Cv = (at.u.iter().map(|x| x.abs()).collect(), Vec::new());
+        let b = moduli(&at.form(&[&a, &a])?);
+        let bu = moduli(&at.form(&[&a, &a, &u])?);
+        let c = moduli(&at.form(&[&a, &a, &a])?);
+        Ok(Sizes { b, bu, c })
+    }
+
+    /// What the rounding of `q` leaves of the terms `B(q, h)`: `|B(Re q, v)| + |B(Im q, v)|`,
+    /// where `v` adds up the moduli of the solved vectors `hs`, each with its weight, and of
+    /// `A^-1 (|B(a, a)| + bu)` from the factors `lu`, the size of a solved vector whose right
+    /// side is itself noise.
+    pub(crate) fn beside(
+        &self,
+        at: &mut At,
+        q: &Cv,
+        lu: &Lu,
+        hs: &[(f64, &[f64])],
+    ) -> Result<Vec<f64>, EngineError> {
+        let mut v: Vec<f64> = self.b.iter().zip(&self.bu).map(|(b, bu)| b + bu).collect();
+        lu.solve(&mut v)?;
+        v.iter_mut().for_each(|x| *x = x.abs());
+        for (w, h) in hs {
+            v.iter_mut().zip(*h).for_each(|(v, h)| *v += w * h);
+        }
+        let v: Cv = (v, Vec::new());
+        let mut out = vec![0.0; at.n];
+        for part in [&q.0, &q.1] {
+            if part.iter().any(|&x| x != 0.0) {
+                let part: Cv = (part.clone(), Vec::new());
+                let b = moduli(&at.form(&[&part, &v])?);
+                out.iter_mut().zip(b).for_each(|(o, b)| *o += b);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// `sum_i |p_i| term(i)`, the size of an inner product `<p, v>` from the sizes of `v`.
+pub(crate) fn size_of(p: &[f64], term: impl Fn(usize) -> f64) -> f64 {
+    p.iter().enumerate().map(|(i, p)| p * term(i)).sum()
 }
 
 /// Relative size below which `<p,q>` of unit left and right eigenvectors counts as zero: the
@@ -236,6 +345,16 @@ pub fn first_lyapunov(
 
 /// `first_lyapunov` at a prepared point.
 pub(crate) fn first_lyapunov_at(at: &mut At, omega: f64) -> Result<f64, EngineError> {
+    lyapunov(at, omega, false).map(|l| l.0)
+}
+
+/// [`first_lyapunov_at`] with the size of the terms that make `l1`, for
+/// [`zero_to_rounding`]. The size is 0 where it cannot be computed.
+pub(crate) fn first_lyapunov_sized(at: &mut At, omega: f64) -> Result<(f64, f64), EngineError> {
+    lyapunov(at, omega, true)
+}
+
+fn lyapunov(at: &mut At, omega: f64, sized: bool) -> Result<(f64, f64), EngineError> {
     let n = at.n;
     let a = at.jac_u()?;
     let (q, p) = hopf_eigenvectors(&a, n, omega)?;
@@ -252,15 +371,29 @@ pub(crate) fn first_lyapunov_at(at: &mut At, omega: f64) -> Result<f64, EngineEr
     // (2 i omega I - A)^-1 = -(A - 2 i omega I)^-1.
     let w2 = inv_shift(&a, n, 2.0 * omega, &bqq)?;
 
+    let bqw1 = at.form(&[&q, &w1])?;
+    let bcw2 = at.form(&[&qc, &w2])?;
     let t1 = herm(&p, &cqqq);
-    let t2 = herm(&p, &at.form(&[&q, &w1])?);
-    let t3 = herm(&p, &at.form(&[&qc, &w2])?);
+    let t2 = herm(&p, &bqw1);
+    let t3 = herm(&p, &bcw2);
     let l1 = (t1.0 - 2.0 * t2.0 + t3.0) / (2.0 * omega);
-    if l1.is_finite() {
-        Ok(l1)
-    } else {
-        Err(EngineError::NotFinite("first Lyapunov coefficient".into()))
+    if !l1.is_finite() {
+        return Err(EngineError::NotFinite("first Lyapunov coefficient".into()));
     }
+    let mut size = 0.0;
+    if sized {
+        let mut terms = || -> Result<f64, EngineError> {
+            let s = Sizes::new(at, &q)?;
+            let (cqqq, bqw1, bcw2) = (moduli(&cqqq), moduli(&bqw1), moduli(&bcw2));
+            let solved = [(2.0, &moduli(&w1)[..]), (1.0, &moduli(&w2)[..])];
+            let beside = s.beside(at, &q, &lu, &solved)?;
+            Ok(size_of(&moduli(&p), |i| {
+                cqqq[i] + s.c[i] + 2.0 * bqw1[i] + bcw2[i] + beside[i]
+            }) / (2.0 * omega))
+        };
+        size = keep_call_limit(terms(), |_| 0.0)?;
+    }
+    Ok((l1, size))
 }
 
 /// Normalization string stored with a second Lyapunov coefficient.
@@ -471,6 +604,27 @@ pub(crate) struct ZeroHopf {
     pub e: f64,
 }
 
+/// The message of [`zero_hopf_at`] for a degenerate normal form.
+const DEGENERATE_ZERO_HOPF: &str = "G200 or G011 is zero at the zero-Hopf point";
+
+/// What a curve run does with the error `e` of [`zero_hopf_at`] for the point at `alpha`: a
+/// degenerate form and a recursion cap get a warning, and the point keeps no coefficient.
+pub(crate) fn note_zero_hopf<T>(
+    warnings: &mut Vec<String>,
+    alpha: f64,
+    e: &EngineError,
+) -> Option<T> {
+    if matches!(e, EngineError::Singular(m) if m == DEGENERATE_ZERO_HOPF) {
+        warnings.push(format!(
+            "ZH point at alpha = {alpha}: no normal form coefficient: G200 or G011 is zero to \
+             rounding, as a symmetry of the model can make it, so the zero-Hopf normal form is \
+             degenerate here"
+        ));
+        return None;
+    }
+    note_missing(warnings, "ZH", alpha, e)
+}
+
 /// Coefficients `b, c, d, e` at a zero-Hopf point with `A q0 = 0`, `A q1 = i omega q1`.
 ///
 /// Kuznetsov, "Numerical normalization techniques for all codim 2 bifurcations of
@@ -493,6 +647,7 @@ pub(crate) struct ZeroHopf {
 /// The coefficients depend on the scale of `q0`, so `|q0| = 1` is part of the normalization.
 /// Flipping `q0` and `p0` flips `b`, `c` and `d` and leaves `e` alone, so the sign is fixed
 /// by `b > 0`. `G200 = 0` or `G011 = 0` is an error: the normal form is degenerate there.
+/// Either counts as 0 when it is rounding noise (see [`zero_to_rounding`]).
 pub(crate) fn zero_hopf_at(at: &mut At, omega: f64) -> Result<ZeroHopf, EngineError> {
     let n = at.n;
     if !(omega.is_finite() && omega > 0.0) {
@@ -530,10 +685,30 @@ pub(crate) fn zero_hopf_at(at: &mut At, omega: f64) -> Result<ZeroHopf, EngineEr
     let b00 = real(&b00.0);
     let b11 = at.form(&[&q1, &q1c])?;
     let g011 = dot(&p0, &b11.0);
-    if !(g200.is_finite() && g200 != 0.0 && g011.is_finite() && g011 != 0.0) {
-        return Err(EngineError::Singular(
-            "G200 or G011 is zero at the zero-Hopf point".into(),
-        ));
+    // G200 and G011 that vanish by a symmetry are computed as rounding noise. Each is
+    // measured against the second derivatives on its own eigenvector, so the units of the
+    // states do not decide: `q0` and `q1` can be in states of very different units. The
+    // forms on the real and imaginary parts of `q1` show the size of terms that cancel.
+    let (size200, size011) = {
+        let mut terms = || -> Result<(f64, f64), EngineError> {
+            let p = moduli(&p0c);
+            let s0 = Sizes::new(at, &q0c)?;
+            let s1 = Sizes::new(at, &q1)?;
+            let (b00, b11) = (moduli(&b00), moduli(&b11));
+            let (re, im) = (real(&q1.0), real(&q1.1));
+            let rr = moduli(&at.form(&[&re, &re])?);
+            let ii = moduli(&at.form(&[&im, &im])?);
+            let ri = moduli(&at.form(&[&re, &im])?);
+            Ok((
+                size_of(&p, |i| s0.b[i] + s0.bu[i] + b00[i]),
+                size_of(&p, |i| s1.b[i] + s1.bu[i] + b11[i] + rr[i] + ii[i] + ri[i]),
+            ))
+        };
+        keep_call_limit(terms(), |_| (0.0, 0.0))?
+    };
+    let finite = g200.is_finite() && g011.is_finite();
+    if !finite || zero_to_rounding(g200, size200) || zero_to_rounding(g011, size011) {
+        return Err(EngineError::Singular(DEGENERATE_ZERO_HOPF.into()));
     }
     let b11 = real(&b11.0);
     let b01 = at.form(&[&q0c, &q1])?;
@@ -838,6 +1013,45 @@ pub(crate) struct MapNs {
     pub d: f64,
     /// `Im(e^{-i theta} c1)`.
     pub d_im: f64,
+    /// The size of the terms that make `c1`, for [`zero_to_rounding`]; 0 where it cannot be
+    /// computed.
+    pub c1_size: f64,
+}
+
+/// Largest `|mu_i mu_j - 1|` of a pair that counts as sitting on the unit circle, the value
+/// of `ep.rs` (SPEC section 8v).
+pub(crate) const SITTING_TOL: f64 = 1e-12;
+
+/// The multipliers of `mu` without the complex pairs that sit on the unit circle at both
+/// ends `before` and `after` of the step that found the NS point. Such a pair does not cross,
+/// and it can be nearer to the circle at the located point than the pair that does. All of
+/// `mu` when no complex pair would be left.
+fn without_sitting(
+    mu: &[(f64, f64)],
+    before: &[(f64, f64)],
+    after: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let sits = |m: &&(f64, f64)| m.1 > 0.0 && (m.0 * m.0 + m.1 * m.1 - 1.0).abs() <= SITTING_TOL;
+    let mut early: Vec<(f64, f64)> = before.iter().filter(sits).copied().collect();
+    let mut later: Vec<(f64, f64)> = after.iter().filter(sits).copied().collect();
+    let mut rest = mu.to_vec();
+    // The nearest two first: a pair that is on the circle at one end only, as at an NS point
+    // at the start of a run, must not take the partner of a pair that sits.
+    let gap = |s: &(f64, f64), t: &(f64, f64)| (t.0 - s.0).hypot(t.1 - s.1);
+    while let Some((i, j)) = (0..early.len())
+        .flat_map(|i| (0..later.len()).map(move |j| (i, j)))
+        .min_by(|a, b| gap(&early[a.0], &later[a.1]).total_cmp(&gap(&early[b.0], &later[b.1])))
+    {
+        let (s, t) = (early.swap_remove(i), later.swap_remove(j));
+        let mid = (0.5 * (s.0 + t.0), 0.5 * (s.1 + t.1));
+        remove_nearest(&mut rest, mid);
+        remove_nearest(&mut rest, (mid.0, -mid.1));
+    }
+    if rest.iter().any(|m| m.1 > 0.0) {
+        rest
+    } else {
+        mu.to_vec()
+    }
 }
 
 /// Neimark-Sacker coefficients at an NS point of a map, with `at` on the residual
@@ -853,16 +1067,22 @@ pub(crate) struct MapNs {
 /// c1  = (1/2) <p, C(q,q,cq) + 2 B(q,h11) + B(cq,h20)>,   d = Re(e^{-i theta} c1)
 /// ```
 ///
-/// The critical pair is the pair of multipliers whose product is nearest to 1. The strong
+/// The critical pair is the pair of multipliers whose product is nearest to 1, of those that
+/// do not sit on the circle both `before` and `after` the step (see `without_sitting`). The strong
 /// resonances 1:1, 1:2 and 1:3 are errors. At 1:1 and 1:3 a solve above is singular: `I - A`
 /// at theta = 0, and `e^{2 i theta} I - A`, which has the eigenvalue `conj(mu)`, at
 /// theta = 2 pi / 3. At 1:2 no solve is singular; the pair is then a double multiplier -1,
 /// not a complex pair, and the guard refuses it.
-pub(crate) fn map_ns_at(at: &mut At) -> Result<MapNs, EngineError> {
+pub(crate) fn map_ns_at(
+    at: &mut At,
+    before: &[(f64, f64)],
+    after: &[(f64, f64)],
+) -> Result<MapNs, EngineError> {
     let n = at.n;
     let gx = at.jac_u()?;
     let a = map_jacobian(&gx, n);
     let mu = eigenvalues(&a, n)?;
+    let mu = without_sitting(&mu, before, after);
     let (i, j) = nearest_pair(&mu)
         .ok_or_else(|| EngineError::Singular("fewer than two multipliers".into()))?;
     let m = if mu[i].1 > 0.0 { mu[i] } else { mu[j] };
@@ -916,7 +1136,24 @@ pub(crate) fn map_ns_core(
     let d = ct * c1.0 + st * c1.1;
     let d_im = ct * c1.1 - st * c1.0;
     if [c1.0, c1.1, d, d_im].iter().all(|v| v.is_finite()) {
-        Ok(MapNs { theta, c1, d, d_im })
+        let mut terms = || -> Result<f64, EngineError> {
+            let s = Sizes::new(at, &q)?;
+            let (c, t1, t2) = (moduli(&c), moduli(&t1), moduli(&t2));
+            let solved = [(2.0, &moduli(&h11)[..]), (1.0, &moduli(&h20)[..])];
+            let beside = s.beside(at, &q, &lu, &solved)?;
+            Ok(0.5
+                * size_of(&moduli(&p), |i| {
+                    c[i] + s.c[i] + 2.0 * t1[i] + t2[i] + beside[i]
+                }))
+        };
+        let c1_size = keep_call_limit(terms(), |_| 0.0)?;
+        Ok(MapNs {
+            theta,
+            c1,
+            d,
+            d_im,
+            c1_size,
+        })
     } else {
         Err(EngineError::NotFinite("Neimark-Sacker coefficient".into()))
     }
@@ -944,7 +1181,16 @@ pub(crate) fn attach_map_coefficients(
                 let b = map_flip_at(&mut at)?;
                 Ok((b, None, MAP_PD_NORMALIZATION, Vec::new()))
             } else {
-                let ns = map_ns_at(&mut at)?;
+                let step = |k: usize| {
+                    let p = branch
+                        .points
+                        .get(k.min(branch.points.len().saturating_sub(1)));
+                    p.map_or(&[][..], |p| &p.eigenvalues[..])
+                };
+                // The ends of the step that found the point; for a point at the start of
+                // the run, the start and the point after it.
+                let before = step(sp.index.saturating_sub(1));
+                let ns = map_ns_at(&mut at, before, step(sp.index.max(1)))?;
                 let values = vec![("theta".to_string(), ns.theta)];
                 Ok((ns.d, Some(ns.d_im), H_NORMALIZATION, values))
             }
@@ -990,5 +1236,25 @@ fn first(mut v: Vec<Vec<f64>>) -> Result<Vec<f64>, EngineError> {
         Err(EngineError::Singular("no null vector".into()))
     } else {
         Ok(v.swap_remove(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At an NS point at the start of a run, the crossing pair is on the circle at one end of
+    /// the step only. It must not take the partner of the pair that sits at both ends.
+    #[test]
+    fn a_pair_on_the_circle_at_one_end_is_not_taken_for_the_one_that_sits() {
+        let pair = |r: f64, th: f64| [(r * th.cos(), r * th.sin()), (r * th.cos(), -r * th.sin())];
+        let (crossing, sitting) = (pair(1.0, 1.1), pair(1.0, 1.6));
+        for (first, second) in [(crossing, sitting), (sitting, crossing)] {
+            let both: Vec<(f64, f64)> = first.into_iter().chain(second).collect();
+            let after: Vec<(f64, f64)> = pair(1.05, 1.1).into_iter().chain(sitting).collect();
+            let rest = without_sitting(&both, &both, &after);
+            assert_eq!(rest.len(), 2, "{rest:?}");
+            assert!(rest.iter().all(|m| m.0 == crossing[0].0), "{rest:?}");
+        }
     }
 }
