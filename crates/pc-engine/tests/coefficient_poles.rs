@@ -136,3 +136,25 @@ fn a_map_point_with_a_multiplier_one_names_it() {
         );
     }
 }
+
+/// A second multiplier -1 with no eigenvector of its own beside the flip (a 1:2 resonance):
+/// `p^T q` is rounding noise there, and `b` came out near 1e11 with a sign that depended on
+/// the step length. The linear part is a Jordan block in the coordinates
+/// w1 = 1.21 z1 - 0.3 z2, w2 = z2 - 0.7 z1, so that no entry is exact.
+#[test]
+fn a_flip_beside_a_second_multiplier_minus_one_has_no_coefficient() {
+    let w1 = "(1.21*z1-0.3*z2)";
+    let w2 = "(z2-0.7*z1)";
+    let f1 = format!("(-(1+al)*{w1}+0.7*{w2}+{w1}^2+0.3*{w1}*{w2})");
+    let f2 = format!("(-{w2}+{w1}^2+{w1}*{w2}+0.9*{w1}^3)");
+    let src = format!("par al=0.25\nz1(t+1)={f1}+0.3*{f2}\nz2(t+1)=0.7*{f1}+1.21*{f2}\ndone\n");
+    let mut seen = 0;
+    for hmax in [0.047, 0.03, 0.011] {
+        let b = run(&src, true, &[0.25], &[0.0; 2], hmax, -0.3);
+        for s in b.specials.iter().filter(|s| s.label == "PD") {
+            seen += 1;
+            assert_eq!(s.extras.coefficient, None, "hmax {hmax}");
+        }
+    }
+    assert!(seen > 0, "no PD point");
+}

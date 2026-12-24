@@ -981,6 +981,35 @@ fn refuse_pole(
     }
 }
 
+/// Distance from -1, and relative size of `p^T q`, below which two multipliers at -1 count as
+/// one Jordan block: such a pair splits by the square root of the rounding error. It is the
+/// distance of the strong resonances of an NS point.
+const DOUBLE_FLIP_TOL: f64 = 1e-6;
+
+/// Refuses a PD point of a map where a second multiplier -1 shares the eigenvector (a 1:2
+/// resonance): `p^T q` is rounding noise there and `b` divides by it.
+fn refuse_double_flip(at: &mut At, mu: &[(f64, f64)]) -> Result<(), EngineError> {
+    let near = |m: &&(f64, f64)| (m.0 + 1.0).hypot(m.1) < DOUBLE_FLIP_TOL;
+    if mu.iter().filter(near).count() < 2 {
+        return Ok(());
+    }
+    let n = at.n;
+    let mut a_plus = map_jacobian(&at.jac_u()?, n);
+    for i in 0..n {
+        a_plus[i + n * i] += 1.0;
+    }
+    let q = first(null_right(&a_plus, n, n, 1)?)?;
+    let p = first(null_left(&a_plus, n, n, 1)?)?;
+    if dot(&p, &q).abs() < DOUBLE_FLIP_TOL * dot(&p, &p).sqrt() * dot(&q, &q).sqrt() {
+        return Err(EngineError::Singular(
+            "a second multiplier -1 with the same eigenvector (a 1:2 resonance), where the \
+             coefficient has a pole"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Normalization string stored with the PD coefficient of a fixed point of a map.
 pub const MAP_PD_NORMALIZATION: &str = "|q|=1, p'q=1";
 
@@ -1229,6 +1258,7 @@ pub(crate) fn attach_map_coefficients(
             if sp.label == "PD" {
                 // b holds (I - A)^-1.
                 refuse_pole(&sp.point.eigenvalues, &[((1.0, 0.0), FOLD_FLIP)], 1.0)?;
+                refuse_double_flip(&mut at, &sp.point.eigenvalues)?;
                 let b = map_flip_at(&mut at)?;
                 Ok((b, None, MAP_PD_NORMALIZATION, Vec::new()))
             } else {
