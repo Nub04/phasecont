@@ -35,6 +35,11 @@ use pc_ir::{DelayTime, EntryKind};
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// An `LPC` bracket is not taken where the amplitude of the last accepted orbit is below this
+/// times the largest of the run. The parameter is flat to rounding there, as toward a Hopf point
+/// where the branch ends, and the sign of the `LPC` test is noise.
+const FLAT_AMPLITUDE: f64 = 1e-4;
+
 /// Largest number of unknowns. The Jacobian is dense, so this bounds its memory at 72 MB.
 const MAX_DIM: usize = 3000;
 
@@ -225,6 +230,8 @@ struct DdeCycleProblem<'a> {
     /// `CROSSED` once a corrector was refused because its orbit had passed through zero
     /// amplitude and no accepted orbit has grown since (`zero_amplitude_warning`).
     modes: u8,
+    /// The largest mean-free square of an accepted orbit of the run (`FLAT_AMPLITUDE`).
+    peak: f64,
 }
 
 /// The interval of `mesh` that holds `sp` in `[0, 1]` and the position of `sp` in it, in
@@ -290,6 +297,7 @@ impl<'a> DdeCycleProblem<'a> {
             adapted_here: false,
             last: Vec::new(),
             modes: 0,
+            peak: 0.0,
         })
     }
 
@@ -610,6 +618,12 @@ impl Problem for DdeCycleProblem<'_> {
         cycle_branch_scaled(i, eigs)
     }
 
+    fn crossing_ok(&self, i: usize, _a: f64, _b: f64) -> bool {
+        i != 0
+            || self.last.is_empty()
+            || self.product(&self.last, &self.last) > FLAT_AMPLITUDE.powi(2) * self.peak
+    }
+
     /// The NS product also vanishes when two real multipliers have product 1; the zero is an
     /// NS point only when the pair closest to product 1 is a complex pair.
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
@@ -624,6 +638,7 @@ impl Problem for DdeCycleProblem<'_> {
     /// finite keeps the old reference.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         self.set_phase_reference(x);
+        self.peak = self.peak.max(self.product(x, x));
         // A branch that moves away from zero again has not ended there.
         if !self.last.is_empty() && self.product(x, x) > self.product(&self.last, &self.last) {
             self.modes &= !CROSSED;
