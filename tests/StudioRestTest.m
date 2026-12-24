@@ -225,6 +225,21 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "outside the window: press Fit.");
         end
 
+        function awiderWindowStaysOnTheWorkspace(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.resize(st, 900, 700);
+            testCase.assertEqual(st.LayoutMode, "narrow");
+            st.show("Diagram");
+            tabs = st.Panels.LaTeX.Parent;
+            testCase.resize(st, 1700, 950);
+            testCase.assertEqual(st.LayoutMode, "wide");
+            testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
+            st.show("LaTeX");
+            testCase.resize(st, 900, 700);
+            testCase.resize(st, 1700, 950);
+            testCase.verifyEqual(tabs.SelectedTab, st.Panels.LaTeX);
+        end
+
         function theInitialValuesGiveRoomAfterAResize(testCase)
             st = testCase.window();
             st.Editor.setEquations(compose("x%d' = -x%d", (1:6).', (1:6).'));

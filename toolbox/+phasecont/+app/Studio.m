@@ -518,6 +518,11 @@ classdef Studio < handle
                     ui.RightCol.Parent = ui.DiagTab;
                 end
             elseif ui.RightCol.Parent ~= ui.Main
+                % The diagram stands beside the plane again; the tab that
+                % goes must not hand the view to the LaTeX tab.
+                if ui.ViewTabs.SelectedTab == ui.DiagTab
+                    ui.ViewTabs.SelectedTab = ui.WorkTab;
+                end
                 ui.RightCol.Parent = ui.Main;
                 ui.RightCol.Layout.Column = 3;
                 ui.DiagTab.Parent = [];
