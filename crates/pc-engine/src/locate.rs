@@ -166,9 +166,10 @@ fn unknown(pt: &Point) -> Vec<f64> {
     pt.u.iter().copied().chain([pt.alpha]).collect()
 }
 
-/// The end values of test `t`, rewritten when one stored end of a codim-2 long product is 0
-/// or subnormal: both ends in units of the power of two at point k, so that the sign and the
-/// size are those of the product itself. `None` when the stored values are what there is.
+/// The end values of test `t`, rewritten when one stored end of a codim-2 long product is 0,
+/// subnormal or infinite: both ends in units of the power of two at point k, so that the sign
+/// and the size are those of the product itself. `None` when the stored values are what there
+/// is.
 fn underflowed_ends(
     p: &dyn Problem,
     t: usize,
@@ -566,9 +567,13 @@ fn detect_inner(
             value_at(&pk.tests, &pk.codim2, t),
             value_at(&pk1.tests, &pk1.codim2, t),
         );
-        // A test whose value overflowed has no sign change to locate. NaN is the quiet
-        // "not defined here", so an infinite value gets a warning instead.
-        if a.is_infinite() || b.is_infinite() {
+        // A long product that underflowed or overflowed is compared by its own sign and size
+        // instead.
+        let stored = (a, b);
+        let ends = underflowed_ends(&*p, t, stored, (pk, pk1));
+        // Any other test whose value overflowed has no sign change to locate. NaN is the
+        // quiet "not defined here", so an infinite value gets a warning instead.
+        if ends.is_none() && (a.is_infinite() || b.is_infinite()) {
             let name = slot_name(&*p, t);
             warnings.push(format!(
                 "{name} is not finite between points {k} and {}; the test was skipped there",
@@ -576,9 +581,7 @@ fn detect_inner(
             ));
             continue;
         }
-        // A long product that underflowed is compared by its own sign and size instead.
-        let stored = (a, b);
-        let (a, b, how) = match underflowed_ends(&*p, t, stored, (pk, pk1)) {
+        let (a, b, how) = match ends {
             Some((a, b, k0)) => (a, b, Score::Product(k0)),
             None => (a, b, Score::Stored),
         };
