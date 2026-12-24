@@ -143,6 +143,15 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(tip, "P1: " + string(tbl.Data{1, 3}));
         end
 
+        function theOpeningPictureSaysThatTheWindowWasSearched(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openEdited(testCase.model(testCase.Competition), true);
+            testCase.verifySubstring(st.Plane.Status, "Points lists the equilibria inside the window.");
+            st.openEdited(testCase.model(testCase.Henon), true);
+            testCase.verifySubstring(st.Plane.Status, "Points lists the fixed points inside the window.");
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function thePopOutsAreNotDocked(testCase)

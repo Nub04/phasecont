@@ -5019,6 +5019,9 @@ classdef PhasePlane < handle
             else
                 said = [app.Status, said];
             end
+            if app.autoApplicable() && app.EquilibriaOn && isempty(off)
+                said(end+1) = app.searchText();
+            end
             app.setStatus(strjoin(said(said ~= ""), " "));
             app.sayNoRun();
         end
