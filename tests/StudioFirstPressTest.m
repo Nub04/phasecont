@@ -357,6 +357,28 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "no equilibrium in the window");
         end
 
+        function diagramWorksAtTheFirstPressForFitzHughNagumo(testCase)
+            % No initial values: the equilibrium (-1.07, -0.46) lies just
+            % outside [-1, 1].
+            text = "par i0=0.2" + newline + "v'=v-v^3/3-w+i0" + newline ...
+                + "w'=0.08*(v+0.7-0.8*w)" + newline + "done" + newline;
+            for typed = [true false]
+                if typed
+                    [p, st] = testCase.opened(text);
+                else
+                    [p, st] = testCase.shown(text);
+                    testCase.assertEmpty(p.AutoEquilibria);
+                end
+                testCase.push(st, "pc-slider-diagram-1");
+                r = st.Runner;
+                t0 = tic;
+                while r.Busy && toc(t0) < 90
+                    pause(0.05);
+                end
+                testCase.verifyNotEmpty(r.Branches, p.Status);
+            end
+        end
+
         % ---- the opening window ----
 
         function aRunThatSettlesIsShownWhole(testCase)
