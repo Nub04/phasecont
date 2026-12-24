@@ -434,5 +434,38 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(fit.Tooltip), "wheel");
             testCase.verifyNotEmpty(p.AutoEquilibria);
         end
+
+        function eachRunHasItsColorInTheTimeTab(testCase)
+            models = [testCase.Damped testCase.Henon];
+            for k = 1:2
+                [st, p] = testCase.open(models(k));
+                if p.Model.IsMap
+                    p.setT(10);
+                end
+                p.clear();
+                p.clickAt(0.2, 0.1);
+                testCase.choose(st, "Time");
+                ax = testCase.one(st, "pc-time-axes");
+                x = findobj(ax, "Tag", "pc-time-series", "-and", "UserData", "x");
+                y = findobj(ax, "Tag", "pc-time-series", "-and", "UserData", "y");
+                testCase.verifyNotEqual(x.Color, y.Color, "one run: a color per variable");
+                p.clickAt(0.4, -0.1);
+                drawnow;
+                x = flip(findobj(ax, "Tag", "pc-time-series", "-and", "UserData", "x"));
+                y = flip(findobj(ax, "Tag", "pc-time-series", "-and", "UserData", "y"));
+                testCase.assertNumElements(x, 2);
+                lines = flip(findobj(p.Axes, "Tag", "pc-trajectory"));
+                testCase.assertNumElements(lines, 2);
+                for i = 1:2
+                    testCase.verifyEqual(x(i).Color, lines(i).Color, "run " + i);
+                    testCase.verifyEqual(y(i).Color, lines(i).Color, "run " + i);
+                end
+                testCase.verifyNotEqual(x(1).Color, x(2).Color);
+                testCase.verifyTrue(string(x(1).LineStyle) ~= string(y(1).LineStyle) ...
+                    || string(x(1).Marker) ~= string(y(1).Marker), "variables differ");
+                testCase.verifySubstring(string(ax.Legend.Title.String), "one per run");
+                testCase.verifySubstring(string(testCase.one(st, "pc-color-line").Text), "run");
+            end
+        end
     end
 end

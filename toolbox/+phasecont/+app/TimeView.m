@@ -12,6 +12,11 @@ classdef TimeView < handle
     % UserData), pc-time-stop (the end of a run that stopped early),
     % pc-time-key (the lines of the legend) and pc-time-empty.
 
+    properties (Constant, Access = private)
+        % With two or more runs the variables differ by these.
+        RunStyles = ["-" "--" ":" "-."]
+    end
+
     properties (Access = private)
         Plane
         Tab
@@ -83,8 +88,11 @@ classdef TimeView < handle
             grid(ax, "on");
             keys = flip(findobj(ax, "Tag", "pc-time-key"));
             if ~isempty(keys)
-                legend(ax, keys, {keys.DisplayName}, Location = "northoutside", ...
+                lg = legend(ax, keys, {keys.DisplayName}, Location = "northoutside", ...
                     Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
+                if ~isempty(src.Legend)
+                    lg.Title.String = src.Legend.Title.String;
+                end
             end
             hold(ax, "off");
         end
@@ -98,6 +106,15 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function [mark, size] = runMark(~, j)
+            % The marker of the J-th variable of a map with two or more runs.
+            marks = ["." "o" "+" "*"];
+            sizes = [9 4 5 5];
+            n = 1 + mod(j - 1, numel(marks));
+            mark = marks(n);
+            size = sizes(n);
+        end
+
         function build(obj)
             if isfield(obj.Ui, "Axes") && isvalid(obj.Ui.Axes)
                 return
@@ -147,7 +164,11 @@ classdef TimeView < handle
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));
             delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty)$"));
-            obj.drawKey(vars, at);
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            % With two or more runs the color says which run, the line
+            % style which variable.
+            several = numel(runs) > 1;
+            obj.drawKey(vars, at, several);
             xlabel(ax, "t");
             if m.IsMap
                 xlabel(ax, "n");
@@ -160,18 +181,32 @@ classdef TimeView < handle
             % A zoom or pan fixes the limits; new runs are shown whole.
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
-            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             colors = ax.ColorOrder;
             stopped = 0;
             for k = 1:numel(runs)
                 tr = runs{k};
                 stopped = stopped + (tr.Stop ~= "End");
-                for i = at
+                if several
+                    own = p.runColor(tr);
+                    if isempty(own)
+                        own = colors(mod(k - 1, size(colors, 1)) + 1, :);
+                    end
+                end
+                for j = 1:numel(at)
+                    i = at(j);
                     color = colors(mod(i - 1, size(colors, 1)) + 1, :);
+                    if several
+                        color = own;
+                    end
                     h = line(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
                         UserData = vars(i), PickableParts = "none");
                     if m.IsMap
                         set(h, LineStyle = "none", Marker = ".", MarkerSize = 9);
+                        if several
+                            [h.Marker, h.MarkerSize] = obj.runMark(j);
+                        end
+                    elseif several
+                        h.LineStyle = obj.RunStyles(1 + mod(j - 1, numel(obj.RunStyles)));
                     end
                     if tr.Stop ~= "End"
                         line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
@@ -272,17 +307,22 @@ classdef TimeView < handle
             end
         end
 
-        function drawKey(obj, vars, at)
-            % The legend, one entry per chosen variable. It is made again
-            % only when the choice changes, since a drag redraws often.
+        function drawKey(obj, vars, at, several)
+            % The legend, one entry per chosen variable: its color with one
+            % run, its line style with more. It is made again only when the
+            % choice changes, since a drag redraws often.
             ax = obj.Ui.Axes;
             have = flip(findobj(ax, "Tag", "pc-time-key"));
             colors = ax.ColorOrder;
             % The colors change with the theme.
             wanted = colors(mod(at - 1, size(colors, 1)) + 1, :);
+            if several
+                wanted = repmat(ax.XColor, numel(at), 1);
+            end
             if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at)) ...
                     && isequal(reshape(arrayfun(@(h) h.Color, have, UniformOutput = false), [], 1), ...
-                    num2cell(wanted, 2))
+                    num2cell(wanted, 2)) ...
+                    && all(arrayfun(@(h) isequal(h.UserData, several), have))
                 return
             end
             legend(ax, "off");
@@ -292,13 +332,22 @@ classdef TimeView < handle
             end
             keys = gobjects(1, numel(at));
             for k = 1:numel(at)
-                color = colors(mod(at(k) - 1, size(colors, 1)) + 1, :);
+                color = wanted(k, :);
                 keys(k) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
-                    DisplayName = char(vars(at(k))), Tag = "pc-time-key");
+                    DisplayName = char(vars(at(k))), Tag = "pc-time-key", UserData = several);
+                if several && obj.Plane.Model.IsMap
+                    keys(k).LineStyle = "none";
+                    [keys(k).Marker, keys(k).MarkerSize] = obj.runMark(k);
+                elseif several
+                    keys(k).LineStyle = obj.RunStyles(1 + mod(k - 1, numel(obj.RunStyles)));
+                end
             end
             % Above the axes, so it never covers a run.
-            legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
+            lg = legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
                 Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
+            if several
+                lg.Title.String = "Color: one per run, as in the plane";
+            end
         end
     end
 end

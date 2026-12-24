@@ -1866,6 +1866,9 @@ classdef PhasePlane < handle
                     what = "n";
                 end
                 parts = "Each variable against " + what + ".";
+                if nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items)) > 1
+                    parts = ["Color: one per run, as in the plane." "Line style: one per variable."];
+                end
                 return
             end
             parts = strings(1, 0);
@@ -4257,6 +4260,20 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            app.drawShapes(it);
+            if isa(it, "phasecont.Trajectory")
+                % The Time tab gives a run the color it has here: each new
+                % line of a run keeps the run.
+                for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
+                    if ~isappdata(h, "pcRun")
+                        setappdata(h, "pcRun", it);
+                    end
+                end
+            end
+        end
+
+        function drawShapes(app, it)
+            % The lines of one item of Items.
             ax = app.Axes;
             if isa(it, "phasecont.Trajectory") && app.View == "cobweb"
                 % The staircase and the start marker, styled as
@@ -6578,6 +6595,19 @@ classdef PhasePlane < handle
             w = app.Pan.Window;
             app.Axes.XLim = w(1:2) - shift(1);
             app.Axes.YLim = w(3:4) - shift(2);
+        end
+
+        function color = runColor(app, tr)
+            % The color of the run TR in the plane, or [] when it is not
+            % drawn there.
+            color = [];
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
+                run = getappdata(h, "pcRun");
+                if ~isempty(run) && run == tr
+                    color = h.Color;
+                    return
+                end
+            end
         end
 
         function lines = popTitle(app)
