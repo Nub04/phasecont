@@ -181,7 +181,8 @@ pub(crate) fn without_zero(eigs: &[(f64, f64)]) -> Vec<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{without_real_zero_sums, without_zero};
+    use super::without_real_zero_sums;
+    use super::without_zero;
     use crate::tests_fn::critical_pair;
     use crate::{HopfZero, classify_h_zero};
 

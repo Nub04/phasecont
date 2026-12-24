@@ -201,6 +201,13 @@ pub trait Problem {
         Ok(false)
     }
 
+    /// Whether a turned step without a special point is looked at for a jump onto another
+    /// branch (`branch_point_between`). The default is false: the step is then not taken back.
+    #[doc(hidden)]
+    fn checks_other_branch(&self) -> bool {
+        false
+    }
+
     /// Whether two branches cross within `reach` of the middle of the step from `from` to
     /// `to`, so that the PALC loop can take a shorter step where that step does not lead back
     /// to `from`. The default is false. An error is a cancel or a recursion cap error.

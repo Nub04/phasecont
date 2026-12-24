@@ -610,6 +610,7 @@ fn broken_step(
     // A step over a branch point onto the other branch keeps the sign of every test.
     let (from, to) = (&points[k - 1], &points[k]);
     if found.is_empty()
+        && p.checks_other_branch()
         && dot(&from.tangent, &to.tangent) < TURN_COS
         && !leads_back(p, from, to, opts, cancel)?
         && p.branch_point_between(from, to, h, opts, cancel)
@@ -1027,4 +1028,44 @@ pub(crate) fn run_branch(
         stop,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod other_branch_tests {
+    use super::*;
+
+    /// A curve problem, which has no check for a step onto another branch.
+    struct Curve;
+
+    impl Problem for Curve {
+        fn dim(&self) -> usize {
+            1
+        }
+        fn residual(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            panic!("a step was taken back where nothing is asked about another branch");
+        }
+        fn jacobian(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            panic!("a step was taken back where nothing is asked about another branch");
+        }
+    }
+
+    #[test]
+    fn a_problem_without_the_check_does_not_take_a_turned_step_back() {
+        let point = |u: f64, alpha: f64, tangent: [f64; 2]| Point {
+            u: vec![u],
+            alpha,
+            tangent: tangent.to_vec(),
+            eigenvalues: Vec::new(),
+            tests: [1.0; 3],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        // The tangent turns by 90 degrees and no test changes its sign.
+        let points = [point(0.0, 0.0, [1.0, 0.0]), point(0.1, 0.0, [0.0, 1.0])];
+        let cancel = AtomicBool::new(false);
+        let broken = broken_step(&mut Curve, &points, &[], 0.1, &Options::default(), &cancel);
+        assert!(matches!(broken, Ok(false)));
+    }
 }
