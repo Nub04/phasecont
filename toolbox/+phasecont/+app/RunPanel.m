@@ -476,7 +476,8 @@ classdef RunPanel < handle
             if curve
                 if obj.Free2 == ""
                     error("phasecont:app:badOption", ...
-                        "A %s curve needs two free parameters. Pick the second one in Free 2.", type);
+                        "%s %s curve needs two free parameters. Pick the second one in Free 2.", ...
+                        article(type), type);
                 end
                 if obj.Free2 == obj.Free
                     error("phasecont:app:badOption", "Free and Free 2 must be different parameters.");
@@ -493,7 +494,13 @@ classdef RunPanel < handle
                     error("phasecont:app:badOption", ...
                         "Enter both bounds, From and To, or neither.");
                 end
-                args = [args, {"Bounds", [obj.number(lo, "From") obj.number(hi, "To")]}];
+                bounds = [obj.number(lo, "From") obj.number(hi, "To")];
+                if bounds(1) >= bounds(2)
+                    error("phasecont:model:badOption", ...
+                        "From must be smaller than To, but From is %.15g and To is %.15g.", ...
+                        bounds(1), bounds(2));
+                end
+                args = [args, {"Bounds", bounds}];
             end
             steps = strtrim(string(obj.Ui.Steps.Value));
             if steps ~= ""
@@ -1042,6 +1049,17 @@ classdef RunPanel < handle
             % INRUNTAB true the advice names the boxes of the Run tab.
             said = string(err.message);
             text = "";
+            option = regexp(said, "^Invalid argument name '(\w+)'", "tokens", "once");
+            if ~isempty(option)
+                % MATLAB lists every option of the function after this.
+                text = "More has no option named " + option(1) ...
+                    + ". Check the name; H0, Hmax, MaxNewton and TolF are some of them.";
+                return
+            elseif contains(said, "delay time, so bounds")
+                text = "The free parameter is a delay time: set From to a number above 0, " ...
+                    + "and To above From.";
+                return
+            end
             switch string(err.identifier)
                 case "phasecont:engine:numeric"
                     if contains(said, "singular matrix")
@@ -1422,8 +1440,9 @@ classdef RunPanel < handle
                     hint = "an H label";
                 case {"LP", "H", "LPC", "PD", "NS"}
                     need = obj.Type;
-                    what = sprintf("A %s curve starts at a %s point", obj.Type, obj.Type);
-                    hint = "a " + obj.Type + " label";
+                    what = sprintf("%s %s curve starts at %s %s point", article(obj.Type), ...
+                        obj.Type, lower(article(obj.Type)), obj.Type);
+                    hint = lower(article(obj.Type)) + " " + obj.Type + " label";
                 otherwise
                     return
             end
@@ -2841,6 +2860,14 @@ parts = string(regexp(char(text), '[^\s\[\],;]+', 'match'));
 x = str2double(parts);
 isNumber = imag(x) == 0 & (~isnan(x) | lower(parts) == "nan");
 x = real(x);
+end
+
+function text = article(type)
+% "A" or "An" before the name of a Type of run, as it is read aloud.
+text = "A";
+if any(type == ["H" "LP" "LPC" "NS"])
+    text = "An";
+end
 end
 
 function lim = padRange(lo, hi, below, above)
