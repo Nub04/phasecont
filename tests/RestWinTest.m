@@ -85,6 +85,18 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "1 points"), st.Status);
         end
 
+        % ---- the T box of the Ensemble tab ----
+
+        function theEnsembleReadsTotalAsThePlaneDoes(testCase)
+            % XPPAUT reads every name that starts with total as total. An
+            % unusable one leaves T empty in both.
+            st = testCase.open("@ totaltime=abc" + newline + "x'=-x" + newline + "done" + newline);
+            testCase.verifyEmpty(st.Plane.T);
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "");
+            st = testCase.open("@ totaltime=30" + newline + "x'=-x" + newline + "done" + newline);
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "30");
+        end
+
     end
 end
 

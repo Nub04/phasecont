@@ -7528,17 +7528,8 @@ h = max(minimum, 17 * n + 6);
 end
 
 function [key, value] = totalOption(o)
-% The name and the value of the @ option in O that gives total; "" when none
-% does. XPPAUT reads every name that starts with total as total, and the last
-% one wins.
-key = "";
-value = "";
-names = fieldnames(o);
-at = find(startsWith(names, "total"), 1, "last");
-if ~isempty(at)
-    key = string(names{at});
-    value = o.(names{at});
-end
+% The rule of phasecont.internal.totalOption, which the Ensemble tab reads too.
+[key, value] = phasecont.internal.totalOption(o);
 end
 
 function v = getfield_(s, key, default)
