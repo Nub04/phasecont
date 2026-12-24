@@ -72,7 +72,7 @@ The first word of a line decides what the line is.
 | Inline table | `table h % 101 0 6.283 sin(t)` | tabulated function | full |
 | File table | `table h data.tab` | tabulated function | unsupported, warning |
 | Options | `@ total=100,dt=.05` | numerical options | full |
-| Include | `#include other.ode` | include a file | full |
+| Include | `#include other.ode` | include a file | full; the MATLAB toolbox refuses it |
 | Set | `set low {a=1,b=2}` | named parameter set | read and written back; no command applies a set |
 | Only | `only x,y` | output columns | full ([The `only` list](#the-only-list)) |
 | Global flag | `global 1 x-1 {x=0}` | event | simulation only |
@@ -165,6 +165,7 @@ These rules fix what the parser does where the manual is silent. Each rule says 
   - `#include file` includes a file (manual).
   - An included file must be a regular file once links are followed. A named pipe, a device or a folder is refused with ODE0060 before it is opened, since a pipe blocks in the open itself and a device can read without end (PhaseCont choice; tested on Unix only). The file the user names as the top file is not checked.
   - Only lower-case `#include` followed by a blank is an include; `#includes` and `#INCLUDE` are comments, and so is `#done` (PhaseCont choice).
+  - An include path longer than 32767 bytes on Windows, or 4096 bytes on Linux and macOS, is refused, and the message prints only its start.
   - A blank followed by `#` starts a trailing comment, which is an error with a fix-it that deletes it: XPPAUT does not load the file when a comment follows the name (measured: probe `include-comment`). The include is still resolved, so the user sees one error and not a list of undefined names (PhaseCont choice).
   - Quotes around the name (`"inc.ode"` or `'inc.ode'`) are an error with a fix-it that removes them: XPPAUT 8.0 does not load the file, since the quotes become part of the name (measured: probe `include-quotes`). The name without quotes is still resolved (PhaseCont choice). An empty or blank name in quotes (`#include ""`, `#include " "`) is a malformed statement (ODE0020) with no fix-it, and nothing is loaded (PhaseCont choice).
 

@@ -5,7 +5,8 @@ function tr = simulate(m, x0, tspan, options)
 %   a state vector or a phasecont.Point. T1 < T0 integrates backward. The
 %   call blocks while the engine runs and polls it (first after 1 ms, then at
 %   growing intervals up to 50 ms). Ctrl+C cancels the run and returns
-%   nothing.
+%   nothing. simulate is for ODE models and maps: a delay model raises
+%   phasecont:engine:badArg.
 %
 %   A delay model (M.IsDelay is true) is refused with
 %   phasecont:engine:badArg.

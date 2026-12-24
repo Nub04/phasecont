@@ -36,11 +36,14 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 Single precision integrates between the times rounded to
 %                 single, and R.Times holds them as given; a run where the
 %                 rounding moves t0 or an output time by more than 1/1000 of
-%                 t1 - t0 is refused.
+%                 t1 - t0 is refused; use "double", or, when t0 is not 0, a
+%                 time that starts at 0.
 %     Rtol, Atol  tolerances of the Dormand-Prince 5(4) method with one step
 %                 size per trajectory, or
 %     Dt          step length of the fixed-step Runge-Kutta 4 method.
-%                 Give Rtol and Atol, or Dt, not both.
+%                 Give Rtol and Atol, or Dt, not both. Between two output
+%                 times it takes the fewest equal steps that are not longer
+%                 than Dt.
 %   A relative tolerance below what the precision resolves, which is about
 %   1.6e-6 in single, 3e-15 in double (13 times 2^-23 and 13 times 2.3e-16),
 %   raises phasecont:ensemble:toleranceTooTight. It is never changed for you.
@@ -67,7 +70,11 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
 %                 cap. The default is no cap, and for a model that uses t
 %                 (TSPAN(end) - TSPAN(1))/2000, so that a short pulse is not
-%                 stepped over, as in phasecont.simulate
+%                 stepped over, as in phasecont.simulate. A member can end
+%                 "notFinite" at t0 where only the trial point of the
+%                 automatic first step gives Inf or NaN: simulate tries a
+%                 shorter first step there, and ensemble does not. Give a
+%                 smaller Hmax, or use Dt.
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
 %                 Status "maxSteps". With Dt the number of steps is known
@@ -76,7 +83,8 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 MaxStep is not an option
 %     Bounds      positive; a trajectory stops with Status "bounds" when a
 %                 state passes this size in absolute value. Inf turns the test
-%                 off (default)
+%                 off (default). A trajectory that starts outside Bounds has
+%                 Status "bounds" at t0.
 %     FastMath    false (default) or true. true lets the CUDA compiler use
 %                 fused multiply-add, which runs double precision faster on
 %                 some GPUs. It works only with Backend "cuda" and Precision

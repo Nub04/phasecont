@@ -27,6 +27,9 @@ function pt = equilibrium(m, x0, options)
 %              from 1 to 1e6 (default 1); an ODE or delay model refuses it
 %              with phasecont:model:badOption
 %
+%   equilibrium is for ODE models and maps: a delay model raises
+%   phasecont:engine:badArg. Use phasecont.continuation with Roots for it.
+%
 %   If Newton's method does not converge, the call raises the engine error
 %   phasecont:engine:numeric.
 arguments

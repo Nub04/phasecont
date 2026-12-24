@@ -75,6 +75,9 @@ function [pts, raw] = equilibria(m, X0, options)
 %               smaller Tol and MergeTol.
 %     Params, MaxIter, Tol, Iterate  as in phasecont.equilibrium
 %
+%   equilibria is for ODE models and maps: a delay model raises
+%   phasecont:engine:badArg.
+%
 %   See also phasecont.equilibrium.
 arguments
     m (1,1) phasecont.Model
