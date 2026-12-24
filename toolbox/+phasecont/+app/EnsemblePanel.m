@@ -402,6 +402,10 @@ classdef EnsemblePanel < handle
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
             m = obj.Model;
+            if m.IsDelay
+                error("phasecont:app:badOption", ...
+                    "The Ensemble tab does not run delay models. Start runs in the Run tab.");
+            end
             % A T the panel filled in is the plane's, also when the plane took
             % another one since.
             obj.refreshT();

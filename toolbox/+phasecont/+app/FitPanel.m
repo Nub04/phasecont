@@ -322,6 +322,11 @@ classdef FitPanel < handle
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
             m = obj.Model;
+            if m.IsDelay
+                error("phasecont:app:badOption", ...
+                    "The Fit tab does not run delay models. Start runs in the Run tab.");
+            end
+            obj.refreshX0();
             obj.requireInputs();
             [t, Y] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
             fitNames = names(obj.Ui.Fit.Value);
