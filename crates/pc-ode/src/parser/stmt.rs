@@ -1942,13 +1942,20 @@ impl StmtParser<'_> {
             let spaced = blank(name.span.end(), eq.start()) || blank(eq.end(), value_span.start());
             if spaced {
                 let gap = self.span(name.span.end(), value_span.start());
-                let message = format!(
-                    "XPPAUT 8.5.2 ignores option `{}` because of the blanks around `=`; write \
-                     `{}={}`",
-                    clip(&name.text),
-                    clip(&name.text),
-                    clip(&value)
-                );
+                let (name_text, value_text) = (clip(&name.text), clip(&value));
+                // XPPAUT 8.5.2 cuts the line at blanks and not at tabs, so with
+                // tabs alone it reads the whole entry as one word (measured).
+                let message = if self.src(gap).contains(' ') {
+                    format!(
+                        "XPPAUT 8.5.2 ignores option `{name_text}` because of the blanks around \
+                         `=`; write `{name_text}={value_text}`"
+                    )
+                } else {
+                    format!(
+                        "PhaseCont ignores option `{name_text}` because of the tab next to `=`, \
+                         and XPPAUT 8.5.2 can still read it; write `{name_text}={value_text}`"
+                    )
+                };
                 let fix = FixIt {
                     span: gap,
                     replacement: "=".to_string(),

@@ -2136,3 +2136,31 @@ fn a_refused_option_with_an_equals_says_what_to_write() {
     assert!(message.contains("`dt=value`"), "{message}");
     assert!(!message.contains("expected `=`"), "{message}");
 }
+
+#[test]
+fn a_tab_next_to_equals_is_not_said_to_be_ignored_by_xppaut() {
+    // XPPAUT 8.5.2 cuts an `@` line at blanks and commas, not at tabs, and
+    // applies `total=2` in each of these (measured 2026-12-24).
+    let message = |text: &str| {
+        parse_all(text)
+            .1
+            .iter()
+            .find(|d| d.code == SPACED_OPTION)
+            .map(|d| d.message.clone())
+            .unwrap_or_else(|| panic!("{text:?}: no ODE0025"))
+    };
+    for text in ["@ total\t=2", "@ total=\t2", "@ total\t=\t2"] {
+        assert_eq!(
+            message(text),
+            "PhaseCont ignores option `total` because of the tab next to `=`, and XPPAUT \
+             8.5.2 can still read it; write `total=2`",
+            "{text:?}"
+        );
+    }
+    for text in ["@ total =2", "@ total= 2", "@ total \t=2"] {
+        assert!(
+            message(text).starts_with("XPPAUT 8.5.2 ignores option `total`"),
+            "{text:?}"
+        );
+    }
+}
