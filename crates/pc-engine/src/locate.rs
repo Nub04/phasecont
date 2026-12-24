@@ -31,10 +31,15 @@ const POLE_TOL: f64 = 1e-2;
 /// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.
 const ROUND_END: f64 = 1e-10;
 
+/// The values around a rounding-level one must be larger than this. A test that is zero along
+/// the whole curve leaves rounding noise at every point (1e-18 on the Lotka-Volterra line of
+/// centres), and one of those values far below the others is no point.
+const TEST_FLOOR: f64 = 1e-12;
+
 /// Whether `x` is at rounding level against `other` and against `before`, where that is a
 /// number.
 fn at_rounding(x: f64, other: f64, before: f64) -> bool {
-    let small = |y: f64| x.abs() <= ROUND_END * y.abs();
+    let small = |y: f64| y.abs() > TEST_FLOOR && x.abs() <= ROUND_END * y.abs();
     small(other) && (before.is_nan() || small(before))
 }
 
@@ -2048,6 +2053,15 @@ mod rounding_end_tests {
         let w = step(A_END, &pts, &mut sp);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(found(&sp), [(1, 0.0)]);
+    }
+
+    #[test]
+    fn a_test_of_rounding_size_all_along_gives_no_point() {
+        // Every value is noise, and one is far below the others.
+        let pts = [pt(-0.05, -1e-18), pt(0.0, -2e-18), pt(0.05, 1e-35)];
+        let mut sp = Vec::new();
+        step(B_END, &pts, &mut sp);
+        assert!(sp.is_empty(), "{:?}", found(&sp));
     }
 
     #[test]
