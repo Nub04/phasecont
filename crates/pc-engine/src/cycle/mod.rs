@@ -24,6 +24,7 @@ pub(crate) use codim2::{
     pair_factors, pair_product, pair_product_scaled, remove_nearest, rest_product,
     rest_product_scaled, shifted_product, shifted_product_scaled, split_factors, times_two_500,
 };
+pub(crate) use continuation::zero_amplitude_warning;
 pub use continuation::{CycleStart, HopfStart, PdStart, continue_cycle};
 pub use curve::CycleCurveStart;
 pub use hom::{HOM_CURVE_LABELS, HomProblem, HomStart, HomStartKind, continue_hom_curve};
@@ -38,5 +39,5 @@ pub use normal::{
 };
 pub use ns::{NsProblem, continue_ns_curve};
 pub use pd::{PdProblem, continue_pd_curve};
+pub(crate) use problem::{CROSSED, mean_free_product, passed_through_zero, phase_row, try_zeros};
 pub use problem::{CYCLE_LABELS, CycleProblem, CycleSetup, PeriodicOrbit, periodic_orbit};
-pub(crate) use problem::{phase_row, try_zeros};

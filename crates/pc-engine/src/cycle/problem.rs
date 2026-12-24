@@ -177,7 +177,7 @@ pub(super) const ENDS_AT_ZERO: u8 = 1;
 pub(super) const GATE: u8 = 2;
 /// `CycleProblem::modes`: a corrector was refused because its orbit had passed through
 /// zero amplitude, and no accepted orbit has grown since.
-pub(super) const CROSSED: u8 = 4;
+pub(crate) const CROSSED: u8 = 4;
 /// The multipliers of a point are used when one of them is within this of 1, the one
 /// multiplier whose value is known. A planar cycle also needs the other one this close,
 /// relative to max(1, D), to D, the determinant by Liouville's formula.
@@ -894,27 +894,8 @@ impl<'a> CycleProblem<'a> {
         }
     }
 
-    /// The integral of <a - mean a, b - mean b> over [0, 1] for the orbits in `a` and `b`,
-    /// with the base points weighted by their share of the mesh. Between an orbit and the
-    /// last accepted one it is negative when the amplitude went through zero and the orbit
-    /// came out half a period later.
     fn mean_free_product(&self, a: &[f64], b: &[f64]) -> f64 {
-        let (n, m) = (self.model.n(), self.basis.m());
-        let mut total = 0.0;
-        for c in 0..n {
-            let (mut uv, mut u, mut v) = (0.0, 0.0, 0.0);
-            for j in 0..self.ntst {
-                let w = (self.mesh[j + 1] - self.mesh[j]) / m as f64;
-                for l in 0..m {
-                    let q = (j * m + l) * n + c;
-                    uv += w * a[q] * b[q];
-                    u += w * a[q];
-                    v += w * b[q];
-                }
-            }
-            total += uv - u * v;
-        }
-        total
+        mean_free_product(self.model.n(), self.basis.m(), &self.mesh, a, b)
     }
 
     /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
@@ -1125,11 +1106,10 @@ impl Problem for CycleProblem<'_> {
         }
         let dot: f64 = self.phase.iter().zip(x).map(|(a, b)| a * b).sum();
         out[top + n] = dot - self.phase0;
-        if !self.last.is_empty() && self.mean_free_product(x, &self.last) < 0.0 {
+        let (n, m) = (self.model.n(), self.basis.m());
+        if let Some(e) = passed_through_zero(n, m, &self.mesh, x, &self.last) {
             self.modes |= CROSSED;
-            return Err(EngineError::NotFinite(
-                "the orbit passed through zero amplitude".into(),
-            ));
+            return Err(e);
         }
         Ok(())
     }
@@ -1316,6 +1296,42 @@ impl Problem for CycleProblem<'_> {
         self.condensed = true;
         Ok(f64::NAN)
     }
+}
+
+/// The integral of <a - mean a, b - mean b> over [0, 1] for the orbits in `a` and `b`, `n`
+/// states at the `m` points of each interval of `mesh`, with the base points weighted by their
+/// share of the mesh. Between an orbit and the last accepted one it is negative when the
+/// amplitude went through zero and the orbit came out half a period later.
+pub(crate) fn mean_free_product(n: usize, m: usize, mesh: &[f64], a: &[f64], b: &[f64]) -> f64 {
+    let mut total = 0.0;
+    for c in 0..n {
+        let (mut uv, mut u, mut v) = (0.0, 0.0, 0.0);
+        for j in 0..mesh.len() - 1 {
+            let w = (mesh[j + 1] - mesh[j]) / m as f64;
+            for l in 0..m {
+                let q = (j * m + l) * n + c;
+                uv += w * a[q] * b[q];
+                u += w * a[q];
+                v += w * b[q];
+            }
+        }
+        total += uv - u * v;
+    }
+    total
+}
+
+/// The error of a trial orbit `x` whose amplitude went through zero since the accepted orbit
+/// `last`, as at a Hopf point where the branch ends; `None` when it did not, and when there is
+/// no accepted orbit yet. The unknowns after the orbit in `x` are not read.
+pub(crate) fn passed_through_zero(
+    n: usize,
+    m: usize,
+    mesh: &[f64],
+    x: &[f64],
+    last: &[f64],
+) -> Option<EngineError> {
+    (!last.is_empty() && mean_free_product(n, m, mesh, x, last) < 0.0)
+        .then(|| EngineError::NotFinite("the orbit passed through zero amplitude".into()))
 }
 
 /// Names of the cycle test functions, in the order of `Point::codim2` on a cycle branch.

@@ -21,9 +21,9 @@ use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, summarize};
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
-    CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
-    nearest_pair_is_complex, new_mesh, nontrivial, pair_product, phase_row, shifted_product,
-    try_zeros,
+    CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
+    mean_free_product, nearest_pair_is_complex, new_mesh, nontrivial, pair_product,
+    passed_through_zero, phase_row, shifted_product, try_zeros, zero_amplitude_warning,
 };
 use crate::ep::rounding_warning;
 use crate::error::EngineError;
@@ -219,6 +219,12 @@ struct DdeCycleProblem<'a> {
     /// Accepted points since the last adaptation, and whether the current point adapted.
     since: usize,
     adapted_here: bool,
+    /// The orbit of the last accepted point of a run, on the present mesh; empty before the
+    /// first one, so the corrector of a single orbit is not judged by it.
+    last: Vec<f64>,
+    /// `CROSSED` once a corrector was refused because its orbit had passed through zero
+    /// amplitude and no accepted orbit has grown since (`zero_amplitude_warning`).
+    modes: u8,
 }
 
 /// The interval of `mesh` that holds `sp` in `[0, 1]` and the position of `sp` in it, in
@@ -261,7 +267,19 @@ impl<'a> DdeCycleProblem<'a> {
             bpc: false,
             since: 0,
             adapted_here: false,
+            last: Vec::new(),
+            modes: 0,
         })
+    }
+
+    fn keep_last(&mut self, x: &[f64]) {
+        self.last.clear();
+        self.last.extend_from_slice(&x[..self.dim - 2]);
+    }
+
+    /// The mean-free product of two orbits on the present mesh.
+    fn product(&self, a: &[f64], b: &[f64]) -> f64 {
+        mean_free_product(self.n, self.basis.m(), &self.mesh, a, b)
     }
 
     /// Re-references the phase row to the profile in `x`. A profile whose row is zero or not
@@ -471,7 +489,15 @@ impl Problem for DdeCycleProblem<'_> {
     }
 
     fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
-        self.fill(x, Some(out), None)
+        self.fill(x, Some(out), None)?;
+        // As for the cycles of an ODE: an orbit on the other side of zero amplitude is the
+        // same family half a period later, so the branch ends before it.
+        let m = self.basis.m();
+        if let Some(e) = passed_through_zero(self.n, m, &self.mesh, x, &self.last) {
+            self.modes |= CROSSED;
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
@@ -579,6 +605,11 @@ impl Problem for DdeCycleProblem<'_> {
     /// finite keeps the old reference.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         self.set_phase_reference(x);
+        // A branch that moves away from zero again has not ended there.
+        if !self.last.is_empty() && self.product(x, x) > self.product(&self.last, &self.last) {
+            self.modes &= !CROSSED;
+        }
+        self.keep_last(x);
         Ok(())
     }
 
@@ -635,6 +666,9 @@ impl Problem for DdeCycleProblem<'_> {
         v.iter_mut().for_each(|t| *t /= len);
         self.set_mesh(new);
         self.set_phase_reference(x);
+        if !self.last.is_empty() {
+            self.keep_last(x);
+        }
         true
     }
 }
@@ -1162,6 +1196,7 @@ fn continue_cycle_on(
     x0.push(first.period);
     x0.push(first.alpha);
     let mut branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    zero_amplitude_warning(&mut branch, p.modes);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
@@ -1362,6 +1397,7 @@ pub fn continue_cycle_switch(
         cancel,
         &mut |_| {},
     )?;
+    zero_amplitude_warning(&mut branch, p.modes);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }
