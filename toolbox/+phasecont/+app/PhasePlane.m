@@ -288,6 +288,9 @@ classdef PhasePlane < handle
         % Called after each solve of rerunItems, where a callback of the
         % window can run; for the tests of an edit that comes in there.
         RerunHook = []
+        % Called after the solve of a click run, where a callback of the
+        % window can run; for the tests of a change that comes in there.
+        ClickHook = []
         % Seconds one step of a slider drag may spend computing
         % trajectories. The rest are computed when the slider is let go.
         DragBudget (1,1) double = 0.08
@@ -635,7 +638,9 @@ classdef PhasePlane < handle
             else
                 tr = app.integrateFrom(x0);
             end
-            app.appendReadout([double(x) double(y) double(z)]);
+            if isvalid(app) && ~isempty(tr)
+                app.appendReadout([double(x) double(y) double(z)]);
+            end
         end
 
         function tr = clickRay(app, cp)
@@ -729,7 +734,9 @@ classdef PhasePlane < handle
                 return
             end
             tr = app.integrateFrom(app.startState(x, y));
-            app.appendReadout(app.clickPoint(x, y));
+            if isvalid(app) && ~isempty(tr)
+                app.appendReadout(app.clickPoint(x, y));
+            end
         end
 
         function pt = findEquilibrium(app, x, y)
@@ -1325,6 +1332,10 @@ classdef PhasePlane < handle
                 try
                     tr = app.runInitial();
                     if ~isvalid(app)
+                        return
+                    end
+                    if isempty(tr)
+                        % Dropped: a change came in during the solve.
                         return
                     end
                     app.OpeningRuns = num2cell(tr);
@@ -2018,10 +2029,20 @@ classdef PhasePlane < handle
                 error("phasecont:app:missingTime", ...
                     "Enter the integration length T first.");
             end
+            mine = app.Generation;
+            m = app.Model;
+            p = app.Params;
             tr = app.solveRuns(x0, T);
+            if isvalid(app) && ~isempty(app.ClickHook)
+                app.ClickHook();
+            end
             % A callback of the solve can close the window or take another
             % model, and then there is no plane to draw on.
             if ~isvalid(app)
+                return
+            end
+            if app.overtaken(mine, m, p)
+                tr = tr([]);
                 return
             end
             msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
@@ -2123,9 +2144,19 @@ classdef PhasePlane < handle
             ws = [warning("off", "phasecont:simulate:stoppedEarly"), ...
                 warning("off", "phasecont:simulate:ignoredOption")];
             restore = onCleanup(@() warning(ws));
+            mine = app.Generation;
+            m = app.Model;
+            p = app.Params;
             tr = phasecont.simulate(app.Model, x0, [0 N], Params = app.Params);
             clear restore
+            if isvalid(app) && ~isempty(app.ClickHook)
+                app.ClickHook();
+            end
             if ~isvalid(app)
+                return
+            end
+            if app.overtaken(mine, m, p)
+                tr = tr([]);
                 return
             end
             app.Items{end+1} = tr;
@@ -2139,6 +2170,17 @@ classdef PhasePlane < handle
                 msg = msg + sprintf(" Stopped early at n = %d (%s).", tr.T(end), tr.Stop);
             end
             app.setStatus(msg);
+        end
+
+        function tf = overtaken(app, mine, m, p)
+            % True when a callback changed the plane while a click run was
+            % computed: the run belongs to what was there before and is not
+            % drawn.
+            tf = app.Generation ~= mine || app.Model ~= m || ~isequal(app.Params, p);
+            if tf
+                app.setStatus(strip(app.Status + " The run was not drawn, because " ...
+                    + "the plane changed while it was computed. Start it again."));
+            end
         end
 
         function pt = fixedPointFrom(app, x, y)
@@ -4963,7 +5005,7 @@ classdef PhasePlane < handle
             else
                 tr = app.integrateFrom(x0);
             end
-            if isvalid(app)
+            if isvalid(app) && ~isempty(tr)
                 app.InitialRuns = num2cell(tr);
             end
         end
@@ -5024,8 +5066,14 @@ classdef PhasePlane < handle
                 end
                 said(end+1) = what + " until " + strjoin(m.Variables(off), ", ") + verb;
             end
+            mine = app.Generation;
+            model = app.Model;
             [ran, why] = app.openingRun();
             if ~isvalid(app)
+                return
+            end
+            if app.Generation ~= mine || app.Model ~= model
+                % A change came in during the run; its status stays.
                 return
             end
             if ~ran
@@ -5267,7 +5315,7 @@ classdef PhasePlane < handle
                 if ran
                     app.setStatus("The model is updated. " + app.Status);
                 else
-                    app.setStatus(app.Status + " " + why);
+                    app.setStatus(strip(app.Status + " " + why));
                 end
             end
             if restart

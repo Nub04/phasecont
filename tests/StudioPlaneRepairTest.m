@@ -185,6 +185,41 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.selected(st), "2D");
         end
 
+        % ---- a run that is computed while the plane changes ----
+
+        function aParameterEditDuringAClickRunLeavesNoOldRun(testCase)
+            [st, p] = testCase.open(testCase.Decay);
+            p.clickAt(1, 1);
+            p.ClickHook = @() testCase.duringRun(p, @() testCase.editParam(st, 1, -2));
+            tr = p.clickAt(0.5, 0.5);
+            testCase.verifyEmpty(tr);
+            testCase.verifyEqual(p.Params, -2);
+            r = testCase.runs(p);
+            testCase.verifyNumElements(r, 1);
+            testCase.verifyTrue(all(cellfun(@(c) c.P == -2, r)));
+            testCase.verifySubstring(p.Status, "was not drawn");
+        end
+
+        function aClearDuringAClickRunLeavesThePlaneEmpty(testCase)
+            [~, p] = testCase.open(testCase.Decay);
+            p.ClickHook = @() testCase.duringRun(p, @() p.clear());
+            p.clickAt(0.5, 0.5);
+            testCase.verifyEmpty(p.Items);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-trajectory"));
+            testCase.verifySubstring(p.Status, "Cleared");
+        end
+
+        function aSessionOpenedDuringAClickRunKeepsOnlyItsRuns(testCase)
+            file = fullfile(testCase.Temp, "one.pcsession.json");
+            other = testCase.model(testCase.Sinks);
+            save(phasecont.Session(other, {phasecont.simulate(other, [7 7], [0 1])}), file);
+            [st, p] = testCase.open(testCase.Decay);
+            p.ClickHook = @() testCase.duringRun(p, @() st.openSession(file));
+            p.clickAt(0.5, 0.5);
+            testCase.assertNumElements(p.Items, 1);
+            testCase.verifyEqual(p.Items{1}.X0, [7; 7]);
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function aMapWithoutNSaysToGiveNFirst(testCase)
