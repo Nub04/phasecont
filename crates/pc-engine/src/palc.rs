@@ -54,6 +54,15 @@ pub(crate) enum Corrected {
     Stop(StopReason),
 }
 
+/// Numbers of work vectors per unknown that one step may take beside its two Jacobians: the
+/// new point twice (kept and handed to the reader) with its state, tangent and mesh, and
+/// the vectors of the corrector, the tangent and the tests.
+const STEP_VECTORS: usize = 64;
+
+/// What a step says when the memory does not give what it takes.
+const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
+    states or, for a cycle, a smaller NTST";
+
 /// Newton on G(x) = 0 for the hyperplane `vᵀ(x - xk) = hh`, starting at `start`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn correct(
@@ -70,6 +79,14 @@ pub(crate) fn correct(
     let mut f = vec![0.0; n - 1];
     if let Err(e) = pc_linalg::room(1, p.jacobian_len()) {
         return Corrected::Stop(StopReason::Error(e.into()));
+    }
+    // A step also takes the memory of the point it gives and of its work vectors, in many
+    // blocks that end the process when they are refused, and a long branch fills the memory
+    // with its points. So ask for all of it first. `room` does not ask for small problems.
+    let step = (p.jacobian_len().saturating_mul(2)).saturating_add(n.saturating_mul(STEP_VECTORS));
+    if pc_linalg::room(1, step).is_err() {
+        let e = EngineError::BadProblem(NO_STEP_MEMORY.into());
+        return Corrected::Stop(StopReason::Error(e));
     }
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
@@ -900,6 +917,10 @@ pub(crate) fn run_branch(
             }
         }
     };
+    // A caller of the C interface reads the warnings, not the text of the stop.
+    if matches!(&stop, StopReason::Error(EngineError::BadProblem(m)) if m == NO_STEP_MEMORY) {
+        warnings.push(NO_STEP_MEMORY.into());
+    }
     if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
         warnings.push(format!(
             "no step was taken: H0 = {} is below Hmin = {}; raise H0 or lower Hmin",

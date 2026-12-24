@@ -2,6 +2,10 @@
 
 use crate::dense::{LinalgError, check, room};
 use faer::MatRef;
+use faer::diag::Diag;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::get_global_parallelism;
+use faer::linalg::evd::{ComputeEigenvectors, evd_real, evd_scratch};
 use faer::linalg::solvers::Eigen;
 
 fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
@@ -19,13 +23,28 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
         return Ok(Vec::new());
     }
     check(a, n, n)?;
-    // The solver works on a copy of the matrix.
-    room(n, n)?;
-    // The eigenvalues only: no Schur vectors and no eigenvectors are formed.
-    let s = MatRef::from_column_major_slice(a, n, n)
-        .eigenvalues()
-        .map_err(|_| LinalgError::NoConvergence)?;
-    let mut ev: Vec<(f64, f64)> = s.iter().map(|z| (z.re, z.im)).collect();
+    // The eigenvalues only: no Schur vectors and no eigenvectors are formed. This is
+    // `MatRef::eigenvalues` with a workspace whose allocation can fail: that one ends the
+    // process where the memory does not give it, 16 n^2 bytes and more.
+    let par = get_global_parallelism();
+    let no = ComputeEigenvectors::No;
+    let work = evd_scratch::<f64>(n, no, no, par, Default::default());
+    let no_room = LinalgError::NoRoom { rows: n, cols: n };
+    let mut work = MemBuffer::try_new(work).map_err(|_| no_room)?;
+    let (mut re, mut im) = (Diag::<f64>::zeros(n), Diag::<f64>::zeros(n));
+    evd_real(
+        MatRef::from_column_major_slice(a, n, n),
+        re.as_mut(),
+        im.as_mut(),
+        None,
+        None,
+        par,
+        MemStack::new(&mut work),
+        Default::default(),
+    )
+    .map_err(|_| LinalgError::NoConvergence)?;
+    let (re, im) = (re.column_vector(), im.column_vector());
+    let mut ev: Vec<(f64, f64)> = (0..n).map(|i| (re[i], im[i])).collect();
     if ev.iter().any(|(r, i)| !r.is_finite() || !i.is_finite()) {
         return Err(LinalgError::NotFinite);
     }
