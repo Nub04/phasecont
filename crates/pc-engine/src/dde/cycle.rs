@@ -21,7 +21,7 @@ use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, refine, sum
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
-    CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
+    CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
     passed_through_zero, phase_row, shifted_product, switched, try_zeros, zero_amplitude_warning,
 };
@@ -228,7 +228,8 @@ struct DdeCycleProblem<'a> {
     /// first one, so the corrector of a single orbit is not judged by it.
     last: Vec<f64>,
     /// `CROSSED` once a corrector was refused because its orbit had passed through zero
-    /// amplitude and no accepted orbit has grown since (`zero_amplitude_warning`).
+    /// amplitude and no accepted orbit has grown since, and `SHRUNK` as in `CycleProblem`
+    /// (`zero_amplitude_warning`).
     modes: u8,
     /// The largest mean-free square of an accepted orbit of the run (`FLAT_AMPLITUDE`).
     peak: f64,
@@ -638,11 +639,15 @@ impl Problem for DdeCycleProblem<'_> {
     /// finite keeps the old reference.
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         self.set_phase_reference(x);
-        self.peak = self.peak.max(self.product(x, x));
+        let size = self.product(x, x);
+        self.peak = self.peak.max(size);
         // A branch that moves away from zero again has not ended there.
-        if !self.last.is_empty() && self.product(x, x) > self.product(&self.last, &self.last) {
+        if !self.last.is_empty() && size > self.product(&self.last, &self.last) {
             self.modes &= !CROSSED;
         }
+        // Squares of amplitudes: a quarter is half the amplitude.
+        self.modes &= !SHRUNK;
+        self.modes |= SHRUNK * u8::from(size < 0.25 * self.peak);
         self.keep_last(x);
         Ok(())
     }

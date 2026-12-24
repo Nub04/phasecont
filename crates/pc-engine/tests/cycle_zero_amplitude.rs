@@ -215,3 +215,28 @@ fn an_ns_curve_ends_where_its_amplitude_reaches_zero() {
         b.stop
     );
 }
+
+/// Van der Pol's cycle in reversed time grows until the step becomes too small. Trials of
+/// the corrector with a negative product do not make this an end at zero amplitude.
+#[test]
+fn a_branch_that_stops_at_a_large_amplitude_has_not_reached_zero() {
+    let mut m = model("reversed_relaxation");
+    let b = hopf(
+        0,
+        &[0.0, 40.0],
+        &[0.0, 0.0],
+        30,
+        (-0.1, 2.0),
+        1.0,
+        100,
+        m.as_mut(),
+    );
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    let r = radius(b.points.last().unwrap());
+    assert!(r > 1.0, "{r}");
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("zero amplitude")),
+        "{:?}",
+        b.warnings
+    );
+}

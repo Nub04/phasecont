@@ -7,13 +7,16 @@ use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
 /// The cycles of radius r with r^4 - r^2 = al / 1000, turning at 1.3 + t r^2: a fold at
-/// al = -250, where b = -(1.3 + t / 2) / t (SPEC 8a, test 1).
-fn run(t: f64) -> Branch {
-    let turn = format!("(w+{t}*(x^2+y^2))");
+/// al = -250, where b = -(1.3 + t / 2) / t (SPEC 8a, test 1). The model holds y times
+/// `unit`, as a state in another unit.
+fn run(t: f64, unit: f64) -> Branch {
+    let y = format!("(y/{unit})");
+    let r2 = format!("(x^2+{y}^2)");
+    let turn = format!("(w+{t}*{r2})");
     let src = format!(
         "par al=0, w=1.3\n\
-         x'=(al/1000)*x-{turn}*y+x*(x^2+y^2)-x*(x^2+y^2)^2\n\
-         y'={turn}*x+(al/1000)*y+y*(x^2+y^2)-y*(x^2+y^2)^2\ndone\n"
+         x'=(al/1000)*x-{turn}*{y}+x*{r2}-x*{r2}^2\n\
+         y'={unit}*({turn}*x+(al/1000)*{y}+{y}*{r2}-{y}*{r2}^2)\ndone\n"
     );
     let mut map = SourceMap::new();
     let top = map.add("m.ode", src);
@@ -29,7 +32,7 @@ fn run(t: f64) -> Branch {
     });
     let opts = Options {
         bounds: (-600.0, 300.0),
-        hmax: 50.0,
+        hmax: 50.0 * unit.max(1.0),
         max_steps: 400,
         ..Options::default()
     };
@@ -55,7 +58,7 @@ fn fold(b: &Branch) -> Option<f64> {
 
 #[test]
 fn an_isochronous_fold_has_no_coefficient_and_says_so() {
-    let b = run(0.0);
+    let b = run(0.0, 1.0);
     assert_eq!(fold(&b), None, "{:?}", b.warnings);
     assert!(
         b.warnings
@@ -70,7 +73,7 @@ fn an_isochronous_fold_has_no_coefficient_and_says_so() {
 #[test]
 fn a_nearly_isochronous_fold_keeps_its_coefficient() {
     for t in [1.0, 1e-3, 1e-6] {
-        let b = fold(&run(t)).expect("a coefficient");
+        let b = fold(&run(t, 1.0)).expect("a coefficient");
         let exact = -(1.3 + t / 2.0) / t;
         assert!(((b - exact) / exact).abs() < 1e-6, "t = {t}: {b} {exact}");
     }
@@ -81,7 +84,23 @@ fn a_nearly_isochronous_fold_keeps_its_coefficient() {
 #[test]
 fn a_fold_very_near_one_period_keeps_its_leading_digits() {
     let t = 2e-12;
-    let b = fold(&run(t)).expect("a coefficient");
+    let b = fold(&run(t, 1.0)).expect("a coefficient");
     let exact = -(1.3 + t / 2.0) / t;
     assert!(((b - exact) / exact).abs() < 0.1, "{b} {exact}");
+}
+
+/// The unit of one state does not decide which fold has a coefficient.
+#[test]
+fn the_unit_of_a_state_does_not_change_the_answer() {
+    for unit in [0.3, 2.5, 5.0] {
+        let b = run(0.0, unit);
+        assert_eq!(fold(&b), None, "unit = {unit}: {:?}", b.warnings);
+        let t = 1e-6;
+        let b = fold(&run(t, unit)).expect("a coefficient");
+        let exact = -(1.3 + t / 2.0) / t;
+        assert!(
+            ((b - exact) / exact).abs() < 1e-6,
+            "unit = {unit}: {b} {exact}"
+        );
+    }
 }

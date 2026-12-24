@@ -39,5 +39,7 @@ pub use normal::{
 };
 pub use ns::{NsProblem, continue_ns_curve};
 pub use pd::{PdProblem, continue_pd_curve};
-pub(crate) use problem::{CROSSED, mean_free_product, passed_through_zero, phase_row, try_zeros};
+pub(crate) use problem::{
+    CROSSED, SHRUNK, mean_free_product, passed_through_zero, phase_row, try_zeros,
+};
 pub use problem::{CYCLE_LABELS, CycleProblem, CycleSetup, PeriodicOrbit, periodic_orbit};
