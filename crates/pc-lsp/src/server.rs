@@ -189,6 +189,35 @@ pub(crate) fn respond(
     send(conn, Message::Response(response))
 }
 
+/// The file systems of Windows and macOS take two spellings that differ in letter case for one
+/// file. A watcher reports the spelling on disk, an `#include` holds the one in the model.
+const FOLD_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+fn lower(name: &str) -> impl Iterator<Item = char> + '_ {
+    name.chars().flat_map(char::to_lowercase)
+}
+
+/// Whether `files` holds `name`, with `fold` in any letter case.
+fn reads(files: &HashSet<String>, name: &str, fold: bool) -> bool {
+    files.contains(name) || (fold && files.iter().any(|file| lower(file).eq(lower(name))))
+}
+
+/// Whether `files` holds a file below the folder `name`, with `fold` in any letter case.
+fn reads_below(files: &HashSet<String>, name: &str, fold: bool) -> bool {
+    files.iter().any(|file| {
+        let next = if fold {
+            let mut rest = lower(file);
+            lower(name)
+                .all(|c| rest.next() == Some(c))
+                .then(|| rest.next())
+                .flatten()
+        } else {
+            file.strip_prefix(name).and_then(|rest| rest.chars().next())
+        };
+        next == Some('/')
+    })
+}
+
 /// One open document.
 struct Doc {
     version: i32,
@@ -269,7 +298,7 @@ impl State {
         let readers: Vec<Uri> = self
             .reads
             .iter()
-            .filter(|(uri, files)| Some(*uri) != skip && files.contains(name))
+            .filter(|(uri, files)| Some(*uri) != skip && reads(files, name, FOLD_CASE))
             .map(|(uri, _)| uri.clone())
             .collect();
         for uri in readers {
@@ -279,14 +308,10 @@ impl State {
 
     /// Marks every open document that reads a file below the folder `name`.
     fn mark_readers_below(&mut self, name: &str) {
-        let below = |file: &String| {
-            file.strip_prefix(name)
-                .is_some_and(|rest| rest.starts_with('/'))
-        };
         let readers: Vec<Uri> = self
             .reads
             .iter()
-            .filter(|(_, files)| files.iter().any(below))
+            .filter(|(_, files)| reads_below(files, name, FOLD_CASE))
             .map(|(uri, _)| uri.clone())
             .collect();
         for uri in readers {
@@ -653,3 +678,31 @@ fn merge(lists: &[&Vec<Diagnostic>]) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod letter_case {
+    use super::{HashSet, reads, reads_below};
+
+    #[test]
+    fn a_file_is_found_by_either_spelling_where_case_does_not_count() {
+        let files = HashSet::from(["C:/m/Sub/Params.inc".to_string()]);
+        for fold in [false, true] {
+            assert!(reads(&files, "C:/m/Sub/Params.inc", fold));
+            assert!(reads_below(&files, "C:/m/Sub", fold));
+            assert!(!reads(&files, "C:/m/Sub/Other.inc", true));
+            assert!(!reads_below(&files, "C:/m/Su", fold));
+            assert!(!reads_below(&files, "C:/m/Sub/Params.inc", fold));
+        }
+        assert!(reads(&files, "C:/m/sub/params.inc", true));
+        assert!(reads_below(&files, "C:/m/SUB", true));
+        assert!(!reads(&files, "C:/m/sub/params.inc", false));
+        assert!(!reads_below(&files, "C:/m/SUB", false));
+    }
+
+    #[test]
+    fn letters_outside_ascii_fold_too() {
+        let files = HashSet::from(["/m/\u{c9}t\u{e9}/p.inc".to_string()]);
+        assert!(reads(&files, "/m/\u{e9}T\u{c9}/P.INC", true));
+        assert!(reads_below(&files, "/m/\u{e9}t\u{e9}", true));
+    }
+}
