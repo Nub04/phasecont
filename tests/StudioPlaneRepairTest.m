@@ -618,5 +618,18 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             h = testCase.one(st, "pc-time-empty");
             testCase.verifyEqual(string(h.String), "The plane has no time plot for a delay model.");
         end
+
+        function aGridThatNeedsThreeVariablesSaysSo(testCase)
+            [~, p] = testCase.open(testCase.Sinks);
+            for grid_ = ["cylindrical" "spherical"]
+                try
+                    p.setGrid(grid_);
+                    testCase.verifyFail("no refusal");
+                catch err
+                    testCase.verifyEqual(string(err.identifier), "phasecont:app:coordinates");
+                    testCase.verifySubstring(string(err.message), "needs a model with three variables");
+                end
+            end
+        end
     end
 end

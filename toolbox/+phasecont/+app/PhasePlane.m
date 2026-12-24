@@ -3301,6 +3301,10 @@ classdef PhasePlane < handle
                 if app.View == "line"
                     error("phasecont:app:needTwoStates", "A guide grid needs two variables.");
                 end
+                if grid ~= "polar" && (app.Model.IsMap || numel(app.Model.Variables) < 3)
+                    error("phasecont:app:coordinates", ...
+                        "The %s grid needs a model with three variables.", grid);
+                end
                 if grid == "polar" && app.ZIndex > 0
                     error("phasecont:app:coordinates", ...
                         "The polar grid is for the 2D view. Choose cylindrical or spherical for the 3D view.");
