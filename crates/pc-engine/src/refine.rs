@@ -591,6 +591,22 @@ fn within_rows(g: &[f64], jac: &[f64], z: &[f64], tol: f64) -> bool {
     })
 }
 
+/// Whether x = (u, alpha) is an equilibrium as far as a branch point asks: every |f_i| is at
+/// most `tol` or at the rounding floor of equation i, `FLOOR` times the larger of the size of
+/// its row of the column-major matrix `jac` = [F_u F_alpha] and of sum_j |J_ij x_j|.
+/// `within_rows` allows `tol` times the size of the row, which beside a stiff coupling is more
+/// than what broke a branch point apart.
+fn at_equilibrium(f: &[f64], jac: &[f64], x: &[f64], tol: f64) -> bool {
+    let n = f.len();
+    debug_assert_eq!(jac.len(), n * x.len());
+    f.iter().enumerate().all(|(i, v)| {
+        let entries = || jac.iter().skip(i).step_by(n);
+        let row: f64 = entries().map(|a| a.abs()).sum();
+        let terms: f64 = entries().zip(x).map(|(a, x)| (a * x).abs()).sum();
+        v.abs() <= tol.max(FLOOR * row.max(terms))
+    })
+}
+
 /// Newton's method on `sys` from `z0`. Converged when the step satisfies
 /// `‖Δz‖∞ <= tol_refine * max(1, ‖z‖∞)` and the residual at the new point satisfies
 /// `‖G‖∞ <= tol_f`. At most [`MAX_REFINE_ITERS`] iterations. When none of them met the
@@ -727,8 +743,11 @@ fn crossing_eigenvalue(eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<(f64, f6
 
 /// Whether the branch point located at `at` is none, by the test that takes a BP off the
 /// list after the run: the branch point system converges within `reach` to a point that is
-/// no equilibrium. A system that does not converge says nothing. Only a cancel or a
-/// recursion cap error is an `Err`.
+/// no equilibrium. The question is only whether the solution is an equilibrium, so where
+/// Newton does not converge it is tried once more with steps of `tol_x` as short enough:
+/// beside a stiff coupling rounding keeps the step above `tol_refine` more often than not.
+/// A system that does not converge then says nothing. Only a cancel or a recursion cap error
+/// is an `Err`.
 pub(crate) fn broken_branch_point(
     model: &mut dyn ModelEval,
     params: &[f64],
@@ -744,12 +763,49 @@ pub(crate) fn broken_branch_point(
         point: at.clone(),
         extras: Extras::default(),
     };
-    match solve_special(model, params, free, &sp, &[], opts, cancel) {
+    let mut solved = solve_special(model, params, free, &sp, &[], opts, cancel);
+    if matches!(solved, Err(EngineError::NewtonFailed { .. })) && opts.tol_x > opts.tol_refine {
+        let loose = Options {
+            tol_refine: opts.tol_x,
+            ..opts.clone()
+        };
+        solved = solve_special(model, params, free, &sp, &[], &loose, cancel);
+    }
+    match solved {
         Ok(Some((r, off))) => Ok(off.is_some() && moved(&r, at) <= reach),
         Err(e @ EngineError::Cancelled) => Err(e),
         Err(e) if e.is_call_limit() => Err(e),
         _ => Ok(false),
     }
+}
+
+/// Whether the branch point system, started at one of `ends` of a step, converges to an
+/// equilibrium that is no farther from either end than two step lengths. Only a cancel or a
+/// recursion cap error is an `Err`.
+pub(crate) fn branch_point_on(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    ends: [&Point; 2],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let reach = 2.0 * ends[1].h;
+    for from in ends {
+        let sp = SpecialPoint {
+            label: "BP".to_string(),
+            index: 0,
+            point: from.clone(),
+            extras: Extras::default(),
+        };
+        match solve_special(model, params, free, &sp, &[], opts, cancel) {
+            Ok(Some((r, None))) if ends.iter().all(|e| moved(&r, e) <= reach) => return Ok(true),
+            Err(e @ EngineError::Cancelled) => return Err(e),
+            Err(e) if e.is_call_limit() => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
@@ -841,7 +897,7 @@ fn solve_special(
     let mut off = None;
     if sp.label == "BP" {
         let f = ctx.f(&u_new)?;
-        if !within_rows(&f, &ctx.f_x(&u_new)?, &z[..n + 1], opts.tol_f) {
+        if !at_equilibrium(&f, &ctx.f_x(&u_new)?, &z[..n + 1], opts.tol_f) {
             off = Some(norm_inf(&f));
         }
     }

@@ -12,7 +12,7 @@ use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
+use crate::refine::{branch_point_on, broken_branch_point, refine_specials, refined_hopf};
 use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
@@ -289,6 +289,23 @@ impl Problem for EpProblem<'_> {
             1 => nearest_pair_is_complex(eigs).then_some("NS"),
             _ => None,
         }
+    }
+
+    fn branch_point_on(
+        &mut self,
+        ends: [&Point; 2],
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        let n_p = self.model.n_p();
+        branch_point_on(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            ends,
+            opts,
+            cancel,
+        )
     }
 
     fn false_branch_point(

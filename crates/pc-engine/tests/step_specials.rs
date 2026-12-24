@@ -521,3 +521,187 @@ fn a_hopf_point_at_the_start_stays_beside_a_pair_that_always_sums_to_zero() {
         );
     }
 }
+
+/// The branch points of a branch: exactly one, at `alpha`.
+fn one_bp(b: &Branch, alpha: f64, case: &str) {
+    let bp: Vec<_> = specials(b).into_iter().filter(|s| s.0 == "BP").collect();
+    assert!(
+        bp.len() == 1 && (bp[0].1 - alpha).abs() < 1e-6,
+        "{case}: got {bp:?}, want one BP at {alpha}; {:?}",
+        b.warnings
+    );
+}
+
+#[test]
+fn a_branch_point_stays_with_a_raised_tolerance_a_short_step_and_beside_another_state() {
+    // x = 0 and x = r / c cross at r = 0.
+    let loose = "par r=-0.1\nx'=r*x-1e4*x^2\ndone\n";
+    let o = Options {
+        hmax: 0.01,
+        tol_x: 1e-6,
+        tol_f: 1e-6,
+        ..opts(-0.1, 0.1)
+    };
+    let b = flow(loose, -0.1, None, &[], &o);
+    one_bp(&b, 0.0, "tolerances 1e-6");
+    let short = "par r=-0.0137\nx'=r*x-1e6*x^2\ndone\n";
+    let o = Options {
+        hmax: 0.001,
+        ..opts(-0.0137, 0.01)
+    };
+    one_bp(&flow(short, -0.0137, None, &[], &o), 0.0, "hmax 0.001");
+    let map = "par r=0.5\nx(t+1)=r*x-1e9*x^2\ndone\n";
+    let o = Options {
+        h0: 0.05,
+        hmax: 0.05,
+        ..opts(0.5, 1.5)
+    };
+    one_bp(&map_branch(map, 0.5, &o), 1.0, "map");
+    // Two states in mol/l: x = 0 and x = f/d - 1/k cross at d = k f.
+    let two = "par d=500,k=1e9,f=1e-6\nx'=k*x*y-d*x\ny'=f-y-k*x*y\ndone\n";
+    let o = Options {
+        hmax: 20.0,
+        ..opts(500.0, 1500.0)
+    };
+    one_bp(
+        &flow(two, 500.0, Some(&[0.0, 1e-6]), &[1e9, 1e-6], &o),
+        1000.0,
+        "two states",
+    );
+}
+
+#[test]
+fn a_branch_point_stays_at_a_state_that_is_not_zero() {
+    // x = 1 and x = 1 + (r - 0.03) / 1e12 cross at r = 0.03. One unit in the last place of
+    // x moves the determinant by 4e-4, far less than its size at the ends of the step.
+    let src = "par r=-0.1\nx'=(r-0.03)*(x-1)-1e12*(x-1)^2\ndone\n";
+    let o = Options {
+        hmax: 0.01,
+        ..opts(-0.1, 0.17)
+    };
+    one_bp(&flow(src, -0.1, Some(&[1.0]), &[], &o), 0.03, "state 1");
+}
+
+#[test]
+fn a_zero_eigenvalue_at_a_state_that_is_not_zero_gives_no_branch_point() {
+    // The model of a_zero_eigenvalue_for_every_parameter_gives_no_branch_point, shifted to
+    // (1, 2).
+    let src = "par a=-2\n\
+         x'=0.15*(x-1)+1.6*(y-2)-1.88*(x-1)*(y-2)-(x-1)^3+a*(x-1)\n\
+         y'=-1.99*(x-1)^2+0.75*(y-2)^2-(y-2)^3\n\
+         done\n";
+    let u0 = [1.000_786_208_528_134_7, 1.999_449_389_179_552];
+    let b = flow(src, -2.0, Some(&u0), &[], &opts(-2.0, 2.0));
+    let bp: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "BP").collect();
+    assert!(bp.is_empty(), "{bp:?}");
+}
+
+#[test]
+fn a_broken_branch_point_is_none_under_a_stiff_coupling() {
+    // A small d breaks the branch point of x = y apart, so the branch from r = -1 keeps to
+    // one side. TolF times the size of a row of F_x is far more than d here.
+    for (case, nl, d, k) in [
+        ("pitchfork", "r*x-x^3", 1e-5, 1e5),
+        ("transcritical", "r*x-x^2", 1e-4, 1e6),
+        ("transcritical, k 4e5", "r*x-x^2", 1e-4, 4e5),
+    ] {
+        let src = format!("par r=-1\nx'={d}+{nl}+{k}*(y-x)\ny'={k}*(x-y)\ndone\n");
+        let o = Options {
+            hmax: 0.1,
+            ..opts(-1.0, 1.0)
+        };
+        let b = flow(&src, -1.0, None, &[], &o);
+        assert!(
+            specials(&b).iter().all(|s| s.0 != "BP"),
+            "{case}: {:?}; {:?}",
+            specials(&b),
+            b.warnings
+        );
+        let last = b.points.last().unwrap().u[0];
+        assert!((last - 1.0).abs() < 1e-3, "{case}: ends at x = {last}");
+    }
+}
+
+#[test]
+fn a_branch_point_stays_under_a_stiff_coupling() {
+    // x = 0.7 s and a second branch cross at r = 0.03, with y = x or y = x / 3.
+    for k in [1.0, 1e2, 1e4, 1e6, 1e8] {
+        for s in [1e-3, 1.0, 1e3] {
+            let a = 0.7 * s;
+            for nl in [
+                format!("(r-0.03)*(x-{a})-(x-{a})^2/{s}"),
+                format!("(r-0.03)*(x-{a})-(x-{a})^3/{}", s * s),
+            ] {
+                for (coupling, y0) in [
+                    (format!("+{k}*(y-x)\ny'={k}*(x-y)"), a),
+                    (format!("+{k}*(3*y-x)\ny'={k}*(x/3-y)"), a / 3.0),
+                ] {
+                    let src = format!("par r=-0.1\nx'={nl}{coupling}\ndone\n");
+                    let o = Options {
+                        hmax: 0.01,
+                        ..opts(-0.1, 0.17)
+                    };
+                    let b = flow(&src, -0.1, Some(&[a, y0]), &[], &o);
+                    one_bp(&b, 0.03, &src);
+                    assert!(
+                        !b.warnings
+                            .iter()
+                            .any(|w| w.contains("no branch point near")),
+                        "{src}: {:?}",
+                        b.warnings
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_neutral_saddle_stays_one_beside_a_damped_pair_in_slow_units_of_time() {
+    // The saddle (m, -1) is neutral at m = 1. The pair -a +- i is damped for every m by a
+    // hundredth or more of its size, so it never crosses, in any unit of time e.
+    for (e, a) in [
+        (1.0, 0.03),
+        (1e-7, 0.03),
+        (1e-8, 0.3),
+        (3e-8, 0.1),
+        (1e-7, 0.01),
+    ] {
+        let src = format!(
+            "par m=0.5\n\
+             x'={e}*m*x\n\
+             y'=-{e}*y\n\
+             u'={e}*(-{a}*u-v)\n\
+             v'={e}*(u-{a}*v)\n\
+             done\n"
+        );
+        let o = Options {
+            hmax: 0.13,
+            ..opts(0.5, 1.5)
+        };
+        let b = flow(&src, 0.5, None, &[], &o);
+        expect(&b, &[("NSA", 1.0)], 1e-6, &format!("e = {e}, a = {a}"));
+    }
+}
+
+#[test]
+fn a_branch_point_stays_where_the_tolerance_is_wider_than_the_two_branches() {
+    // x = 1000 and x = 1000 + (r - 0.03) / 1e4 cross at r = 0.03, at most 1.3e-5 apart here.
+    // The run starts on the second branch, so its points are off by about TolX.
+    let src = "par r=-0.1\nx'=(r-0.03)*(x-1000)-1e4*(x-1000)^2\ndone\n";
+    for tol in [1e-6, 1e-4] {
+        let o = Options {
+            hmax: 0.01,
+            tol_x: tol,
+            tol_f: tol,
+            ..opts(-0.1, 0.17)
+        };
+        let b = flow(src, -0.1, Some(&[1000.0 - 0.13 / 1e4]), &[], &o);
+        one_bp(&b, 0.03, &format!("tolerances {tol}"));
+        assert!(
+            !b.warnings.iter().any(|w| w.contains("stays singular")),
+            "{tol}: {:?}",
+            b.warnings
+        );
+    }
+}

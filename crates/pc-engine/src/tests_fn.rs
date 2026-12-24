@@ -219,8 +219,9 @@ pub(crate) fn conjugate_pair(a: (f64, f64), b: (f64, f64)) -> bool {
 
 /// The pair (i, j) of eigenvalues with the smallest `|l_i + l_j| / max(1, |l_i| + |l_j|)`,
 /// the pair `psi_H` is closest to zero for. Where sums of several pairs are at most `TIE`, a
-/// conjugate pair off the real axis goes first, the smallest such one. `None` for fewer than
-/// two eigenvalues.
+/// conjugate pair off the real axis goes first, the smallest such one. Its sum must then be at
+/// most `TIE` of `|l_i| + |l_j|` too: in slow units of time the divisor 1 would let any slow
+/// pair tie, one that is well damped also. `None` for fewer than two eigenvalues.
 pub(crate) fn critical_pair(eigs: &[(f64, f64)]) -> Option<(usize, usize)> {
     critical_pair_without(eigs, &[])
 }
@@ -235,11 +236,14 @@ fn critical_pair_without(eigs: &[(f64, f64)], skip: &[(usize, usize)]) -> Option
                 continue;
             }
             let (a, b) = (eigs[i], eigs[j]);
-            let s = (a.0 + b.0).hypot(a.1 + b.1) / 1.0_f64.max(a.0.hypot(a.1) + b.0.hypot(b.1));
+            let sum = (a.0 + b.0).hypot(a.1 + b.1);
+            let size = a.0.hypot(a.1) + b.0.hypot(b.1);
+            let s = sum / 1.0_f64.max(size);
             if best.is_none_or(|(m, _, _)| s < m) {
                 best = Some((s, i, j));
             }
-            if s <= TIE && hopf.is_none_or(|(m, _, _)| s < m) && conjugate_pair(a, b) {
+            let tie = s <= TIE && sum / size <= TIE;
+            if tie && hopf.is_none_or(|(m, _, _)| s < m) && conjugate_pair(a, b) {
                 hopf = Some((s, i, j));
             }
         }
