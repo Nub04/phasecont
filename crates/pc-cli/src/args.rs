@@ -204,7 +204,9 @@ new rows with the stored ones. Prints one JSON report on stdout.
 A run passes when the row counts, the special point labels and indexes and the
 stop reasons are equal and no value differs by more than the tolerance,
 |a - b| / max(1, |b|). NaNs must sit in the same places and infinities must be
-equal. \"identical\" in the report says whether every value has the same bits.
+equal. \"identical\" in the report says whether every value has the same bits
+and the labels and stop reasons are equal. A run whose type, free, grid or n
+does not fit its stored problem and its model fails without being run.
 
 options:
   --tol X     largest relative difference that passes, a finite number of at
@@ -213,7 +215,8 @@ options:
   --          the next argument is the file, even if it starts with `-`
   -h, --help  print this help
 
-exit codes: 0 every run passes, 1 a run does not match or cannot be rerun, 2
+exit codes: 0 the file holds a run and every run passes, 1 a run does not match
+or cannot be rerun, or the file holds none, 2
 usage error, a file that is not a version 1 session, or a model that does not
 load or does not match its stored hash
 ";

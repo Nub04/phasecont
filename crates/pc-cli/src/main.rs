@@ -140,6 +140,9 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     };
     match replay(&session, ReplayOptions { tol, fallback }) {
         Ok(report) => {
+            if report.runs.is_empty() {
+                text::to_stderr("pc-cli: the session holds no runs, so nothing was replayed\n");
+            }
             let mut text = serde_json::to_string_pretty(&report.to_json())
                 .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
             text.push('\n');
