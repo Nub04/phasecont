@@ -1065,8 +1065,20 @@ classdef Studio < handle
             if ~isempty(ft) && isvalid(ft) && ~isempty(ft.Result)
                 gone(end+1, 1) = "the fit overlay";
             end
+            said = strings(1, 0);
             if ~isempty(gone)
-                app.DropNote = "Removed " + strjoin(gone, " and ") + " of the old model.";
+                said = "Removed " + strjoin(gone, " and ") + " of the old model.";
+            end
+            if ~isempty(r) && isvalid(r) && ~isempty(r.Branches)
+                n = numel(r.Branches);
+                noun = "1 diagram branch";
+                if n > 1
+                    noun = n + " diagram branches";
+                end
+                said(end+1) = "Removed " + noun + " of the old model.";
+            end
+            if ~isempty(said)
+                app.DropNote = strjoin(said, " ");
             end
             app.Ensembler = [];
             app.Fitter = [];

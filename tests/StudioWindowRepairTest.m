@@ -104,5 +104,25 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             all = allchild(groot);
             testCase.verifyEqual(all(1), st.Figure);
         end
+        function anotherModelNamesTheBranchesThatWent(testCase)
+            st = testCase.open(testCase.One);
+            testCase.branches(st, 2);
+            st.openModel(testCase.model(testCase.Two));
+            testCase.verifySubstring(st.Status, "Removed 2 diagram branches of the old model.");
+        end
+
+        function anEditOfTheEquationsNamesTheBranchThatWent(testCase)
+            st = testCase.open(testCase.One);
+            testCase.branches(st, 1);
+            st.openEdited(testCase.model(replace(testCase.One, "a-x", "a-2*x")), false);
+            testCase.verifyTrue(endsWith(st.Status, ...
+                " Removed 1 diagram branch of the old model."), st.Status);
+        end
+
+        function aModelWithoutBranchesSaysNothingOfThem(testCase)
+            st = testCase.open(testCase.One);
+            st.openModel(testCase.model(testCase.Two));
+            testCase.verifyFalse(contains(st.Status, "diagram branch"), st.Status);
+        end
     end
 end
