@@ -14,6 +14,7 @@
 use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
 use crate::model::{ModelEval, aux_row};
+use crate::palc::classify;
 use pc_ir::EntryKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -172,12 +173,13 @@ fn step(
 /// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
 /// gives NaN or infinity is a trial evaluation like a stage of a step: it is repeated, first
 /// with the step cut to end at `tend` when it reaches past it, then a fifth as long each time
-/// until the step is too small.
+/// until the step is too small. The repeats read `cancel`.
 fn initial_step(
     f: &mut Rhs,
     (t, y, f0): (f64, &[f64], &[f64]),
     (rtol, atol, hmax): (f64, f64, f64),
     (posneg, tend): (f64, f64),
+    cancel: &AtomicBool,
 ) -> Result<f64, EngineError> {
     let n = y.len();
     let sk: Vec<f64> = y.iter().map(|v| atol + rtol * v.abs()).collect();
@@ -196,14 +198,18 @@ fn initial_step(
         if !matches!(e, EngineError::NotFinite(_)) {
             return Err(e);
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
         // The model may be undefined past the end of the run.
         (h, at) = if h.abs() > (tend - t).abs() {
             (tend - t, tend)
         } else {
             (h * FAC1, t + h * FAC1)
         };
-        // Written as a positive test so that a NaN step size also ends the search.
-        let step_ok = 0.1 * h.abs() > t.abs() * UROUND;
+        // Written as a positive test so that a NaN step size also ends the search. An
+        // infinite step, from a span whose length overflows, never gets shorter.
+        let step_ok = h.is_finite() && 0.1 * h.abs() > t.abs() * UROUND;
         if !step_ok {
             return Err(e);
         }
@@ -377,11 +383,12 @@ pub(crate) fn integrate_rows(
             (x, &y, &k[0]),
             (opts.rtol, opts.atol, opts.hmax),
             (posneg, xend),
+            cancel,
         )
     }) {
         Ok(h) => h,
         Err(e) => {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     };
 
@@ -406,6 +413,10 @@ pub(crate) fn integrate_rows(
         }
         if (x + 1.01 * h - xend) * posneg > 0.0 {
             h = xend - x;
+            // The length of the rest of the span overflows: no step covers it.
+            if !h.is_finite() {
+                break pending.map_or(StopReason::StepTooSmall, StopReason::Error);
+            }
             last = true;
         }
         let t_end = if last { xend } else { x + h };
