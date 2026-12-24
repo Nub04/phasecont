@@ -13,13 +13,13 @@ fn import(body: &str, n: usize) -> Result<pc_import::Imported, pc_import::Import
 }
 
 #[test]
-fn the_refusal_names_the_function_and_says_to_write_a_loop() {
-    for (body, name) in [
-        ("d = sum(x) - x;", "`sum`"),
-        ("d = mean(x) - x;", "`mean`"),
-        ("d = dot(x, x) - x;", "`dot`"),
-        ("d = prod(x) - x;", "`prod`"),
-        ("d = x*sum(1:200);", "`sum`"),
+fn the_refusal_names_the_function_and_says_to_write_it_in_parts() {
+    for (body, name, parts) in [
+        ("d = sum(x) - x;", "`sum`", "`sum(x(1:100)) + sum("),
+        ("d = mean(x) - x;", "`mean`", "`(sum(x(1:100)) + sum("),
+        ("d = dot(x, x) - x;", "`dot`", "`dot(x(1:100), y(1:100)) + dot("),
+        ("d = prod(x) - x;", "`prod`", "`prod(x(1:100)) * prod("),
+        ("d = x*sum(1:200);", "`sum`", "`sum(x(1:100)) + sum("),
     ] {
         let e = import(body, 200).unwrap_err();
         assert_eq!(e.kind, Kind::TooLarge, "{body}: {e:?}");
@@ -31,7 +31,7 @@ fn the_refusal_names_the_function_and_says_to_write_a_loop() {
             e.message
         );
         assert!(
-            e.message.contains(name) && e.message.contains("`for` loop"),
+            e.message.contains(name) && e.message.contains(parts),
             "{body}: {}",
             e.message
         );
@@ -39,8 +39,24 @@ fn the_refusal_names_the_function_and_says_to_write_a_loop() {
     }
 }
 
+/// `op(a(1:100)) JOIN op(a(101:200)) JOIN ...` for the first `n` entries of `a`.
+fn parts(op: &str, join: &str, n: usize) -> String {
+    let part = |i: usize| format!("{op}(a({}:{}))", i + 1, (i + 100).min(n));
+    (0..n)
+        .step_by(100)
+        .map(part)
+        .collect::<Vec<_>>()
+        .join(join)
+}
+
+// A loop over one variable stops at about 500 turns, so the message does not name one.
 #[test]
-fn the_loop_that_the_refusal_names_is_translated() {
-    let body = "s = 0;\n for k = 1:numel(x)\n  s = s + x(k);\n end\n d = s - x;";
-    import(body, 200).unwrap();
+fn the_parts_that_the_refusal_names_are_translated() {
+    for (op, join) in [("sum", " + "), ("prod", " * ")] {
+        let body = format!(
+            "a = ones(1000,1)*x(1); d = [{}; x(2)];",
+            parts(op, join, 1000)
+        );
+        import(&body, 2).unwrap_or_else(|e| panic!("{op}: {e:?}"));
+    }
 }

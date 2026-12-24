@@ -468,12 +468,19 @@ fn reduce(it: &mut Interp<'_>, f: &Frame, at: usize, name: &str, e: Vec<Sc>) -> 
     Ok(acc)
 }
 
-/// Says which function built the formula that is too deep, and what to write instead.
+/// Says which function built the formula that is too deep, and what to write instead: parts.
+/// A `for` loop over one variable is no way out, since it stops at about 500 turns.
 fn too_deep(mut e: ImportError, name: &str, n: usize) -> ImportError {
     if e.kind == Kind::TooLarge && e.message.contains("nested too deeply") {
         let verb = if name == "prod" { "multiplies" } else { "adds" };
+        let parts = match name {
+            "prod" => "prod(x(1:100)) * prod(x(101:200))",
+            "dot" => "dot(x(1:100), y(1:100)) + dot(x(101:200), y(101:200))",
+            "mean" => "(sum(x(1:100)) + sum(x(101:200))) / 200",
+            _ => "sum(x(1:100)) + sum(x(101:200))",
+        };
         e.message.push_str(&format!(
-            ": `{name}` {verb} its {n} terms in one formula; write a `for` loop that {verb} them one at a time"
+            ": `{name}` {verb} its {n} terms in one formula; write it in parts, for example `{parts}`"
         ));
     }
     e
