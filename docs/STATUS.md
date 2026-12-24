@@ -992,7 +992,7 @@ Open from round 2:
 - `docs/ENVIRONMENT.md` still names XPPAUT 8.0 in one place.
 - Parser questions 1 to 8 of the parser2 report, among them an aux that repeats a state or another aux (ODE0041 kept), other keyword prefixes, `global` targets and `no_interp`.
 - check-derivs questions: accept `crazy` as a limit of finite differences or tie the step to the model scale; close item 6c; keep or tighten the `|D(h) - D(h/2)|/3` term; check the Dahlquist and Bjorck section number (3.4.6) against the print edition.
-- Book scan (`~/bookscan/out/RANKED.md`, outside the repo): the BT homoclinic curve beta1 = -(6/25) beta2^2 from Kuznetsov 4th ed. p. 359 would close SPEC 8b test 4; psi15 and psi16 on p. 650 are a second source for the homoclinic tests; the Hopf-Hopf sign table is still unconfirmed; the zero-Hopf theta differs by a factor of 2 (-2.0316 against -4.0633).
+- Book scan (a ranked list kept outside the repository): the BT homoclinic curve beta1 = -(6/25) beta2^2 from Kuznetsov 4th ed. p. 359 would close SPEC 8b test 4; psi15 and psi16 on p. 650 are a second source for the homoclinic tests; the Hopf-Hopf sign table is still unconfirmed; the zero-Hopf theta differs by a factor of 2 (-2.0316 against -4.0633).
 
 Decisions of 2026-11-19 on the open items above. The owner asked for them to be made with the advisor ("make the decisions with the advisor"), and the owner may reverse any of them.
 
