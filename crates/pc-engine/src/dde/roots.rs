@@ -4,7 +4,7 @@
 //! characteristic equation with a normalized null vector refines them, and the result is
 //! kept only when the scaled residual is small.
 
-use super::balance::{BADLY_SCALED, scaled_copy};
+use super::balance::{BADLY_SCALED, root_bound, scaled_copy};
 use super::nodes::Nodes;
 use crate::error::EngineError;
 use pc_linalg::{LinalgError, Lu, eigenvalues};
@@ -22,6 +22,11 @@ const STEP_TOL: f64 = 1e-13;
 const DEDUPE_TOL: f64 = 1e-11;
 /// Starts with real part down to `re_min - START_SLACK (1 + |re_min|)` are refined.
 const START_SLACK: f64 = 1e-6;
+/// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
+/// without delays.
+const NO_DELAY: f64 = 1e-8;
+/// The absolute part of the tolerances is 1 for matrices of a size from 1 to this.
+const FLOOR_ONE_TO: f64 = 1e4;
 /// Shift of the inverse iteration, relative to `1 + |lambda|`.
 pub(super) const SHIFT: f64 = 1e-8;
 
@@ -300,7 +305,7 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
         let off = start
             .re
             .abs()
-            .max(f64::EPSILON.sqrt() * (1.0 + start.abs()));
+            .max(f64::EPSILON.sqrt() * (tolerance_floor(norms) + start.abs()));
         if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off))
             && (r < rho || !rho.is_finite())
         {
@@ -317,8 +322,9 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
 fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
+    let floor = tolerance_floor(norms);
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
-    let shifted = C::new(start.re + SHIFT * (1.0 + start.abs()), start.im);
+    let shifted = C::new(start.re + SHIFT * (floor + start.abs()), start.im);
     let factor = Factor::new(&embed(&delta(p, shifted).0, d), 2 * d)?;
     let mut v: Vec<C> = (0..d)
         .map(|i| C::new(1.0 + i as f64 / (d as f64 + 1.0), 0.0))
@@ -382,7 +388,7 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         if !lam.is_finite() || v.iter().any(|z| !z.is_finite()) {
             return None;
         }
-        if step.abs() <= STEP_TOL * (1.0 + lam.abs()) {
+        if step.abs() <= STEP_TOL * (floor + lam.abs()) {
             settled = true;
             break;
         }
@@ -489,6 +495,33 @@ fn frobenius_norms(p: &LinearDde) -> (f64, Vec<f64>) {
     )
 }
 
+/// The size that stands beside `|lambda|` in the absolute part of a tolerance: 1 while the
+/// matrices have a size from 1 to 1e4, and in proportion to their size outside, so that
+/// another unit of time moves the tolerances with the roots. 1 when all matrices are 0.
+fn tolerance_floor(norms: &(f64, Vec<f64>)) -> f64 {
+    let size = norms.0 + norms.1.iter().sum::<f64>();
+    if size == 0.0 || (1.0..=FLOOR_ONE_TO).contains(&size) {
+        1.0
+    } else if size < 1.0 {
+        size
+    } else {
+        size / FLOOR_ONE_TO
+    }
+}
+
+/// `A_0 + sum_j A_j`, column-major: the matrix of the equation without its delays.
+fn without_delays(p: &LinearDde) -> Vec<f64> {
+    let d = p.dim;
+    let mut out = vec![0.0; d * d];
+    for r in 0..d {
+        for c in 0..d {
+            let k = r * d + c;
+            out[c * d + r] = p.delays.iter().fold(p.a0[k], |s, (_, a)| s + a[k]);
+        }
+    }
+    out
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let order = validate(p, o)?;
@@ -511,9 +544,16 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     let p = scaled.as_ref().map_or(p, |(p, _)| p);
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
     let norms = frobenius_norms(p);
-    let nodes = Nodes::chebyshev(o.n, tau_max);
-    let ev = eigenvalues(&assemble(p, &nodes, o.n), order)?;
-    let slack = START_SLACK * (1.0 + o.re_min.abs());
+    let floor = tolerance_floor(&norms);
+    let ev = if root_bound(p) * tau_max < NO_DELAY {
+        // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
+        // roots, which are those of the equation without delays.
+        eigenvalues(&without_delays(p), p.dim)?
+    } else {
+        let nodes = Nodes::chebyshev(o.n, tau_max);
+        eigenvalues(&assemble(p, &nodes, o.n), order)?
+    };
+    let slack = START_SLACK * (floor + o.re_min.abs());
     let mut found: Vec<(C, f64)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
     for &(re, im) in &ev {
@@ -544,7 +584,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     for (lam, rho) in found {
         let same = kept
             .iter()
-            .any(|(k, _)| (lam - *k).abs() <= DEDUPE_TOL * (1.0 + lam.abs()));
+            .any(|(k, _)| (lam - *k).abs() <= DEDUPE_TOL * (floor + lam.abs()));
         if !same {
             kept.push((lam, rho));
         }
@@ -557,7 +597,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
             residual: rho,
         });
         // A root this close to the real axis is its own conjugate within the tolerance.
-        if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (1.0 + lam.abs()) {
+        if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()) {
             roots.push(CharRoot {
                 re: lam.re,
                 im: -lam.im,

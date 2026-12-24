@@ -87,6 +87,45 @@ fn states_of_very_different_size_keep_the_unstable_pair() {
 }
 
 #[test]
+fn another_unit_of_time_gives_the_same_roots() {
+    // x' = -2 x(t - 1) in the unit alpha.
+    let at = |alpha: f64| dde(1, &[0.0], &[(1.0 / alpha, &[-2.0 * alpha])]);
+    let want = run(&at(1.0), 30, -3.0);
+    assert_eq!(unstable(&want), 2);
+    assert!(want.roots.len() >= 10);
+    for alpha in [1e-12, 1e-9, 1e-6, 1e-3, 1e3, 1e6, 1e9, 1e12] {
+        let got = run(&at(alpha), 30, -3.0 * alpha);
+        same(
+            &got,
+            alpha,
+            &roots_of(&want),
+            1e-9,
+            &format!("unit {alpha:e}"),
+        );
+    }
+}
+
+#[test]
+fn a_delay_near_zero_keeps_the_roots_of_the_equation_without_it() {
+    for tau in [1e-9, 1e-12, 1e-18, 1e-100] {
+        let got = run(&dde(1, &[0.0], &[(tau, &[-1.5])]), 20, -5.0);
+        same(&got, 1.0, &[(-1.5, 0.0)], 1e-8, &format!("tau {tau:e}"));
+    }
+    // x' = y, y' = -4 x - 0.1 y(t - tau).
+    let w = (4.0_f64 - 0.0025).sqrt();
+    let got = run(
+        &dde(
+            2,
+            &[0.0, 1.0, -4.0, 0.0],
+            &[(1e-15, &[0.0, 0.0, 0.0, -0.1])],
+        ),
+        20,
+        -5.0,
+    );
+    same(&got, 1.0, &[(-0.05, w), (-0.05, -w)], 1e-9, "oscillator");
+}
+
+#[test]
 fn matrices_that_are_zero_have_the_root_zero() {
     let got = run(&dde(1, &[0.0], &[(1.0, &[0.0])]), 20, -1.0);
     same(&got, 1.0, &[(0.0, 0.0)], 0.0, "one state");
