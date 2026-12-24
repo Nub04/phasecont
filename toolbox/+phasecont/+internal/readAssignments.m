@@ -45,6 +45,9 @@ for k = 1:numel(lines)
         end
         name = string(tok{at});
         at = at + 1;
+        if startsWith(name, "_")
+            fail("a name starts with a letter");
+        end
         if peek("(")
             if ~atZero
                 fail("name(0) is for initial values only");
