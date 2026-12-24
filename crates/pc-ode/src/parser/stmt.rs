@@ -69,8 +69,9 @@ pub const UNSUPPORTED_ACTIVE_COMMENT: Code = Code(38);
 /// first word the keyword.
 pub const DONE_WITH_EQUALS: Code = Code(81);
 /// A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont
-/// does (measured 2026-12-23): a tab after a keyword, a blank before `(0)=`,
-/// an indented `@` line, or an option with `@` or a tab right before it.
+/// does (measured 2026-12-23): a tab or form feed glued to a keyword and what
+/// follows it, a space before `(0)=`, an indented `@` line, or an option with
+/// `@` or a tab right before it.
 pub const XPPAUT_DROPS: Code = Code(82);
 
 /// The code and message for an unsupported statement family.
@@ -1006,20 +1007,18 @@ impl StmtParser<'_> {
         (self.blank_at(1) || is_line_end(next)) && !matches!(next, TokenKind::Eq)
     }
 
-    /// [`XPPAUT_DROPS`] for a tab right after the keyword at the current
-    /// token. XPPAUT 8.5.2 does not end the word there.
+    /// [`XPPAUT_DROPS`] for a tab, form feed or vertical tab right after the
+    /// keyword at the current token. XPPAUT 8.5.2 ends the word at a space
+    /// only, so what stands up to the next space is lost there.
     fn tab_after_keyword(&mut self, keyword: Keyword) {
-        let word = self.span_at(0);
-        if !self.text[word.end()..].starts_with('\t') {
-            return;
-        }
-        let effect = match keyword {
-            Keyword::Init | Keyword::Aux => "ignores this line",
-            Keyword::Par
+        match keyword {
+            Keyword::Init
+            | Keyword::Aux
+            | Keyword::Par
             | Keyword::Number
             | Keyword::Wiener
             | Keyword::Markov
-            | Keyword::Global => "does not run the file",
+            | Keyword::Global => {}
             // `only` is left silent: a tab after it changes only the columns
             // XPPAUT writes. The others were not measured.
             Keyword::Only
@@ -1027,18 +1026,31 @@ impl StmtParser<'_> {
             | Keyword::Done
             | Keyword::Set
             | Keyword::Unsupported(_) => return,
+        }
+        let word = self.span_at(0);
+        let rest = &self.text[word.end()..];
+        let after = rest.trim_start_matches(['\t', '\x0b', '\x0c']);
+        let glued = rest.len() - after.len();
+        // With a space or nothing behind them, XPPAUT loses nothing.
+        if glued == 0 || after.is_empty() || after.starts_with([' ', '\r', '\n']) {
+            return;
+        }
+        let what = match rest.as_bytes()[0] {
+            b'\t' => "a tab",
+            0x0b => "a vertical tab",
+            _ => "a form feed",
         };
         let name = self.quote(word);
         let message = format!(
-            "XPPAUT 8.5.2 {effect}, because a tab follows `{name}`; PhaseCont reads it. \
-             Write a blank after `{name}`"
+            "XPPAUT 8.5.2 does not read this line as written, because {what} follows \
+             `{name}`; PhaseCont reads it. Write a blank after `{name}`"
         );
-        let tab = self.span(word.end(), word.end() + 1);
+        let gap = self.span(word.end(), word.end() + glued);
         let fix = FixIt {
-            span: tab,
+            span: gap,
             replacement: " ".to_string(),
         };
-        self.report(XPPAUT_DROPS, tab, message, Some(fix));
+        self.report(XPPAUT_DROPS, gap, message, Some(fix));
     }
 
     /// The first word of the line, when a `(` or `'` follows the blank after
@@ -1971,9 +1983,20 @@ impl StmtParser<'_> {
         let message = "XPPAUT 8.5.2 ignores an `@` line that does not start in the first \
                        column; PhaseCont reads it. Delete the blanks before `@`"
             .to_string();
-        let fix = FixIt {
-            span: self.span(at - lead.len(), at),
-            replacement: String::new(),
+        // An `@` with its first option glued to it needs the blank behind it
+        // too, or that option is still dropped.
+        let glued =
+            self.text[at + 1..].starts_with(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n' | '#'));
+        let fix = if glued {
+            FixIt {
+                span: self.span(at - lead.len(), at + 1),
+                replacement: "@ ".to_string(),
+            }
+        } else {
+            FixIt {
+                span: self.span(at - lead.len(), at),
+                replacement: String::new(),
+            }
         };
         self.report(XPPAUT_DROPS, self.span(at, at + 1), message, Some(fix));
         true
@@ -2230,7 +2253,8 @@ impl StmtParser<'_> {
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
             let gap = self.span(name.span.end(), self.span_at(0).start());
-            if self.src(gap).contains([' ', '\t']) {
+            // XPPAUT reads the value when only a tab or form feed is there.
+            if self.src(gap).contains(' ') {
                 let message = format!(
                     "XPPAUT 8.5.2 ignores this initial value because of the blank before \
                      `(0)`, so `{}` starts at 0 there; PhaseCont reads it. Delete the blank",

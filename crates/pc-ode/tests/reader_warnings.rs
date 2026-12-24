@@ -214,6 +214,21 @@ fn a_tab_after_a_keyword_warns() {
         without(&fixed(&src, &d), XPPAUT_DROPS);
     }
     without("x'=-x\ninit \tx=3\ndone\n", XPPAUT_DROPS);
+    // XPPAUT ends the word at a space only, so nothing is lost here.
+    for line in ["init\t x=3", "par\t a=1", "number\t\t a=1", "par\t"] {
+        without(&format!("x'=-x\n{line}\ndone\n"), XPPAUT_DROPS);
+    }
+    // A form feed and a vertical tab do not end the word there either.
+    for (line, word, what) in [
+        ("par\x0ca=1", "par", "form feed"),
+        ("init\x0bx=3", "init", "vertical tab"),
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        assert!(d.message.contains(what), "{}", d.message);
+        assert!(d.message.contains(&format!("`{word}`")), "{}", d.message);
+        without(&fixed(&src, &d), XPPAUT_DROPS);
+    }
     without("x'=-x\n\tinit x=3\ndone\n", XPPAUT_DROPS);
     silent("x'=-x\ninit x\t=\t3\ndone\n");
     // Only the columns XPPAUT writes differ.
@@ -222,14 +237,22 @@ fn a_tab_after_a_keyword_warns() {
 
 #[test]
 fn a_blank_before_an_initial_value_warns() {
-    for line in ["x (0)=4", "x\t(0)=4"] {
+    for line in ["x (0)=4", "x \t(0)=4", "x\t (0)=4"] {
         let src = format!("x'=-x\n{line}\ndone\n");
         let d = one(&src, XPPAUT_DROPS);
         let new = fixed(&src, &d);
         assert_eq!(new, "x'=-x\nx(0)=4\ndone\n");
         silent(&new);
     }
-    for line in ["x(0) =4", "x( 0)=4", "x(0 )=4", "x(0)= 4"] {
+    // Without a space XPPAUT reads the value: a tab or a form feed stays.
+    for line in [
+        "x\t(0)=4",
+        "x\x0c(0)=4",
+        "x(0) =4",
+        "x( 0)=4",
+        "x(0 )=4",
+        "x(0)= 4",
+    ] {
         silent(&format!("x'=-x\n{line}\ndone\n"));
     }
     // A continued line has no blank of its own.
@@ -246,6 +269,7 @@ fn an_option_line_that_xppaut_drops_warns() {
         "@\ttotal=3",
         "@ dt=1\ttotal=3",
         "@ dt=1,\ttotal=3",
+        "  @total=3",
     ] {
         let src = format!("x'=-x\n{line}\ndone\n");
         let d = one(&src, XPPAUT_DROPS);

@@ -96,8 +96,8 @@ Unsupported statements stay in the AST as raw text, so the writer reproduces the
 
 XPPAUT 8.5.2 drops or refuses the forms below (measured 2026-12-23). PhaseCont reads each the way it was written and gives warning ODE0082, so that the difference is not silent (PhaseCont choice).
 
-- A tab right after the keyword `init` or `aux`: XPPAUT ignores the line. A tab right after `par` (or another word that starts with `p`), `number`, `wiener`, `markov` or `global`: XPPAUT does not run the file.
-- A blank before `(0)=`, as in `x (0)=4`: XPPAUT starts `x` at 0.
+- A tab, form feed or vertical tab right after the keyword `init`, `aux`, `par` (or another word that starts with `p`), `number`, `wiener`, `markov` or `global`, with no space behind it: XPPAUT ends a word at a space only, so it ignores the line or does not run the file. With a space behind it (`par<tab> a=1`) XPPAUT reads the line.
+- A space before `(0)=`, as in `x (0)=4`: XPPAUT starts `x` at 0. A tab or form feed alone is read.
 - An `@` line with a blank or tab before the `@`: XPPAUT ignores the whole line.
 - An `@` option with the `@` or a tab right before it, as in `@total=3` or `@ dt=1<tab>total=3`: XPPAUT ignores that option.
 
@@ -466,6 +466,6 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0079 | error | More than 100000 lines of one file hold a token; nothing after the limit is read ([Lines](#lines)). |
 | ODE0080 | error | The files of one load hold more than 2000000 tokens; nothing after the limit is read ([Lines](#lines)). |
 | ODE0081 | warning | A line read as `done` that holds `=`, such as `dv /dt = -v`. Its first word starts with `d` and a blank follows it, so the reading is XPPAUT's, and nothing after the line is read ([Statement classification](#statement-classification)). |
-| ODE0082 | warning | A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont does: a tab right after a keyword, a blank before `(0)=`, an indented `@` line, or an option with `@` or a tab right before it ([Forms XPPAUT does not read](#forms-xppaut-does-not-read)). |
+| ODE0082 | warning | A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont does: a tab or form feed glued to a keyword and what follows it, a space before `(0)=`, an indented `@` line, or an option with `@` or a tab right before it ([Forms XPPAUT does not read](#forms-xppaut-does-not-read)). |
 | ODE0083 | warning | A comment that holds U+2028, U+2029 or U+0085, which some editors show as a line break ([Lines](#lines)). |
 | ODE0084 | warning | A power without parentheses on the right of a comparison, such as `a<b^c`, which XPPAUT 8.5.2 reads as `(a<b)^c`. Quick fix: add the parentheses of PhaseCont's reading ([Precedence warnings](#precedence-warnings)). |
