@@ -201,14 +201,36 @@ pub(super) const LPC_FLOOR: f64 = 1e-6;
 const LPC_FLOOR_AT_ONE: f64 = 1e-3;
 
 /// 2^-26, the square root of the rounding. Two multipliers at 1, as at a fold of cycles
-/// and next to a Hopf point, are not known better, so a multiplier this close to 1 has no
-/// side. Next to the Hopf points of the Selkov model they are off 1 by up to 5e-10.
+/// and next to a Hopf point, are not known better. Next to Hopf points they are computed
+/// off 1 by up to 4e-9 (the Selkov model with its time scaled by 1000).
 const UNIT_ROUNDING: f64 = 1.0 / (1_u32 << 26) as f64;
 
+/// 2^-29, about 1.9e-9: a multiplier this close to 1 has no side, whatever the trivial one.
+const NEAR_ONE: f64 = 1.0 / (1_u32 << 29) as f64;
+
+/// Farther out, up to `UNIT_ROUNDING`, a multiplier counts as known when it lies more than
+/// this many times as far from 1 as the trivial multiplier. That one is exactly 1, so its
+/// distance from 1 shows the error of the monodromy matrix, and noise puts both about
+/// equally far. A weakly attracting cycle has the other one 1e-8 from 1 while the trivial
+/// one is within 1e-14, and its folds keep their LPC points.
+const ABOVE_TRIVIAL: f64 = 1024.0;
+
+/// The distance from 1 of the trivial multiplier, the one of `eigs` closest to 1.
+pub(super) fn trivial_error(eigs: &[(f64, f64)]) -> f64 {
+    eigs.iter()
+        .fold(f64::INFINITY, |d, m| d.min((m.0 - 1.0).hypot(m.1)))
+}
+
+/// Whether a multiplier at `dist` from 1 is 1 to rounding, beside a trivial multiplier
+/// that is off by `trivial`.
+fn at_one(dist: f64, trivial: f64) -> bool {
+    dist <= UNIT_ROUNDING.min(NEAR_ONE.max(ABOVE_TRIVIAL * trivial))
+}
+
 /// Whether the real part `m` of a multiplier lies above 1, `None` when it is 1 to
-/// rounding.
-pub(super) fn side_of_one(m: f64) -> Option<bool> {
-    ((m - 1.0).abs() > UNIT_ROUNDING).then_some(m > 1.0)
+/// rounding. `trivial` is `trivial_error` of its point.
+pub(super) fn side_of_one(m: f64, trivial: f64) -> Option<bool> {
+    (!at_one((m - 1.0).abs(), trivial)).then_some(m > 1.0)
 }
 
 /// c of the rounding floor of `periodic_orbit`: an update up to c eps |x_i| and a residual
@@ -1247,8 +1269,9 @@ impl Problem for CycleProblem<'_> {
         const AT_ONE: u8 = 1;
         const ODD: u8 = 2;
         let sides = |eigs: &[(f64, f64)]| {
+            let trivial = trivial_error(eigs);
             nontrivial(eigs).iter().fold(0_u8, |bits, m| {
-                if (m.0 - 1.0).hypot(m.1) <= UNIT_ROUNDING {
+                if at_one((m.0 - 1.0).hypot(m.1), trivial) {
                     bits | AT_ONE
                 } else {
                     bits ^ (ODD * u8::from(m.1 == 0.0 && m.0 > 1.0))

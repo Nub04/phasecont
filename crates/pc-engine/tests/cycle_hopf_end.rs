@@ -111,3 +111,38 @@ fn a_start_with_large_states_has_no_fold() {
     };
     no_fold(&run(src, start, opts));
 }
+
+/// A weakly attracting cycle: both multipliers are within 1.5e-8 of 1 on the whole branch,
+/// and they are still known. The radius r with k al = r^4 - r^2 has a fold at
+/// al = -1 / (4 k); with k = 1e6 the parameter is flat to rounding there.
+#[test]
+fn a_weakly_attracting_cycle_keeps_its_fold() {
+    for (e, unit) in [(1e-8, 1.0), (1e-8, 1e3), (1e-7, 1.0)] {
+        let r2 = format!("((x^2+y^2)/{unit}^2)");
+        let pull = format!("{e}*(1e6*al+{r2}-{r2}^2)");
+        let src = format!("par al=0\nx'=-y+x*{pull}\ny'=x+y*{pull}\ndone\n");
+        let start = HopfStart {
+            free: 0,
+            params: vec![0.0],
+            u0: vec![0.0, 0.0],
+            ntst: 20,
+            ncol: 4,
+        };
+        let opts = Options {
+            bounds: (-5e-7, 5e-7),
+            h0: 0.01 * unit,
+            hmax: 0.05 * unit,
+            max_steps: 200,
+            ..Options::default()
+        };
+        let b = run(&src, start, opts);
+        let folds: Vec<f64> = b
+            .specials
+            .iter()
+            .filter(|s| s.label == "LPC")
+            .map(|s| s.point.alpha)
+            .collect();
+        assert_eq!(folds.len(), 1, "e = {e}: {:?}", b.warnings);
+        assert!((folds[0] / -2.5e-7 - 1.0).abs() < 1e-5, "{}", folds[0]);
+    }
+}

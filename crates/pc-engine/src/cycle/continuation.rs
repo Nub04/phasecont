@@ -14,7 +14,7 @@ use super::mesh;
 use super::normal;
 use super::problem::{
     CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, PLANAR_TOL,
-    check_dims, side_of_one, try_zeros,
+    check_dims, side_of_one, trivial_error, try_zeros,
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
@@ -783,7 +783,7 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
         let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
         let mu = nontrivial(&pt.eigenvalues);
         match mu.first() {
-            Some(m) if flat => side_of_one(m.0),
+            Some(m) if flat => side_of_one(m.0, trivial_error(&pt.eigenvalues)),
             _ => None,
         }
     };
