@@ -1029,8 +1029,11 @@ classdef Studio < handle
             if ~isnumeric(g.RowHeight{1})
                 return
             end
+            % The rows other than that of the axes are given in pixels.
+            rows = g.RowHeight([1, 3:end]);
             want = [gp(3) - g.Padding(1) - g.Padding(3), ...
-                gp(4) - g.Padding(2) - g.Padding(4) - g.RowSpacing - g.RowHeight{1}];
+                gp(4) - g.Padding(2) - g.Padding(4) ...
+                - (numel(g.RowHeight) - 1) * g.RowSpacing - sum([rows{:}])];
             have = ax.Position(3:4);
             tf = all(want < 2 | abs(have - want) <= 2);
         end
@@ -1216,7 +1219,7 @@ classdef Studio < handle
             host = struct(Tab = app.Panels.Run, Panel = app.Panels.Diagram, ...
                 Axes = ax, VarBox = ui.DiagramVar, ...
                 ClearButton = ui.DiagramClear, Hint = ui.DiagramHint, ...
-                ViewBox = ui.DiagramView);
+                ViewBox = ui.DiagramView, Key = ui.DiagramKey, Grid = ui.DiagramGrid);
         end
 
         function runnerGone(app)
@@ -1238,6 +1241,9 @@ classdef Studio < handle
             app.Ui.DiagramClear.Enable = "off";
             app.Ui.DiagramHint.Text = '';
             app.Ui.DiagramHint.Tooltip = '';
+            app.Ui.DiagramKey.Text = '';
+            app.Ui.DiagramKey.Visible = "off";
+            app.Ui.DiagramGrid.RowHeight{3} = 0;
             app.Ui.DiagramView.Items = {'Branches'};
             app.Ui.DiagramView.ItemsData = {'branches'};
             app.Ui.DiagramView.Value = 'branches';
@@ -1845,10 +1851,12 @@ classdef Studio < handle
             col.RowSpacing = 6;
             dia = uipanel(col, Title = "Diagram", Tag = "pc-panel-Diagram");
             dia.Layout.Row = 1;
-            g = uigridlayout(dia, [2 1]);
+            % Rows: the tools, the axes and the key of the line styles, which
+            % the Run panel shows when the diagram has branches.
+            g = uigridlayout(dia, [3 1]);
             g.Padding = [4 4 4 4];
             g.RowSpacing = 4;
-            g.RowHeight = {24, "1x"};
+            g.RowHeight = {24, "1x", 0};
             % The row above the axes: the variable on the y axis, Clear and
             % a hint. The Run panel fills them in when it is built.
             tb = uigridlayout(g, [1 7]);
@@ -1878,6 +1886,9 @@ classdef Studio < handle
             app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
+            app.Ui.DiagramKey = uilabel(g, Text = '', Tag = "pc-diagram-key", ...
+                HorizontalAlignment = "center", Visible = "off");
+            app.Ui.DiagramKey.Layout.Row = 3;
             app.Panels.Diagram = dia;
             tabs = uitabgroup(col, Tag = "pc-run-tabs");
             tabs.Layout.Row = 2;

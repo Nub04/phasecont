@@ -209,6 +209,19 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.Alpha(hit.Index), br.Alpha(k));
         end
 
+        function theHalvesOfOnePressShareAColorAndAKeyExplains(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.verifyEmpty(findobj(st.Figure, "Tag", "pc-diagram-key", "Visible", "on"));
+            testCase.diagram(st);
+            lines = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            colors = unique(vertcat(lines.Color), "rows");
+            testCase.verifySize(colors, [1 3]);
+            key = testCase.one(st, "pc-diagram-key");
+            testCase.verifyEqual(string(key.Text), "solid stable, dashed unstable");
+            testCase.press(st, "pc-diagram-clear");
+            testCase.verifyEqual(string(key.Text), "");
+        end
+
         function bothPointsOfATwoCycleAreDrawn(testCase)
             st = testCase.open(testCase.Logistic);
             r = st.Runner;

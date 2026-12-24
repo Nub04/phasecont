@@ -58,8 +58,12 @@ classdef RunPanel < handle
     %   The branch is drawn while the run goes (a line, updated about ten
     %   times a second, with at most LiveCap points; the Branch keeps every
     %   point) and then as the stability runs of Branch.plot: solid where
-    %   stable, dashed where not, a ring and the label (LP, BP, H, LPC, ...)
-    %   at every special point. The y axis is a variable or "norm" (for a
+    %   stable, dashed where not (the located special point ends the solid
+    %   part), dotted for the cycles of a delay model, whose stability is not
+    %   computed, and a ring and the label (LP, BP, H, LPC, ...) at every
+    %   special point. A key under the axes names the line styles. Both
+    %   halves of one press of Diagram have one color, and a branch of fixed
+    %   points of F^K draws all K points. The y axis is a variable or "norm" (for a
     %   cycle, the maximum and the minimum over the orbit). The view box
     %   next to it switches between the branches of one parameter and the
     %   parameter plane of a pair of free parameters, where the curves LP,
@@ -1893,6 +1897,8 @@ classdef RunPanel < handle
             ui.Clear = host.ClearButton;
             ui.Hint = host.Hint;
             ui.ViewBox = host.ViewBox;
+            ui.Key = host.Key;
+            ui.Grid = host.Grid;
             cla(ui.Axes);
             names = cellstr([obj.Model.Variables(:); "norm"]');
             ui.YBox.Items = names;
@@ -2257,6 +2263,22 @@ classdef RunPanel < handle
             color = order(mod(k - 1, size(order, 1)) + 1, :);
         end
 
+        function c = branchColors(obj)
+            % The color number of each branch. Branches that start at the
+            % same first point, like the two halves of one press of the
+            % button Diagram, have one color.
+            c = zeros(1, numel(obj.Branches));
+            n = 0;
+            for k = 1:numel(c)
+                if k > 1 && sameStart(obj.Branches{k-1}, obj.Branches{k})
+                    c(k) = c(k-1);
+                else
+                    n = n + 1;
+                    c(k) = n;
+                end
+            end
+        end
+
         function prepareLive(obj)
             % The axes labels of the run that starts and an empty line for
             % each branch the run may make.
@@ -2300,7 +2322,13 @@ classdef RunPanel < handle
             end
             for b = 1:numel(c)
                 if b > numel(obj.Live) || ~isgraphics(obj.Live(b))
-                    color = obj.colorOf(numel(obj.Branches) + b);
+                    used = obj.branchColors();
+                    if ~isempty(obj.Pressing) && ~isempty(obj.Pressing.Runs) && ~isempty(used)
+                        % The second half of a press has the color of the first.
+                        color = obj.colorOf(used(end) + b - 1);
+                    else
+                        color = obj.colorOf(max([0 used]) + b);
+                    end
                     obj.Live(b) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
                         Tag = "pc-diagram-live", PickableParts = "none");
                 end
@@ -2366,9 +2394,11 @@ classdef RunPanel < handle
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Drawn = obj.Drawn([]);
             ax.ColorOrderIndex = 1;
+            colors = obj.branchColors();
             if obj.View ~= "branches"
-                obj.drawPlane(kept);
+                obj.drawPlane(kept, colors);
                 obj.markNow();
+                obj.showKey();
                 return
             end
             drawn = 0;
@@ -2376,7 +2406,7 @@ classdef RunPanel < handle
                 br = obj.Branches{k};
                 if ~isempty(br.Alpha) && isscalar(br.Free) && br.Free == obj.DiagramFree ...
                         && any(br.Type == ["EP" "LC"])
-                    obj.drawBranch(k);
+                    obj.drawBranch(k, obj.colorOf(colors(k)));
                     drawn = drawn + 1;
                 end
             end
@@ -2394,6 +2424,25 @@ classdef RunPanel < handle
                 ax.YLimMode = "auto";
             end
             obj.markNow();
+            obj.showKey();
+        end
+
+        function showKey(obj)
+            % The line under the diagram that says what the line styles of
+            % the drawn branches mean.
+            ax = obj.Ui.Axes;
+            text = "";
+            drawn = findobj(ax, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            if obj.View == "branches" && ~isempty(drawn)
+                text = "solid stable, dashed unstable";
+                if ~isempty(findobj(drawn, "LineStyle", ":"))
+                    text = text + ", dotted: stability not computed";
+                end
+            end
+            obj.Ui.Key.Text = char(text);
+            obj.Ui.Key.Tooltip = char(text);
+            obj.Ui.Key.Visible = matlab.lang.OnOffSwitchState(text ~= "");
+            obj.Ui.Grid.RowHeight{3} = 16 * (text ~= "");
         end
 
         function drawSeedMark(obj)
@@ -2416,7 +2465,7 @@ classdef RunPanel < handle
             end
         end
 
-        function drawPlane(obj, kept)
+        function drawPlane(obj, kept, colors)
             % The parameter plane of the view "p|q": the curves whose free
             % parameters are p and q as lines, each special point (the
             % codim-2 labels of a curve, the LP, H, BP, ... of the branches
@@ -2444,7 +2493,8 @@ classdef RunPanel < handle
                     col = find(br.Free == pname, 1);
                     x = br.Alpha(:, col);
                     y = br.Alpha(:, 3 - col);
-                    h = line(ax, x, y, Color = obj.colorOf(k), LineWidth = 1.5, ...
+                    color = obj.colorOf(colors(k));
+                    h = line(ax, x, y, Color = color, LineWidth = 1.5, ...
                         Tag = "pc-diagram-curve", PickableParts = "none");
                     phasecont.internal.drawThin(h, x, y, (1:numel(x)).');
                     drawn = drawn + 1;
@@ -2645,10 +2695,9 @@ classdef RunPanel < handle
             end
         end
 
-        function drawBranch(obj, k)
+        function drawBranch(obj, k, color)
             ax = obj.Ui.Axes;
             br = obj.Branches{k};
-            color = obj.colorOf(k);
             x = br.Alpha(:, 1);
             [hi, lo] = obj.reduce(br, br.U);
             stable = br.Stable(:);
@@ -3101,6 +3150,12 @@ for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
+end
+
+function tf = sameStart(a, b)
+% True when the branches A and B start at the same first point.
+tf = a.Type == b.Type && isequal(a.Free, b.Free) && ~isempty(a.Alpha) && ~isempty(b.Alpha) ...
+    && isequal(a.Alpha(1, :), b.Alpha(1, :)) && isequal(a.U(1, :), b.U(1, :));
 end
 
 function args = dropPair(args, name)
