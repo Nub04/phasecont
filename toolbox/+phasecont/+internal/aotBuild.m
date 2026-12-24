@@ -127,7 +127,17 @@ elseif job.MemoryExceeded
         "The compiler used more than %d MiB (%.0f MiB seen) and was stopped: %s", ...
         MAX_COMPILER_MIB, job.PeakMiB, job.Output);
 elseif job.Status ~= 0
-    error("phasecont:aot:compile", "mex exited with status %d: %s", job.Status, job.Output);
+    % The mex tools fail in a TEMP folder with characters outside ASCII, and
+    % their own text names no path.
+    why = "";
+    if ispc && any(double(char(tempdir)) > 127)
+        why = "The TEMP folder " + string(tempdir) + " holds characters outside " ...
+            + "ASCII, which the mex tools may not handle, and is the likely " ...
+            + "reason: set TEMP and TMP to a folder with an ASCII path before " ...
+            + "MATLAB starts. ";
+    end
+    error("phasecont:aot:compile", "%smex exited with status %d: %s", ...
+        why, job.Status, job.Output);
 end
 % Serialize cache admission; two MATLAB processes may finish together.
 lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');
