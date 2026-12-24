@@ -53,6 +53,9 @@ classdef RunPanel < handle
     %               controls of the window are disabled (Studio.Busy) and
     %               Cancel keeps the points computed so far as a branch with
     %               Stop = "Cancelled"
+    %   Warnings    the warnings of the branches of the diagram, one line for
+    %               the warnings that differ only in a point or a value; the
+    %               button shows the full list
     %
     % Diagram (the panel above the Run tab)
     %   The branch is drawn while the run goes (a line, updated about ten
@@ -809,6 +812,7 @@ classdef RunPanel < handle
             obj.showSeed();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
+            obj.refreshControls();
             obj.drawAll();
             obj.setStatus("The diagram is empty.");
         end
@@ -822,6 +826,7 @@ classdef RunPanel < handle
             % Cancel a run that goes, free the engine run and the timer, and
             % give the panels back to the window.
             obj.stopTimer();
+            obj.closeWarnings();
             run = obj.Current;
             obj.Current = [];
             if ~isempty(run) && isvalid(run)
@@ -1268,6 +1273,30 @@ classdef RunPanel < handle
             end
         end
 
+        function out = groupWarnings(list)
+            % OUT = groupWarnings(LIST) are the warnings of the branches as
+            % the status says them: those that differ only in their points
+            % are one line with a count, and the advice about the mesh comes
+            % first.
+            list = unique(string(list(:)), "stable");
+            where = "\s*(between points \d+ and \d+|near point \d+|at alpha = [^:;,]+)";
+            keys = regexprep(list, where, " #");
+            out = strings(0, 1);
+            for key = unique(keys, "stable").'
+                same = find(keys == key);
+                text = list(same(1));
+                if numel(same) > 1
+                    text = regexprep(text, where, "") + sprintf(" (%d places)", numel(same));
+                end
+                out(end+1, 1) = text; %#ok<AGROW>
+            end
+            advice = contains(out, "increase NTST or NCOL");
+            out(advice) = regexprep(out(advice), ...
+                "^(.*); the mesh is too coarse, increase NTST or NCOL(.*)$", ...
+                "Increase NTST or NCOL, the mesh is too coarse: $1$2");
+            out = [out(advice); out(~advice)];
+        end
+
         function args = mergePairs(args, extra)
             % ARGS = mergePairs(ARGS, EXTRA) sets the Name, Value pairs of
             % EXTRA in the cell ARGS: a name that is there (any case) gets
@@ -1618,6 +1647,41 @@ classdef RunPanel < handle
             obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
         end
 
+        function showWarnings(obj)
+            % The button Warnings: every warning of the branches in the
+            % diagram, in a window of its own.
+            obj.closeWarnings();
+            lines = strings(0, 1);
+            for k = 1:numel(obj.Branches)
+                br = obj.Branches{k};
+                if ~isempty(br.Warnings)
+                    lines = [lines; sprintf("Branch %d (%s in %s):", k, br.Type, ...
+                        strjoin(br.Free, ", ")); br.Warnings(:); ""]; %#ok<AGROW>
+                end
+            end
+            fig = obj.Studio.Figure;
+            at = fig.Position;
+            f = uifigure(Name = "Warnings of the diagram", Tag = "pc-run-warnings-window", ...
+                Position = [at(1) + 40, at(2) + 40, 640, 360], Visible = fig.Visible, ...
+                WindowStyle = "normal");
+            if isprop(f, "Theme") && ~isempty(fig.Theme)
+                f.Theme = fig.Theme;
+            end
+            g = uigridlayout(f, [1 1]);
+            uitextarea(g, Value = cellstr(lines), Editable = "off", ...
+                Tag = "pc-run-warnings-list");
+            obj.WarningFigure = f;
+            obj.Studio.adoptFigure(f);
+        end
+
+        function closeWarnings(obj)
+            f = obj.WarningFigure;
+            obj.WarningFigure = [];
+            if ~isempty(f) && isvalid(f)
+                delete(f);
+            end
+        end
+
         function checkSeed(obj)
             label = obj.Seed.Label;
             switch obj.Type
@@ -1887,6 +1951,13 @@ classdef RunPanel < handle
             ui.Progress = uilabel(g, Text = '', Tag = "pc-run-progress");
             ui.Progress.Layout.Row = 8;
             ui.Progress.Layout.Column = [5 6];
+            % In the same place: the count of the run that goes, and after
+            % it the warnings of the branches.
+            ui.Warn = uibutton(g, Text = "Warnings", Tag = "pc-run-warnings", Visible = "off", ...
+                Tooltip = "All warnings of the branches in the diagram", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.showWarnings()));
+            ui.Warn.Layout.Row = 8;
+            ui.Warn.Layout.Column = [5 6];
             for h = g.Children.'
                 h.Layout.Column = h.Layout.Column + 2;
             end
@@ -1949,6 +2020,9 @@ classdef RunPanel < handle
             ui.Cancel.Enable = matlab.lang.OnOffSwitchState(obj.Busy);
             ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
             ui.Clear.Enable = on;
+            n = sum(cellfun(@(b) numel(b.Warnings), obj.Branches));
+            ui.Warn.Visible = matlab.lang.OnOffSwitchState(idle && n > 0);
+            ui.Warn.Text = sprintf('Warnings (%d)', n);
             if ~obj.Busy
                 ui.Progress.Text = '';
             end
@@ -2211,10 +2285,16 @@ classdef RunPanel < handle
             end
             advice = unique(advice(advice ~= ""), "stable");
             text = strjoin([text, reshape(advice, 1, [])], " ");
-            for w = unique(warnings, "stable").'
-                text = text + " Warning: " + w;
+            for w = phasecont.app.RunPanel.groupWarnings(warnings).'
+                said = "Warning: " + w;
                 if ~endsWith(w, ".")
-                    text = text + ".";
+                    said = said + ".";
+                end
+                if startsWith(w, "Increase ")
+                    % In front: the line is cut where the window ends.
+                    text = said + " " + text;
+                else
+                    text = text + " " + said;
                 end
             end
             why = strings(1, 0);

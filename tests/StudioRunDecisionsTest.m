@@ -279,6 +279,48 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual([hit.Branch hit.Index], [2 k]);
         end
 
+        function warningsAreGroupedAndTheAdviceComesFirst(testCase)
+            in = ["could not locate NS between points 1 and 2"
+                "could not refine H near point 3"
+                "could not locate NS between points 7 and 8"
+                "3 of 9 points have no trivial Floquet multiplier within 1e-2 of 1 (largest distance 2.000e-02); the mesh is too coarse, increase NTST or NCOL"];
+            out = phasecont.app.RunPanel.groupWarnings(in);
+            testCase.verifyEqual(out, [ ...
+                "Increase NTST or NCOL, the mesh is too coarse: 3 of 9 points have no trivial Floquet multiplier within 1e-2 of 1 (largest distance 2.000e-02)"
+                "could not locate NS (2 places)"
+                "could not refine H near point 3"]);
+        end
+
+        function theFullListIsBehindAButton(testCase)
+            st = testCase.open(testCase.VdP);
+            st.Plane.setParameter("mu", -1);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-warnings").Visible), "off");
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            r.setBounds([]);
+            testCase.runNow(st);
+            testCase.assertNotEmpty(r.Branches{2}.Warnings, st.Status);
+            % The cycles of an ODE are not dotted.
+            testCase.verifyEmpty(findobj(st.Figure, "-regexp", "Tag", ...
+                "^pc-diagram-(stable|unstable)$", "LineStyle", ":"));
+            button = testCase.one(st, "pc-run-warnings");
+            testCase.verifyEqual(string(button.Visible), "on");
+            testCase.press(st, "pc-run-warnings");
+            list = findall(groot, "Tag", "pc-run-warnings-list");
+            testCase.assertNumElements(list, 1);
+            text = strjoin(string(list.Value), newline);
+            for w = r.Branches{2}.Warnings(:).'
+                testCase.verifySubstring(text, w);
+            end
+            f = ancestor(list, "figure");
+            delete(st);
+            testCase.verifyFalse(isvalid(f));
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
