@@ -1004,22 +1004,26 @@ pub fn debug_model_panic(model: u64) -> i32 {
 /// # Safety
 /// `run` must be NULL or valid for one `u64` write.
 pub unsafe extern "C" fn debug_panic(where_: i32, run: *mut u64) -> i32 {
-    barrier(|| match where_ {
-        0 => panic!("debug panic"),
-        1 => {
-            let slot = unsafe { out_ptr(run, "debug_panic: run") }?;
+    barrier(|| {
+        if let Ok(slot) = unsafe { out_ptr(run, "debug_panic: run") } {
             *slot = 0;
-            *slot = registry::insert(RunHandle {
-                run: Run::start_panicking(),
-                kind: Kind::Ep,
-                n: 0,
-                naux: 0,
-            });
-            Ok(())
         }
-        other => Err(crate::error::bad_arg(format!(
-            "debug_panic: where must be 0 or 1, got {other}"
-        ))),
+        match where_ {
+            0 => panic!("debug panic"),
+            1 => {
+                let slot = unsafe { out_ptr(run, "debug_panic: run") }?;
+                *slot = registry::insert(RunHandle {
+                    run: Run::start_panicking(),
+                    kind: Kind::Ep,
+                    n: 0,
+                    naux: 0,
+                });
+                Ok(())
+            }
+            other => Err(crate::error::bad_arg(format!(
+                "debug_panic: where must be 0 or 1, got {other}"
+            ))),
+        }
     })
 }
 
@@ -1079,6 +1083,10 @@ pub unsafe extern "C" fn codec(
     used: *mut usize,
 ) -> i32 {
     barrier(|| {
+        // 0 before any check can fail, as for every out-pointer.
+        if let Ok(slot) = unsafe { out_ptr(used, "used") } {
+            *slot = 0;
+        }
         let n = rows
             .checked_mul(cols)
             .ok_or_else(|| bad_arg("codec: rows*cols overflows"))?;
