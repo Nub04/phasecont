@@ -362,6 +362,51 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(string(help("phasecont")), "phasecont.simulate");
         end
 
+        function theSignatureFileIsValid(testCase)
+            toolbox = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+            file = fullfile(toolbox, "resources", "functionSignatures.json");
+            testCase.assertTrue(isfile(file));
+            testCase.verifyEmpty(validateFunctionSignaturesJSON(file));
+        end
+
+        function theSignatureFileHoldsTheOptionsOfTheFunctions(testCase)
+            % The option names are read from the arguments blocks, so the
+            % file cannot fall behind a function.
+            toolbox = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+            file = fullfile(toolbox, "resources", "functionSignatures.json");
+            testCase.assertTrue(isfile(file));
+            json = jsondecode(fileread(file));
+            want = optionNames(toolbox);
+            testCase.assertTrue(isKey(want, "phasecont.continuation"));
+            testCase.assertTrue(isKey(want, "phasecont.Model.fromFile"));
+            text = string(fileread(file));
+            keys_ = string(regexp(text, '"(phasecont[\w.]*)"\s*:', "tokens"));
+            testCase.verifyEqual(sort(reshape(keys_, 1, [])), sort(string(want.keys)));
+            for name = string(want.keys)
+                field = matlab.lang.makeValidName(name, ReplacementStyle = "underscore");
+                if ~isfield(json, field)
+                    testCase.verifyFail("no entry for " + name);
+                    continue
+                end
+                inputs = json.(field).inputs;
+                if isstruct(inputs)
+                    inputs = num2cell(inputs);
+                end
+                have = strings(1, 0);
+                for k = 1:numel(inputs)
+                    if string(inputs{k}.kind) == "namevalue"
+                        have(end+1) = string(inputs{k}.name); %#ok<AGROW>
+                    end
+                end
+                testCase.verifyEqual(sort(have), sort(want(char(name))), name);
+            end
+            % The choices that the functions check themselves.
+            testCase.verifySubstring(text, "'EP','LP','H','LC','LPC','PD','NS','HOM'");
+            testCase.verifySubstring(text, "'auto','cpu','cuda','opencl','metal'");
+            testCase.verifySubstring(text, "'double','single'");
+            testCase.verifySubstring(text, "'jit','fallback','aot'");
+        end
+
     end
 end
 
