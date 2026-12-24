@@ -940,6 +940,7 @@ pgfplots keys: xlabel, ylabel, digits (required); title, data (\"inline\" or
 \"unstable\"), x[], y[] and optional name and color (#RRGGBB), marks[] with
 label, x, y. table keys: columns[], rows[] with label, type, values[], digits.
 Unknown keys are errors. See docs/SPEC.md section 13.
+A figure of more than about 16000 points may not compile with pdflatex; use lualatex.
 
 Without --out the text goes to stdout, which works for inline data only. With
 external data, --out is required: the data files BASENAME-s1.dat, BASENAME-s2.dat,

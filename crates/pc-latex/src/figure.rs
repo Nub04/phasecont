@@ -10,6 +10,11 @@ use crate::num::format_significant;
 use crate::{PGFPLOTS_COMPAT, Rendered, standalone_document, take_standalone};
 use serde_json::Value;
 
+/// Above this many points, all series together, the file says that pdflatex may run out of memory.
+/// Measured 2026-12-24 with TeX Live and 6 digits: 19000 points compile and 20000 do not; with 17
+/// digits 19000 do not. MiKTeX was not measured.
+const PDFLATEX_POINTS: usize = 16_000;
+
 struct Series {
     name: Option<String>,
     /// The pgfplots line style: none (solid), `dashed` or `dotted`.
@@ -85,6 +90,12 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
         body.push_str(&format!(
             "% Data files: {} (keep them next to the document that reads this file).\n",
             names.join(", ")
+        ));
+    }
+    let points: usize = series.iter().map(|s| s.x.len()).sum();
+    if points > PDFLATEX_POINTS {
+        body.push_str(&format!(
+            "% {points} points: above about {PDFLATEX_POINTS} pdflatex can run out of memory; compile with lualatex.\n"
         ));
     }
     body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n");
