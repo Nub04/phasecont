@@ -604,7 +604,14 @@ pub fn continue_equilibrium(
             .zip(&sides)
             .map(|(p, &c)| (p.alpha, c))
             .collect();
-        let labels = found.iter().map(|(k, _, s)| (k + 1, s.label));
+        // One H stands for every pair that crosses there: its two counts say how many.
+        let labels = found.iter().flat_map(|(k, _, s)| {
+            let pairs = match s.label {
+                "H" => (s.unstable_after.abs_diff(s.unstable_before) / 2).max(1),
+                _ => 1,
+            };
+            std::iter::repeat_n((k + 1, s.label), pairs)
+        });
         warnings.extend(lost::lost_points(
             Spectrum::Roots,
             &sides,
