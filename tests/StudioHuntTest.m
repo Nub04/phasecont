@@ -245,7 +245,12 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Warning: " + r.Branches{2}.Warnings(1));
             testCase.verifySubstring(st.Status, ...
                 "stopped after 1000 steps; set From and To to limit the range");
-            % Two labels on one place.
+            % The cycles of this model have no fold (the engine drops the one
+            % that was rounding noise), so H stays the one label.
+            labels = findobj(st.Figure, "Tag", "pc-diagram-label");
+            testCase.assertNumElements(labels, 1);
+            testCase.verifyEqual(string(labels.String), "H");
+            % Two points on one place are named in one text.
             [st, p] = testCase.open(testCase.NearFold);
             p.selectPoint(1);
             r = st.Runner;
@@ -259,10 +264,8 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.assertEqual(string({r.Branches{2}.Specials.Label}), "LPC");
             testCase.verifyEqual(r.Branches{2}.Specials(1).P(1), -1e-6, AbsTol = 1e-10);
             labels = findobj(st.Figure, "Tag", "pc-diagram-label");
-            testCase.assertNumElements(labels, 2);
-            a = [string(labels(1).HorizontalAlignment) string(labels(1).VerticalAlignment)];
-            b = [string(labels(2).HorizontalAlignment) string(labels(2).VerticalAlignment)];
-            testCase.verifyNotEqual(a, b);
+            testCase.assertNumElements(labels, 1);
+            testCase.verifyEqual(string(labels.String), "H, LPC");
         end
 
         function eachParameterHasItsView(testCase)
