@@ -87,6 +87,20 @@ function br = rows2branch(m, free, p, n, points, specials, branchStatus, kind, g
 % The function loads them as stored: the third test becomes NaN and a column
 % of NaN is added as the fourth test. Nothing is recomputed. No other width
 % is accepted.
+% M may also be the facts continuation keeps of its model, since a
+% phasecont.Run can end after the model was deleted.
+if isstruct(m)
+    facts = m;
+    m = facts.Model;
+else
+    facts = struct("Model", m, "IsDelay", false, "IsMap", false, ...
+        "Parameters", strings(1, 0));
+    if ~isempty(m)
+        facts.IsDelay = m.IsDelay;
+        facts.IsMap = m.IsMap;
+        facts.Parameters = m.Parameters;
+    end
+end
 if nargin < 8
     kind = "EP";
 end
@@ -94,24 +108,24 @@ if nargin < 9
     grid = [];
 end
 kind = string(kind);
-if kind == "DDE" || (kind == "EP" && ~isempty(m) && m.IsDelay)
-    br = delayBranch(m, free, p, n, points, specials, branchStatus);
+if kind == "DDE" || (kind == "EP" && facts.IsDelay)
+    br = delayBranch(facts, free, p, n, points, specials, branchStatus);
     return
 end
-if kind == "DDEH" || (kind == "H" && ~isempty(m) && m.IsDelay)
-    br = delayHopfBranch(m, free, p, n, points, specials, branchStatus);
+if kind == "DDEH" || (kind == "H" && facts.IsDelay)
+    br = delayHopfBranch(facts, free, p, n, points, specials, branchStatus);
     return
 end
-if kind == "DDELC" || (kind == "LC" && ~isempty(m) && m.IsDelay)
-    br = delayCycleBranch(m, free, p, n, points, specials, branchStatus, grid);
+if kind == "DDELC" || (kind == "LC" && facts.IsDelay)
+    br = delayCycleBranch(facts, free, p, n, points, specials, branchStatus, grid);
     return
 end
-isMap = kind == "EP" && ~isempty(m) && m.IsMap;
+isMap = kind == "EP" && facts.IsMap;
 % An LP, PD or NS curve of fixed points of a map (SPEC 8w) has no mesh. A map
 % PD or NS curve that v1.0.0-preview stored is a curve of cycles with a GRID, and a
 % v1.0.0-preview map LP curve has the width 3n + 7 of an ODE LP curve, so both load
 % in the layouts they were stored in.
-mapCurve = any(kind == ["LP" "PD" "NS"]) && ~isempty(m) && m.IsMap && isempty(grid);
+mapCurve = any(kind == ["LP" "PD" "NS"]) && facts.IsMap && isempty(grid);
 if mapCurve && kind == "LP" && size(points, 1) == 3*n + 7 ...
         && size(specials, 1) == 3*n + 7
     mapCurve = false;
@@ -184,7 +198,7 @@ if isCycle
     np = n*(ntst*ncol + 1);
 end
 
-[name, idx] = freeParameters(m, free, 1 + isCurve);
+[name, idx] = freeParameters(facts.Parameters, free, 1 + isCurve);
 p = double(p(:));
 stride = 1 + block + nmesh + 2*n + extra + 2;
 oldTests = v1Codim2Count(kind);
@@ -350,9 +364,10 @@ end
 br = phasecont.Branch(values);
 end
 
-function br = delayBranch(m, free, p, n, points, specials, branchStatus)
+function br = delayBranch(facts, free, p, n, points, specials, branchStatus)
 % A branch of equilibria of a delay model. A row is [alpha, u(1..n), count].
-[name, idx] = freeParameters(m, free, 1);
+m = facts.Model;
+[name, idx] = freeParameters(facts.Parameters, free, 1);
 p = double(p(:));
 stride = n + 2;
 checkDelayRows(stride, points, specials);
@@ -375,10 +390,11 @@ br = phasecont.Branch(struct( ...
     "Specials", pts, "Stop", stop, "Warnings", warn, "Model", m));
 end
 
-function br = delayHopfBranch(m, free, p, n, points, specials, branchStatus)
+function br = delayHopfBranch(facts, free, p, n, points, specials, branchStatus)
 % The Hopf curve of a delay equilibrium. A row is [alpha2, x(1..n), alpha1,
 % kappa, l1, hh]. The two codim-2 values go in Codim2, as for every curve.
-[name, idx] = freeParameters(m, free, 2);
+m = facts.Model;
+[name, idx] = freeParameters(facts.Parameters, free, 2);
 p = double(p(:));
 stride = n + 5;
 checkDelayRows(stride, points, specials);
@@ -405,14 +421,15 @@ br = phasecont.Branch(struct( ...
     "Specials", pts, "Stop", stop, "Warnings", warn, "Model", m));
 end
 
-function br = delayCycleBranch(m, free, p, n, points, specials, branchStatus, grid)
+function br = delayCycleBranch(facts, free, p, n, points, specials, branchStatus, grid)
 % A branch of periodic orbits of a delay model. A row is [alpha, profile
 % (n(NTST*NCOL+1)), T, h, iters, mu_re (c), mu_im (c), trivial_error], where
 % c is the number of Floquet multipliers the run computed (0 without
 % Floquet) and is the third value of GRID. Without adaptation the mesh is
 % uniform and not stored in the row; with it (a fourth GRID value of 1) the
 % N + 1 mesh values follow trivial_error.
-[name, idx] = freeParameters(m, free, 1);
+m = facts.Model;
+[name, idx] = freeParameters(facts.Parameters, free, 1);
 [ntst, ncol, c, adapt] = delayCycleGrid(grid);
 p = double(p(:));
 np = n*(ntst*ncol + 1);
@@ -582,7 +599,7 @@ c = double(grid(3));
 adapt = numel(grid) == 4 && grid(4) == 1;
 end
 
-function [name, idx] = freeParameters(m, free, count)
+function [name, idx] = freeParameters(params, free, count)
 % Names and 1-based indices of the free parameters, in the order given.
 if numel(free) ~= count
     error("phasecont:model:badOption", ...
@@ -590,18 +607,18 @@ if numel(free) ~= count
 end
 if isnumeric(free)
     idx = double(free(:)).';
-    if isempty(m)
+    if isempty(params)
         name = "p" + idx;
     else
-        name = reshape(m.Parameters(idx), 1, []);
+        name = reshape(params(idx), 1, []);
     end
 else
     name = reshape(string(free), 1, []);
     idx = zeros(1, count);
     for i = 1:count
-        k = find(m.Parameters == name(i), 1);
+        k = find(params == name(i), 1);
         if isempty(k)
-            if isempty(m)
+            if isempty(params)
                 continue
             end
             error("phasecont:model:unknownParameter", ...
