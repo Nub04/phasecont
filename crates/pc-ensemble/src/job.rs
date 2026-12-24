@@ -448,6 +448,21 @@ fn bad<T>(m: impl Into<String>) -> Result<T, EnsembleError> {
     Err(EnsembleError::BadJob(m.into()))
 }
 
+/// A number in a message. Plain form writes 1e308 with 309 digits, so a number of 1e16 or more
+/// and one below 1e-5 are written in exponent form.
+struct Short(f64);
+
+impl fmt::Display for Short {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = self.0;
+        if v.is_finite() && v != 0.0 && !(1e-5..1e16).contains(&v.abs()) {
+            write!(f, "{v:e}")
+        } else {
+            write!(f, "{v}")
+        }
+    }
+}
+
 /// `len` copies of `v`, or `None` when the memory for them cannot be reserved. A buffer whose
 /// size grows with members x samples x states is built with this, since a failed `vec!`
 /// aborts the process.
@@ -536,7 +551,9 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             for (i, &s) in t.iter().enumerate() {
                 if !s.is_finite() || s <= prev || s > job.t1 {
                     return bad(format!(
-                        "sample time {i} ({s}) must be finite, greater than the one before it and at most t1"
+                        "sample time {i} ({}) must be finite, greater than {} and at most t1",
+                        Short(s),
+                        before(i, job.t0)
                     ));
                 }
                 prev = s;
@@ -554,7 +571,7 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
     match job.method {
         Method::Rk4 { dt } => {
             if !(dt.is_finite() && dt > 0.0) {
-                return bad(format!("dt must be positive and finite, got {dt}"));
+                return bad(format!("dt must be positive and finite, got {}", Short(dt)));
             }
             // The step counters of a kernel are 32 bit, and in single precision the step
             // index is exact only up to 2^24.
@@ -567,7 +584,9 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
                 let m = ((b - a) / dt).ceil().max(1.0);
                 if m > cap || m.is_nan() {
                     return bad(format!(
-                        "dt {dt:e} needs {m:e} steps between {a} and {b}, over the step limit of {cap:e} per sample interval in {} precision",
+                        "dt {dt:e} needs {m:e} steps between {} and {}, over the step limit of {cap:e} per sample interval in {} precision",
+                        Short(a),
+                        Short(b),
                         job.precision.name()
                     ));
                 }
@@ -576,13 +595,19 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
         }
         Method::Dp5 { rtol, atol, hmax } => {
             if !(rtol.is_finite() && rtol > 0.0) {
-                return bad(format!("rtol must be positive and finite, got {rtol}"));
+                return bad(format!(
+                    "rtol must be positive and finite, got {}",
+                    Short(rtol)
+                ));
             }
             if !(atol.is_finite() && atol > 0.0) {
-                return bad(format!("atol must be positive and finite, got {atol}"));
+                return bad(format!(
+                    "atol must be positive and finite, got {}",
+                    Short(atol)
+                ));
             }
             if hmax.is_nan() || hmax <= 0.0 {
-                return bad(format!("hmax must be positive, got {hmax}"));
+                return bad(format!("hmax must be positive, got {}", Short(hmax)));
             }
             let uround = match job.precision {
                 Precision::Single => <f32 as Real>::UROUND_F64,
@@ -606,14 +631,18 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             };
             for &v in std::iter::once(&job.t0).chain(&times) {
                 if v.fract() != 0.0 {
-                    return bad(format!("method iter needs whole-number times, got {v}"));
+                    return bad(format!(
+                        "method iter needs whole-number times, got {}",
+                        Short(v)
+                    ));
                 }
             }
             for &v in std::iter::once(&job.t0).chain(&times) {
                 if v.abs() > limit {
                     return bad(format!(
-                        "method iter in {} precision needs times of magnitude at most {limit}, got {v}",
-                        job.precision.name()
+                        "method iter in {} precision needs times of magnitude at most {limit}, got {}",
+                        job.precision.name(),
+                        Short(v)
                     ));
                 }
             }
@@ -633,14 +662,24 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
     Ok(Checked { n, n_p, times })
 }
 
+/// What sample time `i` must be later than, in a message.
+fn before(i: usize, t0: f64) -> String {
+    if i == 0 {
+        format!("t0 ({})", Short(t0))
+    } else {
+        "the one before it".to_owned()
+    }
+}
+
 /// Every input must be finite and must stay finite after rounding to `T`.
 fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), EnsembleError> {
     for (i, &v) in job.x0.iter().enumerate() {
         if !T::from_f64(v).is_finite() {
             return bad(format!(
-                "x0[{}] of member {} ({v}) is not finite in {} precision",
+                "x0[{}] of member {} ({}) is not finite in {} precision",
                 i % n,
                 i / n,
+                Short(v),
                 T::NAME
             ));
         }
@@ -651,8 +690,13 @@ fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), Ensemble
     for (i, &v) in p.iter().enumerate() {
         if !T::from_f64(v).is_finite() {
             return bad(format!(
-                "parameter {} ({v}) is not finite in {} precision",
+                "parameter {}{} ({}) is not finite in {} precision",
                 i % n_p.max(1),
+                match job.params {
+                    Params::PerMember(_) => format!(" of member {}", i / n_p.max(1)),
+                    Params::Shared(_) => String::new(),
+                },
+                Short(v),
                 T::NAME
             ));
         }
@@ -673,7 +717,9 @@ fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
         // A NaN sample time is refused here too, since it compares as neither greater nor less.
         if r.partial_cmp(&prev) != Some(std::cmp::Ordering::Greater) {
             return bad(format!(
-                "sample time {i} ({s}) is not later than the one before it in {} precision",
+                "sample time {i} ({}) is not later than {} in {} precision",
+                Short(s),
+                before(i, t0),
                 T::NAME
             ));
         }
