@@ -26,7 +26,7 @@ Results that can differ from 1.1.0, and why the new ones are right:
 - A run no longer stops at the first trial step that gives NaN or Inf: the step is repeated shorter.
 - A run with an `AbsTol` below about 1e-154 from a state at 0 no longer ends at its start, which happened because a sum of squares in the starting step overflowed.
 - RK4 ensembles take a whole number of steps between samples that are a whole number of `dt` apart; rounding could cut them into an extra half step. Members that start outside `Bounds` stop at t0.
-- Equilibria: a point where the right-hand side only decays towards zero, and an infinite state, are refused. The start of an equilibrium branch gets up to 50 Newton iterations unless `MaxNewton` is changed.
+- Equilibria: a point where the right-hand side only decays towards zero, and an infinite state, are refused. The start of an equilibrium branch gets up to 50 Newton iterations unless `MaxNewton` is given.
 - Branches reach their bounds where rounding noise stopped them, and a step that would leave its branch is halved. Some runs take other points with the same special points.
 - Very different time scales or units: a matrix that looked singular is factored again with scaled rows and columns. This removes false or misplaced branch points and lets cycle branches leave a Hopf point.
 - Hopf curves with a frequency of 32 or more place their points elsewhere on the same curve, and there `h0` and `hmax` count in the scaled frequency. At about 1000 and more they now reach their bounds with the default settings.
