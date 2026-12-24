@@ -166,7 +166,7 @@ classdef Model < handle
             % F = M.RHS(X), M.RHS(X, P) or M.RHS(X, P, T): the right-hand side
             % at X. A model that uses t (Autonomous is false) needs T; a model
             % that does not use t ignores it. P defaults to ParameterValues
-            % when it is omitted or [].
+            % when it is omitted or []. A delay model raises phasecont:engine:badArg.
             %
             % A vector X with one entry per variable is one point and F is a
             % column. A matrix X with one row per variable is k points, one per
