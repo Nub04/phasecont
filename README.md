@@ -247,11 +247,12 @@ The app names `meth`, `dt` and `bound` in its notes and does not use them, since
 | `global` | events that reset the state during a run (also "for simulation only") |
 | `0=...`, `solv` | differential-algebraic equations |
 | `volt`, `int{...}` | Volterra integral equations |
-| `bndry`, `hom_bcs` | boundary value problems |
 | `sum(...)of(...)` | sums over an index |
 | `shift`, `del_shft` | variables picked by their position in the list |
-| `special`, `export`, `options` | network functions, values passed to a DLL and option files |
+| `special`, `export` | network functions and values passed to a DLL |
 | `table` read from a file | tabulated data; a table given by a formula (`table h % 51 0 1 t^2`) works |
+
+A `bndry` or `bdry` line, a `hom_bcs` line and an `options` file line add nothing to the equations, so `phasecont.Model` loads the model without them. An option file is not read.
 
 The reader also stops with an error on these files:
 
