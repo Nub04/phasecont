@@ -11,7 +11,7 @@ What changed:
 - The `.ode` reader and the importers: several lines are read as XPPAUT 8.5.2 reads them (`crates/pc-ode/docs/language.md`), and the MATLAB and SBML importers refuse input that they read wrongly before.
 - Ensembles: with `Backend = "auto"` a device that cannot compile the model is skipped with a warning.
 - `pc-cli` takes at most 10^7 points and 10^8 benchmark members.
-- Security: an app, run or model object loaded from a `.mat` file deletes and closes nothing, and a saved model that does not fit its class is refused.
+- Security: an app, run or model object loaded from a `.mat` file deletes and closes nothing, and a saved model that does not fit its class is refused. A `.mat` file can still run code of its own when MATLAB loads it.
 - The Cargo workspace version is the release number from 1.1.1 on, so `pc-cli`, the language server, the C interface and sessions report 1.1.1.
 
 Waits for the owner:
@@ -19,6 +19,7 @@ Waits for the owner:
 - `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off.
 - Four bit pins hold the values from before the cycle repairs, which move them in the last digits: `cycle_normal_bits.rs`, `cycle_curve_bits.rs` and `cycle_eval_reuse.rs` of `pc-engine`, and `pin_lpc_curve_run` in `crates/pc-ffi/tests/run.rs`. They fail in a local run and skip the comparison when `CI` is set.
 - `ContinuationTest/plotEndsWithStyledLines` fails: it expects only branch points in the lines of `plot`, and the solid part now ends at the mark of the special point.
+- `CycleCurveTest/optionErrors` fails at line 306: it expects `phasecont:model:badStart` for a cycle start of another model object with the same text. That start is now accepted, and the engine then raises `phasecont:engine:numeric`.
 - The VS Code grammar test pins that `numbers a=1` is not a declaration, while the engine reads it as one, so the grammar does not colour it.
 - Readings that still differ from XPPAUT 8.5.2: `a<b^c`, a leading unary plus, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
 - Should `set` blocks be checked with warnings, or listed and applied in Model and Studio?
