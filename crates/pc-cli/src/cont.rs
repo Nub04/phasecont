@@ -44,6 +44,7 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
             return ExitCode::from(BAD_PROBLEM);
         }
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let Prepared { loaded, ir } = match prepare(file) {
         Ok(p) => p,
         Err(code) => return code,

@@ -30,6 +30,7 @@ pub fn latex(kind: Kind, file: &Path, target: Option<&Path>, standalone: bool) -
             ));
         }
     };
+    crate::text::warn_repeated_keys(file, &text);
     if standalone {
         match doc.as_object_mut() {
             Some(obj) => {

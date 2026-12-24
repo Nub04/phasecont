@@ -40,6 +40,7 @@ pub fn dde_roots(problem_file: &Path) -> ExitCode {
             return ExitCode::from(BAD_PROBLEM);
         }
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let (problem, options) = match read_problem(&value) {
         Ok(p) => p,
         Err(msg) => {

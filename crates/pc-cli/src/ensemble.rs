@@ -150,6 +150,7 @@ pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return bad_job(job_path, &format!("invalid JSON: {e}")),
     };
+    crate::text::warn_repeated_keys(job_path, &text);
     let spec = match parse_job(&value) {
         Ok(s) => s,
         Err(why) => return bad_job(job_path, &why),

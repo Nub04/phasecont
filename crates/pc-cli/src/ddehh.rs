@@ -46,6 +46,7 @@ pub fn dde_hh(problem_file: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return bad(format!("invalid JSON: {e}")),
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let problem = match read_problem(&value) {
         Ok(p) => p,
         Err(msg) => return bad(msg),

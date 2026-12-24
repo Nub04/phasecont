@@ -4,6 +4,7 @@
 //! line only when there are diagnostics, so a clean model starts with
 //! `kind:`.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write as _;
 
@@ -99,6 +100,56 @@ pub fn read_input(path: &std::path::Path) -> std::io::Result<String> {
         text.drain(..'\u{feff}'.len_utf8());
     }
     Ok(text)
+}
+
+/// The keys that one object of the JSON `text` holds more than once. `text` has already
+/// been read as JSON, so only its strings and brackets need to be followed. One pass.
+fn repeated_keys(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    // The keys of each open object; an array has none.
+    let mut open: Vec<Option<HashSet<String>>> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => open.push(Some(HashSet::new())),
+            b'[' => open.push(None),
+            b'}' | b']' => {
+                open.pop();
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                // A string that a colon follows is a key.
+                let next = bytes.iter().skip(i + 1).find(|b| !b.is_ascii_whitespace());
+                if next == Some(&b':')
+                    && let Some(Some(keys)) = open.last_mut()
+                    && let Ok(key) = serde_json::from_str::<String>(&text[start..=i])
+                    && let Some(key) = keys.replace(key)
+                    && !found.contains(&key)
+                {
+                    found.push(key);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    found
+}
+
+/// One warning for each key that the input file `path` gives twice in one object. JSON
+/// readers keep the last value, and the command runs with it.
+pub fn warn_repeated_keys(path: &std::path::Path, text: &str) {
+    for key in repeated_keys(text) {
+        to_stderr(&format!(
+            "pc-cli: warning: {}: the key \"{key}\" is given more than once; the last value is used\n",
+            path.display()
+        ));
+    }
 }
 
 /// `s` as a JSON string, with each bidirectional control written as a `\u`
