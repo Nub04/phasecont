@@ -207,6 +207,46 @@ classdef StudioScriptTest < matlab.unittest.TestCase
             testCase.verifyEqual(out.m.Source, m.Source);
         end
 
+        function aLineSeparatorInTheSourceKeepsItsPlace(testCase)
+            % Editors and browsers break a line at U+0085, U+2028 and U+2029,
+            % MATLAB and the reader of .ode files do not.
+            odd = char([133 8232 8233]);
+            src = "par a=1  # one" + odd(1) + "two" + odd(2) + "x=3" + odd(3) + newline ...
+                + "x'=-a*x" + newline + "init x=1" + newline + "done" + newline;
+            m = phasecont.Model.fromSource(src);
+            [st, ~] = testCase.makeStudio(m);
+            txt = st.scriptText();
+            testCase.verifyFalse(any(ismember(char(txt), odd)), "a line separator in the script");
+            out = testCase.runScript(txt);
+            testCase.verifyEqual(out.m.Source, m.Source);
+            testCase.verifyError(@() phasecont.app.StudioScript.value("a" + odd(2)), ...
+                "phasecont:app:scriptValue");
+            testCase.verifyError(@() phasecont.app.StudioScript.value(odd), ...
+                "phasecont:app:scriptValue");
+        end
+
+        function aNameInACommentCannotStartALine(testCase)
+            % The rows of a branch without a model may carry any name.
+            m = phasecont.Model.fromSource("x'=-x" + newline + "init x=1" + newline);
+            [st, ~] = testCase.makeStudio(m);
+            pts = [0, 1, -1, 0, nan nan nan, 0.1, 2; 1, 1, -1, 0, nan nan nan, 0.1, 2].';
+            rows = struct("points", 2, "stop", "MaxSteps", "warnings", [], "specials", []);
+            for sep = [string(newline) string(char(13)) string(char(8232))]
+                br = phasecont.internal.rows2branch(phasecont.Model.empty, ...
+                    "a" + sep + "stolen = 1; %", zeros(0, 1), 1, pts, zeros(9, 0), rows);
+                st.Runner.loadBranches({br});
+                st.Runner.noteSource("some.pcsession.json");
+                txt = st.scriptText();
+                if sep ~= newline
+                    testCase.verifyFalse(contains(txt, sep), "the separator is in the script");
+                end
+                lines = split(txt, newline);
+                at = contains(lines, "stolen");
+                testCase.verifyEqual(nnz(at), 1);
+                testCase.verifyTrue(all(startsWith(lines(at), "%")), join(lines(at), " | "));
+            end
+        end
+
         function copyScriptReturnsTheTextAndNeedsAPlane(testCase)
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));

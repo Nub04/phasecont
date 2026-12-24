@@ -37,7 +37,16 @@ classdef StudioScript
     %
     % value(x) is the MATLAB text of x for a double or integer array, a
     % logical, a char row, a string (array) or a scalar struct of those. Any
-    % other type raises phasecont:app:scriptValue.
+    % other type raises phasecont:app:scriptValue, and so does text with a
+    % control character or a line separator.
+    %
+    % One entry of the text is one line, whatever name stands in a comment:
+    % nothing that a session file holds can go on as code on the next line.
+
+    properties (Constant, Access = private)
+        % What MATLAB, an editor or a browser takes for the end of a line.
+        LineEnds = char([10:13 133 8232 8233])
+    end
 
     methods (Static)
         function txt = text(st)
@@ -154,6 +163,7 @@ classdef StudioScript
                 L(end+1, 1) = "% The fit of the Fit tab is not in this script; phasecont.fit computes one.";
             end
             L = [L; phasecont.app.StudioScript.plotLines(plane, m, branches, filled)];
+            L = replace(L, string(num2cell(phasecont.app.StudioScript.LineEnds)), " ");
             txt = join(L, newline) + newline;
         end
 
@@ -166,7 +176,7 @@ classdef StudioScript
                 end
                 s = string(mat2str(x, 17));
             elseif ischar(x)
-                if ~(isrow(x) || isempty(x)) || any(x < 32)
+                if ~(isrow(x) || isempty(x)) || any(phasecont.app.StudioScript.isOdd(x))
                     phasecont.app.StudioScript.badValue(x, "a char array that is not one line");
                 end
                 s = "'" + replace(string(x), "'", "''") + "'";
@@ -179,7 +189,7 @@ classdef StudioScript
                 end
                 parts = strings(1, numel(x));
                 for k = 1:numel(x)
-                    if any(double(char(x(k))) < 32)
+                    if any(phasecont.app.StudioScript.isOdd(char(x(k))))
                         phasecont.app.StudioScript.badValue(x, "a string with control characters");
                     end
                     parts(k) = """" + replace(x(k), """", """""") + """";
@@ -197,7 +207,7 @@ classdef StudioScript
                 end
                 parts = strings(1, 2 * numel(names));
                 for k = 1:numel(names)
-                    parts(2*k-1) = """" + names(k) + """";
+                    parts(2*k-1) = phasecont.app.StudioScript.value(names(k));
                     parts(2*k) = phasecont.app.StudioScript.value(x.(names(k)));
                 end
                 s = "struct(" + join(parts, ", ") + ")";
@@ -208,6 +218,11 @@ classdef StudioScript
     end
 
     methods (Static, Access = private)
+        function tf = isOdd(chars)
+            % The characters that value cannot print in a line of text.
+            tf = chars < 32 | ismember(chars, phasecont.app.StudioScript.LineEnds);
+        end
+
         function badValue(~, why)
             error("phasecont:app:scriptValue", ...
                 "Copy as script cannot write %s as MATLAB text.", why);
@@ -215,7 +230,8 @@ classdef StudioScript
 
         function L = modelLines(m)
             val = @phasecont.app.StudioScript.value;
-            % Only a line end splits the source: another control character stays.
+            % Only the line end of MATLAB splits the source: another control
+            % character or line separator stays in its line, as a number.
             src = split(replace(string(m.Source), char([13 10]), newline), newline);
             L = strings(0, 1);
             L(end+1, 1) = "% The model, from its source text.";
@@ -396,9 +412,10 @@ classdef StudioScript
 
         function s = sourceText(line)
             % The MATLAB text of a line of the source: a control character
-            % (a tab) is written as char(k) between the quoted pieces.
+            % (a tab) or a line separator is written as char(k) between the
+            % quoted pieces.
             chars = char(line);
-            at = [0 find(chars < 32) numel(chars) + 1];
+            at = [0 find(phasecont.app.StudioScript.isOdd(chars)) numel(chars) + 1];
             s = strings(1, 0);
             for k = 1:numel(at) - 1
                 if k > 1
