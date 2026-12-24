@@ -159,5 +159,42 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 3);
         end
 
+        % ---- what Open session sets and shows ----
+
+        function openSessionSetsForwardAndIntegrate(testCase)
+            text = "x'=-x" + newline + "y'=-y" + newline + "init x=1,y=1" + newline + "done" + newline;
+            [~, first] = testCase.shown(text);
+            first.saveSession(testCase.file("fwd"));
+            [p, st] = testCase.shown(text);
+            p.setDirection("Backward");
+            p.setClickMode("Equilibrium");
+            st.openSession(testCase.file("fwd"));
+            testCase.verifyEqual(st.Plane.Direction, "Forward");
+            testCase.verifyEqual(st.Plane.ClickMode, "Integrate");
+        end
+
+        function openSessionShowsOnlyTheCasesOfItsFile(testCase)
+            text = "par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline;
+            [~, first] = testCase.shown(text);
+            first.saveSession(testCase.file("none"));
+            testCase.push(first, "pc-case-add");
+            first.saveSession(testCase.file("one"));
+            [~, st] = testCase.shown(text);
+            testCase.push(st, "pc-case-add");
+            st.openSession(testCase.file("none"));
+            testCase.verifyEmpty(st.casesToSave());
+            st.saveSession(testCase.file("again"));
+            app = phasecont.internal.sessionCodec.readApp(testCase.file("again"));
+            testCase.verifyFalse(isfield(app, "cases"));
+            st.openSession(testCase.file("one"));
+            testCase.verifyNumElements(st.casesToSave(), 1);
+            % A window that had no plane opens the file the same way.
+            other = testCase.window();
+            testCase.push(other, "pc-case-add");
+            other.openSession(testCase.file("none"));
+            testCase.verifyEmpty(other.casesToSave());
+        end
+
     end
 end

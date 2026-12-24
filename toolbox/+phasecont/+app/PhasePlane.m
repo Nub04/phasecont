@@ -605,7 +605,11 @@ classdef PhasePlane < handle
                 app.setStatus("Click in the plot to start a run.");
             end
             app.updateEquilibria(false);
-            app.takeCases(appFields);
+            if owns
+                % A session shows its own cases; openModel keeps those
+                % of the window.
+                app.takeCases(appFields);
+            end
             app.openTimeTab();
             app.keepOpened();
             app.sayNoRun();
@@ -1422,6 +1426,9 @@ classdef PhasePlane < handle
             app.DragFrom = [];
             app.Params = m.ParameterValues;
             app.MaxSteps = [];
+            % What a session file does not name is as in a new window.
+            app.Direction = "Forward";
+            app.ClickMode = "Integrate";
             app.Coordinates = "euclidean";
             app.Convention = "math";
             app.Grid = "none";
@@ -1476,7 +1483,6 @@ classdef PhasePlane < handle
                     notes(end+1, 1) = "The model sets @ " + strjoin(ignored, ", ") ...
                         + ". The app iterates the map one step at a time and ignores them.";
                 end
-                app.Direction = "Forward";
                 if app.View == "cobweb"
                     notes(end+1, 1) = "In the cobweb view a click starts at its x value. " ...
                         + "The fixed points lie where the graph crosses the diagonal.";
@@ -2461,10 +2467,14 @@ classdef PhasePlane < handle
         end
 
         function takeCases(app, f)
-            % The cases of a session file (F, from readApp) go to the bar of
-            % the window; a file without them leaves the bar as it is.
-            if isstruct(f) && isfield(f, "cases") && ~isempty(app.Studio) && isvalid(app.Studio)
-                note = app.Studio.loadCases(f.cases);
+            % The bar of the window shows the cases of a session file (F, from
+            % readApp), and none when the file has none.
+            if ~isempty(app.Studio) && isvalid(app.Studio)
+                list = [];
+                if isstruct(f) && isfield(f, "cases")
+                    list = f.cases;
+                end
+                note = app.Studio.loadCases(list);
                 if note ~= ""
                     app.setStatus(app.Status + " " + note);
                 end
