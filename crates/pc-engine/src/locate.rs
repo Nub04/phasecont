@@ -630,6 +630,21 @@ fn detect_inner(
             pairs: sitting,
             factors: held,
         };
+        // A Jacobian that is singular to working precision gives psi_BP as an exact 0. Where
+        // that is so at both ends of the step after a BP, the BP was taken at the first such
+        // point, which can lie far before the branch point.
+        let bp_label = p.bp_label().unwrap_or("BP");
+        if t == BP
+            && a == 0.0
+            && b == 0.0
+            && specials.iter().any(|s| s.index == k && s.label == bp_label)
+        {
+            warnings.push(format!(
+                "the position of the {bp_label} near point {k} is uncertain: the Jacobian stays \
+                 singular to rounding beyond it; run the branch from the other side to see where \
+                 that stretch ends"
+            ));
+        }
         // Where the Jacobian stays singular the sign of psi_BP is that of rounding.
         if t == BP
             && (opposite(a, b) || a == 0.0 || b == 0.0)
