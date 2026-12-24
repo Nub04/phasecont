@@ -91,5 +91,29 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             testCase.verifyNumElements(lg.String, 2);
         end
 
+        function labelsAtOnePlaceDoNotLieOnEachOther(testCase)
+            sp = [phasecont.Point(U = 1, P = 1, Label = "PD")
+                phasecont.Point(U = 1, P = 1, Label = "LPC")
+                phasecont.Point(U = 1.001, P = 1.001, Label = "NS")];
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 1, ...
+                "Alpha", (0:3).', "U", (0:3).', "Stable", true(4, 1), ...
+                "Specials", sp));
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            drawnow
+            tx = findobj(ax, "Tag", "pc-label");
+            testCase.assertNumElements(tx, 3);
+            for i = 1:3
+                for j = i+1:3
+                    a = tx(i).Extent;
+                    b = tx(j).Extent;
+                    apart = a(1) + a(3) <= b(1) || b(1) + b(3) <= a(1) ...
+                        || a(2) + a(4) <= b(2) || b(2) + b(4) <= a(2);
+                    testCase.verifyTrue(apart, "labels " + tx(i).String + ...
+                        " and " + tx(j).String + " overlap");
+                end
+            end
+        end
+
     end
 end

@@ -228,7 +228,9 @@ classdef Branch < handle
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
             % unstable runs dashed (Tag "pc-unstable"). Special points get a
-            % marker (Tag "pc-special") and a text label (Tag "pc-label").
+            % marker (Tag "pc-special") and a text label (Tag "pc-label"); a
+            % label that would lie on an earlier one goes to another side of its
+            % point.
             % A curve (Type "LP", "H", "LPC", "PD", "NS" or "HOM") is one solid line
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
@@ -261,6 +263,7 @@ classdef Branch < handle
                 oneLegendEntry(one);
                 h = [h; one]; %#ok<AGROW>
             end
+            placeLabels(ax);
             if nargout == 0
                 clear h
             end
@@ -410,6 +413,7 @@ classdef Branch < handle
             h(end+1, 1) = line(ax, T, D, Color = color, LineStyle = "-", ...
                 Marker = ".", MarkerSize = 8, Tag = "pc-td-path");
             h = [h; specialMarks(ax, sp, px, py)];
+            placeLabels(ax);
             xlabel(ax, "T (trace)");
             ylabel(ax, "D (determinant)");
             if nargout == 0
@@ -554,6 +558,37 @@ for k = 2:numel(h)
     if isa(h(k), "matlab.graphics.primitive.Line")
         h(k).Annotation.LegendInformation.IconDisplayStyle = "off";
     end
+end
+end
+
+function placeLabels(ax)
+% A label that would lie on an earlier one goes to another side of its
+% point, and then higher up. One label stays one text at its point.
+labels = flipud(findobj(ax, "Tag", "pc-label"));
+placed = zeros(0, 4);
+sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
+ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
+up = [0 0 0 0 1:8];
+for k = 1:numel(labels)
+    t = labels(k);
+    t.Units = "pixels";
+    at = t.Position;
+    if all(isfinite(at))
+        for c = 1:numel(up)
+            t.HorizontalAlignment = sides(c);
+            t.VerticalAlignment = ends(c);
+            t.Position = at + [0, up(c) * t.Extent(4), 0];
+            box = t.Extent;
+            if isempty(placed) || all(box(1) + box(3) <= placed(:, 1) ...
+                    | box(1) >= placed(:, 1) + placed(:, 3) ...
+                    | box(2) + box(4) <= placed(:, 2) ...
+                    | box(2) >= placed(:, 2) + placed(:, 4))
+                break
+            end
+        end
+        placed(end+1, :) = box; %#ok<AGROW>
+    end
+    t.Units = "data";
 end
 end
 
