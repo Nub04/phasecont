@@ -141,6 +141,25 @@ classdef RestWinTest < matlab.unittest.TestCase
             end
         end
 
+        % ---- help texts ----
+
+        function theHelpSaysThatADelayModelIsRefused(testCase)
+            m = testCase.model("x'=-delay(x,1)" + newline + "done" + newline);
+            testCase.verifyError(@() phasecont.equilibrium(m, 1), "phasecont:engine:badArg");
+            testCase.verifyError(@() phasecont.equilibria(m, 1), "phasecont:engine:badArg");
+            testCase.verifyError(@() phasecont.simulate(m, 1, [0 1]), "phasecont:engine:badArg");
+            for name = ["phasecont.equilibrium" "phasecont.equilibria" "phasecont.simulate"]
+                said = join(split(strtrim(string(help(name)))), " ");
+                testCase.verifySubstring(said, ...
+                    "A delay model (M.IsDelay is true) is refused with phasecont:engine:badArg", name);
+            end
+        end
+
+        function theScriptTextHasItsOwnHelp(testCase)
+            said = string(help("phasecont.app.StudioScript.text"));
+            testCase.verifySubstring(said, "Copy as script");
+        end
+
     end
 end
 
