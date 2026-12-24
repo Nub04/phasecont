@@ -280,7 +280,7 @@ classdef ModelEditor < handle
             arguments
                 app (1,1) phasecont.app.ModelEditor
                 file (1,1) string
-                options.Init double = zeros(0, 1)
+                options.Init = zeros(0, 1)
                 options.Params (1,1) struct = struct()
                 options.StateNames string = strings(0, 1)
             end
@@ -289,8 +289,9 @@ classdef ModelEditor < handle
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                init = phasecont.internal.initVector(options.Init);
                 [text, opts, skipped] = phasecont.internal.importRequest(file, ...
-                    options.Init(:), options.Params, options.StateNames(:), "");
+                    init(:), options.Params, options.StateNames(:), "");
                 ode = phasecont.internal.importText("matlab", text, opts, skipped);
             elseif any(ext == [".ode" ".xml" ".sbml"])
                 if given

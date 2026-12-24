@@ -88,6 +88,26 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:import:unsupported", ["script" "its own .m file"]);
         end
 
+        function aTextInitIsRefusedAndANumberInAStringIsNot(testCase)
+            testCase.says(@() phasecont.Model.fromFunction( ...
+                @(t, x, p) -x, Init = '12'), "phasecont:model:badValue", ...
+                ["Init" "without quotes"]);
+            f = testCase.write("ck_dec.m", ...
+                ["function dx = ck_dec(t, x)", "dx = -x;", "end", ""]);
+            testCase.verifyError(@() phasecont.Model.fromFile(f, Init = '7'), ...
+                "phasecont:model:badValue");
+            app = phasecont.app.ModelEditor(Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.verifyError(@() app.openFile(f, Init = '7'), ...
+                "phasecont:model:badValue");
+            m = phasecont.Model.fromFunction(@(t, x, p) -x, Init = "12");
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(m.Init, 12);
+            m2 = phasecont.Model.fromFunction(@(t, x, p) -x, Init = [1; 2]);
+            testCase.addTeardown(@() delete(m2));
+            testCase.verifyEqual(m2.Init, [1; 2]);
+        end
+
     end
 end
 

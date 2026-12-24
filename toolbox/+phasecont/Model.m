@@ -386,13 +386,14 @@ classdef Model < handle
             % phasecont:import:missingValue.
             arguments
                 h (1,1) function_handle
-                options.Init double = zeros(0, 1)
+                options.Init = zeros(0, 1)
                 options.Params (1,1) struct = struct()
                 options.StateNames string = strings(0, 1)
                 options.Name (1,1) string = "function.ode"
                 options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Init = phasecont.internal.initVector(options.Init);
             % Indexing drops a zero imaginary part, so test Init as given.
             if ~isreal(options.Init)
                 error("phasecont:model:badValue", ...
@@ -437,7 +438,7 @@ classdef Model < handle
             % with another extension raises phasecont:model:badOption.
             arguments
                 file (1,1) string
-                options.Init double = zeros(0, 1)
+                options.Init = zeros(0, 1)
                 options.Params (1,1) struct = struct()
                 options.StateNames string = strings(0, 1)
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
@@ -447,6 +448,7 @@ classdef Model < handle
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                options.Init = phasecont.internal.initVector(options.Init);
                 % Indexing drops a zero imaginary part, so test Init as given.
                 if ~isreal(options.Init)
                     error("phasecont:model:badValue", ...
