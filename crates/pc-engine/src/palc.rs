@@ -360,15 +360,17 @@ pub(crate) fn check_step_options(opts: &Options) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// A step option in a message: with an exponent where the plain form is a row of zeros.
+fn num(x: f64) -> String {
+    if x != 0.0 && !(1e-4..1e6).contains(&x.abs()) {
+        format!("{x:e}")
+    } else {
+        format!("{x}")
+    }
+}
+
 /// Says which step option is wrong where the two values of it are known.
 fn step_options_message(opts: &Options) -> String {
-    let num = |x: f64| {
-        if x != 0.0 && !(1e-4..1e6).contains(&x.abs()) {
-            format!("{x:e}")
-        } else {
-            format!("{x}")
-        }
-    };
     let base = "bad step control options";
     if opts.hmin > 0.0 && opts.hmax.is_finite() && opts.hmax < opts.hmin {
         format!(
@@ -573,7 +575,8 @@ pub(crate) fn run_branch(
     if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
         warnings.push(format!(
             "no step was taken: H0 = {} is below Hmin = {}; raise H0 or lower Hmin",
-            opts.h0, opts.hmin
+            num(opts.h0),
+            num(opts.hmin)
         ));
     }
     Ok(Branch {

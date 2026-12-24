@@ -547,3 +547,18 @@ fn a_small_homoclinic_guess_is_not_called_flat() {
         assert!(!t.contains("does not leave the saddle"), "{t}");
     }
 }
+
+#[test]
+fn h0_and_hmin_are_written_with_an_exponent() {
+    let opts = Options {
+        h0: 1e-20,
+        hmin: 1e-12,
+        ..Options::default()
+    };
+    let b = ep("par a=1\nx'=a-x\ndone\n", &[1.0], &[1.0], &opts).unwrap();
+    assert!(
+        has_warning(&b, &["H0 = 1e-20", "Hmin = 1e-12"]),
+        "{:?}",
+        b.warnings
+    );
+}
