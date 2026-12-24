@@ -1943,7 +1943,7 @@ classdef RunPanel < handle
                 end
                 what = br(k).Type + kind + strjoin(br(k).Free, ", ");
                 if br(k).Stop == "MaxSteps"
-                    hint = "set From and To to limit the range";
+                    hint = "set From and To to limit the range, or raise Steps to go further";
                     if bounded
                         hint = "raise Steps to go further";
                         % A run of the button Diagram: the boxes do not
