@@ -513,7 +513,7 @@ classdef Studio < handle
             app.fitParameters();
             % In a narrow and low window the run tabs stand beside the
             % diagram, so that the diagram keeps its height.
-            app.fitRightColumn(mode == "narrow" && h < 800, w - left - gap);
+            app.fitRightColumn(mode == "narrow" && h < 800, w);
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
             % The open settings take the place of the column beside the plane
@@ -1611,7 +1611,9 @@ classdef Studio < handle
                 tabs.Layout.Row = 1;
                 tabs.Layout.Column = 2;
                 col.RowHeight = {"1x"};
-                col.ColumnWidth = {"1x", 340};
+                % The Ensemble tab needs about 420 pixels for its menus;
+                % the diagram keeps 400 before the tabs get more than 340.
+                col.ColumnWidth = {"1x", min(420, max(340, wide - 400))};
                 col.ColumnSpacing = 6;
             else
                 tabs.Layout.Column = 1;
@@ -1621,7 +1623,7 @@ classdef Studio < handle
             end
             % The tool row above a diagram beside the tabs can be narrow.
             tools = app.Ui.DiagramVar.Parent;
-            if beside && wide < 660
+            if beside && wide - col.ColumnWidth{2} < 320
                 tools.ColumnWidth = {0, 0, 0, 72, 92, 52, "1x"};
             else
                 tools.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};

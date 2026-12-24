@@ -393,6 +393,26 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(col.RowHeight{2}, 150);
         end
 
+        function theEnsembleMenuIsReadBesideTheDiagram(testCase)
+            st = testCase.hopfDiagram();
+            testCase.resize(st, 900, 600);
+            st.show("Ensemble");
+            drawnow;
+            menu = testCase.one(st, "pc-ens-show");
+            % A hidden window lays out a moment later; until then a control
+            % reports the default position.
+            t = tic;
+            at = getpixelposition(menu);
+            while toc(t) < 20 && isequal(at, [100 100 100 22])
+                pause(0.1);
+                drawnow;
+                at = getpixelposition(menu);
+            end
+            testCase.assertNotEqual(at, [100 100 100 22], "the window was not laid out");
+            % "End states" and the arrow need about 90 pixels.
+            testCase.verifyGreaterThanOrEqual(at(3), 90);
+        end
+
         function theDiagramIsTallInALowNarrowWindow(testCase)
             st = testCase.hopfDiagram();
             testCase.resize(st, 900, 600);
