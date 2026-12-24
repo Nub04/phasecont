@@ -38,9 +38,14 @@ classdef FitPanel < handle
     %
     % The fitted trajectory is phasecont.ensemble on the CPU in double
     % precision from X0 with the fitted parameters, the options of the fit
-    % and the output times T, drawn in the plane through the points at T (tag
-    % pc-fit-curve). When both variables of the plane axes are observed, the
-    % data points are drawn too (tag pc-fit-data).
+    % and the output times T. Its line (tag pc-fit-path) is computed at many
+    % more times between T0 and the last data time, and a mark (tag
+    % pc-fit-curve) shows the state at each data time. When both variables of
+    % the plane axes are observed, the data points are drawn too (tag
+    % pc-fit-data).
+    %
+    % Use estimates sets the parameters of the plane to the fitted values;
+    % the table and the curve stay.
     %
     % The overlay and the estimates belong to the parameters and the model of
     % the fit. A change of the axes of the plane redraws the overlay in them;
@@ -176,6 +181,7 @@ classdef FitPanel < handle
         function clearOverlay(obj)
             obj.Result = [];
             obj.Overlay = zeros(0, 0);
+            obj.Path = zeros(0, 0);
             obj.draw();
             obj.fillTable();
             obj.setStatus("Cleared the fit overlay.");
@@ -455,11 +461,26 @@ classdef FitPanel < handle
             e = phasecont.ensemble(m, x0(:), r.P, [t0; t(:)].', "Precision", "double", ...
                 "Backend", "cpu", opts{:});
             obj.Overlay = [e.X0, reshape(e.States, numel(m.Variables), [])];
+            % The line between those states, at many more times. MaxSteps
+            % counts the extra ones too.
+            span = [t0; t(:)];
+            T = unique([linspace(t0, span(end), obj.PathPoints).'; span]).';
+            k = find(names == "MaxSteps", 1);
+            if ~isempty(k)
+                opts = [opts, {"MaxSteps", vals{k} + numel(T)}];
+            end
+            was = warning("off", "phasecont:ensemble:memberStopped");
+            restore = onCleanup(@() warning(was));
+            d = phasecont.ensemble(m, x0(:), r.P, T, "Precision", "double", ...
+                "Backend", "cpu", opts{:});
+            obj.Path = [d.X0, reshape(d.States, numel(m.Variables), [])];
+            clear restore
         end
 
         function dropResult(obj)
             obj.Result = [];
             obj.Overlay = zeros(0, 0);
+            obj.Path = zeros(0, 0);
             obj.Data = zeros(0, 0);
             obj.draw();
             obj.fillTable();
@@ -551,9 +572,14 @@ classdef FitPanel < handle
                 idx = [idx plane.ZIndex];
             end
             % The fitted states are in model coordinates; the axes are Cartesian.
+            % The line through many times, and a point at each data time.
+            color = [0.85 0.33 0.10];
+            c = num2cell(plane.toDisplay(obj.Path(idx, :).').', 2);
+            line(ax, c{:}, Color = color, LineWidth = 2, Tag = "pc-fit-path", ...
+                PickableParts = "none", HitTest = "off");
             c = num2cell(plane.toDisplay(obj.Overlay(idx, :).').', 2);
-            line(ax, c{:}, Color = [0.85 0.33 0.10], LineWidth = 2, Marker = ".", ...
-                MarkerSize = 10, Tag = "pc-fit-curve", PickableParts = "none", HitTest = "off");
+            line(ax, c{:}, Color = color, LineStyle = "none", Marker = ".", ...
+                MarkerSize = 12, Tag = "pc-fit-curve", PickableParts = "none", HitTest = "off");
             obs = obj.Result.Observe;
             vars = obj.Model.Variables;
             ix = find(vars(plane.XIndex) == obs, 1);
