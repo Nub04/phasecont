@@ -77,7 +77,7 @@ fn hides(formals: &[String], key: &str) -> bool {
 }
 
 const FORM: &str = "delay needs the name of a state and a delay time that is a parameter, a number \
-     constant or a positive number";
+     constant or a positive number; write the term as `delay(x,tau)`";
 
 /// Reads `delay(args)` as a state and a delay time. `formals` are the formal argument
 /// keys of the user function whose body holds the call, empty elsewhere.
@@ -130,7 +130,9 @@ fn positive(v: f64) -> Result<DelayTime, String> {
     if v.is_finite() && v > 0.0 {
         Ok(DelayTime::Lit(v))
     } else {
-        Err(format!("the delay time {v} is not positive and finite"))
+        Err(format!(
+            "the delay time {v} is not positive and finite; write `delay(x,tau)` with a positive tau"
+        ))
     }
 }
 

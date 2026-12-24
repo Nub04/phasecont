@@ -1701,3 +1701,15 @@ fn a_call_does_not_copy_the_formal_names() {
         "lowering asked for {bytes} bytes, name is {NAME}"
     );
 }
+
+#[test]
+fn a_refused_delay_time_says_how_to_write_the_term() {
+    for src in ["x'=-delay(x,-1)\n", "number n=-1\nx'=-delay(x,n)\n"] {
+        let l = loaded(src);
+        let Err(e) = lower_dde(&l.expanded, &l.info) else {
+            panic!("{src}: a negative delay is refused");
+        };
+        assert_eq!(e[0].kind, K::Delay, "{e:?}");
+        assert!(e[0].message.contains("`delay(x,tau)`"), "{}", e[0].message);
+    }
+}

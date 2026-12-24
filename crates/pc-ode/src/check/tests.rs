@@ -1614,3 +1614,18 @@ fn a_ring_of_functions_names_at_most_max_cycle_names() {
     );
     assert_eq!(d[0].notes.len(), MAX_CYCLE_NAMES);
 }
+
+#[test]
+fn a_state_called_like_a_function_names_the_delay_term() {
+    let d = one("x'=-x(t-1)\n");
+    assert_eq!(d.code, NOT_CALLABLE);
+    assert_eq!(
+        d.message,
+        "`x` is a state, not a function; for a delayed value write `delay(x,tau)`"
+    );
+    // A map has no delays, and only a state has a delayed value.
+    let map = one("x(t+1)=x(t-1)\n");
+    assert_eq!(map.message, "`x` is a state, not a function");
+    let par = one("par a=1\nx'=a(t-1)\n");
+    assert_eq!(par.message, "`a` is a parameter, not a function");
+}
