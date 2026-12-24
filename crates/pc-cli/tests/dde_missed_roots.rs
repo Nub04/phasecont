@@ -10,7 +10,10 @@ use common::{code, run, stderr, stdout};
 use serde_json::Value;
 
 fn answer(command: &str, file: &str, text: &str) -> Value {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dde_missed_roots");
+    // A folder of its own for each call: the tests of this file run at the same time.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("dde_missed_roots")
+        .join(file.trim_end_matches(".json"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("late.ode"), "par tau=20\nx'=-delay(x,tau)\ndone\n").unwrap();
     std::fs::write(dir.join(file), text).unwrap();
