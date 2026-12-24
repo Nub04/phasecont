@@ -551,6 +551,20 @@ classdef RunPanel < handle
             end
             obj.Studio.requireIdle("run");
             [m, startArg, args] = obj.startCall();
+            if m.IsDelay && isempty(obj.Pending)
+                % Said here with the names of the boxes; the function names
+                % its options.
+                names = string(args(1:2:end));
+                if obj.Type == "EP" && ~any(names == "Roots")
+                    error("phasecont:model:badOption", "A delay model needs Roots: " ...
+                        + "fill the boxes Roots N and ReMin, for example 30 and -0.5.");
+                end
+                if obj.Type == "LC" && ~any(strcmpi(names, "Eps"))
+                    error("phasecont:model:badOption", "A cycle run of a delay model " ...
+                        + "needs the size of its first cycle. Type Eps = 0.1 in More, " ...
+                        + "or another size.");
+                end
+            end
             run = phasecont.Run.continuation(m, startArg, args{:});
             run.PullBudget = obj.PullBudget;
             obj.Current = run;
