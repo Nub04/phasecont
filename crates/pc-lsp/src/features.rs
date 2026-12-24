@@ -2,9 +2,13 @@
 //! symbols, go to definition and code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
-//! A name is looked up in the declared symbols of the model first and then
-//! in the builtin table of `pc-ode`. A name that the model builds from an
-//! array template (`x1` from `x[1..3]`) is found, and its definition is the
+//! The name at a position is the one the lexer reads there, so a comment and
+//! the text after `done` have none. Inside a function definition a name that
+//! is one of its parameters stands for that parameter. Any other name is looked
+//! up in the declared symbols of the model first and then in the builtin table
+//! of `pc-ode`. The name an array is written with, `x` in `x[j]`, stands for
+//! the names its lines declare. A name that the model builds from an array
+//! template (`x1` from `x[1..3]`) is found, and its definition is the
 //! template line.
 
 use std::collections::HashMap;
@@ -16,7 +20,7 @@ use lsp_types::{
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin};
 use pc_ode::options::{NAMES, NUMBERED};
-use pc_ode::{FileId, ModelKind, Span, StateKind, Symbol, SymbolKind};
+use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind, TokenKind};
 
 use crate::analysis::Analysis;
 use crate::convert::LineIndex;
@@ -44,19 +48,97 @@ pub fn word_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     (start < end).then_some((start, end))
 }
 
-/// The text of `file` and the word at `pos` in it.
-fn word_in(a: &Analysis, file: FileId, pos: Position) -> Option<(&str, usize, usize)> {
+/// The text of `file` and the byte range of the name the reader reads at
+/// `pos`: the one the position is inside, or the one that ends there. A comment
+/// and the text after `done` hold none.
+fn name_at(a: &Analysis, file: FileId, pos: Position) -> Option<(&str, usize, usize)> {
     if file.0 as usize >= a.map.file_count() {
         return None;
     }
     let text = a.map.text(file);
     let offset = LineIndex::new(text).offset(pos);
-    let (start, end) = word_at(text, offset)?;
+    let (tokens, _) = pc_ode::lex(file, text);
+    let after = tokens.partition_point(|t| t.span.start() <= offset);
+    // Two names never touch, so at most one of the last two tokens is one.
+    let at = (after.saturating_sub(2)..after)
+        .rev()
+        .find(|&i| tokens[i].kind == TokenKind::Name && offset <= tokens[i].span.end())?;
+    let (start, end) = (tokens[at].span.start(), tokens[at].span.end());
+    // A line that starts with `"` is a comment whose words are still tokens.
+    let first = tokens[..at]
+        .iter()
+        .rposition(|t| t.kind == TokenKind::Newline)
+        .map_or(0, |i| i + 1);
+    if text[tokens[first].span.start()..].starts_with('"') {
+        return None;
+    }
+    // `done` ends the file, so nothing after it is read. An included file's
+    // own `done` is not kept.
+    let done = a
+        .loaded
+        .expanded
+        .statements
+        .iter()
+        .rfind(|s| s.kind == StmtKind::Done && s.span.file == file);
+    if done.is_some_and(|s| start >= s.span.end()) {
+        return None;
+    }
     Some((text, start, end))
 }
 
 fn symbol_of<'a>(a: &'a Analysis, word: &str) -> Option<&'a Symbol> {
     a.loaded.info.symbol(&word.to_ascii_lowercase())
+}
+
+/// The function and the parameter that `word`, at byte `start` of `file`,
+/// stands for: the definition around it has a parameter of that name, or
+/// `word` is `argK` and it has `K` parameters. A parameter hides a global name
+/// of the same spelling inside the function body (language.md).
+fn argument_of<'a>(
+    a: &'a Analysis,
+    file: FileId,
+    word: &str,
+    start: usize,
+) -> Option<(&'a Ident, &'a Ident)> {
+    let key = word.to_ascii_lowercase();
+    let holds = |span: Span| span.file == file && (span.start()..span.end()).contains(&start);
+    a.loaded.expanded.statements.iter().find_map(|s| {
+        let StmtKind::Function { name, params, .. } = &s.kind else {
+            return None;
+        };
+        if !holds(s.span) || holds(name.span) {
+            return None;
+        }
+        let param = params
+            .iter()
+            .find(|p| p.key() == key)
+            .or_else(|| match key.as_bytes() {
+                [b'a', b'r', b'g', k @ b'1'..=b'9'] => params.get(usize::from(k - b'1')),
+                _ => None,
+            })?;
+        Some((name, param))
+    })
+}
+
+/// True when a `[` follows the name that ends at `end`.
+fn is_indexed(text: &str, end: usize) -> bool {
+    text[end..].trim_start_matches([' ', '\t']).starts_with('[')
+}
+
+/// Of the names that array lines declare for `root`, written `root[..]`,
+/// those with the lowest and the highest index.
+fn array_of<'a>(a: &'a Analysis, root: &str) -> Option<(&'a Symbol, &'a Symbol)> {
+    let members = a.loaded.info.symbols.iter().filter_map(|s| {
+        a.loaded.expanded.statements.get(s.stmt)?.array_template?;
+        let index: i64 = s.name.key().get(root.len()..)?.parse().ok()?;
+        // The line that declares the name has the root and then the index.
+        let source = a.map.text(s.name.span.file).get(s.name.span.start()..)?;
+        let written = source.get(..root.len())?.eq_ignore_ascii_case(root);
+        (written && is_indexed(source, root.len())).then_some((index, s))
+    });
+    let low = members.clone().min_by_key(|m| m.0)?;
+    let high = members.max_by_key(|m| m.0)?;
+    Some((low.1, high.1))
 }
 
 fn plural(n: usize) -> String {
@@ -140,10 +222,27 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
 /// Hover text for the name at `pos`: what a declared name is, or the
 /// signature of a builtin.
 pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
-    let (text, start, end) = word_in(a, file, pos)?;
+    let (text, start, end) = name_at(a, file, pos)?;
     let word = &text[start..end];
-    let value = if let Some(symbol) = symbol_of(a, word) {
+    let value = if let Some((function, param)) = argument_of(a, file, word, start) {
+        if param.key() == word.to_ascii_lowercase() {
+            format!("`{}`: argument of `{}`", param.text, function.text)
+        } else {
+            format!(
+                "`{word}`: argument of `{}`, declared as `{}`",
+                function.text, param.text
+            )
+        }
+    } else if let Some(symbol) = symbol_of(a, word) {
         format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind))
+    } else if let Some((low, high)) = is_indexed(text, end).then(|| array_of(a, word)).flatten() {
+        let kind = describe(a, low.kind);
+        let (low, high) = (&low.name.text, &high.name.text);
+        if low == high {
+            format!("`{word}`: array, `{low}` ({kind})")
+        } else {
+            format!("`{word}`: array, `{low}` to `{high}` ({kind})")
+        }
     } else {
         let b = builtin(&word.to_ascii_lowercase())?;
         format!("`{}`: {}", b.name, describe_builtin(b))
@@ -209,14 +308,19 @@ fn option_items() -> Vec<CompletionItem> {
 /// The names declared in `file`, in declaration order, as a flat list.
 #[allow(deprecated)] // `DocumentSymbol::deprecated` has no default in lsp-types.
 pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
+    if file.0 as usize >= a.map.file_count() {
+        return Vec::new();
+    }
+    // One index for all of them: building it reads the whole file.
+    let index = LineIndex::new(a.map.text(file));
     a.loaded
         .info
         .symbols
         .iter()
         .filter(|s| s.name.span.file == file)
-        .filter_map(|s| {
-            let range = span_range(a, s.name.span)?;
-            Some(DocumentSymbol {
+        .map(|s| {
+            let range = index.range(s.name.span.start(), s.name.span.end());
+            DocumentSymbol {
                 name: s.name.text.to_string(),
                 detail: Some(describe(a, s.kind)),
                 kind: symbol_kind(s.kind),
@@ -225,7 +329,7 @@ pub fn document_symbols(a: &Analysis, file: FileId) -> Vec<DocumentSymbol> {
                 range,
                 selection_range: range,
                 children: None,
-            })
+            }
         })
         .collect()
 }
@@ -238,10 +342,18 @@ pub fn definition(
     pos: Position,
     uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
 ) -> Option<Location> {
-    let (text, start, end) = word_in(a, file, pos)?;
-    let symbol = symbol_of(a, &text[start..end])?;
-    let range = span_range(a, symbol.name.span)?;
-    let uri = uri_of(a.map.name(symbol.name.span.file))?;
+    let (text, start, end) = name_at(a, file, pos)?;
+    let word = &text[start..end];
+    let target = match argument_of(a, file, word, start) {
+        Some((_, param)) => param.span,
+        None => match symbol_of(a, word) {
+            Some(symbol) => symbol.name.span,
+            None if is_indexed(text, end) => array_of(a, word)?.0.name.span,
+            None => return None,
+        },
+    };
+    let range = span_range(a, target)?;
+    let uri = uri_of(a.map.name(target.file))?;
     Some(Location::new(uri, range))
 }
 

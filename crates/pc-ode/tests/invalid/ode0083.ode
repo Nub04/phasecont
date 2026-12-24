@@ -1,0 +1,4 @@
+# ODE0083 a line separator in a comment
+# old  par a=5
+x'=-x
+done

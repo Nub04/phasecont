@@ -48,6 +48,7 @@ impl Overlay {
         OverlayLoader {
             overlay: self,
             top_dir: top_dir.map(normalize),
+            asked: Vec::new(),
         }
     }
 }
@@ -57,9 +58,16 @@ impl Overlay {
 pub struct OverlayLoader<'a> {
     overlay: &'a Overlay,
     top_dir: Option<String>,
+    asked: Vec<String>,
 }
 
 impl OverlayLoader<'_> {
+    /// The names of the files this analysis asked for, whether they could be
+    /// read or not.
+    pub(crate) fn into_asked(self) -> Vec<String> {
+        self.asked
+    }
+
     fn allowed(&self, path: &str) -> bool {
         self.overlay
             .roots
@@ -99,6 +107,7 @@ impl SourceLoader for OverlayLoader<'_> {
             format!("{from_dir}/{path}")
         };
         let name = normalize(&joined);
+        self.asked.push(name.clone());
         if !self.allowed(&name) {
             return Err(format!(
                 "{name}: the file is outside the workspace folders and the folder of the document"

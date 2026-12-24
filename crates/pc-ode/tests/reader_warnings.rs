@@ -1,0 +1,464 @@
+//! Warnings and hints for text that the reader takes another way than its
+//! writer is likely to have meant, or than XPPAUT reads it. The XPPAUT
+//! behavior named here was measured with XPPAUT 8.5.2 on 2026-12-23.
+
+use pc_ode::{Code, Diagnostic, FileId, MapLoader, Model, Severity, SourceMap, load, parse, write};
+
+const FILE: FileId = FileId(0);
+const DONE_WITH_EQ: Code = Code(81);
+const XPPAUT_DROPS: Code = Code(82);
+const LINE_BREAK_CHAR: Code = Code(83);
+const POWER_AFTER_CMP: Code = Code(84);
+const BLANK_IN_TOKEN: Code = Code(12);
+
+fn loaded(src: &str) -> (Model, Vec<Diagnostic>) {
+    let mut map = SourceMap::new();
+    let file = map.add("m.ode", src);
+    let l = load(file, &mut map, &mut MapLoader::new());
+    (l.expanded, l.diagnostics)
+}
+
+fn diags(src: &str) -> Vec<Diagnostic> {
+    loaded(src).1
+}
+
+/// The one diagnostic of `src` with `code`.
+fn one(src: &str, code: Code) -> Diagnostic {
+    let all = diags(src);
+    let found: Vec<&Diagnostic> = all.iter().filter(|d| d.code == code).collect();
+    assert_eq!(found.len(), 1, "{src:?}: {all:#?}");
+    found[0].clone()
+}
+
+#[track_caller]
+fn silent(src: &str) {
+    let all = diags(src);
+    assert!(all.is_empty(), "{src:?}: {all:#?}");
+}
+
+#[track_caller]
+fn without(src: &str, code: Code) {
+    let all = diags(src);
+    assert!(all.iter().all(|d| d.code != code), "{src:?}: {all:#?}");
+}
+
+/// `src` with the fix-it of `d` applied.
+fn fixed(src: &str, d: &Diagnostic) -> String {
+    let fix = d.fix_it.as_ref().expect("a fix-it");
+    let mut out = src.to_string();
+    out.replace_range(fix.span.start()..fix.span.end(), &fix.replacement);
+    out
+}
+
+// --- a line read as `done` (SYN-2, KEY-5) ----------------------------
+
+#[test]
+fn a_done_line_that_holds_an_equals_sign_warns() {
+    for line in [
+        "dv /dt = -v",
+        "dv / dt = -v",
+        "d x/dt=2",
+        "d (0)=1",
+        "damping b=2",
+    ] {
+        let src = format!("x'=-x\n{line}\nz'=-z\ndone\n");
+        let d = one(&src, DONE_WITH_EQ);
+        assert_eq!(d.severity, Severity::Warning, "{line}");
+        assert_eq!(&src[d.span.start()..d.span.end()], line);
+        assert!(d.message.contains("done"), "{}", d.message);
+        assert!(d.message.contains("blank"), "{}", d.message);
+        // The advice is given once.
+        assert_eq!(
+            d.message.matches("delete the blank").count(),
+            1,
+            "{}",
+            d.message
+        );
+    }
+}
+
+#[test]
+fn a_plain_done_line_stays_silent() {
+    for line in ["done", "d", "done x # c", "d # a=b", "done now", "dv"] {
+        without(&format!("x'=-x\n{line}\n"), DONE_WITH_EQ);
+    }
+}
+
+#[test]
+fn a_blank_before_a_parenthesis_or_quote_gets_a_hint() {
+    for (line, word) in [
+        ("b (0)=5", "b"),
+        ("b ' = 2", "b"),
+        ("b (t+1)=2*b", "b"),
+        ("n (0)=1", "n"),
+        ("i (0)=1", "i"),
+        ("w (0)=1", "w"),
+        ("p (0)=1", "p"),
+        ("ninf (v)=v", "ninf"),
+    ] {
+        let all = diags(&format!("x'=-x\n{line}\ndone\n"));
+        assert!(
+            all.iter().any(|d| d
+                .message
+                .contains(&format!("delete the blank after `{word}`"))),
+            "{line}: {all:#?}"
+        );
+    }
+    // The boundary words of XPPAUT keep their plain message.
+    for line in ["bndry (x-1)", "b x-1", "bdry x'-x"] {
+        let all = diags(&format!("x'=-x\n{line}\ndone\n"));
+        assert!(
+            all.iter().all(|d| !d.message.contains("delete the blank")),
+            "{line}: {all:#?}"
+        );
+    }
+}
+
+// --- a comparison followed by ^ (SYN-1, KEY-1) -----------------------
+
+#[test]
+fn a_power_on_the_right_of_a_comparison_warns() {
+    for expr in [
+        "3<2^3",
+        "3>2^2",
+        "4==2^2",
+        "3<=8^0",
+        "3>=a^a",
+        "a<b**2",
+        "a>2^3>0.5",
+        "a<(b)^2",
+        "a<b^2^3",
+        "1+3<2^3",
+        "2*3<2^3",
+        "a>b^k>0.5",
+    ] {
+        let src = format!("par a=3,b=2\nx'=if({expr})then(1)else(0)\ndone\n");
+        let all = diags(&src);
+        let d = all
+            .iter()
+            .find(|d| d.code == POWER_AFTER_CMP)
+            .unwrap_or_else(|| panic!("{expr}: {all:#?}"));
+        assert_eq!(d.severity, Severity::Warning);
+        // The parentheses keep PhaseCont's reading and remove the warning.
+        let new = fixed(&src, d);
+        assert!(
+            !diags(&new)
+                .iter()
+                .any(|d| d.message.contains("XPPAUT 8.5.2")),
+            "{new:?}"
+        );
+        let strip = |s: &str| parse(s, FILE).0.strip_spans();
+        assert_eq!(strip(&new), strip(&src), "{expr}");
+    }
+}
+
+#[test]
+fn other_mixes_of_power_and_comparison_stay_silent() {
+    for expr in ["2^3>9", "a^2<b", "3<(2^3)", "(3<2)^3", "3<2*b", "a+b^2"] {
+        let src = format!("par a=3,b=2\nx'=if({expr})then(1)else(0)\ndone\n");
+        let all = diags(&src);
+        assert!(
+            all.iter().all(|d| !d.message.contains("XPPAUT 8.5.2")),
+            "{expr}: {all:#?}"
+        );
+    }
+}
+
+#[test]
+fn the_writer_keeps_the_parentheses_of_a_power_after_a_comparison() {
+    for (expr, power) in [
+        ("a<(b^2)", "(b^2)"),
+        ("a==(b^2)", "(b^2)"),
+        ("a>=(b**b^2)", "((b**b)^2)"),
+        ("(a<b)^2", "(a < b)^2"),
+    ] {
+        let src = format!("x={expr}\n");
+        let model = parse(&src, FILE).0;
+        let text = write(&model);
+        assert!(text.contains(power), "{text:?}");
+        let (back, all) = parse(&text, FILE);
+        assert_eq!(back.strip_spans(), model.strip_spans(), "{text:?}");
+        assert!(
+            all.iter().all(|d| !d.message.contains("XPPAUT 8.5.2")),
+            "{text:?}: {all:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_product_after_the_power_keeps_the_text_that_was_written() {
+    // Parentheses around `b^2` would turn the juxtaposition into `*`.
+    let (model, all) = parse("x=a>b^2(x)\n", FILE);
+    assert!(all.iter().any(|d| d.code == POWER_AFTER_CMP), "{all:#?}");
+    let text = write(&model);
+    assert_eq!(parse(&text, FILE).0.strip_spans(), model.strip_spans());
+}
+
+// --- forms XPPAUT drops (KEY-6, GX-9, GX-10) -------------------------
+
+#[test]
+fn a_tab_after_a_keyword_warns() {
+    for (line, word) in [
+        ("init\tx=3", "init"),
+        ("aux\tv=x", "aux"),
+        ("par\ta=1", "par"),
+        ("p\ta=1", "p"),
+        ("number\ta=1", "number"),
+        ("wiener\tw", "wiener"),
+        ("global\t1 x-1 {x=0}", "global"),
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        assert!(d.message.contains("tab"), "{}", d.message);
+        assert!(d.message.contains(&format!("`{word}`")), "{}", d.message);
+        without(&fixed(&src, &d), XPPAUT_DROPS);
+    }
+    without("x'=-x\ninit \tx=3\ndone\n", XPPAUT_DROPS);
+    // XPPAUT ends the word at a space only, so nothing is lost here.
+    for line in ["init\t x=3", "par\t a=1", "number\t\t a=1", "par\t"] {
+        without(&format!("x'=-x\n{line}\ndone\n"), XPPAUT_DROPS);
+    }
+    // A form feed and a vertical tab do not end the word there either.
+    for (line, word, what) in [
+        ("par\x0ca=1", "par", "form feed"),
+        ("init\x0bx=3", "init", "vertical tab"),
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        assert!(d.message.contains(what), "{}", d.message);
+        assert!(d.message.contains(&format!("`{word}`")), "{}", d.message);
+        without(&fixed(&src, &d), XPPAUT_DROPS);
+    }
+    without("x'=-x\n\tinit x=3\ndone\n", XPPAUT_DROPS);
+    silent("x'=-x\ninit x\t=\t3\ndone\n");
+    // Only the columns XPPAUT writes differ.
+    without("x'=-x\nonly\tx\ndone\n", XPPAUT_DROPS);
+}
+
+#[test]
+fn a_blank_before_an_initial_value_warns() {
+    for line in ["x (0)=4", "x \t(0)=4", "x\t (0)=4"] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        let new = fixed(&src, &d);
+        assert_eq!(new, "x'=-x\nx(0)=4\ndone\n");
+        silent(&new);
+    }
+    // Without a space XPPAUT reads the value: a tab or a form feed stays.
+    for line in [
+        "x\t(0)=4",
+        "x\x0c(0)=4",
+        "x(0) =4",
+        "x( 0)=4",
+        "x(0 )=4",
+        "x(0)= 4",
+    ] {
+        silent(&format!("x'=-x\n{line}\ndone\n"));
+    }
+    // A continued line has no blank of its own.
+    silent("x'=-x\nx\\\n(0)=4\ndone\n");
+}
+
+#[test]
+fn an_option_line_that_xppaut_drops_warns() {
+    for line in [
+        "  @ meth=discrete",
+        "\t@ total=3",
+        "@meth=discrete",
+        "@total=3,dt=1",
+        "@\ttotal=3",
+        "@ dt=1\ttotal=3",
+        "@ dt=1,\ttotal=3",
+        "  @total=3",
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let d = one(&src, XPPAUT_DROPS);
+        let new = fixed(&src, &d);
+        without(&new, XPPAUT_DROPS);
+    }
+    for line in [
+        "@ total=3",
+        "@  total=3",
+        "@ total=3 dt=1",
+        "@ total=3, dt=1",
+    ] {
+        without(&format!("x'=-x\n{line}\ndone\n"), XPPAUT_DROPS);
+    }
+    without("x'=-x\n@ total=3 \\\n  dt=1\ndone\n", XPPAUT_DROPS);
+    // Both things that stand in the way of a glued, indented option are said.
+    let d = one("x'=-x\n  @total=3\ndone\n", XPPAUT_DROPS);
+    assert!(
+        d.message.contains("write a blank after it"),
+        "{}",
+        d.message
+    );
+    let d = one("x'=-x\n  @ total=3\ndone\n", XPPAUT_DROPS);
+    assert!(
+        !d.message.contains("write a blank after it"),
+        "{}",
+        d.message
+    );
+}
+
+#[test]
+fn the_reading_of_a_dropped_line_does_not_change() {
+    for (odd, plain) in [
+        ("  @ meth=discrete", "@ meth=discrete"),
+        ("@meth=discrete", "@ meth=discrete"),
+        ("init\tx=3", "init x=3"),
+        ("x (0)=3", "x(0)=3"),
+    ] {
+        let strip = |line: &str| {
+            parse(&format!("x'=-x\n{line}\ndone\n"), FILE)
+                .0
+                .strip_spans()
+        };
+        assert_eq!(strip(odd), strip(plain), "{odd}");
+    }
+}
+
+// --- characters an editor can show as a line break (files-9) ---------
+
+#[test]
+fn a_line_separator_in_a_comment_warns() {
+    for c in ['\u{2028}', '\u{2029}', '\u{85}'] {
+        let src = format!("par a=1\n# old {c}par a=5\nx'=-a*x\ndone\n");
+        let d = one(&src, LINE_BREAK_CHAR);
+        assert!(
+            d.message.contains(&format!("U+{:04X}", u32::from(c))),
+            "{}",
+            d.message
+        );
+        assert!(!d.message.contains(c), "{}", d.message);
+        // After `done` nothing is read, so there is nothing to say.
+        without(&format!("x'=-x\ndone\n# {c}\n"), LINE_BREAK_CHAR);
+    }
+    without(
+        "# a caf\u{e9} \u{2014} comment\nx'=-x\ndone\n",
+        LINE_BREAK_CHAR,
+    );
+}
+
+// --- bytes of old files (SYN-8) --------------------------------------
+
+#[test]
+fn form_feed_vertical_tab_and_a_last_ctrl_z_are_read() {
+    let plain = parse("x'=-x\n\ny'=-y\n", FILE).0.strip_spans();
+    for src in [
+        "x'=-x\n\u{c}\ny'=-y\n",
+        "x'=-x\n\u{b}\ny'=-y\n",
+        "x'=-x\n\ny'=-y\n\u{1a}",
+        "x'=-x\n\ny'=-y\u{1a}",
+    ] {
+        silent(src);
+        assert_eq!(parse(src, FILE).0.strip_spans(), plain, "{src:?}");
+    }
+    // A Ctrl-Z anywhere else is still an error.
+    let all = diags("x'=-x\n\u{1a}\ny'=-y\ndone\n");
+    assert!(
+        all.iter().any(|d| d.severity == Severity::Error),
+        "{all:#?}"
+    );
+    // Inside a value of an option line the byte keeps the meaning it had.
+    let value = |src: &str| format!("{:?}", parse(src, FILE).0.strip_spans());
+    let kept = value("x'=-x\n@ total=5\u{c}dt=1\ndone\n");
+    assert!(kept.contains("\\u{c}"), "{kept}");
+}
+
+// --- what to type instead (SYN-9, SYN-10, files-6, SYN-11) -----------
+
+#[test]
+fn undeclared_names_from_other_languages_get_a_hint() {
+    for (formula, hint) in [
+        ("floor(x)", "`flr`"),
+        ("heaviside(x)", "`heav`"),
+        ("sgn(x)", "`sign`"),
+        ("fabs(x)", "`abs`"),
+        ("arctan(x)", "`atan`"),
+        ("pow(x,2)", "`^`"),
+        ("fmod(x,2)", "`mod`"),
+        ("rand(1)", "`ran`"),
+        ("e^x", "`exp(1)`"),
+        ("x.^2", "without the dot"),
+    ] {
+        let all = diags(&format!("x'={formula}\ndone\n"));
+        // MATLAB shows the message and not the notes.
+        assert!(
+            all.iter().any(|d| d.message.contains(hint)
+                || formula == "e^x" && d.notes.iter().any(|(_, n)| n.contains(hint))),
+            "{formula}: {all:#?}"
+        );
+    }
+    // The message itself keeps its text.
+    let all = diags("x'=e^x\ndone\n");
+    assert!(
+        all.iter().any(|d| d.message == "`e` is not declared"),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn a_percent_comment_gets_a_hint() {
+    let all = diags("% decay\ndone\n");
+    assert!(
+        all.iter()
+            .any(|d| d.message.contains("start a comment with `#`")),
+        "{all:#?}"
+    );
+}
+
+#[test]
+fn textbook_derivatives_get_a_hint() {
+    for (line, hint) in [
+        ("y'(t)=-y", "without `(t)`"),
+        ("y''=-y", "two first-order equations"),
+        ("dy(t)/dt=-y", "without `(t)`"),
+    ] {
+        let all = diags(&format!("{line}\ndone\n"));
+        assert!(
+            all.iter().any(|d| d.message.contains(hint)),
+            "{line}: {all:#?}"
+        );
+    }
+    let all = diags("y(t)=1\ndone\n");
+    assert!(all.iter().all(|d| !d.message.contains("(t)`")), "{all:#?}");
+}
+
+#[test]
+fn a_function_array_is_refused_with_advice_that_loads() {
+    let all = diags("f[1..3](u)=u*[j]\nx[1..3]'=f[j](1)\ndone\n");
+    assert!(
+        all.iter()
+            .any(|d| d.message.contains("pass the index as an argument")),
+        "{all:#?}"
+    );
+    silent("f(u,j)=u*j\nx[1..3]'=f(1,[j])\ndone\n");
+}
+
+#[test]
+fn no_blank_fix_joins_two_lines_or_a_function_name() {
+    let gap = one("x'=-x \\\n decay\ny'=1\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(gap.fix_it, None, "{gap:#?}");
+    let call = one("x'=sin x\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(call.fix_it, None, "{call:#?}");
+    assert!(call.message.contains("sin(...)"), "{}", call.message);
+    // Any other blank keeps its fix.
+    let plain = one("x'=1 2\ndone\n", BLANK_IN_TOKEN);
+    assert_eq!(fixed("x'=1 2\ndone\n", &plain), "x'=12\ndone\n");
+}
+
+// --- a map with a delay (MAPS-6) -------------------------------------
+
+#[test]
+fn a_delay_in_a_map_names_the_lag_variable() {
+    for src in [
+        "x(t+1)=delay(x,1)\ndone\n",
+        "x'=delay(x,1)\n@ meth=discrete\ndone\n",
+    ] {
+        let all = diags(src);
+        let d = all.iter().find(|d| d.code == Code(54)).expect("ODE0054");
+        assert!(d.message.contains("map"), "{}", d.message);
+        assert!(d.message.contains("y(t+1)=x"), "{}", d.message);
+        assert!(!d.message.contains("continuation"), "{}", d.message);
+    }
+}

@@ -168,6 +168,26 @@ impl ModelInfo {
     }
 }
 
+/// What to write instead of an undeclared name that comes from MATLAB, C or
+/// Python.
+fn habit_note(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "floor" => "the function that rounds down is `flr`",
+        "heaviside" => "the step function is `heav`",
+        "sgn" => "the sign function is `sign`",
+        "fabs" => "the absolute value is `abs`",
+        "arctan" => "the inverse tangent is `atan`",
+        "pow" => "write a power with `^`, as in `a^b`",
+        "fmod" => "the remainder is `mod`",
+        "rand" => "a uniform random number is `ran`",
+        "e" => "for Euler's number write `exp(1)`",
+        _ if key.ends_with('.') => {
+            "write `^`, `*` and `/` without the dot; there are no element-wise operators"
+        }
+        _ => return None,
+    })
+}
+
 /// Why `key` cannot be declared, or `None` when it can.
 fn reserved_reason(key: &str) -> Option<&'static str> {
     match key {
@@ -789,8 +809,19 @@ impl<'a> Checker<'a> {
                 self.report(MAYBE_UNDEFINED, name.span, message, vec![note]);
             }
             None => {
-                let message = format!("{what}`{}` is not declared", name.text);
-                self.report(UNDEFINED_NAME, name.span, message, Vec::new());
+                let mut message = format!("{what}`{}` is not declared", name.text);
+                let mut notes = Vec::new();
+                if let Some(hint) = habit_note(name.key()) {
+                    // The MATLAB editor reads the message of an undeclared value,
+                    // and MATLAB shows no notes: a value keeps its text.
+                    if function || name.key().ends_with('.') {
+                        message.push_str("; ");
+                        message.push_str(hint);
+                    } else {
+                        notes.push((name.span, hint.to_string()));
+                    }
+                }
+                self.report(UNDEFINED_NAME, name.span, message, notes);
             }
         }
     }
@@ -1253,6 +1284,14 @@ impl<'a> Checker<'a> {
                     PORTABILITY,
                     format!(
                         "XPPAUT 8.0 rejects this: it has no `{}` function, although its manual lists one",
+                        name.text
+                    ),
+                )),
+                Status::Delay if self.kind.is_some_and(|(k, _)| k == ModelKind::Map) => Some((
+                    UNSUPPORTED_DELAY,
+                    format!(
+                        "`{}` is not supported in a map; for a lag of one step add a state, \
+                         such as `y(t+1)=x`",
                         name.text
                     ),
                 )),

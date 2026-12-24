@@ -475,6 +475,29 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         "more lines that hold a statement or a comment than the limit",
     ),
     (Code(80), Severity::Error, "more tokens than the limit"),
+    // Statement parser: text that may not mean what it was written to mean.
+    (
+        Code(81),
+        Severity::Warning,
+        "a line read as `done` that holds `=`",
+    ),
+    (
+        Code(82),
+        Severity::Warning,
+        "a line or option that XPPAUT does not read and PhaseCont does",
+    ),
+    // Lexer.
+    (
+        Code(83),
+        Severity::Warning,
+        "a comment holds a character that editors can show as a line break",
+    ),
+    // Expression parser.
+    (
+        Code(84),
+        Severity::Warning,
+        "a power after a comparison that XPPAUT reads another way",
+    ),
 ];
 
 #[cfg(test)]

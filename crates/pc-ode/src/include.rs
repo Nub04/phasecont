@@ -207,7 +207,8 @@ impl FsLoader {
             // read report a missing file inside the tree.
             Err(_) => {
                 let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-                let full = normalize(&full);
+                // A link with a missing target is judged by where it points.
+                let full = normalize(&follow_links(&full));
                 // Resolve the longest part that exists, so a link in the
                 // folder part is followed and the root compares like for like.
                 let mut rest = PathBuf::new();
@@ -488,12 +489,55 @@ fn read(path: &Path) -> Result<String, String> {
             MAX_FILE_BYTES / (1024 * 1024)
         ));
     }
-    String::from_utf8(bytes).map_err(|_| {
+    String::from_utf8(bytes).map_err(|e| {
+        let line = line_of(e.as_bytes(), e.utf8_error().valid_up_to());
         failed(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "stream did not contain valid UTF-8",
+            format!(
+                "stream did not contain valid UTF-8; the first bad byte is on line {line}, so \
+                 save the file as UTF-8"
+            ),
         ))
     })
+}
+
+/// The line, from 1, of byte `at`. A line ends at LF, or at a CR that no LF
+/// follows, as the lexer counts them.
+fn line_of(bytes: &[u8], at: usize) -> usize {
+    let ends = (0..at.min(bytes.len()))
+        .filter(|&i| bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n')));
+    ends.count() + 1
+}
+
+/// `path` with every symbolic link on it followed, one component at a time, so
+/// that a link whose target is missing still shows where it points. After 40
+/// links, as in a loop of links, the rest is kept as written.
+fn follow_links(path: &Path) -> PathBuf {
+    let mut todo: Vec<std::ffi::OsString> = Vec::new();
+    let push = |todo: &mut Vec<std::ffi::OsString>, path: &Path| {
+        todo.extend(path.components().rev().map(|c| c.as_os_str().to_owned()));
+    };
+    push(&mut todo, path);
+    let mut done = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = todo.pop() {
+        if part == ".." {
+            done.pop();
+            continue;
+        }
+        let next = done.join(&part);
+        match std::fs::read_link(&next) {
+            Ok(target) if links < 40 => {
+                links += 1;
+                if target.is_absolute() {
+                    done = PathBuf::new();
+                }
+                push(&mut todo, &target);
+            }
+            _ => done = next,
+        }
+    }
+    done
 }
 
 /// `path` without its `.` components. `..` is kept.

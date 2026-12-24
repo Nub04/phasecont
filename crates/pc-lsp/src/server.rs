@@ -17,12 +17,12 @@ use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestI
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
-    DidChangeTextDocumentParams, DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams,
-    ServerCapabilities, TextDocumentContentChangeEvent, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities,
-    WorkspaceServerCapabilities,
+    DidChangeTextDocumentParams, DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentSymbolParams,
+    DocumentSymbolResponse, FileChangeType, GotoDefinitionParams, GotoDefinitionResponse,
+    HoverParams, HoverProviderCapability, OneOf, PublishDiagnosticsParams, ServerCapabilities,
+    TextDocumentContentChangeEvent, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri, WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use serde_json::{Value, json};
 
@@ -210,7 +210,7 @@ struct State {
     /// Display name to the URI the client used, for open documents.
     names: HashMap<String, Uri>,
     analyses: HashMap<Uri, Analysis>,
-    /// The files each analysis read, by display name.
+    /// The files each analysis read or asked for, by display name.
     reads: HashMap<Uri, HashSet<String>>,
     /// What each open document reported, per target file.
     reported: HashMap<Uri, HashMap<Uri, Vec<Diagnostic>>>,
@@ -264,12 +264,29 @@ impl State {
         }
     }
 
-    /// Marks every open document that read `name`, except `skip`.
-    fn mark_readers_dirty(&mut self, name: &str, skip: &Uri) {
+    /// Marks every open document that reads `name`, except `skip`.
+    fn mark_readers_dirty(&mut self, name: &str, skip: Option<&Uri>) {
         let readers: Vec<Uri> = self
             .reads
             .iter()
-            .filter(|(uri, files)| *uri != skip && files.contains(name))
+            .filter(|(uri, files)| Some(*uri) != skip && files.contains(name))
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        for uri in readers {
+            self.mark_dirty(&uri);
+        }
+    }
+
+    /// Marks every open document that reads a file below the folder `name`.
+    fn mark_readers_below(&mut self, name: &str) {
+        let below = |file: &String| {
+            file.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let readers: Vec<Uri> = self
+            .reads
+            .iter()
+            .filter(|(_, files)| files.iter().any(below))
             .map(|(uri, _)| uri.clone())
             .collect();
         for uri in readers {
@@ -307,6 +324,11 @@ impl State {
                     self.change_folders(p);
                 }
             }
+            "workspace/didChangeWatchedFiles" => {
+                if let Some(p) = parse_params!(method, DidChangeWatchedFilesParams, params) {
+                    self.changed_on_disk(p);
+                }
+            }
             // `initialized`, `$/cancelRequest`, `$/setTrace`, configuration
             // changes and anything else the server does not use.
             _ => {}
@@ -337,7 +359,7 @@ impl State {
             },
         );
         self.mark_dirty(&uri);
-        self.mark_readers_dirty(&name, &uri);
+        self.mark_readers_dirty(&name, Some(&uri));
     }
 
     fn change(&mut self, uri: &Uri, version: i32, changes: Vec<TextDocumentContentChangeEvent>) {
@@ -353,7 +375,7 @@ impl State {
             self.overlay.set_buffer(&path, doc.text.clone());
         }
         self.mark_dirty(uri);
-        self.mark_readers_dirty(&name, uri);
+        self.mark_readers_dirty(&name, Some(uri));
     }
 
     fn close(&mut self, uri: &Uri) {
@@ -371,7 +393,26 @@ impl State {
         self.to_publish.extend(old.into_keys());
         self.to_publish.push(uri.clone());
         // Readers now see the file on disk, not the buffer.
-        self.mark_readers_dirty(&doc.name, uri);
+        self.mark_readers_dirty(&doc.name, Some(uri));
+    }
+
+    /// Files that changed on disk, as the client's watcher reports them. An
+    /// open document is read from its buffer, so its file does not matter.
+    fn changed_on_disk(&mut self, params: DidChangeWatchedFilesParams) {
+        for change in params.changes {
+            let Some(path) = path_from_uri(change.uri.as_str()) else {
+                continue;
+            };
+            let name = normalize(&path);
+            if !self.names.contains_key(&name) {
+                self.mark_readers_dirty(&name, None);
+                // A folder that is deleted, renamed or brought back can be
+                // reported by its own name only.
+                if change.typ != FileChangeType::CHANGED {
+                    self.mark_readers_below(&name);
+                }
+            }
+        }
     }
 
     fn change_folders(&mut self, params: DidChangeWorkspaceFoldersParams) {
@@ -429,13 +470,14 @@ impl State {
         let result = guarded(|| {
             let mut loader = self.overlay.loader(doc.dir.as_deref());
             let analysis = analyze(&name, text, &mut loader);
+            let asked = loader.into_asked();
             let names = &self.names;
             let mut uri_of = |n: &str| names.get(n).cloned().or_else(|| uri_from_path(n));
             let pairs = to_lsp(&analysis, &mut uri_of);
-            (analysis, pairs)
+            (analysis, asked, pairs)
         });
         self.count += 1;
-        let (analysis, pairs) = match result {
+        let (analysis, asked, pairs) = match result {
             Ok(done) => done,
             Err(panic) => {
                 eprintln!("pc-lsp: analysis of {name} panicked: {panic}");
@@ -451,8 +493,9 @@ impl State {
             self.to_publish.extend(old.into_keys());
         }
         self.to_publish.push(top.clone());
-        self.reads
-            .insert(top.clone(), analysis.file_names().into_iter().collect());
+        // A file that was asked for and is missing may appear later.
+        let read = analysis.file_names().into_iter().chain(asked).collect();
+        self.reads.insert(top.clone(), read);
         self.analyses.insert(top.clone(), analysis);
     }
 

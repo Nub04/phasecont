@@ -65,6 +65,14 @@ pub const UNSUPPORTED_FILE_TABLE: Code = Code(36);
 pub const UNSUPPORTED_SUM_OF: Code = Code(37);
 /// A line that starts with `"`.
 pub const UNSUPPORTED_ACTIVE_COMMENT: Code = Code(38);
+/// A line read as `done` that holds `=`: a formula whose blank made its
+/// first word the keyword.
+pub const DONE_WITH_EQUALS: Code = Code(81);
+/// A line or an `@` option that XPPAUT 8.5.2 does not read and PhaseCont
+/// does (measured 2026-12-23): a tab or form feed glued to a keyword and what
+/// follows it, a space before `(0)=`, an indented `@` line, or an option with
+/// `@` or a tab right before it.
+pub const XPPAUT_DROPS: Code = Code(82);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -439,6 +447,16 @@ impl<'a> StmtParser<'a> {
 
     fn blank_at(&self, k: usize) -> bool {
         self.tok(k).is_some_and(|t| t.preceded_by_blank)
+    }
+
+    /// True when the blank before token `k` ends a raw value. A form feed or
+    /// a vertical tab alone does not: the value keeps the meaning it had when
+    /// those bytes were not blanks.
+    fn ends_value(&self, k: usize) -> bool {
+        self.blank_at(k)
+            && self.text[self.prev_end(0)..self.span_at(k).start()]
+                .bytes()
+                .any(|b| !matches!(b, 0x0b | 0x0c))
     }
 
     fn advance(&mut self) {
@@ -829,6 +847,10 @@ impl StmtParser<'_> {
             }
             if !ends_line(self.kind(0)) {
                 self.malformed_block(percent);
+                // `%` starts a comment in MATLAB.
+                if let Some(d) = self.diags.last_mut() {
+                    d.message.push_str("; start a comment with `#`");
+                }
                 return;
             }
             self.block_tail(percent.start());
@@ -959,7 +981,18 @@ impl StmtParser<'_> {
             }
             TokenKind::Name if self.keyword_position() => {
                 if let Some(keyword) = self.key_at(0).and_then(|key| keyword_of(&key)) {
-                    return self.keyword_statement(keyword);
+                    self.tab_after_keyword(keyword);
+                    let blank = self.stray_blank(keyword);
+                    let reported = self.diags.len();
+                    let stmt = self.keyword_statement(keyword);
+                    if let (Some(word), Some(d)) = (blank, self.diags.get_mut(reported))
+                        && d.code != DONE_WITH_EQUALS
+                    {
+                        d.message.push_str(&format!(
+                            "; if this line is a formula, delete the blank after `{word}`"
+                        ));
+                    }
+                    return stmt;
                 }
             }
             _ => {}
@@ -974,11 +1007,113 @@ impl StmtParser<'_> {
         (self.blank_at(1) || is_line_end(next)) && !matches!(next, TokenKind::Eq)
     }
 
+    /// [`XPPAUT_DROPS`] for a tab, form feed or vertical tab right after the
+    /// keyword at the current token. XPPAUT 8.5.2 ends the word at a space
+    /// only, so what stands up to the next space is lost there.
+    fn tab_after_keyword(&mut self, keyword: Keyword) {
+        match keyword {
+            Keyword::Init
+            | Keyword::Aux
+            | Keyword::Par
+            | Keyword::Number
+            | Keyword::Wiener
+            | Keyword::Markov
+            | Keyword::Global => {}
+            // `only` is left silent: a tab after it changes only the columns
+            // XPPAUT writes. The others were not measured.
+            Keyword::Only
+            | Keyword::Table
+            | Keyword::Done
+            | Keyword::Set
+            | Keyword::Unsupported(_) => return,
+        }
+        let word = self.span_at(0);
+        let rest = &self.text[word.end()..];
+        let after = rest.trim_start_matches(['\t', '\x0b', '\x0c']);
+        let glued = rest.len() - after.len();
+        // With a space or nothing behind them, XPPAUT loses nothing.
+        if glued == 0 || after.is_empty() || after.starts_with([' ', '\r', '\n']) {
+            return;
+        }
+        let what = match rest.as_bytes()[0] {
+            b'\t' => "a tab",
+            0x0b => "a vertical tab",
+            _ => "a form feed",
+        };
+        let name = self.quote(word);
+        let message = format!(
+            "XPPAUT 8.5.2 does not read this line as written, because {what} follows \
+             `{name}`; PhaseCont reads it. Write a blank after `{name}`"
+        );
+        let gap = self.span(word.end(), word.end() + glued);
+        let fix = FixIt {
+            span: gap,
+            replacement: " ".to_string(),
+        };
+        self.report(XPPAUT_DROPS, gap, message, Some(fix));
+    }
+
+    /// The first word of the line, when a `(` or `'` follows the blank after
+    /// it, so that the line was likely meant as a formula such as `b(0)=5`.
+    fn stray_blank(&self, keyword: Keyword) -> Option<String> {
+        if !matches!(self.kind(1), TokenKind::LParen | TokenKind::Quote) || !self.blank_at(1) {
+            return None;
+        }
+        let key = self.key_at(0)?;
+        // A boundary condition may start with a parenthesis, but holds no
+        // `=`, and a `global` sign may be written in parentheses.
+        let usual = match keyword {
+            Keyword::Unsupported(Unsupported::Boundary) => !self.rest_holds_equals(),
+            Keyword::Global => key == "global",
+            _ => false,
+        };
+        (!usual).then(|| self.quote(self.span_at(0)))
+    }
+
+    /// True when a token after the first word of the line holds `=`. A
+    /// comment does not count.
+    fn rest_holds_equals(&self) -> bool {
+        let mut k = 1;
+        while !ends_line(self.kind(k)) {
+            if matches!(
+                self.kind(k),
+                TokenKind::Eq | TokenKind::EqEq | TokenKind::Le | TokenKind::Ge
+            ) {
+                return true;
+            }
+            k += 1;
+        }
+        false
+    }
+
+    /// [`DONE_WITH_EQUALS`] for a `done` line that holds `=`, which `end` is
+    /// the last byte of: a formula such as `dv /dt = -v` reads as `done`, and
+    /// with it goes the rest of the file.
+    fn done_with_equals(&mut self) {
+        if !self.rest_holds_equals() {
+            return;
+        }
+        let word = self.quote(self.span_at(0));
+        let mut k = 1;
+        while !ends_line(self.kind(k)) {
+            k += 1;
+        }
+        let line = self.span(self.span_at(0).start(), self.span_at(k - 1).end());
+        let message = format!(
+            "`{}` is read as `done`, because its first word starts with `d` and a blank \
+             follows it, so nothing after this line is read; to write a formula, delete \
+             the blank after `{word}`",
+            self.quote(line)
+        );
+        self.report(DONE_WITH_EQUALS, line, message, None);
+    }
+
     fn keyword_statement(&mut self, keyword: Keyword) -> Option<Stmt> {
         let start = self.span_at(0).start();
         match keyword {
             Keyword::Unsupported(family) => Some(self.unsupported(family)),
             Keyword::Done => {
+                self.done_with_equals();
                 let word = self.span_at(0);
                 let mut span = word;
                 let mut comment = None;
@@ -1597,7 +1732,7 @@ impl StmtParser<'_> {
         }
         let start = self.span_at(0).start();
         self.advance();
-        while !stops(self.kind(0)) && !self.blank_at(0) {
+        while !stops(self.kind(0)) && !self.ends_value(0) {
             self.advance();
         }
         let span = self.span(start, self.prev_end(start));
@@ -1754,6 +1889,7 @@ impl StmtParser<'_> {
     fn options_line(&mut self) -> Stmt {
         let start = self.span_at(0).start();
         let at_end = self.span_at(0).end();
+        let indented = self.indented_at(start);
         let mut bad = false;
         self.advance();
         let mut entries = Vec::new();
@@ -1810,6 +1946,9 @@ impl StmtParser<'_> {
                 );
                 self.report(UNKNOWN_OPTION, name.span, message, None);
             }
+            if !indented {
+                self.dropped_option(&name);
+            }
             let span = name.span.to(value_span);
             entries.push(RawAssign {
                 name,
@@ -1825,6 +1964,67 @@ impl StmtParser<'_> {
             self.report(MALFORMED_STATEMENT, span, message, None);
         }
         self.end_statement(start, StmtKind::Options { entries }, true)
+    }
+
+    /// [`XPPAUT_DROPS`] for an `@` at byte `at` with blanks before it on its
+    /// line. Returns whether it reported, so that its options are not
+    /// reported one by one too.
+    fn indented_at(&mut self, at: usize) -> bool {
+        let before = &self.text[..at];
+        let line = before.rfind(['\n', '\r']).map_or(0, |i| i + 1);
+        let lead = before[line..].trim_start_matches('\u{feff}');
+        if lead.is_empty()
+            || !lead
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c))
+        {
+            return false;
+        }
+        // An `@` with its first option glued to it needs the blank behind it
+        // too, or that option is still dropped.
+        let glued =
+            self.text[at + 1..].starts_with(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n' | '#'));
+        let mut message = "XPPAUT 8.5.2 ignores an `@` line that does not start in the first \
+                           column; PhaseCont reads it. Delete the blanks before `@`"
+            .to_string();
+        if glued {
+            message.push_str(" and write a blank after it");
+        }
+        let fix = if glued {
+            FixIt {
+                span: self.span(at - lead.len(), at + 1),
+                replacement: "@ ".to_string(),
+            }
+        } else {
+            FixIt {
+                span: self.span(at - lead.len(), at),
+                replacement: String::new(),
+            }
+        };
+        self.report(XPPAUT_DROPS, self.span(at, at + 1), message, Some(fix));
+        true
+    }
+
+    /// [`XPPAUT_DROPS`] for an option that `@` or a tab is right before.
+    /// XPPAUT 8.5.2 splits the line at blanks and commas only.
+    fn dropped_option(&mut self, name: &Ident) {
+        let start = name.span.start();
+        let before = self.text.as_bytes()[..start].last().copied();
+        let (what, span) = match before {
+            Some(b'@') => ("`@`", self.span(start, start)),
+            Some(b'\t') => ("a tab", self.span(start - 1, start)),
+            _ => return,
+        };
+        let message = format!(
+            "XPPAUT 8.5.2 ignores option `{}` because {what} is right before it; PhaseCont \
+             reads it. Write a blank there",
+            clip(&name.text)
+        );
+        let fix = FixIt {
+            span,
+            replacement: " ".to_string(),
+        };
+        self.report(XPPAUT_DROPS, name.span, message, Some(fix));
     }
 
     /// Reports a malformed `@` entry at token `k` and skips to the next
@@ -1889,7 +2089,11 @@ impl StmtParser<'_> {
         match self.kind(0) {
             TokenKind::Quote => {
                 self.advance();
+                let hint = self.derivative_hint();
                 if !self.expect_eq(&format!("{}'", name.text)) {
+                    if let (Some(hint), Some(d)) = (hint, self.diags.last_mut()) {
+                        d.message.push_str(hint);
+                    }
                     self.skip_line();
                     return None;
                 }
@@ -1930,6 +2134,24 @@ impl StmtParser<'_> {
                 self.pos = self.line_start(self.pos);
                 self.unrecognized()
             }
+        }
+    }
+
+    /// What to write instead of `x'(t)` or `x''`, when the token after `x'`
+    /// starts one of them.
+    fn derivative_hint(&self) -> Option<&'static str> {
+        if *self.kind(0) == TokenKind::Quote {
+            Some(
+                "; for a second derivative write two first-order equations, such as `x'=v` \
+                 and `v'=...`",
+            )
+        } else if *self.kind(0) == TokenKind::LParen
+            && self.name_is(1, "t")
+            && *self.kind(2) == TokenKind::RParen
+        {
+            Some("; write the equation without `(t)`, as in `x'=...`")
+        } else {
+            None
         }
     }
 
@@ -2033,6 +2255,20 @@ impl StmtParser<'_> {
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
+            let gap = self.span(name.span.end(), self.span_at(0).start());
+            // XPPAUT reads the value when only a tab or form feed is there.
+            if self.src(gap).contains(' ') {
+                let message = format!(
+                    "XPPAUT 8.5.2 ignores this initial value because of the blank before \
+                     `(0)`, so `{}` starts at 0 there; PhaseCont reads it. Delete the blank",
+                    clip(&name.text)
+                );
+                let fix = FixIt {
+                    span: gap,
+                    replacement: String::new(),
+                };
+                self.report(XPPAUT_DROPS, gap, message, Some(fix));
+            }
             self.pos += 3;
             let label = format!("{}(0)", name.text);
             if !self.expect_eq(&label) {
@@ -2048,8 +2284,19 @@ impl StmtParser<'_> {
         }
         // `x(t)`: a Volterra equation.
         if is_t(self, 1) && close(self, 2) {
+            // `dx(t)/dt` is how a textbook writes `x'`.
+            let derivative = name.key().starts_with('d')
+                && name.key().len() > 1
+                && *self.kind(3) == TokenKind::Slash
+                && self.name_is(4, "dt");
             self.pos = self.line_start(self.pos);
-            return Some(self.unsupported(Unsupported::Volterra));
+            let stmt = self.unsupported(Unsupported::Volterra);
+            if derivative && let Some(d) = self.diags.last_mut() {
+                d.message.push_str(
+                    "; for a differential equation write it without `(t)`, as in `dx/dt=...`",
+                );
+            }
+            return Some(stmt);
         }
         // `f(a,b)`
         let open = self.pos;
@@ -2093,7 +2340,8 @@ impl StmtParser<'_> {
             && !matches!(index, Index::Fixed { .. })
         {
             let message = format!(
-                "a function name cannot have an index; remove `{}`",
+                "a function name cannot have an index; write one function without `{}` and \
+                 pass the index as an argument, as in `f(u,j)=u*j` called as `f(u,[j])`",
                 self.quote(index.span())
             );
             self.report(MALFORMED_STATEMENT, index.span(), message, None);

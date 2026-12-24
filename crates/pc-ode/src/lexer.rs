@@ -32,6 +32,8 @@ pub const BACKSLASH_COMMENT: Code = Code(76);
 pub const TOO_MANY_LINES: Code = Code(79);
 /// A load whose files hold more than [`MAX_TOKENS`] tokens.
 pub const TOO_MANY_TOKENS: Code = Code(80);
+/// A comment that holds a character editors can show as a line break.
+pub const LINE_BREAK_CHARACTER: Code = Code(83);
 
 /// The most lines of one file that hold a token (a statement, part of one, or
 /// a `#` comment). A line joined to the one before by a backslash counts with
@@ -301,14 +303,21 @@ impl Lexer<'_, '_> {
                 break;
             }
             match b {
-                b' ' | b'\t' => self.skip_blank(1),
+                // A form feed and a vertical tab are blanks, and so is the DOS
+                // end-of-file byte Ctrl-Z when it is the last byte.
+                b' ' | b'\t' | 0x0b | 0x0c => self.skip_blank(1),
+                0x1a if self.pos + 1 == self.bytes.len() => self.skip_blank(1),
                 b'\r' if self.peek(1) == Some(b'\n') => self.single(TokenKind::Newline, 2),
                 // A CR that no LF follows ends the line too.
                 b'\r' => self.single(TokenKind::Newline, 1),
                 b'\n' => self.single(TokenKind::Newline, 1),
                 b'\\' => self.backslash(),
                 b'"' => self.quote(),
-                b'#' => self.comment(),
+                b'#' => {
+                    let start = self.pos;
+                    self.comment();
+                    self.line_break_in_comment(start);
+                }
                 b'0'..=b'9' => self.number(),
                 b'.' => match self.peek(1) {
                     Some(b'.') => self.single(TokenKind::DotDot, 2),
@@ -620,6 +629,36 @@ impl Lexer<'_, '_> {
         );
         self.pos = end;
         self.push(TokenKind::Unknown, start, end);
+    }
+
+    /// [`LINE_BREAK_CHARACTER`] for the comment from `start` to the current
+    /// position when it holds U+2028, U+2029 or U+0085. An editor can show
+    /// what follows such a character as a line of its own, though it is part
+    /// of the comment. Only the first one of a comment is reported.
+    fn line_break_in_comment(&mut self, start: usize) {
+        let text = &self.text[start..self.pos];
+        if text.is_ascii() {
+            return;
+        }
+        let found = text
+            .char_indices()
+            .find(|(_, c)| matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}'));
+        let Some((at, c)) = found else {
+            return;
+        };
+        let message = format!(
+            "this comment holds the character U+{:04X}, which some editors show as a line \
+             break; the text after it is still part of the comment and is not read",
+            u32::from(c)
+        );
+        let at = start + at;
+        self.warn(
+            LINE_BREAK_CHARACTER,
+            at,
+            at + c.len_utf8(),
+            message,
+            Vec::new(),
+        );
     }
 
     /// `#` to the end of the line, not including the line terminator.

@@ -465,6 +465,8 @@ fn binary_child_wrap(parent: BinaryOp, child: &Expr, out: &Out, is_rhs: bool) ->
     if c < p || (c == p && is_rhs) {
         Wrap::Needed
     } else if (parent.is_comparison() && op.is_comparison())
+        // XPPAUT reads `a<b^c` as `(a<b)^c`, so the parentheses of `a<(b^c)` stay.
+        || (parent.is_comparison() && op.is_power() && is_rhs)
         || (parent.is_power() && op.is_power())
         || (parent.is_arithmetic() && (op.is_comparison() || op.is_logical()))
         || (parent.is_logical() && op.is_arithmetic())
