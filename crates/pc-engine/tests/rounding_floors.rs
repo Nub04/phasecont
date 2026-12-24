@@ -7,7 +7,7 @@ mod common;
 
 use pc_engine::{
     Branch, CurveSetup, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, SpecialPoint, build,
-    continue_ep, continue_hopf_curve, continue_lp_curve,
+    continue_ep, continue_hopf_curve, continue_lp_curve, continue_map_ns_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -26,6 +26,7 @@ fn model(src: &str, ev: &Evaluator) -> Box<dyn ModelEval> {
 enum Curve {
     Hopf,
     Fold,
+    MapNs,
 }
 
 /// Both directions of the curve through `setup`, with the second parameter in `bounds`.
@@ -39,6 +40,7 @@ fn both_directions(
     let follow = match curve {
         Curve::Hopf => continue_hopf_curve,
         Curve::Fold => continue_lp_curve,
+        Curve::MapNs => continue_map_ns_curve,
     };
     [1.0, -1.0]
         .iter()
@@ -378,6 +380,97 @@ fn an_ns_coefficient_is_that_of_the_pair_that_crosses() {
                 );
                 let d = ns[0].extras.coefficient.expect("d");
                 assert!((d * s * s + 1.0).abs() < 1e-5, "{what}: d = {d:e}");
+            }
+        }
+    }
+}
+
+/// The column of codim-2 test `i` on every point of the runs.
+fn column(runs: &[Branch], i: usize) -> impl Iterator<Item = f64> + '_ {
+    runs.iter()
+        .flat_map(move |b| b.points.iter().map(move |p| p.codim2[i]))
+}
+
+const CH: usize = 7;
+
+/// `z' = z^2 + c`: holomorphic, so `c1 = 0` on the whole NS curve, the main cardioid.
+const QUADRATIC: &str = "par a=0, b=0, s=1\nex=x/s\ney=y/s\n\
+    x(t+1)=s*(ex^2-ey^2+a)\ny(t+1)=s*(2*ex*ey+b)\ndone\n";
+
+/// `z' = (1+a) e^(i th) z / (1+z)`: linearizable by a Moebius change, so `c1 = 0`.
+const MOEBIUS_NS: &str = "par a=0, th=0.3, s=1\nex=x/s\ney=y/s\n\
+    den=(1+ex)^2+ey^2\nww=ex+ex^2+ey^2\n\
+    x(t+1)=s*(1+a)*(cos(th)*ww-sin(th)*ey)/den\ny(t+1)=s*(1+a)*(sin(th)*ww+cos(th)*ey)/den\ndone\n";
+
+/// A linear rotation pair on the unit circle beside a nonlinear state, mixed by a change of
+/// variables: the second derivative is zero on the plane of the pair.
+const LINEAR_NS: &str = "par a=0, th=1, s=1\n\
+    ex=0.9*p/s+0.2*q/s-0.3*r/s\ney=-0.1*p/s+1.1*q/s+0.2*r/s\nez=0.25*p/s-0.2*q/s+0.95*r/s\n\
+    fx=(1+a)*(cos(th)*ex-sin(th)*ey)\nfy=(1+a)*(sin(th)*ex+cos(th)*ey)\nfz=0.4*ez+0.7*ez^2\n\
+    p(t+1)=s*(1.0027726432532347*fx-0.12014787430683918*fy+0.34195933456561922*fz)\n\
+    q(t+1)=s*(0.13401109057301294*fx+0.85951940850277253*fy-0.13863216266173753*fz)\n\
+    r(t+1)=s*(-0.23567467652495377*fx+0.21256931608133089*fy+0.93345656192236592*fz)\ndone\n";
+
+#[test]
+fn ch_is_not_defined_where_c1_is_rounding_noise() {
+    let z = (0.5 * 1f64.cos(), 0.5 * 1f64.sin());
+    let c = (z.0 - (z.0 * z.0 - z.1 * z.1), z.1 - 2.0 * z.0 * z.1);
+    for ev in &BOTH {
+        for s in SIZES {
+            let cardioid = CurveSetup::new([0, 1], vec![c.0, c.1, s], vec![s * z.0, s * z.1]);
+            let moebius = CurveSetup::new([0, 1], vec![0.0, 0.3, s], vec![0.0, 0.0]);
+            let linear = CurveSetup::new([0, 1], vec![0.0, 1.0, s], vec![0.0; 3]);
+            for (name, src, setup, opts) in [
+                (
+                    "cardioid",
+                    QUADRATIC,
+                    &cardioid,
+                    options((-2.0, 2.0), 0.02, 150),
+                ),
+                (
+                    "moebius",
+                    MOEBIUS_NS,
+                    &moebius,
+                    options((0.2, 3.0), 0.05, 200),
+                ),
+                ("linear", LINEAR_NS, &linear, options((0.2, 3.0), 0.05, 200)),
+            ] {
+                let what = format!("{ev:?} s = {s} {name}");
+                let runs = both_directions(Curve::MapNs, src, ev, setup, &opts);
+                assert!(
+                    specials(&runs, "CH").is_empty(),
+                    "{what}: {} CH labels",
+                    specials(&runs, "CH").len()
+                );
+                let shown: Vec<f64> = column(&runs, CH).filter(|v| !v.is_nan()).collect();
+                assert!(
+                    shown.is_empty(),
+                    "{what}: CH values {:?}",
+                    &shown[..shown.len().min(5)]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_c1_keeps_its_ch() {
+    const SRC: &str = "par a1=0, a2=-0.5, del=0, s=1\nex=x/s\ney=y/s\nr2=ex^2+ey^2\n\
+        gx=ex+ex^2-ey^2+del*r2*(a2*ex-ey)\ngy=ey+2*ex*ey+del*r2*(a2*ey+ex)\n\
+        x(t+1)=s*(1+a1)*(cos(1)*gx-sin(1)*gy)\ny(t+1)=s*(1+a1)*(sin(1)*gx+cos(1)*gy)\ndone\n";
+    for ev in &BOTH {
+        for s in SIZES {
+            for del in [1e-2, 1e-7] {
+                let what = format!("{ev:?} s = {s} del = {del}");
+                let setup = CurveSetup::new([0, 1], vec![0.0, -0.5, del, s], vec![0.0, 0.0]);
+                let opts = options((-1.0, 1.0), 0.05, 200);
+                let runs = both_directions(Curve::MapNs, SRC, ev, &setup, &opts);
+                let ch = specials(&runs, "CH");
+                assert!(
+                    ch.len() == 1 && ch[0].point.alpha.abs() < 1e-6,
+                    "{what}: CH at {:?}",
+                    ch.iter().map(|s| s.point.alpha).collect::<Vec<_>>()
+                );
             }
         }
     }

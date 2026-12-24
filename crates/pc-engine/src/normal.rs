@@ -982,6 +982,9 @@ pub(crate) struct MapNs {
     pub d: f64,
     /// `Im(e^{-i theta} c1)`.
     pub d_im: f64,
+    /// The size of the terms that make `c1`, for [`zero_to_rounding`]; 0 where it cannot be
+    /// computed.
+    pub c1_size: f64,
 }
 
 /// Largest `|mu_i mu_j - 1|` of a pair that counts as sitting on the unit circle, the value
@@ -1108,7 +1111,28 @@ pub(crate) fn map_ns_core(
     let d = ct * c1.0 + st * c1.1;
     let d_im = ct * c1.1 - st * c1.0;
     if [c1.0, c1.1, d, d_im].iter().all(|v| v.is_finite()) {
-        Ok(MapNs { theta, c1, d, d_im })
+        let mut terms = || -> Result<f64, EngineError> {
+            let s = Sizes::new(at, &[&q])?;
+            let (c, t1, t2) = (moduli(&c), moduli(&t1), moduli(&t2));
+            let (h11, h20) = (length(&moduli(&h11)), length(&moduli(&h20)));
+            let b = length(&s.b);
+            Ok(0.5
+                * size_of(&moduli(&p), |i| {
+                    c[i] + s.c[i]
+                        + 2.0 * t1[i]
+                        + t2[i]
+                        + s.b[i] * (2.0 * h11 + h20)
+                        + (s.b[i] + s.bu[i]) * b
+                }))
+        };
+        let c1_size = keep_call_limit(terms(), |_| 0.0)?;
+        Ok(MapNs {
+            theta,
+            c1,
+            d,
+            d_im,
+            c1_size,
+        })
     } else {
         Err(EngineError::NotFinite("Neimark-Sacker coefficient".into()))
     }

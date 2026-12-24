@@ -56,7 +56,7 @@ use crate::cycle::{
 use crate::error::{EngineError, keep_call_limit};
 use crate::hopfcurve::{matmul, matvec, matvec_t, orthonormalize};
 use crate::model::ModelEval;
-use crate::normal::map_ns_core;
+use crate::normal::{map_ns_core, zero_to_rounding};
 use crate::palc::{Corrected, correct, run_branch};
 use crate::problem::Problem;
 use pc_linalg::{Lu, eigenvalues, null_left, null_right};
@@ -585,7 +585,7 @@ impl Problem for MapNsProblem<'_> {
             .flatten()
             .map_or(f64::NAN, |c| {
                 let r = c.c1.0.hypot(c.c1.1);
-                if r.is_finite() && r > 0.0 {
+                if r.is_finite() && !zero_to_rounding(r, c.c1_size) {
                     c.d / r
                 } else {
                     f64::NAN
