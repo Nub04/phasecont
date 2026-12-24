@@ -346,6 +346,87 @@ fn need_val(vals: &[Option<ir::Value>], id: NodeId) -> Result<ir::Value, JitErro
     })
 }
 
+/// Most DAG nodes that the code of one entry with calls may hold. A node that only some
+/// paths need is lowered once in every arm that reads it, so chained `If`s can double the
+/// code at each level. Past this size [`crate::CompiledModel`] evaluates the entry on the
+/// DAG instead, which gives the same bits.
+///
+/// Compiling takes about 4 KB of memory a node: 1.4 GB at 393,000 nodes and 2.2 GB at
+/// 524,000, while 786,000 nodes do not fit in 4 GB of address space. The limit is the largest
+/// size measured to compile there.
+pub(crate) const MAX_LOWERED: usize = 1 << 19;
+
+/// Whether [`build`] would lower more than `limit` nodes for `outputs`. It walks as
+/// [`region`] does and stops as soon as the count passes the limit.
+pub(crate) fn lowers_past(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
+    let live = pc_ir::eval::live_set(dag, outputs);
+    let ops = || {
+        (0..dag.len())
+            .filter(|&i| live[i])
+            .map(|i| *dag.op(NodeId(i as u32)))
+    };
+    // Only an entry with calls branches, and without a branch each node is lowered once.
+    if !ops().any(|o| matches!(o, Op::Call(..))) || !ops().any(|o| matches!(o, Op::If(..))) {
+        return false;
+    }
+    let mut walk = Count {
+        dag,
+        shared: shared_by_arms(dag, &live),
+        done: vec![false; dag.len()],
+        scope: Vec::new(),
+        room: limit,
+    };
+    !walk.region(outputs.iter().map(|o| o.0).collect())
+}
+
+/// The state of the walk of [`lowers_past`].
+struct Count<'a> {
+    dag: &'a Dag,
+    shared: Vec<Vec<u32>>,
+    /// Lowered on the path to here.
+    done: Vec<bool>,
+    /// The nodes of `done` in the order they were added, so that an arm can forget its own.
+    scope: Vec<u32>,
+    /// How many more nodes may be lowered.
+    room: usize,
+}
+
+impl Count<'_> {
+    /// Counts what [`region`] lowers for the roots on `stack`; false when the room ran out.
+    fn region(&mut self, mut stack: Vec<u32>) -> bool {
+        let mut ifs = Vec::new();
+        while let Some(i) = stack.pop() {
+            if self.done.get(i as usize).is_none_or(|&d| d) {
+                continue;
+            }
+            let Some(room) = self.room.checked_sub(1) else {
+                return false;
+            };
+            self.room = room;
+            self.done[i as usize] = true;
+            self.scope.push(i);
+            if let Op::If(_, a, other) = *self.dag.op(NodeId(i)) {
+                ifs.push((a.0, other.0));
+            }
+            push_needed(self.dag, &self.shared, i, &mut stack);
+        }
+        // An arm reads only nodes before its `If`, and the ones of them that this region
+        // lowers are all lowered by then, so the order of the `If`s does not matter.
+        for (a, other) in ifs {
+            for arm in [a, other] {
+                let mark = self.scope.len();
+                if !self.region(vec![arm]) {
+                    return false;
+                }
+                for id in self.scope.drain(mark..) {
+                    self.done[id as usize] = false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Builds the body of one entry into `func`, whose signature is already set.
 pub(crate) fn build(
     func: &mut ir::Function,

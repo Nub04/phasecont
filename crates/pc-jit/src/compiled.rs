@@ -1,8 +1,10 @@
 //! Lazy compilation of model entries, cached per model.
 
+use crate::lower::{MAX_LOWERED, lowers_past};
 use crate::module::{MAX_FRAME, clear_call_error, take_call_error};
 use crate::{Dims, DirFn, JitEntries, JitError, PlainFn, compile_with_calls};
 use pc_ir::dag::Dag;
+use pc_ir::eval::try_eval_entry;
 use pc_ir::{Entry, EntryKind, IrModel};
 use std::collections::HashMap;
 use std::marker::PhantomData;
@@ -171,6 +173,9 @@ pub struct CompiledModel {
     /// The column-set entries of `JacP` by the requested columns. `None` marks a set whose code
     /// calls recursive functions, which reads the whole entry as before.
     jac_p_cols: Vec<(Vec<usize>, Option<Hit>)>,
+    /// The entries whose code would be too large ([`lowers_past`]): they are evaluated on the
+    /// DAG.
+    walked: HashMap<EntryKind, Entry>,
     /// Keeps the model on the thread that built it, as when it alone owned its code.
     _local: PhantomData<*const ()>,
 }
@@ -218,6 +223,7 @@ impl CompiledModel {
             plain: [None; 4],
             dirs: HashMap::new(),
             jac_p_cols: Vec::new(),
+            walked: HashMap::new(),
             _local: PhantomData,
         }
     }
@@ -249,19 +255,29 @@ impl CompiledModel {
     /// entry returns. A caller that runs the raw function must not use its output of such a
     /// model, so use `call` for it.
     pub fn entry(&mut self, kind: &EntryKind) -> Result<EntryFn, JitError> {
-        self.entry_with_len(kind).map(|(f, _, _)| f)
+        match self.entry_with_len(kind)? {
+            Some((f, _, _)) => Ok(f),
+            None => Err(JitError::Cranelift(
+                "the code of this entry is too large to compile; only call evaluates it".into(),
+            )),
+        }
     }
 
-    fn entry_with_len(&mut self, kind: &EntryKind) -> Result<Hit, JitError> {
+    /// The compiled entry of `kind`, or `None` for one that is evaluated on the DAG.
+    fn entry_with_len(&mut self, kind: &EntryKind) -> Result<Option<Hit>, JitError> {
         let slot = plain_slot(kind);
         let cached = match slot {
             Some(i) => self.plain[i],
             None => self.dirs.get(kind).copied(),
         };
-        if let Some(hit) = cached {
-            return Ok(hit);
+        if cached.is_some() || (!self.walked.is_empty() && self.walked.contains_key(kind)) {
+            return Ok(cached);
         }
         let e = self.ir.entry(kind).map_err(JitError::Ir)?;
+        if lowers_past(&self.ir.dag, &e.outputs, MAX_LOWERED) {
+            self.walked.insert(kind.clone(), e);
+            return Ok(None);
+        }
         let dims = Dims {
             n: self.ir.n(),
             n_p: self.ir.n_p(),
@@ -283,7 +299,7 @@ impl CompiledModel {
                 self.dirs.insert(kind.clone(), hit);
             }
         }
-        Ok(hit)
+        Ok(Some(hit))
     }
 
     /// Runs one entry after checking every length. `p` has n_p + 1 values (time last);
@@ -297,10 +313,17 @@ impl CompiledModel {
         out: &mut [f64],
     ) -> Result<(), JitError> {
         let (n, n_p) = (self.ir.n(), self.ir.n_p());
-        let (f, out_len, calls) = self.entry_with_len(kind)?;
+        let hit = self.entry_with_len(kind)?;
         let v_len = match kind {
             EntryKind::Dir(slots) => slots.iter().map(|s| s.len(n, n_p)).sum(),
             _ => 0,
+        };
+        let Some((f, out_len, calls)) = hit else {
+            let e = &self.walked[kind];
+            check_lengths(n, n_p, v_len, e.outputs.len(), x, p, v, out)?;
+            return try_eval_entry(&self.ir.dag, e, x, p, v, out)
+                .map(drop)
+                .map_err(JitError::Eval);
         };
         check_lengths(n, n_p, v_len, out_len, x, p, v, out)?;
         // SAFETY: `f` came from a JitEntries in `self.sets`, which lives as long as
@@ -373,6 +396,10 @@ impl CompiledModel {
                 .flat_map(|&c| e.outputs[c * n..(c + 1) * n].iter().copied())
                 .collect(),
         };
+        if lowers_past(&self.ir.dag, &sub.outputs, MAX_LOWERED) {
+            self.jac_p_cols.push((cols.to_vec(), None));
+            return Ok(None);
+        }
         let shared = match self.cache.as_ref().map(Arc::clone) {
             None => Arc::new(compile_entry(&EntryKind::JacP, &sub, &self.ir.dag, dims)?),
             Some(cache) => cache.get_or_compile(Key::JacPCols(cols.to_vec()), || {
