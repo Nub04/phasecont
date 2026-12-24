@@ -1,0 +1,8 @@
+# r' = r(mu + r^2 - r^4), theta' = 1 with mu = k q: a fold of cycles at q = -1/(4 k). The
+# parameter q is in small units, so the branch moves little in it near the fold.
+par q=-3e-8, k=1e7
+mu=k*q
+x'=mu*x-y+x*(x^2+y^2)-x*(x^2+y^2)^2
+y'=x+mu*y+y*(x^2+y^2)-y*(x^2+y^2)^2
+init x=0, y=0
+done

@@ -613,6 +613,12 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool)
                 (Some(a), Some(b)) if a != b
             )
         })
+        .filter(|&i| {
+            !branch
+                .specials
+                .iter()
+                .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
+        })
         .collect();
     if let Some(&i) = folds.first() {
         branch.warnings.push(format!(
@@ -741,6 +747,10 @@ impl<P: Problem> Problem for Scaled<P> {
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         self.inner.crossing_ok(i, a, b)
+    }
+
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        self.inner.noise_bracket(i, a, b)
     }
 
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {

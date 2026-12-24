@@ -262,7 +262,7 @@ Assemble and condense in Rust. Run sequentially by default, and condense the int
 - Later: replace the product with a periodic Schur method (Fairgrieve and Jepson 1991), so that multipliers spanning many orders of magnitude stay accurate.
 
 **Test functions on cycle branches.** The products run over the nontrivial multipliers.
-- **LPC:** $\psi_{LPC}$ is the $\alpha$ component of the tangent, which changes sign at a fold of the cycle branch. The product $\prod_i (\mu_i - 1)$ over the nontrivial multipliers also vanishes there, but P5 does not use it. A sign change whose two ends are both at most 10^-6 is rounding noise and places no point. On a planar cycle a warning names two points between which the other multiplier passes 1 while the test is that small.
+- **LPC:** $\psi_{LPC}$ is the $\alpha$ component of the tangent, which changes sign at a fold of the cycle branch. The product $\prod_i (\mu_i - 1)$ over the nontrivial multipliers also vanishes there, but P5 does not use it. A sign change whose two ends are both at most 10^-6 places a point only if the number of real nontrivial multipliers above 1 changes from odd to even or back across the step, as it does at a fold in any units of the parameter; otherwise it is rounding noise. On a planar cycle a warning names two points between which the other multiplier passes 1 while the test is that small and no LPC point is placed.
 - **PD:** $\psi_{PD} = \prod_i (\mu_i + 1)$.
 - **NS:** $\psi_{NS} = \prod_{i<j} (\mu_i \mu_j - 1)$. This also vanishes for a real pair with product 1, which is a neutral saddle cycle; check the multipliers.
 

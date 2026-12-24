@@ -166,6 +166,9 @@ pub struct CycleProblem<'a> {
     last: Vec<f64>,
     /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
     pub(super) gated: std::collections::HashSet<(u64, u64)>,
+    /// Set by `crossing_ok` for `noise_bracket`: both ends of the step have an LPC test of
+    /// at most `LPC_FLOOR`.
+    flat: std::cell::Cell<bool>,
 }
 
 /// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
@@ -180,9 +183,11 @@ pub(super) const CROSSED: u8 = 4;
 /// relative to max(1, D), to D, the determinant by Liouville's formula.
 pub(super) const MULTIPLIER_TOL: f64 = 0.1;
 
-/// A sign change of the LPC test whose two ends are both at most this is rounding noise.
-/// The test is the alpha component of the unit tangent; on the flat part of the
-/// FitzHugh-Nagumo canard it takes both signs up to 2e-8.
+/// A sign change of the LPC test whose two ends are both at most this may be rounding
+/// noise. The test is the alpha component of the unit tangent; on the flat part of the
+/// FitzHugh-Nagumo canard it takes both signs up to 2e-8. A parameter in small units makes
+/// it this small at a true fold too, so such a step is dropped only when its multipliers
+/// show no fold either.
 pub(super) const LPC_FLOOR: f64 = 1e-6;
 
 /// c of the rounding floor of `periodic_orbit`: an update up to c eps |x_i| and a residual
@@ -424,6 +429,7 @@ impl<'a> CycleProblem<'a> {
             modes: 0,
             last: Vec::new(),
             gated: std::collections::HashSet::new(),
+            flat: std::cell::Cell::new(false),
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -1173,7 +1179,25 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
-        i != 0 || a.abs().max(b.abs()) > LPC_FLOOR
+        // `noise_bracket`, asked next about the same step, decides.
+        if i == 0 {
+            self.flat.set(a.abs().max(b.abs()) <= LPC_FLOOR);
+        }
+        true
+    }
+
+    /// At a fold of cycles one real multiplier passes 1, so their number above 1 changes
+    /// by one. A step with a flat LPC test and no such change, or without multipliers, is
+    /// rounding noise.
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        let odd_above_one = |eigs: &[(f64, f64)]| {
+            nontrivial(eigs)
+                .iter()
+                .fold(false, |odd, m| odd ^ (m.1 == 0.0 && m.0 > 1.0))
+        };
+        i == 0
+            && self.flat.get()
+            && (a.is_empty() || b.is_empty() || odd_above_one(a) == odd_above_one(b))
     }
 
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {

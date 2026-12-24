@@ -252,3 +252,33 @@ fn lorenz_into_its_homoclinic_orbit_reports_no_doubling() {
         b.warnings
     );
 }
+
+/// A fold of cycles is labelled also when the parameter is in small units, where its part
+/// of the unit tangent is small all along the branch.
+#[test]
+fn a_fold_is_found_when_the_parameter_is_in_small_units() {
+    let mut m = model("small_units");
+    let b = hopf(
+        0,
+        &[0.0, 1e7],
+        &[0.0, 0.0],
+        30,
+        (-5e-8, 5e-8),
+        0.1,
+        200,
+        m.as_mut(),
+    );
+    let lpc: Vec<f64> = b
+        .specials
+        .iter()
+        .filter(|s| s.label == "LPC")
+        .map(|s| s.point.alpha)
+        .collect();
+    assert_eq!(lpc.len(), 1, "one fold of cycles: {lpc:?}");
+    assert!((lpc[0] + 2.5e-8).abs() < 1e-15, "fold at {}", lpc[0]);
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("fold of cycles")),
+        "{:?}",
+        b.warnings
+    );
+}
