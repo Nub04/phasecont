@@ -591,7 +591,7 @@ end
 function placeLabels(ax)
 % A label that would lie on an earlier one goes to another side of its
 % point, and then higher up. One label stays one text at its point. The
-% Margin draws labels of different sides 8 pixels apart, so boxes that
+% box of a text holds blank space around its letters, so boxes that
 % touch by 2 pixels are apart; only a higher label leaves its mark on zoom.
 labels = flipud(findobj(ax, "Tag", "pc-label"));
 if numel(labels) < 2
@@ -658,8 +658,8 @@ function h = specialMarks(ax, specials, px, py)
 % A marker (Tag "pc-special") and a text label ("pc-label") per special point.
 % The marker takes the axes foreground for its edge and the axes background
 % for its face, so it shows on light and dark axes.
-% The label is anchored at its marker, its Margin in pixels sets it above and
-% to the right, and it is clipped with the marker.
+% The label is anchored at its marker, its lower left corner at the point, so
+% it stays there on zoom, and it is clipped with the marker.
 h = gobjects(0, 1);
 edge = ax.XColor;
 face = ax.Color;
@@ -672,6 +672,6 @@ for k = 1:numel(specials)
         MarkerFaceColor = face, Tag = "pc-special"); %#ok<AGROW>
     h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
-        Margin = 4, Clipping = "on", Tag = "pc-label"); %#ok<AGROW>
+        Clipping = "on", Tag = "pc-label"); %#ok<AGROW>
 end
 end

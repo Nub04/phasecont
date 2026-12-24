@@ -161,7 +161,7 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             drawnow
             tx = findobj(ax, "Tag", "pc-label");
             testCase.assertNumElements(tx, 3);
-            % The Margin draws different sides 8 pixels apart.
+            % A text box holds blank space around its letters.
             set(tx, "Units", "pixels");
             for i = 1:3
                 for j = i+1:3
