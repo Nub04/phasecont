@@ -12,9 +12,7 @@ function R = scanModel(source, options)
 %   limits (the engine call allocates the model, the scan reads the @
 %   options the engine recorded and the refusal the engine would give at
 %   compile, and frees the model at once). On a
-%   typical model it takes about as long as loading it: a median of 9.5
-%   ms, against 6.6 ms for phasecont.Model, over 104 typical models on the
-%   development machine.
+%   typical model it takes about as long as loading it.
 %
 %   R is a struct with the fields
 %     Source    the file name, or "text"
@@ -75,9 +73,7 @@ function R = scanModel(source, options)
 %   refusal for the model itself at compile (SCAN013). It says nothing about
 %   the evaluator: the fallback evaluator can still refuse a model whose
 %   expanded work is over its limit, which the JIT runs, and the scan says
-%   nothing about running the model. The limit values are not confirmed by
-%   the project owner, except the token limit (2000000 tokens, confirmed on
-%   2026-12-04) and the line limit (100000 lines, confirmed on 2026-12-05).
+%   nothing about running the model.
 %
 %   Errors. Only bad input throws: phasecont:scan:noFile for a file that does
 %   not exist, phasecont:scan:badInput for no input or for both a file and
@@ -89,6 +85,12 @@ function R = scanModel(source, options)
 %     R.Verdict
 %
 %   See also phasecont.Model.
+
+% Timing, over 104 typical models on the development machine: a median of
+% 9.5 ms, against 6.6 ms for phasecont.Model.
+% The limit values are not confirmed by the project owner, except the token
+% limit (2000000 tokens, confirmed on 2026-12-04) and the line limit (100000
+% lines, confirmed on 2026-12-05).
 
 arguments
     source (1,1) string = ""

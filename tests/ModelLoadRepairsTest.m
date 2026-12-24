@@ -315,6 +315,13 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:import:unsupported", ["ckpk.fpk" "Package functions"]);
         end
 
+        function theHelpOfScanModelHoldsNoProjectNotes(testCase)
+            text = string(help("phasecont.scanModel"));
+            testCase.verifySubstring(text, "SCAN013");
+            testCase.verifyFalse(contains(text, "confirmed"), text);
+            testCase.verifyFalse(contains(text, "development machine"), text);
+        end
+
     end
 end
 
