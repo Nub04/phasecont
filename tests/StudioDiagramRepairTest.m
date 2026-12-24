@@ -111,6 +111,10 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.option(a, "MaxSteps"), 7);
             testCase.verifyEqual(cellfun(@(c) testCase.option(c, "MaxSteps"), r.BranchCalls), [7 7]);
             testCase.verifySubstring(st.Status, "raise Steps and press Diagram again");
+            % A Start of the same numbers is not a run of the button.
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            testCase.verifySubstring(st.Status, "raise Steps to go further");
         end
 
         function aCancelledDiagramKeepsTheBoxes(testCase)
