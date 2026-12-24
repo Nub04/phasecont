@@ -2191,6 +2191,14 @@ fn a_block_reads_the_d_dt_form_of_an_indexed_name() {
     let text = crate::writer::write(&model);
     assert!(text.contains("dz[j]/dt="), "{text}");
     assert_eq!(stmts(&text), stmts("%[6..7]\ndz[j]/dt=-z[j]\n%"));
+    // With a space before the `/`, XPPAUT 8.5.2 reads the first word as `done` and runs no such
+    // line, so it is not read here either. A tab there is no space to XPPAUT.
+    assert_eq!(
+        codes("%[6..7]\ndz[j] /dt=-z[j]\n%"),
+        vec![UNRECOGNIZED_STATEMENT]
+    );
+    clean("%[6..7]\ndz[j]\t/dt=-z[j]\n%");
+    clean("%[6..7]\ndz[j]/ dt =-z[j]\n%");
     // After the block closes, the line is not read, as before.
     assert_eq!(
         codes("%[6..7]\nz[j]'=1\n%\ndy[j]/dt=1"),
