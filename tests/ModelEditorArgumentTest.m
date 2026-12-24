@@ -20,6 +20,19 @@ classdef ModelEditorArgumentTest < matlab.unittest.TestCase
             testCase.verifyClass(e, "phasecont.app.ModelEditor");
         end
 
+        function aMisspelledOptionNamesTheOptions(testCase)
+            try
+                e = phasecont.app.ModelEditor("Visibel", "off");
+                delete(e);
+                testCase.verifyFail("ModelEditor took a misspelled option");
+            catch err
+                testCase.verifyEqual(string(err.identifier), ...
+                    "phasecont:app:badSource");
+                testCase.verifySubstring(string(err.message), ...
+                    "only the options Visible and Studio");
+            end
+        end
+
         function aModelByItsPlaceNamesStudio(testCase)
             m = phasecont.Model.fromSource("init x=1" + newline + ...
                 "x'=-x" + newline + "done" + newline);

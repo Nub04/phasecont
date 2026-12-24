@@ -144,8 +144,9 @@ classdef ModelEditor < handle
                 options.Studio = []
             end
             if ~isempty(given)
-                error("phasecont:app:badSource", "ModelEditor takes no model. " ...
-                    + "Give it to Studio: phasecont.app.Studio(Model = m).");
+                error("phasecont:app:badSource", "ModelEditor takes only the options " ...
+                    + "Visible and Studio. To open it on a model, use " ...
+                    + "phasecont.app.Studio(Model = m).");
             end
             app.Mark = phasecont.internal.sessionMark();
             if isempty(options.Studio)
