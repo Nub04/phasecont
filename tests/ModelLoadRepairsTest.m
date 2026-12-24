@@ -379,6 +379,19 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyEmpty(validateFunctionSignaturesJSON(file));
         end
 
+        function thePointOffersNoChoicesForItsData(testCase)
+            % Data of a point is a struct; Data of a session is a choice.
+            toolbox = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+            json = jsondecode(fileread(fullfile(toolbox, "resources", "functionSignatures.json")));
+            inputs = json.phasecont_Point.inputs;
+            if isstruct(inputs)
+                inputs = num2cell(inputs);
+            end
+            at = cellfun(@(x) string(x.name) == "Data", inputs);
+            testCase.assertEqual(nnz(at), 1);
+            testCase.verifyFalse(contains(string(jsonencode(inputs{at})), "choices"));
+        end
+
         function theSignatureFileHoldsTheOptionsOfTheFunctions(testCase)
             % The option names are read from the arguments blocks, so the
             % file cannot fall behind a function.

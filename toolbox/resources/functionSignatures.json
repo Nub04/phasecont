@@ -180,7 +180,7 @@
     {"name": "Eigenvalues", "kind": "namevalue"},
     {"name": "Label", "kind": "namevalue"},
     {"name": "Index", "kind": "namevalue"},
-    {"name": "Data", "kind": "namevalue", "type": "choices={'inline','external'}"},
+    {"name": "Data", "kind": "namevalue"},
     {"name": "Model", "kind": "namevalue"},
     {"name": "Iterate", "kind": "namevalue"}
   ]},
