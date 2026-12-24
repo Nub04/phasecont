@@ -21,7 +21,7 @@ use crate::error::{Error, PC_ERR_NUMERIC, Result, bad_arg};
 use crate::import;
 use crate::json::problem::{
     Kind, Mode, ignored_run_keys, map_type_runs, parse_iterate, parse_options, parse_problem,
-    with_name_kind,
+    repeated_key_warnings, with_name_kind,
 };
 use crate::latex;
 use crate::model::{Build, DELAY_MODEL, ModelHandle, NOT_COMPILED, Start, equilibrium_workers};
@@ -386,7 +386,8 @@ pub unsafe extern "C" fn run_start(
         let kind = problem.kind;
         // The aux count of the model, or 0 when the key `aux` is off (round E, SPEC 10).
         let naux = problem.n_aux;
-        let notes = ignored_run_keys(&v, kind);
+        let mut notes = repeated_key_warnings(text);
+        notes.extend(ignored_run_keys(&v, kind));
         let spec = problem.into_spec(h.source(), evaluator);
         let run = Run::start(spec);
         // A worker that cannot be started is no fault of the problem text.

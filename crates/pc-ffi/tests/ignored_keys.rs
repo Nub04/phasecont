@@ -1,8 +1,10 @@
-//! A run that takes no "bpc" or "switch_direction" says that it ignores them.
+//! `run_start` says which keys of the problem text it does not use: "bpc" and
+//! "switch_direction" for an IVP or ITER run, and the first of two keys of one name.
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 
+use pckern::json::problem::repeated_key_warnings;
 use pckern::{PcApiV1, pc_api_v1};
 use serde_json::Value;
 
@@ -16,7 +18,8 @@ fn last_error() -> String {
         .into_owned()
 }
 
-/// The warnings of each branch of `problem` on the model `text`, run to its end.
+/// The warnings of each branch of `problem` on the model `text`, run to its end. The model
+/// has one state and one parameter.
 fn warnings(text: &str, problem: &str) -> Vec<Vec<String>> {
     let api = api();
     let mut model = 0u64;
@@ -102,4 +105,27 @@ fn ivp_and_iter_warn_about_keys_they_ignore() {
             assert!(w[0][0].contains("ignored"), "{w:?}");
         }
     }
+}
+
+#[test]
+fn a_key_given_twice_is_a_warning() {
+    let ivp = r#"{"type":"IVP","tspan":[0,1],"options":{"max_steps":2},"options":{"max_steps":7}}"#;
+    let w = warnings(ODE, ivp);
+    assert!(
+        w[0].len() == 1 && w[0][0].contains("\"options\"") && w[0][0].contains("last value"),
+        "{w:?}"
+    );
+    // In a nested object too, and for a continuation run.
+    let ep = r#"{"type":"EP","free":"a","options":{"max_steps":2,"max_steps":3}}"#;
+    let w = warnings(ODE, ep);
+    assert!(w[0].iter().any(|w| w.contains("\"max_steps\"")), "{w:?}");
+    // The same key in two objects, or a string that reads like a key, is not given twice.
+    for ok in [r#"{"a":{"x":1},"b":{"x":1}}"#, r#"{"a":"a","b":["a","a"]}"#] {
+        assert!(repeated_key_warnings(ok).is_empty(), "{ok}");
+    }
+    // At most ten lines of their own, and one for the rest.
+    let twice: Vec<String> = (0..12).map(|i| format!("\"k{i}\":1,\"k{i}\":2")).collect();
+    let w = repeated_key_warnings(&format!("{{{}}}", twice.join(",")));
+    assert_eq!(w.len(), 11, "{w:?}");
+    assert!(w[10].starts_with("2 more keys"), "{w:?}");
 }

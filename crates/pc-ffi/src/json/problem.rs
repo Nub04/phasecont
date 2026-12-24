@@ -5,6 +5,8 @@
 //! where the state and the parameters come as buffers and the keys `u0` and `params`
 //! are errors.
 
+use std::collections::HashSet;
+
 use crate::error::MAP_MODEL;
 use pc_engine::{
     CYCLE_LABELS, CurveSetup, CycleCurveStart, CycleSetup, CycleStart, EpSetup, Evaluator,
@@ -624,6 +626,62 @@ pub fn check_switch(name: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Most repeated keys that get a warning of their own; the rest are counted.
+const MAX_KEY_LINES: usize = 10;
+
+/// One warning for each key that one object of the JSON `text` holds more than once, at most
+/// [`MAX_KEY_LINES`] of them and one more with the count of the others. JSON readers keep the
+/// last value, and the run uses it. `text` has already been read as JSON, so only its strings
+/// and brackets need to be followed. `pc-cli` has its own copy, which names the file.
+pub fn repeated_key_warnings(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut named = HashSet::new();
+    // The keys of each open object; an array has none.
+    let mut open: Vec<Option<HashSet<String>>> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => open.push(Some(HashSet::new())),
+            b'[' => open.push(None),
+            b'}' | b']' => {
+                open.pop();
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                // A string that a colon follows is a key.
+                let next = bytes.iter().skip(i + 1).find(|b| !b.is_ascii_whitespace());
+                if next == Some(&b':')
+                    && let Some(Some(keys)) = open.last_mut()
+                    && let Ok(key) = serde_json::from_str::<String>(&text[start..=i])
+                    && let Some(key) = keys.replace(key)
+                    && named.insert(key.clone())
+                {
+                    found.push(key);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let more = found.len().saturating_sub(MAX_KEY_LINES);
+    let mut lines: Vec<String> = found
+        .iter()
+        .take(MAX_KEY_LINES)
+        .map(|key| format!("the key \"{key}\" is given more than once; the last value is used"))
+        .collect();
+    if more > 0 {
+        lines.push(format!(
+            "{more} more keys are given more than once; the last value of each is used"
+        ));
+    }
+    lines
 }
 
 /// One warning for each key of a delay-equation cycle run that the run of `kind`, an IVP or
