@@ -312,5 +312,16 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.press(p, "normal");
             testCase.verifyNumElements(testCase.runs(p), 1);
         end
+
+        function aPointOfFourStatesSaysWhetherItIsStable(testCase)
+            want = ["stable" "saddle"];
+            models = [testCase.Sink4 testCase.Saddle4];
+            for k = 1:2
+                [~, p] = testCase.open(models(k));
+                word = findobj(p.Axes, "Tag", "pc-auto-label");
+                testCase.assertNumElements(word, 1);
+                testCase.verifyEqual(strtrim(string(word.String)), want(k));
+            end
+        end
     end
 end

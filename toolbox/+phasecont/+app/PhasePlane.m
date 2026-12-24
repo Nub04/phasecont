@@ -3096,6 +3096,17 @@ classdef PhasePlane < handle
             % and would run across the plot ("stable node (3 stable, 0
             % unstable)").
             word = strtrim(regexprep(app.autoTypeOf(pt), " \(.*\)$", ""));
+            if word == "hyperbolic"
+                % Four states or more: the counts say which it is.
+                c = classifyOrEmpty(pt);
+                if c.NUnstable == 0
+                    word = "stable";
+                elseif c.NStable == 0
+                    word = "unstable";
+                else
+                    word = "saddle";
+                end
+            end
         end
 
         function fillAutoTable(app)
