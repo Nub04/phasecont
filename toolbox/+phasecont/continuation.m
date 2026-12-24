@@ -213,7 +213,8 @@ function br = continuation(m, start, options)
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
 %     TolX TolF  Newton tolerances on the step and the residual
-%     MaxNewton  most Newton iterations per step
+%     MaxNewton  most Newton iterations per step; the first point of an
+%                equilibrium run takes up to 50 unless MaxNewton is given
 %     Detect     labels to detect, a subset of ["LP" "BP" "H"] (default all);
 %                Type "EP" only; ["LP" "BP"] only, and the default, for a
 %                delay model; a subset of ["LP" "BP" "PD" "NS"] (default
@@ -270,7 +271,8 @@ function br = continuation(m, start, options)
 %
 %   Options that are not given keep the engine defaults, the same for every
 %   Type: H0 = 0.01, Hmin = 1e-8, Hmax = 0.1, MaxSteps = 1000, TolX = 1e-10,
-%   TolF = 1e-10, MaxNewton = 6, Direction = 1, no Bounds, and MeshAdapt = 3
+%   TolF = 1e-10, MaxNewton = 6 (50 for the first point of an equilibrium
+%   run), Direction = 1, no Bounds, and MeshAdapt = 3
 %   (0 for a delay "LC"). A run that ends because it took MaxSteps steps
 %   gives no warning; BR.Stop is "MaxSteps" then. A cycle run of an ODE
 %   from a Hopf point or a PD point leaves that point one way only:

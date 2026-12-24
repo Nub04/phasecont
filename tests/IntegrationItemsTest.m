@@ -153,5 +153,12 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Status, ...
                 "The session holds no run, so nothing was replayed.");
         end
+
+        % ---- help and status ----
+
+        function theHelpOfContinuationNamesTheStartIterations(testCase)
+            text = string(help("phasecont.continuation"));
+            testCase.verifySubstring(text, "equilibrium run takes up to 50 unless MaxNewton is given");
+        end
     end
 end
