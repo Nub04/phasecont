@@ -41,16 +41,22 @@ fn hom_run(m: &mut dyn ModelEval, start: HomStart, opts: &Options) -> Branch {
 
 /// On a mesh of 40 uniform intervals over T = 500 the pulse of the loop lies in one
 /// interval. The first points have to be on the curve all the same: for small mu2 it is
-/// mu1 = -(6/7) mu2 (1 + O(mu2)).
+/// mu1 = -(6/7) mu2 (1 + O(mu2)). The units of the state change neither.
 #[test]
 fn a_hom_start_adapts_its_mesh_to_the_orbit() {
-    for period in [200.0, 500.0] {
-        let mut m = model("mel");
+    for (period, name, unit) in [
+        (200.0, "mel", 1.0),
+        (500.0, "mel", 1.0),
+        (200.0, "mel_small", 1e-3),
+    ] {
+        let mut m = model(name);
+        let mut params = vec![0.0, 0.0];
+        params.resize(if name == "mel" { 2 } else { 3 }, unit);
         let start = HomStart {
             kind: HomStartKind::Orbit,
             free: [0, 1],
-            params: vec![0.0, 0.0],
-            orbit: mel_loop(period, 40, 4),
+            params,
+            orbit: mel_loop(period, 40, 4).iter().map(|v| unit * v).collect(),
             period,
             mesh: None,
             ntst: 40,
@@ -72,14 +78,14 @@ fn a_hom_start_adapts_its_mesh_to_the_orbit() {
                 let e = (mu1 + 6.0 / 7.0 * mu2) / mu1;
                 assert!(
                     e.abs() < 5e-3,
-                    "T = {period}, point {k}: mu1 {mu1}, off by {e:e}"
+                    "{name}, T = {period}, point {k}: mu1 {mu1}, off by {e:e}"
                 );
                 checked += 1;
             }
         }
         assert!(
             checked >= 2,
-            "T = {period}: {checked} points near the start"
+            "{name}, T = {period}: {checked} points near the start"
         );
     }
 }

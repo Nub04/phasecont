@@ -870,14 +870,28 @@ pub fn continue_hom_curve(
     Ok(branch)
 }
 
-/// The change of the start orbit under a new mesh, relative to max(1, its largest value),
-/// up to which the given mesh is kept.
+/// The change of the start orbit under a new mesh, relative to the size of the loop (the
+/// largest spread of a state along it), up to which the given mesh is kept. Relative to
+/// the loop, so the units of the states do not matter.
 /// Meshes that resolve their orbit change it by at most 4e-7 on the test models, the
 /// uniform mesh of 40 intervals on the loop of period 500 by 0.16.
 const START_MESH_TOL: f64 = 1e-4;
 
 /// The passes of `adapt_start`.
 const START_MESH_PASSES: usize = 3;
+
+/// The largest max - min of a state over the base points of `orbit`, n values per point.
+fn spread(n: usize, orbit: &[f64]) -> f64 {
+    (0..n)
+        .map(|c| {
+            let values = orbit.iter().skip(c).step_by(n);
+            let (lo, hi) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+            hi - lo
+        })
+        .fold(0.0, f64::max)
+}
 
 /// A given orbit comes on a uniform mesh, which can put its whole pulse into one interval,
 /// and then the first points are those of a poor discretization. Corrects the start,
@@ -925,7 +939,7 @@ fn adapt_start(
                 break;
             }
         };
-        let size = moved.iter().fold(1.0, |a: f64, v| a.max(v.abs()));
+        let size = spread(n, &moved);
         let change = moved
             .iter()
             .zip(&z)
