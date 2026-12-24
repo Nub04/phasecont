@@ -705,3 +705,45 @@ fn a_branch_point_stays_where_the_tolerance_is_wider_than_the_two_branches() {
         );
     }
 }
+
+#[test]
+fn a_branch_point_stays_where_constants_cancel_in_a_stiff_coupling() {
+    // x = 0 and a second branch cross at r = 0.03. The states are 0 there, so the terms of
+    // the Jacobian times the states are small while the constants in f are not.
+    for k in [1e4, 1e6, 1e8] {
+        for coupling in [
+            format!("+{k}*((y+1)-1-x/3)\ny'={k}*(x/3-y)"),
+            format!("+{k}*(exp(y)-exp(x/3))\ny'={k}*(x/3-y)"),
+            format!("+{k}*((y+0.1)-(x/3+0.1))\ny'={k}*((x/3+0.3)-(y+0.3))"),
+        ] {
+            let src = format!("par r=-0.1\nx'=(r-0.03)*x-x^2{coupling}\ndone\n");
+            let o = Options {
+                hmax: 0.01,
+                ..opts(-0.1, 0.17)
+            };
+            one_bp(&flow(&src, -0.1, None, &[], &o), 0.03, &src);
+        }
+    }
+}
+
+#[test]
+fn a_broken_branch_point_is_none_where_eps_times_the_row_exceeds_what_broke_it() {
+    // 16 eps times the row of F_x is 7e-7 here, more than d. The floor of an equation is
+    // measured by its terms, so the answer does not depend on the unit of the states.
+    for nl in ["r*x-x^3", "r*x-x^2"] {
+        let src = format!("par r=-1\nx'=1e-7+{nl}+1e8*(y-x)\ny'=1e8*(x-y)\ndone\n");
+        let o = Options {
+            hmax: 0.03,
+            ..opts(-1.0, 1.0)
+        };
+        let b = flow(&src, -1.0, None, &[], &o);
+        assert!(
+            specials(&b).iter().all(|s| s.0 != "BP"),
+            "{nl}: {:?}; {:?}",
+            specials(&b),
+            b.warnings
+        );
+        let last = b.points.last().unwrap().u[0];
+        assert!((last - 1.0).abs() < 1e-3, "{nl}: ends at x = {last}");
+    }
+}
