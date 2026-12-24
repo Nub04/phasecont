@@ -144,6 +144,9 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          # Do not restore the Zig build cache. setup-zig still restores its copy
+          # of the compiler archive from the Actions cache.
+          use-cache: false
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-zigbuild@0.24.1
