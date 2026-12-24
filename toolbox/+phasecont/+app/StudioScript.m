@@ -145,6 +145,14 @@ classdef StudioScript
                 emitted(mine) = true;
                 filled(mine) = true;
             end
+            if ~isempty(st.Ensembler) && isvalid(st.Ensembler) && ~isempty(st.Ensembler.Result)
+                L(end+1, 1) = "";
+                L(end+1, 1) = "% The ensemble of the Ensemble tab is not in this script; phasecont.ensemble computes one.";
+            end
+            if ~isempty(st.Fitter) && isvalid(st.Fitter) && ~isempty(st.Fitter.Result)
+                L(end+1, 1) = "";
+                L(end+1, 1) = "% The fit of the Fit tab is not in this script; phasecont.fit computes one.";
+            end
             L = [L; phasecont.app.StudioScript.plotLines(plane, m, branches, filled)];
             txt = join(L, newline) + newline;
         end
