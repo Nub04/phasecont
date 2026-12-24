@@ -335,6 +335,10 @@ classdef PhasePlane < handle
         % mouse zoom to settle (3D view).
         LimListeners = event.listener.empty
         LimTimer = []
+        % A move of the window with the mouse under way (startPan), and the
+        % timer that waits for the wheel to rest.
+        Pan = []
+        WheelTimer = []
         % The state that moveTo marked, as struct(U, Orbit), or empty.
         Moved = []
         % True while the guide grid has switched the Cartesian grid off.
@@ -426,6 +430,10 @@ classdef PhasePlane < handle
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
+        % The factor of one notch of the wheel over the 2D plot.
+        WheelStep = 1.2
+        MouseTip = "Wheel: zoom. Drag with the right or middle button, or with" ...
+            + " Shift or Ctrl held: move the window."
         % How many times as large as the window the box is that the opening
         % picture and Diagram search when the window does not do.
         WideFactor = 10
@@ -1373,6 +1381,7 @@ classdef PhasePlane < handle
         function delete(app)
             % Close the window and free a model that the app loaded itself.
             app.stopLimWatch();
+            app.dropMouse();
             app.dropWidgets();
             app.dropStudio();
             if app.OwnsModel && ~isempty(app.Model) && isvalid(app.Model)
@@ -1826,11 +1835,27 @@ classdef PhasePlane < handle
                 return
             end
             app.Ui.ColorLine.Text = char(strjoin(app.colorParts(), " &nbsp; "));
-            app.Ui.ColorLine.Tooltip = char(regexprep(strjoin(app.colorParts(), "   "), ...
-                ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]));
+            tip = regexprep(strjoin(app.colorParts(), "   "), ...
+                ["<[^>]*>" "&nbsp;" "&#\d+;"], ["" " " ""]);
+            if app.wheelZooms()
+                tip = tip + " " + app.MouseTip;
+                app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
+            else
+                % A figure callback stops the zoom that MATLAB gives the
+                % Time tab, so it is set only while the 2D plot shows.
+                app.Figure.WindowScrollWheelFcn = '';
+            end
+            app.Ui.ColorLine.Tooltip = char(tip);
             % Every change of the selected tab comes through here. The 3D tab
             % has a button Pop out of its own, so the row shows none there.
             app.Ui.PopBtn.Visible = app.Ui.Tabs.SelectedTab ~= app.Ui.Grid3.Parent;
+        end
+
+        function tf = wheelZooms(app)
+            % True while the 2D plot of a model with a window shows.
+            tabs = app.Ui.Tabs;
+            tf = tabs.SelectedTab ~= app.Ui.TimeTab && tabs.SelectedTab ~= app.Ui.Grid3.Parent ...
+                && app.ZIndex == 0 && app.View ~= "delay";
         end
 
         function parts = colorParts(app)
@@ -4959,7 +4984,8 @@ classdef PhasePlane < handle
                 + "the runs are replaced by the opening picture.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.resetPlane()));
             ui.Fit = uibutton(row, Text = "Fit", Tag = "pc-fit-window", ...
-                Tooltip = "Set the window to the runs and equilibria on screen.", ...
+                Tooltip = "Set the window to the runs and equilibria on screen. " ...
+                + "The wheel over the plot zooms.", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.fitWindow()));
             ui.MoreBtn = uibutton(row, "state", Text = "More", Tag = "pc-more", ...
                 ValueChangedFcn = @(src, ~) app.onMore(src));
@@ -6518,6 +6544,42 @@ classdef PhasePlane < handle
 
     methods (Hidden)
 
+        function zoomAt(app, count, point)
+            % Zoom by COUNT notches of the wheel (below 0 zooms in) about
+            % the point [x y] of the axes. The limits move at once; the
+            % window follows when the wheel rests.
+            ax = app.Axes;
+            f = app.WheelStep ^ count;
+            xl = point(1) + (ax.XLim - point(1)) * f;
+            yl = point(2) + (ax.YLim - point(2)) * f;
+            if app.View == "line"
+                yl = ax.YLim;
+            end
+            if ~all(isfinite([xl yl])) || xl(1) >= xl(2) || yl(1) >= yl(2)
+                return
+            end
+            ax.XLim = xl;
+            ax.YLim = yl;
+            if isempty(app.WheelTimer) || ~isvalid(app.WheelTimer)
+                app.WheelTimer = timer(ExecutionMode = "singleShot", ...
+                    StartDelay = app.LimitDelay, TimerFcn = @(~, ~) app.takeWheel());
+            else
+                stop(app.WheelTimer);
+            end
+            start(app.WheelTimer);
+        end
+
+        function panTo(app, pixel)
+            % Move the limits with the pointer, now at PIXEL of the figure.
+            if isempty(app.Pan)
+                return
+            end
+            shift = (pixel - app.Pan.Pixel) .* app.Pan.Scale;
+            w = app.Pan.Window;
+            app.Axes.XLim = w(1:2) - shift(1);
+            app.Axes.YLim = w(3:4) - shift(2);
+        end
+
         function lines = popTitle(app)
             % The title of a pop-out: the model and its parameter values, so
             % that two copies can be told apart.
@@ -6729,8 +6791,12 @@ classdef PhasePlane < handle
                 return
             end
             % Only a plain left press starts a run: a double click sends a
-            % second press, and the other buttons start none.
-            if string(app.Figure.SelectionType) ~= "normal"
+            % second press, and the other buttons move the window.
+            how = string(app.Figure.SelectionType);
+            if how ~= "normal"
+                if app.ZIndex == 0 && any(how == ["alt" "extend"])
+                    app.startPan();
+                end
                 return
             end
             cp = app.Axes.CurrentPoint;
@@ -6755,6 +6821,87 @@ classdef PhasePlane < handle
             if app.ZIndex > 0 && moved <= 4
                 ray = app.Press.Ray;
                 app.guard(@() app.clickRay(ray));
+            end
+        end
+
+        function onWheel(app, ev)
+            % One notch of the wheel: zoom when the pointer is over the plot.
+            if ~app.wheelZooms() || app.jobBusy() ...
+                    || ~isequal(ancestor(hittest(app.Figure), "axes"), app.Axes)
+                return
+            end
+            cp = app.Axes.CurrentPoint;
+            app.zoomAt(ev.VerticalScrollCount, cp(1, 1:2));
+        end
+
+        function takeWheel(app)
+            % The wheel rests: the limits are the window now.
+            if isvalid(app) && app.ZIndex == 0
+                app.takeAxes();
+            end
+        end
+
+        function takeAxes(app)
+            window = [app.Axes.XLim app.Axes.YLim];
+            if ~isequal(window, app.Window)
+                app.guard(@() app.takeWindow(window));
+            end
+        end
+
+        function startPan(app)
+            % Move the window with the pointer until the release.
+            if app.jobBusy()
+                return
+            end
+            ax = app.Axes;
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            window = [ax.XLim ax.YLim];
+            scale = [window(2) - window(1), window(4) - window(3)] ./ ip(3:4);
+            if app.AspectSet
+                % Equal scales on both axes.
+                scale(:) = max(scale);
+            end
+            if app.View == "line"
+                % The phase line sets its own y range.
+                scale(2) = 0;
+            end
+            fig = app.Figure;
+            app.Pan = struct("Pixel", app.pointerPixel(), "Window", window, ...
+                "Scale", scale, "Motion", {fig.WindowButtonMotionFcn}, ...
+                "Up", {fig.WindowButtonUpFcn});
+            fig.WindowButtonMotionFcn = @(~, ~) app.panTo(app.pointerPixel());
+            fig.WindowButtonUpFcn = @(~, ~) app.endPan();
+        end
+
+        function endPan(app)
+            if ~isvalid(app) || isempty(app.Pan)
+                return
+            end
+            app.Figure.WindowButtonMotionFcn = app.Pan.Motion;
+            app.Figure.WindowButtonUpFcn = app.Pan.Up;
+            app.Pan = [];
+            app.takeAxes();
+        end
+
+        function dropMouse(app)
+            % Free the mouse of the window, which may stay after the plane.
+            if ~isempty(app.WheelTimer) && isvalid(app.WheelTimer)
+                stop(app.WheelTimer);
+                delete(app.WheelTimer);
+            end
+            app.WheelTimer = [];
+            if isempty(app.Studio) || ~isvalid(app.Studio) ...
+                    || isempty(app.Figure) || ~isvalid(app.Figure)
+                return
+            end
+            app.Figure.WindowScrollWheelFcn = '';
+            if ~isempty(app.Pan)
+                app.Figure.WindowButtonMotionFcn = '';
+                app.Figure.WindowButtonUpFcn = '';
+                app.Pan = [];
             end
         end
 

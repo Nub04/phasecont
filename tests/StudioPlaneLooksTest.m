@@ -378,5 +378,61 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             b.ButtonPushedFcn(b, struct());
             testCase.verifyEqual(p.Status, "Enter the number of iterates N first.");
         end
+
+        function aRightDragMovesTheWindow(testCase)
+            [~, p] = testCase.open(testCase.Damped);
+            p.setWindow([-2 2 -1 1]);
+            n = numel(testCase.runs(p));
+            searches = p.SearchCount;
+            testCase.press(p, "alt");
+            from = p.Figure.CurrentPoint;
+            p.panTo(from + [40 -20]);
+            moved = [p.Axes.XLim p.Axes.YLim];
+            testCase.verifyLessThan(moved(1), -2);
+            testCase.verifyGreaterThan(moved(3), -1);
+            testCase.verifyEqual(diff(moved(1:2)), 4, AbsTol = 1e-12);
+            testCase.verifyEqual(diff(moved(3:4)), 2, AbsTol = 1e-12);
+            testCase.verifyEqual(p.Window, [-2 2 -1 1], "the window is set at release");
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+            testCase.verifyEqual(p.Window, moved, AbsTol = 1e-12);
+            testCase.verifyEqual(p.SearchCount, searches + 1);
+            testCase.verifyNumElements(testCase.runs(p), n);
+            testCase.verifyEmpty(p.Figure.WindowButtonMotionFcn);
+            testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
+        end
+
+        function theWheelZoomsAboutThePointer(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            p.setWindow([-2 2 -1 1]);
+            testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);
+            searches = p.SearchCount;
+            p.zoomAt(-1, [1 0.5]);
+            p.zoomAt(-1, [1 0.5]);
+            f = 1.2 ^ -2;
+            want = [1 + (-2 - 1) * f, 1 + (2 - 1) * f, 0.5 + (-1 - 0.5) * f, 0.5 + (1 - 0.5) * f];
+            testCase.verifyEqual([p.Axes.XLim p.Axes.YLim], want, AbsTol = 1e-12);
+            testCase.verifyEqual(p.Window, [-2 2 -1 1], "the window waits for the wheel to rest");
+            pause(1);
+            testCase.verifyEqual(p.Window, want, AbsTol = 1e-12);
+            testCase.verifyEqual(p.SearchCount, searches + 1, "one search for both notches");
+            % The Time tab keeps the zoom of MATLAB, which this callback
+            % would switch off.
+            testCase.choose(st, "Time");
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+            testCase.choose(st, "2D");
+            testCase.verifyNotEmpty(st.Figure.WindowScrollWheelFcn);
+            delete(p);
+            testCase.verifyEmpty(st.Figure.WindowScrollWheelFcn);
+        end
+
+        function theKeyOfTheMarksAndTheMouseIsSaid(testCase)
+            [st, p] = testCase.open(testCase.Center);
+            key = testCase.one(st, "pc-color-line");
+            testCase.verifySubstring(string(key.Text), "&#9675; unstable or marginal");
+            testCase.verifySubstring(string(key.Tooltip), "Wheel: zoom");
+            fit = testCase.one(st, "pc-fit-window");
+            testCase.verifySubstring(string(fit.Tooltip), "wheel");
+            testCase.verifyNotEmpty(p.AutoEquilibria);
+        end
     end
 end
