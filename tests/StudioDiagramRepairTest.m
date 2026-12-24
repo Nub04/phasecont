@@ -110,6 +110,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.option(a, "Direction"), -1);
             testCase.verifyEqual(testCase.option(a, "MaxSteps"), 7);
             testCase.verifyEqual(cellfun(@(c) testCase.option(c, "MaxSteps"), r.BranchCalls), [7 7]);
+            testCase.verifySubstring(st.Status, "raise Steps and press Diagram again");
         end
 
         function aCancelledDiagramKeepsTheBoxes(testCase)

@@ -1935,6 +1935,11 @@ classdef RunPanel < handle
                     hint = "set From and To to limit the range";
                     if bounded
                         hint = "raise Steps to go further";
+                        % A run of the button Diagram: the boxes do not
+                        % hold its bounds, so Start would not repeat it.
+                        if ~isempty(obj.Queue) || obj.Earlier ~= ""
+                            hint = "raise Steps and press Diagram again";
+                        end
                     end
                     parts(end+1) = sprintf("%s: %d points, %s, stopped after %d steps; %s", what, ...
                         size(br(k).Alpha, 1), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
