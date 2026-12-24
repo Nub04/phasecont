@@ -275,6 +275,17 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(panel.Result.Region(:).', [0 5 0 6]);
         end
 
+        function theMessageForANamedQuantitySaysWhatVMayUse(testCase)
+            st = testCase.open("x'=-x" + newline + "y'=-y" + newline + "En=x^2+y^2" ...
+                + newline + "init x=1,y=1" + newline + "done" + newline);
+            testCase.enter(st, "pc-orbit-test", 'Lyapunov');
+            testCase.enter(st, "pc-orbit-expr", 'En');
+            testCase.push(st, "pc-orbit-check");
+            text = testCase.orbitText(st);
+            testCase.verifySubstring(text, "variables, parameters and built-in functions");
+            testCase.verifyFalse(contains(text, ".ode:"), text);
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function aMapWithoutNSaysToGiveNFirst(testCase)
