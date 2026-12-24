@@ -1052,8 +1052,7 @@ classdef PhasePlane < handle
             app.refreshControls();
             app.redrawBackground();
             if on && app.Coordinates ~= "euclidean"
-                v = app.Model.Variables([app.XIndex app.YIndex]);
-                app.setStatus(sprintf("Nullclines of the model, drawn in display space: %s' = 0 (orange) and %s' = 0 (blue).", v(1), v(2)));
+                app.setStatus("Nullclines of the model, drawn in display space: " + app.nullclineWords());
             end
         end
 
@@ -1779,7 +1778,7 @@ classdef PhasePlane < handle
                 idx = [app.XIndex app.YIndex];
                 % Two bars, joined for a solid line and apart for a dashed one.
                 marks = ["&#9644;&#9644;" "&#9644; &#9644;"];
-                for k = 1:2
+                for k = find(app.drawnNullclines())
                     v = app.Model.Variables(idx(k));
                     text = v + "' = 0";
                     if isMap
@@ -4083,6 +4082,8 @@ classdef PhasePlane < handle
             app.drawBackground();
             % The nullclines go to the bottom of the axes, over the marks.
             app.redrawOrbits();
+            % The line under the plot names what is drawn now.
+            app.updateColorLine();
         end
 
         function drawBackground(app)
@@ -6307,12 +6308,37 @@ classdef PhasePlane < handle
             if app.Coordinates ~= "euclidean"
                 return
             end
+            app.setStatus("Nullclines on: " + app.nullclineWords());
+        end
+
+        function text = nullclineWords(app)
+            % The names and colors of the curves that are drawn.
             vars = app.Model.Variables([app.XIndex app.YIndex]);
-            curves = vars + "' = 0";
+            names = vars + "' = 0";
             if app.Model.IsMap
-                curves = vars + "(n+1) = " + vars;
+                names = vars + "(n+1) = " + vars;
             end
-            app.setStatus(sprintf("Nullclines on: %s (orange) and %s (blue).", curves(1), curves(2)));
+            names = names(:).' + " (" + ["orange" "blue"] + ")";
+            drawn = app.drawnNullclines();
+            if any(drawn)
+                text = strjoin(names(drawn), " and ") + ".";
+            else
+                text = "no curve reaches this window.";
+            end
+        end
+
+        function drawn = drawnNullclines(app)
+            % For the x and the y variable: whether its nullcline has a
+            % point on the plot. A right-hand side that is never zero there
+            % leaves an empty line.
+            drawn = [false false];
+            vars = app.Model.Variables([app.XIndex app.YIndex]);
+            for h = findobj(app.Axes, "Tag", "pc-nullcline").'
+                k = find(vars == string(h.UserData), 1);
+                if ~isempty(k) && any(isfinite(h.XData) & isfinite(h.YData))
+                    drawn(k) = true;
+                end
+            end
         end
 
         function takeDirection(app, direction)

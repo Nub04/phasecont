@@ -522,6 +522,27 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "on the coordinate singular set");
         end
 
+        % ---- nullclines, pop-outs and the Time tab ----
+
+        function theKeyNamesOnlyTheNullclinesThatAreDrawn(testCase)
+            [st, p] = testCase.open("x'=x-5" + newline + "y'=-y" + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            p.showNullclines(true);
+            key = testCase.one(st, "pc-color-line");
+            testCase.verifyFalse(contains(key.Text, "x' = 0"), key.Text);
+            testCase.verifySubstring(key.Text, "y' = 0");
+            p.setWindow([0 10 -1 1]);
+            testCase.verifySubstring(key.Text, "x' = 0");
+            [st, p] = testCase.open("r'=r*(1-r^2)" + newline + "theta'=1" + newline + ...
+                "init r=0.5,theta=0" + newline + "done" + newline);
+            p.setCoordinates("polar");
+            p.showNullclines(true);
+            key = testCase.one(st, "pc-color-line");
+            testCase.verifyFalse(contains(key.Text, "theta' = 0"), key.Text);
+            testCase.verifySubstring(p.Status, "r' = 0 (orange).");
+            testCase.verifyFalse(contains(p.Status, "theta' = 0"), p.Status);
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
