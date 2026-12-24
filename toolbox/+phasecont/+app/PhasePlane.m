@@ -6822,9 +6822,12 @@ if err.identifier == "phasecont:session:badFile" && isfile(source)
         text = fread(fid, [1 4096], "*char");
         fclose(fid);
         if ~startsWith(strtrim(erase(string(text), char(65279))), "{")
-            error("phasecont:session:badFile", ...
+            % The name of a file is not ours: as in Session.load, it must not
+            % become a link, and the quotes in the call are doubled.
+            phasecont.internal.displayError("phasecont:session:badFile", ...
                 "%s is not a session file. For a model file use " ...
-                + "phasecont.app.PhasePlane(phasecont.Model(""%s"")).", source, source);
+                + "phasecont.app.PhasePlane(phasecont.Model(""%s"")).", source, ...
+                replace(source, """", """"""));
         end
     end
 end
