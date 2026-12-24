@@ -25,6 +25,13 @@ if isempty(target)
         otherwise
             error("phasecont:engine:load", "PhaseCont has no engine for %s.", computer("arch"));
     end
+    if ~phasecont.internal.hasGateway()
+        % Checked once: a damaged install gives every caller this error.
+        target = [];
+        error("phasecont:engine:load", ...
+            "The PhaseCont engine (pckern.%s) was not found. Reinstall the toolbox.", ...
+            mexext);
+    end
 end
 [varargout{1:nargout}] = target(varargin{:});
 end

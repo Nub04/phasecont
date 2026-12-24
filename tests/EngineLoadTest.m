@@ -15,5 +15,17 @@ classdef EngineLoadTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theGatewayNamesTheMissingEngine(testCase)
+            old = path;
+            testCase.addTeardown(@() path(old));
+            testCase.addTeardown(@() clear("functions"));
+            clear functions %#ok<CLFUNC>
+            while exist("pckern", "file") == 3
+                rmpath(fileparts(which("pckern")));
+            end
+            testCase.verifyError(@() phasecont.gpuDevices(), "phasecont:engine:load");
+            path(old);
+            testCase.verifyNotEmpty(phasecont.internal.gateway("version"));
+        end
     end
 end
