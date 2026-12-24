@@ -9,7 +9,7 @@ use crate::error::EngineError;
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
-use crate::normal::attach_map_coefficients;
+use crate::normal::{SITTING_TOL, attach_map_coefficients};
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
@@ -69,12 +69,6 @@ pub struct EpProblem<'a> {
     detect_pd: bool,
     detect_ns: bool,
 }
-
-/// Distance within which a multiplier of a map counts as sitting at -1, and a product of two
-/// multipliers as sitting at 1. On fixed point branches that hold one there for every
-/// parameter value the rounding noise was at most 4.4e-16 on every model measured, and a real
-/// PD or NS point was at least 1e-6 away at one end of its step.
-const SITTING_TOL: f64 = 1e-12;
 
 /// A factor of a PD or NS test of at most this modulus at the start of a run that begins at
 /// a special point may be the factor that vanishes there, so the test is not looked at on the

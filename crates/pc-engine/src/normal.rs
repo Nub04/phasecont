@@ -1018,8 +1018,11 @@ pub(crate) struct MapNs {
     pub c1_size: f64,
 }
 
-/// Largest `|mu_i mu_j - 1|` of a pair that counts as sitting on the unit circle, the value
-/// of `ep.rs` (SPEC section 8v).
+/// Largest `|mu_i mu_j - 1|` of a pair that counts as sitting on the unit circle, and the
+/// distance within which a multiplier of a map counts as sitting at -1 (SPEC section 8v). On
+/// fixed point branches that hold one there for every parameter value the rounding noise was
+/// at most 4.4e-16 on every model measured, and a real PD or NS point was at least 1e-6 away
+/// at one end of its step.
 pub(crate) const SITTING_TOL: f64 = 1e-12;
 
 /// The multipliers of `mu` without the complex pairs that sit on the unit circle at both
