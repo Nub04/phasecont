@@ -346,17 +346,61 @@ fn prefix_at_a_start_is_accepted() {
 }
 
 #[test]
-fn prefix_elsewhere_is_an_error_with_a_fix_it() {
-    check_one("2*-3", MISPLACED_PREFIX, (2, 4), Some(((2, 4), "(-3)")));
-    assert_eq!(tree("2*-3"), bin(B::Mul, n("2"), neg(n("3"))));
-    check_one("2+-1", MISPLACED_PREFIX, (2, 4), Some(((2, 4), "(-1)")));
-    assert_eq!(tree("2+-1"), bin(B::Add, n("2"), neg(n("1"))));
-    check_one("2^-1", MISPLACED_PREFIX, (2, 4), Some(((2, 4), "(-1)")));
-    assert_eq!(tree("2^-1"), bin(B::Pow, n("2"), neg(n("1"))));
-    check_one("--2", MISPLACED_PREFIX, (1, 3), Some(((1, 3), "(-2)")));
-    assert_eq!(tree("--2"), neg(neg(n("2"))));
-    check_one("x - -1", MISPLACED_PREFIX, (4, 6), Some(((4, 6), "(-1)")));
-    assert_eq!(tree("x - -1"), bin(B::Sub, v("x"), neg(n("1"))));
+fn a_sign_after_an_operator_is_read_as_xppaut_reads_it() {
+    // Each pair was compared as values in XPPAUT 8.5.2 on 2026-12-24.
+    for (text, meaning) in [
+        ("2*-3", "2*(-3)"),
+        ("2+-1", "2+(-1)"),
+        ("2^-1", "2^(-1)"),
+        ("2**-1", "2**(-1)"),
+        ("--2", "-(-2)"),
+        ("---a", "-(-(-a))"),
+        ("x - -1", "x-(-1)"),
+        ("a/-b*c", "(a/(-b))*c"),
+        ("a*-2^2", "a*(-(2^2))"),
+        ("a&-b", "a&(-b)"),
+        ("a|-b", "a|(-b)"),
+        ("a==-b", "a==(-b)"),
+        ("a>-1", "a>(-1)"),
+        ("a<=-b", "a<=(-b)"),
+        ("2^-a*b+c", "((2^(-a))*b)+c"),
+    ] {
+        assert_eq!(tree(text), tree(meaning), "{text}");
+        assert!(codes(text).is_empty(), "{text}: {:?}", codes(text));
+    }
+}
+
+#[test]
+fn a_sign_takes_the_comparisons_and_powers_that_follow_it() {
+    // As with a sign at the start, the sign binds looser than `<` and `^`.
+    // Every row was compared as values in XPPAUT 8.5.2 on 2026-12-24.
+    for (text, meaning) in [
+        ("a^-b^c", "a^(-(b^c))"),
+        ("a^-b^-a", "a^(-(b^(-a)))"),
+        ("a^b^-c^z", "(a^b)^(-(c^z))"),
+        ("a^-b<c", "a^(-(b<c))"),
+        ("a*-b<c", "a*(-(b<c))"),
+        ("a<-b<c", "a<(-(b<c))"),
+        ("a+-b<c", "a+(-(b<c))"),
+        ("a*-b^c", "a*(-(b^c))"),
+        ("a^-b*c", "(a^(-b))*c"),
+    ] {
+        assert_eq!(tree(text), tree(meaning), "{text}");
+    }
+    // A comparison that a sign takes is warned, as at the start.
+    check_one("2*-x>1", PRECEDENCE, (2, 6), Some(((3, 6), "(x>1)")));
+    // Powers group to the left, so a power that a sign takes after `^` is
+    // warned: the fix keeps the reading.
+    check_one("a^-b^c", PRECEDENCE, (2, 6), Some(((2, 6), "(-b^c)")));
+    check_one("a**-b**c", PRECEDENCE, (3, 8), Some(((3, 8), "(-b**c)")));
+    clean("a^-(b^c)");
+    clean("a^-b");
+    clean("a*-b^c");
+}
+
+#[test]
+fn not_after_an_operator_is_still_an_error_with_a_fix_it() {
+    // XPPAUT 8.5.2 computes a wrong value for these.
     check_one(
         "0&not 0",
         MISPLACED_PREFIX,
@@ -391,37 +435,38 @@ fn prefix_elsewhere_is_an_error_with_a_fix_it() {
         Some(((4, 9), "(not 0)")),
     );
     assert_eq!(tree("not not 0"), not(not(n("0"))));
+    // XPPAUT 8.5.2 refuses a sign right after `not`.
+    check_one("not -a", MISPLACED_PREFIX, (4, 6), Some(((4, 6), "(-a)")));
+    assert!(one("not -a").message.contains("after `not`"));
 }
 
 #[test]
-fn misplaced_prefix_takes_a_level_four_operand() {
-    // The fix-it wraps the prefix operator plus its level-4 operand.
-    let (e, diags) = parse("2*-x^2+1");
-    assert_eq!(
-        e.strip_spans(),
-        bin(
-            B::Add,
-            bin(B::Mul, n("2"), neg(bin(B::Pow, v("x"), n("2")))),
-            n("1")
-        )
-    );
-    assert_eq!(diags.len(), 1);
-    assert_eq!(
-        diags[0].fix_it.as_ref().unwrap().replacement,
-        "(-x^2)".to_string()
-    );
+fn a_plus_after_an_operator_is_dropped() {
+    for (text, meaning) in [
+        ("2*+3", "2*3"),
+        ("2^+3", "2^3"),
+        ("a-+b", "a-b"),
+        ("a<+b^c", "a<b^c"),
+        ("-+a", "-a"),
+        ("a*+-+-b", "a*(-(-b))"),
+        ("a^-+b", "a^(-b)"),
+    ] {
+        assert_eq!(tree(text), tree(meaning), "{text}");
+        assert!(!codes(text).contains(&UNARY_PLUS), "{text}");
+    }
 }
 
 #[test]
-fn unary_plus_is_an_error_and_is_ignored() {
+fn a_leading_unary_plus_is_an_error_and_is_ignored() {
     check_one("+x", UNARY_PLUS, (0, 1), Some(((0, 1), "")));
     assert_eq!(tree("+x"), v("x"));
-    check_one("2*+3", UNARY_PLUS, (2, 3), Some(((2, 3), "")));
-    assert_eq!(tree("2*+3"), bin(B::Mul, n("2"), n("3")));
+    assert_eq!(codes("(+x)"), vec![UNARY_PLUS]);
+    assert_eq!(codes("f(1,+x)"), vec![UNARY_PLUS]);
+    assert_eq!(codes("not +x"), vec![UNARY_PLUS]);
+    assert_eq!(codes("++x"), vec![UNARY_PLUS, UNARY_PLUS]);
     // A `-` after an ignored leading `+` is still at the start.
     check_one("+-x", UNARY_PLUS, (0, 1), Some(((0, 1), "")));
     assert_eq!(tree("+-x"), neg(v("x")));
-    check_one("2^+3", UNARY_PLUS, (2, 3), Some(((2, 3), "")));
 }
 
 // ---------------------------------------------------------------------------
@@ -850,7 +895,7 @@ fn unexpected_tokens() {
 
 #[test]
 fn one_expression_reports_every_independent_mistake() {
-    let text = "2*-3 + (a!=b) + +c + 2 x";
+    let text = "2*not 3 + (a!=b) + (+c) + 2 x";
     assert_eq!(
         codes(text),
         vec![MISPLACED_PREFIX, BANG_OPERATOR, UNARY_PLUS, BLANK_IN_TOKEN]
@@ -866,7 +911,7 @@ fn one_expression_reports_every_independent_mistake() {
             PORTABILITY
         ]
     );
-    let text = "f(2*, -x^-1, (1+2)";
+    let text = "f(2*, -x^not 1, (1+2)";
     assert_eq!(
         codes(text),
         vec![UNCLOSED_DELIMITER, EXPECTED_EXPRESSION, MISPLACED_PREFIX]
@@ -1153,7 +1198,7 @@ fn messages_stay_short_on_long_input() {
         format!("{long_a} {long_b}"),
         format!("(1){long_b}"),
         format!("x[{long_b}]"),
-        format!("2*-{long_b}"),
+        format!("2*not {long_b}"),
         format!("{long_a}'"),
         // The worst case: four long quotes.
         format!("{long_a}/{}{long_b}", "2".repeat(100)),
@@ -1218,7 +1263,7 @@ fn no_precedence_warning_on_recovered_nodes() {
     assert_eq!(codes("a x>1"), vec![BLANK_IN_TOKEN]);
     assert_eq!(codes("a!=b+1"), vec![BANG_OPERATOR]);
     assert_eq!(codes("a=b+1"), vec![EQUALS_IN_EXPRESSION]);
-    assert_eq!(codes("2*-x>1"), vec![MISPLACED_PREFIX]);
+    assert_eq!(codes("2*not x>1"), vec![MISPLACED_PREFIX]);
     assert_eq!(codes("3< =3+1"), vec![BLANK_IN_TOKEN]);
     // A valid operand next to a recovered one still has no warning, but a
     // valid expression elsewhere in the line keeps its own.
@@ -1266,7 +1311,7 @@ fn implicit_multiplication_warning_is_local() {
 #[test]
 fn malformed_if_keeps_parsing_after_an_operator() {
     assert_eq!(
-        codes("if(x)then(1) + 2*-3"),
+        codes("if(x)then(1) + 2*not 3"),
         vec![MALFORMED_IF, MISPLACED_PREFIX]
     );
     assert_eq!(
@@ -1274,7 +1319,7 @@ fn malformed_if_keeps_parsing_after_an_operator() {
         bin(B::Add, if_(v("x"), n("1"), err()), n("2"))
     );
     // A token that cannot go on still skips the rest.
-    assert_eq!(codes("if(x)then(1) 2*-3"), vec![MALFORMED_IF]);
+    assert_eq!(codes("if(x)then(1) 2*not 3"), vec![MALFORMED_IF]);
 }
 
 #[test]
@@ -1337,7 +1382,7 @@ fn operator_symbols_parse_back_to_the_same_operator() {
 #[test]
 fn applying_a_fix_it_removes_the_diagnostic() {
     let cases = [
-        ("2*-3", bin(B::Mul, n("2"), neg(n("3")))),
+        ("5*not 0", bin(B::Mul, n("5"), not(n("0")))),
         ("2 x", imp(n("2"), v("x"))),
         ("x * * 2", bin(B::StarStar, v("x"), n("2"))),
         ("3< =3", bin(B::Le, n("3"), n("3"))),
@@ -1373,4 +1418,15 @@ fn applying_a_fix_it_removes_the_diagnostic() {
         );
         assert_eq!(e.strip_spans(), expected, "{text:?} -> {fixed:?}");
     }
+}
+
+#[test]
+fn a_plus_after_the_equals_of_a_statement_is_a_leading_plus() {
+    // `x'=+1` from a statement: the parser starts after `=`.
+    let (e, _, diags) = slice("x=+1", 2);
+    assert_eq!(e, n("1"));
+    let got: Vec<Code> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(got, vec![UNARY_PLUS]);
+    let (_, _, diags) = slice("x=1*+1", 2);
+    assert!(diags.is_empty(), "{diags:#?}");
 }

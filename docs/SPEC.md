@@ -60,7 +60,7 @@ Parsing rules:
 | End | `done` | full |
 
 **Expressions.**
-- Operators: `+ - * /`, `^` and `**` for powers, prefix `-` and `not`, comparisons `< > <= >= ==`, and `&` and `|`. XPPAUT's precedence differs from C: `&` binds like `*`, `|` like `+`, comparisons bind tighter than arithmetic, and `^` is left-associative. PhaseCont follows XPPAUT and warns where the reading is surprising. The one exception is a power after a comparison (`a<b^c`), which XPPAUT reads as `(a<b)^c` and PhaseCont as `a<(b^c)`, with a warning. The measured table is in `language.md`.
+- Operators: `+ - * /`, `^` and `**` for powers, prefix `-` and `not`, comparisons `< > <= >= ==`, and `&` and `|`. A `-` or `+` may follow an operator, as in `2^-1`, `a - -b` and `2*+3`, which are read as XPPAUT 8.5.2 reads them (Section 2 of `language.md`, Prefix operators); `not` may not. XPPAUT's precedence differs from C: `&` binds like `*`, `|` like `+`, comparisons bind tighter than arithmetic, and `^` is left-associative. PhaseCont follows XPPAUT and warns where the reading is surprising. The one exception is a power after a comparison (`a<b^c`), which XPPAUT reads as `(a<b)^c` and PhaseCont as `a<(b^c)`, with a warning. The measured table is in `language.md`.
 - A number followed directly by a name or `(` (`2v`) multiplies, with a portability warning, since XPPAUT 8.0 rejects it.
 - Built-in functions: `sin cos tan asin acos atan atan2 sinh cosh tanh exp ln log log10 sqrt abs heav sign mod min max flr ceil erf erfc lgamma besselj bessely`, and `if(c)then(a)else(b)`. `ceil` gets a portability warning.
 - `ran`, `normal` and `poisson` make a model simulation-only, as do `markov`, `wiener` and `global`.

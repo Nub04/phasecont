@@ -43,9 +43,9 @@ pub const BANG_OPERATOR: Code = Code(7);
 pub const EQUALS_IN_EXPRESSION: Code = Code(8);
 /// A `(` or `[` with no matching closer on the line.
 pub const UNCLOSED_DELIMITER: Code = Code(9);
-/// Prefix `-` or `not` after an operator (`2*-3`).
+/// `not` after an operator (`5*not 0`), or a sign right after `not`.
 pub const MISPLACED_PREFIX: Code = Code(10);
-/// Unary `+`, which XPPAUT rejects.
+/// Unary `+` that does not follow an operator (`+x`).
 pub const UNARY_PLUS: Code = Code(11);
 /// A blank that XPPAUT would delete, joining its neighbors into one token
 /// (`2 x`, `x * * 2`, `3< =3`).
@@ -473,6 +473,45 @@ impl<'a> Parser<'_, 'a> {
                 .is_some_and(|t| matches!(t.kind, TokenKind::LParen | TokenKind::Comma))
     }
 
+    /// True when the token before the current one is an operator, so that a
+    /// sign here follows an operator. `=` counts: the error for it is
+    /// enough.
+    fn after_operator(&self) -> bool {
+        // The `=` of a statement is before the start, not an operator here.
+        if self.c.pos == self.start {
+            return false;
+        }
+        self.prev().is_some_and(|t| {
+            matches!(
+                t.kind,
+                TokenKind::Plus
+                    | TokenKind::Minus
+                    | TokenKind::Star
+                    | TokenKind::Slash
+                    | TokenKind::Caret
+                    | TokenKind::StarStar
+                    | TokenKind::Pipe
+                    | TokenKind::Amp
+                    | TokenKind::Lt
+                    | TokenKind::Gt
+                    | TokenKind::Le
+                    | TokenKind::Ge
+                    | TokenKind::EqEq
+                    | TokenKind::Eq
+            )
+        })
+    }
+
+    /// True when the current sign, past any signs before it, follows `^` or
+    /// `**`.
+    fn in_exponent(&self) -> bool {
+        self.c.tokens[..self.c.pos.min(self.c.tokens.len())]
+            .iter()
+            .rev()
+            .find(|t| t.kind != TokenKind::Plus)
+            .is_some_and(|t| matches!(t.kind, TokenKind::Caret | TokenKind::StarStar))
+    }
+
     /// Skips tokens up to the next stop token at nesting depth 0, without
     /// consuming it. Parentheses and brackets in between are balanced.
     fn skip_to_stop(&mut self) {
@@ -658,21 +697,33 @@ impl Parser<'_, '_> {
     }
 
     /// Level 3: prefix `-` and `not`, after skipping any unary `+`.
+    ///
+    /// A sign may stand at the start, after `(` or `,`, and after an
+    /// operator, as XPPAUT 8.5.2 reads it (measured 2026-12-24). `not` may
+    /// not follow an operator.
     fn unary(&mut self) -> Parsed {
-        let allowed = self.prefix_position();
+        let start = self.prefix_position();
         self.skip_unary_plus();
         match self.kind(0) {
-            TokenKind::Minus => self.prefix(UnaryOp::Neg, allowed),
-            TokenKind::Name if self.name_is(0, "not") => self.prefix(UnaryOp::Not, allowed),
+            TokenKind::Minus => {
+                let allowed = start || self.after_operator();
+                self.prefix(UnaryOp::Neg, allowed)
+            }
+            TokenKind::Name if self.name_is(0, "not") => self.prefix(UnaryOp::Not, start),
             _ => self.level4(),
         }
     }
 
+    /// Skips a run of unary `+` at the current token. XPPAUT 8.5.2 drops a
+    /// `+` after an operator; a `+` elsewhere is an error.
     fn skip_unary_plus(&mut self) {
+        let dropped = self.after_operator();
         while *self.kind(0) == TokenKind::Plus {
-            let span = self.span_at(0);
-            let message = "unary `+` is not allowed; delete it".to_string();
-            self.report(UNARY_PLUS, span, message, Some(Self::delete_fix(span)));
+            if !dropped {
+                let span = self.span_at(0);
+                let message = "unary `+` is not allowed; delete it".to_string();
+                self.report(UNARY_PLUS, span, message, Some(Self::delete_fix(span)));
+            }
             self.advance();
         }
     }
@@ -680,6 +731,7 @@ impl Parser<'_, '_> {
     /// A prefix operator at the current token with its level-4 operand.
     fn prefix(&mut self, op: UnaryOp, allowed: bool) -> Parsed {
         let op_span = self.span_at(0);
+        let exponent = self.in_exponent();
         self.advance();
         let mut operand = self.level4();
         if operand.height >= MAX_DEPTH {
@@ -689,17 +741,12 @@ impl Parser<'_, '_> {
         }
         let span = op_span.to(operand.outer);
         if !allowed {
-            let word = if op == UnaryOp::Neg { "-" } else { "not" };
-            let message = format!(
-                "prefix `{word}` is allowed only at the start of an expression or after \
-                 `(` or `,`; write `({})`",
-                self.quote(span)
-            );
-            let fix = self.wrap_fix(span);
-            self.report(MISPLACED_PREFIX, span, message, fix);
-        }
-        if op == UnaryOp::Neg && allowed && !operand.recovered {
+            self.report_misplaced_prefix(op, span);
+        } else if op == UnaryOp::Neg && !operand.recovered {
             self.warn_precedence(span, |o| o.is_comparison(), &operand);
+            if exponent {
+                self.warn_powers_in_exponent(span, &operand);
+            }
         }
         let height = operand.height + 1;
         let recovered = operand.recovered || !allowed;
@@ -709,6 +756,45 @@ impl Parser<'_, '_> {
             span,
         };
         Parsed::new(expr, height, recovered)
+    }
+
+    /// Reports `not` after an operator, or a sign right after `not`, both of
+    /// which XPPAUT 8.5.2 computes wrongly or refuses. `span` is the prefix
+    /// operator with its operand.
+    fn report_misplaced_prefix(&mut self, op: UnaryOp, span: Span) {
+        let message = if op == UnaryOp::Neg {
+            format!(
+                "XPPAUT 8.5.2 does not read a sign right after `not`; write `({})`",
+                self.quote(span)
+            )
+        } else {
+            format!(
+                "prefix `not` is allowed only at the start of an expression or after \
+                 `(` or `,`; write `({})`",
+                self.quote(span)
+            )
+        };
+        let fix = self.wrap_fix(span);
+        self.report(MISPLACED_PREFIX, span, message, fix);
+    }
+
+    /// Warns when a sign after `^` or `**` takes a power, as in `a^-b^c`:
+    /// it reads as `a^(-(b^c))`, although powers group to the left
+    /// everywhere else.
+    fn warn_powers_in_exponent(&mut self, span: Span, operand: &Parsed) {
+        let Expr::Binary { op, .. } = &*operand.expr else {
+            return;
+        };
+        if operand.parens || !op.is_power() {
+            return;
+        }
+        let message = format!(
+            "the sign takes the whole power, so the exponent is `{}`; add parentheses to \
+             say so",
+            self.quote(span)
+        );
+        let fix = self.wrap_fix(span);
+        self.report(PRECEDENCE, span, message, fix);
     }
 
     /// Level 4: comparisons, with recovery for `!=`, `=` and split tokens.
@@ -958,7 +1044,10 @@ impl Parser<'_, '_> {
             TokenKind::Name => self.name_or_call(),
             TokenKind::LParen => self.parens(),
             TokenKind::LBracket => self.bracket_atom(),
-            TokenKind::Minus => self.prefix(UnaryOp::Neg, false),
+            TokenKind::Minus => {
+                let allowed = self.after_operator();
+                self.prefix(UnaryOp::Neg, allowed)
+            }
             TokenKind::Plus => {
                 self.skip_unary_plus();
                 self.atom()

@@ -239,9 +239,12 @@ Measured examples, each of which is a parser test:
 
 ### Prefix operators
 
-- XPPAUT 8.0 accepts prefix `-` only at the start of an expression, right after `(`, or right after `,` (measured: `2*-3`, `2+-1`, `2^-1`, `--2` and `x - -1` are all "Illegal syntax"). It accepts `not` after an operator but computes a wrong value there (measured: `0&not 0`, `5*not 0`, `2^not 0`, `-not 0` and `not not 0` all give 1).
-- PhaseCont: a prefix `-` or `not` anywhere else is an error with a fix-it that wraps the prefix expression in parentheses (`2*(-3)`). The parser still builds the node and keeps going, so later errors are reported too.
-- Unary `+` is an error (measured).
+- XPPAUT 8.5.2 accepts a sign at the start of an expression, right after `(` or `,`, and after an operator: `2*-3` is -6, `2+-1` is 1, `2^-1` is 0.5, `--2` is 2, `x - -1` is `x+1` and `2*+3` is 6 (measured 2026-12-24; probes `prefix-*`). XPPAUT 8.0 and 8.2.2 call each of the forms with a sign after an operator "Illegal syntax" (measured). PhaseCont reads them as 8.5.2 does, with no diagnostic.
+- A `-` after an operator takes the same operand as a `-` at the start: the comparisons and powers that follow it. So `a^-b^c` is `a^(-(b^c))`, `a^-b<c` is `a^(-(b<c))`, `a<-b<c` is `a<(-(b<c))`, `a*-b^c` is `a*(-(b^c))` and `a^-b*c` is `(a^(-b))*c` (measured 2026-12-24 on XPPAUT 8.5.2). PhaseCont gives a precedence warning when the sign takes a comparison, and when a sign after `^` or `**` takes a power, since powers group to the left everywhere else. The fix-it adds the parentheses of this reading.
+- A `+` after an operator is dropped: `a<+b^c` reads as `a<b^c`.
+- A unary `+` anywhere else, as in `+x` or `(+x)`, is an error (PhaseCont choice; XPPAUT 8.5.2 accepts it).
+- XPPAUT accepts `not` after an operator but computes a wrong value there (measured: `0&not 0`, `5*not 0`, `2^not 0`, `-not 0` and `not not 0` all give 1, on 8.0 and 8.5.2). It does not accept a sign right after `not`, as in `not -a` (measured on 8.5.2); `not(-a)` works.
+- PhaseCont: `not` anywhere but at the start, after `(` or after `,` is an error with a fix-it that wraps the prefix expression in parentheses (`5*(not 0)`), and so is a sign right after `not`. The parser still builds the node and keeps going, so later errors are reported too.
 
 ### Blanks inside formulas
 
@@ -394,8 +397,8 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0007 | error | `!` or `!=` inside an expression ([Errors](#errors)). |
 | ODE0008 | error | A single `=` inside an expression ([Errors](#errors)). |
 | ODE0009 | error | A `(` or `[` has no closing partner. |
-| ODE0010 | error | A prefix `-` or `not` where XPPAUT 8.0 does not accept it, as in `2*-3`. The fix-it adds parentheses ([Prefix operators](#prefix-operators)). |
-| ODE0011 | error | A unary `+` ([Prefix operators](#prefix-operators)). |
+| ODE0010 | error | `not` after an operator, as in `5*not 0`, or a sign right after `not`. The fix-it adds parentheses ([Prefix operators](#prefix-operators)). |
+| ODE0011 | error | A unary `+` that does not follow an operator ([Prefix operators](#prefix-operators)). |
 | ODE0012 | error | A blank sits inside what XPPAUT 8.0 reads as one token, such as `1 2` or `x * * 2`. The fix-it deletes the blank ([Blanks inside formulas](#blanks-inside-formulas)). |
 | ODE0013 | warning | XPPAUT 8.0 rejects the construct: implicit multiplication, a builtin XPPAUT 8.0 lacks (`ceil`), or a name longer than 10 characters, which XPPAUT 8.0 cannot read in a formula ([Portability warning](#portability-warning)). |
 | ODE0014 | warning | An operator mix whose XPPAUT 8.0 precedence differs from C, such as `2*x>1` or `a^b^c`. The fix-it adds parentheses ([Precedence warnings](#precedence-warnings)). |
