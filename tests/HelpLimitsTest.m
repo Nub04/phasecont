@@ -42,6 +42,11 @@ classdef HelpLimitsTest < matlab.unittest.TestCase
                 "The root search of one point is not interrupted");
         end
 
+        function ensembleSaysThatACompileIsNotStopped(testCase)
+            testCase.says("phasecont.ensemble", ...
+                "started to compile is finished first");
+        end
+
         function theBoxSearchSaysThatItCanMissPoints(testCase)
             testCase.says("phasecont.equilibria", "can miss equilibria");
         end
