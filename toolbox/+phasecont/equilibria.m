@@ -10,6 +10,9 @@ function [pts, raw] = equilibria(m, X0, options)
 %   Each point is the one phasecont.equilibrium returns from the first
 %   start of its group. When no start converges, PTS is empty and no error
 %   is raised.
+%   Newton's method does not converge from every start, so the search, here
+%   and with Window, can miss equilibria or find none where there is one. A
+%   smaller box or more starts (a finer Grid) helps.
 %
 %   PTS = phasecont.equilibria(M, Window = W) makes the starts itself, on a
 %   grid over a box of the free variables, and keeps the points inside the

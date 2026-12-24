@@ -42,6 +42,9 @@ classdef HelpLimitsTest < matlab.unittest.TestCase
                 "The root search of one point is not interrupted");
         end
 
+        function theBoxSearchSaysThatItCanMissPoints(testCase)
+            testCase.says("phasecont.equilibria", "can miss equilibria");
+        end
     end
 
     methods
