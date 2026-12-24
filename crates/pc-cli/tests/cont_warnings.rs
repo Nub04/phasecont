@@ -70,3 +70,29 @@ fn a_run_without_warnings_has_an_empty_list_and_no_line() {
         .collect();
     assert_eq!(keys, ["points", "specials", "stop", "warnings"]);
 }
+
+/// Names of parameters ignore case, so two keys of `params` can set one parameter. The run
+/// uses one of the two values, and says which.
+#[test]
+fn a_parameter_given_in_two_cases_is_named() {
+    let model = "par mu=1, gain=0\nx'=mu+gain-x\ninit x=0\ndone\n";
+    for (tag, params) in [
+        ("case_low", r#"{"gain":2,"Gain":7}"#),
+        ("case_up", r#"{"Gain":7,"gain":2}"#),
+    ] {
+        let problem = format!(
+            r#"{{"type":"EP","free":"mu","params":{params},"u0":[3],"options":{{"max_steps":2}}}}"#
+        );
+        let (v, err) = cont(tag, model, &problem);
+        // The keys are read in sorted order, so "gain" comes after "Gain" and sets the value.
+        let want = "pc-cli: warning: params: \"Gain\" and \"gain\" name the same parameter; the value of \"gain\" is used";
+        assert!(err.lines().any(|l| l == want), "{tag}: {err}");
+        assert_eq!(v["branches"][0]["points"][0]["u"][0], 3.0, "{tag}: {v}");
+    }
+    let (_, err) = cont(
+        "case_once",
+        model,
+        r#"{"type":"EP","free":"mu","params":{"Gain":7},"u0":[8],"options":{"max_steps":2}}"#,
+    );
+    assert!(!err.contains("same parameter"), "{err}");
+}

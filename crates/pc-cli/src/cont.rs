@@ -66,6 +66,14 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
             return ExitCode::from(BAD_PROBLEM);
         }
     };
+    // Names of parameters ignore case, so two keys can set one parameter.
+    if let Some(Value::Object(params)) = value.get("params") {
+        let params: Vec<(String, f64)> = params
+            .iter()
+            .filter_map(|(name, v)| Some((name.clone(), v.as_f64()?)))
+            .collect();
+        crate::text::warn_same_parameter(&params);
+    }
     let evaluator = if fallback {
         Evaluator::Fallback
     } else {
