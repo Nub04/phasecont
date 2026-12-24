@@ -275,15 +275,15 @@ fn a_curve_runs_in_another_unit_of_time() {
 
 #[test]
 fn a_curve_that_stops_at_a_large_state_says_why() {
-    // x = K: one rounding of the state is above the default tol_x.
+    // x = K is free: one rounding of K and of x is above the default tol_x.
     let src = "par r=1.5, tau=1, k=1e8\nx'=r*x*(1-delay(x,tau)/k)\ndone\n";
     let setup = DdeHopfSetup {
-        free: [0, 1],
-        params: vec![1.57, 1.0, 1e8],
-        x0: vec![1.001e8],
-        omega: 1.57,
+        free: [0, 2],
+        params: vec![FRAC_PI_2, 1.0, 1e8],
+        x0: vec![1e8],
+        omega: FRAC_PI_2,
     };
-    let mut o = opts(0.05, (0.5, 3.0));
+    let mut o = opts(0.1, (0.0, 1e12));
     o.max_steps = 20;
     let run = |o: &Options| {
         dde_continue_hopf(&mut model(src), &setup, o, &AtomicBool::new(false)).unwrap()
