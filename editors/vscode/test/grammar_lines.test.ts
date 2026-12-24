@@ -119,3 +119,19 @@ test("a blank may stand between a function name and its parenthesis", () => {
   scope(["x'=sin (x)"], 0, "sin", "support.function.builtin.ode");
   scope(["x'=foo (x)"], 0, "foo", "entity.name.function.call.ode");
 });
+
+test("a trailing comment on the first line takes no line with it", () => {
+  const first = ["x'=-x # n \\", "par a=1"];
+  comment(first, 0, "n");
+  scope(first, 1, "par", KEYWORD);
+  assert.ok(!isComment(scopeAt(first, 0, "x")), "the code of line 1");
+  scope(["par a=1 # n \\", "par b=2"], 0, "par", KEYWORD);
+  scope(["par a=1 # n \\", "par b=2"], 1, "par", KEYWORD);
+  // Past the first line the same comment does take the next line.
+  comment(["x'=-x", "y'=1 # n \\", "par a=1"], 2, "par");
+  // A backslash before the comment still joins the next line.
+  assert.notEqual(
+    scopeAt(["x'=-x \\ # n \\", "par a=1"], 1, "par"),
+    KEYWORD,
+  );
+});

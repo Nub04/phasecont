@@ -6,6 +6,7 @@
   "patterns": [
     { "include": "#include" },
     { "include": "#first-line-comment" },
+    { "include": "#first-line-trailing-comment" },
     { "include": "#swallowing-comment" },
     { "include": "#comment" },
     { "include": "#active-comment" },
@@ -41,6 +42,14 @@
           "name": "comment.line.double-quote.ode"
         }
       ]
+    },
+    "first-line-trailing-comment": {
+      "comment": "On the first line a comment behind code keeps its backslash too. A backslash in the code still joins the next line, so such a line is left to the other rules.",
+      "match": "\\A([^#\"\\\\\\r\\n]+)(#[^\\r\\n]*\\\\[^\\r\\n]*)$",
+      "captures": {
+        "1": { "patterns": [{ "include": "$self" }] },
+        "2": { "name": "comment.line.number-sign.ode" }
+      }
     },
     "swallowing-comment": {
       "comment": "A backslash anywhere in a comment makes the next line part of it, and a backslash in that line takes the one after.",
