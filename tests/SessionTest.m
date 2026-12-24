@@ -479,6 +479,26 @@ classdef SessionTest < matlab.unittest.TestCase
             testCase.verifyEqual(new.Codim2Labels, old.Codim2Labels);
         end
 
+        function aFreeNameOfAModelWithoutParametersIsRefused(testCase)
+            % A file can name anything as the free parameter of a run. The
+            % name is shown and written by Copy as script, so it has to be
+            % one of the model, also when the model has none.
+            m = testCase.model(testCase.Decay);
+            eq = phasecont.equilibrium(m, 0);
+            br = phasecont.continuation(m, eq, Free = "a", Bounds = [0.5 2], ...
+                MaxSteps = 20, Hmax = 0.2);
+            file = fullfile(testCase.Dir, "free.pcsession.json");
+            save(phasecont.Session(m, {br}), file);
+            S = phasecont.internal.sessionCodec.readFile(file);
+            none = testCase.model("x'=-x" + newline + "init x=1" + newline + "done" + newline);
+            rec = testCase.withChange(S.Records{1}, "Free", "a" + newline + "x=1");
+            rec = testCase.withChange(rec, "P", zeros(0, 1));
+            S.Records{1} = testCase.withChange(rec, "ModelSha", none.SourceSha256);
+            changed = testCase.writeChanged(none, S, "free_changed.pcsession.json");
+            testCase.verifyError(@() phasecont.Session.load(changed), ...
+                "phasecont:session:badFile");
+        end
+
         function aChangedSourceIsAHashMismatch(testCase)
             m = testCase.model(testCase.Decay);
             eq = phasecont.equilibrium(m, 0.5);

@@ -198,7 +198,7 @@ if isCycle
     np = n*(ntst*ncol + 1);
 end
 
-[name, idx] = freeParameters(facts.Parameters, free, 1 + isCurve);
+[name, idx] = freeParameters(facts, free, 1 + isCurve);
 p = double(p(:));
 stride = 1 + block + nmesh + 2*n + extra + 2;
 oldTests = v1Codim2Count(kind);
@@ -370,7 +370,7 @@ end
 function br = delayBranch(facts, free, p, n, points, specials, branchStatus)
 % A branch of equilibria of a delay model. A row is [alpha, u(1..n), count].
 m = facts.Model;
-[name, idx] = freeParameters(facts.Parameters, free, 1);
+[name, idx] = freeParameters(facts, free, 1);
 p = double(p(:));
 stride = n + 2;
 checkDelayRows(stride, points, specials);
@@ -397,7 +397,7 @@ function br = delayHopfBranch(facts, free, p, n, points, specials, branchStatus)
 % The Hopf curve of a delay equilibrium. A row is [alpha2, x(1..n), alpha1,
 % kappa, l1, hh]. The two codim-2 values go in Codim2, as for every curve.
 m = facts.Model;
-[name, idx] = freeParameters(facts.Parameters, free, 2);
+[name, idx] = freeParameters(facts, free, 2);
 p = double(p(:));
 stride = n + 5;
 checkDelayRows(stride, points, specials);
@@ -432,7 +432,7 @@ function br = delayCycleBranch(facts, free, p, n, points, specials, branchStatus
 % uniform and not stored in the row; with it (a fourth GRID value of 1) the
 % N + 1 mesh values follow trivial_error.
 m = facts.Model;
-[name, idx] = freeParameters(facts.Parameters, free, 1);
+[name, idx] = freeParameters(facts, free, 1);
 [ntst, ncol, c, adapt] = delayCycleGrid(grid);
 p = double(p(:));
 np = n*(ntst*ncol + 1);
@@ -602,18 +602,26 @@ c = double(grid(3));
 adapt = numel(grid) == 4 && grid(4) == 1;
 end
 
-function [name, idx] = freeParameters(params, free, count)
-% Names and 1-based indices of the free parameters, in the order given.
+function [name, idx] = freeParameters(facts, free, count)
+% Names and 1-based indices of the free parameters, in the order given. The
+% rows of a session file may name anything: only rows without a model keep a
+% name that is no parameter.
+params = facts.Parameters;
+noModel = isempty(facts.Model);
 if numel(free) ~= count
     error("phasecont:model:badOption", ...
         "Expected %d free parameter(s), got %d.", count, numel(free));
 end
 if isnumeric(free)
     idx = double(free(:)).';
-    if isempty(params)
+    if noModel
         name = "p" + idx;
-    else
+    elseif all(ismember(idx, 1:numel(params)))
         name = reshape(params(idx), 1, []);
+    else
+        error("phasecont:model:unknownParameter", ...
+            "The model has %d parameter(s), so a free parameter has no such index.", ...
+            numel(params));
     end
 else
     name = reshape(string(free), 1, []);
@@ -621,10 +629,10 @@ else
     for i = 1:count
         k = find(params == name(i), 1);
         if isempty(k)
-            if isempty(params)
+            if noModel
                 continue
             end
-            error("phasecont:model:unknownParameter", ...
+            phasecont.internal.displayError("phasecont:model:unknownParameter", ...
                 "The model has no parameter named ""%s"".", name(i));
         end
         idx(i) = k;

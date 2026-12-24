@@ -122,6 +122,31 @@ classdef Rows2BranchTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.FreeIndex, 1);
         end
 
+        function aModelWithoutParametersHasNoFreeName(testCase)
+            % A row without a model may name any parameter; a model without
+            % parameters has none that could be free.
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            m = phasecont.Model.fromSource("x'=-x" + newline + "init x=1" + newline);
+            testCase.addTeardown(@() delete(m));
+            testCase.assertEmpty(m.Parameters);
+            pts = [0.0, 1, -1, 0, nan nan nan, 0.1, 2].';
+            st = struct("points", 1, "stop", "MaxSteps", "warnings", [], ...
+                "specials", []);
+            make = @(m, free) phasecont.internal.rows2branch( ...
+                m, free, zeros(0, 1), 1, pts, zeros(9, 0), st);
+            testCase.verifyError(@() make(m, "zz"), "phasecont:model:unknownParameter");
+            testCase.verifyError(@() make(m, 1), "phasecont:model:unknownParameter");
+            br = make(phasecont.Model.empty, "zz");
+            testCase.verifyEqual(br.Free, "zz");
+            testCase.verifyEqual(br.FreeIndex, 0);
+        end
+
         function equilibriumBranchHasNoCurveFields(testCase)
             n = 1;
             pts = [0.0, 1, -1, 0, nan nan nan, 0.1, 2].';
