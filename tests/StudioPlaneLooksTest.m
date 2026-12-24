@@ -1,0 +1,159 @@
+classdef StudioPlaneLooksTest < matlab.unittest.TestCase
+    % Looks and mouse of the phase plane of phasecont.app.Studio: what is
+    % drawn, how it can be read, what a click does, and zoom and pan with
+    % the mouse. The windows are hidden.
+
+    properties (Constant)
+        Volterra = "x'=x*(1-y)" + newline + "y'=y*(x-1)" + newline + "init x=1,y=1.5" ...
+            + newline + "done" + newline
+        Pole = "x'=1/x-x" + newline + "init x=0.5" + newline + "done" + newline
+        Charge = "v'=(5-v)/(1000*1e-6)" + newline + "init v=0" + newline + "done" + newline
+        Three = "x'=-x" + newline + "y'=-y" + newline + "z'=3-z" + newline + ...
+            "init x=0.5,y=0.5,z=0" + newline + "done" + newline
+        Cubic = "par r=1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" + newline + "done" + newline
+        Square = "x'=x^2" + newline + "init x=-0.5" + newline + "done" + newline
+        Lorenz = "par s=10, r=28, b=2.6667" + newline + "x'=s*(y-x)" + newline + ...
+            "y'=x*(r-z)-y" + newline + "z'=x*y-b*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline
+        Long = "susceptible'=-infectious_group*susceptible" + newline + ...
+            "infectious_group'=infectious_group*susceptible-infectious_group" + newline + ...
+            "init susceptible=1,infectious_group=0.1" + newline + "par unused=1" + newline + "done" + newline
+        Damped = "par d=0.2" + newline + "x'=y" + newline + "y'=-x-d*y" + newline + ...
+            "init x=1,y=0" + newline + "done" + newline
+        Center = "x'=y" + newline + "y'=-x" + newline + "init x=1,y=0" + newline + "done" + newline
+        Sink4 = "x'=-x+y" + newline + "y'=-y" + newline + "z'=-2*z" + newline + "w'=-3*w" + newline + "done" + newline
+        Saddle4 = "x'=x" + newline + "y'=-y" + newline + "z'=-2*z" + newline + "w'=-3*w" + newline + "done" + newline
+        Line = "x'=x*(1-x-y)" + newline + "y'=y*(1-x-y)" + newline + "init x=0.3,y=0.2" + newline + "done" + newline
+        Axis = "x'=x" + newline + "y'=0" + newline + "init x=0.3,y=0.2" + newline + "done" + newline
+        Henon = "x(t+1)=1-1.4*x^2+y" + newline + "y(t+1)=0.3*x" + newline + ...
+            "init x=0.1,y=0.1" + newline + "done" + newline
+        Logistic = "par r=2.8" + newline + "x(t+1)=r*x*(1-x)" + newline + ...
+            "init x=0.2" + newline + "@ total=20" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function [st, p] = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            p = st.Plane;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function choose(testCase, st, title)
+            tabs = testCase.one(st, "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == title);
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+        end
+
+        function toggle(~, st, text, value)
+            b = findobj(st.Figure, "Tag", text);
+            b.Value = value;
+            b.ValueChangedFcn(b, struct());
+        end
+
+        function resize(~, st, w, h)
+            st.Figure.Position = [20 40 w h];
+            st.applyLayout();
+            drawnow;
+        end
+
+        function press(testCase, p, how)
+            % A button press on the plane axes with the selection type HOW.
+            p.Figure.SelectionType = char(how);
+            testCase.assertEqual(string(p.Figure.SelectionType), how);
+            p.Axes.ButtonDownFcn(p.Axes, struct());
+        end
+
+        function r = runs(~, p)
+            r = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function part = covered(~, lines, points, within)
+            % The part of POINTS (k-by-2) that lies within WITHIN of one of
+            % the polylines LINES (NaN rows break them).
+            d = inf(size(points, 1), 1);
+            for h = reshape(lines, 1, [])
+                P = [h.XData(:), h.YData(:)];
+                for i = 1:size(P, 1) - 1
+                    a = P(i, :);
+                    b = P(i + 1, :);
+                    if any(isnan([a b]))
+                        continue
+                    end
+                    v = b - a;
+                    t = ((points - a) * v.') ./ max(v * v.', realmin);
+                    t = min(1, max(0, t));
+                    d = min(d, vecnorm(points - a - t .* v, 2, 2));
+                end
+            end
+            part = mean(d <= within);
+        end
+
+        function r = contrast(~, a, b)
+            % The contrast ratio of two colors (WCAG 2.1, relative luminance).
+            L = zeros(1, 2);
+            c = {a, b};
+            for k = 1:2
+                v = c{k};
+                lin = v / 12.92;
+                hi = v > 0.04045;
+                lin(hi) = ((v(hi) + 0.055) / 1.055) .^ 2.4;
+                L(k) = lin * [0.2126; 0.7152; 0.0722];
+            end
+            r = (max(L) + 0.05) / (min(L) + 0.05);
+        end
+
+        function r = box(~, h)
+            r = getpixelposition(h, true);
+        end
+
+        function n = overlaps(~, labels)
+            % Pairs of visible texts whose boxes cross.
+            labels = labels(arrayfun(@(t) logical(t.Visible), labels));
+            e = arrayfun(@(t) t.Extent, labels, UniformOutput = false);
+            n = 0;
+            for i = 1:numel(e)
+                for j = i + 1:numel(e)
+                    a = e{i};
+                    b = e{j};
+                    n = n + (a(1) < b(1) + b(3) && b(1) < a(1) + a(3) ...
+                        && a(2) < b(2) + b(4) && b(2) < a(2) + a(4));
+                end
+            end
+        end
+    end
+
+    methods (Test)
+        function aNullclineOnTheWindowEdgeIsDrawnWhole(testCase)
+            [~, p] = testCase.open(testCase.Volterra);
+            p.setWindow([0 3 0 3]);
+            p.showNullclines(true);
+            x = findobj(p.Axes, "Tag", "pc-nullcline", "-and", "UserData", "x");
+            y = findobj(p.Axes, "Tag", "pc-nullcline", "-and", "UserData", "y");
+            s = linspace(0, 3, 121).';
+            testCase.verifyGreaterThan(testCase.covered(x, [0 * s, s], 0.02), 0.98, "x = 0");
+            testCase.verifyGreaterThan(testCase.covered(y, [s, 0 * s], 0.02), 0.98, "y = 0");
+            % Nothing is added along an edge where neither is zero.
+            testCase.verifyEqual(testCase.covered(x, [s, 3 + 0 * s], 0.001), ...
+                mean(abs(s) <= 0.001), AbsTol = 0.01);
+        end
+    end
+end

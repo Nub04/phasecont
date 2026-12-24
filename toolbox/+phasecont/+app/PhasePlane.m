@@ -7126,6 +7126,43 @@ for k = 1:2
     raw{k} = contourLines(xs, ys, Z{k});
 end
 xy = refineVertices(xs, ys, Z, raw, evalAt);
+for k = 1:2
+    xy{k} = [xy{k}; edgeLines(xs, ys, Z{k}, xy{k})];
+end
+end
+
+function add = edgeLines(xs, ys, Z, xy)
+% The parts of the zero set of Z that lie on an edge of the grid and that
+% the lines XY do not hold: contourc traces only one side of a zero row or
+% column. A part joins two neighbouring nodes of an edge where Z is exactly 0
+% and is not 0 at one of the two nodes inward of them, so that a function
+% that is 0 on a whole region draws no frame.
+add = zeros(0, 2);
+nx = numel(xs);
+ny = numel(ys);
+% Each edge: its nodes, and the values on it and one row or column inward.
+edges = {[repmat(xs(1), ny, 1), ys(:)], Z(:, 1), Z(:, 2); ...
+    [repmat(xs(nx), ny, 1), ys(:)], Z(:, nx), Z(:, nx - 1); ...
+    [xs(:), repmat(ys(1), nx, 1)], Z(1, :).', Z(2, :).'; ...
+    [xs(:), repmat(ys(ny), nx, 1)], Z(ny, :).', Z(ny - 1, :).'};
+for e = 1:size(edges, 1)
+    [P, on, in] = edges{e, :};
+    near = isfinite(in) & in ~= 0;
+    want = on(1:end-1) == 0 & on(2:end) == 0 & (near(1:end-1) | near(2:end));
+    % A part that the lines already hold is not drawn twice, which would
+    % fill the gaps of a dashed line.
+    [there, node] = ismember(xy, P, "rows");
+    pair = there(1:end-1) & there(2:end) & abs(node(1:end-1) - node(2:end)) == 1;
+    want(min(node([pair; false]), node([false; pair]))) = false;
+    for i = find(want).'
+        if ~isempty(add) && isequal(add(end - 1, :), P(i, :))
+            add(end, :) = P(i + 1, :);
+            add(end + 1, :) = NaN; %#ok<AGROW>
+        else
+            add = [add; P(i:i + 1, :); NaN NaN]; %#ok<AGROW>
+        end
+    end
+end
 end
 
 function xy = contourLines(xs, ys, Z)
