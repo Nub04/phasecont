@@ -262,6 +262,21 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
                     mat2str(wh{1}) + " " + hint.Text);
             end
         end
+
+        function aBranchOfTwoPointsIsDrawnWithItsLabels(testCase)
+            % One step from the branch point: the curve has one segment.
+            st = testCase.open(testCase.Pitchfork);
+            r = st.Runner;
+            br = phasecont.continuation(st.Model, 0, Free = "r", Bounds = [-1 1], ...
+                MaxSteps = 1, H0 = 0.4, Hmax = 0.4);
+            testCase.assertSize(br.Alpha, [2 1]);
+            r.loadBranches({br});
+            testCase.verifyNumElements(r.Branches, 1);
+            curve = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            testCase.assertNotEmpty(curve);
+            testCase.verifyEqual(nnz(isfinite([curve.XData])), 2);
+        end
+
         function theLpcLabelIsClearOfTheCurve(testCase)
             st = testCase.open(testCase.Fold);
             st.Figure.Position = [10 10 1400 850];
