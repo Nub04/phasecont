@@ -346,6 +346,33 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
         end
 
+        function labelsAtOnePlaceAreWrittenOnce(testCase)
+            % The first tutorial of the README: at r = 0 the three runs give
+            % a branch point each and a fold.
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            testCase.press(st, "pc-slider-diagram-1");
+            testCase.assertTrue(st.Runner.waitRun(90));
+            st.Plane.setParameter("r", 0.25);
+            k = find(arrayfun(@(p) abs(p.U(1) - 0.5) < 1e-6, st.Plane.AutoEquilibria), 1);
+            testCase.assertNotEmpty(k);
+            st.Plane.selectPoint(k);
+            testCase.press(st, "pc-slider-diagram-1");
+            testCase.assertTrue(st.Runner.waitRun(90));
+            specials = cellfun(@(b) numel(b.Specials), st.Runner.Branches);
+            testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-diagram-special"), ...
+                sum(specials), "one mark per special point");
+            labels = findobj(st.Figure, "Tag", "pc-diagram-label");
+            at = vertcat(labels.UserData);
+            testCase.verifyEqual(nnz(abs(at(:, 1)) < 0.02 & abs(at(:, 2)) < 0.02), 1, ...
+                strjoin(string(get(labels, "String")), " | "));
+            text = string(labels(abs(at(:, 1)) < 0.02 & abs(at(:, 2)) < 0.02).String);
+            parts = split(text(1), ", ");
+            testCase.verifyEqual(numel(unique(parts)), numel(parts), "each label once");
+            testCase.verifyTrue(any(parts == "BP"), text(1));
+            testCase.verifyEqual(unique(string(get(labels, "Clipping"))), "on");
+        end
+
         function copyScriptPutsTheScriptOnTheClipboard(testCase)
             st = testCase.open(testCase.Line2);
             st.Plane.addTrajectory(0.5, 0.5);

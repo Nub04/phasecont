@@ -2844,13 +2844,15 @@ classdef RunPanel < handle
         end
 
         function placeLabels(obj)
-            % A label that would lie on an earlier one goes to another side
+            % Labels of points at one place are written once, joined. A label
+            % that would lie on an earlier one goes to another side
             % of its point (lower right, upper left, lower left), and then
             % higher up. A label that a curve crosses takes the side that
             % the curves cross least. The sizes are estimated in pixels of
             % the axes.
             labels = flipud(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"));
             [sx, sy] = obj.pixelScale();
+            labels = oneLabelAPlace(labels, sx, sy);
             curve = obj.curvePixels(sx, sy);
             frame = [obj.Ui.Axes.XLim * sx, obj.Ui.Axes.YLim * sy];
             placed = zeros(0, 4);
@@ -3419,6 +3421,31 @@ for k = 1:numel(boxes)
         box.Value = values{k};
     end
 end
+end
+
+function labels = oneLabelAPlace(labels, sx, sy)
+% Labels of points that fall on one place, within 6 pixels, are written
+% once: each text once, joined, as in "BP, LP". The marks stay.
+keep = true(numel(labels), 1);
+for k = 2:numel(labels)
+    at = labels(k).UserData;
+    near = [6 / sx, 6 / sy];
+    if sx == 1 && sy == 1
+        % The size of the axes is not known: half the offset of a label.
+        near = at(3:4) / 2;
+    end
+    for j = find(keep(1:k-1)).'
+        first = labels(j).UserData;
+        if all(abs(at(1:2) - first(1:2)) <= near)
+            parts = [split(string(labels(j).String), ", "); string(labels(k).String)];
+            labels(j).String = char(strjoin(unique(parts, "stable"), ", "));
+            keep(k) = false;
+            break
+        end
+    end
+end
+delete(labels(~keep));
+labels = labels(keep);
 end
 
 function h = stabilityRuns(ax, x, y, stable, color, sp, mx, my, unknown)
