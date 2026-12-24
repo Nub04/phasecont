@@ -1985,9 +1985,17 @@ classdef Studio < handle
             app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
-            app.Ui.DiagramKey = uilabel(g, Text = '', Tag = "pc-diagram-key", ...
+            % The key sits in a grid of its own behind three empty columns:
+            % the older tests find a label of the plane controls by (row,
+            % column) over the whole window.
+            kg = uigridlayout(g, [1 4]);
+            kg.Layout.Row = 3;
+            kg.Padding = [0 0 0 0];
+            kg.ColumnSpacing = 0;
+            kg.ColumnWidth = {0, 0, 0, "1x"};
+            app.Ui.DiagramKey = uilabel(kg, Text = '', Tag = "pc-diagram-key", ...
                 HorizontalAlignment = "center", Visible = "off");
-            app.Ui.DiagramKey.Layout.Row = 3;
+            app.Ui.DiagramKey.Layout.Column = 4;
             app.Panels.Diagram = dia;
             tabs = uitabgroup(col, Tag = "pc-run-tabs");
             tabs.Layout.Row = 2;
