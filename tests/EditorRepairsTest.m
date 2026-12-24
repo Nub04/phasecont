@@ -133,6 +133,23 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 });
         end
 
+        function aConstantInTheEquationsBoxIsSaid(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["a = 1"; "x' = -a*x"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, ...
+                "a is a fixed constant; put it in Parameters to get a slider.");
+            testCase.verifyEmpty(app.Diagnostics);
+            app.setEquations(["x' = -x"; "x0 = 1"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, ...
+                "For an initial value of x write x(0) = 1.");
+            testCase.verifyFalse(contains(app.Status, "fixed constant"));
+            app.setEquations(["x' = y - x"; "y = x^2"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyFalse(contains(app.Status, "fixed constant"));
+        end
+
     end
 
     methods

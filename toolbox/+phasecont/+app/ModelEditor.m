@@ -267,6 +267,9 @@ classdef ModelEditor < handle
                 status = status + " Initial values from the Equations box: " ...
                     + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
             end
+            if app.Tab == "Equations"
+                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+            end
             app.setStatus(status);
             app.shareModel(m);
             ok = true;
@@ -1254,6 +1257,38 @@ for k = 1:strlength(name) - 1
         hint = "To multiply write " + first + "*" + rest + ".";
         return
     end
+end
+end
+
+function note = constantNote(lines, variables)
+% A line a = 1 on the Equations tab makes a fixed quantity, as in a .ode
+% file: no slider and no diagram. x0 = 1 is no initial value. Say both.
+note = "";
+fixed = strings(1, 0);
+for line = reshape(string(lines), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, ...
+        '^\s*([A-Za-z_]\w*)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*;?\s*(?:#.*)?$', ...
+        "tokens", "once");
+    if isempty(tok)
+        continue
+    end
+    name = string(tok{1});
+    of = find(strcmpi(variables + "0", name), 1);
+    if isempty(of)
+        fixed(end+1) = name; %#ok<AGROW>
+    else
+        note = note + " For an initial value of " + variables(of) + " write " ...
+            + variables(of) + "(0) = " + string(tok{2}) + ".";
+    end
+end
+if isscalar(fixed)
+    note = note + " " + fixed + " is a fixed constant; put it in Parameters to get a slider.";
+elseif ~isempty(fixed)
+    note = note + " " + strjoin(fixed, ", ") ...
+        + " are fixed constants; put them in Parameters to get sliders.";
 end
 end
 
