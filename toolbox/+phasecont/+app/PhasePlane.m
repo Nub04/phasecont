@@ -357,6 +357,10 @@ classdef PhasePlane < handle
         DragFrom = []
         % The slider rows of a session file, until the strip is there.
         SessionRows = []
+        % The slider rows that the values of a session give, before the file's
+        % own rows; empty for a model that was opened. saveSession writes the
+        % rows that differ from them.
+        SliderBase = []
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
@@ -2513,6 +2517,11 @@ classdef PhasePlane < handle
 
         function takeSessionRows(app)
             % The slider rows of the session file that was just read.
+            app.SliderBase = [];
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.sync();
+                app.SliderBase = app.Sliders.rows();
+            end
             if ~isempty(app.SessionRows) && ~isempty(app.Sliders) && isvalid(app.Sliders)
                 app.Sliders.setRows(app.SessionRows);
             end
@@ -3339,7 +3348,11 @@ classdef PhasePlane < handle
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 init = app.modelStart();
                 rows = app.Sliders.rows();
-                if ~isequaln(rows, app.Sliders.openedRows(init(1)))
+                base = app.SliderBase;
+                if isempty(base)
+                    base = app.Sliders.openedRows(init(1));
+                end
+                if ~isequaln(rows, base)
                     f.sliders = struct("target", cellstr(rows.Codes).', ...
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
