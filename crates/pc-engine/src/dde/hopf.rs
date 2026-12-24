@@ -822,8 +822,8 @@ fn central_differences(
 
 /// A column whose two differences agree to this part of its size has its step.
 const STEP_AGREES: f64 = 1e-4;
-/// The first attempt is scaled only where the default step is no derivative at all: it is as
-/// long as `kappa` itself, or the two differences are this part apart.
+/// The first attempt is scaled only where the default step is no derivative: the columns with
+/// that step and with a quarter of it are this part apart.
 const STEP_GROSS: f64 = 0.05;
 /// Differences this small against the whole column are rounding.
 const STEP_NOISE: f64 = 1e-8;
@@ -1105,9 +1105,8 @@ fn run_hopf(
         let (j, rows, delays) = (3 * n + 1, 3 * n + 2, prob.delay_mask());
         let h = difference_step(kappa, j, x.len(), delays, 1.0);
         let (mut full, mut quarter) = (vec![0.0; rows], vec![0.0; rows]);
-        h >= kappa
-            || disagreement(&mut prob, &x, j, h, &mut full, &mut quarter)
-                .is_none_or(|part| part > STEP_GROSS)
+        disagreement(&mut prob, &x, j, h, &mut full, &mut quarter)
+            .is_none_or(|part| part > STEP_GROSS)
     };
     let mut system = ScaledHopf {
         inner: &mut prob,
