@@ -39,6 +39,47 @@ classdef CoreGapTest < matlab.unittest.TestCase
             loose = phasecont.equilibria(m, 1.5, Tol = 1);
             testCase.verifyGreaterThan(abs(loose.U - sqrt(2)), 1e-6);
         end
+        function thePlaneControlsAreWired(testCase)
+            st = testCase.studio();
+            plane = st.Plane;
+            drops = findobj(st.Figure, "Type", "uidropdown");
+            pick = @(items) drops(arrayfun(@(d) isequal(string(d.Items), items), drops));
+            d = pick(["Forward" "Backward" "Both"]);
+            testCase.assertNumElements(d, 1);
+            d.Value = 'Both';
+            d.ValueChangedFcn(d, []);
+            testCase.verifyEqual(plane.Direction, "Both");
+            c = pick(["Integrate" "Equilibrium"]);
+            testCase.assertNumElements(c, 1);
+            c.Value = 'Equilibrium';
+            c.ValueChangedFcn(c, []);
+            testCase.verifyEqual(plane.ClickMode, "Equilibrium");
+            c.Value = 'Integrate';
+            c.ValueChangedFcn(c, []);
+            axesDrops = pick(["x" "y"]);
+            testCase.assertNumElements(axesDrops, 2);
+            old = plane.Window;
+            first = axesDrops(1);
+            second = axesDrops(2);
+            first.Value = 'x';
+            second.Value = 'y';
+            swapped = [plane.XIndex plane.YIndex];
+            first.ValueChangedFcn(first, []);
+            testCase.verifyEqual(sort([plane.XIndex plane.YIndex]), [1 2], mat2str(swapped));
+            fields = findobj(st.Figure, "Type", "uinumericeditfield");
+            fields = fields(arrayfun(@(x) ~isempty(x.ValueChangedFcn) && ...
+                contains(func2str(x.ValueChangedFcn), "onWindowChanged"), fields));
+            testCase.assertNumElements(fields, 4);
+            % Some field holds the lower x bound; y may have the same value.
+            same = fields(arrayfun(@(x) x.Value == old(1), fields));
+            testCase.assertNotEmpty(same, mat2str(old));
+            want = old(1) - 1;
+            same(1).Value = want;
+            same(1).ValueChangedFcn(same(1), []);
+            now = plane.Window;
+            testCase.verifyEqual(nnz(now ~= old), 1, mat2str(now));
+            testCase.verifyTrue(any(now == want), mat2str(now));
+        end
     end
 end
 
