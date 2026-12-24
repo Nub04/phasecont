@@ -1239,7 +1239,6 @@ classdef PhasePlane < handle
             end
             items = [app.Items, app.diagramBranches()];
             s = phasecont.Session(app.Model, items);
-            save(s, file);
             settings = struct();
             if app.Coordinates ~= "euclidean" || app.Grid ~= "none"
                 settings = app.appFields();
@@ -1251,9 +1250,8 @@ classdef PhasePlane < handle
                     settings.cases = cases;
                 end
             end
-            if ~isempty(fieldnames(settings))
-                phasecont.internal.sessionCodec.appendApp(file, settings);
-            end
+            % One write: the file never holds the runs without the settings.
+            s.saveWithApp(file, settings);
             % The branches of the diagram are in a file now.
             if ~isempty(app.Studio) && isvalid(app.Studio) && ~isempty(app.Studio.Runner) ...
                     && isvalid(app.Studio.Runner)

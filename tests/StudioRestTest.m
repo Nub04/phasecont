@@ -1,0 +1,113 @@
+classdef StudioRestTest < matlab.unittest.TestCase
+    % Smaller repairs of the Studio window: what a session keeps, how the
+    % number boxes read text, status lines, help texts and the labels of the
+    % diagram. The windows are hidden unless a test says otherwise.
+
+    properties (Constant)
+        % A Hopf point at mu = 0.
+        Hopf = "par mu=-0.5" + newline + "x'=mu*x-y-x*(x^2+y^2)" + newline + ...
+            "y'=x+mu*y-y*(x^2+y^2)" + newline + "init x=0.1,y=0" + newline + "done" + newline
+        % Two delay states with a Hopf point at a = pi/2.
+        Wright = "par a=1, tau=1" + newline + "x'=-a*delay(x,tau)" + newline + ...
+            "y'=-y" + newline + "done" + newline
+        Three = "par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline + "z'=-z" ...
+            + newline + "done" + newline
+        Line2 = "par a=0" + newline + "x'=a-x" + newline + "y'=-y" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function st = window(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function file = temp(testCase, name)
+            f = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = string(fullfile(f.Folder, name));
+        end
+
+        function file = write(testCase, name, text)
+            file = testCase.temp(name);
+            fid = fopen(file, "w");
+            testCase.assertGreaterThan(fid, 0);
+            fwrite(fid, unicode2native(char(text), "UTF-8"));
+            fclose(fid);
+        end
+
+        function press(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function runNow(testCase, st)
+            st.Runner.start();
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+    end
+
+    methods (Test)
+        function aSavedSessionHasTheBytesOfTheRunsAndTheSettings(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.setDirection("Backward");
+            st.Plane.addTrajectory(0.5, 0.5);
+            a = testCase.temp("a.json");
+            st.Plane.saveSession(a);
+            S = phasecont.Session.load(a);
+            testCase.addTeardown(@() delete(S.Model));
+            b = testCase.temp("b.json");
+            S.save(b);
+            phasecont.internal.sessionCodec.appendApp(b, struct("direction", "Backward"));
+            testCase.verifyEqual(noTime(a), noTime(b));
+        end
+    end
+
+    methods
+        function verifyBoxes(testCase, st, want)
+            have = arrayfun(@(t) string(testCase.one(st, t).Value), ...
+                "pc-run-" + ["from" "to" "steps" "more"]);
+            testCase.verifyEqual(have, want);
+        end
+
+        function resize(~, st, w, h)
+            st.Figure.Position = [50 50 w h];
+            st.applyLayout();
+            drawnow;
+        end
+    end
+end
+
+function text = said(f)
+text = "no error";
+try
+    f();
+catch err
+    text = string(err.message);
+end
+end
+
+function text = noTime(file)
+text = regexprep(string(fileread(file)), """created"": ""[^""]*""", """created"": """"");
+end
