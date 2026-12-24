@@ -85,11 +85,11 @@ classdef StudioRestTest < matlab.unittest.TestCase
 
         function aCommaInABoxOfTheEnsembleTabIsRefused(testCase)
             st = testCase.open(testCase.Hopf);
-            testCase.one(st, "pc-ens-t").Value = '1,5';
+            st.Ensembler.setT("1,5");
             testCase.verifyError(@() st.Ensembler.start(), "phasecont:app:badOption");
             testCase.verifySubstring(said(@() st.Ensembler.start()), "point for decimals");
-            testCase.one(st, "pc-ens-t").Value = '1';
-            testCase.one(st, "pc-ens-grid").Value = '2,0';
+            st.Ensembler.setT("1");
+            st.Ensembler.setGrid("2,0");
             testCase.verifyError(@() st.Ensembler.start(), "phasecont:app:badOption");
             testCase.verifySubstring(said(@() st.Ensembler.start()), "point for decimals");
         end
@@ -309,8 +309,9 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.resize(st, 1700, 950);
             testCase.assertEqual(st.LayoutMode, "wide");
             testCase.verifyEqual(string(tabs.SelectedTab.Title), "Workspace");
-            st.show("LaTeX");
+            % A tab that stays keeps the view.
             testCase.resize(st, 900, 700);
+            st.show("LaTeX");
             testCase.resize(st, 1700, 950);
             testCase.verifyEqual(tabs.SelectedTab, st.Panels.LaTeX);
         end
@@ -344,6 +345,22 @@ classdef StudioRestTest < matlab.unittest.TestCase
             st.Editor.openPhasePlane();
             testCase.verifyTrue(logical(st.Figure.Visible));
             testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
+        end
+
+        function aSwitchRunTakesAnEditedDirection(testCase)
+            st = testCase.open("par r=-1" + newline + "x'=r*x-x^3" + newline + "init x=0" ...
+                + newline + "done" + newline);
+            r = st.Runner;
+            r.setState(0);
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            k = find(string({r.Branches{1}.Specials.Label}) == "BP", 1);
+            r.pickSpecial(1, k);
+            testCase.one(st, "pc-run-direction").Value = '-1';
+            testCase.runNow(st);
+            at = find(cellfun(@(c) (ischar(c) || isstring(c)) && isequal(string(c), "Direction"), r.LastCall), 1);
+            testCase.assertNotEmpty(at);
+            testCase.verifyEqual(r.LastCall{at + 1}, -1);
         end
 
         function labelsAtOnePlaceAreWrittenOnce(testCase)
