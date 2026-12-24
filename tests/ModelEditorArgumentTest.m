@@ -14,6 +14,12 @@ classdef ModelEditorArgumentTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aQuotedOptionNameStillOpens(testCase)
+            e = phasecont.app.ModelEditor("Visible", "off");
+            testCase.addTeardown(@() delete(e));
+            testCase.verifyClass(e, "phasecont.app.ModelEditor");
+        end
+
         function aModelByItsPlaceNamesStudio(testCase)
             m = phasecont.Model.fromSource("init x=1" + newline + ...
                 "x'=-x" + newline + "done" + newline);
