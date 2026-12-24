@@ -239,6 +239,14 @@ classdef FitPanel < handle
                     D = S.(names(isNum));
                 else
                     D = readmatrix(text);
+                    % A file with decimal commas is refused only when it was not read
+                    % as such: a reading that is right today stays.
+                    if ~any(lower(ext) == [".xlsx" ".xls" ".xlsm" ".xlsb" ".ods"]) ...
+                            && decimalCommas(fileread(text)) ...
+                            && ~isequaln(D, readmatrix(text, Delimiter = ";", DecimalSeparator = ","))
+                        error("phasecont:app:badOption", ...
+                            "The data file writes numbers with a decimal comma. Write them with a decimal point, as 0.5.");
+                    end
                 end
             else
                 error("phasecont:app:badOption", ...
@@ -252,6 +260,17 @@ classdef FitPanel < handle
                     "The data must be a real matrix with the times in column 1 and one column per observed variable.");
             end
             D = double(D);
+            bad = ~isfinite(D);
+            if any(bad, "all")
+                row = find(any(bad, 2), 1);
+                column = find(bad(row, :), 1);
+                id = "phasecont:fit:badData";
+                if column == 1
+                    id = "phasecont:fit:badTime";
+                end
+                error(id, "The data have no finite number in data row %d, column %d. " ...
+                    + "Fill that value in or remove the row.", row, column);
+            end
             t = D(:, 1);
             Y = D(:, 2:end);
         end
@@ -268,6 +287,11 @@ classdef FitPanel < handle
             [t, Y] = phasecont.app.FitPanel.readData(obj.Ui.Data.Value);
             fitNames = names(obj.Ui.Fit.Value);
             obsNames = names(obj.Ui.Observe.Value);
+            if size(Y, 2) ~= numel(obsNames)
+                error("phasecont:fit:badData", "The data have %d columns after the time " ...
+                    + "column, but Observe names %d variables. Give one column per name, in the order of Observe.", ...
+                    size(Y, 2), numel(obsNames));
+            end
             x0Text = strtrim(string(obj.Ui.X0.Value));
             try
                 x0 = phasecont.app.RunPanel.parseState(x0Text);
@@ -545,4 +569,12 @@ if r.Converged
 else
     s = ", not converged";
 end
+end
+
+function tf = decimalCommas(text)
+% True for a file that separates its columns by ; and writes a number such
+% as 0,5. A comma before exactly three digits can group thousands, unless a
+% lone 0 stands before it.
+tf = contains(text, ";") && ~isempty(regexp(text, ...
+    "(^|;)[ \t]*[+-]?(0,\d+|\d+,(\d{1,2}|\d{4,}))([eE][+-]?\d+)?[ \t\r]*(;|$)", "once", "lineanchors"));
 end

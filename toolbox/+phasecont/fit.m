@@ -216,11 +216,15 @@ if ~issorted(t, "strictascend") || t(1) <= t0
         "The data times must increase and all be greater than T0 = %.6g.%s", t0, hint);
 end
 nTimes = numel(t);
-if ~(isnumeric(Y) && isreal(Y) && ismatrix(Y) ...
-        && isequal(size(Y), [nTimes nObs]) && all(isfinite(Y), "all"))
+if ~(isnumeric(Y) && isreal(Y) && ismatrix(Y) && isequal(size(Y), [nTimes nObs]))
     error("phasecont:fit:badData", ...
-        "Y must be a finite real %d-by-%d matrix: one row per time, one column per observed variable.", ...
-        nTimes, nObs);
+        "Y must be a finite real %d-by-%d matrix: one row per time, one column per observed variable. Y is %s.", ...
+        nTimes, nObs, strjoin(string(size(Y)), "-by-"));
+end
+bad = find(~all(isfinite(Y), 2), 1);
+if ~isempty(bad)
+    error("phasecont:fit:badData", ...
+        "Y has a value that is not a finite number in row %d, the data at t = %.6g.", bad, t(bad));
 end
 Y = double(Y);
 
