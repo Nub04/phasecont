@@ -129,14 +129,23 @@ classdef ModelEditor < handle
             end
         end
 
-        function app = ModelEditor(options)
+        function app = ModelEditor(given, options)
             % APP = ModelEditor opens a phasecont.app.Studio with the model
             % panel live and builds the editor into it. Visible = "off"
             % builds the window without showing it. Studio is for the
             % Studio itself, which builds its own editor into its window.
+            % ModelEditor takes no argument by its place. GIVEN is here so
+            % that ModelEditor(m) gets an answer that names Model =.
+            arguments (Repeating)
+                given
+            end
             arguments
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
                 options.Studio = []
+            end
+            if ~isempty(given)
+                error("phasecont:app:badSource", "ModelEditor takes no model. " ...
+                    + "Give it to Studio: phasecont.app.Studio(Model = m).");
             end
             app.Mark = phasecont.internal.sessionMark();
             if isempty(options.Studio)
