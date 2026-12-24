@@ -169,5 +169,11 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifyEqual([p.XIndex p.YIndex], [1 2], p.Status);
             testCase.verifyError(@() p.setAxes("x", "x"), "phasecont:app:sameAxes");
         end
+
+        function aPoleDoesNotSetTheRangeOfThePhaseLine(testCase)
+            [~, p] = testCase.open(testCase.Pole);
+            testCase.verifyLessThan(diff(p.Window(3:4)), 50);
+            testCase.verifyGreaterThan(diff(p.Window(3:4)), 1);
+        end
     end
 end

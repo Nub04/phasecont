@@ -4260,13 +4260,22 @@ classdef PhasePlane < handle
 
         function yr = lineRange(app, xr)
             % The y range of the phase line over the x range XR: the graph
-            % and 0, with a margin of 5%. [-1 1] when there is no graph.
+            % and 0, with a margin of 5%. [-1 1] when there is no graph. Where
+            % the graph has a pole, so that its whole range is more than ten
+            % times that of the middle 90% of the samples, the latter counts.
             v = 0;
             if app.Model.Autonomous
                 try
                     [~, gy] = phasecont.internal.cobwebGraph(app.Model, app.Params, ...
                         xr(1), xr(2), app.CobwebSamples);
                     v = [0 gy(isfinite(gy))];
+                    s = sort(gy(isfinite(gy)));
+                    n = numel(s);
+                    middle = [0 s(floor(0.05 * n) + 1:ceil(0.95 * n))];
+                    if max(v) - min(v) > 10 * (max(middle) - min(middle)) ...
+                            && max(middle) > min(middle)
+                        v = middle;
+                    end
                 catch
                     % A model that cannot be evaluated here has no graph; the
                     % drawing says why.
