@@ -152,6 +152,39 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Plane.Status, "Points lists the fixed points inside the window.");
         end
 
+        % ---- the tab of a new model ----
+
+        function aNewPlaneModelLeavesTheTimeTabThatTheAppChose(testCase)
+            st = testCase.open(testCase.Cubic);
+            testCase.verifyEqual(testCase.selected(st), "Time");
+            st.openModel(testCase.model(testCase.Sinks));
+            testCase.verifyEqual(testCase.selected(st), "2D");
+        end
+
+        function aSessionLeavesTheTimeTabThatTheAppChose(testCase)
+            file = fullfile(testCase.Temp, "two.pcsession.json");
+            save(phasecont.Session(testCase.model(testCase.Sinks), {}), file);
+            st = testCase.open(testCase.Cubic);
+            testCase.verifyEqual(testCase.selected(st), "Time");
+            st.openSession(file);
+            testCase.verifyEqual(testCase.selected(st), "2D");
+        end
+
+        function theTimeTabThatTheUserChoseStays(testCase)
+            st = testCase.open(testCase.Sinks);
+            testCase.choose(st, "Time");
+            st.openModel(testCase.model(testCase.Decay));
+            testCase.verifyEqual(testCase.selected(st), "Time");
+        end
+
+        function anEditKeepsTheTimeTab(testCase)
+            st = testCase.open(testCase.Cubic);
+            st.openEdited(testCase.model(testCase.Cubic), false);
+            testCase.verifyEqual(testCase.selected(st), "Time");
+            st.openModel(testCase.model(testCase.Sinks));
+            testCase.verifyEqual(testCase.selected(st), "2D");
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function aMapWithoutNSaysToGiveNFirst(testCase)

@@ -1696,11 +1696,23 @@ classdef PhasePlane < handle
 
         function openTimeTab(app)
             % A one-variable ODE opens on the Time tab: x against t says
-            % more than the line.
+            % more than the line. When the app chose that tab, the next
+            % model with a plane leaves it. The note of that is on the tab
+            % group, which stays when the plane is replaced.
+            tabs = app.Ui.Tabs;
             if app.View == "line"
-                app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
+                if tabs.SelectedTab ~= app.Ui.TimeTab
+                    tabs.SelectedTab = app.Ui.TimeTab;
+                    setappdata(tabs, "pcTimeByApp", true);
+                end
                 app.Times.show();
                 app.updateColorLine();
+            elseif isappdata(tabs, "pcTimeByApp")
+                rmappdata(tabs, "pcTimeByApp");
+                if tabs.SelectedTab == app.Ui.TimeTab
+                    app.selectPlaneTab(true);
+                    app.placeLabels();
+                end
             end
         end
 
@@ -1827,6 +1839,10 @@ classdef PhasePlane < handle
             % A click on the 3D tab turns the 3D view on with the first
             % variable that is not plotted; a click on the 2D tab turns it
             % off. The Time tab leaves the z axis as it is.
+            % The user chose this tab, so a new model keeps it.
+            if isappdata(app.Ui.Tabs, "pcTimeByApp")
+                rmappdata(app.Ui.Tabs, "pcTimeByApp");
+            end
             app.updateColorLine();
             if ev.NewValue == app.Ui.TimeTab
                 app.guard(@() app.Times.show());
