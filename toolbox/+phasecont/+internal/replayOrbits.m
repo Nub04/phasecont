@@ -112,9 +112,10 @@ end
 
 function d = relative(a, b, column, least)
 % |a - b| over the size of the stored value b, 0 where both are the same value
-% or both NaN. Below 1 the size is that of COLUMN, the largest value of the
-% same quantity, and never below LEAST.
+% or both NaN, and Inf where one of them is not finite. Below 1 the size is
+% that of COLUMN, the largest value of the same quantity, and never below LEAST.
 d = abs(a - b) ./ max(max(abs(b), min(column, 1)), least);
+d(isnan(d)) = Inf;   % max would pass over it
 d(a == b | (isnan(a) & isnan(b))) = 0;
 end
 
@@ -132,7 +133,10 @@ end
 worst = 0;
 largest = max([0; abs(b)]);
 for k = 1:numel(b)
-    [d, i] = min(abs(a - b(k)) / max([abs(b(k)), min(largest, 1), least]));
+    d = abs(a - b(k)) / max([abs(b(k)), min(largest, 1), least]);
+    d(isnan(d)) = Inf;
+    d(a == b(k)) = 0;
+    [d, i] = min(d);
     worst = max(worst, d);
     a(i) = [];
 end
@@ -142,7 +146,12 @@ function d = orbitDifference(x, h, y, hStored, ncol, least)
 % The largest difference between two orbits (n by points) with the meshes H and
 % HSTORED: the distance of a mesh point of one from the curve of the other, both
 % ways, and the differences of the mean and the root mean square of each
-% state. Each state is scaled by its largest size in Y, at least LEAST.
+% state. Each state is scaled by its largest size in Y, at least LEAST. An
+% orbit with a value that is not finite differs from every other one.
+if ~all(isfinite([x(:); h(:); y(:); hStored(:)]))
+    d = Inf;
+    return
+end
 s = max(least, max(abs(y), [], 2));
 x = x ./ s;
 y = y ./ s;

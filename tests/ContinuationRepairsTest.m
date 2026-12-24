@@ -242,6 +242,33 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             testCase.verifyReplayOrbits(old, meshed, "orbits");
         end
 
+        function aStoredValueThatIsNotFiniteDiffers(testCase)
+            % A damaged file: a comparison by max passes over a NaN.
+            good = testCase.oneStateRow(0);
+            for bad = [NaN Inf]
+                old = good;
+                old(1) = bad;
+                testCase.verifyReplayOrbits(old, good, "parameters and periods");
+                old = good;
+                old(43) = bad;               % the period
+                testCase.verifyReplayOrbits(old, good, "parameters and periods");
+                testCase.verifyReplayOrbits(old, old, "");
+                old = good;
+                old(8) = bad;                % a point of the orbit
+                testCase.verifyReplayOrbits(old, good, "orbits");
+                testCase.verifyReplayOrbits(good, old, "orbits");
+                old = good;
+                old(2:42) = bad;
+                testCase.verifyReplayOrbits(old, good, "orbits");
+                testCase.verifyReplayOrbits(good, old, "orbits");
+                old = good;
+                old(end-3) = bad;            % the multiplier
+                testCase.verifyReplayOrbits(old, good, "multipliers");
+                testCase.verifyReplayOrbits(good, old, "multipliers");
+                testCase.verifyReplayOrbits(old, old, "");
+            end
+        end
+
         function delayCyclesWithoutMultipliersAreComparedByTheirOrbits(testCase)
             % Rows [alpha, u, T, h, iters, trivial_error] of a delay cycle of
             % one state on 3 intervals of 2, stored without Floquet.
