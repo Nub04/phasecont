@@ -1928,6 +1928,7 @@ classdef RunPanel < handle
             % special points and stop, and the engine's warnings.
             parts = strings(1, 0);
             warnings = strings(0, 1);
+            advice = strings(1, 0);
             bounded = any(strcmpi("Bounds", string(call(3:2:end))));
             for k = 1:numel(br)
                 labels = string({br(k).Specials.Label});
@@ -1956,6 +1957,7 @@ classdef RunPanel < handle
                 else
                     parts(end+1) = sprintf("%s: %d points, stop %s, %s", what, ...
                         size(br(k).Alpha, 1), br(k).Stop, spec); %#ok<AGROW>
+                    advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
                 end
                 warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
             end
@@ -1964,6 +1966,8 @@ classdef RunPanel < handle
             else
                 text = strjoin(parts, "; ") + ".";
             end
+            advice = unique(advice(advice ~= ""), "stable");
+            text = strjoin([text, reshape(advice, 1, [])], " ");
             for w = unique(warnings, "stable").'
                 text = text + " Warning: " + w + ".";
             end
@@ -2804,6 +2808,26 @@ for r = 1:numel(first)
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), x(rows), y(rows), rows(:));
 end
+end
+
+function text = stopAdvice(br)
+% What to do about a branch that ended for a reason other than its bounds,
+% its steps or a cancel, or "".
+text = "";
+if isempty(br.Alpha) || ~any(br.Stop == ["StepTooSmall" "Singular" "Error"])
+    return
+end
+free = br.Free(:).';
+at = strjoin(free + " = " + compose("%.6g", br.Alpha(end, 1:numel(free))), ", ");
+switch br.Stop
+    case "StepTooSmall"
+        why = "the model may stop being defined there, or lower Hmin or raise TolF under More";
+    case "Singular"
+        why = "the model may not be defined past it, or two branches may meet there";
+    otherwise
+        why = "the model may not be defined past it; set From and To to end the run before it";
+end
+text = "The run stopped near " + at + ": " + why + ".";
 end
 
 function [x, isNumber] = readNumbers(text)
