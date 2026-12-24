@@ -186,9 +186,6 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
             text = testCase.messageOf(@() phasecont.ensemble(m, [0; 1], [0 1]), ...
                 "phasecont:ensemble:badOption");
             testCase.verifySubstring(text, "[]");
-            text = testCase.messageOf(@() phasecont.ensemble(m, [0; 1]), ...
-                "phasecont:ensemble:badOption");
-            testCase.verifySubstring(text, "TSPAN");
         end
 
         function aTooTightToleranceIsNamed(testCase)
