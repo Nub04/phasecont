@@ -1571,7 +1571,13 @@ end
 
 function [d, hint] = putNotes(d, hint, heads, notes)
 % Each note after its message, ahead of the hint that followed it, and ahead
-% of the hint under the list.
+% of the hint under the list. The hint for a value at an earlier time says
+% what the note of the engine says, so that note is left out.
+for k = find(contains(string({d.Message}), " at an earlier time write delay("))
+    parts = split(notes(k), ". ");
+    parts(startsWith(parts, "For a delayed value write `delay(")) = [];
+    notes(k) = strjoin(parts, ". ");
+end
 for k = find(notes.' ~= "")
     if startsWith(d(k).Message, heads(k))
         d(k).Message = heads(k) + ". " + notes(k) + extractAfter(d(k).Message, strlength(heads(k)));

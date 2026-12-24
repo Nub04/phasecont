@@ -103,6 +103,16 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 });
         end
 
+        function theAdviceOnADelayedValueIsGivenOnce(testCase)
+            % The engine gives it in a note, the editor in a hint.
+            app = testCase.makeApp();
+            app.setEquations("x' = -x(t-1)");
+            testCase.verifyFalse(app.check());
+            said = app.Diagnostics(1).Message;
+            testCase.verifySubstring(said, "For x at an earlier time write delay(x, tau)");
+            testCase.verifyEqual(count(said, "delay("), 1, said);
+        end
+
         function aCharacterFromAPasteIsNamed(testCase)
             app = testCase.makeApp();
             testCase.hints(app, {
