@@ -1,0 +1,8 @@
+# The Lorenz system. The cycle from the Hopf point near r = 24.74 ends at a homoclinic
+# orbit near r = 13.93.
+par r=24, s=10, b=2.6666666666666665
+x'=s*(y-x)
+y'=r*x-y-x*z
+z'=x*y-b*z
+init x=8, y=8, z=23
+done

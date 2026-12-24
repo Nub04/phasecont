@@ -1,0 +1,7 @@
+# FitzHugh-Nagumo. Between its two Hopf points the cycle branch passes a canard, where
+# the parameter is flat to rounding.
+par a=0.7, b=0.8, tau=12.5, I=0.33
+v'=v-v^3/3-w+I
+w'=(v+a-b*w)/tau
+init v=-1, w=-0.3
+done

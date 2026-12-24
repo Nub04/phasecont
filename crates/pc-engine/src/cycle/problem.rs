@@ -158,19 +158,33 @@ pub struct CycleProblem<'a> {
     adapted_here: bool,
     /// Whether the mesh monitor treats the orbit as periodic (false on a HOM curve).
     periodic: bool,
-    /// The bit `ENDS_AT_ZERO`, set by the run that wants it, and `CROSSED`, which the
-    /// problem sets itself.
+    /// The bits `ENDS_AT_ZERO` and `GATE`, set by the run that wants them, and `CROSSED`,
+    /// which the problem sets itself.
     modes: u8,
     /// The orbit of the last accepted point on the present mesh. Empty before the first
     /// accept and without `ENDS_AT_ZERO`.
     last: Vec<f64>,
+    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
+    pub(super) gated: std::collections::HashSet<(u64, u64)>,
 }
 
 /// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
 pub(super) const ENDS_AT_ZERO: u8 = 1;
+/// `CycleProblem::modes`: the multipliers of a point are checked before they are used.
+pub(super) const GATE: u8 = 2;
 /// `CycleProblem::modes`: a corrector was refused because its orbit had passed through
 /// zero amplitude, and no accepted orbit has grown since.
 pub(super) const CROSSED: u8 = 4;
+/// The multipliers of a point are used when one of them is within this of 1, the one
+/// multiplier whose value is known. A planar cycle also needs the other one this close,
+/// relative to max(1, D), to D, the determinant by Liouville's formula.
+pub(super) const MULTIPLIER_TOL: f64 = 0.1;
+
+/// A sign change of the LPC test whose two ends are both at most this is rounding noise.
+/// The test is the alpha component of the unit tangent; on the flat part of the
+/// FitzHugh-Nagumo canard it takes both signs up to 2e-8.
+pub(super) const LPC_FLOOR: f64 = 1e-6;
+
 /// `PointEvals::have` bit: F is stored for every collocation point.
 const HAVE_F: u8 = 1;
 /// `PointEvals::have` bit: F_u and F_p are stored for every collocation point.
@@ -403,6 +417,7 @@ impl<'a> CycleProblem<'a> {
             periodic: true,
             modes: 0,
             last: Vec::new(),
+            gated: std::collections::HashSet::new(),
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -833,13 +848,18 @@ impl<'a> CycleProblem<'a> {
         self.model.n_p()
     }
 
-    /// Turns on the bits `modes`.
+    /// Turns on the bits `modes` of `ENDS_AT_ZERO` and `GATE`.
     pub(super) fn set_modes(&mut self, modes: u8) {
         self.modes |= modes;
     }
 
     pub(super) fn modes(&self) -> u8 {
         self.modes
+    }
+
+    /// The number of states.
+    pub(super) fn states(&self) -> usize {
+        self.model.n()
     }
 
     fn keep_last(&mut self, u: &[f64]) {
@@ -870,6 +890,64 @@ impl<'a> CycleProblem<'a> {
             total += uv - u * v;
         }
         total
+    }
+
+    /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
+    /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
+    /// cannot, with D of `trace_det`, and `None` otherwise.
+    fn gate(&mut self, x: &[f64], mono: Vec<f64>) -> Result<Option<Vec<f64>>, EngineError> {
+        let n = self.model.n();
+        let Ok(eigs) = eigenvalues(&mono, n) else {
+            return Ok(Some(mono));
+        };
+        let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+        let Some(near) = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])))
+        else {
+            return Ok(Some(mono));
+        };
+        let trusted = dist(&eigs[near]) <= MULTIPLIER_TOL;
+        let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
+        let trusted = trusted
+            && !(n == 2 && det.is_finite() && {
+                let mu = eigs[1 - near];
+                (mu.0 - det).hypot(mu.1) > MULTIPLIER_TOL * det.abs().max(1.0)
+            });
+        if trusted {
+            return Ok(Some(mono));
+        }
+        let k = self.profile_len();
+        self.gated
+            .insert((x[x.len() - 1].to_bits(), x[k].to_bits()));
+        if det.is_finite() {
+            return Ok(Some(vec![1.0, 0.0, 0.0, det]));
+        }
+        Ok(None)
+    }
+
+    /// The determinant of the monodromy matrix of a planar cycle by Liouville's formula,
+    /// exp(T int tr F_u), with the Gauss rule of the collocation points. The trace does not
+    /// lose digits however far the multipliers are apart. The determinants of the
+    /// collocation blocks would not do: on the long intervals that an adapted mesh puts on
+    /// the slow part of a canard their product is off by a factor of 30.
+    fn trace_det(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_J)?;
+        let mut log = 0.0;
+        for (j, interval) in self
+            .evals
+            .jac_u
+            .chunks_exact(m * n * n)
+            .take(self.ntst)
+            .enumerate()
+        {
+            let h = self.mesh[j + 1] - self.mesh[j];
+            for (i, a) in interval.chunks_exact(n * n).enumerate() {
+                let trace: f64 = a.iter().step_by(n + 1).sum();
+                log += h * self.basis.weights()[i] * trace;
+            }
+        }
+        Ok(pc_ir::hostmath::exp(period * log))
     }
 
     /// Replaces the mesh, with `uref` on the new mesh as the reference of the phase
@@ -988,7 +1066,11 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
-        self.monodromy(x).map(Some)
+        let mono = self.monodromy(x)?;
+        if self.modes & GATE == 0 {
+            return Ok(Some(mono));
+        }
+        self.gate(x, mono)
     }
 
     fn ep_tests(&self) -> bool {
@@ -1028,6 +1110,10 @@ impl Problem for CycleProblem<'_> {
             return CYCLE_LABELS.get(i).copied();
         }
         nearest_pair_is_complex(&nontrivial(eigs)).then_some("NS")
+    }
+
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        i != 0 || a.abs().max(b.abs()) > LPC_FLOOR
     }
 
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {

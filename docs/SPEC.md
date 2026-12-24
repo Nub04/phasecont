@@ -258,10 +258,11 @@ Assemble and condense in Rust. Run sequentially by default, and condense the int
 **Floquet multipliers.**
 - The condensed blocks give the linear map from $u(0)$ to $u(1)$.
 - v1: form the monodromy matrix as a product of the blocks, compute its eigenvalues, and check that one multiplier satisfies $|\mu_1 - 1| \le 10^{-6}$. Flag the result when the check fails.
+- A point of a cycle branch uses these eigenvalues only when one of them is within 0.1 of 1, the one multiplier whose value is known. Near a homoclinic orbit and on a mesh that is too coarse the product of the blocks loses it, and then the other eigenvalues are rounding noise too. For two states the other multiplier must also lie within 0.1, relative to max(1, D), of D = exp(T int_0^1 tr f_u dtau), the determinant by Liouville's formula, taken with the Gauss rule of the collocation points (the product of the determinants of the blocks is not accurate enough on the long intervals of an adapted mesh). A planar cycle that fails either check gets the multipliers 1 and D. With three or more states the point gets no multipliers: its stability is not known and its PD and NS tests are NaN. A warning gives the number of such points.
 - Later: replace the product with a periodic Schur method (Fairgrieve and Jepson 1991), so that multipliers spanning many orders of magnitude stay accurate.
 
 **Test functions on cycle branches.** The products run over the nontrivial multipliers.
-- **LPC:** $\psi_{LPC}$ is the $\alpha$ component of the tangent, which changes sign at a fold of the cycle branch. The product $\prod_i (\mu_i - 1)$ over the nontrivial multipliers also vanishes there, but P5 does not use it.
+- **LPC:** $\psi_{LPC}$ is the $\alpha$ component of the tangent, which changes sign at a fold of the cycle branch. The product $\prod_i (\mu_i - 1)$ over the nontrivial multipliers also vanishes there, but P5 does not use it. A sign change whose two ends are both at most 10^-6 is rounding noise and places no point. On a planar cycle a warning names two points between which the other multiplier passes 1 while the test is that small.
 - **PD:** $\psi_{PD} = \prod_i (\mu_i + 1)$.
 - **NS:** $\psi_{NS} = \prod_{i<j} (\mu_i \mu_j - 1)$. This also vanishes for a real pair with product 1, which is a neutral saddle cycle; check the multipliers.
 
