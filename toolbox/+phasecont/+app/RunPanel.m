@@ -1345,7 +1345,8 @@ classdef RunPanel < handle
                 end
                 out(end+1, 1) = text; %#ok<AGROW>
             end
-            advice = contains(out, "increase NTST or NCOL");
+            % Not where the engine says that a finer mesh may not help.
+            advice = contains(out, "increase NTST or NCOL") & ~contains(out, "may not help");
             out(advice) = regexprep(out(advice), ...
                 "^(.*); the mesh is too coarse, increase NTST or NCOL(.*)$", ...
                 "Increase NTST or NCOL, the mesh is too coarse: $1$2");

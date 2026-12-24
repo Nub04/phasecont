@@ -225,6 +225,17 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "outside the window: press Fit.");
         end
 
+        function theWarningOfAGrownPeriodDoesNotStartWithTheMesh(testCase)
+            w = "7 of 40 points have no trivial multiplier within 1e-2 of 1 (largest " ...
+                + "distance 3.000e-01); the mesh is too coarse, increase NTST or NCOL";
+            grew = w + "; the period grew fourfold or more along the branch, as near a " ...
+                + "homoclinic orbit, where a finer mesh may not help";
+            plain = phasecont.app.RunPanel.groupWarnings(["could not locate LP between points 1 and 2"; w]);
+            testCase.verifyTrue(startsWith(plain(1), "Increase NTST or NCOL"), plain(1));
+            out = phasecont.app.RunPanel.groupWarnings(grew);
+            testCase.verifyEqual(out, grew);
+        end
+
         function aFailureThatNamesItsCauseIsShownAsItIs(testCase)
             say = @(text) phasecont.app.RunPanel.plainError( ...
                 MException("phasecont:engine:numeric", "%s", text), true);
