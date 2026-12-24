@@ -1395,6 +1395,12 @@ classdef PhasePlane < handle
             if ~isempty(lines)
                 legend(ax, lines, names, AutoUpdate = "off", Interpreter = "none");
             end
+            % The copied marks and labels hold the colors of the theme they
+            % were drawn in: they follow a later change of the theme.
+            if isprop(fig, "ThemeChangedFcn")
+                setappdata(ax, "pcColors", [inkOf(src); src.XColor]);
+                fig.ThemeChangedFcn = @(~, ~) recolorCopy(ax);
+            end
         end
 
         function refreshTheme(app)
@@ -7618,6 +7624,27 @@ else
     step = 10 * e;
 end
 r = step * (1:ceil(R / step));
+end
+
+function recolorCopy(ax)
+% Give the marks and labels of the popped out plot AX that had the ink or the
+% text color of the theme those of the theme it has now.
+if ~isgraphics(ax)
+    return
+end
+old = getappdata(ax, "pcColors");
+new = [inkOf(ax); ax.XColor];
+for h = ax.Children.'
+    for name = ["Color" "MarkerFaceColor"]
+        if isprop(h, name)
+            k = find([isequal(h.(name), old(1, :)) isequal(h.(name), old(2, :))], 1);
+            if ~isempty(k)
+                h.(name) = new(k, :);
+            end
+        end
+    end
+end
+setappdata(ax, "pcColors", new);
 end
 
 function c = inkOf(ax)

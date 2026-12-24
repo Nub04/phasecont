@@ -119,6 +119,44 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "this entry is for ODE models. ");
         end
 
+        function thePlanesOwnHiddenWindowKeepsItsTheme(testCase)
+            app = phasecont.app.PhasePlane(testCase.model(testCase.Line2), Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.assumeTrue(isprop(app.Figure, "ThemeMode"), "no ThemeMode in this release");
+            testCase.verifyEqual(string(app.Figure.ThemeMode), "manual");
+        end
+
+        function aPoppedOutPlotFollowsItsOwnTheme(testCase)
+            app = phasecont.app.PhasePlane(testCase.model(testCase.Line2), Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.assumeTrue(isprop(app.Figure, "Theme"), "no themes in this release");
+            theme(app.Figure, "light"); drawnow
+            app.findEquilibrium(0.1, 0.1);
+            fig = app.popOut();
+            testCase.addTeardown(@() delete(fig));
+            ax = findobj(fig, "Type", "axes");
+            for name = ["dark" "light" "dark"]
+                theme(fig, name); drawnow
+                ink = [0 0 0];
+                if name == "dark"
+                    ink = [1 1 1];
+                end
+                marks = findobj(ax, "Tag", "pc-equilibrium-stable");
+                testCase.assertNotEmpty(marks);
+                for h = marks.'
+                    testCase.verifyEqual(h.Color, ink, name);
+                    testCase.verifyEqual(h.MarkerFaceColor, ink, name);
+                end
+                for tag = ["pc-auto-equilibrium" "pc-auto-label" "pc-point-name"]
+                    found = findobj(ax, "Tag", tag);
+                    testCase.assertNotEmpty(found, tag);
+                    for h = found.'
+                        testCase.verifyEqual(h.Color, ax.XColor, name + " " + tag);
+                    end
+                end
+            end
+        end
+
         function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
             st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
             testCase.assertEqual(shownTab(st), "Time");
