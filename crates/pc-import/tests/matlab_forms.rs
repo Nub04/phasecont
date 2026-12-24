@@ -78,3 +78,41 @@ fn zeros_and_ones_take_the_size_of_a_vector() {
     let e = import(&two("a = zeros([x(1) 1]);\ndx = x;"), 2).unwrap_err();
     assert!(e.message.contains("must be known"), "{e}");
 }
+
+// ---- the state vector on one path and a computed vector on the other ---------------------------
+
+#[test]
+fn the_state_vector_merges_with_a_computed_vector() {
+    let t = two("if x(1) > 1\n dx = x;\nelse\n dx = -x;\nend");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [2.0, 3.0]);
+    assert_eq!(rhs(&t, &[0.5, 3.0]), [-0.5, -3.0]);
+    let t = two("dx = x;\nif x(1) > 1\n dx = -x;\nend");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [-2.0, -3.0]);
+    assert_eq!(rhs(&t, &[0.5, 3.0]), [0.5, 3.0]);
+    let t = two("if x(1) > 1\n dx = -x;\n return\nend\ndx = x;");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [-2.0, -3.0]);
+    assert_eq!(rhs(&t, &[0.5, 3.0]), [0.5, 3.0]);
+    let t = two("if x(1) > 1\n dx = x;\n return\nend\ndx = [0; 0];");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [2.0, 3.0]);
+    assert_eq!(rhs(&t, &[0.5, 3.0]), [0.0, 0.0]);
+    let t = two("dx = [0; 0];\nif x(1) > 1\n dx = x;\nend");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [2.0, 3.0]);
+    assert_eq!(rhs(&t, &[0.5, 3.0]), [0.0, 0.0]);
+    // one state
+    let t = "function dx = f(t,x)\ndx = x;\nif x > 1\n dx = -x;\nend\nend\n";
+    assert_eq!(rhs(t, &[2.0]), [-2.0]);
+    assert_eq!(rhs(t, &[0.5]), [0.5]);
+    // the parameter vector
+    let t = "function dx = f(t,x,p)\nq = p;\nif x(1) > 1\n q = [1; 1];\nend\ndx = q.*x;\nend\n";
+    let params = [("a".to_string(), 5.0), ("b".to_string(), 7.0)];
+    let imp = from_function(&FunctionInput {
+        text: t,
+        params: &params,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap();
+    let mut m = load(&imp.ode);
+    assert_eq!(m.f(&[2.0, 3.0], &[5.0, 7.0], 0.0), [2.0, 3.0]);
+    assert_eq!(m.f(&[0.5, 3.0], &[5.0, 7.0], 0.0), [2.5, 21.0]);
+}

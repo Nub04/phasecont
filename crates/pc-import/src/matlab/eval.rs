@@ -3554,6 +3554,11 @@ impl<'a> Interp<'a> {
     /// `(if(c)then(a)else(b))` on values, elementwise for vectors.
     fn select_value(&mut self, f: &Frame, at: usize, c: &Expr, a: &V, b: &V) -> Result<V> {
         match (a, b) {
+            (V::State | V::Param, _) | (_, V::State | V::Param) => {
+                let a = self.as_vec(f, at, a.clone())?;
+                let b = self.as_vec(f, at, b.clone())?;
+                self.select_value(f, at, c, &a, &b)
+            }
             (V::S(x), V::S(y)) => Ok(V::S(self.select_sc(f, at, "", c, x, y)?)),
             (V::Vec(x, rx), V::Vec(y, ry)) if x.len() == y.len() && rx == ry => {
                 let mut out = Vec::with_capacity(x.len());
@@ -3725,6 +3730,14 @@ impl<'a> Interp<'a> {
             (V::Empty, V::Empty) => Ok(V::Empty),
             (V::State, V::State) => Ok(V::State),
             (V::Param, V::Param) => Ok(V::Param),
+            // The argument vector on one side and computed elements on the other: element by
+            // element, like any two vectors.
+            (a @ (V::State | V::Param), b @ (V::S(_) | V::Vec(..) | V::State | V::Param))
+            | (a @ (V::S(_) | V::Vec(..)), b @ (V::State | V::Param)) => {
+                let a = self.as_vec(f, at, a)?;
+                let b = self.as_vec(f, at, b)?;
+                self.merge_value(f, at, name, c, a, b, pos)
+            }
             (V::Clo(x), V::Clo(y)) if Rc::ptr_eq(&x, &y) => Ok(V::Clo(x)),
             (V::Clo(_), _) | (_, V::Clo(_)) => Err(self.e(
                 f,
