@@ -300,7 +300,8 @@ classdef StudioScript
             nTr = nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), plane.Items));
             nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), plane.Items));
             L = strings(0, 1);
-            if nTr + nEq > 0
+            auto = plane.AutoEquilibria;
+            if nTr + nEq + numel(auto) > 0
                 shown = vars([plane.XIndex plane.YIndex]);
                 if numel(vars) == 1
                     shown = vars;
@@ -343,6 +344,24 @@ classdef StudioScript
                         L(end+1, 1) = "    plot3(" + join(at, ", ") + ", ""o"");";
                     end
                     L(end+1, 1) = "end";
+                end
+                if ~isempty(auto)
+                    % As numbers: a search again could find other points.
+                    U = [auto.U];
+                    L(end+1, 1) = "% The equilibria that the window marks by itself, one column each.";
+                    L(end+1, 1) = "marked = " + val(U(idx, :)) + ";";
+                    if cobweb
+                        L(end+1, 1) = "plot(marked, marked, ""o"");";
+                    elseif numel(shown) == 1
+                        L(end+1, 1) = "yline(marked, "":"");";
+                    elseif numel(shown) == 2
+                        L(end+1, 1) = "plot(marked(1, :), marked(2, :), ""o"");";
+                    else
+                        L(end+1, 1) = "plot3(marked(1, :), marked(2, :), marked(3, :), ""o"");";
+                    end
+                end
+                if ~m.IsMap && ~m.IsDelay && numel(vars) > 1
+                    L(end+1, 1) = "% The nullclines and arrows of the window are not in this script.";
                 end
                 if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
                     L(end+1, 1) = "xlim(" + val(plane.Window(1:2)) + ");";
