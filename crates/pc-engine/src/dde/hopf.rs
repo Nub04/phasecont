@@ -897,6 +897,25 @@ fn run_hopf(
             }
         }
     }
+    let points: Vec<DdeHopfPoint> = branch.points.iter().map(point_of).collect();
+    if lyapunov {
+        let refused: Vec<usize> = (0..points.len())
+            .filter(|&i| points[i].l1.is_none() && points[i].omega.is_some())
+            .collect();
+        if let Some(&first) = refused.first() {
+            let q = &points[first];
+            let p = prob.declared(q.alpha[0], q.alpha[1]);
+            let why = super::lyap::lyapunov(prob.m, &q.x, &p, q.kappa.sqrt())
+                .err()
+                .map_or_else(|| "it is not finite".to_string(), |e| e.to_string());
+            warnings.push(format!(
+                "l1 could not be computed at {} of {} points of the curve (first: point \
+                 {first}: {why}), so a GH point there is not found",
+                refused.len(),
+                points.len()
+            ));
+        }
+    }
     if prob.hh_unrefined > 0 {
         warnings.push(format!(
             "hh_unrefined: {} evaluations of the Hopf-Hopf test had roots that did not \
@@ -912,7 +931,7 @@ fn run_hopf(
         ));
     }
     Ok(DdeHopfBranch {
-        points: branch.points.iter().map(point_of).collect(),
+        points,
         specials,
         stop,
         warnings,

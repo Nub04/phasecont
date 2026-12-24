@@ -1,0 +1,168 @@
+//! Normal-form coefficients, the Hopf curve and its start when the states or the unit of time
+//! differ widely in size (SPEC sections 8f to 8j).
+
+// Test references may use the std functions; see clippy.toml.
+#![allow(clippy::disallowed_methods)]
+
+use pc_engine::{
+    DdeHopfBranch, DdeHopfSetup, DdeModel, EngineError, Evaluator, Options, StopReason, build_dde,
+    dde_continue_hopf, dde_continue_hopf_with_lyapunov, dde_hopf_hopf, dde_lyapunov, dde_zero_hopf,
+};
+use pc_ode::{MapLoader, SourceMap, load};
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::atomic::AtomicBool;
+
+fn model(src: &str) -> DdeModel {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load(top, &mut map, &mut MapLoader::new());
+    build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds")
+}
+
+/// Wright's equation with a cubic term, and `y` driven by `x` with the factor `k`.
+fn wright(k: f64) -> String {
+    format!("par a=1.5707963267948966, b=0\nx'=-a*delay(x,1)*(1+x)+b*x^3\ny'=-y+{k}*x\ndone\n")
+}
+
+const L1_WRIGHT: f64 = -0.214_130_922_441_773_92;
+
+/// `l1` of the coupled model at `|q| = 1`: `q = (1, k/(1 + i pi/2)) / |...|`, and `c1` goes
+/// with the square of the first component.
+fn l1_coupled(k: f64) -> f64 {
+    let c = 1.0 + PI * PI / 4.0;
+    L1_WRIGHT * c / (c + k * k)
+}
+
+#[test]
+fn l1_follows_the_units_of_a_state_that_is_only_driven() {
+    let w = FRAC_PI_2;
+    for k in [1.0, 1e3, 1e4, 2e4, 1e5, 1e7, 1e9] {
+        let l = dde_lyapunov(&mut model(&wright(k)), &[0.0, 0.0], &[w, 0.0], w)
+            .unwrap_or_else(|e| panic!("k {k:e}: {e}"));
+        let want = l1_coupled(k);
+        assert!(
+            (l.l1 - want).abs() <= 1e-9 * want.abs(),
+            "k {k:e}: l1 {} not {want}",
+            l.l1
+        );
+    }
+}
+
+/// The zero-Hopf model `x' = -(a + y) x - x(t - 1)`, `y' = a - y^2`, with quadratic and
+/// cubic terms, and with `y` measured in a unit `1/s`.
+fn zero_hopf_model(s: f64) -> String {
+    format!(
+        "par a=0\nx'=-(a+y/{s})*x-delay(x,{FRAC_PI_2})+0.3*delay(x,{FRAC_PI_2})^2+0.2*x^3+\
+         0.5*delay(x,{FRAC_PI_2})*y/{s}\ny'={s}*(a-(y/{s})^2+0.7*x^2+0.4*(y/{s})*x+0.1*(y/{s})^3)+\
+         0.6*{s}*delay(x,{FRAC_PI_2})\ndone\n"
+    )
+}
+
+#[test]
+fn zero_hopf_numbers_do_not_depend_on_the_unit_of_a_state() {
+    let at = |s: f64| dde_zero_hopf(&mut model(&zero_hopf_model(s)), &[0.0, 0.0], &[0.0], 1.0);
+    let base = at(1.0).expect("unit 1");
+    for s in [1e3, 1e4, 1e6, 1e9, 1e-6] {
+        let z = at(s).unwrap_or_else(|e| panic!("unit {s:e}: {e}"));
+        assert_eq!(z.s, base.s, "unit {s:e}");
+        // theta = Re g110 / Re g200 does not change with the scale of q0.
+        let (a, b) = (z.theta.unwrap(), base.theta.unwrap());
+        assert!((a - b).abs() <= 1e-7 * b.abs(), "unit {s:e}: theta {a} {b}");
+    }
+}
+
+/// Two delayed oscillators with the frequencies 2.3 and 1 at the origin, `u` measured in a
+/// unit `1/s`.
+fn hopf_hopf_model(s: f64) -> String {
+    let (w1, w2) = (2.3, 1.0);
+    format!(
+        "par c=0\nx'=-{w1}*y+0.3*x^2+0.2*x*(u/{s})-x^3\ny'={w1}*x+0.4*(u/{s})^2+0.5*delay(x,1)^2-\
+         0.5*x^2\nu'={s}*(-{w2}*v+0.3*x*v+0.7*(u/{s})^2-(u/{s})^3+c*delay(x,1))\n\
+         v'={w2}*(u/{s})+0.2*x*(u/{s})+0.3*delay(u,1)/{s}*v\ndone\n"
+    )
+}
+
+#[test]
+fn hopf_hopf_numbers_do_not_depend_on_the_unit_of_a_state() {
+    // c couples x into u, so the matrices are not block diagonal.
+    let at = |s: f64| dde_hopf_hopf(&mut model(&hopf_hopf_model(s)), &[0.0; 4], &[0.8], 2.3, 1.0);
+    let base = at(1.0).expect("unit 1");
+    for s in [1e4, 1e6, 1e9] {
+        let h = at(s).unwrap_or_else(|e| panic!("unit {s:e}: {e}"));
+        assert_eq!((h.sign, h.case), (base.sign, base.case), "unit {s:e}");
+    }
+}
+
+fn curve(
+    src: &str,
+    free: [usize; 2],
+    params: &[f64],
+    x0: &[f64],
+    omega: f64,
+    opts: &Options,
+    l1: bool,
+) -> DdeHopfBranch {
+    let setup = DdeHopfSetup {
+        free,
+        params: params.to_vec(),
+        x0: x0.to_vec(),
+        omega,
+    };
+    let go = if l1 {
+        dde_continue_hopf_with_lyapunov
+    } else {
+        dde_continue_hopf
+    };
+    go(&mut model(src), &setup, opts, &AtomicBool::new(false))
+        .unwrap_or_else(|e| panic!("curve: {e}"))
+}
+
+fn opts(hmax: f64, bounds: (f64, f64)) -> Options {
+    Options {
+        hmax,
+        bounds,
+        max_steps: 1500,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_hopf_curve_finds_gh_with_a_large_coupling() {
+    // GH is at b = 0.3887604649348081 for every k.
+    for k in [1.0, 1e5] {
+        let b = curve(
+            &wright(k),
+            [0, 1],
+            &[1.57, 0.0],
+            &[0.001, 0.001 * k],
+            1.57,
+            &opts(0.05, (-1.0, 1.0)),
+            true,
+        );
+        let labels: Vec<_> = b.specials.iter().map(|s| s.label).collect();
+        assert_eq!(labels, ["GH"], "k {k:e}: {:?}", b.warnings);
+        assert!((b.specials[0].alpha[1] - 0.388_760_464_934_808_1).abs() < 1e-6);
+        assert!(b.points.iter().all(|p| p.l1.is_some()), "k {k:e}");
+        assert!(b.warnings.is_empty(), "k {k:e}: {:?}", b.warnings);
+    }
+}
+
+#[test]
+fn a_refused_l1_on_a_curve_is_counted_in_one_warning() {
+    // Two equal oscillators: the pair at i omega is double on the whole curve.
+    let src = "par a=1.5707963267948966, b=0\nx'=-a*delay(x,1)*(1+x)+b*x^3\n\
+               y'=-a*delay(y,1)*(1+y)+b*y^3\nz'=-2*z-delay(z,1)\ndone\n";
+    let b = curve(
+        src,
+        [0, 1],
+        &[1.57, 0.0],
+        &[0.001, 0.0, 0.0],
+        1.57,
+        &opts(0.05, (-0.2, 0.2)),
+        true,
+    );
+    assert!(b.points.len() > 2);
+    let about: Vec<_> = b.warnings.iter().filter(|w| w.starts_with("l1 ")).collect();
+    assert_eq!(about.len(), 1, "{:?}", b.warnings);
+    assert!(about[0].contains("null space"), "{}", about[0]);
+}

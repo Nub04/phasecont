@@ -24,11 +24,12 @@
 //! and `g0021` by `|d2|^2`. So `theta` and `delta` do not depend on the scale, while the four
 //! coefficients and the product do.
 
+use super::balance::balanced;
 use super::eq::{check_params, check_state, linearize, residual};
 use super::lyap::{
     C, NULL_RESIDUAL_MAX, PAIRING_MIN, RESONANCE_MIN, bilinear, check_omega_finite,
     check_omega_floor, check_regular, delta, embed, frobenius_real, matvec, norm2, solve,
-    transpose, unstack,
+    transpose, unit_in_states, unstack,
 };
 use super::lyap2::{Ctx, add, conj_all};
 use super::roots::LinearDde;
@@ -98,7 +99,7 @@ fn hopf_hopf_scaled(
     }
     check_params(m, p)?;
     check_state(m, x)?;
-    let lin = linearize(m, x, p)?;
+    let (lin, d) = balanced(linearize(m, x, p)?);
     check_omega_floor(&lin, omega1, "omega1")?;
     check_omega_floor(&lin, omega2, "omega2")?;
     let n = lin.dim;
@@ -116,7 +117,9 @@ fn hopf_hopf_scaled(
     v.p1.iter_mut().for_each(|c| *c = c.div(d1));
     v.q2.iter_mut().for_each(|c| *c = *c * d2);
     v.p2.iter_mut().for_each(|c| *c = c.div(d2));
-    let mut cx = Ctx::new(m, x, p);
+    unit_in_states(&mut v.q1, &mut v.p1, d.as_deref());
+    unit_in_states(&mut v.q2, &mut v.p2, d.as_deref());
+    let mut cx = Ctx::new(m, x, p).scaled(d);
     let g = compute(&mut cx, &lin, &v, omega1, omega2)?;
     let Classes {
         product,
