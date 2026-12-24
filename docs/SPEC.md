@@ -11,6 +11,7 @@ This file is the source of truth for what the engine computes and how each phase
   -> pc-jit      Cranelift native functions (default)
      pc-codegen  C (optional AOT), CUDA C, OpenCL C, MSL
   -> pc-engine   continuation, test functions, normal forms, limit cycles
+     pc-linalg   bordered solvers, condensation and Floquet multipliers for pc-engine
      pc-ensemble CPU and GPU ensembles
      pc-import   MATLAB functions and SBML files to .ode text
      pc-latex    pgfplots figures and booktabs tables
@@ -19,7 +20,7 @@ This file is the source of truth for what the engine computes and how each phase
   -> toolbox/+phasecont  MATLAB API, apps, plots, sessions
 ```
 
-`pc-cli` drives the same Rust crates without MATLAB, so the engine can be tested and benchmarked on CI runners that have no MATLAB license.
+`pc-cli` drives the same Rust crates without MATLAB, so the engine can be tested and benchmarked on CI runners that have no MATLAB license. `pc-lsp` is the language server for `.ode` files that the VS Code extension runs.
 
 ## 2. `.ode` support for v1
 
