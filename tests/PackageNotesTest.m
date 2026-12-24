@@ -15,7 +15,21 @@ classdef PackageNotesTest < matlab.unittest.TestCase
             lines = readlines(fullfile(root, "toolbox", "Contents.m"));
             want = buildfileValue("toolboxVersion", ...
                 fullfile(root, "buildfile.m"));
-            testCase.verifyEqual(lines(2), "% Version " + want);
+            % The date is needed: without one ver lists nothing.
+            testCase.verifyNotEmpty(regexp(lines(2), "^% Version " ...
+                + regexptranslate("escape", want) ...
+                + " \d\d-[A-Z][a-z]{2}-\d{4}$", "once"), lines(2));
+        end
+
+        function verListsTheToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(root, "toolbox")));
+            lines = readlines(fullfile(root, "toolbox", "Contents.m"));
+            listed = ver;
+            listed = listed(strcmp({listed.Name}, 'PhaseCont'));
+            testCase.assertNotEmpty(listed, "ver does not list PhaseCont");
+            testCase.verifySubstring(lines(2), string(listed(1).Version));
         end
 
         function theChangelogIsStaged(testCase)

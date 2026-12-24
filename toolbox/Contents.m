@@ -1,5 +1,5 @@
 % PhaseCont
-% Version 1.1.1
+% Version 1.1.1 24-Dec-2026
 % Phase planes, continuation and bifurcation analysis of ODE models.
 %
 % Start
