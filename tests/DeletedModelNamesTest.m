@@ -13,6 +13,16 @@ classdef DeletedModelNamesTest < matlab.unittest.TestCase
         end
     end
 
+    methods (TestMethodSetup)
+        function closeNewFigures(testCase)
+            % plot makes a figure before it reads Var. One left open takes
+            % the focus of a later test.
+            before = findall(groot, "Type", "figure");
+            testCase.addTeardown(@() delete( ...
+                setdiff(findall(groot, "Type", "figure"), before)));
+        end
+    end
+
     methods (Test)
         function aBranchSaysTheModelWasDeleted(testCase)
             m = testCase.model();
