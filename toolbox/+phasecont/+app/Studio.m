@@ -53,8 +53,9 @@ classdef Studio < handle
     % Theme. "light" and "dark" set the figure Theme. "auto" gives the
     % figure back to MATLAB (ThemeMode "auto"), so it follows the
     % appearance setting also when that changes while Studio is open. A
-    % release without ThemeMode takes the theme the figure had when Studio
-    % opened.
+    % hidden window, and a release without ThemeMode, take the theme the
+    % figure had when Studio opened, so a script gets the same colors on
+    % every desktop.
     %
     % Properties (read only)
     %   Figure        the uifigure
@@ -588,7 +589,7 @@ classdef Studio < handle
             app.requireWindow();
             if mode ~= "auto"
                 app.Figure.Theme = mode;
-            elseif isprop(app.Figure, "ThemeMode")
+            elseif isprop(app.Figure, "ThemeMode") && logical(app.Figure.Visible)
                 app.Figure.ThemeMode = "auto";
             else
                 app.Figure.Theme = app.AutoTheme;
