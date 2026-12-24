@@ -822,6 +822,9 @@ fn central_differences(
 
 /// A column whose two differences agree to this part of its size has its step.
 const STEP_AGREES: f64 = 1e-4;
+/// The first attempt is scaled only where the default step is no derivative at all: it is as
+/// long as `kappa` itself, or the two differences are this part apart.
+const STEP_GROSS: f64 = 0.05;
 /// Differences this small against the whole column are rounding.
 const STEP_NOISE: f64 = 1e-8;
 /// The sizes that are tried for a difference step are 1, `STEP_SHRINK`, its square and so
@@ -840,23 +843,38 @@ fn step_sizes(p: &mut dyn Problem, x: &[f64], delays: u8) -> Vec<f64> {
         .collect()
 }
 
+/// How far the difference column `j` with the step `h` is from the one with a quarter of it,
+/// as the largest part of an entry; `None` when the system cannot be evaluated there.
+/// `full` and `quarter` hold the two columns.
+fn disagreement(
+    p: &mut dyn Problem,
+    x: &[f64],
+    j: usize,
+    h: f64,
+    full: &mut [f64],
+    quarter: &mut [f64],
+) -> Option<f64> {
+    difference(p, x, j, h, full).ok()?;
+    difference(p, x, j, 0.25 * h, quarter).ok()?;
+    // Row by row: the rows of the system differ widely in size.
+    let noise = STEP_NOISE * norm(quarter);
+    Some(full.iter().zip(quarter.iter()).fold(0.0_f64, |m, (a, b)| {
+        let apart = (a - b).abs();
+        if apart <= noise {
+            m
+        } else {
+            m.max(apart / b.abs())
+        }
+    }))
+}
+
 /// `step_sizes` for column `j`; `work` holds two columns.
 fn step_size(p: &mut dyn Problem, x: &[f64], j: usize, delays: u8, work: &mut [f64]) -> f64 {
     let (full, quarter) = work.split_at_mut(x.len() - 1);
     let (mut size, mut best) = (1.0, (f64::INFINITY, 1.0));
     for _ in 0..STEP_TRIES {
         let h = difference_step(x[j], j, x.len(), delays, size);
-        if difference(p, x, j, h, full).is_ok() && difference(p, x, j, 0.25 * h, quarter).is_ok() {
-            // Row by row: the rows of the system differ widely in size.
-            let noise = STEP_NOISE * norm(quarter);
-            let part = full.iter().zip(quarter.iter()).fold(0.0_f64, |m, (a, b)| {
-                let apart = (a - b).abs();
-                if apart <= noise {
-                    m
-                } else {
-                    m.max(apart / b.abs())
-                }
-            });
+        if let Some(part) = disagreement(p, x, j, h, full, quarter) {
             if part < best.0 {
                 best = (part, size);
             }
@@ -1081,10 +1099,15 @@ fn run_hopf(
     let start = x.clone();
     // The difference step is absolute for a `kappa` below 1. For a slow oscillation with a
     // long delay it turns `cos(omega tau)` too far, and the column of `kappa` is then no
-    // derivative: such a start is scaled from the first attempt.
+    // derivative: such a start is scaled from the first attempt. Where the column is only
+    // less accurate, the system runs as it is and keeps its points.
     let slow = kappa < 1.0 && off_scale(kappa) && {
-        let (delays, rows) = (prob.delay_mask(), 3 * n + 2);
-        step_size(&mut prob, &x, 3 * n + 1, delays, &mut vec![0.0; 2 * rows]) != 1.0
+        let (j, rows, delays) = (3 * n + 1, 3 * n + 2, prob.delay_mask());
+        let h = difference_step(kappa, j, x.len(), delays, 1.0);
+        let (mut full, mut quarter) = (vec![0.0; rows], vec![0.0; rows]);
+        h >= kappa
+            || disagreement(&mut prob, &x, j, h, &mut full, &mut quarter)
+                .is_none_or(|part| part > STEP_GROSS)
     };
     let mut system = ScaledHopf {
         inner: &mut prob,

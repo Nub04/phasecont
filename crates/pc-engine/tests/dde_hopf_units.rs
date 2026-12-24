@@ -206,3 +206,14 @@ fn every_point_of_a_very_slow_curve_is_on_it() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+// A moderately slow curve that the system as it is can run is not scaled, so it keeps its
+// points: the scaled system takes longer steps and has far fewer of them.
+#[test]
+fn a_curve_that_the_system_as_it_is_can_run_keeps_its_points() {
+    for al in [0.1, 0.03] {
+        let b = run(&LASER, al, [1.0, 1.0]).expect("curve");
+        assert_eq!(b.stop, StopReason::Bounds, "al {al}");
+        assert!(b.points.len() > 100, "al {al}: {} points", b.points.len());
+    }
+}
