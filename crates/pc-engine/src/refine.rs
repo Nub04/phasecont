@@ -576,10 +576,21 @@ fn norm_inf(v: &[f64]) -> f64 {
     })
 }
 
+/// Whether every |g_i| is at most `tol` times the size of row i of the `n` by `n` column-major
+/// matrix `jac`, the sum of the moduli of its entries, or `tol` where that sum is below 1.
+fn within_rows(g: &[f64], jac: &[f64], n: usize, tol: f64) -> bool {
+    g.iter().enumerate().all(|(i, v)| {
+        let row: f64 = jac.iter().skip(i).step_by(n).map(|a| a.abs()).sum();
+        v.abs() <= tol * row.max(1.0)
+    })
+}
+
 /// Newton's method on `sys` from `z0`. Converged when the step satisfies
 /// `‖Δz‖∞ <= tol_refine * max(1, ‖z‖∞)` and the residual at the new point satisfies
-/// `‖G‖∞ <= tol_f`. At most [`MAX_REFINE_ITERS`] iterations. The cancel flag is read
-/// before each iteration and gives `Cancelled`.
+/// `‖G‖∞ <= tol_f`. At most [`MAX_REFINE_ITERS`] iterations. When none of them met the
+/// residual test and the last step was short enough, each equation is measured against the
+/// size of its row of the Jacobian (`within_rows`). The cancel flag is read before each
+/// iteration and gives `Cancelled`.
 pub fn newton(
     sys: &mut dyn DefiningSystem,
     z0: &[f64],
@@ -598,6 +609,8 @@ pub fn newton(
     let mut jac = vec![0.0; dim * dim];
     let mut log = Vec::new();
     let mut res = f64::INFINITY;
+    // Whether the last step was short enough.
+    let mut short = false;
     for _ in 0..MAX_REFINE_ITERS {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
@@ -621,12 +634,22 @@ pub fn newton(
         if !z.iter().all(|v| v.is_finite()) {
             return Err(EngineError::NotFinite("refinement iterate".into()));
         }
-        if step <= opts.tol_refine * norm_inf(&z).max(1.0) {
+        short = step <= opts.tol_refine * norm_inf(&z).max(1.0);
+        if short {
             sys.residual(&z, &mut g)?;
             res = norm_inf(&g);
             if res <= opts.tol_f {
                 return Ok(NewtonResult { z, log });
             }
+        }
+    }
+    // In a stiff system the rounding error of one equation can exceed tol_f however many
+    // steps follow. Each equation is then measured against the size of its own row of the
+    // Jacobian, the one of the last step.
+    if short {
+        sys.residual(&z, &mut g)?;
+        if within_rows(&g, &jac, dim, opts.tol_f) {
+            return Ok(NewtonResult { z, log });
         }
     }
     Err(EngineError::NewtonFailed {
