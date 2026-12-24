@@ -213,8 +213,9 @@ function br = continuation(m, start, options)
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
 %     TolX TolF  Newton tolerances on the step and the residual
-%     MaxNewton  most Newton iterations per step; unless it is given, the first
-%                point of an equilibrium branch may take 50
+%     MaxNewton  most Newton iterations per step; the first point of an
+%                equilibrium branch may take 50 when MaxNewton is not
+%                given or is 6
 %     Detect     labels to detect, a subset of ["LP" "BP" "H"] (default all);
 %                Type "EP" only; ["LP" "BP"] only, and the default, for a
 %                delay model; a subset of ["LP" "BP" "PD" "NS"] (default
