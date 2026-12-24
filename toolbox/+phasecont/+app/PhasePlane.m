@@ -7,6 +7,9 @@ classdef PhasePlane < handle
     %   app = phasecont.app.PhasePlane("diagram.pcsession.json")
     %   app = phasecont.app.PhasePlane(m, Visible = "off")
     %
+    % With Visible = "off" the window is built and not shown, for scripts
+    % and tests; the default is "on".
+    %
     % M is a phasecont.Model: an ODE (one variable gives the phase line
     % below; a delay model with one variable gets an empty plane and is
     % used from the Run tab), or a map (see the map views below). A session file is
