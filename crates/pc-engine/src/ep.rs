@@ -365,7 +365,7 @@ pub(crate) fn newton_equilibrium(
                             && fmax < before
                             && last_step < prev_step)) =>
             {
-                return Ok(u);
+                return finite_state(u);
             }
             Err(e) => return Err(e.into()),
         };
@@ -384,13 +384,25 @@ pub(crate) fn newton_equilibrium(
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
-            return Ok(u);
+            return finite_state(u);
         }
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,
         residual: res,
     })
+}
+
+/// A converged state, unless one of its values is infinite: `F` can be exactly zero there,
+/// as for `exp(x) - exp(2 x)` at minus infinity, and that is no equilibrium.
+fn finite_state(u: Vec<f64>) -> Result<Vec<f64>, EngineError> {
+    if u.iter().all(|v| v.is_finite()) {
+        Ok(u)
+    } else {
+        Err(EngineError::NotFinite(
+            "a state of the Newton iteration, so no equilibrium was found".into(),
+        ))
+    }
 }
 
 /// Continues the equilibrium found from `setup.u0` along parameter `setup.free`. Each LP,
