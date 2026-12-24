@@ -404,7 +404,7 @@ classdef EnsemblePanel < handle
             m = obj.Model;
             if m.IsDelay
                 error("phasecont:app:badOption", ...
-                    "The Ensemble tab does not run delay models. Start runs in the Run tab.");
+                    "The Ensemble tab does not run delay models: press Start in the Run tab.");
             end
             % A T the panel filled in is the plane's, also when the plane took
             % another one since.

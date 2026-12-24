@@ -274,10 +274,10 @@ classdef PanelRepairTest < matlab.unittest.TestCase
         function aDelayModelIsRefusedAtOnce(testCase)
             st = testCase.makeStudio(testCase.Delay);
             testCase.press(st, "pc-ens-start");
-            testCase.verifySubstring(st.Status, "delay");
+            testCase.verifySubstring(st.Status, "press Start in the Run tab");
             testCase.verifyEqual(strfind(st.Status, "missing"), []);
             testCase.press(st, "pc-fit-run");
-            testCase.verifySubstring(st.Status, "delay");
+            testCase.verifySubstring(st.Status, "press Start in the Run tab");
             testCase.verifyEqual(strfind(st.Status, "required"), []);
         end
 
@@ -341,6 +341,7 @@ classdef PanelRepairTest < matlab.unittest.TestCase
             f.setObserve("x");
             testCase.verifyWarning(@() f.run(), "phasecont:fit:notIdentifiable");
             testCase.verifySubstring(st.Status, "cannot tell a, b apart");
+            testCase.verifySubstring(st.Status, "Leave one of them out of Fit");
         end
 
         % ---- Copy as script ----

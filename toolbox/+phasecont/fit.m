@@ -229,7 +229,7 @@ end
 bad = find(~all(isfinite(Y), 2), 1);
 if ~isempty(bad)
     error("phasecont:fit:badData", ...
-        "Y has a value that is not a finite number in row %d, the data at t = %.6g.", bad, t(bad));
+        "Y has a value that is not a finite number in row %d, the data at t = %.6g. Fill that value in or remove that time.", bad, t(bad));
 end
 Y = double(Y);
 
@@ -334,7 +334,7 @@ function warnWeak(r)
 weak = phasecont.internal.weakParameters(r.Jacobian);
 if any(weak)
     warning("phasecont:fit:notIdentifiable", ...
-        "The data cannot tell %s apart here: only a combination of them is fixed, so each estimate is arbitrary. Fit one of them fewer.", ...
+        "The data cannot tell %s apart here: only a combination of them is fixed, so each estimate is arbitrary. Leave one of them out of Fit and fit again.", ...
         strjoin(r.Fit(weak), ", "));
 end
 end

@@ -218,6 +218,7 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "no times");
             text = testCase.messageOf(@() fit([1; 2; 3; 4], [1; 1; NaN; 1]), "phasecont:fit:badData");
             testCase.verifySubstring(text, "row 3");
+            testCase.verifySubstring(text, "remove that time");
             text = testCase.messageOf(@() fit([1; 2], [1 1; 1 1]), "phasecont:fit:badData");
             testCase.verifySubstring(text, "2-by-2");
         end
@@ -233,6 +234,7 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
                 r = testCase.verifyWarning(@() fit(step{1}), "phasecont:fit:notIdentifiable");
                 text = lastwarn;
                 testCase.verifySubstring(text, "a, b");
+                testCase.verifySubstring(text, "Leave one of them out of Fit");
                 testCase.verifyEqual(sum(r.Estimate), 0.5, AbsTol = 1e-2);
             end
         end

@@ -348,7 +348,7 @@ classdef FitPanel < handle
             m = obj.Model;
             if m.IsDelay
                 error("phasecont:app:badOption", ...
-                    "The Fit tab does not run delay models. Start runs in the Run tab.");
+                    "The Fit tab does not run delay models: press Start in the Run tab.");
             end
             obj.refreshX0();
             obj.requireInputs();
@@ -543,7 +543,7 @@ classdef FitPanel < handle
             weak = phasecont.internal.weakParameters(obj.Result.Jacobian);
             if any(weak)
                 text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
-                    + " apart: only a combination of them is fixed. Fit one of them fewer.";
+                    + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
             end
         end
 
