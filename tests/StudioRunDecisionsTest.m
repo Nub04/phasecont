@@ -312,6 +312,16 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual([hit.Branch hit.Index], [2 k]);
         end
 
+        function diagramKeepsWhatIsTypedInMore(testCase)
+            st = testCase.open(testCase.Hopf);
+            st.Runner.setMore("Hmax = 0.2");
+            testCase.diagram(st);
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-more").Value), ...
+                "Hmax = 0.2", st.Status);
+            testCase.verifyEmpty(testCase.option(st.Runner.LastCall, "Hmax"), ...
+                "the button runs with the default step");
+        end
+
         function warningsAreGroupedAndTheAdviceComesFirst(testCase)
             in = ["could not locate NS between points 1 and 2"
                 "could not refine H near point 3"

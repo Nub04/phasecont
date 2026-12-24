@@ -1059,11 +1059,11 @@ classdef RunPanel < handle
             % from the Point PT in the parameter NAME between the bounds,
             % with Direction +1 and then -1 (the button Diagram of a slider
             % row). The Run tab shows the type and the free parameter of
-            % what runs. From, To, Direction and Steps keep what they held:
-            % the button passes its own bounds and direction to its two
-            % runs, and a number typed in Steps holds for both; without one
-            % each run takes up to DiagramSteps steps. Switch and More are
-            % emptied, so they take their defaults. cancel ends both runs.
+            % what runs. From, To, Direction, Steps and More keep what they
+            % held: the button passes its own bounds and direction to its two
+            % runs, takes no option of More, and a number typed in Steps
+            % holds for both; without one each run takes up to DiagramSteps
+            % steps. Switch is emptied. cancel ends both runs.
             % A second press for the same parameter replaces the branches of
             % the last one when both its runs end and nothing was started
             % from them and none of them is saved in a session.
@@ -1072,7 +1072,6 @@ classdef RunPanel < handle
             obj.setType("EP");
             obj.setFree(name);
             obj.setSwitch("");
-            obj.setMore("");
             obj.Earlier = "";
             % Before start: a short run can end inside it, when the timer
             % gets its first tick there.
@@ -2241,11 +2240,12 @@ classdef RunPanel < handle
 
         function startWith(obj, direction, bounds)
             % One run of the button Diagram. Its direction, bounds and, with
-            % Steps empty, DiagramSteps are in the boxes only while start
-            % reads them.
-            boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps};
+            % Steps empty, DiagramSteps are in the boxes, and More is empty,
+            % only while start reads them.
+            boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps, obj.Ui.More};
             kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
+            obj.setMore("");
             obj.setDirection(direction);
             obj.setBounds(bounds);
             if strtrim(string(obj.Ui.Steps.Value)) == ""
