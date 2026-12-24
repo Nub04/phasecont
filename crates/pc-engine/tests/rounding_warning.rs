@@ -1,0 +1,93 @@
+//! A run that ends with `step_too_small` where states or parameters are large says that the
+//! absolute tolerances may be below the rounding error there (SPEC section 5).
+
+use pc_engine::{Branch, EpSetup, Evaluator, Options, StopReason, build, continue_ep};
+use pc_ode::{MapLoader, SourceMap, load as load_source};
+use std::sync::atomic::AtomicBool;
+
+fn ep(src: &str, free_value: &[f64], u0: &[f64], opts: Options) -> Branch {
+    let mut map = SourceMap::new();
+    let top = map.add("m.ode", src.to_string());
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let setup = EpSetup::new(0, free_value.to_vec(), u0.to_vec());
+    continue_ep(
+        m.as_mut(),
+        &setup,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap()
+}
+
+fn names_tolerances(b: &Branch) -> bool {
+    b.warnings
+        .iter()
+        .any(|w| w.contains("TolX = 1e-10") && w.contains("TolF = 1e-10"))
+}
+
+fn line_opts() -> Options {
+    Options {
+        bounds: (1e6, 3e6),
+        h0: 1e4,
+        hmax: 1e5,
+        max_steps: 200,
+        ..Options::default()
+    }
+}
+
+/// `x' = k - x` has the branch `x = k` for every `k`. Above about 2e6 one unit in the last
+/// place is larger than `TolX`.
+#[test]
+fn a_large_branch_that_stops_names_the_tolerances() {
+    let b = ep("par k=1e6\nx'=k-x\ndone\n", &[1e6], &[1e6], line_opts());
+    assert_eq!(b.stop, StopReason::StepTooSmall);
+    assert!(names_tolerances(&b), "{:?}", b.warnings);
+    let n = b.warnings.iter().filter(|w| w.contains("TolX")).count();
+    assert_eq!(n, 1, "{:?}", b.warnings);
+}
+
+/// The large value may be a parameter that is not free.
+#[test]
+fn a_large_fixed_parameter_counts() {
+    let src = "par al=0, K=1e7\nx'=al-x-x^3+(z-x^2)\nz'=K*(x^2-z)\ndone\n";
+    let opts = Options {
+        bounds: (-1.0, 3.0),
+        ..Options::default()
+    };
+    let b = ep(src, &[0.0, 1e7], &[0.0, 0.0], opts);
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(names_tolerances(&b), "{:?}", b.warnings);
+}
+
+/// A run that stops for another reason with small values does not blame the tolerances.
+#[test]
+fn a_small_branch_that_stops_does_not_name_them() {
+    let opts = Options {
+        hmin: 0.02,
+        ..Options::default()
+    };
+    let b = ep("par a=1\nx'=a-x\ndone\n", &[1.0], &[1.0], opts);
+    assert_eq!(b.stop, StopReason::StepTooSmall);
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("TolX")),
+        "{:?}",
+        b.warnings
+    );
+}
+
+/// A large branch that reaches its bound gets no warning.
+#[test]
+fn a_large_branch_that_ends_normally_is_silent() {
+    let opts = Options {
+        bounds: (1e6, 1.5e6),
+        h0: 1e4,
+        hmax: 1e5,
+        ..Options::default()
+    };
+    let b = ep("par k=1e6\nx'=k-x\ndone\n", &[1e6], &[1e6], opts);
+    assert_eq!(b.stop, StopReason::Bounds);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}

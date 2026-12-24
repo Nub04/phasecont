@@ -164,6 +164,8 @@ $$G(x) = \begin{pmatrix} F(x) \\ v_k^\top (x - x_k) - h \end{pmatrix} = 0.$$
 
 **Starting point.** The `init` values of a model are rarely an equilibrium, so a branch starts with Newton's method on $F(u) = 0$ at fixed parameters, with the same tolerances as the corrector. The first tangent solves the system above with $e_\alpha$ in place of $v_{k-1}$, and its sign is chosen by the requested direction. Models that depend on $t$ are refused, and so are models with a formula table that reads a parameter, since `lower` tabulates it once from the declared values. `model_compile` refuses such a table, and a delay model that reads $t$, for every evaluator, and `phasecont.scanModel` reports both before a load (SCAN013, section 8aj-2).
 
+**Warnings at the end of a run.** A run that ends with `step_too_small` where a state or a parameter is so large that $8\varepsilon$ times it reaches `tol_x` or `tol_f` gets a warning that names both tolerances, since rounding error there can exceed them.
+
 **Test functions on equilibrium branches.** $\lambda_i$ are the eigenvalues of $A$.
 - **LP:** $\psi_{LP} = v_{k,\alpha}$, the parameter component of the tangent.
 - **BP:** $\psi_{BP} = \det \begin{pmatrix} F_x \\ v^\top \end{pmatrix}$, taken from the LU factors of the tangent solve.

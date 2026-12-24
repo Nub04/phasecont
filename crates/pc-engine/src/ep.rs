@@ -440,7 +440,43 @@ pub fn continue_ep(
         }
     }
     lost_warnings(&mut branch, map, opts, setup.start_is_special);
+    rounding_warning(&mut branch, &setup.params, setup.free, opts);
     Ok(branch)
+}
+
+/// The warning of a run that ends with `step_too_small` where a state or a parameter is so
+/// large that rounding error can exceed the absolute tolerances of the corrector (SPEC
+/// section 5).
+pub(crate) fn rounding_warning(branch: &mut Branch, params: &[f64], free: usize, opts: &Options) {
+    let Some(last) = branch.points.last() else {
+        return;
+    };
+    // A first step below Hmin takes no step for another reason, which the run says itself.
+    if branch.stop != StopReason::StepTooSmall || (branch.points.len() == 1 && opts.h0 < opts.hmin)
+    {
+        return;
+    }
+    let fixed = params
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != free)
+        .map(|(_, v)| v);
+    let largest = last
+        .u
+        .iter()
+        .chain([&last.alpha])
+        .chain(fixed)
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    // Eight units in the last place: the rounding noise of a right-hand side is a few units.
+    if largest.is_finite() && largest * (8.0 * f64::EPSILON) >= opts.tol_x.min(opts.tol_f) {
+        let power = (largest * f64::EPSILON * 1e3).log10().ceil() as i32;
+        branch.warnings.push(format!(
+            "the step became too small where states or parameters reach {largest:.1e}; \
+             rounding error at that size can exceed the absolute tolerances TolX = {:e} and \
+             TolF = {:e}, so raise both (for example to 1e{power}) or rescale the model",
+            opts.tol_x, opts.tol_f
+        ));
+    }
 }
 
 /// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. A run

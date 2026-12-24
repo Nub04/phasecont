@@ -10,7 +10,7 @@ use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
 use super::roots::{CharRoot, RootOptions, RootSet};
 use crate::branch::{Options, StopReason};
-use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium};
+use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium, rounding_warning};
 use crate::error::EngineError;
 use crate::lost::{self, Count, Spectrum};
 use crate::model::DdeModel;
@@ -285,7 +285,7 @@ pub fn continue_equilibrium(
     // Counting the first point here reports a bad `n` before the run starts.
     let first = ctx.roots_at(&x0, "point 0")?;
 
-    let branch = {
+    let mut branch = {
         let mut c = Collapsed { m: &mut *ctx.m };
         let mut problem = EpProblem::new(&mut c, &start)?;
         run_branch(&mut problem, &x0, None, &opts, false, cancel, &mut |_| {})?
@@ -295,6 +295,7 @@ pub fn continue_equilibrium(
     if branch.stop == StopReason::Cancelled {
         return Err(EngineError::Cancelled);
     }
+    rounding_warning(&mut branch, &setup.params, setup.free, &opts);
     let mut warnings = branch.warnings.clone();
 
     let states: Vec<Vec<f64>> = branch
