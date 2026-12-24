@@ -308,6 +308,13 @@ struct HopfProblem<'a> {
     last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
 }
 
+/// The entries of a point `(x, a, b, a1, kappa)` with `n` states that are neither a state nor a
+/// parameter, counted from its end.
+fn not_values(n: usize) -> Vec<usize> {
+    // kappa, then past a1 the entries of a and b.
+    std::iter::once(0).chain(2..2 * n + 2).collect()
+}
+
 /// The difference step of a column of a delay time `tau > 0`, from the step `h` of any other
 /// column. It is `h` itself wherever `tau - h` stays positive, so that a curve that runs
 /// keeps every bit.
@@ -844,8 +851,13 @@ fn run_hopf(
         cancel,
         &mut |_| {},
     )?;
-    // A point ends with a1 and kappa.
-    rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
+    rounding_warning(
+        &mut branch,
+        &setup.params,
+        &setup.free,
+        &not_values(n),
+        opts,
+    );
     let hh_on = extras.hh.is_some();
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
@@ -1033,8 +1045,42 @@ pub fn coefficient_warning(special: &DdeHopfSpecial, error: &EngineError) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branch::Branch;
     use crate::model::{Evaluator, build_dde};
     use pc_ode::{MapLoader, SourceMap, load};
+
+    /// The eigenvector of a point has no fixed size: it grows where the vector of the
+    /// normalization is nearly orthogonal to it. The rounding warning does not count it.
+    #[test]
+    fn a_large_eigenvector_is_not_a_large_state() {
+        let n = 2;
+        let mut u = vec![1.0; n];
+        u.extend(vec![1e7; 2 * n]);
+        u.extend([1.0, 1e7]);
+        let point = Point {
+            u,
+            alpha: 1.0,
+            tangent: Vec::new(),
+            eigenvalues: Vec::new(),
+            tests: [0.0; 3],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let mut branch = Branch {
+            points: vec![point.clone(), point],
+            specials: Vec::new(),
+            stop: StopReason::StepTooSmall,
+            warnings: Vec::new(),
+        };
+        let opts = Options::default();
+        rounding_warning(&mut branch, &[1.0, 1.0], &[0, 1], &not_values(n), &opts);
+        assert!(branch.warnings.is_empty(), "{:?}", branch.warnings);
+        branch.points[1].u[0] = 1e7;
+        rounding_warning(&mut branch, &[1.0, 1.0], &[0, 1], &not_values(n), &opts);
+        assert_eq!(branch.warnings.len(), 1);
+    }
 
     /// A delay time above the common step keeps that step, so a curve that runs keeps its
     /// bits; at or below it the step is half the delay, so both sides stay positive.
