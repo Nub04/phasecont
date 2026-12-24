@@ -196,17 +196,19 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
     })
 }
 
-/// How far x is moved, in units of what the corrector leaves open in it, to see whether the
-/// sign of `psi_BP` at a point says anything.
+/// How far each unknown is moved, in units of its Newton step, to see whether the sign of
+/// `psi_BP` at a point says anything. At a root of multiplicity m the Newton step is 1/m of
+/// the error and a determinant that is zero there goes as the error to the power m - 1, so
+/// 10 reaches past the error far enough for m up to 4.
 const NOISE_REACH: f64 = 10.0;
 
 /// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
-/// least its own size when x moves by `NOISE_REACH` times what the corrector leaves open,
-/// which is the next Newton step from the point together with the rounding floor of each
-/// unknown. So it is where the Jacobian stays singular along the branch, and not near a
-/// branch point, where the determinant passes through zero along the branch alone. The
-/// measure is that of the point itself, so the units of the unknowns, the equations and the
-/// parameter do not enter it.
+/// least its own size when each unknown x_j moves by `NOISE_REACH` times its part of the next
+/// Newton step from the point, or by its rounding floor `FLOOR` x_j where that is more. So it
+/// is where the Jacobian stays singular along the branch, and not near a branch point, where
+/// the determinant passes through zero along the branch alone. The measure is that of the
+/// point itself, so the units of the unknowns, the equations and the parameter do not enter
+/// it.
 pub(crate) fn det_is_noise(p: &mut dyn Problem, ends: [&Point; 2]) -> Result<bool, StopReason> {
     for pt in ends {
         let mut x: Vec<f64> = pt.u.clone();
@@ -220,7 +222,14 @@ pub(crate) fn det_is_noise(p: &mut dyn Problem, ends: [&Point; 2]) -> Result<boo
         let moved: Vec<f64> = x
             .iter()
             .zip(&step)
-            .map(|(x, d)| x + NOISE_REACH * (d + FLOOR * x))
+            .map(|(x, d)| {
+                let reach = NOISE_REACH * d;
+                x + if reach.abs() < (FLOOR * x).abs() {
+                    FLOOR * x
+                } else {
+                    reach
+                }
+            })
             .collect();
         let there = match tangent(p, &moved, &pt.tangent) {
             Ok((_, det)) => det,

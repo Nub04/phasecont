@@ -521,3 +521,77 @@ fn a_hopf_point_at_the_start_stays_beside_a_pair_that_always_sums_to_zero() {
         );
     }
 }
+
+/// The branch points of a branch: exactly one, at `alpha`.
+fn one_bp(b: &Branch, alpha: f64, case: &str) {
+    let bp: Vec<_> = specials(b).into_iter().filter(|s| s.0 == "BP").collect();
+    assert!(
+        bp.len() == 1 && (bp[0].1 - alpha).abs() < 1e-6,
+        "{case}: got {bp:?}, want one BP at {alpha}; {:?}",
+        b.warnings
+    );
+}
+
+#[test]
+fn a_branch_point_stays_with_a_raised_tolerance_a_short_step_and_beside_another_state() {
+    // x = 0 and x = r / c cross at r = 0.
+    let loose = "par r=-0.1\nx'=r*x-1e4*x^2\ndone\n";
+    let o = Options {
+        hmax: 0.01,
+        tol_x: 1e-6,
+        tol_f: 1e-6,
+        ..opts(-0.1, 0.1)
+    };
+    let b = flow(loose, -0.1, None, &[], &o);
+    one_bp(&b, 0.0, "tolerances 1e-6");
+    let short = "par r=-0.0137\nx'=r*x-1e6*x^2\ndone\n";
+    let o = Options {
+        hmax: 0.001,
+        ..opts(-0.0137, 0.01)
+    };
+    one_bp(&flow(short, -0.0137, None, &[], &o), 0.0, "hmax 0.001");
+    let map = "par r=0.5\nx(t+1)=r*x-1e9*x^2\ndone\n";
+    let o = Options {
+        h0: 0.05,
+        hmax: 0.05,
+        ..opts(0.5, 1.5)
+    };
+    one_bp(&map_branch(map, 0.5, &o), 1.0, "map");
+    // Two states in mol/l: x = 0 and x = f/d - 1/k cross at d = k f.
+    let two = "par d=500,k=1e9,f=1e-6\nx'=k*x*y-d*x\ny'=f-y-k*x*y\ndone\n";
+    let o = Options {
+        hmax: 20.0,
+        ..opts(500.0, 1500.0)
+    };
+    one_bp(
+        &flow(two, 500.0, Some(&[0.0, 1e-6]), &[1e9, 1e-6], &o),
+        1000.0,
+        "two states",
+    );
+}
+
+#[test]
+fn a_branch_point_stays_at_a_state_that_is_not_zero() {
+    // x = 1 and x = 1 + (r - 0.03) / 1e12 cross at r = 0.03. One unit in the last place of
+    // x moves the determinant by 4e-4, far less than its size at the ends of the step.
+    let src = "par r=-0.1\nx'=(r-0.03)*(x-1)-1e12*(x-1)^2\ndone\n";
+    let o = Options {
+        hmax: 0.01,
+        ..opts(-0.1, 0.17)
+    };
+    one_bp(&flow(src, -0.1, Some(&[1.0]), &[], &o), 0.03, "state 1");
+}
+
+#[test]
+fn a_zero_eigenvalue_at_a_state_that_is_not_zero_gives_no_branch_point() {
+    // The model of a_zero_eigenvalue_for_every_parameter_gives_no_branch_point, shifted to
+    // (1, 2).
+    let src = "par a=-2\n\
+         x'=0.15*(x-1)+1.6*(y-2)-1.88*(x-1)*(y-2)-(x-1)^3+a*(x-1)\n\
+         y'=-1.99*(x-1)^2+0.75*(y-2)^2-(y-2)^3\n\
+         done\n";
+    let u0 = [1.000_786_208_528_134_7, 1.999_449_389_179_552];
+    let b = flow(src, -2.0, Some(&u0), &[], &opts(-2.0, 2.0));
+    let bp: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "BP").collect();
+    assert!(bp.is_empty(), "{bp:?}");
+}
