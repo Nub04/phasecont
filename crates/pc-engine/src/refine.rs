@@ -752,6 +752,31 @@ pub(crate) fn broken_branch_point(
     }
 }
 
+/// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
+/// does not converge to one. Only a cancel or a recursion cap error is an `Err`.
+pub(crate) fn refined_hopf(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    from: &Point,
+    sitting: &[Pair],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<f64>>, EngineError> {
+    let sp = SpecialPoint {
+        label: "H".to_string(),
+        index: 0,
+        point: from.clone(),
+        extras: Extras::default(),
+    };
+    match solve_special(model, params, free, &sp, sitting, opts, cancel) {
+        Ok(Some((r, _))) => Ok(Some(r.u.into_iter().chain([r.alpha]).collect())),
+        Err(e @ EngineError::Cancelled) => Err(e),
+        Err(e) if e.is_call_limit() => Err(e),
+        _ => Ok(None),
+    }
+}
+
 /// A solution of the defining system of a special point. The second value is set when a
 /// branch point system converged to a point that is no equilibrium, and holds the largest
 /// |F| there.

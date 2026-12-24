@@ -10,6 +10,7 @@ use pc_engine::{
     continue_ep,
 };
 use pc_ode::{MapLoader, SourceMap, load};
+use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
 
 fn model(src: &str) -> Box<dyn ModelEval> {
@@ -356,6 +357,70 @@ fn a_start_on_a_flip_or_torus_point_of_a_map_does_not_report_it_again() {
         assert!(b.points.len() > 3, "{r0}");
         assert!(flips_and_tori(&b).is_empty(), "{r0}: {:?}", specials(&b));
     }
+}
+
+#[test]
+fn a_stalled_hopf_search_keeps_the_point_its_best_trial_leads_to() {
+    // Hopf points at B = 0.657 and 0.683 and a neutral saddle at 0.764, all on one step.
+    let src = "par B=0\n\
+         x1'=16*(B-0.657)*x1-y1\n\
+         y1'=x1+16*(B-0.657)*y1\n\
+         x2'=20*(B-0.683)*x2-y2\n\
+         y2'=x2+20*(B-0.683)*y2\n\
+         r1'=(3+27*(B-0.764))*r1\n\
+         s1'=(-3+27*(B-0.764))*s1\n\
+         done\n";
+    let o = Options {
+        h0: 0.5,
+        hmax: 0.5,
+        max_steps: 100,
+        ..opts(0.0, 1.2)
+    };
+    let b = flow(src, 0.0, None, &[], &o);
+    let h: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "H").collect();
+    assert!(h.iter().any(|s| (s.1 - 0.657).abs() < 1e-8), "{h:?}");
+    assert!(
+        h.iter()
+            .all(|s| (s.1 - 0.657).abs() < 1e-8 || (s.1 - 0.683).abs() < 1e-8),
+        "{h:?}"
+    );
+}
+
+#[test]
+fn a_stalled_hopf_search_on_a_chain_keeps_its_first_point() {
+    // A chain of 30 Brusselator cells with a = 1, zero-flux ends, diffusion 0.05 and 0.4.
+    // Mode k has mu = 2 - 2 cos(k pi / 30) and the Hopf point B = 2 + 0.45 mu.
+    let n = 30;
+    let mut src = String::from("par B=0.5, du=0.05, dv=0.4\n");
+    for i in 1..=n {
+        let (l, r) = (
+            if i == 1 { i } else { i - 1 },
+            if i == n { i } else { i + 1 },
+        );
+        src += &format!("x{i}'=1-(B+1)*x{i}+x{i}^2*y{i}+du*(x{l}-2*x{i}+x{r})\n");
+        src += &format!("y{i}'=B*x{i}-x{i}^2*y{i}+dv*(y{l}-2*y{i}+y{r})\n");
+    }
+    src += "done\n";
+    let u0: Vec<f64> = (0..n).flat_map(|_| [1.0, 0.5]).collect();
+    let o = Options {
+        hmax: 0.1,
+        max_steps: 100,
+        ..opts(0.5, 2.02)
+    };
+    let b = flow(&src, 0.5, Some(&u0), &[0.05, 0.4], &o);
+    let h: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "H").collect();
+    let exact = |k: usize| 2.0 + 0.45 * (2.0 - 2.0 * (k as f64 * PI / n as f64).cos());
+    for k in [1, 2] {
+        assert!(
+            h.iter().any(|s| (s.1 - exact(k)).abs() < 1e-8),
+            "mode {k}: {h:?}"
+        );
+    }
+    assert!(
+        h.iter()
+            .all(|s| (0..3).any(|k| (s.1 - exact(k)).abs() < 1e-8)),
+        "{h:?}"
+    );
 }
 
 #[test]

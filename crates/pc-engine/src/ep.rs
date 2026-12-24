@@ -12,7 +12,7 @@ use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::{broken_branch_point, refine_specials};
+use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
 use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
@@ -207,6 +207,25 @@ impl Problem for EpProblem<'_> {
             }
         }
         Ok(Some(a))
+    }
+
+    fn hopf_from(
+        &mut self,
+        from: &Point,
+        sitting: &[[(f64, f64); 2]],
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<f64>>, EngineError> {
+        let n_p = self.model.n_p();
+        refined_hopf(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            from,
+            sitting,
+            opts,
+            cancel,
+        )
     }
 
     fn may_stay_singular(&self) -> bool {

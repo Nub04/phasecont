@@ -17,7 +17,7 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
-use crate::palc::{Corrected, correct, det_is_noise, tangent_or_kernel};
+use crate::palc::{Corrected, classify, correct, det_is_noise, tangent_or_kernel};
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
 use std::sync::atomic::AtomicBool;
@@ -229,7 +229,8 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// by up to `max_locate` bisection steps; a codim-2 search only when it would be dropped.
 /// The `bool` returned is
 /// true when a bisected search still has such a bracket. A search that ended on a failed
-/// trial is not bisected and does not warn.
+/// trial is not bisected and does not warn. Where the bisection moved away from the trial
+/// that had the smallest value, `left` gets that trial.
 #[allow(clippy::too_many_arguments)]
 fn locate_one(
     p: &mut dyn Problem,
@@ -240,6 +241,7 @@ fn locate_one(
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
+    left: &mut Option<Point>,
 ) -> Result<Option<(f64, Point, bool)>, StopReason> {
     let (mut lo, mut hi, mut flo, mut fhi) = (0.0, 1.0, fa, fb);
     let mut side = 0i8;
@@ -343,7 +345,7 @@ fn locate_one(
                 .as_ref()
                 .is_some_and(|(s, v, _)| (lo..=hi).contains(s) && *v <= l.1)
         {
-            best = Some(l);
+            *left = best.replace(l).map(|(_, _, pt)| pt);
         }
     }
     // A search that ended on a failed trial still returns the best valid trial so far.
@@ -676,7 +678,21 @@ fn detect_inner(
             } else {
                 ((a, b), how)
             };
-            match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
+            let mut left = None;
+            let located = locate_one(p, &st, t, ends, how, opts, cancel, scratch, &mut left)?;
+            // The bisection may have gone to another zero of the step than the one that the
+            // earlier trials closed in on. A Hopf point that the defining system reaches
+            // from the trial it left is one more point of this step.
+            if t == H
+                && let Some(from) = left
+                && let Some(x) = p
+                    .hopf_from(&from, sitting, opts, cancel)
+                    .map_err(classify)?
+                && let Some(s) = place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt))
+            {
+                found.push((s, special("H", k + 1, from)));
+            }
+            match located {
                 Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, without) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
@@ -744,6 +760,27 @@ fn detect_inner(
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     specials.extend(found.into_iter().map(|(_, sp)| sp));
     Ok(())
+}
+
+/// Two points of a step within this of each other, relative to `1 + |x|`, are one zero.
+const SAME_ZERO: f64 = 1e-6;
+
+/// Where on the step `x` lies, from 0 at its start to 1 at its end; `None` outside the step
+/// and for the point `other`.
+fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
+    let along: f64 = x
+        .iter()
+        .zip(st.xk.iter().zip(st.v))
+        .map(|(x, (x0, v))| (x - x0) * v)
+        .sum();
+    let s = along / st.h;
+    let same = other.is_some_and(|pt| {
+        let near = SAME_ZERO * (1.0 + x.iter().fold(0.0_f64, |m, x| m.max(x.abs())));
+        x.iter()
+            .zip(unknown(pt))
+            .all(|(a, b)| (a - b).abs() <= near)
+    });
+    (!same && (0.0..=1.0).contains(&s)).then_some(s)
 }
 
 /// Name of test slot `t` in a warning: `LP`, `BP`, `H`, or the problem's own codim-2 name.

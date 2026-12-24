@@ -171,6 +171,21 @@ pub trait Problem {
         0
     }
 
+    /// The unknowns of the Hopf point that the defining system reaches from the point
+    /// `from`, a trial of a Hopf search that moved on to another zero; `None` when it
+    /// reaches none. `sitting` are the pairs of eigenvalues that the search leaves out. An
+    /// error is a cancel or a recursion cap error. The default is `None`.
+    #[doc(hidden)]
+    fn hopf_from(
+        &mut self,
+        _from: &Point,
+        _sitting: &[[(f64, f64); 2]],
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<Option<Vec<f64>>, EngineError> {
+        Ok(None)
+    }
+
     /// The mesh that the unknowns live on, stored with each point; empty for a problem
     /// without one.
     fn mesh(&self) -> Vec<f64> {
