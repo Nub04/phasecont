@@ -1106,7 +1106,12 @@ fn misfit(rec: &RunRec, states: Option<u64>) -> Option<String> {
                 && rec.grid.len() <= if delay_cycle { 4 } else { 2 }
                 && rec.grid[0] as f64 == ntst
                 && rec.grid[1] as f64 == ncol
-                && rec.grid.get(2).is_none_or(|&g| g as f64 == multipliers)
+                && rec
+                    .grid
+                    .get(2)
+                    .map_or(!delay_cycle || multipliers == 0.0, |&g| {
+                        g as f64 == multipliers
+                    })
                 && rec.grid.get(3).is_none_or(|&g| g == 1)
         }
         _ => rec.grid.is_empty(),
@@ -2230,6 +2235,48 @@ mod tests {
             assert!(
                 matches!(replay_problem(text), Cow::Borrowed(t) if t == text),
                 "{text}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod delay_grid {
+    use super::*;
+
+    /// A delay cycle with multipliers stores their number in the grid. Without it the rows
+    /// would be read as those of an ODE, past their end.
+    #[test]
+    fn a_delay_cycle_with_multipliers_needs_their_count_in_the_grid() {
+        let rec = |floquet: &str, grid: &[usize]| RunRec {
+            kind: Kind::Continuation,
+            problem: format!(
+                r#"{{"type":"LC","free":"tau","ntst":10,"ncol":3,"omega":1.5,"eps":0.05{floquet}}}"#
+            ),
+            status: String::new(),
+            ty: "LC".to_owned(),
+            free: vec!["tau".to_owned()],
+            grid: grid.to_vec(),
+            n: 1,
+            u0: Block::row(vec![1.0]),
+            p: Block::row(vec![1.0]),
+            rows: vec![],
+            specials: vec![],
+            result: None,
+        };
+        let four = r#","floquet":{"nhist":8,"count":4}"#;
+        let what = misfit(&rec(four, &[10, 3]), Some(1)).expect("refused");
+        assert!(what.starts_with("grid is [10, 3]"), "{what}");
+        for (floquet, grid) in [
+            (four, &[10, 3, 4][..]),
+            (four, &[10, 3, 4, 1][..]),
+            ("", &[10, 3][..]),
+            ("", &[10, 3, 0][..]),
+        ] {
+            assert_eq!(
+                misfit(&rec(floquet, grid), Some(1)),
+                None,
+                "{floquet} {grid:?}"
             );
         }
     }
