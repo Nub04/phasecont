@@ -7,7 +7,7 @@
 
 use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::detect_step;
+use crate::locate::detect_tests;
 use crate::problem::Problem;
 use crate::tests_fn;
 use pc_linalg::{null_right, singular_values};
@@ -484,6 +484,16 @@ fn broken_step(
         .map_err(classify)
 }
 
+/// The tests to look at on the last step of `points`, test t in bit t: all of them, but on
+/// the first step of a run from a special point only those of `Problem::first_step_tests`.
+fn first_step_tests(p: &dyn Problem, start_is_special: bool, points: &[Point]) -> u64 {
+    if start_is_special && points.len() == 2 {
+        p.first_step_tests(&points[0].eigenvalues, &points[1].eigenvalues)
+    } else {
+        u64::MAX
+    }
+}
+
 /// Says that the step to point `k` was taken although it may have left the branch; the
 /// first three such steps of a run are named.
 fn warn_doubt(warnings: &mut Vec<String>, seen: &mut usize, k: usize, opts: &Options) {
@@ -738,21 +748,19 @@ pub(crate) fn run_branch(
                     on_point(&pt);
                 }
                 points.push(pt);
-                let mut found = if start_is_special && points.len() == 2 {
-                    Ok(())
-                } else {
-                    detect_step(
-                        p,
-                        &x,
-                        &v,
-                        l.s * h,
-                        &points,
-                        opts,
-                        cancel,
-                        &mut warnings,
-                        &mut specials,
-                    )
-                };
+                let only = first_step_tests(p, start_is_special, &points);
+                let mut found = detect_tests(
+                    p,
+                    &x,
+                    &v,
+                    l.s * h,
+                    &points,
+                    opts,
+                    cancel,
+                    &mut warnings,
+                    &mut specials,
+                    only,
+                );
                 if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                     match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
                         Ok(false) => {}
@@ -804,21 +812,19 @@ pub(crate) fn run_branch(
                 on_point(&pt);
             }
             points.push(pt);
-            let mut found = if start_is_special && points.len() == 2 {
-                Ok(())
-            } else {
-                detect_step(
-                    p,
-                    &x,
-                    &v,
-                    h,
-                    &points,
-                    opts,
-                    cancel,
-                    &mut warnings,
-                    &mut specials,
-                )
-            };
+            let only = first_step_tests(p, start_is_special, &points);
+            let mut found = detect_tests(
+                p,
+                &x,
+                &v,
+                h,
+                &points,
+                opts,
+                cancel,
+                &mut warnings,
+                &mut specials,
+                only,
+            );
             if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
                 match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
                     Ok(false) => {}

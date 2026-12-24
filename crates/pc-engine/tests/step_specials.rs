@@ -5,7 +5,10 @@
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
-use pc_engine::{Branch, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, build, continue_ep};
+use pc_engine::{
+    Branch, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, Run, RunSpec, RunState, build,
+    continue_ep,
+};
 use pc_ode::{MapLoader, SourceMap, load};
 use std::sync::atomic::AtomicBool;
 
@@ -258,6 +261,34 @@ fn a_torus_point_is_found_beside_a_pair_that_stays_on_the_circle() {
 }
 
 #[test]
+fn the_first_step_after_a_switch_finds_the_next_flip() {
+    // The 8-cycle of the logistic map is born at r = 3.544090359551923 and flips at
+    // r = 3.5644072660954326 (Newton on F^8(x) = x with multiplier -1 in quadruple precision).
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", "par r=2.5\nx(t+1)=r*x*(1-x)\ninit x=0.6\ndone\n");
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let setup = EpSetup::new(0, vec![3.544090359551923], vec![0.8840495454013579]);
+    let mut spec = RunSpec::new(l.expanded, l.info, Evaluator::Jit, setup, opts(2.9, 3.6));
+    spec.iterate = 8;
+    spec.pd_start = true;
+    let run = Run::start(spec);
+    while run.poll().state == RunState::Running {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(run.poll().state, RunState::Done);
+    let got: Vec<(String, f64)> = run
+        .specials(0)
+        .iter()
+        .filter(|s| s.label == "PD")
+        .map(|s| (s.label.clone(), s.point.alpha))
+        .collect();
+    assert!(
+        got.len() == 1 && (got[0].1 - 3.564_407_266_095_433).abs() < 1e-7,
+        "{got:?}"
+    );
+}
+
+#[test]
 fn a_start_on_a_flip_or_torus_point_of_a_map_does_not_report_it_again() {
     let cases = [
         (
@@ -283,6 +314,24 @@ fn a_start_on_a_flip_or_torus_point_of_a_map_does_not_report_it_again() {
         assert!(b.points.len() > 3, "{r0}");
         assert!(flips_and_tori(&b).is_empty(), "{r0}: {:?}", specials(&b));
     }
+}
+
+#[test]
+fn the_first_step_of_a_special_start_of_a_map_finds_a_flip() {
+    // A run from a special start looks for flips on its first step too: the multiplier at
+    // the start, 2 - r = -0.99, is not at -1. The fixed point 1 - 1/r flips at r = 3.
+    let mut m = model("par r=2.5\nx(t+1)=r*x*(1-x)\ndone\n");
+    let mut g = MapAsRoot::new(m.as_mut());
+    let mut setup = EpSetup::new(0, vec![2.99], vec![1.0 - 1.0 / 2.99]);
+    setup.start_is_special = true;
+    let o = Options {
+        h0: 0.05,
+        ..opts(2.9, 3.3)
+    };
+    let b = continue_ep(&mut g, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert!(b.points[1].alpha > 3.0, "{}", b.points[1].alpha);
+    one(&b, "PD", 3.0, "special start");
+    assert_eq!(b.specials[0].index, 1);
 }
 
 #[test]

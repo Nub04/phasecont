@@ -76,6 +76,12 @@ pub struct EpProblem<'a> {
 /// PD or NS point was at least 1e-6 away at one end of its step.
 const SITTING_TOL: f64 = 1e-12;
 
+/// A factor of a PD or NS test of at most this modulus at the start of a run that begins at
+/// a special point may be the factor that vanishes there, so the test is not looked at on the
+/// first step. At a period doubling of F^k the multiplier of F^(2k) is 1 and the factor of PD
+/// is 2; a located PD or NS point keeps its factor far below this.
+const FIRST_STEP_FACTOR: f64 = 1e-4;
+
 /// Names of the codim-2 tests of a fixed point branch of a map.
 const MAP_LABELS: [&str; 2] = ["PD", "NS"];
 
@@ -205,6 +211,22 @@ impl Problem for EpProblem<'_> {
 
     fn may_stay_singular(&self) -> bool {
         true
+    }
+
+    /// PD and NS of a map, each where no factor of its test is near zero at the start but
+    /// those that sit there over the whole step. LP, BP and H stay out.
+    fn first_step_tests(&self, a: &[(f64, f64)], b: &[(f64, f64)]) -> u64 {
+        if !self.map {
+            return 0;
+        }
+        let mut tests = 0;
+        for i in 0..MAP_LABELS.len() {
+            let near = split_factors(map_factors(i, a).into_iter(), FIRST_STEP_FACTOR).0;
+            if near == self.sitting_factors(i, a).min(self.sitting_factors(i, b)) {
+                tests |= 1 << (3 + i);
+            }
+        }
+        tests
     }
 
     fn sitting_sums(&self) -> bool {

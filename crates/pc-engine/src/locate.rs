@@ -443,11 +443,8 @@ fn refine_zero(
     Ok(None)
 }
 
-/// Looks for sign changes of the enabled tests between the last two points of `points`
-/// (points k and k+1, with k = len - 2) and appends the special points found, ordered by
-/// s, to `specials`. `xk`, `v` and `h` describe the step that reached point k+1: the
-/// start, its tangent and the length of the step. Only a cancel or a recursion cap error is
-/// returned as an `Err`; a failed search pushes a warning.
+/// [`detect_tests`] for every test.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn detect_step(
     p: &mut dyn Problem,
@@ -459,6 +456,40 @@ pub(crate) fn detect_step(
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
+) -> Result<(), StopReason> {
+    detect_tests(
+        p,
+        xk,
+        v,
+        h,
+        points,
+        opts,
+        cancel,
+        warnings,
+        specials,
+        u64::MAX,
+    )
+}
+
+/// Looks for sign changes of the tests whose bit is set in `only` (test t in bit t) between
+/// the last two points of `points` (points k and k+1, with k = len - 2) and appends the
+/// special points found, ordered by s, to `specials`. `xk`, `v` and `h` describe the step
+/// that reached point k+1: the start, its tangent and the length of the step. Only a cancel
+/// or a recursion cap error is returned as an `Err`; a failed search pushes a warning. A run
+/// that starts at a special point looks at fewer tests on its first step, and gives the
+/// start point no label there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detect_tests(
+    p: &mut dyn Problem,
+    xk: &[f64],
+    v: &[f64],
+    h: f64,
+    points: &[Point],
+    opts: &Options,
+    cancel: &AtomicBool,
+    warnings: &mut Vec<String>,
+    specials: &mut Vec<SpecialPoint>,
+    only: u64,
 ) -> Result<(), StopReason> {
     // Trials write to a scratch vector; its entries are merged without repeats.
     let mut scratch = Vec::new();
@@ -473,6 +504,7 @@ pub(crate) fn detect_step(
         &mut scratch,
         warnings,
         specials,
+        only,
     );
     for w in scratch {
         if !warnings.contains(&w) {
@@ -494,6 +526,7 @@ fn detect_inner(
     scratch: &mut Vec<String>,
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
+    only: u64,
 ) -> Result<(), StopReason> {
     let k = match points.len().checked_sub(2) {
         Some(k) => k,
@@ -504,6 +537,9 @@ fn detect_inner(
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();
     let n_tests = 3 + pk.codim2.len().min(pk1.codim2.len());
     for t in 0..n_tests {
+        if t < 64 && only & (1 << t) == 0 {
+            continue;
+        }
         let (a, b) = (
             value_at(&pk.tests, &pk.codim2, t),
             value_at(&pk1.tests, &pk1.codim2, t),
@@ -653,7 +689,7 @@ fn detect_inner(
                 // uses. The failed search is no warning then, and the start point gets the
                 // label, as it does for an exact zero. Rounding decides which side of zero
                 // such a value falls on, and only a sign change reaches this arm.
-                None if k == 0 && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
+                None if k == 0 && only == u64::MAX && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
                     if let Some(l) = label(&*p, t, &pk.eigenvalues, without) {
                         found.push((0.0, special(l, 0, pk.clone())));
                     }

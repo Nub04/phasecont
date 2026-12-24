@@ -162,6 +162,15 @@ pub trait Problem {
         false
     }
 
+    /// The tests that are looked at on the first step of a run that starts at a special
+    /// point, test t in bit t, from the eigenvalues at the two ends of that step. A test
+    /// that may be zero at the start must stay out, or the start would be reported again.
+    /// The default is none.
+    #[doc(hidden)]
+    fn first_step_tests(&self, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> u64 {
+        0
+    }
+
     /// The mesh that the unknowns live on, stored with each point; empty for a problem
     /// without one.
     fn mesh(&self) -> Vec<f64> {
