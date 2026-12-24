@@ -29,3 +29,9 @@ opt-level = 2
 
 [profile.dev.package.pc-ensemble]
 opt-level = 2
+
+# The lowering tests expand models up to the limits of the engine. Without optimization they
+# take about three times as long, and the one with a limit of five seconds failed on a slow
+# macOS runner. Overflow checks and debug assertions stay on.
+[profile.dev.package.pc-ir]
+opt-level = 1
