@@ -128,7 +128,7 @@ fn out(text: &str, code: u8) -> ExitCode {
 }
 
 /// Replays a session file and prints the JSON report. Exit code 0 when every run passes, 1
-/// when one does not, 2 when the file is not a version 1 session or its model does not load
+/// when one does not, 2 when the file is not a version 1 or 2 session or its model does not load
 /// or does not match the stored hash.
 fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     let session = match Session::read(file) {

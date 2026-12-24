@@ -220,9 +220,9 @@ options:
   -h, --help  print this help
 
 exit codes: 0 the file holds a run and every run passes, 1 a run does not match
-or cannot be rerun, or the file holds none, 2
-usage error, a file that is not a version 1 session, or a model that does not
-load or does not match its stored hash
+or cannot be rerun, or the file holds none, 2 usage error, a file that is not a
+version 1 or 2 session, or a model that does not load or does not match its
+stored hash
 ";
 
 pub const GPU_HELP: &str = "\
