@@ -114,6 +114,10 @@ classdef Model < handle
                 full = phasecont.internal.absolutePath(file);
                 if ~isfile(full)
                     problem = "The model file """ + full + """ does not exist.";
+                    if contains(file, "=")
+                        problem = problem + " To build a model from equations, " + ...
+                            "use phasecont.Model.fromEquations or phasecont.Model.fromSource.";
+                    end
                     if file == ""
                         problem = "No file name was given. Give the name of an .ode file.";
                     elseif isfolder(full)
@@ -210,6 +214,11 @@ classdef Model < handle
             end
             single = isempty(x) || (isvector(x) && (numel(x) == n || n ~= 1));
             if single
+                if numel(x) ~= n
+                    phasecont.internal.displayError("phasecont:engine:badArg", ...
+                        "x needs %d rows, one per variable (%s), got %d values.", ...
+                        n, strjoin(obj.Variables, ", "), numel(x));
+                end
                 if haveT
                     f = phasecont.internal.gateway("model_rhs", obj.Id, double(x), p, double(t));
                 else
