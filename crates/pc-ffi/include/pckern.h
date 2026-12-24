@@ -79,6 +79,7 @@ extern "C" {
  *    "switch":"BP1"}            ("switch" is optional)
  * A malformed switch label fails in run_start. A well-formed label that does
  * not exist (for example "XY1") is reported by run_poll as PC_ERR_BAD_PROBLEM.
+ * A given "max_newton" in options also caps the Newton solve of the start point.
  *
  * Rows copied by run_copy have "stride" doubles, read from status_json; the
  * stride depends on the problem type. EP rows have stride 3n + 6, in this
@@ -100,6 +101,10 @@ extern "C" {
  * "specials" appear once the branch has stopped. "stop" is null for the last
  * branch while the run is running. Otherwise it is "MaxSteps", "Bounds",
  * "StepTooSmall", "Singular", "Cancelled" or "Error".
+ * A branch with stop "Error" has "the run stopped: <reason>" in its warnings,
+ * unless a warning already gives the reason. The warnings of the first branch
+ * also name the keys that problem_json gives more than once and, for an IVP or
+ * ITER run, "bpc" and "switch_direction", which the run ignores.
  */
 
 typedef struct pc_api_v1_t {
