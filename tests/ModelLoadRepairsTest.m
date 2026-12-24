@@ -202,6 +202,19 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:model:badOption", "no extension");
         end
 
+        function aCharacterAboveTheFirstPlaneIsKept(testCase)
+            bytes = [uint8('# ') uint8([240 159 152 128 10]) ...
+                uint8(['x''=-x' newline 'init x=1' newline 'done' newline])];
+            f = testCase.write("emoji.ode", bytes);
+            m = phasecont.Model(f);
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(unicode2native(char(m.Source), "UTF-8"), bytes);
+            twin = phasecont.Model.fromSource( ...
+                phasecont.internal.readText(f, KeepBom = true));
+            testCase.addTeardown(@() delete(twin));
+            testCase.verifyEqual(m.SourceSha256, twin.SourceSha256);
+        end
+
     end
 end
 

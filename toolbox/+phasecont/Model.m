@@ -116,7 +116,9 @@ classdef Model < handle
                     phasecont.internal.displayError("phasecont:model:fileNotFound", "%s", ...
                         problem);
                 end
-                text = string(fileread(full, Encoding = "UTF-8"));
+                % fileread changes characters above U+FFFF, and with them
+                % the hash of the text.
+                text = phasecont.internal.readText(full, KeepBom = true);
             else
                 full = file;
                 text = options.Source;

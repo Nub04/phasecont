@@ -132,7 +132,7 @@ else
         S = phasecont.internal.sessionCodec.readFile(full);
         text = string(S.Model.Source);
     else
-        text = string(fileread(full, Encoding = "UTF-8"));
+        text = phasecont.internal.readText(full, KeepBom = true);
     end
 end
 
