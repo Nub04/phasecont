@@ -434,7 +434,8 @@ impl<'a> CycleProblem<'a> {
     }
 
     /// The normal form coefficient of `kind` at x: b, c or Re d (SPEC §8a). The orbit and T
-    /// are those of x, and the parameters of the `Extra::Param`s are read from it.
+    /// are those of x, and the parameters of the `Extra::Param`s are read from it. On an NS
+    /// curve x holds kappa after a1, which gives the angle of the critical pair.
     pub(super) fn coefficient(
         &mut self,
         kind: CycleBifurcation,
@@ -442,12 +443,14 @@ impl<'a> CycleProblem<'a> {
     ) -> Result<f64, EngineError> {
         let period = self.read_extras(x);
         let k = self.profile_len();
+        let kappa = matches!(kind, CycleBifurcation::Ns).then(|| x[k + 2]);
         let nf = normal_form(
             self.model,
             kind,
             &self.p,
             &x[..k],
             period,
+            kappa,
             &self.mesh,
             self.basis.m(),
         )?;

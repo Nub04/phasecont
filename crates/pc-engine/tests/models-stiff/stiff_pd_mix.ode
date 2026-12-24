@@ -1,0 +1,21 @@
+# The flip of cyc_pd written in coordinates that mix a fast direction s' = -k s into every
+# state: x_i = y_i - c_i s. The coefficient stays c = -1/pi, but the adjoint functions have
+# a part along s. Own test model.
+par beta=0.2,k=5
+x1=w1-s
+y1=w2-0.7*s
+x2=w3-0.3*s
+y2=w4-0.9*s
+Om=2
+r2=x2^2+y2^2
+f1=beta*x1-Om*y1-(x1^2+y1^2)*x1
+g1=beta*y1+Om*x1-(x1^2+y1^2)*y1
+f2=-0.5*x2-0.5*Om*y2+(x1*x2+y1*y2)-r2*x2
+g2=-0.5*y2+0.5*Om*x2+(y1*x2-x1*y2)-r2*y2
+w1'=f1-k*s
+w2'=g1-0.7*k*s
+w3'=f2-0.3*k*s
+w4'=g2-0.9*k*s
+s'=-k*s
+init w1=0.45,w2=0,w3=0,w4=0,s=0
+done

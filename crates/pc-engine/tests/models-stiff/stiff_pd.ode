@@ -1,0 +1,13 @@
+# The flip of cyc_pd with a filter f' = k (x2 - f) that does not feed back. The flip stays
+# at beta = 1/4. The eigenfunction gains a filter part, so with int <v, v> = 1 the
+# coefficient is c = -1 / (pi (1 + k^2 / (2 k^2 + 2))). Own test model.
+par beta=0.2,k=5
+Om=2
+r2=x2^2+y2^2
+x1'=beta*x1-Om*y1-(x1^2+y1^2)*x1
+y1'=beta*y1+Om*x1-(x1^2+y1^2)*y1
+x2'=-0.5*x2-0.5*Om*y2+(x1*x2+y1*y2)-r2*x2
+y2'=-0.5*y2+0.5*Om*x2+(y1*x2-x1*y2)-r2*y2
+f'=k*(x2-f)
+init x1=0.45,y1=0,x2=0,y2=0,f=0
+done
