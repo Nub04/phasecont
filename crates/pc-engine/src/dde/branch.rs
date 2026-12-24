@@ -24,6 +24,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// floor follows the time scale of the model, as the Hopf and Lyapunov floors do). When the
 /// linearization fails the floor is `OMEGA_MIN` itself.
 const OMEGA_MIN: f64 = 1e-8;
+/// The same floor in a step that has an `LP` or a `BP`. Two roots that are both zero there come
+/// out of the root finder apart by about the square root of the rounding error, so a pair below
+/// this floor is that double root and not a crossing.
+const DOUBLE_ZERO_OMEGA_MIN: f64 = 1e-5;
 /// A bracket is at most this fraction of the step length wide.
 const REL_WIDTH: f64 = 1e-12;
 /// Halvings of one bracket.
@@ -216,17 +220,17 @@ impl Ctx<'_> {
         Ok(set)
     }
 
-    /// The imaginary part below which a crossing at `x = (u, alpha)` counts as real.
-    /// A recursion cap error is returned, as by the other evaluations of this pass (SPEC 8af-5);
-    /// any other error gives the constant floor.
-    fn omega_floor(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+    /// The size of the linearization at `x = (u, alpha)`, which scales the floors under the
+    /// frequency of a crossing; 1 where it is zero or the linearization fails.
+    /// A recursion cap error is returned, as by the other evaluations of this pass (SPEC 8af-5).
+    fn omega_scale(&mut self, x: &[f64]) -> Result<f64, EngineError> {
         let n = x.len() - 1;
         let mut p = self.setup.params.clone();
         p[self.setup.free] = x[n];
         match linearize(self.m, &x[..n], &p).map(|lin| matrix_size(&lin)) {
-            Ok(size) if size > 0.0 => Ok(OMEGA_MIN * size),
+            Ok(size) if size > 0.0 => Ok(size),
             Err(e) if e.is_call_limit() => Err(e),
-            _ => Ok(OMEGA_MIN),
+            _ => Ok(1.0),
         }
     }
 
@@ -526,6 +530,7 @@ pub fn continue_equilibrium(
                 && (s.point.alpha - xk[s.point.u.len()]).abs() <= near
         });
         let mut real_unexplained = false;
+        let mut double_zero = None;
         for b in &bis.brackets {
             // The roots at the end with the larger count.
             let h_end = if b.n_hi > b.n_lo { b.hi } else { b.lo };
@@ -561,7 +566,10 @@ pub fn continue_equilibrium(
                 continue;
             }
             let lead = leading_positive(&set);
-            let floor = ctx.omega_floor(&x_end)?;
+            // A fold or a branch point lies in this step or at its start.
+            let at_fold = explained || (at_start && b.lo <= near);
+            let size = ctx.omega_scale(&x_end)?;
+            let floor = size * if at_fold { DOUBLE_ZERO_OMEGA_MIN } else { OMEGA_MIN };
             match lead {
                 Some(r) if r.im.abs() > floor => {
                     let n = x_end.len() - 1;
@@ -580,11 +588,21 @@ pub fn continue_equilibrium(
                     ));
                 }
                 _ => {
-                    if !explained && !(at_start && b.lo <= near) {
+                    if !at_fold {
                         real_unexplained = true;
+                    } else if let Some(r) = lead.filter(|r| r.im.abs() > OMEGA_MIN * size) {
+                        double_zero = Some(r.im.abs());
                     }
                 }
             }
+        }
+        if let Some(w) = double_zero {
+            warnings.push(format!(
+                "between points {k} and {} two roots are zero together at the fold or branch \
+                 point, a double zero root as at a Bogdanov-Takens point; they come out as a \
+                 pair with the imaginary part {w:.1e}, which is not reported as H",
+                k + 1
+            ));
         }
         if real_unexplained {
             warnings.push(format!(
