@@ -589,14 +589,9 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
-            try
-                st.openModel(m);
-                testCase.verifyFail("a one-variable delay model opened");
-            catch err
-                testCase.verifyEqual(string(err.identifier), "phasecont:app:needTwoStates");
-                testCase.verifySubstring(string(err.message), ...
-                    "does not support delay models with one variable");
-            end
+            st.openModel(m);
+            testCase.verifySubstring(st.Status, "has no phase plane");
+            testCase.verifyNotEmpty(st.Runner);
         end
 
         function theHintOfAMapNamesAMapEquation(testCase)

@@ -255,5 +255,70 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifySubstring(strjoin(q.Notes, " "), "sliders, maxSteps, clickMode");
         end
 
+        % ---- a delay model with one variable ----
+
+        function aDelayModelWithOneVariableOpens(testCase)
+            [p, st] = testCase.shown("par a=1" + newline + "x'=-a*delay(x,1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            testCase.verifyNotEmpty(st.Runner);
+            testCase.verifySubstring(st.Status, "Run tab");
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-delay-note"), 1);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-field"));
+            p.Axes.ButtonDownFcn(p.Axes, struct());
+            testCase.verifyEmpty(p.Items);
+            p.fitWindow();
+            p.setParameter("a", 2);
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-delay-note"), 1);
+            testCase.choose(st, "Time");
+            testCase.choose(st, "2D");
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            testCase.verifyNumElements(findobj(fig, "Tag", "pc-delay-note"), 1);
+        end
+
+        function theRunTabFindsTheHopfPointOfAOneVariableDelayModel(testCase)
+            [~, st] = testCase.shown("par a=1" + newline + "x'=-a*delay(x,1)" + newline ...
+                + "done" + newline);
+            r = st.Runner;
+            r.setState(0);
+            r.setType("EP");
+            r.setRoots(6, -3);
+            r.setBounds([0.5 2.5]);
+            r.start();
+            t0 = tic;
+            while r.Busy && toc(t0) < 90
+                pause(0.05);
+            end
+            testCase.assertFalse(r.Busy);
+            testCase.assertNotEmpty(r.Branches);
+            s = r.Branches{end}.Specials;
+            h = s(arrayfun(@(q) q.Label == "H", s));
+            testCase.assertNotEmpty(h);
+            testCase.verifyEqual(h(1).P(1), pi / 2, AbsTol = 1e-4);
+            testCase.verifyNotEmpty(findobj(st.Figure, "Tag", "pc-diagram-stable"));
+            % A click on the point moves the parameter and draws no plane.
+            r.pickSpecial(numel(r.Branches), 1);
+            testCase.verifyNumElements(findobj(st.Plane.Axes, "Tag", "pc-delay-note"), 1);
+            testCase.verifyEmpty(findobj(st.Plane.Axes, "Tag", "pc-moved-state"));
+            % The session opens again with the diagram.
+            st.saveSession(testCase.file("delay"));
+            other = testCase.window();
+            other.openSession(testCase.file("delay"));
+            testCase.verifyNotEmpty(other.Runner.Branches);
+        end
+
+        function anEditBetweenADelayModelAndItsOdeKeepsTheWindow(testCase)
+            [p, st] = testCase.opened("x'=-x" + newline + "init x=1" + newline + "done" + newline);
+            testCase.verifyNotEmpty(p.Items);
+            p = st.openEdited(testCase.model("x'=-delay(x,1)" + newline + "init x=1" + newline ...
+                + "done" + newline), false);
+            testCase.verifySubstring(p.Status, "Run tab");
+            testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-delay-note"), 1);
+            p = st.openEdited(testCase.model("x'=-2*x" + newline + "init x=1" + newline ...
+                + "done" + newline), false);
+            testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-delay-note"));
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-line-graph"));
+        end
+
     end
 end

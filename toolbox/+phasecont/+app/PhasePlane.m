@@ -7,7 +7,8 @@ classdef PhasePlane < handle
     %   app = phasecont.app.PhasePlane("diagram.pcsession.json")
     %
     % M is a phasecont.Model: an ODE (one variable gives the phase line
-    % below), or a map (see the map views below). A session file is
+    % below; a delay model with one variable gets an empty plane and is
+    % used from the Run tab), or a map (see the map views below). A session file is
     % loaded with phasecont.Session.load and its trajectories and
     % equilibria are drawn. A click in the plot starts a run from that
     % point (the other variables take the slice values): Click mode
@@ -313,7 +314,8 @@ classdef PhasePlane < handle
         OptionPair (1,2) double = [1 2]
         FieldOn (1,1) logical = false
         NullclinesOn (1,1) logical = false
-        % "ode", "line" (an ODE with one variable), "map" or "cobweb", from
+        % "ode", "line" (an ODE with one variable), "delay" (a delay model
+        % with one variable, drawn as an empty plane), "map" or "cobweb", from
         % the model (SPEC 8z).
         View (1,1) string = "ode"
         % True while the axes are set up for the 3D view.
@@ -369,6 +371,8 @@ classdef PhasePlane < handle
         AutoGrid = 25
         AutoGrid3 = 9
         NoZ = "(none)"
+        DelayViewText = "A delay model with one variable has no phase plane. " ...
+            + "In the Run tab, type State, Roots N and ReMin, then press Start."
         ThreeDNote = "3D view: the nullclines are off. Drag to rotate; a click starts a run on the plane z = its slice value."
         NullclineGrid = 101
         % The nullclines of the x and of the y axis variable: their colors
@@ -600,8 +604,7 @@ classdef PhasePlane < handle
             if ~isempty(items)
                 app.setStatus(app.describeLoaded());
             elseif m.IsDelay
-                app.setStatus("A delay model: the plane draws no arrows, nullclines, " ...
-                    + "equilibria or runs for it. Start runs in the Run tab.");
+                app.setStatus(app.delayText());
             elseif m.IsMap && isempty(app.runTime())
                 app.setStatus("Give N, then click in the plot.");
             else
@@ -1687,7 +1690,7 @@ classdef PhasePlane < handle
             % "(x, y)" or "(x, y, z)" of the plotted variables of the
             % state U, at 6 significant digits for a point and 4 for a start.
             idx = app.plottedIndices();
-            if app.View == "line"
+            if app.View == "line" || app.View == "delay"
                 text = app.Model.Variables(idx) + " = " + compose(fmt, u(idx));
                 return
             end
@@ -1800,7 +1803,10 @@ classdef PhasePlane < handle
                 return
             end
             parts = strings(1, 0);
-            if app.View == "cobweb"
+            if app.View == "delay"
+                parts = "A delay model: start runs in the Run tab.";
+                return
+            elseif app.View == "cobweb"
                 parts = ["graph of the map and the diagonal" "click to start iterating"];
                 if isempty(app.runTime())
                     parts(2) = "give N, then " + parts(2);
@@ -2174,7 +2180,7 @@ classdef PhasePlane < handle
         function x0 = startState(app, x, y, z)
             % The full start state of a click: the point gives the plotted
             % variables, the others come from the start values.
-            if app.View == "line"
+            if app.View == "line" || app.View == "delay"
                 x0 = x;
                 return
             end
@@ -2490,6 +2496,16 @@ classdef PhasePlane < handle
         end
 
         % ---- the side column ----
+
+        function text = delayText(app)
+            % What the status says of a delay model.
+            if app.View == "delay"
+                text = app.DelayViewText;
+            else
+                text = "A delay model: the plane draws no arrows, nullclines, " ...
+                    + "equilibria or runs for it. Start runs in the Run tab.";
+            end
+        end
 
         function takeSessionRows(app)
             % The slider rows of the session file that was just read.
@@ -2859,7 +2875,7 @@ classdef PhasePlane < handle
             % they follow a change of axes and of theme.
             ax = app.Axes;
             delete(findobj(ax, "-regexp", "Tag", "^pc-moved-(state|cycle)$"));
-            if isempty(app.Moved)
+            if isempty(app.Moved) || app.View == "delay"
                 return
             end
             color = [0.80 0.20 0.65];
@@ -3389,7 +3405,7 @@ classdef PhasePlane < handle
                     error("phasecont:app:mapModel", ...
                         "The cobweb view has no guide grid. " + cobwebOnlyText());
                 end
-                if app.View == "line"
+                if app.View == "line" || app.View == "delay"
                     error("phasecont:app:needTwoStates", "A guide grid needs two variables.");
                 end
                 if grid ~= "polar" && (app.Model.IsMap || numel(app.Model.Variables) < 3)
@@ -3941,8 +3957,15 @@ classdef PhasePlane < handle
             ax = app.Axes;
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
-            xlabel(ax, app.axisLabel(1), Interpreter = "none");
-            if app.View == "cobweb"
+            if app.View == "delay"
+                % An empty plane: no axis names a variable.
+                xlabel(ax, "");
+            else
+                xlabel(ax, app.axisLabel(1), Interpreter = "none");
+            end
+            if app.View == "delay"
+                ylabel(ax, "");
+            elseif app.View == "cobweb"
                 ylabel(ax, app.Model.Variables(1) + "(n+1)", Interpreter = "none");
             elseif app.View == "line"
                 ylabel(ax, app.Model.Variables(1) + "'", Interpreter = "none");
@@ -4024,6 +4047,9 @@ classdef PhasePlane < handle
         end
 
         function drawItemBody(app, it)
+            if app.View == "delay"
+                return
+            end
             ax = app.Axes;
             if isa(it, "phasecont.Trajectory") && app.View == "cobweb"
                 % The staircase and the start marker, styled as
@@ -4145,7 +4171,7 @@ classdef PhasePlane < handle
 
         function tf = oneAxis(app)
             % True for the views with one variable, on the x axis.
-            tf = app.View == "cobweb" || app.View == "line";
+            tf = any(app.View == ["cobweb" "line" "delay"]);
         end
 
         function idx = offAxes(app)
@@ -4167,7 +4193,7 @@ classdef PhasePlane < handle
         function idx = plottedIndices(app)
             % The variables on the axes: x and y, and z in the 3D view; the
             % one variable of the phase line.
-            if app.View == "line"
+            if app.View == "line" || app.View == "delay"
                 idx = app.XIndex;
                 return
             end
@@ -4181,7 +4207,7 @@ classdef PhasePlane < handle
             % The plotted coordinates of the state U as a cell, for
             % line(ax, c{:}): {x, y} or, in the 3D view, {x, y, z}.
             idx = app.plottedIndices();
-            if app.View == "line"
+            if app.View == "line" || app.View == "delay"
                 c = {u(idx), 0};
                 return
             end
@@ -4207,9 +4233,16 @@ classdef PhasePlane < handle
             ax.XLim = app.Window(1:2);
             ax.YLim = app.Window(3:4);
             app.applyAspect();
-            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|line-graph|line-zero|grid)$"));
+            delete(findobj(ax, "-regexp", "Tag", "^pc-(field|field-head|nullcline|cobweb-graph|cobweb-diagonal|line-graph|line-zero|grid|delay-note)$"));
             if ~isempty(ax.Legend)
                 legend(ax, "off");
+            end
+            if app.View == "delay"
+                text(ax, 0.5, 0.5, ["A delay model with one variable has no phase plane."; ...
+                    "In the Run tab, type State, Roots N and ReMin, then press Start."], ...
+                    Units = "normalized", HorizontalAlignment = "center", ...
+                    Interpreter = "none", Tag = "pc-delay-note", PickableParts = "none");
+                return
             end
             app.drawGuide();
             if app.View == "cobweb"
@@ -5130,7 +5163,7 @@ classdef PhasePlane < handle
             % state that moveTo marked, else "". RunPanel writes its own
             % status after moveTo and adds it.
             note = "";
-            if isempty(app.Moved)
+            if isempty(app.Moved) || app.View == "delay"
                 return
             end
             Q = app.axisRows(app.Moved.U(:).');
@@ -5222,8 +5255,7 @@ classdef PhasePlane < handle
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             m = app.Model;
             if m.IsDelay
-                app.setStatus("A delay model: the plane draws no arrows, nullclines, " ...
-                    + "equilibria or runs for it. Start runs in the Run tab.");
+                app.setStatus(app.delayText());
                 return
             end
             said = strings(1, 0);
@@ -5485,7 +5517,8 @@ classdef PhasePlane < handle
             % The list of the Time tab, filled or not, takes the choice.
             app.Times.choose(s.TimeNames);
             app.Sliders.setRows(s.Rows);
-            if s.Tab == "Time"
+            % A one-variable delay model has no time plot to stay on.
+            if s.Tab == "Time" && app.View ~= "delay"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;
                 app.Times.show();
             else
@@ -5522,8 +5555,7 @@ classdef PhasePlane < handle
             app.redrawItems();
             app.setStatus(app.Status + app.rerunText(res));
             if m.IsDelay
-                app.setStatus(app.Status + " A delay model: the plane draws no arrows, " ...
-                    + "nullclines, equilibria or runs for it. Start runs in the Run tab.");
+                app.setStatus(app.Status + " " + app.delayText());
             end
             if bitand(app.Marks, app.PendingBit) ~= 0 ...
                     && (isempty(app.Items) || bitand(app.Marks, app.DroppedBit) ~= 0)
@@ -6076,6 +6108,10 @@ classdef PhasePlane < handle
             % to the runs and equilibria on screen with a margin of 5% (the
             % button Fit). A run that stopped early counts only until it
             % leaves a box ten times as wide as the present window.
+            if app.View == "delay"
+                app.setStatus(app.DelayViewText);
+                return
+            end
             P = app.shownPoints(false);
             % The state that a diagram click marked, and its cycle. The
             % opening window does not count them (shownPoints).
@@ -6315,6 +6351,9 @@ classdef PhasePlane < handle
         end
 
         function onClick(app)
+            if app.View == "delay"
+                return
+            end
             cp = app.Axes.CurrentPoint;
             if app.ZIndex > 0
                 % A press in the 3D view may start a rotation. Remember the
@@ -7130,7 +7169,7 @@ end
 end
 
 function view = viewFor(m)
-% The view the app shows for the model M: "ode", "map" or "cobweb"
+% The view the app shows for the model M: "ode", "line", "delay", "map" or "cobweb"
 % (SPEC 8z). Raises the refusal for a model the app cannot show.
 n = numel(m.Variables);
 if m.IsMap
@@ -7147,8 +7186,9 @@ if m.IsMap
 end
 if n < 2
     if m.IsDelay
-        error("phasecont:app:needTwoStates", ...
-            "The plane does not support delay models with one variable.");
+        % Nothing to draw: the model is used from the Run tab.
+        view = "delay";
+        return
     end
     view = "line";
     return
