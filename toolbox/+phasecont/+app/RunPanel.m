@@ -74,6 +74,8 @@ classdef RunPanel < handle
     %   reports (BT, CP, ZH, GH, HH, LPPD, R1 to R4, and so on) and the
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
+    %   Only a plain left click picks: a drag, a right click or a double
+    %   click does nothing, and a click on a label is a click on its point.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
     %   names the others that changed), sets the slice to its state and marks
@@ -940,6 +942,25 @@ classdef RunPanel < handle
             end
         end
 
+        function releaseDiagram(obj, pixel)
+            % The release after a left press on the diagram: a click when
+            % the pointer stayed within 4 pixels, else nothing.
+            fig = ancestor(obj.Ui.Axes, "figure");
+            fig.WindowButtonUpFcn = [];
+            c = obj.Click;
+            obj.Click = [];
+            if isempty(c)
+                return
+            end
+            if nargin < 2
+                pixel = pointerPixel(fig);
+            end
+            if norm(pixel - c.Pixel) <= 4
+                at = obj.labelAnchor(c.Point);
+                obj.clickDiagram(at(1), at(2));
+            end
+        end
+
         function why = noStart(obj)
             % Why no run can start on this model, or "": the text of the
             % Start button's tooltip and of the status line.
@@ -1645,6 +1666,18 @@ classdef RunPanel < handle
                 end
             end
             obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
+        end
+
+        function at = labelAnchor(obj, at)
+            % The point of the label of a special point that holds AT, else
+            % AT: a click on a label is a click on its point.
+            for t = findobj(obj.Ui.Axes, "Tag", "pc-diagram-label").'
+                e = t.Extent;
+                if at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
+                    at = t.UserData(1:2);
+                    return
+                end
+            end
         end
 
         function showWarnings(obj)
@@ -2881,12 +2914,19 @@ classdef RunPanel < handle
         % ---- clicks ----
 
         function onAxesClick(obj, ev)
-            if isprop(ev, "IntersectionPoint")
+            % A plain left press; releaseDiagram decides whether it was a
+            % click. A right, middle or double click does nothing.
+            fig = ancestor(obj.Ui.Axes, "figure");
+            if string(fig.SelectionType) ~= "normal"
+                return
+            end
+            if isprop(ev, "IntersectionPoint") || isfield(ev, "IntersectionPoint")
                 p = ev.IntersectionPoint;
             else
                 p = obj.Ui.Axes.CurrentPoint(1, :);
             end
-            obj.clickDiagram(p(1), p(2));
+            obj.Click = struct("Point", p(1:2), "Pixel", pointerPixel(fig));
+            fig.WindowButtonUpFcn = @(~, ~) releaseOn(obj);
         end
 
         function [sx, sy] = pixelScale(obj)
@@ -3312,6 +3352,18 @@ switch type
     otherwise
         style = ":";
 end
+end
+
+function releaseOn(panel)
+% The release after a press on the diagram, unless the panel is gone.
+if isvalid(panel)
+    panel.releaseDiagram();
+end
+end
+
+function p = pointerPixel(fig)
+% The pointer position in the figure FIG, in pixels.
+p = double(fig.CurrentPoint(1, 1:2));
 end
 
 function args = dropPair(args, name)

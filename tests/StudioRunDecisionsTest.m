@@ -350,6 +350,50 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(tabs.Layout.Column, 1);
         end
 
+        % ---- clicks ----
+
+        function aClickOnALabelIsAClickOnItsPoint(testCase)
+            st = testCase.hopfDiagram();
+            testCase.resize(st, 1400, 850);
+            st.show("Diagram");
+            drawnow;
+            r = st.Runner;
+            t = findobj(st.Figure, "Tag", "pc-diagram-label", "String", "H");
+            t = t(1);
+            e = t.Extent;
+            ax = t.Parent;
+            st.Figure.SelectionType = "normal";
+            ax.ButtonDownFcn(ax, struct("IntersectionPoint", [e(1) + 0.8 * e(3), e(2) + 0.8 * e(4), 0]));
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEqual(r.Type, "LC", st.Status);
+            testCase.verifyEmpty(st.Figure.WindowButtonUpFcn);
+        end
+
+        function onlyAPlainLeftClickPicks(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            br = r.Branches{1};
+            p = st.Plane.Params(1);
+            k = size(br.Alpha, 1);
+            ax = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            ax = ax(1).Parent;
+            at = struct("IntersectionPoint", [br.Alpha(k), br.U(k, 1), 0]);
+            for kind = ["alt" "extend" "open"]
+                st.Figure.SelectionType = kind;
+                ax.ButtonDownFcn(ax, at);
+                testCase.verifyEmpty(st.Figure.WindowButtonUpFcn, kind);
+            end
+            testCase.verifyEqual(st.Plane.Params(1), p);
+            % A drag: the release is elsewhere.
+            st.Figure.SelectionType = "normal";
+            ax.ButtonDownFcn(ax, at);
+            r.releaseDiagram(st.Figure.CurrentPoint(1, 1:2) + [40 0]);
+            testCase.verifyEqual(st.Plane.Params(1), p);
+            ax.ButtonDownFcn(ax, at);
+            st.Figure.WindowButtonUpFcn(st.Figure, struct());
+            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k));
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
