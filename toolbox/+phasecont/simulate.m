@@ -10,7 +10,9 @@ function tr = simulate(m, x0, tspan, options)
 %   The solver is the Dormand-Prince 5(4) pair with step size control. It
 %   returns one row per accepted step, so a plot of TR.X is as smooth as the
 %   steps are short; Hmax caps the step length. A model that uses the time t
-%   is integrated with t running from T0 to T1.
+%   is integrated with t running from T0 to T1, and unless Hmax is given no
+%   step is longer than |T1-T0|/2000, so that a short pulse is not stepped
+%   over.
 %
 %   TR = phasecont.simulate(M, X0, [0 50], Params = struct("I", 80)) changes
 %   the named parameters, or sets them all when Params is a vector.
@@ -21,7 +23,8 @@ function tr = simulate(m, x0, tspan, options)
 %     RelTol    relative error tolerance, positive (default 1e-8)
 %     AbsTol    absolute error tolerance, positive (default 1e-10)
 %     MaxSteps  most accepted steps, a positive integer (default 100000)
-%     Hmax      largest step length, positive; Inf means no cap (default)
+%     Hmax      largest step length, positive; Inf means no cap. The default
+%               is no cap, and |T1-T0|/2000 for a model that uses t
 %     Thin      tolerance tol with 0 < tol < 1 that keeps fewer rows;
 %               empty keeps every row (default). See below.
 %
@@ -96,7 +99,7 @@ else
     [u0, p] = startValues(m, x0, options.Params);
     type = "IVP";
     thin = thinOption(options.Thin);
-    problem = ivpProblem(tspan, options, auxKey(m), thin);
+    problem = ivpProblem(tspan, options, auxKey(m), thin, ~m.Autonomous);
 end
 
 n = numel(m.Variables);
@@ -149,8 +152,9 @@ if any(ismember(lower(m.Only), lower(m.AuxNames)))
 end
 end
 
-function problem = ivpProblem(tspan, options, aux, thin)
-% The IVP problem JSON, with an options entry for each option given. The
+function problem = ivpProblem(tspan, options, aux, thin, forced)
+% The IVP problem JSON, with an options entry for each option given. A model
+% that uses t (FORCED) and no Hmax gets the step cap |t1 - t0|/2000. The
 % thin key comes last, as ,"thin":<tol>,"thin_rule":2, so that continuation
 % can take it out again by an exact match (thinKey, thinRuleKey).
 import phasecont.internal.num2json
@@ -158,7 +162,13 @@ parts = strings(1, 0);
 parts(end+1) = numberOption("rtol", options.RelTol, "RelTol", false);
 parts(end+1) = numberOption("atol", options.AbsTol, "AbsTol", false);
 parts(end+1) = numberOption("max_steps", options.MaxSteps, "MaxSteps", true);
-if ~isempty(options.Hmax)
+if isempty(options.Hmax)
+    % The solver steps over a pulse that lies between two of its stages.
+    h = abs(tspan(2) - tspan(1)) / 2000;
+    if forced && h > 0 && isfinite(h)
+        parts(end+1) = """hmax"":" + num2json(h);
+    end
+else
     h = options.Hmax;
     if ~(isnumeric(h) && isreal(h) && isscalar(h) && h > 0 && ~isnan(h))
         error("phasecont:model:badOption", "Hmax must be positive or Inf.");

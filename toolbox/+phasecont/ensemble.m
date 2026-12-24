@@ -61,7 +61,9 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Device      index of the device within its backend, counting from 0, as
 %                 in phasecont.gpuDevices (default 0). Not with "auto".
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
-%                 cap (default)
+%                 cap. The default is no cap, and for a model that uses t
+%                 (TSPAN(end) - TSPAN(1))/2000, so that a short pulse is not
+%                 stepped over, as in phasecont.simulate
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
 %                 Status "maxSteps"
@@ -173,6 +175,14 @@ elseif ~spanOk
         "TSPAN must be [t0 t1] or [t0 s1 ... t1]: finite, real and increasing.");
 end
 tspan = double(tspan(:)).';
+if method == "dp5" && isempty(options.Hmax) && ~m.Autonomous
+    % The solver steps over a pulse that lies between two of its stages.
+    % The same cap as simulate, so that a member still equals its run.
+    h = (tspan(end) - tspan(1)) / 2000;
+    if h > 0 && isfinite(h)
+        options.Hmax = h;
+    end
+end
 
 if isMap
     % One iterate per unit of time, so the cap never stops a map run.

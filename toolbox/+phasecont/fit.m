@@ -74,6 +74,10 @@ function r = fit(m, x0, P, t, Y, options)
 %   phasecont:ensemble:memberStopped is off while the fit runs. Ctrl+C
 %   cancels the run. A map (M.IsMap) is refused with phasecont:fit:mapModel.
 %
+%   With Rtol and Atol a model that uses t takes steps of at most
+%   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
+%   option: MaxSteps is the number of steps.
+%
 %   See also phasecont.ensemble, phasecont.FitResult, phasecont.simulate.
 arguments
     m (1,1) phasecont.Model
