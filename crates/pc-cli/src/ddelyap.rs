@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::ddeeq::{BAD_PROBLEM, check_keys, engine_error, load_dde, number, required, to_stderr};
 use crate::ddehopf::named_numbers;
 use crate::out;
+use pckern::json::problem::with_name_kind;
 
 /// What the problem file says.
 #[derive(Debug)]
@@ -71,7 +72,12 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
             .position(|p| p.to_lowercase() == key)
         {
             Some(i) => params[i] = *value,
-            None => return bad(format!("params: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("params: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     let n = ir.n();

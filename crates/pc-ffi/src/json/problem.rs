@@ -15,7 +15,7 @@ use pc_engine::{
 };
 use pc_engine::{DdeFloquetOptions, DdeHopfExtras, DdeMeshAdapt};
 use pc_ir::IrModel;
-use pc_ode::ModelKind;
+use pc_ode::{ModelKind, Symbol, SymbolKind};
 use serde_json::{Map, Value};
 
 /// What a run follows: an equilibrium branch, the curve of fold (LP) or Hopf points of two
@@ -585,6 +585,32 @@ fn param_index(ir: &IrModel, name: &str) -> Option<usize> {
     ir.param_names[..ir.n_user_params]
         .iter()
         .position(|p| p.to_lowercase() == key)
+}
+
+/// The message `msg`, which ends with a quoted name that is not a parameter, with what the
+/// model declares that name as. A name the model does not have leaves it as it was.
+pub fn with_name_kind(mut msg: String, symbols: &[Symbol]) -> String {
+    let name = msg
+        .strip_suffix('"')
+        .and_then(|m| m.rsplit_once('"'))
+        .map(|(_, name)| name.to_lowercase());
+    let Some(s) = name.and_then(|n| symbols.iter().find(|s| s.name.text.to_lowercase() == n))
+    else {
+        return msg;
+    };
+    let what = match s.kind {
+        SymbolKind::Parameter => return msg,
+        SymbolKind::State(_) => "a state: its value is what a run computes",
+        SymbolKind::Number => "a number, which is fixed when the model loads: declare it with par",
+        SymbolKind::Derived => "a derived parameter: free or set a parameter it is computed from",
+        SymbolKind::Fixed => "a fixed quantity: free or set a parameter that its formula uses",
+        SymbolKind::Aux => "an aux quantity, which is output only",
+        SymbolKind::Function { .. } => "a function",
+        SymbolKind::Table => "a table",
+        SymbolKind::Wiener => "a Wiener variable",
+    };
+    msg.push_str(&format!("; {} is {what}", s.name.text));
+    msg
 }
 
 /// A label followed by a 1-based ordinal, for example `BP1`: the form that

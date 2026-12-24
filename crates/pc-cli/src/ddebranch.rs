@@ -14,7 +14,7 @@ use pc_engine::{
     DdeBranch, EngineError, EpSetup, Evaluator, Options, RootOptions, StopReason, build_dde,
     dde_continue_equilibrium,
 };
-use pckern::json::problem::parse_options;
+use pckern::json::problem::{parse_options, with_name_kind};
 use serde_json::{Map, Value, json};
 
 use crate::cont::stop_name;
@@ -78,13 +78,18 @@ pub fn dde_branch(problem_file: &Path) -> ExitCode {
     for (name, value) in &problem.params {
         match find(name) {
             Some(i) => params[i] = *value,
-            None => return bad(format!("params: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("params: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     let Some(free) = find(&problem.free) else {
-        return bad(format!(
-            "free: the model has no parameter \"{}\"",
-            problem.free
+        return bad(with_name_kind(
+            format!("free: the model has no parameter \"{}\"", problem.free),
+            &loaded.info.symbols,
         ));
     };
     let n = ir.n();

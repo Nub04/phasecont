@@ -404,6 +404,11 @@ impl ModelHandle {
         Ok(Arc::clone(self.interp.get().expect("set above")))
     }
 
+    /// The declared names of the model, from the text parsed again: for an error message.
+    pub fn symbols(&self) -> Result<Vec<pc_ode::Symbol>> {
+        reparse(Arc::clone(&self.text), |_, info| info.symbols)
+    }
+
     /// What a run builds its evaluator from: the lowered model, and the interpreter once a
     /// fallback compile has built it.
     pub fn source(&self) -> ModelSource {

@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 use crate::text::to_stderr_lines;
 use crate::{load_file_in, out, text};
+use pckern::json::problem::with_name_kind;
 
 /// Exit code for an unreadable or invalid problem file, and for a problem the engine
 /// refuses as `BadProblem`.
@@ -77,7 +78,12 @@ pub fn dde_eq(problem_file: &Path) -> ExitCode {
             .position(|p| p.to_lowercase() == key)
         {
             Some(i) => params[i] = *value,
-            None => return bad(format!("params: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("params: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     let n = ir.n();

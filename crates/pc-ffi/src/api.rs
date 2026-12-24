@@ -20,7 +20,7 @@ use crate::ensemble::{self, EnsHandle};
 use crate::error::{Error, PC_ERR_NUMERIC, Result, bad_arg};
 use crate::import;
 use crate::json::problem::{
-    Kind, Mode, map_type_runs, parse_iterate, parse_options, parse_problem,
+    Kind, Mode, map_type_runs, parse_iterate, parse_options, parse_problem, with_name_kind,
 };
 use crate::latex;
 use crate::model::{Build, DELAY_MODEL, ModelHandle, NOT_COMPILED, Start, equilibrium_workers};
@@ -367,7 +367,12 @@ pub unsafe extern "C" fn run_start(
         if h.delay && v["type"].as_str().is_some_and(is_other_run_type) {
             return Err(bad_arg(DELAY_MODEL));
         }
-        let mut problem = parse_problem(&v, &h.ir, Mode::Abi).map_err(Error::BadProblem)?;
+        let mut problem = parse_problem(&v, &h.ir, Mode::Abi).map_err(|msg| {
+            Error::BadProblem(match h.symbols() {
+                Ok(symbols) if msg.contains("unknown parameter") => with_name_kind(msg, &symbols),
+                _ => msg,
+            })
+        })?;
         problem.check_u0_len(h.n(), nu).map_err(bad_arg)?;
         expect_len("params", h.n_p(), np)?;
         problem.setup.u0 = unsafe { f64_arg(u0, nu, "u0") }?.to_vec();

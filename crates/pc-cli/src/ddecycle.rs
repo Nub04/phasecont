@@ -25,7 +25,7 @@ use pc_engine::{
     dde_continue_cycle_bpc, dde_continue_cycle_floquet, dde_continue_cycle_switch,
     dde_correct_cycle, dde_floquet_multipliers, dde_hopf_cycle, dde_switch_cycle_bpc,
 };
-use pckern::json::problem::parse_options;
+use pckern::json::problem::{parse_options, with_name_kind};
 use serde_json::{Value, json};
 
 use crate::cont::stop_name;
@@ -119,13 +119,18 @@ pub fn dde_cycle(problem_file: &Path) -> ExitCode {
     for (name, value) in &problem.params {
         match find(name) {
             Some(i) => params[i] = *value,
-            None => return bad(format!("params: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("params: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     let Some(free) = find(&problem.free) else {
-        return bad(format!(
-            "free: the model has no parameter \"{}\"",
-            problem.free
+        return bad(with_name_kind(
+            format!("free: the model has no parameter \"{}\"", problem.free),
+            &loaded.info.symbols,
         ));
     };
     let mut model = match build_dde(&loaded.expanded, &loaded.info, Evaluator::Jit) {

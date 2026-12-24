@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use pc_engine::{EngineError, Evaluator, Point, Run, RunState, SpecialPoint, StopReason};
 use pckern::error::MAP_MODEL;
-use pckern::json::problem::{Mode, map_type_runs, parse_problem};
+use pckern::json::problem::{Mode, map_type_runs, parse_problem, with_name_kind};
 use serde_json::{Value, json};
 
 use crate::ircmd::{Prepared, prepare};
@@ -58,6 +58,7 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
     let problem = match parse_problem(&value, &ir, Mode::Cli) {
         Ok(p) => p,
         Err(msg) => {
+            let msg = with_name_kind(msg, &loaded.info.symbols);
             to_stderr(&format!(
                 "pc-cli: problem file {}: {msg}\n",
                 problem_file.display()

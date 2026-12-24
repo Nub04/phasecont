@@ -14,7 +14,7 @@ use pc_engine::{
     DdeHopfBranch, DdeHopfExtras, DdeHopfSetup, EngineError, Evaluator, Options, RootOptions,
     StopReason, build_dde, dde_continue_hopf_with,
 };
-use pckern::json::problem::parse_options;
+use pckern::json::problem::{parse_options, with_name_kind};
 use serde_json::{Map, Value, json};
 
 use crate::cont::stop_name;
@@ -82,14 +82,24 @@ pub fn dde_hopf(problem_file: &Path) -> ExitCode {
     for (name, value) in &problem.params {
         match find(name) {
             Some(i) => params[i] = *value,
-            None => return bad(format!("params: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("params: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     let mut free = [0usize; 2];
     for (slot, name) in free.iter_mut().zip(&problem.free) {
         match find(name) {
             Some(i) => *slot = i,
-            None => return bad(format!("free: the model has no parameter \"{name}\"")),
+            None => {
+                return bad(with_name_kind(
+                    format!("free: the model has no parameter \"{name}\""),
+                    &loaded.info.symbols,
+                ));
+            }
         }
     }
     if free[0] == free[1] {
