@@ -412,6 +412,15 @@ pub fn continue_equilibrium(
             .specials
             .iter()
             .any(|s| s.index == k + 1 && (s.label == "LP" || s.label == "BP"));
+        // An LP or BP of the step before that lies at point k: its crossing is one that
+        // the count places at the start of this step.
+        let near = 10.0 * opts.tol_x * (1.0 + xk.iter().fold(0.0_f64, |m, a| m.max(a.abs())));
+        let at_start = branch.specials.iter().any(|s| {
+            s.index == k
+                && (s.label == "LP" || s.label == "BP")
+                && s.point.u.iter().zip(xk).all(|(a, b)| (a - b).abs() <= near)
+                && (s.point.alpha - xk[s.point.u.len()]).abs() <= near
+        });
         let mut real_unexplained = false;
         for b in &bis.brackets {
             // The roots at the end with the larger count.
@@ -452,7 +461,7 @@ pub fn continue_equilibrium(
                     ));
                 }
                 _ => {
-                    if !explained {
+                    if !explained && !(at_start && b.lo <= near) {
                         real_unexplained = true;
                     }
                 }

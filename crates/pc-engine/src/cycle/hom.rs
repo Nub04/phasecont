@@ -404,6 +404,18 @@ impl<'a> HomProblem<'a> {
                 n - ns
             )));
         }
+        let flat = 1e-8 * (1.0 + x0.iter().fold(0.0_f64, |m, v| m.max(v.abs())));
+        if setup
+            .profile
+            .chunks_exact(n)
+            .all(|u| u.iter().zip(&x0).all(|(a, b)| (a - b).abs() <= flat))
+        {
+            return Err(bad(
+                "the start orbit does not leave the saddle: all its points are at the \
+                 equilibrium; give an orbit that leaves it and comes back"
+                    .into(),
+            ));
+        }
         let mut tracker = BasisTracker::new();
         let first = tracker.bases(BasisOf::Transpose, &a, n, ns)?;
         tracker.set(BasisOf::Transpose, first);

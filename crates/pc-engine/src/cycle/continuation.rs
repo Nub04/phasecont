@@ -148,7 +148,7 @@ pub fn continue_cycle(
         CycleStart::Pd(s) => s.free,
     };
     let jumps = model.jumps(&[free]);
-    let explain = |e| start_error(e, jumps);
+    let explain = |e| start_error(e, start, opts, jumps);
     let mut early = Vec::new();
     let (mut p, x0, tangent, run_opts) =
         first_orbit(model, start, opts, cancel, &mut early).map_err(explain)?;
@@ -186,7 +186,7 @@ pub fn continue_cycle(
     if let Err(e) = normal::attach_coefficients(model, &mut branch, free, params, ncol) {
         branch.end_with_error(e);
     }
-    floquet_warning_for(&mut branch, 1, jumps);
+    floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
     Ok(branch)
 }
@@ -232,8 +232,48 @@ fn first_orbit<'a>(
     })
 }
 
-/// Names the jumps of the model where the first orbit fails on a singular matrix.
-fn start_error(e: EngineError, jumps: u8) -> EngineError {
+/// Below this size, relative to 1 plus the largest state, an orbit does not move.
+const FLAT: f64 = 1e-8;
+
+/// Puts an error of the first orbit into the words of the start, where they are known.
+fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) -> EngineError {
+    // Only a failed solve is explained by the start; anything else keeps its own words.
+    if !matches!(
+        e,
+        EngineError::Singular(_) | EngineError::NewtonFailed { .. }
+    ) {
+        return e;
+    }
+    let largest = |v: &[f64]| v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    match start {
+        CycleStart::Orbit(s) => {
+            let n = s.profile.len() / (s.ntst * s.ncol + 1).max(1);
+            let flat = FLAT * (1.0 + largest(&s.profile));
+            if n > 0
+                && s.profile.chunks_exact(n).all(|row| {
+                    row.iter()
+                        .zip(&s.profile)
+                        .all(|(a, b)| (a - b).abs() <= flat)
+                })
+            {
+                return EngineError::BadProblem(
+                    "the start orbit does not oscillate: all its points are the same, which \
+                     is an equilibrium and not a cycle; give an orbit of one period"
+                        .into(),
+                );
+            }
+        }
+        CycleStart::Hopf(h) => {
+            if opts.h0 < FLAT * (1.0 + largest(&h.u0)) {
+                return EngineError::BadProblem(format!(
+                    "the first step H0 = {:e} is too small to leave the equilibrium, so the \
+                     first orbit is constant; raise H0",
+                    opts.h0
+                ));
+            }
+        }
+        CycleStart::Pd(_) => {}
+    }
     match e {
         EngineError::Singular(m) if jumps != 0 => EngineError::Singular(format!(
             "{m}; the model uses {}, so the right-hand side may jump along the orbit, and \
@@ -559,8 +599,9 @@ pub(crate) fn unscale_point(pt: &mut Point, k: usize, s: f64) {
 /// of 1. On an LPC curve `trivial` is 2: the multiplier 1 is double there, with a Jordan
 /// block, so an error e in the monodromy matrix moves the two by about sqrt(e), and their
 /// mean, which moves by about e, is checked instead.
-/// `jumps` holds the jumping operations of the model (see the module `jumps`).
-pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8) {
+/// `jumps` holds the jumping operations of the model (see the module `jumps`); `period` says
+/// that the last value of a point is the period of its orbit.
+pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8, period: bool) {
     let dist = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1);
     let (mut count, mut total, mut worst) = (0, 0, 0.0_f64);
     for pt in &branch.points {
@@ -604,7 +645,20 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
                 jumps::names(jumps)
             )
         } else {
-            "the mesh is too coarse, increase NTST or NCOL".to_string()
+            let (lo, hi) = branch
+                .points
+                .iter()
+                .filter_map(|p| p.u.last())
+                .fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
+                    (lo.min(t), hi.max(t))
+                });
+            let grew = if period && hi >= 4.0 * lo {
+                "; the period grew fourfold or more along the branch, as near a homoclinic \
+                 orbit, where a finer mesh may not help"
+            } else {
+                ""
+            };
+            format!("the mesh is too coarse, increase NTST or NCOL{grew}")
         };
         branch.warnings.push(format!(
             "{count} of {total} points have no {what} within {TRIVIAL_TOL:e} of 1 (largest \
@@ -613,10 +667,10 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
     }
 }
 
-/// [`floquet_warning_for`] without jumps.
+/// [`floquet_warning_for`] without jumps and without periods.
 #[cfg(test)]
 fn floquet_warning(branch: &mut Branch, trivial: usize) {
-    floquet_warning_for(branch, trivial, 0);
+    floquet_warning_for(branch, trivial, 0, false);
 }
 
 /// The problem of a run, its first point and the tangent there, in scaled unknowns.

@@ -52,7 +52,7 @@ use super::roots::{CharRoot, LinearDde, RootOptions, RootSet, SHIFT, characteris
 use super::zerohopf::zero_hopf;
 use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
-use crate::error::{EngineError, keep_call_limit};
+use crate::error::{EngineError, keep_call_limit, missing_reason};
 use crate::model::DdeModel;
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -316,6 +316,21 @@ impl HopfProblem<'_> {
         p
     }
 
+    /// Whether unknown `j` is a free parameter that is a delay time.
+    fn is_delay_column(&self, j: usize) -> bool {
+        let free = if j == 3 * self.n {
+            self.free[0]
+        } else if j == 3 * self.n + 2 {
+            self.free[1]
+        } else {
+            return false;
+        };
+        self.m
+            .delays
+            .iter()
+            .any(|s| matches!(s.time, DelayTime::Param(p) if p == free))
+    }
+
     /// The linearization at `x` with the free parameters taken from `x`.
     fn lin_at(&mut self, x: &[f64]) -> Result<(Vec<f64>, LinearDde), EngineError> {
         let n = self.n;
@@ -519,7 +534,11 @@ impl Problem for HopfProblem<'_> {
         let mut fp = vec![0.0; rows];
         let mut fm = vec![0.0; rows];
         for j in 0..cols {
-            let h = 1e-6 * (1.0 + x[j].abs());
+            let mut h = 1e-6 * (1.0 + x[j].abs());
+            // A delay time stays positive on both sides of the difference.
+            if x[j] > 0.0 && self.is_delay_column(j) {
+                h = h.min(0.5 * x[j]);
+            }
             xp[j] = x[j] + h;
             self.residual(&xp, &mut fp)?;
             xp[j] = x[j] - h;
@@ -995,8 +1014,10 @@ pub fn special_coefficients(
 /// The warning of a branch for a special that `special_coefficients` refused.
 pub fn coefficient_warning(special: &DdeHopfSpecial, error: &EngineError) -> String {
     format!(
-        "coefficients: the {} special at index {} has none: {error}",
-        special.label, special.index
+        "coefficients: the {} special at index {} has none: {}",
+        special.label,
+        special.index,
+        missing_reason(error)
     )
 }
 

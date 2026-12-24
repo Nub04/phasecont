@@ -304,7 +304,8 @@ pub fn equilibrium_degenerate(
 }
 
 /// The equilibrium that a run starts from: [`equilibrium`] with the cap of the start (see
-/// `Options::start_newton`), ended by `cancel`.
+/// `Options::start_newton`), ended by `cancel`, and with the likely causes of a singular
+/// Jacobian in the message.
 pub(crate) fn start_equilibrium(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -321,7 +322,15 @@ pub(crate) fn start_equilibrium(
         max_newton: cap,
         ..opts.clone()
     };
-    newton_equilibrium(model, setup, &opts, false, Some(cancel))
+    newton_equilibrium(model, setup, &opts, false, Some(cancel)).map_err(|e| match e {
+        EngineError::Singular(_) => EngineError::Singular(
+            "the Jacobian is singular in the Newton iteration for the first point; likely \
+             causes are a conserved quantity (use it to remove one variable), two equations \
+             that say the same, or a start on a fold or a branch point"
+                .into(),
+        ),
+        e => e,
+    })
 }
 
 pub(crate) fn newton_equilibrium(

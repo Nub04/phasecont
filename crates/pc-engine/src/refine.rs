@@ -771,6 +771,14 @@ pub fn refine_specials(
                 sp.point.eigenvalues = r.eigenvalues;
                 sp.extras.omega = r.omega;
                 sp.extras.refined = true;
+                // The search that gave up on this point no longer describes it.
+                let stale = format!(
+                    "the search for {} between points {} and {} did not converge",
+                    sp.label,
+                    sp.index.saturating_sub(1),
+                    sp.index
+                );
+                branch.warnings.retain(|w| *w != stale);
                 // LP and H also get their normal form coefficient at the refined point.
                 let sp = &branch.specials[k];
                 match special_coefficient(model, params, free, sp) {

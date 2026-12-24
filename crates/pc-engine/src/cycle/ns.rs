@@ -28,7 +28,8 @@
 
 use super::bordered::{Bordered, orthonormal};
 use super::codim2::{
-    NS_CURVE_LABELS, neutral_saddle_gap, ns_curve_label, ns_curve_scaled, ns_curve_tests,
+    NS_CURVE_LABELS, neutral_saddle_gap, nontrivial, ns_curve_label, ns_curve_scaled,
+    ns_curve_tests,
 };
 use super::continuation::Scaled;
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
@@ -224,8 +225,13 @@ fn critical_kappa(outer: &mut CycleProblem<'_>, x: &[f64]) -> Result<f64, Engine
     let n = outer.n();
     let eigs = eigenvalues(&outer.monodromy(x)?, n)?;
     let off = |e: &(f64, f64)| (e.0.hypot(e.1) - 1.0).abs();
-    eigs.iter()
+    // The trivial multiplier 1 is left out first: where it is double, as at a fold of
+    // cycles, rounding splits it into a pair close to 1 that is not the pair of an NS point.
+    let mu = nontrivial(&eigs);
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(1.0);
+    mu.iter()
         .filter(|e| e.1.abs() > 1e-12 * e.0.abs().max(1.0))
+        .filter(|e| mu.iter().any(|c| near(c.0, e.0) && near(c.1, -e.1)))
         .min_by(|a, b| off(a).total_cmp(&off(b)))
         .map(|e| e.0 / e.0.hypot(e.1))
         .ok_or_else(|| {

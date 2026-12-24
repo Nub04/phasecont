@@ -355,9 +355,32 @@ pub(crate) fn check_step_options(opts: &Options) -> Result<(), EngineError> {
         && opts.hmax >= opts.hmin
         && opts.max_newton >= 1)
     {
-        return Err(EngineError::BadProblem("bad step control options".into()));
+        return Err(EngineError::BadProblem(step_options_message(opts)));
     }
     Ok(())
+}
+
+/// Says which step option is wrong where the two values of it are known.
+fn step_options_message(opts: &Options) -> String {
+    let num = |x: f64| {
+        if x != 0.0 && !(1e-4..1e6).contains(&x.abs()) {
+            format!("{x:e}")
+        } else {
+            format!("{x}")
+        }
+    };
+    let base = "bad step control options";
+    if opts.hmin > 0.0 && opts.hmax.is_finite() && opts.hmax < opts.hmin {
+        format!(
+            "{base}: Hmax = {} is below Hmin = {}; raise Hmax or lower Hmin",
+            num(opts.hmax),
+            num(opts.hmin)
+        )
+    } else if opts.h0.is_finite() && opts.h0 <= 0.0 {
+        format!("{base}: H0 = {} must be positive", num(opts.h0))
+    } else {
+        base.into()
+    }
 }
 
 /// [`continue_branch`] with the flag of `EpSetup::start_is_special`: when set, no special
@@ -547,6 +570,12 @@ pub(crate) fn run_branch(
             }
         }
     };
+    if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
+        warnings.push(format!(
+            "no step was taken: H0 = {} is below Hmin = {}; raise H0 or lower Hmin",
+            opts.h0, opts.hmin
+        ));
+    }
     Ok(Branch {
         points,
         specials,

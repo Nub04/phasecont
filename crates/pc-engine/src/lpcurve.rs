@@ -24,7 +24,7 @@ use crate::codim2::{
     BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, without_zero,
 };
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
-use crate::error::{EngineError, keep_call_limit, note_nesting};
+use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{store_zero_hopf, zero_hopf_at};
 use crate::palc::run_branch;
@@ -95,7 +95,7 @@ impl<'a> LpCurveProblem<'a> {
                 "CP" => {
                     let c = cusp_coefficient(&mut self.m, &x[..n]).map(Some);
                     if let Some(c) = keep_call_limit(c, |e| {
-                        note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                        note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                     })? {
                         sp.extras.coefficient = Some(c);
                         sp.extras.normalization = Some(CUSP_NORMALIZATION.to_string());
@@ -109,7 +109,7 @@ impl<'a> LpCurveProblem<'a> {
                         let omega = rest[i].1.abs();
                         let z = zero_hopf_at(&mut self.m.at(&x[..n]), omega).map(Some);
                         if let Some(z) = keep_call_limit(z, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                         })? {
                             store_zero_hopf(&mut sp.extras, &z, omega);
                         }
@@ -118,7 +118,7 @@ impl<'a> LpCurveProblem<'a> {
                 _ => {
                     let ab = bt_coefficients(&mut self.m, &x[..n]).map(Some);
                     if let Some((a, b)) = keep_call_limit(ab, |e| {
-                        note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                        note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                     })? {
                         sp.extras.coefficient = Some(a);
                         sp.extras.coefficient2 = Some(b);

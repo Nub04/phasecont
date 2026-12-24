@@ -42,20 +42,40 @@ impl EngineError {
 }
 
 /// For a normal form coefficient that could not be computed: pushes a warning when the
-/// nesting limit is the reason, since the value is then missing because of the evaluator.
-/// Any other reason adds nothing. Returns `None`, the missing coefficient.
-pub(crate) fn note_nesting<T>(
+/// reason says something about the model, that is the nesting limit of the fallback
+/// evaluator or a singular solve (as at a resonance of two frequencies). Any other reason,
+/// such as a derivative that is NaN there, adds nothing. Returns `None`, the missing
+/// coefficient.
+pub(crate) fn note_missing<T>(
     warnings: &mut Vec<String>,
     label: &str,
     alpha: f64,
     e: &EngineError,
 ) -> Option<T> {
-    if e.is_nesting_limit() {
+    if e.is_nesting_limit() || matches!(e, EngineError::Singular(_)) {
         warnings.push(format!(
-            "{label} point at alpha = {alpha}: no normal form coefficient: {e}"
+            "{label} point at alpha = {alpha}: no normal form coefficient: {}",
+            missing_reason(e)
         ));
     }
     None
+}
+
+/// Why a coefficient is missing, in words. A `NotFinite` carries the name of an entry of
+/// the engine, which is not for the reader.
+pub(crate) fn missing_reason(e: &EngineError) -> String {
+    match e {
+        EngineError::NotFinite(k) if e.is_nesting_limit() => {
+            let why = k
+                .find("an expression nests")
+                .map_or(k.as_str(), |i| &k[i..]);
+            format!("{why}; use the default evaluator")
+        }
+        EngineError::NotFinite(_) => {
+            "the model or one of its derivatives is NaN or infinite there".into()
+        }
+        e => e.to_string(),
+    }
 }
 
 impl std::fmt::Display for EngineError {
@@ -64,8 +84,14 @@ impl std::fmt::Display for EngineError {
             EngineError::NonAutonomous => f.write_str("the model depends on t"),
             EngineError::BadProblem(m) => write!(f, "bad problem: {m}"),
             EngineError::Model(m) => write!(f, "model error: {m}"),
+            // The delay check of a corrector step, which is retried as a non-finite value.
+            EngineError::NotFinite(k) if k.starts_with("a delay time is") => f.write_str(k),
             EngineError::NotFinite(k) => write!(f, "NaN or infinity in {k}"),
             EngineError::Singular(m) => write!(f, "singular matrix: {m}"),
+            EngineError::NewtonFailed { iters, residual } if residual.is_nan() => write!(
+                f,
+                "Newton failed after {iters} iterations, residual not available"
+            ),
             EngineError::NewtonFailed { iters, residual } => {
                 write!(
                     f,
@@ -149,6 +175,18 @@ impl From<EvalError> for EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A missing coefficient is said in words, without the names of the entries.
+    #[test]
+    fn a_missing_coefficient_has_no_entry_name() {
+        let deep = EngineError::NotFinite(format!(
+            "Dir([U, U, U]), where an expression nests deeper than the 9 {NESTING_LIMIT}"
+        ));
+        for e in [deep, EngineError::NotFinite("Dir([U, U, U])".into())] {
+            let why = missing_reason(&e);
+            assert!(!why.contains("Dir("), "{why}");
+        }
+    }
 
     #[test]
     fn eval_errors_become_call_limits_naming_the_function_and_the_cap() {
