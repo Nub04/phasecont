@@ -136,6 +136,9 @@ classdef Studio < handle
         % Asks the user before unsaved branches are thrown away: a function
         % tf = f(figure, message), for tests. Empty asks with uiconfirm.
         Confirm = []
+        % Puts the text of Copy as script on the clipboard: a function
+        % f(text). Tests set it, so that they leave the clipboard alone.
+        ClipboardWriter = @(text) clipboard("copy", text)
     end
 
     properties (Access = private, Transient)
@@ -348,7 +351,7 @@ classdef Studio < handle
             % TXT = copyScript(app) puts scriptText on the clipboard and
             % returns it. The toolbar button Copy as script calls this.
             txt = app.scriptText();
-            clipboard("copy", char(txt));
+            app.ClipboardWriter(char(txt));
             app.setStatus(sprintf("Copied a script of %d lines to the clipboard.", ...
                 numel(splitlines(strtrim(txt)))));
         end

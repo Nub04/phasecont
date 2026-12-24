@@ -346,6 +346,17 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
         end
 
+        function copyScriptPutsTheScriptOnTheClipboard(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.addTrajectory(0.5, 0.5);
+            st.ClipboardWriter = @(text) setappdata(st.Figure, "clipped", text);
+            out = st.copyScript();
+            testCase.verifyEqual(string(getappdata(st.Figure, "clipped")), out);
+            testCase.verifyEqual(out, st.scriptText());
+            testCase.verifySubstring(out, "phasecont.simulate");
+            testCase.verifySubstring(st.Status, "to the clipboard");
+        end
+
         function aTickOfALongRunCopiesOnlyWhatItDraws(testCase)
             % StudioCancelLagTest bounds the time of a tick. This bounds its
             % work: the rows of the run that a tick puts together for the
