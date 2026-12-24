@@ -534,10 +534,13 @@ classdef FitPanel < handle
             end
             was = warning("off", "phasecont:ensemble:memberStopped");
             restore = onCleanup(@() warning(was));
+            % Nor of the step limit, which the extra times can pass.
+            steps = warning("off", "phasecont:ensemble:stepLimit");
+            restoreSteps = onCleanup(@() warning(steps));
             d = phasecont.ensemble(m, x0(:), r.P, T, "Precision", "double", ...
                 "Backend", "cpu", opts{:});
             obj.Path = [d.X0, reshape(d.States, numel(m.Variables), [])];
-            clear restore
+            clear restore restoreSteps
         end
 
         function dropResult(obj)
