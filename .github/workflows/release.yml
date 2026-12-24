@@ -146,12 +146,22 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-unknown-linux-gnu
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: 0.17.1
-          # Do not restore the Zig build cache. setup-zig still restores its copy
-          # of the compiler archive from the Actions cache.
-          use-cache: false
+      # The compiler comes straight from its makers and never from the Actions
+      # cache. The check sum is the one of https://ziglang.org/download/index.json;
+      # the archive also carries a valid signature of the Zig project's key.
+      - name: Install Zig
+        env:
+          ZIG: zig-x86_64-linux-0.17.1
+          ZIG_VERSION: 0.17.1
+          ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --retry 5 \
+            --output "$ZIG.tar.xz" "https://ziglang.org/download/$ZIG_VERSION/$ZIG.tar.xz"
+          echo "$ZIG_SHA256  $ZIG.tar.xz" | sha256sum --check --strict
+          tar -xJf "$ZIG.tar.xz"
+          "$RUNNER_TEMP/$ZIG/zig" version
+          echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-zigbuild@0.24.1
