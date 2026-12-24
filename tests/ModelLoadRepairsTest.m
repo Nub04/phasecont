@@ -334,14 +334,19 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
         end
 
         function theHelpTextsNameNoSpecSection(testCase)
-            for name = ["phasecont.Model" "phasecont.scanModel" ...
-                    "phasecont.app.ModelEditor" "phasecont.Model.fromFile" ...
-                    "phasecont.app.ModelEditor.check" "phasecont.Model.Only" ...
-                    "phasecont.Model.AuxNames"]
-                text = string(help(name));
-                testCase.verifyNotEmpty(strtrim(text), name);
-                testCase.verifyFalse(contains(text, "SPEC"), name);
+            toolbox = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox");
+            names = reshape(publicNames(toolbox), 1, []);
+            members = strings(1, 0);
+            for name = names
+                members = [members publicMembers(name)]; %#ok<AGROW>
             end
+            testCase.assertTrue(all(ismember(["phasecont.Branch.plot" ...
+                "phasecont.app.PhasePlane.ZIndex"], members)));
+            for name = [names members "phasecont.app.ModelEditor.check" ...
+                    "phasecont.ee.solve" "phasecont.ee.jstr"]
+                testCase.verifyEmpty(regexp(string(help(name)), "\<SPEC\>", "once", "match"), name);
+            end
+            testCase.verifyNotEmpty(strtrim(string(help("phasecont.Model"))));
         end
 
         function bothContentsFilesListEveryFunction(testCase)
@@ -492,6 +497,30 @@ for name = publicNames(toolbox)
         if ~inner && ~any(list == tok(1))
             map(key) = [list tok(1)];
         end
+    end
+end
+end
+
+function members = publicMembers(name)
+% The public methods and properties that the class NAME declares, as help
+% takes them; none for a function.
+members = strings(1, 0);
+mc = meta.class.fromName(name);
+parts = split(name, ".");
+if isempty(mc)
+    return
+end
+for k = 1:numel(mc.MethodList)
+    m = mc.MethodList(k);
+    if ~m.Hidden && isequal(m.Access, 'public') && strcmp(m.DefiningClass.Name, name) ...
+            && m.Name ~= parts(end)
+        members(end+1) = name + "." + m.Name; %#ok<AGROW>
+    end
+end
+for k = 1:numel(mc.PropertyList)
+    p = mc.PropertyList(k);
+    if ~p.Hidden && isequal(p.GetAccess, 'public') && strcmp(p.DefiningClass.Name, name)
+        members(end+1) = name + "." + p.Name; %#ok<AGROW>
     end
 end
 end

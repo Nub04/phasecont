@@ -1,5 +1,5 @@
 function [X, info] = inverse(A, options)
-%INVERSE Invert a small matrix by a hand method (SPEC section 8ah).
+%INVERSE Invert a small matrix by a hand method.
 %   [X, INFO] = phasecont.ee.inverse(A, Method = M) gives inv(A) for a real
 %   or complex double A of order 1 to 8. Method is required:
 %

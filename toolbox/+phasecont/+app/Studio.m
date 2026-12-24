@@ -9,7 +9,7 @@ classdef Studio < handle
     %   app = phasecont.app.Studio(Live = "Model")
     %
     % The window holds the model editor, the phase plane (2D, 3D and Time) and the
-    % LaTeX studio (docs/SPEC.md, section "PhaseCont Studio"). Each of them
+    % LaTeX studio. Each of them
     % is the class of the same name, built into a panel of this window:
     % phasecont.app.ModelEditor, phasecont.app.PhasePlane and
     % phasecont.app.LatexStudio. A model that one panel loads is the model of

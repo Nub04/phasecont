@@ -1,5 +1,5 @@
 function s = jstr(z, options)
-%JSTR Print complex numbers in the engineering j form (SPEC section 8ah).
+%JSTR Print complex numbers in the engineering j form.
 %   S = phasecont.ee.jstr(Z) returns a string array the size of the
 %   numeric array Z, with each entry a + jb written as "a + j|b|" or
 %   "a - j|b|". A zero imaginary part prints "a", a zero real part prints

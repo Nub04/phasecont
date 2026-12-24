@@ -1,5 +1,5 @@
 function [x, info] = solve(A, b, options)
-%SOLVE Solve a small linear system by a hand method (SPEC section 8ah).
+%SOLVE Solve a small linear system by a hand method.
 %   [X, INFO] = phasecont.ee.solve(A, B, Method = M) solves A*X = B for a
 %   real or complex double A of order 1 to 8 and a double column B, by the
 %   method a circuits course uses by hand. Method is required:

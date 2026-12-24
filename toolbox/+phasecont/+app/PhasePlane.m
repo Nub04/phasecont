@@ -1,7 +1,7 @@
 classdef PhasePlane < handle
     % An interactive phase plane of a model, in a uifigure.
     % The plane is a panel of phasecont.app.Studio. This command opens a
-    % Studio window with only the plane live (docs/SPEC.md, section 8ao).
+    % Studio window with only the plane live.
     %
     %   app = phasecont.app.PhasePlane(m)
     %   app = phasecont.app.PhasePlane("diagram.pcsession.json")
@@ -125,7 +125,7 @@ classdef PhasePlane < handle
     % on it and the runs along it. A click starts at its
     % x value. There is no direction field, nullcline or guide grid.
     %
-    % A map (x(t+1)=... or @ meth=discrete) opens one of two views (SPEC 8z).
+    % A map (x(t+1)=... or @ meth=discrete) opens one of two views.
     %   Map view, two or more variables. The T field is labeled N, the
     %   number of iterates, a whole number from 1 to 1e6. A click iterates
     %   forward N steps and draws the iterates as dots; Direction stays
@@ -151,7 +151,7 @@ classdef PhasePlane < handle
     % goes to the status line. It is off for a model that uses t and in the
     % cobweb view. Click mode "Equilibrium" is separate and unchanged.
     %
-    % 3D view (phase-plane app paragraph of SPEC, "3D view"). For an ODE with three or more variables, the z axis
+    % 3D view. For an ODE with three or more variables, the z axis
     % list ("(none)" by default, or any variable not on the x or y axis) and
     % the fields "z from" and "z to" switch the axes to view(3) with rotation
     % (drag, or the axes toolbar). Runs are 3D lines with a start marker,
@@ -247,7 +247,7 @@ classdef PhasePlane < handle
 
     properties (SetAccess = private)
         % The equilibria (fixed points of a map) the app found by itself in the
-        % window, the check box "Find equilibria" (SPEC 8ai-2), and the number
+        % window, the check box "Find equilibria", and the number
         % of searches it has run.
         AutoEquilibria (1,:) phasecont.Point = phasecont.Point.empty
         EquilibriaOn (1,1) logical = false
@@ -256,12 +256,11 @@ classdef PhasePlane < handle
         % the start of the next run, and a ring in the axes shows it.
         SelectedIndex (1,1) double = 0
         % The variable on the z axis of the 3D view, or 0 for the 2D view,
-        % and the range [zlo zhi] of that axis (phase-plane app paragraph of SPEC, "3D view").
+        % and the range [zlo zhi] of that axis.
         ZIndex (1,1) double = 0
         ZWindow (1,2) double = [-1 1]
         % The coordinate system of the model (A) and the guide grid (B) of the
-        % display, "Coordinates and grids" in the phase-plane app paragraph of
-        % SPEC. Window and ZWindow are display (Cartesian) ranges.
+        % display. Window and ZWindow are display (Cartesian) ranges.
         Coordinates (1,1) string = "euclidean"
         Convention (1,1) string = "math"
         Grid (1,1) string = "none"
@@ -335,7 +334,7 @@ classdef PhasePlane < handle
         NullclinesOn (1,1) logical = false
         % "ode", "line" (an ODE with one variable), "delay" (a delay model
         % with one variable, drawn as an empty plane), "map" or "cobweb", from
-        % the model (SPEC 8z).
+        % the model.
         View (1,1) string = "ode"
         % True while the axes are set up for the 3D view.
         Shown3D (1,1) logical = false
@@ -1157,8 +1156,7 @@ classdef PhasePlane < handle
         function setCoordinates(app, system, convention)
             % SETCOORDINATES(APP, SYSTEM) or SETCOORDINATES(APP, SYSTEM,
             % CONVENTION) sets the coordinate system in which the model is
-            % written ("Coordinates and grids" in the phase-plane app
-            % paragraph of SPEC). SYSTEM is "euclidean" (the default),
+            % written. SYSTEM is "euclidean" (the default),
             % "polar", "cylindrical" or "spherical".
             %   polar        the x axis variable is r and the y axis variable
             %                is theta; the display is x = r cos(theta),

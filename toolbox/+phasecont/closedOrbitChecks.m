@@ -75,7 +75,7 @@ function r = closedOrbitChecks(m, options)
 %                                    grad G at a sample; the message names
 %                                    the sample and the quantity. Engine
 %                                    derivatives give 0 where a zero tangent
-%                                    meets a pole (SPEC section 2), so the
+%                                    meets a pole, so the
 %                                    gradient of sqrt(x^2+y^2) at the origin
 %                                    is 0 and raises no error
 %

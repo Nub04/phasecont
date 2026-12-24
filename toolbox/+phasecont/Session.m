@@ -69,7 +69,7 @@ classdef Session
             % binary64 and the file as version 1, for a reader that does
             % not know "xor1". By default (Compress=true) an array
             % is written as "xor1" where that is shorter, and a file with
-            % such an array is version 2. Both keep every bit (SPEC 8af-4).
+            % such an array is version 2. Both keep every bit.
             arguments
                 obj (1,1) phasecont.Session
                 file (1,1) string

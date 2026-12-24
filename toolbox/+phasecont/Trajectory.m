@@ -142,7 +142,7 @@ classdef Trajectory < handle
             % pixels is drawn through the rows that keep it within half a
             % pixel of every row, again after each zoom, pan or resize; its
             % UserData.PhaseContRows holds the indices into T of the drawn
-            % rows (SPEC 8af-3).
+            % rows.
             arguments
                 tr phasecont.Trajectory
                 options.Var = []

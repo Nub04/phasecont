@@ -247,7 +247,7 @@ classdef Branch < handle
             % a pixel of every row, again after each zoom, pan or resize.
             % Each line's UserData.PhaseContRows holds the indices into the
             % rows of Alpha of its drawn rows, NaN for a special point between
-            % two rows (SPEC 8af-3).
+            % two rows.
             % Without Parent the plot uses newplot, so hold on is respected.
             % H holds the lines, markers and texts as a column vector.
             arguments
@@ -291,7 +291,7 @@ classdef Branch < handle
             %
             %   [TBL, J] = classify(BR) also returns the Jacobians, n-by-n-by-N.
             %   classify(BR, Tol = TOL) replaces the automatic tolerance as
-            %   Point.classify does (default [], the rule of SPEC section 8ac).
+            %   Point.classify does (default [], the automatic tolerance).
             %
             %   The Jacobian at row i is the one of the model at BR.U(i,:) with
             %   BR.P whose free entry is BR.Alpha(i) (of F^K on a map, with
