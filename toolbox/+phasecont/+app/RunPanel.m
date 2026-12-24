@@ -141,9 +141,6 @@ classdef RunPanel < handle
         BranchRuns (1,:) double = zeros(1, 0)
         % The branch the diagram picked last, or 0.
         PickedBranch (1,1) double = 0
-        % The last press of the button Diagram: its parameter, the run
-        % numbers of its branches, and whether a run was started from one.
-        LastPress (1,1) struct = struct("Free", "", "Runs", zeros(1, 0), "Used", false)
         % The arguments of the last Run.continuation call, {m, seed, Name,
         % Value, ...}. phasecont.continuation(LastCall{:}) gives the same
         % branch bit for bit.
@@ -223,6 +220,9 @@ classdef RunPanel < handle
         % The limits [XLim YLim] that the last drawing set, so that a zoom or
         % pan of the user can be told from them.
         Padded = []
+        % The last press of the button Diagram: its parameter, the run
+        % numbers of its branches, and whether a run was started from one.
+        LastPress (1,1) struct = struct("Free", "", "Runs", zeros(1, 0), "Used", false)
         % The press of the button Diagram that goes: its parameter, the run
         % numbers it made, those of the last press that its branches
         % replace, and whether it took DiagramSteps; or [].
