@@ -2655,17 +2655,21 @@ classdef RunPanel < handle
             if numel(stable) ~= numel(x)
                 stable = false(size(x));
             end
-            stabilityRuns(ax, x, hi, stable, color);
-            if br.Type == "LC"
-                stabilityRuns(ax, x, lo, stable, color);
-            end
             sp = br.Specials;
             px = zeros(numel(sp), 1);
             py = px;
+            low = px;
             for j = 1:numel(sp)
                 px(j) = sp(j).P(br.FreeIndex);
-                [h, ~] = obj.reduce(br, sp(j).U(:).');
+                [h, l] = obj.reduce(br, sp(j).U(:).');
                 py(j) = h;
+                low(j) = l;
+            end
+            % The stability of the cycles of a delay model is not computed.
+            unknown = br.Type == "LC" && size(br.Tests, 2) == 0;
+            stabilityRuns(ax, x, hi, stable, color, sp, px, py, unknown);
+            if br.Type == "LC"
+                stabilityRuns(ax, x, lo, stable, color, sp, px, low, unknown);
             end
             rx = max(x) - min(x);
             ry = max([hi; lo(~isnan(lo))]) - min([hi; lo(~isnan(lo))]);
@@ -3053,10 +3057,12 @@ for k = 1:numel(boxes)
 end
 end
 
-function h = stabilityRuns(ax, x, y, stable, color)
+function h = stabilityRuns(ax, x, y, stable, color, sp, mx, my, unknown)
 % Stable runs solid (Tag pc-diagram-stable), unstable runs dashed
-% (pc-diagram-unstable); neighbouring runs share their boundary point and a
-% single point is a marker. The lines take no clicks: the axes does.
+% (pc-diagram-unstable). They meet at the special point SP where the
+% stability changes, drawn at (MX, MY), and else share a row, as in
+% Branch.plot. Runs whose stability is UNKNOWN are dotted. A single point is
+% a marker. The lines take no clicks: the axes does.
 h = gobjects(0, 1);
 npts = numel(x);
 if npts == 1
@@ -3068,23 +3074,22 @@ if npts == 1
         MarkerSize = 12, Tag = tag, PickableParts = "none");
     return
 end
-change = find(diff(stable) ~= 0);
-first = [1; change + 1];
-last = [change; npts];
-for r = 1:numel(first)
-    rows = first(r):min(last(r) + 1, npts);
-    if stable(first(r))
+for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
+    if piece.Stable
         style = "-";
         tag = "pc-diagram-stable";
     else
         style = "--";
         tag = "pc-diagram-unstable";
     end
-    h(end+1, 1) = line(ax, x(rows), y(rows), Color = color, LineStyle = style, ...
+    if unknown
+        style = ":";
+    end
+    h(end+1, 1) = line(ax, piece.X, piece.Y, Color = color, LineStyle = style, ...
         LineWidth = 1.5, Tag = tag, PickableParts = "none"); %#ok<AGROW>
     % Draw only the rows the axes can show (SPEC 8af-3); the Branch and the
     % data the clicks use stay complete.
-    phasecont.internal.drawThin(h(end), x(rows), y(rows), rows(:));
+    phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
 end
 

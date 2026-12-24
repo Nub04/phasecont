@@ -192,6 +192,23 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Runner.fieldsToSave(), struct("RootsN", '20', "ReMin", '-1'));
         end
 
+        % ---- the diagram ----
+
+        function theSolidPartEndsAtTheHopfMark(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            [b, j] = testCase.special(r, "H");
+            at = r.Branches{b}.Specials(j).P(1);
+            solid = findobj(st.Figure, "Tag", "pc-diagram-stable");
+            testCase.verifyEqual(max([solid.XData]), at, AbsTol = 0);
+            dashed = findobj(st.Figure, "Tag", "pc-diagram-unstable");
+            testCase.verifyEqual(min([dashed.XData]), at, AbsTol = 0);
+            br = r.Branches{b};
+            k = 3;
+            hit = r.clickDiagram(br.Alpha(k), br.U(k, 1));
+            testCase.verifyEqual(br.Alpha(hit.Index), br.Alpha(k));
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
