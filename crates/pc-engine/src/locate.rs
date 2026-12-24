@@ -27,6 +27,17 @@ use std::sync::atomic::AtomicBool;
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
 const POLE_TOL: f64 = 1e-2;
 
+/// A codim-2 value at an end of a step of at most this times the other values around it is
+/// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.
+const ROUND_END: f64 = 1e-10;
+
+/// Whether `x` is at rounding level against `other` and against `before`, where that is a
+/// number.
+fn at_rounding(x: f64, other: f64, before: f64) -> bool {
+    let small = |y: f64| x.abs() <= ROUND_END * y.abs();
+    small(other) && (before.is_nan() || small(before))
+}
+
 /// The bracket width, as arclength on the step, at which a search that used every trial counts
 /// as unfinished: the accuracy SPEC section 5 states for a point that is not refined.
 const WIDE_BRACKET: f64 = 1e-8;
@@ -646,6 +657,12 @@ fn detect_inner(
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
+            // The value one point before the step, NaN where there is none.
+            let before = || {
+                k.checked_sub(1).map_or(f64::NAN, |j| {
+                    value_at(&points[j].tests, &points[j].codim2, t)
+                })
+            };
             // The stored psi_H can be flat near its zero when another factor is tiny, so
             // the search on H uses the plain product scaled by its modulus at point k.
             let (ends, how) = if t == H && sitting.is_empty() {
@@ -684,6 +701,26 @@ fn detect_inner(
                     None if t >= 3 => {}
                     None => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
                 },
+                // A step that lands on a zero, or starts on one, leaves a value at rounding
+                // level there, and no trial can pass the pole guard against it. That end of
+                // the step is the point. The values beside it show that it is small, and not
+                // only small beside a pole.
+                None if t >= 3 && matches!(how, Score::Stored) && at_rounding(b, a, before()) => {
+                    if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
+                        found.push((1.0, special(l, k + 1, pk1.clone())));
+                    }
+                }
+                None if t >= 3
+                    && matches!(how, Score::Stored)
+                    && before().is_finite()
+                    && at_rounding(a, b, before()) =>
+                {
+                    if let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+                        && !specials.iter().any(|s| s.index == k && s.label == l)
+                    {
+                        found.push((0.0, special(l, k, pk.clone())));
+                    }
+                }
                 // A codim-2 value at the start of at most `POLE_TOL` times the value at the
                 // second point is a zero at the start by the same measure the pole guard
                 // uses. The failed search is no warning then, and the start point gets the
@@ -1856,5 +1893,130 @@ mod skewed_tests {
             w,
             vec!["the search for BP between points 0 and 1 did not converge".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod rounding_end_tests {
+    use super::*;
+
+    /// Two unknowns, the equation x0 = 0, and one codim-2 test `x1 - at + off`, where `off`
+    /// is the rounding error of the trials, of the other sign than the stored value.
+    struct Line {
+        at: f64,
+        off: f64,
+    }
+    impl Problem for Line {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn ep_tests(&self) -> bool {
+            false
+        }
+        fn codim2_labels(&self) -> &'static [&'static str] {
+            &["ZZ"]
+        }
+        fn codim2_tests(
+            &mut self,
+            x: &[f64],
+            _tangent: &[f64],
+            _eigs: &[(f64, f64)],
+        ) -> Result<Vec<f64>, EngineError> {
+            // Rounding keeps the value next to `at` off zero.
+            Ok(vec![(x[1] - self.at) + self.off])
+        }
+        fn codim2_label(&self, _i: usize, _eigs: &[(f64, f64)]) -> Option<&'static str> {
+            Some("ZZ")
+        }
+    }
+
+    fn pt(alpha: f64, value: f64) -> Point {
+        Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN; 3],
+            codim2: vec![value],
+            h: 0.05,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        }
+    }
+
+    /// Looks at the step from the second last of `points` to the last.
+    fn step(
+        (at, off): (f64, f64),
+        points: &[Point],
+        specials: &mut Vec<SpecialPoint>,
+    ) -> Vec<String> {
+        let mut w = Vec::new();
+        let xk = [0.0, points[points.len() - 2].alpha];
+        detect_step(
+            &mut Line { at, off },
+            &xk,
+            &[0.0, 1.0],
+            0.05,
+            points,
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            specials,
+        )
+        .unwrap();
+        w
+    }
+
+    /// Trials that stay below zero at 0, and trials that stay above it.
+    const B_END: (f64, f64) = (0.0, -3e-17);
+    const A_END: (f64, f64) = (0.0, 3e-17);
+
+    fn found(sp: &[SpecialPoint]) -> Vec<(usize, f64)> {
+        sp.iter().map(|s| (s.index, s.point.alpha)).collect()
+    }
+
+    #[test]
+    fn an_end_value_of_rounding_size_is_the_point() {
+        // The step lands on the zero from below and rounds to the other side of it.
+        let pts = [pt(-0.1, -0.1), pt(-0.05, -0.05), pt(0.0, 7.5e-18)];
+        let mut sp = Vec::new();
+        let w = step(B_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(2, 0.0)]);
+        // The step that leaves it starts on the other sign and finds nothing more.
+        let pts = [pts[1].clone(), pts[2].clone(), pt(0.05, 0.05)];
+        let w = step(B_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(2, 0.0)]);
+    }
+
+    #[test]
+    fn a_start_of_a_step_of_rounding_size_is_the_point() {
+        // The point before kept the sign of the one before it, so the next step has the
+        // sign change and the zero is its first point.
+        let pts = [pt(-0.05, -0.05), pt(0.0, -1.5e-17), pt(0.05, 0.05)];
+        let mut sp = Vec::new();
+        let w = step(A_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(1, 0.0)]);
+    }
+
+    #[test]
+    fn a_step_that_lands_next_to_a_pole_is_no_zero() {
+        // The value after is huge, which makes the value before look small. The point
+        // before that shows that it is not.
+        let pts = [pt(-0.05, -0.9), pt(0.0, -1.0), pt(0.05, 1e11)];
+        let mut sp = Vec::new();
+        let w = step((0.03, 0.0), &pts, &mut sp);
+        assert!(sp.is_empty(), "{:?}", found(&sp));
+        assert_eq!(w, ["could not locate ZZ between points 1 and 2"]);
     }
 }
