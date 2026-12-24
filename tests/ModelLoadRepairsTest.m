@@ -234,6 +234,25 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function aUtf16FileSaysSoAndNamesTheFile(testCase)
+            text = ['x''=-x' newline 'init x=1' newline 'done' newline];
+            for order = ["le" "be"]
+                if order == "le"
+                    bytes = [uint8([255 254]) typecast(uint16(text), "uint8")];
+                else
+                    bytes = [uint8([254 255]) typecast(swapbytes(uint16(text)), "uint8")];
+                end
+                f = testCase.write("wide_" + order + ".ode", bytes);
+                testCase.says(@() phasecont.Model(f), "phasecont:engine:badArg", ...
+                    ["wide_" + order + ".ode" "UTF-16" "save it as UTF-8"]);
+                R = phasecont.scanModel(f);
+                testCase.verifyEqual(R.Verdict, "refused");
+                row = R.Findings(R.Findings.Rule == "SCAN010", :);
+                testCase.verifyEqual(height(row), 1);
+                testCase.verifySubstring(row.Message, "UTF-16");
+            end
+        end
+
     end
 end
 

@@ -98,6 +98,7 @@ limits = struct("Tables", 10000, "TablePoints", 4000000, ...
 note = "ok covers parse and lowering within the limits and the engine's " + ...
     "refusals of the model at compile (SCAN013), not the evaluator or running the model.";
 
+problem = "";
 if ~ismissing(options.Text)
     if strlength(source) > 0
         phasecont.internal.displayError("phasecont:scan:badInput", ...
@@ -120,7 +121,7 @@ else
         S = phasecont.internal.sessionCodec.readFile(full);
         text = string(S.Model.Source);
     else
-        text = phasecont.internal.readText(full, KeepBom = true);
+        [text, problem] = phasecont.internal.readModel(full);
     end
 end
 
@@ -444,7 +445,9 @@ if strlength(infoError) > 0
         infoError + "); an option in a statement joined over lines may be missing from this report.");
 end
 if id == 0
-    if ~isempty(firstError)
+    if problem == "utf16"
+        add("SCAN010", NaN, "the file is UTF-16 text; save it as UTF-8.");
+    elseif ~isempty(firstError)
         add("SCAN010", double(firstError.line), sprintf("%s (%s)", ...
             string(firstError.message), string(firstError.code)));
     else

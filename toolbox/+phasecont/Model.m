@@ -118,7 +118,11 @@ classdef Model < handle
                 end
                 % fileread changes characters above U+FFFF, and with them
                 % the hash of the text.
-                text = phasecont.internal.readText(full, KeepBom = true);
+                [text, problem] = phasecont.internal.readModel(full);
+                if problem == "utf16"
+                    phasecont.internal.displayError("phasecont:engine:badArg", ...
+                        "%s is UTF-16 text. Save it as UTF-8 and load it again.", full);
+                end
             else
                 full = file;
                 text = options.Source;
