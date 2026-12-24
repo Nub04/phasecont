@@ -279,6 +279,12 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(app.Status, "write x(0) = 1.");
         end
 
+        function aNameWithUnderscoreDotIsNoDerivative(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {"x_dot = -x", "", ...
+                "`x_dot = ...` names a quantity of its own."});
+        end
+
         function theSourceTabFollowsTheModel(testCase)
             st = testCase.makeStudio([1100 700]);
             ed = st.Editor;
