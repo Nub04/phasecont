@@ -28,10 +28,11 @@ classdef PhasePlane < handle
     %                 names none); any other pair starts at
     %                 Init +/- max(1, |Init|)
     %   @ total       the integration length T, or on a map the number of
-    %                 iterates N. Without it an ODE runs with T = 20, which
-    %                 the box shows and marks "(default)"; the field N of a
-    %                 map is empty and a click asks for a value instead of
-    %                 running.
+    %                 iterates N; XPPAUT reads a longer name that starts
+    %                 with total, such as totaltime, in the same way. Without
+    %                 it an ODE runs with T = 20, which the box shows and
+    %                 marks "(default)"; the field N of a map is empty and a
+    %                 click asks for a value instead of running.
     %   @ meth, dt, bound
     %                 not used. The app integrates with the Dormand-Prince
     %                 5(4) pair, or iterates a map one step at a time, and a
@@ -1609,21 +1610,21 @@ classdef PhasePlane < handle
             % the model sets one that cannot be used.
             T = [];
             note = "";
-            o = app.Model.Options;
-            if ~isfield(o, "total")
+            [key, text] = totalOption(app.Model.Options);
+            if key == ""
                 return
             end
-            v = str2double(o.total);
+            v = str2double(text);
             if app.Model.IsMap
                 if isIterateCount(v, app.MaxIterates)
                     T = v;
                 else
-                    note = "@ total = " + o.total + " is not a whole number from 1 to 1000000; enter N.";
+                    note = "@ " + key + " = " + text + " is not a whole number from 1 to 1000000; enter N.";
                 end
             elseif isfinite(v) && v > 0
                 T = v;
             else
-                note = "@ total = " + o.total + " is not a positive number; enter T.";
+                note = "@ " + key + " = " + text + " is not a positive number; enter T.";
             end
         end
 
@@ -5525,7 +5526,7 @@ classdef PhasePlane < handle
             % on an ODE that sets no @ total, else [] (a map, or a @ total
             % that is not usable).
             T = app.T;
-            if isempty(T) && ~app.Model.IsMap && ~isfield(app.Model.Options, "total")
+            if isempty(T) && ~app.Model.IsMap && totalOption(app.Model.Options) == ""
                 T = app.DefaultT;
             end
         end
@@ -5765,7 +5766,9 @@ classdef PhasePlane < handle
             end
             same = @(keys) all(arrayfun(@(key) isequal(getfield_(m.Options, key, ""), ...
                 getfield_(s.Options, key, "")), keys));
-            if same("total")
+            [~, oldTotal] = totalOption(s.Options);
+            [~, newTotal] = totalOption(m.Options);
+            if isequal(oldTotal, newTotal)
                 app.T = s.T;
             end
             app.Direction = s.Direction;
@@ -7486,6 +7489,20 @@ end
 lines = splitlines(text);
 n = sum(max(1, ceil(strlength(lines) / chars)));
 h = max(minimum, 17 * n + 6);
+end
+
+function [key, value] = totalOption(o)
+% The name and the value of the @ option in O that gives total; "" when none
+% does. XPPAUT reads every name that starts with total as total, and the last
+% one wins.
+key = "";
+value = "";
+names = fieldnames(o);
+at = find(startsWith(names, "total"), 1, "last");
+if ~isempty(at)
+    key = string(names{at});
+    value = o.(names{at});
+end
 end
 
 function v = getfield_(s, key, default)
