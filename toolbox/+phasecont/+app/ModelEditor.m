@@ -311,9 +311,7 @@ classdef ModelEditor < handle
                         phasecont.internal.readSbml(file));
                 end
             else
-                error("phasecont:model:badOption", ...
-                    "Cannot read a %s file. The extensions are .ode, .xml, " + ...
-                    ".sbml and .m.", ext);
+                phasecont.internal.refuseExtension(file, ext);
             end
             app.SourceName = string(stem) + ".ode";
             app.setSource(ode);

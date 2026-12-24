@@ -187,6 +187,21 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(err.message, "fromFile"), err.message);
         end
 
+        function aFolderAnEmptyNameAndNoExtensionAreNamed(testCase)
+            testCase.says(@() phasecont.Model(testCase.Dir), ...
+                "phasecont:model:fileNotFound", "is a folder");
+            testCase.says(@() phasecont.Model(""), ...
+                "phasecont:model:fileNotFound", "No file name");
+            testCase.says(@() phasecont.Model.fromFile("abs"), ...
+                "phasecont:model:badOption", ["abs" "no extension"]);
+            testCase.says(@() phasecont.Model.fromFile(testCase.Dir), ...
+                "phasecont:model:badOption", "is a folder");
+            app = phasecont.app.ModelEditor(Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            testCase.says(@() app.openFile("abs"), ...
+                "phasecont:model:badOption", "no extension");
+        end
+
     end
 end
 

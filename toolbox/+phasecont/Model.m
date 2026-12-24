@@ -106,8 +106,15 @@ classdef Model < handle
             if ismissing(options.Source)
                 full = phasecont.Model.fullPath(file);
                 if ~isfile(full)
+                    problem = "The model file """ + full + """ does not exist.";
+                    if file == ""
+                        problem = "No file name was given. Give the name of an .ode file.";
+                    elseif isfolder(full)
+                        problem = """" + full + """ is a folder, not a model file. " + ...
+                            "Give the name of an .ode file in it.";
+                    end
                     phasecont.internal.displayError("phasecont:model:fileNotFound", "%s", ...
-                        "The model file """ + full + """ does not exist.");
+                        problem);
                 end
                 text = string(fileread(full, Encoding = "UTF-8"));
             else
@@ -486,9 +493,7 @@ classdef Model < handle
                 text = phasecont.internal.readSbml(file);
                 ode = phasecont.internal.importText("sbml", text);
             else
-                phasecont.internal.displayError("phasecont:model:badOption", ...
-                    "Cannot read a %s file. The extensions are .ode, .xml, " + ...
-                    ".sbml and .m.", ext);
+                phasecont.internal.refuseExtension(file, ext);
             end
             obj = phasecont.Model.fromSource(ode, Name = string(stem) + ".ode", ...
                 Evaluator = options.Evaluator);
