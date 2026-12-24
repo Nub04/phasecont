@@ -150,6 +150,28 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(app.Status, "fixed constant"));
         end
 
+        function twoSpellingsOfANameSayThatCaseIsIgnored(testCase)
+            app = testCase.makeApp();
+            app.setEquations("r' = r*(1-r/R)");
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, ...
+                "r and R are the same name (case is ignored).");
+            testCase.verifyEmpty(app.Diagnostics);
+            app.setParameters("R = 2");
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "not case sensitive");
+            app.setParameters("");
+            app.setEquations(["x' = -x"; "y' = Sin(x) - y # X is here"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifyFalse(contains(app.Status, "same name"));
+            app.selectTab("Table");
+            app.setTable(States = table("x", "-K*x + k", 1, ...
+                VariableNames = ["Name" "Rhs" "Init"]), ...
+                Params = table("k", 1, VariableNames = ["Name" "Value"]));
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, "are the same name");
+        end
+
     end
 
     methods

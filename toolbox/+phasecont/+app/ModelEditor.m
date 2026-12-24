@@ -270,6 +270,7 @@ classdef ModelEditor < handle
             if app.Tab == "Equations"
                 status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
             end
+            status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
             app.setStatus(status);
             app.shareModel(m);
             ok = true;
@@ -485,6 +486,27 @@ classdef ModelEditor < handle
                     end
                     m = phasecont.Model.fromSource(text, Name = app.SourceName);
             end
+        end
+
+        function names = formulaNames(app)
+            % The names typed in the formulas of the tab that shows, as they
+            % are spelled, in the order they appear.
+            text = strings(0, 1);
+            if app.Tab == "Equations"
+                text = [app.lines(app.Ui.Eq); app.lines(app.Ui.Par)];
+                text = regexprep(text, '[%#].*$', '');
+            elseif app.Tab == "Table"
+                for key = ["States" "Params" "Aux"]
+                    data = app.Ui.(key).Data;
+                    for r = 1:size(data, 1)
+                        cells = data(r, 1:min(2, size(data, 2)));
+                        cells = cells(cellfun(@ischar, cells));
+                        text(end+1, 1) = strjoin(string(cells), " "); %#ok<AGROW>
+                    end
+                end
+            end
+            names = regexp(strjoin(text, newline), '(?<![A-Za-z0-9_.])[A-Za-z_]\w*', "match");
+            names = unique(reshape(string(names), 1, []), "stable");
         end
 
         function lines = lines(~, area)
@@ -1123,6 +1145,16 @@ second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
 state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
 undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
 twice = regexp(d.Message, '^`(\w+)` is declared twice; it is already a state$', "tokens", "once");
+declared = regexp(d.Message, '^`(\w+)` is declared twice', "tokens", "once");
+if ~isempty(declared)
+    names = regexp(strjoin(regexprep([lines; par], '[%#].*$', ''), newline), ...
+        "(?<![A-Za-z0-9_])" + declared{1} + "(?![A-Za-z0-9_])", "match", "ignorecase");
+    if numel(unique(string(names))) > 1
+        hint = "Names are not case sensitive: " ...
+            + strjoin(unique(string(names), "stable"), " and ") + " are one name.";
+        return
+    end
+end
 derivative = regexp(line, '^\s*d\^?2([A-Za-z_]\w*)\s*/\s*dt\^?2', "tokens", "once");
 constant = regexp(d.Message, '^`(\w+)` is a parameter, not a function$', "tokens", "once");
 called = regexp(d.Message, '^function `(\w+)` is not declared$', "tokens", "once");
@@ -1289,6 +1321,19 @@ if isscalar(fixed)
 elseif ~isempty(fixed)
     note = note + " " + strjoin(fixed, ", ") ...
         + " are fixed constants; put them in Parameters to get sliders.";
+end
+end
+
+function note = caseNote(names, declared)
+% Names ignore case, so R in a formula is the variable r: say so when a name
+% of the model is spelled in two ways.
+note = "";
+for name = reshape(declared, 1, [])
+    spelled = names(strcmpi(names, name));
+    if numel(spelled) > 1
+        note = note + " " + strjoin(spelled, " and ") ...
+            + " are the same name (case is ignored).";
+    end
 end
 end
 
