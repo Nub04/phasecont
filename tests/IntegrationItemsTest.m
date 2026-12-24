@@ -122,7 +122,7 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
                 Params = table("x", 2, VariableNames = ["Name" "Value"]));
             testCase.verifyFalse(app.check());
             said = app.Diagnostics(1).Message;
-            testCase.verifySubstring(said, "declared here");
+            testCase.verifySubstring(said, "`x` is first declared here (States row 1)");
             testCase.verifyFalse(contains(said, "(line "), said);
         end
 

@@ -622,12 +622,15 @@ classdef ModelEditor < handle
                 parts = parts(2:end);
                 % The line numbers of the Table tab are those of a text
                 % that the tab does not show, and so are those of the
-                % lines that the Equations tab adds.
+                % lines that the Equations tab adds: the note names the
+                % row or the box, as the list does.
                 for j = 1:numel(parts)
                     line = str2double(regexp(parts(j), "(?<= \(line )\d+(?=\)$)", "match", "once"));
                     added = app.Tab == "Equations" && line >= at(1) && line < at(1) + at(2) + at(3);
-                    if app.Tab == "Table" || added
-                        parts(j) = regexprep(parts(j), " \(line \d+\)$", "");
+                    if ~isnan(line) && (app.Tab == "Table" || added)
+                        place = app.locate(struct("Line", line, "Column", NaN));
+                        parts(j) = regexprep(parts(j), " \(line \d+\)$", ...
+                            " (" + extractBefore(place, strlength(place) - 1) + ")");
                     end
                     parts(j) = upper(extractBefore(parts(j), 2)) + extractAfter(parts(j), 1);
                 end
