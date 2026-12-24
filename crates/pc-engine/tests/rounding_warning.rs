@@ -105,12 +105,15 @@ fn brusselator(s: f64, extra: &str) -> String {
     format!("par a={s}, b=2{extra}\nx'=a-(b+1)*x+{k:e}*x^2*y\ny'=b*x-{k:e}*x^2*y\ndone\n")
 }
 
-/// A two-parameter curve says it too.
+/// A two-parameter curve says it too. `K*K` hides the last digits of `a`: the numbers there are
+/// 128 apart. The first `a` is the last one that rounds to `s`, so the start is exact, and the
+/// smallest step along the curve moves the right-hand side by 128.
 #[test]
 fn a_large_hopf_curve_that_stops_names_the_tolerances() {
-    let s = 1e6;
-    let mut m = model(&brusselator(s, ""));
-    let setup = CurveSetup::new([1, 0], vec![s, 2.0], vec![s, 2.0 * s]);
+    let s = 1048576.0;
+    let src = brusselator(s, ", K=1e9").replace("x'=a-", "x'=((K*K+a)-K*K)-");
+    let mut m = model(&src);
+    let setup = CurveSetup::new([1, 0], vec![s + 64.0, 2.0, 1e9], vec![s, 2.0 * s]);
     let opts = Options {
         h0: 1e4,
         hmax: s,
