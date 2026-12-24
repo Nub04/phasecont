@@ -55,5 +55,14 @@ classdef RunObjectTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.U, want.U);
             testCase.verifyEqual(br.Specials.P, want.Specials.P);
         end
+        function anAbbreviatedPlotIsRefusedAsPlot(testCase)
+            m = phasecont.Model.fromEquations("x' = a + x^2", Params = struct(a = -1), ...
+                Init = struct(x = -1));
+            testCase.addTeardown(@() delete(m));
+            for name = ["Plo" "pl" "PLOT"]
+                testCase.verifyError(@() phasecont.Run.continuation(m, -1, ...
+                    "Free", "a", name, true), "phasecont:run:badOption", name);
+            end
+        end
     end
 end

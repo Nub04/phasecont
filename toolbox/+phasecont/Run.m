@@ -122,7 +122,8 @@ classdef Run < handle
                 varargin
             end
             names = string(varargin(1:2:end));
-            if any(strcmpi(names, "Plot"))
+            % The options of continuation take any beginning of a name.
+            if any(ismember(lower(names), ["pl" "plo" "plot"]))
                 error("phasecont:run:badOption", ...
                     "Plot cannot be used with phasecont.Run. Plot the Branch " + ...
                     "that result returns.");
