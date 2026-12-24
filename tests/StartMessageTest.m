@@ -149,5 +149,16 @@ classdef StartMessageTest < matlab.unittest.TestCase
             testCase.verifyMessage(@() phasecont.continuation(m, h, Type = "LP", ...
                 Free = ["a" "b"]), "phasecont:engine:badProblem", "START is an H point");
         end
+        function aTooLargeEpsIsNamed(testCase)
+            m = testCase.model("x' = r*x*(1-delay(x,tau))", ...
+                Params = struct(r = 1.3, tau = 1), Init = struct(x = 1));
+            br = phasecont.continuation(m, 1, Free = "r", ...
+                Roots = struct(N = 20, ReMin = -0.5), Bounds = [1.2 2], Hmax = 0.05);
+            h = br.points("H");
+            testCase.assertNumElements(h, 1);
+            testCase.verifyMessage(@() phasecont.continuation(m, h, Type = "LC", ...
+                Free = "r", NTST = 20, NCOL = 4, Eps = 50), "phasecont:engine:numeric", ...
+                ["Newton failed" "smaller Eps"]);
+        end
     end
 end
