@@ -6,9 +6,7 @@ use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
 fn run(k: f64) -> Branch {
-    let src = format!(
-        "par al=-1, K={k:e}\nx'=al*x-y+z-x^3\ny'=x+al*y-y^3\nz'=K*(x-z)\ndone\n"
-    );
+    let src = format!("par al=-1, K={k:e}\nx'=al*x-y+z-x^3\ny'=x+al*y-y^3\nz'=K*(x-z)\ndone\n");
     let mut map = SourceMap::new();
     let top = map.add("m.ode", src);
     let l = load_source(top, &mut map, &mut MapLoader::new());
@@ -40,6 +38,9 @@ fn a_stiff_hopf_point_is_refined() {
         let omega = h.extras.omega.expect("omega");
         assert!((omega - 0.75f64.sqrt()).abs() < 2.0 / k, "K {k:e}: {omega}");
         let l1 = h.extras.coefficient.expect("l1");
-        assert!(l1 < 0.0 && (l1 + 2.0 / 3f64.sqrt()).abs() < 5.0 / k + 1e-4, "K {k:e}: {l1}");
+        assert!(
+            l1 < 0.0 && (l1 + 2.0 / 3f64.sqrt()).abs() < 5.0 / k + 1e-4,
+            "K {k:e}: {l1}"
+        );
     }
 }

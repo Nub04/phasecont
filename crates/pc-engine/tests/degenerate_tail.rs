@@ -37,7 +37,10 @@ fn a_point_on_an_exponential_tail_is_refused() {
 #[test]
 fn the_equilibrium_beside_the_tail_is_found() {
     let u = search("x'=(x-1)*exp(-x*x)\ny'=x-y\ndone\n", &[0.8, 0.8]).unwrap();
-    assert!((u[0] - 1.0).abs() < 1e-8 && (u[1] - 1.0).abs() < 1e-8, "{u:?}");
+    assert!(
+        (u[0] - 1.0).abs() < 1e-8 && (u[1] - 1.0).abs() < 1e-8,
+        "{u:?}"
+    );
 }
 
 /// A degenerate root of order m is reached with steps that shrink by (m - 1) / m, so the

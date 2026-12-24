@@ -47,7 +47,14 @@ fn refining_a_branch_point_that_is_no_equilibrium_fails() {
     let mut m = model(IMPERFECT);
     let (_, sp) = with_false_bp(m.as_mut(), 1e-3);
     let cancel = AtomicBool::new(false);
-    let r = refine_special(m.as_mut(), &[-1.0, 1e-3], 0, &sp, &Options::default(), &cancel);
+    let r = refine_special(
+        m.as_mut(),
+        &[-1.0, 1e-3],
+        0,
+        &sp,
+        &Options::default(),
+        &cancel,
+    );
     assert!(r.is_err(), "{r:?}");
 }
 
@@ -58,7 +65,14 @@ fn a_false_branch_point_loses_its_label_with_a_warning() {
     b.specials = vec![sp];
     b.warnings.clear();
     let cancel = AtomicBool::new(false);
-    refine_specials(m.as_mut(), &[-1.0, 1e-3], 0, &Options::default(), &cancel, &mut b);
+    refine_specials(
+        m.as_mut(),
+        &[-1.0, 1e-3],
+        0,
+        &Options::default(),
+        &cancel,
+        &mut b,
+    );
     assert!(b.specials.is_empty(), "{:?}", b.specials);
     assert_eq!(b.warnings.len(), 1, "{:?}", b.warnings);
     assert!(

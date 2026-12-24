@@ -25,7 +25,11 @@ fn a_failed_landing_is_tried_again_with_a_shorter_step() {
     assert_eq!(b.stop, StopReason::Bounds, "{:?}", b.warnings);
     let lp: Vec<_> = b.specials.iter().filter(|s| s.label == "LP").collect();
     assert_eq!(lp.len(), 1, "{:?}", b.warnings);
-    assert!((lp[0].point.alpha - 0.001).abs() < 1e-8, "{}", lp[0].point.alpha);
+    assert!(
+        (lp[0].point.alpha - 0.001).abs() < 1e-8,
+        "{}",
+        lp[0].point.alpha
+    );
     let last = b.points.last().unwrap();
     assert!((last.alpha - 1.0).abs() < 1e-10, "{}", last.alpha);
     let want = -(1.0f64 - 1e-6).sqrt();

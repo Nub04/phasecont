@@ -29,7 +29,17 @@ fn a_singular_trial_iterate_does_not_end_the_run_early() {
         };
         let b = run("par a=1\nx'=a-abs(x)\ndone\n", &[1.0], &[1.0], opts);
         let last = b.points.last().unwrap();
-        assert!(last.alpha < 1e-6, "hmax {hmax}: {} {:?}", last.alpha, b.stop);
-        assert_eq!(b.stop, StopReason::Singular, "hmax {hmax}: {:?}", b.warnings);
+        assert!(
+            last.alpha < 1e-6,
+            "hmax {hmax}: {} {:?}",
+            last.alpha,
+            b.stop
+        );
+        assert_eq!(
+            b.stop,
+            StopReason::Singular,
+            "hmax {hmax}: {:?}",
+            b.warnings
+        );
     }
 }

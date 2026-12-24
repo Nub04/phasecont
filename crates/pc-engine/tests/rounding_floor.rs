@@ -42,9 +42,17 @@ fn a_straight_line_at_large_values_reaches_its_bound() {
         let src = format!("par k={scale:e}\nx'=k-x\ndone\n");
         let b = run(&src, &[scale], &[scale], opts);
         assert_eq!(b.stop, StopReason::Bounds, "{scale:e}: {:?}", b.warnings);
-        assert!(b.points.len() < 60, "{scale:e}: the step must grow, {}", b.points.len());
+        assert!(
+            b.points.len() < 60,
+            "{scale:e}: the step must grow, {}",
+            b.points.len()
+        );
         let last = b.points.last().unwrap();
-        assert!(close(last.u[0], 3.0 * scale, 1e-13), "{scale:e}: {}", last.u[0]);
+        assert!(
+            close(last.u[0], 3.0 * scale, 1e-13),
+            "{scale:e}: {}",
+            last.u[0]
+        );
     }
 }
 
@@ -84,7 +92,8 @@ fn a_fishery_in_single_fish_passes_its_fold() {
 #[test]
 fn an_epidemic_in_head_counts_reaches_the_bound() {
     let n = 1e7;
-    let src = "par beta=0.5, g=0.1, m=0.01, N=1e7\ns'=m*N-beta*s*i/N-m*s\ni'=beta*s*i/N-(g+m)*i\ndone\n";
+    let src =
+        "par beta=0.5, g=0.1, m=0.01, N=1e7\ns'=m*N-beta*s*i/N-m*s\ni'=beta*s*i/N-(g+m)*i\ndone\n";
     let opts = Options {
         bounds: (0.2, 0.5),
         direction: -1.0,
