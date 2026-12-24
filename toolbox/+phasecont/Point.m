@@ -6,6 +6,11 @@ classdef Point
     % The properties are immutable. Label-specific values (coefficients,
     % frequency, normalization, refined) go in Data.
     %
+    % Index is the row of the point on the branch it was read from, NaN
+    % for any other point. Iterate = K marks a point of a cycle of period K
+    % of a map: Eigenvalues are then the multipliers of the K-th iterate.
+    % The default is 1.
+    %
     % Stable is computed from Eigenvalues when it is read. For a Point with
     % Label "EP", a Model and at least one eigenvalue it is true when every
     % eigenvalue has negative real part (ODE) or every multiplier has

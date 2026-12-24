@@ -402,6 +402,22 @@ classdef StudioRestTest < matlab.unittest.TestCase
             end
             testCase.verifyEmpty(none, strjoin(none, ", "));
         end
+
+        function theClassHelpNamesTheMethodsAndOptions(testCase)
+            want = {
+                "phasecont.app.Studio", ["scriptText" "copyScript" "exportLatex" "replaySession"]
+                "phasecont.app.LatexStudio", ["insertModel" "insertDiagramFigure" ...
+                    "insertDiagramTable" "Opener"]
+                "phasecont.app.PhasePlane", "Visible = "
+                "phasecont.Point", ["Index" "Iterate ="]
+                };
+            for k = 1:size(want, 1)
+                text = string(help(want{k, 1}));
+                for word = want{k, 2}
+                    testCase.verifySubstring(text, word, want{k, 1});
+                end
+            end
+        end
     end
 
     methods

@@ -5,6 +5,7 @@ classdef PhasePlane < handle
     %
     %   app = phasecont.app.PhasePlane(m)
     %   app = phasecont.app.PhasePlane("diagram.pcsession.json")
+    %   app = phasecont.app.PhasePlane(m, Visible = "off")
     %
     % M is a phasecont.Model: an ODE (one variable gives the phase line
     % below; a delay model with one variable gets an empty plane and is
