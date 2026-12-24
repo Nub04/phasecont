@@ -636,6 +636,9 @@ classdef Model < handle
         function obj = equationsModel(text, options, needInit)
             % The body of fromEquations and fromEquationsOpen. NEEDINIT false
             % leaves the Init of a state without a value at NaN.
+            if isempty(text)
+                text = "";
+            end
             text = join(text(:), newline);
             lines = splitlines(text);
             if any(~cellfun(@isempty, regexp(cellstr(lines), ...

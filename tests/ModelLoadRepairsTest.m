@@ -108,6 +108,16 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(m2.Init, [1; 2]);
         end
 
+        function emptyTextAndNoCapturesSayWhatIsWrong(testCase)
+            testCase.says(@() phasecont.Model.fromEquations(""), ...
+                "phasecont:engine:model", "no ODE");
+            testCase.says(@() phasecont.Model.fromEquations(strings(0, 1)), ...
+                "phasecont:engine:model", "no ODE");
+            testCase.says(@() phasecont.Model.fromFunction(@(t, x, p) -x, ...
+                Init = 1, CapturedAsParams = "zz"), ...
+                "phasecont:model:badOption", ["zz" "captured no variables"]);
+        end
+
     end
 end
 
