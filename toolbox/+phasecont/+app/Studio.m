@@ -140,6 +140,10 @@ classdef Studio < handle
         % Puts the text of Copy as script on the clipboard: a function
         % f(text). Tests set it, so that they leave the clipboard alone.
         ClipboardWriter = @(text) clipboard("copy", text)
+        % The file dialogs of the model editor and of the LaTeX tab, called
+        % as uigetfile and uiputfile are. Tests set them.
+        GetFile = @uigetfile
+        PutFile = @uiputfile
     end
 
     properties (Access = private, Transient)

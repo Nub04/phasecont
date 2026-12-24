@@ -926,9 +926,17 @@ classdef LatexStudio < handle
 
         % ---- callbacks ----
 
+        function toFront(app)
+            % A file dialog can leave another window in front. A hidden
+            % window stays hidden.
+            if app.Figure.Visible
+                figure(app.Figure);
+            end
+        end
+
         function onOpen(app)
-            [f, d] = uigetfile({'*.tex', 'LaTeX (*.tex)'}, 'Open document');
-            figure(app.Figure);
+            [f, d] = app.Studio.GetFile({'*.tex', 'LaTeX (*.tex)'}, 'Open document');
+            app.toFront();
             if isequal(f, 0)
                 return
             end
@@ -938,9 +946,9 @@ classdef LatexStudio < handle
         function onSave(app)
             file = app.File;
             if file == ""
-                [f, d] = uiputfile({'*.tex', 'LaTeX (*.tex)'}, 'Save document', ...
+                [f, d] = app.Studio.PutFile({'*.tex', 'LaTeX (*.tex)'}, 'Save document', ...
                     'document.tex');
-                figure(app.Figure);
+                app.toFront();
                 if isequal(f, 0)
                     return
                 end
@@ -958,8 +966,8 @@ classdef LatexStudio < handle
             if app.File ~= ""
                 [~, name] = fileparts(app.File);
             end
-            [f, d] = uiputfile({'*.pdf', 'PDF (*.pdf)'}, 'Save PDF', char(name + ".pdf"));
-            figure(app.Figure);
+            [f, d] = app.Studio.PutFile({'*.pdf', 'PDF (*.pdf)'}, 'Save PDF', char(name + ".pdf"));
+            app.toFront();
             if isequal(f, 0)
                 return
             end

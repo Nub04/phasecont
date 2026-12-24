@@ -1165,9 +1165,9 @@ classdef ModelEditor < handle
         end
 
         function onOpen(app)
-            [f, d] = uigetfile({'*.ode;*.xml;*.sbml;*.m', ...
+            [f, d] = app.Studio.GetFile({'*.ode;*.xml;*.sbml;*.m', ...
                 'Models (*.ode, *.xml, *.sbml, *.m)'}, 'Open model');
-            figure(app.Figure);
+            app.toFront();
             if isequal(f, 0)
                 return
             end
@@ -1237,9 +1237,17 @@ classdef ModelEditor < handle
             app.guard(@() app.openPhasePlane());
         end
 
+        function toFront(app)
+            % A file dialog can leave another window in front. A hidden
+            % window stays hidden.
+            if app.Figure.Visible
+                figure(app.Figure);
+            end
+        end
+
         function onSave(app)
-            [f, d] = uiputfile("*.ode", "Save model", "model.ode");
-            figure(app.Figure);
+            [f, d] = app.Studio.PutFile("*.ode", "Save model", "model.ode");
+            app.toFront();
             if isequal(f, 0)
                 return
             end

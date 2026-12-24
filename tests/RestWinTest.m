@@ -170,6 +170,89 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(said, "not isolated"), said);
         end
 
+        % ---- the buttons of the model editor and of the LaTeX tab ----
+
+        function theModelButtonsDoTheirWork(testCase)
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            ed = st.Editor;
+            ed.setEquations("x' = a - x");
+            ed.setParameters("a = 2");
+            testCase.press(st, "Check");
+            testCase.assertNotEmpty(ed.Model, ed.Status);
+            testCase.press(st, "Open in plane");
+            testCase.verifyNotEmpty(st.Plane);
+            file = testCase.temp("made.ode");
+            [folder, name, ext] = fileparts(file);
+            % Cancel in the dialog writes nothing.
+            st.PutFile = @(varargin) deal(0, 0);
+            testCase.press(st, "Save as .ode");
+            testCase.verifyFalse(isfile(file));
+            st.PutFile = @(varargin) deal(char(name + ext), char(folder + filesep));
+            testCase.press(st, "Save as .ode");
+            testCase.assertTrue(isfile(file), ed.Status);
+            testCase.verifySubstring(string(fileread(file)), "a=2");
+            writelines(["par b=3"; "z'=b-z"; "done"], file);
+            st.GetFile = @(varargin) deal(char(name + ext), char(folder + filesep));
+            testCase.press(st, "Open file");
+            testCase.verifyEqual(ed.Model.Variables(:), "z", ed.Status);
+            ed.selectTab("Table");
+            t = testCase.one(st, "pc-editor-params");
+            add = buttonOfRow(t.Parent, "Add row", 3);
+            del = buttonOfRow(t.Parent, "Delete row", 3);
+            rows = height(t.Data);
+            add.ButtonPushedFcn(add, struct());
+            testCase.verifyEqual(height(t.Data), rows + 1);
+            t.CellSelectionCallback(t, struct("Indices", [rows + 1, 1]));
+            del.ButtonPushedFcn(del, struct());
+            testCase.verifyEqual(height(t.Data), rows);
+        end
+
+        function theLatexButtonsDoTheirWork(testCase)
+            % A fold at a = 0, so the diagram has a point for the table.
+            st = testCase.open("par a=1" + newline + "x'=a-x^2" + newline + "init x=1" ...
+                + newline + "done" + newline);
+            st.Plane.selectPoint(1);
+            st.Plane.diagramFrom("a", [-1 2]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            tex = st.Latex;
+            src = testCase.temp("in.tex");
+            writelines(["\documentclass{article}"; "\begin{document}"; "MARK"; "\end{document}"], src);
+            [folder, name, ext] = fileparts(src);
+            st.GetFile = @(varargin) deal(char(name + ext), char(folder + filesep));
+            testCase.pressLatex(st, "Open");
+            testCase.assertSubstring(tex.Source, "MARK");
+            out = testCase.temp("out.tex");
+            [folder, name, ext] = fileparts(out);
+            % A document without a file asks where to save.
+            testCase.pressLatex(st, "New");
+            st.PutFile = @(varargin) deal(char(name + ext), char(folder + filesep));
+            testCase.pressLatex(st, "Save");
+            testCase.assertTrue(isfile(out), tex.Status);
+            tex.setDigits(6);
+            testCase.pressLatex(st, "Refresh diagram");
+            % The second branch of the press holds the fold.
+            k = find(cellfun(@(b) ~isempty(b.Specials), st.Runner.Branches), 1);
+            testCase.assertNotEmpty(k);
+            pick = testCase.one(st, "pc-latex-diagram");
+            pick.Value = k;
+            testCase.pressLatex(st, "Insert diagram figure");
+            testCase.verifySubstring(tex.Source, "\begin{axis}");
+            testCase.pressLatex(st, "Insert diagram table");
+            testCase.verifySubstring(tex.Source, "\begin{tabular}");
+            br = st.Runner.Branches{k};
+            assignin("base", "pcButtonBranch", br);
+            testCase.addTeardown(@() evalin("base", "clear pcButtonBranch"));
+            testCase.pressLatex(st, "Refresh");
+            before = count(tex.Source, "\begin{axis}");
+            testCase.pressLatex(st, "Insert figure");
+            testCase.verifyEqual(count(tex.Source, "\begin{axis}"), before + 1, tex.Status);
+            testCase.pressLatex(st, "Insert table");
+            testCase.verifyEqual(count(tex.Source, "\begin{tabular}"), 2, tex.Status);
+            testCase.pressLatex(st, "Insert model");
+            testCase.verifySubstring(tex.Source, "x'=a-x^2");
+        end
+
     end
 end
 
