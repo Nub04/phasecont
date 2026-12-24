@@ -50,8 +50,8 @@ use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent}
 use crate::error::{EngineError, keep_call_limit, note_nesting};
 use crate::model::ModelEval;
 use crate::normal::{
-    GH_NORMALIZATION, Noise, double_hopf_at, first_lyapunov_sized, second_lyapunov_at,
-    store_double_hopf, store_zero_hopf, zero_hopf_at,
+    GH_NORMALIZATION, Noise, double_hopf_at, first_lyapunov_sized, note_zero_hopf,
+    second_lyapunov_at, store_double_hopf, store_zero_hopf, zero_hopf_at,
 };
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -383,7 +383,7 @@ impl<'a> HopfCurveProblem<'a> {
                         let omega = kappa.sqrt();
                         let z = zero_hopf_at(&mut self.m.at(u), omega).map(Some);
                         if let Some(z) = keep_call_limit(z, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_zero_hopf(&mut branch.warnings, sp.point.alpha, &e)
                         })? {
                             store_zero_hopf(&mut sp.extras, &z, omega);
                         }

@@ -16,7 +16,7 @@
 
 use crate::branch::{Branch, Extras, SpecialPoint};
 use crate::cycle::nearest_pair;
-use crate::error::{EngineError, keep_call_limit};
+use crate::error::{EngineError, keep_call_limit, note_nesting};
 use crate::model::ModelEval;
 use pc_ir::complex::dir_complex;
 use pc_ir::{EntryKind, Slot};
@@ -582,6 +582,27 @@ pub(crate) struct ZeroHopf {
     pub e: f64,
 }
 
+/// The message of [`zero_hopf_at`] for a degenerate normal form.
+const DEGENERATE_ZERO_HOPF: &str = "G200 or G011 is zero at the zero-Hopf point";
+
+/// What a curve run does with the error `e` of [`zero_hopf_at`] for the point at `alpha`: a
+/// degenerate form and a recursion cap get a warning, and the point keeps no coefficient.
+pub(crate) fn note_zero_hopf<T>(
+    warnings: &mut Vec<String>,
+    alpha: f64,
+    e: &EngineError,
+) -> Option<T> {
+    if matches!(e, EngineError::Singular(m) if m == DEGENERATE_ZERO_HOPF) {
+        warnings.push(format!(
+            "ZH point at alpha = {alpha}: no normal form coefficient: G200 or G011 is zero to \
+             rounding, as a symmetry of the model can make it, so the zero-Hopf normal form is \
+             degenerate here"
+        ));
+        return None;
+    }
+    note_nesting(warnings, "ZH", alpha, e)
+}
+
 /// Coefficients `b, c, d, e` at a zero-Hopf point with `A q0 = 0`, `A q1 = i omega q1`.
 ///
 /// Kuznetsov, "Numerical normalization techniques for all codim 2 bifurcations of
@@ -604,6 +625,7 @@ pub(crate) struct ZeroHopf {
 /// The coefficients depend on the scale of `q0`, so `|q0| = 1` is part of the normalization.
 /// Flipping `q0` and `p0` flips `b`, `c` and `d` and leaves `e` alone, so the sign is fixed
 /// by `b > 0`. `G200 = 0` or `G011 = 0` is an error: the normal form is degenerate there.
+/// Either counts as 0 when it is rounding noise (see [`zero_to_rounding`]).
 pub(crate) fn zero_hopf_at(at: &mut At, omega: f64) -> Result<ZeroHopf, EngineError> {
     let n = at.n;
     if !(omega.is_finite() && omega > 0.0) {
@@ -641,13 +663,24 @@ pub(crate) fn zero_hopf_at(at: &mut At, omega: f64) -> Result<ZeroHopf, EngineEr
     let b00 = real(&b00.0);
     let b11 = at.form(&[&q1, &q1c])?;
     let g011 = dot(&p0, &b11.0);
-    if !(g200.is_finite() && g200 != 0.0 && g011.is_finite() && g011 != 0.0) {
-        return Err(EngineError::Singular(
-            "G200 or G011 is zero at the zero-Hopf point".into(),
-        ));
+    let b01 = at.form(&[&q0c, &q1])?;
+    // G200 and G011 that vanish by a symmetry are computed as rounding noise, so both are
+    // measured against the second derivatives at this point.
+    let size = {
+        let mut terms = || -> Result<f64, EngineError> {
+            let s = Sizes::new(at, &[&q0c, &q1])?;
+            let (b00, b01, b11) = (moduli(&b00), moduli(&b01), moduli(&b11));
+            Ok(size_of(&moduli(&p0c), |i| {
+                s.b[i] + s.bu[i] + b00[i] + b01[i] + b11[i]
+            }))
+        };
+        keep_call_limit(terms(), |_| 0.0)?
+    };
+    let finite = g200.is_finite() && g011.is_finite();
+    if !finite || zero_to_rounding(g200, size) || zero_to_rounding(g011, size) {
+        return Err(EngineError::Singular(DEGENERATE_ZERO_HOPF.into()));
     }
     let b11 = real(&b11.0);
-    let b01 = at.form(&[&q0c, &q1])?;
     let g110 = herm(&p1, &b01);
 
     let h200 = solve_bordered(

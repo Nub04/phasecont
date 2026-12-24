@@ -26,7 +26,7 @@ use crate::codim2::{
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
 use crate::error::{EngineError, keep_call_limit, note_nesting};
 use crate::model::ModelEval;
-use crate::normal::{store_zero_hopf, zero_hopf_at};
+use crate::normal::{note_zero_hopf, store_zero_hopf, zero_hopf_at};
 use crate::palc::run_branch;
 use crate::problem::Problem;
 use crate::tests_fn::{HopfZero, classify_h_zero, critical_pair, psi_h};
@@ -109,7 +109,7 @@ impl<'a> LpCurveProblem<'a> {
                         let omega = rest[i].1.abs();
                         let z = zero_hopf_at(&mut self.m.at(&x[..n]), omega).map(Some);
                         if let Some(z) = keep_call_limit(z, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_zero_hopf(&mut branch.warnings, sp.point.alpha, &e)
                         })? {
                             store_zero_hopf(&mut sp.extras, &z, omega);
                         }

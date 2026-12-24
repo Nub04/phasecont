@@ -7,6 +7,7 @@ mod common;
 
 use pc_engine::{
     Branch, CurveSetup, Evaluator, ModelEval, Options, SpecialPoint, build, continue_hopf_curve,
+    continue_lp_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -24,6 +25,7 @@ fn model(src: &str, ev: &Evaluator) -> Box<dyn ModelEval> {
 #[derive(Clone, Copy)]
 enum Curve {
     Hopf,
+    Fold,
 }
 
 /// Both directions of the curve through `setup`, with the second parameter in `bounds`.
@@ -36,6 +38,7 @@ fn both_directions(
 ) -> Vec<Branch> {
     let follow = match curve {
         Curve::Hopf => continue_hopf_curve,
+        Curve::Fold => continue_lp_curve,
     };
     [1.0, -1.0]
         .iter()
@@ -79,6 +82,10 @@ fn specials<'a>(runs: &'a [Branch], label: &str) -> Vec<&'a SpecialPoint> {
         .flat_map(|b| &b.specials)
         .filter(|s| s.label == label)
         .collect()
+}
+
+fn warnings(runs: &[Branch]) -> Vec<&String> {
+    runs.iter().flat_map(|b| &b.warnings).collect()
 }
 
 /// Lotka-Volterra with harvesting, `h = 0`: a line of centers, so `l1 = 0` on the whole
@@ -149,6 +156,167 @@ fn a_small_first_lyapunov_coefficient_keeps_its_gh() {
                     "{ev:?} s = {s} del = {del}: GH at w = {at:?}"
                 );
             }
+        }
+    }
+}
+
+/// The offsets of the symmetry point at state size `s`. At `s = 1e4` only 0: the pitchfork
+/// leaves `u` undetermined at the point itself, and there the rounding of an offset stops the
+/// search for the point.
+fn offsets(s: f64) -> Vec<f64> {
+    if s > 1.0 {
+        vec![0.0]
+    } else {
+        vec![0.0, 0.3, 0.7]
+    }
+}
+
+/// A pitchfork-Hopf point about `u = s c0` with the cubic written out, so the second
+/// derivative that vanishes by symmetry is computed as rounding noise. `del v^2` gives a
+/// small true `b = del/s`; `sym` and `del2` set `c = G011`.
+const PITCHFORK_HOPF: &str = "par mu=0, lam=-0.5, c0=0.3, k=0.7, del=0, sym=0.8, asym=0, s=1\n\
+    v=u/s-c0\nex=x/s\ney=y/s\nr2=ex^2+ey^2\n\
+    u'=s*(lam*v+del*v^2-((u/s)^3-3*c0*(u/s)^2+3*c0^2*(u/s)-c0^3)+sym*r2+asym*(ex^2-ey^2))\n\
+    x'=s*(mu*ex-ey+k*v*ex-ex*r2)\ny'=s*(ex+mu*ey+k*v*ey-ey*r2)\ndone\n";
+
+/// The `ZH` point of [`PITCHFORK_HOPF`] on its Hopf curve `mu = 0`, at `lam = 0`.
+fn zero_hopf(ev: &Evaluator, s: f64, c0: f64, del: f64, sym: f64, asym: f64) -> Vec<Branch> {
+    let setup = CurveSetup::new(
+        [1, 0],
+        vec![0.0, -0.5, c0, 0.7, del, sym, asym, s],
+        vec![s * c0, 0.0, 0.0],
+    );
+    let opts = options((-1.0, 1.0), 0.07, 30);
+    both_directions(Curve::Hopf, PITCHFORK_HOPF, ev, &setup, &opts)
+}
+
+#[test]
+fn a_zero_hopf_coefficient_of_rounding_noise_is_refused_with_a_warning() {
+    for ev in &BOTH {
+        for s in SIZES {
+            for c0 in offsets(s) {
+                // G200 is zero by the symmetry v -> -v, then G011 by (x, y) -> (y, x).
+                for (name, del, sym, asym) in [("G200", 0.0, 0.8, 0.0), ("G011", 0.4, 0.0, 0.8)] {
+                    let what = format!("{ev:?} s = {s} c0 = {c0} {name}");
+                    let runs = zero_hopf(ev, s, c0, del, sym, asym);
+                    let zh = specials(&runs, "ZH");
+                    assert_eq!(
+                        zh.len(),
+                        1,
+                        "{what}: {:?} {:?}",
+                        warnings(&runs),
+                        runs.iter()
+                            .map(|r| (
+                                r.stop.clone(),
+                                r.points.len(),
+                                r.points.last().map(|p| p.u.clone())
+                            ))
+                            .collect::<Vec<_>>()
+                    );
+                    assert_eq!(zh[0].extras.coefficient, None, "{what}: {:?}", zh[0].extras);
+                    let w = warnings(&runs);
+                    assert!(
+                        w.iter().any(|w| w.starts_with("ZH point at alpha = ")
+                            && w.contains("no normal form coefficient")
+                            && w.contains("G200 or G011 is zero")),
+                        "{what}: {w:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_zero_hopf_coefficient_is_reported() {
+    for ev in &BOTH {
+        for s in SIZES {
+            for c0 in offsets(s) {
+                let what = format!("{ev:?} s = {s} c0 = {c0}");
+                let runs = zero_hopf(ev, s, c0, 1e-7, 0.8, 0.0);
+                let zh = specials(&runs, "ZH");
+                assert_eq!(
+                    zh.len(),
+                    1,
+                    "{what}: {:?} {:?}",
+                    warnings(&runs),
+                    runs.iter()
+                        .map(|r| (
+                            r.stop.clone(),
+                            r.points.len(),
+                            r.points.last().map(|p| p.u.clone())
+                        ))
+                        .collect::<Vec<_>>()
+                );
+                let b = zh[0].extras.coefficient.expect("b");
+                assert!((b / (1e-7 / s) - 1.0).abs() < 1e-5, "{what}: b = {b:e}");
+                // G011 is the second derivative of 0.8 (X^2 + Y^2) on the unit eigenvector.
+                let c = zh[0].extras.coefficient2.expect("c");
+                assert!((c * s / 1.6 - 1.0).abs() < 1e-5, "{what}: c = {c:e}");
+                let runs = zero_hopf(ev, s, c0, 0.4, 1e-7, 0.8);
+                let zh = specials(&runs, "ZH");
+                assert_eq!(
+                    zh.len(),
+                    1,
+                    "{what}: {:?} {:?}",
+                    warnings(&runs),
+                    runs.iter()
+                        .map(|r| (
+                            r.stop.clone(),
+                            r.points.len(),
+                            r.points.last().map(|p| p.u.clone())
+                        ))
+                        .collect::<Vec<_>>()
+                );
+                let c = zh[0].extras.coefficient2.expect("c");
+                assert!((c * s / 2e-7 - 1.0).abs() < 1e-5, "{what}: c = {c:e}");
+            }
+        }
+    }
+}
+
+/// The same zero-Hopf point found on a fold curve: `G011 = 0` by symmetry.
+#[test]
+fn a_fold_curve_refuses_a_zero_hopf_coefficient_of_rounding_noise_too() {
+    const SRC: &str = "par b1=0, mu=-0.3, c0=0.3, asym=0.8, s=1\n\
+        v=u/s-c0\nex=x/s\ney=y/s\nr2=ex^2+ey^2\n\
+        u'=s*(b1+(u/s)^2-2*c0*(u/s)+c0^2+asym*(ex^2-ey^2))\n\
+        x'=s*(mu*ex-ey+v*ex-ex*r2)\ny'=s*(ex+mu*ey+v*ey-ey*r2)\ndone\n";
+    for ev in &BOTH {
+        for s in SIZES {
+            let what = format!("{ev:?} s = {s}");
+            let setup = CurveSetup::new(
+                [0, 1],
+                vec![0.0, -0.3, 0.3, 0.8, s],
+                vec![0.3 * s, 0.0, 0.0],
+            );
+            let opts = options((-1.0, 1.0), 0.07, 30);
+            let runs = both_directions(Curve::Fold, SRC, ev, &setup, &opts);
+            let zh = specials(&runs, "ZH");
+            assert_eq!(
+                zh.len(),
+                1,
+                "{what}: {:?} {:?}",
+                warnings(&runs),
+                runs.iter()
+                    .map(|r| (
+                        r.stop.clone(),
+                        r.points.len(),
+                        r.points.last().map(|p| (
+                            p.alpha,
+                            p.u.clone(),
+                            p.eigenvalues.clone(),
+                            p.codim2.clone()
+                        ))
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(zh[0].extras.coefficient, None, "{what}: {:?}", zh[0].extras);
+            let w = warnings(&runs);
+            assert!(
+                w.iter().any(|w| w.contains("G200 or G011 is zero")),
+                "{what}: {w:?}"
+            );
         }
     }
 }
