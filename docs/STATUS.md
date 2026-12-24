@@ -1,5 +1,38 @@
 # Status
 
+## 1.1.1 (prepared 2026-12-24, not tagged)
+
+From the released 1.1.0 (tag on b64c634e). The owner asked on 2026-12-21 for a window that is easier to use than XPP and approved the changes on 2026-12-22 and 2026-12-23. A second check of the whole toolbox found faults, which are repaired with tests. `CHANGELOG.md` says what a user sees.
+
+What changed:
+
+- The window: the part "Release 1.1.1: the window" of SPEC section 8ao.
+- Numerics: Hopf curves that start at a frequency of 32 or more are continued in a scaled frequency. Delay Floquet multipliers are integrated with Radau IIA and `ncol + 2` stages (SPEC 8m). Runs warn about crossings that no special point explains, about models that can jump and about starts outside the bounds. A run or a factorization that needs more memory than there is stops with a message.
+- The `.ode` reader and the importers: several lines are read as XPPAUT 8.5.2 reads them (`crates/pc-ode/docs/language.md`), and the MATLAB and SBML importers refuse input that they read wrongly before.
+- Ensembles: with `Backend = "auto"` a device that cannot compile the model is skipped with a warning.
+- `pc-cli` takes at most 10^7 points and 10^8 benchmark members.
+
+Waits for the owner:
+
+- `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off.
+- Four bit pins hold the values from before the cycle repairs, which move them in the last digits: `cycle_normal_bits.rs`, `cycle_curve_bits.rs` and `cycle_eval_reuse.rs` of `pc-engine`, and `pin_lpc_curve_run` in `crates/pc-ffi/tests/run.rs`. They fail in a local run and skip the comparison when `CI` is set.
+- `crates/pc-engine/tests/dde_cycle_adapt.rs:317` fails: the bound 1e-11 on the trivial multiplier does not hold with Radau IIA.
+- `ContinuationTest/plotEndsWithStyledLines` fails: it expects only branch points in the lines of `plot`, and the solid part now ends at the mark of the special point.
+- The VS Code grammar test pins that `numbers a=1` is not a declaration, while the engine reads it as one, so the grammar does not colour it.
+- Readings that still differ from XPPAUT 8.5.2: `a<b^c`, a leading unary plus, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
+- Should `set` blocks be checked with warnings, or listed and applied in Model and Studio?
+- Importers: an output that is first set inside a loop before a `return`, a joined vector of more than 1048576 elements and limits on XML namespace declarations.
+- Warnings that do not exist yet: a Neimark-Sacker curve that starts on two pairs only warns that there are two, and a GH, CP or GPD point dropped as rounding noise gives no warning. Hopf curves that start at a frequency below 32 still move slowly.
+- The limits of `pc-cli` above and the threshold 1e-8 of the warning of `dde-lyap` about two critical pairs.
+- Should `session.replay` in MATLAB report a session with no runs as not passing, as `pc-cli` does?
+- Release: sign the Windows files, the licence texts in `NOTICE` (also for libgcc and libunwind), and whether the `windows-gnu` job and a CI run that has not finished block a tag.
+
+Not tested:
+
+- Nothing of 1.1.1 has been pushed, so GitHub CI has not run on it.
+- The new `.ode` readings were not compared with XPPAUT 8.0 or 8.2.2.
+- Metal on a device.
+
 ## 1.1.0 (2026-12-21)
 
 Branch `studio-1.1.0`, from main 0289a622 (the released 1.0.2). PhaseCont Studio, one window for the model, the phase plane, the diagram, runs, ensembles, fits, sessions and LaTeX export. Plan: `studio-1.1.0/PLAN.md` in the working folder; SPEC section 8ao. No Rust, C ABI or MEX change (`git diff 0289a622 HEAD -- crates mex` is empty). The owner gave the go to release on 2026-12-21, once CI is green.
@@ -741,7 +774,7 @@ P25, step 1 of E9b: periodic solutions of a delay equation, the corrector and th
   - SPEC section 14, row P23, reads only "See `docs/STATUS.md`" (a stub I added).
 
 P26, step 2a of E9b: Floquet multipliers of a delay cycle (SPEC section 8m, commits 909574f (SPEC), 6f34625 (engine), eaf5022 (CLI key), b503706 and 6cefdc7 (SPEC tables and the P26 row) and this STATUS entry; Rust and CLI only, no MATLAB part, no C ABI change, no change to a public MATLAB signature, no new dependency).
-- `pc_engine::dde::floquet_multipliers` stores the history on `[-tau_max, 0]` at `nhist + 1` Chebyshev extreme points, which turns the variational equation into an ODE `W' = G(t) W` of dimension `n (nhist + 1)`. It builds `Phi(T)` with Gauss collocation Runge-Kutta on the `ntst` mesh intervals of the orbit (one dense LU stage system of order `ncol n (nhist + 1)` per interval) and returns the `count` eigenvalues of largest modulus, plus `trivial_error`, the distance of the nearest multiplier to 1.
+- `pc_engine::dde::floquet_multipliers` stores the history on `[-tau_max, 0]` at `nhist + 1` Chebyshev extreme points, which turns the variational equation into an ODE `W' = G(t) W` of dimension `n (nhist + 1)`. It builds `Phi(T)` with Gauss collocation Runge-Kutta on the `ntst` mesh intervals of the orbit (one dense LU stage system of order `ncol n (nhist + 1)` per interval; since 1.1.1 with Radau IIA, SPEC section 8m) and returns the `count` eigenvalues of largest modulus, plus `trivial_error`, the distance of the nearest multiplier to 1.
 - `pc-cli dde-cycle` takes an optional `floquet` object `{"nhist", "count"}` (both integers of at least 1, no default, off when the key is absent). It prints `multipliers` as `[re, im]` pairs and `trivial_error`, taken at the corrected value of the free parameter on the corrector's profile and period. A malformed object, a `count` above `n (nhist + 1)` and a stage system above 1000 unknowns exit 2 with a message that names `floquet`.
 - Oracle: the cycle x = sin t of `references/dde-cycle-oracle.json` (T = 2 pi at tau = pi/2 + 2 pi K). For K = 0 and K = 1 the leading multipliers agree with the oracle rows to the bounds in SPEC section 8m (1.5e-10 to 1.2e-4, from N = 40, m = 4 and nhist 16 and 24), and `trivial_error` is below 1e-11. The error falls with `nhist` and with the mesh until it reaches `ERROR_FLOOR` (2e-7). A model with a block triangular variational equation matches its closed form multiplier exp(-0.1 T) to 1e-15.
 - Tests: 1 unit test in `floquet.rs`, 7 engine tests and one ignored table printer (`crates/pc-engine/tests/dde_floquet.rs`), 2 unit tests in `ddecycle.rs` and 6 new command tests (17 in `crates/pc-cli/tests/dde_cycle.rs`). The command output matches the engine bit for bit, from an orbit start and from a Hopf start.
