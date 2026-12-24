@@ -416,5 +416,16 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             p.clickAt(1, 0.5);
             testCase.verifyTrue(startsWith(p.Status, "Integrated from (1, 0.5)"), p.Status);
         end
+
+        function aPickedPointShowsItsEigenvalues(testCase)
+            [~, p] = testCase.open("x'=y" + newline + "y'=-x-0.3*y" + newline + "done" + newline);
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "Eigenvalues: ");
+            testCase.verifySubstring(p.Status, "-0.15+0.9887i");
+            testCase.verifySubstring(p.Status, "-0.15-0.9887i");
+            [~, p] = testCase.open(testCase.Henon);
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "Multipliers: ");
+        end
     end
 end

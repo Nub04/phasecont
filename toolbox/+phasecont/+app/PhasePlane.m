@@ -443,7 +443,7 @@ classdef PhasePlane < handle
                 pt = app.AutoEquilibria(k);
                 app.setStatus(sprintf("Point %d of %d: %s at %s.", k, ...
                     numel(app.AutoEquilibria), app.autoTypeOf(pt), ...
-                    app.pointText(pt)));
+                    app.pointText(pt)) + eigenText(pt.Eigenvalues, app.Model.IsMap));
                 if ~isempty(app.Studio) && isvalid(app.Studio)
                     app.Studio.planePicked();
                 end
@@ -6964,6 +6964,33 @@ function msg = cobwebOnlyText()
 % cobweb view.
 msg = "The cobweb view draws no direction field or nullclines. The fixed " ...
     + "points lie where the graph crosses the diagonal.";
+end
+
+function text = eigenText(ev, isMap)
+% " Eigenvalues: a, b." of a picked point (the multipliers on a map), or ""
+% when it has none that are finite.
+text = "";
+if isempty(ev) || ~all(isfinite(ev))
+    return
+end
+parts = strings(1, numel(ev));
+for k = 1:numel(ev)
+    re = real(ev(k));
+    im = imag(ev(k));
+    if abs(re) <= 1e-12 * abs(ev(k))
+        re = 0;
+    end
+    if im == 0
+        parts(k) = sprintf("%.4g", re);
+    else
+        parts(k) = sprintf("%.4g%+.4gi", re, im);
+    end
+end
+name = "Eigenvalues";
+if isMap
+    name = "Multipliers";
+end
+text = " " + name + ": " + strjoin(parts, ", ") + ".";
 end
 
 function word = statusWord(pt, stable)
