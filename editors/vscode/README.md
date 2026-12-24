@@ -18,6 +18,7 @@ To keep the server somewhere else, set `phasecont.server.path` to the absolute p
 - Highlighting for the ten declaration words (first letter only, as XPPAUT reads them), the full-word keywords, `@` options, array blocks, `#include`, builtins, `pi`, `t` and `arg1` to `arg9`.
 - Lines that the parser does not read are coloured as comments: everything after `done`, the line that a backslash in a comment takes with it, and text after a backslash.
 - Diagnostics from the PhaseCont parser, with the code (`ODE0001` and so on), related notes, and fix-its as code actions.
+- When an included file changes on disk, the open models that read it are checked again. VS Code reports such changes for the workspace folders only. For an included file outside them, for example next to a model opened without a folder, a change that another program makes is seen after the next edit of the model.
 - Hover for builtins and for declared names.
 - Completion for builtins, declared names and `@` option names.
 - Go to definition and the outline view.
