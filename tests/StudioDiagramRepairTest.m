@@ -157,7 +157,8 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.assertTrue(r.waitRun(60));
             testCase.verifySubstring(st.Status, "1 points, stop Bounds");
             testCase.verifyTrue(endsWith(st.Status, ...
-                "The branch leaves From and To (-2 to 0) at its start: run it again with a wider range."), ...
+                "The new branch leaves From and To (-2 to 0) at its start: run the first " ...
+                + "branch again with a wider range, then click its BP point again."), ...
                 st.Status);
             testCase.range(st, -1, 1);
             testCase.diagram(st);
@@ -169,6 +170,14 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyTrue(any(cellfun(@(b) max(abs(b.U(:))) > 0.1, new)), st.Status);
         end
 
+        function aDiagramThatStartsAtTheEndOfTheRangeSaysToPressItAgain(testCase)
+            st = testCase.open(testCase.One);
+            testCase.range(st, 0, 1);
+            testCase.diagram(st);
+            testCase.verifySubstring(st.Status, "leaves From and To (0 to 1) at its start: " ...
+                + "widen the slider range and press Diagram again.");
+        end
+
         function aStartOutsideFromAndToIsSaid(testCase)
             st = testCase.open(testCase.One);
             st.Plane.selectPoint(1);
@@ -178,7 +187,8 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.assertTrue(r.waitRun(60));
             testCase.assertNumElements(r.Branches{end}.Alpha, 1, st.Status);
             testCase.verifyTrue(endsWith(st.Status, ...
-                "The start a = 1 lies outside From and To (2 to 3)."), st.Status);
+                "The start a = 1 lies outside From and To (2 to 3). Change From or To, then " ...
+                + "click Start."), st.Status);
         end
         function aCycleThatLeavesTheRangeAtOnceSaysWhy(testCase)
             st = testCase.open(testCase.Hopf);

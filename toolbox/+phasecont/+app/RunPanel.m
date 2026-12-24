@@ -1968,11 +1968,14 @@ classdef RunPanel < handle
             obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
         end
 
-        function text = onePoint(~, br, call)
-            % Why a run with From and To ended with one point, or "". On a
-            % curve they bound the second free parameter.
+        function text = onePoint(obj, br, call)
+            % Why a run with From and To ended with one point, or "", and
+            % what to do: a run of the button Diagram and a run that
+            % switched at a branch point do not read the two boxes. On a
+            % curve From and To bound the second free parameter.
             text = "";
-            at = find(strcmpi("Bounds", string(call(3:2:end))), 1);
+            names = string(call(3:2:end));
+            at = find(strcmpi("Bounds", names), 1);
             if isempty(at) || br.Stop ~= "Bounds" || size(br.Alpha, 1) ~= 1
                 return
             end
@@ -1980,12 +1983,23 @@ classdef RunPanel < handle
             start = br.P(br.FreeIndex(end));
             slack = 1e-6 * (bounds(2) - bounds(1));
             if start < bounds(1) - slack || start > bounds(2) + slack
-                text = sprintf("The start %s = %.6g lies outside From and To (%.6g to %.6g).", ...
-                    br.Free(end), start, bounds);
-            else
-                text = sprintf("The branch leaves From and To (%.6g to %.6g) at its start: " ...
-                    + "run it again with a wider range.", bounds);
+                text = sprintf("The start %s = %.6g lies outside From and To (%.6g to %.6g). " ...
+                    + "Change From or To, then click Start.", br.Free(end), start, bounds);
+                return
             end
+            who = "The branch";
+            todo = "run it again with a wider range";
+            sw = find(strcmpi("Switch", names), 1);
+            if ~isempty(sw)
+                who = "The new branch";
+                point = regexprep(string(call{2 * sw + 2}), "\d+$", "");
+                todo = "run the first branch again with a wider range, then click its " ...
+                    + point + " point again";
+            elseif ~isempty(obj.Queue) || obj.Earlier ~= ""
+                todo = "widen the slider range and press Diagram again";
+            end
+            text = sprintf("%s leaves From and To (%.6g to %.6g) at its start: %s.", ...
+                who, bounds, todo);
         end
 
         % ---- drawing ----
