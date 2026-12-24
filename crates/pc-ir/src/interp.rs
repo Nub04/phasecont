@@ -77,6 +77,15 @@ pub trait Scalar:
     fn value(self) -> f64;
     /// True when the value and every tangent are exactly zero.
     fn is_zero(self) -> bool;
+    /// `self * p`, but `+0` in every part that a zero factor `self` multiplies, as
+    /// [`crate::dag::Op::ZMul`] and its derivative rule give it.
+    fn zmul(self, p: Self) -> Self {
+        if self.value() == 0.0 {
+            Self::from_f64(0.0)
+        } else {
+            self * p
+        }
+    }
     fn sin(self) -> Self;
     fn cos(self) -> Self;
     fn tan(self) -> Self;
@@ -362,6 +371,15 @@ impl<T: Scalar> Scalar for Dual<T> {
     fn from_f64(v: f64) -> Self {
         Self::flat(T::from_f64(v))
     }
+    fn zmul(self, p: Self) -> Self {
+        Dual {
+            re: self.re.zmul(p.re),
+            eps: Self::sum(
+                Self::term(self.eps, || p.re),
+                (!p.eps.is_zero()).then(|| self.re.zmul(p.eps)),
+            ),
+        }
+    }
     fn nan() -> Self {
         Dual {
             re: T::nan(),
@@ -467,7 +485,12 @@ impl<T: Scalar> Scalar for Dual<T> {
         Dual {
             re: r,
             eps: Self::sum(
-                Self::term(x.eps, || y.re * x.re.pow(y.re - Self::one())),
+                Self::term(x.eps, || {
+                    let p = x.re.pow(y.re - Self::one());
+                    let d = y.re * p;
+                    // The rule of `diff`: 0 * inf is 0 here, every other value is `d`.
+                    if d.value().is_nan() { y.re.zmul(p) } else { d }
+                }),
                 if r.value() == 0.0 {
                     None
                 } else {

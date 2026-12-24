@@ -900,7 +900,15 @@ fn call2_rule(
                 let one = g.konst(1.0);
                 let ym1 = g.sub(b, one);
                 let p = g.call2(Fn2::Pow, a, ym1);
-                g.mul(b, p)
+                let r = g.mul(b, p);
+                if cval(g, b).is_some() {
+                    return r;
+                }
+                // A zero exponent that is not a literal, times an infinite power, is NaN
+                // where the derivative is 0. Every other value stays `r`, bit for bit.
+                let number = g.cmp(Cmp::Eq, r, r);
+                let guarded = g.zmul(b, p);
+                g.select(number, r, guarded)
             };
             let finite_slope = !partial_may_be_nonfinite(dag, &Op::Call2(Fn2::Pow, a, b));
             let dx = if finite_slope {
