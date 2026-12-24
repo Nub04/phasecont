@@ -22,7 +22,7 @@ use std::fmt;
 use std::fmt::Write;
 
 /// One field of `pc_math_t`: its name and the C parameter list.
-const FIELDS: [(&str, &str); 26] = [
+const FIELDS: [(&str, &str); 28] = [
     ("sin", "double"),
     ("cos", "double"),
     ("tan", "double"),
@@ -49,12 +49,14 @@ const FIELDS: [(&str, &str); 26] = [
     ("pc_mod", "double, double"),
     ("table", "const double *, double"),
     ("table_slope", "const double *, double"),
+    ("besseli", "double, double"),
+    ("besselis", "double, double"),
 ];
 
 /// The field names of `pc_math_t` in order; the same order as `pc_ir::math::MathTable`.
 #[cfg(test)]
-pub(crate) const MATH_FIELDS: [&str; 26] = {
-    let mut names = [""; 26];
+pub(crate) const MATH_FIELDS: [&str; 28] = {
+    let mut names = [""; 28];
     let mut i = 0;
     while i < FIELDS.len() {
         names[i] = FIELDS[i].0;
@@ -359,6 +361,8 @@ fn math2(f: Fn2) -> &'static str {
         Fn2::Mod => "pc_math->pc_mod",
         Fn2::BesselJ => "pc_math->besselj",
         Fn2::BesselY => "pc_math->bessely",
+        Fn2::BesselI => "pc_math->besseli",
+        Fn2::BesselIs => "pc_math->besselis",
         Fn2::Polygamma => "pc_math->polygamma",
         Fn2::Min => "pc_min",
         Fn2::Max => "pc_max",
@@ -585,10 +589,21 @@ pub fn emit_c_tagged(ir: &IrModel, entries: &[(String, &Entry)]) -> Result<Emitt
         });
     }
 
+    // The two fields at the end of `pc_math_t` are written only for a model that calls them, so
+    // the text of every other model stays what it was. Such a file reads the start of the
+    // host's table, which has them all.
+    let modified_bessel = (0..dag.len()).any(|i| {
+        matches!(
+            *dag.op(NodeId(i as u32)),
+            Op::Call2(Fn2::BesselI | Fn2::BesselIs, ..)
+        )
+    });
+    let fields = FIELDS.len() - if modified_bessel { 0 } else { 2 };
+
     const MAX_C_BYTES: usize = 16 << 20;
     let mut s = String::from(PRELUDE);
     s.push_str("typedef struct pc_math_t {\n");
-    for (name, args) in FIELDS {
+    for (name, args) in FIELDS.iter().take(fields) {
         let _ = writeln!(s, "    double (*{name})({args});");
     }
     s.push_str("} pc_math_t;\n\nPC_UNUSED static const pc_math_t *pc_math;\n\n");

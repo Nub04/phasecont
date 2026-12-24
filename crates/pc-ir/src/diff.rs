@@ -168,7 +168,11 @@ pub(crate) fn diff_children(op: &Op, f: &mut dyn FnMut(NodeId)) {
             f(a);
             f(b);
         }
-        Op::Call2(Fn2::BesselJ | Fn2::BesselY | Fn2::Polygamma, _, x) => f(x),
+        Op::Call2(
+            Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs | Fn2::Polygamma,
+            _,
+            x,
+        ) => f(x),
         _ => children(op, f),
     }
 }
@@ -950,6 +954,34 @@ fn call2_rule(
             let diff = g.sub(jm, jp);
             let half = g.konst(0.5);
             g.mul(diff, half)
+        }),
+        // DLMF 10.29.1 for the order k = trunc(a): I_k' = (I_{k-1} + I_{k+1}) / 2, and
+        // `besselis` adds the slope of exp(-|x|). XPPAUT reads a negative order as the constant
+        // 0, so at k = 0 the lower order is 1 (I_{-1} = I_1, DLMF 10.27.1), and at k = -1 the
+        // upper one stays -1.
+        Fn2::BesselI | Fn2::BesselIs => zterm(dag, db, |g| {
+            let one = g.konst(1.0);
+            let minus_one = g.konst(-1.0);
+            let zero = g.konst(0.0);
+            let k = trunc(g, a);
+            let at_zero = g.cmp(Cmp::Eq, k, zero);
+            let below = g.sub(k, one);
+            let lo = g.select(at_zero, one, below);
+            let at_minus_one = g.cmp(Cmp::Eq, k, minus_one);
+            let above = g.add(k, one);
+            let hi = g.select(at_minus_one, minus_one, above);
+            let jm = g.call2(f, lo, b);
+            let jp = g.call2(f, hi, b);
+            let sum = g.add(jm, jp);
+            let half = g.konst(0.5);
+            let mean = g.mul(sum, half);
+            if f == Fn2::BesselIs {
+                let s = g.call1(Fn1::Sign, b);
+                let fall = g.mul(s, node);
+                g.sub(mean, fall)
+            } else {
+                mean
+            }
         }),
         Fn2::Polygamma => zterm(dag, db, |g| {
             let next = match cval(g, a) {

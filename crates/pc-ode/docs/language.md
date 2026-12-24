@@ -352,6 +352,8 @@ Arity `n` means the function takes exactly `n` arguments. "Smooth" means the fun
 | `erf erfc` | 1 | error function, complement | yes | no | manual, measured (`erf(1)` = 0.84270078) |
 | `lgamma` | 1 | `ln\|Γ(x)\|` | yes, away from poles | no | measured (`lgamma(5)` = 3.1780539, `lgamma(-0.5)` = 1.2655121) |
 | `besselj bessely` | 2 | `J_n(x)`, `Y_n(x)`; order truncated toward zero; `\|order\| > 10000` gives NaN | yes in `x` | no | manual, measured (`besselj(1.5,1)` = `besselj(1,1)`, `besselj(-0.5,1)` = `besselj(0,1)`) |
+| `besseli` | 2 | `I_n(x)`, the modified Bessel function; order truncated toward zero; a negative order gives 0; `\|order\| > 10000` gives NaN | yes in `x` | no | measured with XPPAUT 8.5.2 (`besseli(0,1)` = 1.2660658, `besseli(1,2)` = 1.5906368, `besseli(1.5,2)` = `besseli(1,2)`, `besseli(-1,2)` = 0, `besseli(1,-2)` = -1.5906368); XPPAUT itself is right to about 7 digits, PhaseCont to about 15 |
+| `besselis` | 2 | `exp(-\|x\|) I_n(x)`; orders as for `besseli` | no | no | measured with XPPAUT 8.5.2 (`besselis(0,1)` = 0.46575961, `besselis(0,-1)` = 0.46575961); a kink at `x = 0` for order 0, so it counts as non-smooth |
 | `ran` | 1 | uniform on `[0, a]` | no | yes | manual, measured only at 0 (probe `fn-random`: `ran(0)` = 0; the draws cannot be compared) |
 | `normal` | 2 | normal with mean `m` and variance `v` | no | yes | manual |
 | `poisson` | 1 | Poisson sample | no | yes | manual, measured only at 0 (probe `fn-random`: `poisson(0)` = 0) |

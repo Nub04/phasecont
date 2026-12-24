@@ -244,7 +244,7 @@ fn compile_alloc(
         let (with_ptr, n) = match name {
             "pc_table" | "pc_table_slope" => (true, 1),
             "pc_atan2" | "pc_pow" | "pc_mod" | "pc_besselj" | "pc_bessely" | "pc_polygamma"
-            | "pc_atan2f" | "pc_powf" | "pc_modf" => (false, 2),
+            | "pc_besseli" | "pc_besselis" | "pc_atan2f" | "pc_powf" | "pc_modf" => (false, 2),
             _ => (false, 1),
         };
         let mut sig = module.make_signature();

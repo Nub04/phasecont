@@ -1,0 +1,259 @@
+//! `besseli(n,x)`, the modified Bessel function `I_n(x)`, and `besselis(n,x)`, which is
+//! `exp(-|x|) I_n(x)`, through whole models, with the DAG `eval` and the `Fallback` evaluator.
+//! The reference values come from the series DLMF 10.25.2 summed in 113-bit precision. The
+//! JIT, AOT and tape paths are tested in `pc-jit`, `pc-codegen` and `pc-ensemble`.
+
+use pc_ir::eval::eval;
+use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
+use pc_ode::{MapLoader, Severity, SourceMap, load};
+
+/// `(order, x, I_n(x), exp(-|x|) I_n(x))`.
+// 17 digits, so that each is the exact double.
+#[allow(clippy::excessive_precision)]
+const VALUES: [(f64, f64, f64, f64); 18] = [
+    (0.0, 1.0, 1.2660658777520084, 0.46575960759364043),
+    (0.0, 0.001, 1.0000002500000156, 0.99900074958351559),
+    (1.0, 2.0, 1.5906368546373291, 0.21526928924893765),
+    (1.0, 0.5, 0.25789430539089631, 0.1564208031848717),
+    (2.0, 3.0, 2.2452124409299512, 0.11178254529695816),
+    (5.0, 0.25, 2.549761644988279e-07, 1.985756365762305e-07),
+    (20.0, 1.0, 3.9668359858190202e-25, 1.4593174056818686e-25),
+    (1.0, -2.0, -1.5906368546373291, -0.21526928924893765),
+    (3.0, -7.5, -142.06144236359168, -0.07857196337195986),
+    (0.0, 30.0, 781672297823.97754, 0.073145946482237295),
+    (4.0, 45.0, 1.7407752681462042e+18, 0.049830015496293623),
+    (20.0, 100.0, 1.4483461256427172e+41, 0.0053879576269663275),
+    (20.0, 650.0, 2.2502395887492083e+280, 0.011503116650638492),
+    (0.0, 700.0, 1.5295933476718737e+302, 0.015081295651531358),
+    (6.0, 39.5, 5735367046557264.0, 0.040172529793374247),
+    (
+        1000.0,
+        710.0,
+        2.161184719822479e+34,
+        9.6740813924809279e-275,
+    ),
+    (
+        200.0,
+        28.5,
+        2.0125428839164627e-144,
+        8.4401936088715087e-157,
+    ),
+    // exp(713) alone is larger than the largest double.
+    (0.0, 713.0, 6.7051282636709964e+307, 0.014943127187904973),
+];
+
+/// `(order, x, d/dx I_n(x), d/dx exp(-|x|) I_n(x))`.
+#[allow(clippy::excessive_precision)]
+const SLOPES: [(f64, f64, f64, f64); 6] = [
+    (0.0, 1.5, 0.98166642857790753, -0.14839422163323265),
+    (1.0, -2.5, 2.2831526459346438, -0.019172067731570437),
+    (2.0, 4.0, 6.5483704660623969, 0.0023110872932817755),
+    (5.0, -0.75, 0.00042568147725146433, 0.00017119525350384578),
+    (0.0, 60.0, 5.8447515883904678e+24, -0.00043191898458112284),
+    (3.0, 500.0, 2.4799061928609375e+215, -1.7375539567485593e-05),
+];
+
+fn build(src: &str) -> (IrModel, pc_ode::Loaded) {
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", src);
+    let l = load(top, &mut map, &mut MapLoader::new());
+    assert!(
+        l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{:?}",
+        l.diagnostics
+    );
+    let ir = match lower(&l.expanded, &l.info) {
+        Ok(m) => m,
+        Err(e) => panic!("lower failed: {e:?}"),
+    };
+    (ir, l)
+}
+
+fn model(f: &str) -> String {
+    format!("par n=1\ninit x=1\nx'={f}(n,x)\ndone\n")
+}
+
+/// One entry at `(n, x)` through the DAG `eval` and the `Fallback` evaluator, which must give
+/// the same bits. `p` is `[n, t]`.
+fn both(ir: &mut IrModel, fb: &Fallback, kind: &EntryKind, x: f64, n: f64) -> f64 {
+    let e: Entry = ir.entry(kind).expect("entry");
+    let dirs = match kind {
+        EntryKind::Dir(slots) => vec![1.0; slots.len()],
+        _ => Vec::new(),
+    };
+    let mut dag = [f64::MAX];
+    eval(&ir.dag, &e.outputs, &[x], &[n, 0.0], &dirs, &mut dag);
+    let mut other = [f64::MIN];
+    fb.eval(kind, &[x], &[n, 0.0], &dirs, &mut other);
+    assert!(
+        dag[0].to_bits() == other[0].to_bits() || (dag[0].is_nan() && other[0].is_nan()),
+        "{kind:?} n={n} x={x}: dag {:?} fallback {:?}",
+        dag[0],
+        other[0]
+    );
+    dag[0]
+}
+
+fn close(got: f64, want: f64, tol: f64, what: &str) {
+    assert!(
+        (got - want).abs() <= tol * want.abs(),
+        "{what}: got {got:e}, want {want:e}"
+    );
+}
+
+#[test]
+fn values_match_the_series() {
+    for (f, scaled) in [("besseli", false), ("besselis", true)] {
+        let (mut ir, l) = build(&model(f));
+        let fb = Fallback::new(&l.expanded, &l.info, &ir);
+        for (n, x, plain, exp_scaled) in VALUES {
+            let want = if scaled { exp_scaled } else { plain };
+            let got = both(&mut ir, &fb, &EntryKind::F, x, n);
+            // 1000 and 200 are far above the orders that the recurrence was measured for.
+            let tol = if n > 20.0 { 2e-14 } else { 4e-15 };
+            close(got, want, tol, &format!("{f}({n},{x})"));
+        }
+    }
+}
+
+/// XPPAUT 8.5.2 truncates the order toward zero and returns 0 for a negative order. The
+/// values at a negative `x` follow `I_n(-x) = (-1)^n I_n(x)` (DLMF 10.34.1).
+#[test]
+fn orders_and_arguments_as_xppaut_reads_them() {
+    for f in ["besseli", "besselis"] {
+        let (mut ir, l) = build(&model(f));
+        let fb = Fallback::new(&l.expanded, &l.info, &ir);
+        let mut at = |n: f64, x: f64| both(&mut ir, &fb, &EntryKind::F, x, n);
+        assert_eq!(at(1.5, 2.0).to_bits(), at(1.0, 2.0).to_bits(), "{f}");
+        assert_eq!(at(2.999999, 2.0).to_bits(), at(2.0, 2.0).to_bits(), "{f}");
+        assert_eq!(at(-0.999, 2.0).to_bits(), at(0.0, 2.0).to_bits(), "{f}");
+        for n in [-1.0, -1.5, -2.0, -20.0, -10000.0] {
+            for x in [-2.0, 0.0, 0.5, 700.0] {
+                assert_eq!(at(n, x).to_bits(), 0, "{f}({n},{x})");
+            }
+        }
+        for n in [10001.0, -10001.0, 1e300, f64::INFINITY, f64::NAN] {
+            assert!(at(n, 1.0).is_nan(), "{f}({n},1)");
+        }
+        for n in [0.0, 1.0, -1.0, 10000.0] {
+            assert!(at(n, f64::NAN).is_nan(), "{f}({n},NaN)");
+        }
+        assert_eq!(at(0.0, 0.0), 1.0, "{f}");
+        assert_eq!(at(0.0, -0.0), 1.0, "{f}");
+        assert_eq!(at(3.0, 0.0), 0.0, "{f}");
+    }
+}
+
+#[test]
+fn infinite_and_huge_arguments() {
+    let (mut ir, l) = build(&model("besseli"));
+    let fb = Fallback::new(&l.expanded, &l.info, &ir);
+    assert_eq!(both(&mut ir, &fb, &EntryKind::F, 714.0, 0.0), f64::INFINITY);
+    assert_eq!(
+        both(&mut ir, &fb, &EntryKind::F, f64::INFINITY, 2.0),
+        f64::INFINITY
+    );
+    assert_eq!(
+        both(&mut ir, &fb, &EntryKind::F, f64::NEG_INFINITY, 1.0),
+        f64::NEG_INFINITY
+    );
+    assert_eq!(both(&mut ir, &fb, &EntryKind::F, 1e300, 5.0), f64::INFINITY);
+    let (mut ir, l) = build(&model("besselis"));
+    let fb = Fallback::new(&l.expanded, &l.info, &ir);
+    assert_eq!(both(&mut ir, &fb, &EntryKind::F, f64::INFINITY, 2.0), 0.0);
+    // 1 / sqrt(2 pi x) is the leading term of DLMF 10.40.1.
+    let got = both(&mut ir, &fb, &EntryKind::F, 1e300, 5.0);
+    close(got, 3.989422804014327e-151, 4e-15, "besselis(5,1e300)");
+}
+
+/// `d/dx I_n = (I_{n-1} + I_{n+1}) / 2` (DLMF 10.29.1), and `besselis` adds the slope of
+/// `exp(-|x|)`. A negative order is the constant 0.
+#[test]
+fn x_derivative_matches_the_series() {
+    for (f, scaled) in [("besseli", false), ("besselis", true)] {
+        let (mut ir, l) = build(&model(f));
+        let fb = Fallback::new(&l.expanded, &l.info, &ir);
+        for (n, x, plain, exp_scaled) in SLOPES {
+            let want = if scaled { exp_scaled } else { plain };
+            let got = both(&mut ir, &fb, &EntryKind::JacU, x, n);
+            // The scaled slope is a small difference of values near 1 / sqrt(2 pi x).
+            let tol = if scaled {
+                1e-14 * (1.0 + 4.0 * x.abs())
+            } else {
+                4e-15
+            };
+            close(got, want, tol, &format!("d {f}({n},x) at {x}"));
+        }
+        // The order 0 has the slope I_1, not I_1 / 2.
+        let d0 = both(&mut ir, &fb, &EntryKind::JacU, 0.0, 0.0);
+        assert_eq!(d0, 0.0, "{f}");
+        let d1 = both(&mut ir, &fb, &EntryKind::JacU, 0.0, 1.0);
+        assert_eq!(d1, 0.5, "{f}");
+        for n in [-1.0, -2.0, -7.0] {
+            for x in [-2.0, 0.0, 3.0] {
+                let d = both(&mut ir, &fb, &EntryKind::JacU, x, n);
+                assert_eq!(d, 0.0, "d {f}({n},x) at {x}");
+            }
+        }
+        // The order n + 1 is past the cap at n = 10000, as for besselj.
+        assert!(both(&mut ir, &fb, &EntryKind::JacU, 100.0, 10000.0).is_nan());
+        assert!(both(&mut ir, &fb, &EntryKind::JacU, 100.0, 9999.0).is_finite());
+    }
+}
+
+/// Second and third derivatives against central differences of the one below, for `x` on both
+/// sides of 0 and away from the kink of `besselis`.
+#[test]
+fn higher_derivatives_match_finite_differences() {
+    let dir = |k: usize| EntryKind::Dir(vec![Slot::U; k]);
+    for f in ["besseli", "besselis"] {
+        let (mut ir, l) = build(&model(f));
+        let fb = Fallback::new(&l.expanded, &l.info, &ir);
+        for n in [0.0, 1.0, 2.0, 5.0, -3.0] {
+            for x in [-3.5, -0.7, 0.9, 12.0] {
+                let h = 1e-5;
+                for k in [2, 3] {
+                    let low = if k == 2 { EntryKind::JacU } else { dir(2) };
+                    let up = both(&mut ir, &fb, &low, x + h, n);
+                    let down = both(&mut ir, &fb, &low, x - h, n);
+                    let got = both(&mut ir, &fb, &dir(k), x, n);
+                    let fd = (up - down) / (2.0 * h);
+                    let scale = up.abs().max(got.abs()).max(1e-3);
+                    assert!(
+                        (got - fd).abs() <= 1e-6 * scale,
+                        "d{k} {f}({n},x) at {x}: {got} vs {fd}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The order has no tangent: a model whose order is a state has a zero column for it.
+#[test]
+fn the_order_has_no_derivative() {
+    for f in ["besseli", "besselis"] {
+        let (mut ir, _) = build(&format!("a'={f}(a,x)\nx'=a\ndone\n"));
+        let e = ir.entry(&EntryKind::JacU).expect("entry");
+        let mut out = vec![f64::MAX; e.outputs.len()];
+        eval(&ir.dag, &e.outputs, &[1.5, 2.0], &[0.0], &[], &mut out);
+        assert_eq!(out[0], 0.0, "{f}: d/da");
+        assert!(out.iter().all(|v| v.is_finite()), "{f}: {out:?}");
+    }
+}
+
+/// A call of `besseli` or `besselis` runs a recurrence of about 20 steps for each order, and
+/// up to about 100 at a low order, so the work of a table formula is weighed by both.
+#[test]
+fn a_table_formula_weighs_them_by_the_order() {
+    for f in ["besseli", "besselis"] {
+        let evals = |order: &str| {
+            let src = format!("table a % 1000 1 20 {f}({order},t)\nx'=-x+a(x)\ndone\n");
+            build(&src).0.stats.table_evals
+        };
+        // Live nodes: the constant order and t, one unit each, and the call.
+        assert_eq!(evals("0"), 1000 * (2 + 100), "{f}");
+        assert_eq!(evals("50"), 1000 * (2 + 1100), "{f}");
+        assert_eq!(evals("-50"), 1000 * (2 + 1100), "{f}");
+    }
+}

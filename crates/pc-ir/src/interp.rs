@@ -116,6 +116,10 @@ pub trait Scalar:
     fn besselj(self, x: Self) -> Self;
     /// `Y_n(x)` with `self` the order `n`.
     fn bessely(self, x: Self) -> Self;
+    /// `I_n(x)` with `self` the order `n`.
+    fn besseli(self, x: Self) -> Self;
+    /// `exp(-|x|) I_n(x)` with `self` the order `n`.
+    fn besselis(self, x: Self) -> Self;
     fn min(self, y: Self) -> Self;
     fn max(self, y: Self) -> Self;
     /// `psi^(m)(self)`.
@@ -218,6 +222,12 @@ impl Scalar for f64 {
     }
     fn bessely(self, x: Self) -> Self {
         math::bessely(self, x)
+    }
+    fn besseli(self, x: Self) -> Self {
+        math::besseli(self, x)
+    }
+    fn besselis(self, x: Self) -> Self {
+        math::besselis(self, x)
     }
     fn min(self, y: Self) -> Self {
         if self < y { self } else { y }
@@ -535,6 +545,33 @@ impl<T: Scalar> Scalar for Dual<T> {
             ),
         }
     }
+    fn besseli(self, x: Self) -> Self {
+        let n = self.re;
+        let (lo, hi) = i_orders(n);
+        Dual {
+            re: n.besseli(x.re),
+            eps: Self::sum(
+                Self::term(x.eps, || {
+                    (lo.besseli(x.re) + hi.besseli(x.re)) * T::from_f64(0.5)
+                }),
+                None,
+            ),
+        }
+    }
+    fn besselis(self, x: Self) -> Self {
+        let n = self.re;
+        let (lo, hi) = i_orders(n);
+        let re = n.besselis(x.re);
+        Dual {
+            re,
+            eps: Self::sum(
+                Self::term(x.eps, || {
+                    (lo.besselis(x.re) + hi.besselis(x.re)) * T::from_f64(0.5) - x.re.sign() * re
+                }),
+                None,
+            ),
+        }
+    }
     fn min(self, y: Self) -> Self {
         if self.value() < y.value() { self } else { y }
     }
@@ -574,6 +611,16 @@ fn n_minus<T: Scalar>(n: T) -> T {
 /// `trunc(n) + 1` as a constant, see [`n_minus`].
 fn n_plus<T: Scalar>(n: T) -> T {
     T::from_f64(n.value().trunc() + 1.0)
+}
+
+/// The orders that DLMF 10.29.1 reads for `I_k'`, `k = trunc(n)`, as constants: `k - 1` and
+/// `k + 1`, with 1 for the lower one at `k = 0` (`I_{-1} = I_1`, DLMF 10.27.1) and -1 for the
+/// upper one at `k = -1`, where the function is the constant 0.
+fn i_orders<T: Scalar>(n: T) -> (T, T) {
+    let k = n.value().trunc();
+    let lo = if k == 0.0 { 1.0 } else { k - 1.0 };
+    let hi = if k == -1.0 { -1.0 } else { k + 1.0 };
+    (T::from_f64(lo), T::from_f64(hi))
 }
 
 /// A scalar built from nested duals by seeding directions, for directional derivatives.
@@ -1528,6 +1575,8 @@ fn call2<S: Scalar>(key: &str, x: S, y: S) -> Option<S> {
         "max" => x.max(y),
         "besselj" => x.besselj(y),
         "bessely" => x.bessely(y),
+        "besseli" => x.besseli(y),
+        "besselis" => x.besselis(y),
         _ => return None,
     })
 }

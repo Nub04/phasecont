@@ -103,7 +103,9 @@ impl Scalar for Seen {
         sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log10, sqrt, abs, erf, erfc,
         lgamma, floor, ceil, heav, sign
     );
-    binary!(atan2, pow, modulo, besselj, bessely, min, max);
+    binary!(
+        atan2, pow, modulo, besselj, bessely, besseli, besselis, min, max
+    );
     fn polygamma(self, m: u32) -> Self {
         seen(<f64 as Scalar>::polygamma(self.0, m))
     }

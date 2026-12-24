@@ -788,6 +788,8 @@ impl<'e, 'a> Lw<'e, 'a> {
                 "max" => Fn2::Max,
                 "besselj" => Fn2::BesselJ,
                 "bessely" => Fn2::BesselY,
+                "besseli" => Fn2::BesselI,
+                "besselis" => Fn2::BesselIs,
                 _ => {
                     return self.fail(
                         IrErrorKind::Unsupported,
@@ -1493,7 +1495,10 @@ impl<'d> FixedOrders<'d> {
 }
 
 /// Cost of one evaluation of a node, in units of one addition. `besselj` and `bessely` run
-/// a recurrence of as many steps as the order, so a call weighs `1 + 4 * |order|`. In a
+/// a recurrence of as many steps as the order, so a call weighs `1 + 4 * |order|`. `besseli`
+/// and `besselis` run up to about 20 steps for each order and, at a low order, about 100, so a
+/// call weighs `100 + 20 * |order|`; measured in release, a call took 0.27 us at order 0,
+/// 3.6 us at order 100 and 0.4 ms at order 10000 with `x` near 1e8, at most 2.7 ns a unit. In a
 /// table formula only `t` changes from point to point (parameters take their declared
 /// values and states their initial values), so an order that does not read `t` is evaluated
 /// once and weighs by `|trunc(value)|`, with a non-finite value or one over 10000 weighing
@@ -1503,12 +1508,15 @@ impl<'d> FixedOrders<'d> {
 /// 0.33 s, and 0.15 to 0.25 s for t in 9000 to 11000 or 20000 to 30000.
 fn node_cost(dag: &Dag, id: NodeId, fixed: &mut FixedOrders<'_>) -> usize {
     match dag.op(id) {
-        Op::Call2(Fn2::BesselJ | Fn2::BesselY, n, _) => {
+        Op::Call2(f @ (Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs), n, _) => {
             let order = match dag.op(*n) {
                 Op::Const(bits) => order_steps(f64::from_bits(*bits)),
                 _ => fixed.value(*n).map_or(10_000, order_steps),
             };
-            1 + 4 * order
+            match f {
+                Fn2::BesselI | Fn2::BesselIs => 100 + 20 * order,
+                _ => 1 + 4 * order,
+            }
         }
         _ => 1,
     }

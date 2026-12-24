@@ -50,6 +50,10 @@ pub enum Fn2 {
     Polygamma,
     Min,
     Max,
+    /// `I_n(x)`.
+    BesselI,
+    /// `exp(-|x|) I_n(x)`.
+    BesselIs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

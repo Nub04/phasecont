@@ -29,8 +29,8 @@ fn math_fields_follow_the_math_table_order() {
         7 => sinh, 8 => cosh, 9 => tanh, 10 => exp, 11 => ln, 12 => log10, 13 => sqrt,
         14 => pow, 15 => erf, 16 => erfc, 17 => lgamma, 18 => besselj, 19 => bessely,
         20 => polygamma, 21 => floor, 22 => ceil, 23 => pc_mod, 24 => table,
-        25 => table_slope);
-    let ir = build_model("x'=-x\ndone\n");
+        25 => table_slope, 26 => besseli, 27 => besselis);
+    let ir = build_model("x'=besseli(0,x)+besselis(0,x)\ndone\n");
     let c = emit_c(&ir, &[]).expect("emit");
     let start = c.find("typedef struct pc_math_t").expect("struct");
     let end = c[start..].find("} pc_math_t;").expect("struct end") + start;
@@ -44,7 +44,7 @@ fn math_fields_follow_the_math_table_order() {
         assert!(at >= last, "field {f} out of order");
         last = at;
     }
-    assert_eq!(body.matches("(*").count(), 26);
+    assert_eq!(body.matches("(*").count(), 28);
 }
 
 #[test]

@@ -113,6 +113,27 @@ pub fn bessely(n: f64, x: f64) -> f64 {
     }
 }
 
+/// The modified Bessel function `I_n(x)` with the order truncated toward zero, as XPPAUT
+/// 8.5.2 reads `besseli`: a negative order gives 0. `|trunc(n)| > 10000` gives NaN, as for
+/// `besselj`. A value above the largest number is infinite.
+pub fn besseli(n: f64, x: f64) -> f64 {
+    modified(n, x, false)
+}
+
+/// XPPAUT's `besselis`, `exp(-|x|) I_n(x)`, with the orders of [`besseli`].
+pub fn besselis(n: f64, x: f64) -> f64 {
+    modified(n, x, true)
+}
+
+fn modified(n: f64, x: f64, scaled: bool) -> f64 {
+    match order(n) {
+        Some(k) if k >= 0 => crate::bessel::modified(k.unsigned_abs(), x, scaled),
+        Some(_) if x.is_nan() => x,
+        Some(_) => 0.0,
+        None => f64::NAN,
+    }
+}
+
 /// XPPAUT `mod`: `fmod(x, y)`, plus `y` when that is negative. `pc_mod(x, 0)` is NaN.
 pub fn pc_mod(x: f64, y: f64) -> f64 {
     let r = libm::fmod(x, y);
@@ -378,6 +399,7 @@ shim1! {
 shim2! {
     pc_math_atan2 => atan2, pc_math_pow => pow, pc_math_besselj => besselj,
     pc_math_bessely => bessely, pc_math_polygamma => polygamma, pc_math_mod => pc_mod,
+    pc_math_besseli => besseli, pc_math_besselis => besselis,
 }
 
 // Single precision shims for the f32 JIT. Each one calls the function that the f32 tape of
@@ -503,6 +525,9 @@ pub struct MathTable {
     pub pc_mod: F2,
     pub table: FT,
     pub table_slope: FT,
+    // Added after the rest, so the offsets of the fields above stay.
+    pub besseli: F2,
+    pub besselis: F2,
 }
 
 pub static MATH: MathTable = MathTable {
@@ -532,6 +557,8 @@ pub static MATH: MathTable = MathTable {
     pc_mod: pc_math_mod,
     table: pc_math_table,
     table_slope: pc_math_table_slope,
+    besseli: pc_math_besseli,
+    besselis: pc_math_besselis,
 };
 
 /// Every shim under the symbol name the JIT imports, in `MathTable` field order.
@@ -564,6 +591,8 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("pc_mod", m.pc_mod as *const u8),
         ("pc_table", m.table as *const u8),
         ("pc_table_slope", m.table_slope as *const u8),
+        ("pc_besseli", m.besseli as *const u8),
+        ("pc_besselis", m.besselis as *const u8),
     ]
 }
 
@@ -920,13 +949,15 @@ mod tests {
             (MATH.floor, floor),
             (MATH.ceil, ceil),
         ];
-        let f2: [P2; 6] = [
+        let f2: [P2; 8] = [
             (MATH.atan2, atan2),
             (MATH.pow, pow),
             (MATH.besselj, besselj),
             (MATH.bessely, bessely),
             (MATH.polygamma, polygamma),
             (MATH.pc_mod, pc_mod),
+            (MATH.besseli, besseli),
+            (MATH.besselis, besselis),
         ];
         for &x in &xs {
             for (s, f) in &f1 {
@@ -989,6 +1020,8 @@ mod tests {
                 "pc_mod",
                 "pc_table",
                 "pc_table_slope",
+                "pc_besseli",
+                "pc_besselis",
             ]
         );
         let sym = symbols();
@@ -996,11 +1029,11 @@ mod tests {
         // Pointers follow the struct layout: read the table as an array of fn pointers.
         assert_eq!(
             core::mem::size_of::<MathTable>(),
-            26 * core::mem::size_of::<usize>()
+            28 * core::mem::size_of::<usize>()
         );
         let base = &MATH as *const MathTable as *const usize;
         for (i, s) in sym.iter().enumerate() {
-            // SAFETY: MathTable is repr(C) with 26 pointer-sized fields.
+            // SAFETY: MathTable is repr(C) with 28 pointer-sized fields.
             assert_eq!(unsafe { *base.add(i) }, s.1 as usize, "{}", s.0);
         }
     }

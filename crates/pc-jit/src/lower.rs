@@ -69,7 +69,9 @@ pub(crate) fn shim2(f: Fn2, float: Float) -> Option<&'static str> {
             Fn2::Atan2 => "pc_atan2f",
             Fn2::Pow => "pc_powf",
             Fn2::Mod => "pc_modf",
-            Fn2::BesselJ | Fn2::BesselY | Fn2::Polygamma => return None,
+            Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs | Fn2::Polygamma => {
+                return None;
+            }
             Fn2::Min | Fn2::Max => return None,
         });
     }
@@ -79,6 +81,8 @@ pub(crate) fn shim2(f: Fn2, float: Float) -> Option<&'static str> {
         Fn2::Mod => "pc_mod",
         Fn2::BesselJ => "pc_besselj",
         Fn2::BesselY => "pc_bessely",
+        Fn2::BesselI => "pc_besseli",
+        Fn2::BesselIs => "pc_besselis",
         Fn2::Polygamma => "pc_polygamma",
         Fn2::Min | Fn2::Max => return None,
     })

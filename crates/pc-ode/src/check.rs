@@ -25,7 +25,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::ast::{BinaryOp, Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
-use crate::builtins::{Status, builtin};
+use crate::builtins::{Status, builtin, yields_to_model};
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, Sink, with_summary};
 use crate::parser::expr::{PORTABILITY, QUOTE_MAX, clip};
 use crate::parser::stmt::UNSUPPORTED_SUM_OF;
@@ -195,7 +195,7 @@ fn reserved_reason(key: &str) -> Option<&'static str> {
         "pi" => Some("is a constant"),
         "not" | "if" | "then" | "else" => Some("is a keyword"),
         _ if arg_number(key).is_some() => Some("names a function argument"),
-        _ if builtin(key).is_some() => Some("is a builtin function"),
+        _ if builtin(key).is_some() && !yields_to_model(key) => Some("is a builtin function"),
         _ => None,
     }
 }
@@ -544,6 +544,11 @@ impl<'a> Checker<'a> {
         !(kind == SymbolKind::Aux && self.with_aux.contains(&first))
     }
 
+    /// True when the model itself declares `key`, a builtin name that it may use.
+    fn own_name(&self, key: &str) -> bool {
+        yields_to_model(key) && self.lookup(key).is_some()
+    }
+
     /// Records a declaration. Names with an index are skipped; reserved and
     /// repeated names are reported and not added.
     fn declare(&mut self, name: &'a Ident, kind: SymbolKind, stmt: usize) {
@@ -555,6 +560,14 @@ impl<'a> Checker<'a> {
             let message = format!("`{}` {reason} and cannot be declared", name.text);
             self.report(RESERVED_NAME, name.span, message, Vec::new());
             return;
+        }
+        if yields_to_model(name.key()) {
+            let message = format!(
+                "XPPAUT 8.5.2 has a builtin `{}` and refuses this name (\"is a duplicate name\"); \
+                 PhaseCont uses the model's own. Give it another name to load the file in XPPAUT",
+                name.text
+            );
+            self.report(PORTABILITY, name.span, message, Vec::new());
         }
         if let Some(first) = self.lookup(name.key()) {
             if self.aux_shares_name(kind, first) {
@@ -1185,7 +1198,7 @@ impl<'a> Checker<'a> {
             "pi" => return,
             _ => {}
         }
-        if builtin(id.key()).is_some() {
+        if builtin(id.key()).is_some() && !self.own_name(id.key()) {
             let message = format!("`{}` is a function; call it with arguments", id.text);
             self.report(NOT_CALLABLE, id.span, message, Vec::new());
             return;
@@ -1277,7 +1290,9 @@ impl<'a> Checker<'a> {
             self.report(NOT_CALLABLE, name.span, message, Vec::new());
             return;
         }
-        if let Some(b) = builtin(name.key()) {
+        if !self.own_name(name.key())
+            && let Some(b) = builtin(name.key())
+        {
             self.smooth &= b.smooth;
             self.simulation_only |= b.simulation_only;
             let kept = format!(

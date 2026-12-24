@@ -434,7 +434,7 @@ fn call2<T: Real>(f: Fn2, x: T, y: T) -> T {
                 y
             }
         }
-        Fn2::BesselJ | Fn2::BesselY | Fn2::Polygamma => T::NAN,
+        Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs | Fn2::Polygamma => T::NAN,
     }
 }
 

@@ -109,6 +109,8 @@ pub fn unsupported_op(op: &Op) -> Option<&'static str> {
         Op::Call2(f, ..) => match f {
             Fn2::BesselJ => Some("besselj"),
             Fn2::BesselY => Some("bessely"),
+            Fn2::BesselI => Some("besseli"),
+            Fn2::BesselIs => Some("besselis"),
             Fn2::Polygamma => Some("polygamma"),
             _ => None,
         },
@@ -483,7 +485,9 @@ pub fn op_expr_with(
                 }
                 Fn2::Min => format!("({x} < {y}) ? {x} : {y}"),
                 Fn2::Max => format!("({x} > {y}) ? {x} : {y}"),
-                Fn2::BesselJ | Fn2::BesselY | Fn2::Polygamma => unreachable!("not one expression"),
+                Fn2::BesselJ | Fn2::BesselY | Fn2::BesselI | Fn2::BesselIs | Fn2::Polygamma => {
+                    unreachable!("not one expression")
+                }
             }
         }
         Op::Cmp(c, a, d) => {

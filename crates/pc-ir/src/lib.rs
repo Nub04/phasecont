@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod aorpow;
+mod bessel;
 pub mod check;
 pub mod complex;
 pub mod ctlpow;

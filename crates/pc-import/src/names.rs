@@ -35,7 +35,7 @@ const STATEMENT_WORDS: [&str; 10] = [
 pub fn is_reserved(key: &str) -> bool {
     matches!(key, "t" | "pi" | "not" | "if" | "then" | "else")
         || is_arg(key)
-        || pc_ode::builtins::builtin(key).is_some()
+        || (pc_ode::builtins::builtin(key).is_some() && !pc_ode::builtins::yields_to_model(key))
         || STATEMENT_WORDS.contains(&key)
 }
 

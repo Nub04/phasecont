@@ -42,6 +42,8 @@ fn call2(f: Fn2, x: f64, y: f64) -> f64 {
         Fn2::Mod => math::pc_mod(x, y),
         Fn2::BesselJ => math::besselj(x, y),
         Fn2::BesselY => math::bessely(x, y),
+        Fn2::BesselI => math::besseli(x, y),
+        Fn2::BesselIs => math::besselis(x, y),
         Fn2::Polygamma => math::polygamma(x, y),
         Fn2::Min => {
             if x < y {
@@ -322,6 +324,8 @@ fn slope2(f: Fn2, a: f64, b: f64) -> (f64, f64) {
         Fn2::Mod => both(|x, y| x.modulo(y)),
         Fn2::BesselJ => both(|x, y| x.besselj(y)),
         Fn2::BesselY => both(|x, y| x.bessely(y)),
+        Fn2::BesselI => both(|x, y| x.besseli(y)),
+        Fn2::BesselIs => both(|x, y| x.besselis(y)),
         Fn2::Min => both(|x, y| x.min(y)),
         Fn2::Max => both(|x, y| x.max(y)),
         Fn2::Polygamma => (0.0, math::polygamma(a + 1.0, b).abs()),

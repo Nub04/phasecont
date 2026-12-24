@@ -91,6 +91,8 @@ pub const BUILTINS: &[Builtin] = &[
     f("lgamma", 1, true, false, "measured"),
     f("besselj", 2, true, false, "manual, measured"),
     f("bessely", 2, true, false, "manual, measured"),
+    f("besseli", 2, true, false, "measured"),
+    f("besselis", 2, false, false, "measured"),
     f("ran", 1, false, true, "manual, measured"),
     f("normal", 2, false, true, "manual"),
     f("poisson", 1, false, true, "manual, measured"),
@@ -115,6 +117,13 @@ pub const BUILTINS: &[Builtin] = &[
         ..f("del_shft", 0, true, false, "manual; unsupported, warning")
     },
 ];
+
+/// True for the builtins that a model may declare itself. A model that used one of these names
+/// loaded before they were builtins, so its own name wins there, with the portability warning:
+/// XPPAUT 8.5.2 refuses such a declaration ("is a duplicate name").
+pub fn yields_to_model(key: &str) -> bool {
+    matches!(key, "besseli" | "besselis")
+}
 
 /// The builtin with the lower-case name `key`.
 pub fn builtin(key: &str) -> Option<&'static Builtin> {
