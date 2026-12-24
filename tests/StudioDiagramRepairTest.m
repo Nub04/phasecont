@@ -158,7 +158,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             r.pickSpecial(k, j);
             r.start();
             testCase.assertTrue(r.waitRun(60));
-            testCase.verifySubstring(st.Status, "1 points, stop Bounds");
+            testCase.verifySubstring(st.Status, "1 point, stop Bounds");
             testCase.verifyTrue(endsWith(st.Status, ...
                 "The new branch leaves From and To (-2 to 0) at its start: run the first " ...
                 + "branch again with a wider range, then click its BP point again."), ...
@@ -173,12 +173,12 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyTrue(any(cellfun(@(b) max(abs(b.U(:))) > 0.1, new)), st.Status);
         end
 
-        function aDiagramThatStartsAtTheEndOfTheRangeSaysToPressItAgain(testCase)
+        function aDiagramThatStartsAtTheEndOfTheRangeSpeaksOfTheBranchItDrew(testCase)
             st = testCase.open(testCase.One);
             testCase.range(st, 0, 1);
             testCase.diagram(st);
-            testCase.verifySubstring(st.Status, "leaves From and To (0 to 1) at its start: " ...
-                + "widen the slider range and press Diagram again.");
+            % One direction leaves at once; the other draws the branch.
+            testCase.verifyFalse(contains(st.Status, "leaves From and To"), st.Status);
         end
 
         function aStartOutsideFromAndToIsSaid(testCase)

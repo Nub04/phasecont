@@ -1,0 +1,110 @@
+classdef RestWinTest < matlab.unittest.TestCase
+    % Repairs of the Run tab, the panels and their help texts. The windows
+    % are hidden.
+
+    properties (Constant)
+        One = "par a=1" + newline + "x'=a-x" + newline + "init x=0.5" + newline + ...
+            "done" + newline
+        Plane2 = "par a=0" + newline + "x'=a-x" + newline + "y'=-y" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = open(testCase, text)
+            st = phasecont.app.Studio(Visible = "off", Model = testCase.model(text));
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function file = temp(testCase, name)
+            f = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = string(fullfile(f.Folder, name));
+        end
+
+        function press(testCase, st, text)
+            b = findobj(st.Figure, "Type", "uibutton", "Text", text);
+            testCase.assertNumElements(b, 1, "one button " + text);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function pressLatex(testCase, st, text)
+            b = findobj(st.Panels.LaTeX, "Type", "uibutton", "Text", text);
+            testCase.assertNumElements(b, 1, "one button " + text);
+            b.ButtonPushedFcn(b, struct());
+        end
+    end
+
+    methods (Test)
+        % ---- a Diagram press that starts at From or To ----
+
+        function aPressFromToSaysNothingOfTheEmptyHalf(testCase)
+            % The slider stands on To: the first half ends with one point,
+            % the second draws the branch.
+            st = testCase.open(testCase.One);
+            st.Plane.diagramFrom("a", [0 1]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifyFalse(contains(st.Status, "leaves From and To"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "a: 1 point"), st.Status);
+            testCase.verifySubstring(st.Status, "EP branch in a: ");
+        end
+
+        function aPressFromFromSaysNothingOfTheEmptyHalf(testCase)
+            st = testCase.open(testCase.One);
+            st.Plane.diagramFrom("a", [1 3]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifyFalse(contains(st.Status, "leaves From and To"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "a: 1 point"), st.Status);
+            testCase.verifySubstring(st.Status, "EP branch in a: ");
+        end
+
+        function aPressWithTwoEmptyHalvesSaysWhy(testCase)
+            st = testCase.open(testCase.One);
+            st.Plane.diagramFrom("a", [1 - 1e-13, 1]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.verifySubstring(st.Status, "leaves From and To");
+            testCase.verifySubstring(st.Status, "a: 1 point, stop Bounds");
+            testCase.verifyFalse(contains(st.Status, "1 points"), st.Status);
+        end
+
+    end
+end
+
+function p = settledPosition(control)
+% The pixel position once the layout has run.
+p = getpixelposition(control, true);
+for k = 1:50
+    pause(0.1);
+    drawnow;
+    q = getpixelposition(control, true);
+    if isequal(p, q)
+        return
+    end
+    p = q;
+end
+end
+
+function b = buttonOfRow(grid, text, row)
+% The button TEXT of the button row ROW of the Table tab.
+all_ = findobj(grid, "Type", "uibutton", "Text", text);
+at = arrayfun(@(h) h.Parent.Layout.Row == row, all_);
+b = all_(at);
+end
