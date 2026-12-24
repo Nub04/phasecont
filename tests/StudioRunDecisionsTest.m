@@ -441,6 +441,38 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
         end
 
+        function theHintBesideTheTabsIsNotCut(testCase)
+            st = testCase.hopfDiagram();
+            hint = testCase.one(st, "pc-diagram-hint");
+            probe = figure(Visible = "off");
+            testCase.addTeardown(@() delete(probe));
+            e = text(axes(probe), 0, 0, hint.Text, Units = "pixels", ...
+                FontUnits = "pixels", FontName = hint.FontName, FontSize = hint.FontSize);
+            needed = e.Extent(3);
+            st.show("Diagram");
+            % Whole, or left out where the row has no room for it.
+            for w = [640 720 760 900]
+                testCase.resize(st, w, 600);
+                st.show("Diagram");
+                t = tic;
+                last = [];
+                for k = 1:400
+                    drawnow
+                    pause(0.05)
+                    now = [hint.Parent.Position(3) hint.Position(3)];
+                    if k > 20 && isequal(now, last) && now(1) < w
+                        break
+                    end
+                    last = now;
+                end
+                testCase.assertLessThan(hint.Parent.Position(3), w, "not laid out");
+                hidden = isequal(hint.Parent.ColumnWidth{end}, 0);
+                testCase.verifyTrue(hidden || hint.Position(3) >= needed, ...
+                    sprintf("width %d: the hint has %g of %g pixels", w, hint.Position(3), needed));
+                testCase.verifyEqual(hidden, w == 640, sprintf("width %d", w));
+            end
+        end
+
         function theDiagramIsTallInALowNarrowWindow(testCase)
             st = testCase.hopfDiagram();
             testCase.resize(st, 900, 600);

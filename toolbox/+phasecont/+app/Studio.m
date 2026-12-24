@@ -1621,9 +1621,17 @@ classdef Studio < handle
                 col.ColumnWidth = {"1x"};
                 col.RowHeight = {"1x", 250};
             end
-            % The tool row above a diagram beside the tabs can be narrow.
+            % The tool row above a diagram beside the tabs can be narrow. Its
+            % full form needs 376 pixels for a whole hint, the form without
+            % "y axis" needs 304; with less the hint is left out.
             tools = app.Ui.DiagramVar.Parent;
-            if beside && wide - col.ColumnWidth{2} < 320
+            room = Inf;
+            if beside
+                room = wide - col.ColumnWidth{2} - col.ColumnSpacing;
+            end
+            if room < 304
+                tools.ColumnWidth = {0, 0, 0, 72, 92, 52, 0};
+            elseif room < 376
                 tools.ColumnWidth = {0, 0, 0, 72, 92, 52, "1x"};
             else
                 tools.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};
