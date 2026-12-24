@@ -174,8 +174,14 @@ classdef ContinuationTest < matlab.unittest.TestCase
                 x = [x, ln(k).XData]; %#ok<AGROW>
                 y = [y, ln(k).YData]; %#ok<AGROW>
             end
-            testCase.verifyEqual(sort(unique(x)), sort(unique(br.Alpha')));
-            testCase.verifyEqual(sort(unique(y)), sort(unique(br.U(:, 1)')));
+            % The solid line ends at the fold itself, which lies between two
+            % points of the branch.
+            fold = br.points("LP");
+            testCase.assertSize(fold, [1 1]);
+            testCase.verifyEqual(sort(unique(x)), ...
+                sort(unique([br.Alpha' fold.P(br.FreeIndex)])));
+            testCase.verifyEqual(sort(unique(y)), ...
+                sort(unique([br.U(:, 1)' fold.U(1)])));
             testCase.verifyEqual(string(ax.XLabel.String), "a");
             testCase.verifyEqual(string(ax.YLabel.String), "x");
         end
