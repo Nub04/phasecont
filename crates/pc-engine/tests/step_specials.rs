@@ -470,3 +470,28 @@ fn an_oscillator_at_twice_the_frequency_leaves_the_point_without_a_coefficient()
     assert!(b.specials[0].extras.refined);
     assert!(b.specials[0].extras.coefficient.is_none());
 }
+
+#[test]
+fn a_branch_point_stays_where_the_states_are_in_small_units() {
+    // x = 0 and x = mu / k cross at mu = 0, and x^2 = mu / k leaves x = 0 there. A large k
+    // is a state in small units, such as a concentration in mol/l.
+    for (case, rhs) in [
+        ("transcritical 1e9", "mu*x-1e9*x^2"),
+        ("pitchfork 1e18", "mu*x-1e18*x^3"),
+    ] {
+        let src = format!("par mu=-1\nx'={rhs}\ndone\n");
+        for hmax in [0.1, 0.01] {
+            let o = Options {
+                hmax,
+                ..opts(-1.0, 1.0)
+            };
+            let b = flow(&src, -1.0, None, &[], &o);
+            expect(&b, &[("BP", 0.0)], 1e-8, &format!("{case}, hmax {hmax}"));
+            assert!(
+                !b.warnings.iter().any(|w| w.contains("stays singular")),
+                "{case}: {:?}",
+                b.warnings
+            );
+        }
+    }
+}

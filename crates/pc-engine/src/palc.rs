@@ -187,28 +187,32 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
 const NOISE_REACH: f64 = 10.0;
 
 /// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
-/// least its own size when every x_j moves by `NOISE_REACH` times `tol_x`, or times the
-/// rounding floor of x_j where that is larger. So it is where the Jacobian stays singular
-/// along the branch, and not near a branch point, where the determinant passes through zero
-/// along the branch alone. Scaling an equation scales both determinants and changes nothing.
-pub(crate) fn det_is_noise(
-    p: &mut dyn Problem,
-    ends: [&Point; 2],
-    opts: &Options,
-) -> Result<bool, StopReason> {
+/// least its own size when x moves by `NOISE_REACH` times what the corrector leaves open,
+/// which is the next Newton step from the point together with the rounding floor of each
+/// unknown. So it is where the Jacobian stays singular along the branch, and not near a
+/// branch point, where the determinant passes through zero along the branch alone. The
+/// measure is that of the point itself, so the units of the unknowns, the equations and the
+/// parameter do not enter it.
+pub(crate) fn det_is_noise(p: &mut dyn Problem, ends: [&Point; 2]) -> Result<bool, StopReason> {
     for pt in ends {
         let mut x: Vec<f64> = pt.u.clone();
         x.push(pt.alpha);
+        let (here, step) = match newton_step(p, &x, &pt.tangent) {
+            Ok(r) => r,
+            // An exactly singular matrix has a determinant that says nothing.
+            Err(EngineError::Singular(_)) => continue,
+            Err(e) => return Err(classify(e)),
+        };
         let moved: Vec<f64> = x
             .iter()
-            .map(|x| x + NOISE_REACH * opts.tol_x.max(FLOOR * x.abs()))
+            .zip(&step)
+            .map(|(x, d)| x + NOISE_REACH * (d + FLOOR * x))
             .collect();
-        let mut det = |x: &[f64]| match tangent(p, x, &pt.tangent) {
-            Ok((_, det)) => Ok(det),
-            Err(EngineError::Singular(_)) => Ok(0.0),
-            Err(e) => Err(classify(e)),
+        let there = match tangent(p, &moved, &pt.tangent) {
+            Ok((_, det)) => det,
+            Err(EngineError::Singular(_)) => 0.0,
+            Err(e) => return Err(classify(e)),
         };
-        let (here, there) = (det(&x)?, det(&moved)?);
         // Not noise also where a determinant is not finite.
         let noise = here.abs() <= (there - here).abs();
         if !noise {
@@ -216,6 +220,26 @@ pub(crate) fn det_is_noise(
         }
     }
     Ok(true)
+}
+
+/// The determinant of the bordered matrix at `x` and the Newton step there that keeps to the
+/// plane across `border`.
+fn newton_step(
+    p: &mut dyn Problem,
+    x: &[f64],
+    border: &[f64],
+) -> Result<(f64, Vec<f64>), EngineError> {
+    let n = p.dim();
+    let mut f = vec![0.0; n - 1];
+    p.residual(x, &mut f)?;
+    pc_linalg::room(1, p.jacobian_len())?;
+    let mut jac = vec![0.0; p.jacobian_len()];
+    p.jacobian(x, &mut jac)?;
+    let mut rhs: Vec<f64> = f.iter().map(|f| -f).collect();
+    rhs.push(0.0);
+    let mut step = vec![0.0; n];
+    let det = p.bordered_solve(&jac, border, &rhs, &mut step)?;
+    Ok((det, step))
 }
 
 /// Unit tangent at `x` from the bordered system with the given border. Returns the
@@ -477,7 +501,7 @@ fn broken_step(
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
         return Ok(false);
     }
-    if p.may_stay_singular() && det_is_noise(p, [&points[k - 1], &points[k]], opts)? {
+    if p.may_stay_singular() && det_is_noise(p, [&points[k - 1], &points[k]])? {
         return Ok(false);
     }
     p.false_branch_point(None, 2.0 * h, opts, cancel)
