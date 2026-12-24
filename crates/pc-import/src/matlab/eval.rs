@@ -49,15 +49,67 @@ pub const MAX_JOINED_ELEMS: usize = 1 << 20;
 
 // ---- values --------------------------------------------------------------------------------
 
+/// The captured parameters a value comes from: one bit per entry of `cparams`, none for a
+/// value that no captured parameter reaches.
+#[derive(Clone, Debug, Default)]
+pub struct Taint(Option<Rc<[u64]>>);
+
+impl Taint {
+    fn one(i: usize) -> Taint {
+        let mut words = vec![0u64; i / 64 + 1];
+        words[i / 64] = 1 << (i & 63);
+        Taint(Some(words.into()))
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The parameters of both values.
+    pub fn or(&self, other: &Taint) -> Taint {
+        let (Some(a), Some(b)) = (&self.0, &other.0) else {
+            return if self.is_none() {
+                other.clone()
+            } else {
+                self.clone()
+            };
+        };
+        let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+        if short.iter().zip(long.iter()).all(|(s, l)| s & !l == 0) {
+            return Taint(Some(long.clone()));
+        }
+        let mut words = long.to_vec();
+        words
+            .iter_mut()
+            .zip(short.iter())
+            .for_each(|(l, s)| *l |= s);
+        Taint(Some(words.into()))
+    }
+
+    /// The indices of the set bits, lowest first.
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .flat_map(|words| words.iter().enumerate())
+            .flat_map(|(k, &word)| {
+                std::iter::successors((word != 0).then_some(word), |w| {
+                    let rest = w & (w - 1);
+                    (rest != 0).then_some(rest)
+                })
+                .map(move |w| 64 * k + w.trailing_zeros() as usize)
+            })
+    }
+}
+
 /// A scalar: its expression, its value when known, and what is known about it.
 #[derive(Clone, Debug)]
 pub struct Sc {
     pub e: Expr,
     /// The value, when it is known when the function is translated.
     pub k: Option<f64>,
-    /// The captured parameter the value comes from. A value with a taint is a constant only for
+    /// The captured parameters the value comes from. A value with a taint is a constant only for
     /// the structure of the code (loop bounds, indices); a condition on it stays a run-time `if`.
-    pub tn: Option<Rc<str>>,
+    pub tn: Taint,
     /// The result of a comparison or a logical operator.
     pub lg: bool,
     /// An element of `zeros(n,1)` that nothing assigned yet.
@@ -69,7 +121,7 @@ impl Sc {
         Ok(Sc {
             e: Expr::num(v)?,
             k: Some(v),
-            tn: None,
+            tn: Taint::default(),
             lg: false,
             un: false,
         })
@@ -85,7 +137,7 @@ impl Sc {
         Sc {
             e,
             k: None,
-            tn: None,
+            tn: Taint::default(),
             lg: false,
             un: false,
         }
@@ -964,7 +1016,11 @@ impl<'a> Interp<'a> {
         Ok(Sc {
             e: Expr::var(pname.clone()),
             k: Some(v),
-            tn: Some(Rc::from(pname.as_str())),
+            tn: self
+                .cparams
+                .iter()
+                .position(|(n, _)| n == &pname)
+                .map_or_else(Taint::default, Taint::one),
             lg: logical,
             un: false,
         })
@@ -1181,6 +1237,13 @@ impl<'a> Interp<'a> {
     }
 
     /// A value that must be known when the function is translated.
+    /// The names of the captured parameters in `t`.
+    fn taint_names(&self, t: &Taint) -> Vec<String> {
+        t.indices()
+            .filter_map(|i| self.cparams.get(i).map(|(n, _)| n.clone()))
+            .collect()
+    }
+
     pub(super) fn structural(&mut self, f: &Frame, at: usize, s: &Sc, what: &str) -> Result<f64> {
         let Some(k) = s.k else {
             return Err(self.e(
@@ -1193,8 +1256,7 @@ impl<'a> Interp<'a> {
                 ),
             ));
         };
-        if let Some(p) = &s.tn {
-            let p = p.to_string();
+        for p in self.taint_names(&s.tn) {
             self.structural.insert(p.clone());
             self.warn(format!(
                 "`{p}` sets {what}: varying `{p}` does not change it, the value {} stays in the model",
@@ -1299,7 +1361,7 @@ impl<'a> Interp<'a> {
         Ok(Sc {
             e,
             k,
-            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            tn: a.tn.or(&b.tn),
             lg: is_cmp(op),
             un: false,
         })
@@ -1378,7 +1440,7 @@ impl<'a> Interp<'a> {
                 (Some(x), Some(y), Some(g)) if !x.is_nan() && !y.is_nan() => Some(g(x, y)),
                 _ => None,
             },
-            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            tn: a.tn.or(&b.tn),
             lg: false,
             un: false,
         })
@@ -1830,7 +1892,9 @@ impl<'a> Interp<'a> {
         let av = self.eval(f, a)?;
         let x = self.scalar_operand(f, a.at, av, op)?;
         let and = op == Bi::AndAnd;
-        if let (Some(k), None) = (x.k, &x.tn) {
+        if let Some(k) = x.k
+            && x.tn.is_none()
+        {
             if k.is_nan() {
                 return Err(self.e(
                     f,
@@ -1862,7 +1926,7 @@ impl<'a> Interp<'a> {
             Sc {
                 e: c,
                 k: None,
-                tn: x.tn.clone().or(y.tn.clone()),
+                tn: x.tn.or(&y.tn),
                 lg: true,
                 un: false,
             }
@@ -2713,7 +2777,7 @@ impl<'a> Interp<'a> {
             ));
         }
         let mut args = Vec::with_capacity(vals.len());
-        let mut tn = None;
+        let mut tn = Taint::default();
         for v in vals {
             let s = match self.as_vec(f, ex.at, v)? {
                 V::S(s) if !s.un => s,
@@ -2728,7 +2792,7 @@ impl<'a> Interp<'a> {
                     ));
                 }
             };
-            tn = tn.or_else(|| s.tn.clone());
+            tn = tn.or(&s.tn);
             args.push(s.e);
         }
         let oname = self.emit_name(f, ex.at, name, r)?;
@@ -3195,7 +3259,7 @@ impl<'a> Interp<'a> {
             let Some(k) = c.k else {
                 break (c, body);
             };
-            let tainted = c.tn.is_some();
+            let tainted = !c.tn.is_none();
             let ctl = tainted
                 && (has_ctl(body)
                     || rest_arms.iter().any(|(_, b)| has_ctl(b))
@@ -3203,8 +3267,7 @@ impl<'a> Interp<'a> {
             if tainted && !ctl {
                 break (c, body);
             }
-            if let Some(p) = &c.tn {
-                let p = p.to_string();
+            for p in self.taint_names(&c.tn) {
                 self.structural.insert(p.clone());
                 self.warn(format!(
                     "the condition at line {} depends on the captured parameter `{p}`, and its \
@@ -3636,7 +3699,7 @@ impl<'a> Interp<'a> {
         let sc = Sc {
             e,
             k,
-            tn: x.tn.clone().or_else(|| y.tn.clone()),
+            tn: x.tn.or(&y.tn),
             lg: x.lg && y.lg,
             un: false,
         };
@@ -4379,7 +4442,7 @@ impl<'a> Interp<'a> {
                 results.push(Sc {
                     e,
                     k: None,
-                    tn: None,
+                    tn: Taint::default(),
                     lg: i < nslots && (lgs >> i) & 1 != 0,
                     un: false,
                 });
@@ -4451,7 +4514,7 @@ impl<'a> Interp<'a> {
         let slot = |i: usize, lg: bool| Sc {
             e: Expr::var(formal(i + 1)),
             k: None,
-            tn: None,
+            tn: Taint::default(),
             lg,
             un: false,
         };

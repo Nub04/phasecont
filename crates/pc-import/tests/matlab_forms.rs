@@ -6,7 +6,8 @@ mod common;
 
 use common::load;
 use pc_import::{
-    FunctionInput, FunctionSource, ImportError, Imported, Kind, SourceKind, from_function,
+    CapturedAsParams, FunctionInput, FunctionSource, ImportError, Imported, Kind, SourceKind,
+    from_function,
 };
 
 fn import(text: &str, n: usize) -> Result<Imported, ImportError> {
@@ -217,4 +218,104 @@ fn a_captured_handle_to_a_built_in_is_that_function() {
     })
     .unwrap_err();
     assert!(e.message.contains("not translated"), "{e}");
+}
+
+// ---- captured parameters that decide a branch or a count ---------------------------------------
+
+fn captured(text: &str, caps: &[(&str, f64)]) -> Imported {
+    let captures: Vec<(String, Vec<f64>)> = caps
+        .iter()
+        .map(|(n, v)| (n.to_string(), vec![*v]))
+        .collect();
+    from_function(&FunctionInput {
+        text,
+        captures: &captures,
+        captured_as_params: CapturedAsParams::All,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}\n{text}"))
+}
+
+fn warns_of(imp: &Imported, name: &str, what: &str) -> bool {
+    let name = format!("`{name}`");
+    imp.warnings
+        .iter()
+        .any(|w| w.contains(&name) && w.contains(what))
+}
+
+#[test]
+fn every_captured_parameter_of_a_frozen_branch_is_named() {
+    let imp = captured(
+        "function dx = f(t,x)\nif k > a\n dx = [1;1];\n return\nend\ndx = [a*x(1); k];\nend\n",
+        &[("k", 1.0), ("a", 2.0)],
+    );
+    for n in ["k", "a"] {
+        assert!(warns_of(&imp, n, "does not change"), "{:?}", imp.warnings);
+    }
+}
+
+#[test]
+fn every_captured_parameter_of_a_frozen_trip_count_is_named() {
+    for range in ["a + k", "a*k", "max(a, k)", "sum([a k a])"] {
+        let imp = captured(
+            &format!(
+                "function dx = f(t,x)\ns = 0;\nfor i = 1:({range})\n s = s + 1;\nend\ndx = [s*a; k];\nend\n"
+            ),
+            &[("k", 1.0), ("a", 2.0)],
+        );
+        for n in ["k", "a"] {
+            assert!(
+                warns_of(&imp, n, "does not change"),
+                "{range}: {:?}",
+                imp.warnings
+            );
+        }
+    }
+}
+
+#[test]
+fn a_parameter_of_a_frozen_condition_is_not_called_unused() {
+    let imp = captured(
+        "function dx = f(t,x)\nif a > 1 && k > 0\n dx = [1;1];\n return\nend\ndx = x;\nend\n",
+        &[("k", 1.0), ("a", 2.0)],
+    );
+    for n in ["k", "a"] {
+        assert!(
+            !warns_of(&imp, n, "does not reach the equations"),
+            "{:?}",
+            imp.warnings
+        );
+        assert!(
+            warns_of(&imp, n, "stays the constant"),
+            "{:?}",
+            imp.warnings
+        );
+    }
+}
+
+#[test]
+fn seventy_captured_parameters_of_one_count_are_all_reported() {
+    // A captured vector of 70 ones makes 70 parameters; their sum is the trip count.
+    let captures = [("v".to_string(), vec![1.0; 70])];
+    let imp = from_function(&FunctionInput {
+        text: "function dx = f(t,x)\ns = 0;\nfor i = 1:sum(v)\n s = s + 1;\nend\ndx = x*s;\nend\n",
+        captures: &captures,
+        captured_as_params: CapturedAsParams::All,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap();
+    for n in ["v_1", "v_2", "v_63", "v_64", "v_70"] {
+        assert!(
+            !warns_of(&imp, n, "does not reach the equations"),
+            "{n}: {:?}",
+            imp.warnings
+        );
+    }
+    assert!(
+        warns_of(&imp, "v_1", "does not change"),
+        "{:?}",
+        imp.warnings
+    );
 }
