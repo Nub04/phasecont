@@ -158,8 +158,19 @@ pub struct CycleProblem<'a> {
     adapted_here: bool,
     /// Whether the mesh monitor treats the orbit as periodic (false on a HOM curve).
     periodic: bool,
+    /// The bit `ENDS_AT_ZERO`, set by the run that wants it, and `CROSSED`, which the
+    /// problem sets itself.
+    modes: u8,
+    /// The orbit of the last accepted point on the present mesh. Empty before the first
+    /// accept and without `ENDS_AT_ZERO`.
+    last: Vec<f64>,
 }
 
+/// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
+pub(super) const ENDS_AT_ZERO: u8 = 1;
+/// `CycleProblem::modes`: a corrector was refused because its orbit had passed through
+/// zero amplitude, and no accepted orbit has grown since.
+pub(super) const CROSSED: u8 = 4;
 /// `PointEvals::have` bit: F is stored for every collocation point.
 const HAVE_F: u8 = 1;
 /// `PointEvals::have` bit: F_u and F_p are stored for every collocation point.
@@ -390,6 +401,8 @@ impl<'a> CycleProblem<'a> {
             since: 0,
             adapted_here: false,
             periodic: true,
+            modes: 0,
+            last: Vec::new(),
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -820,6 +833,45 @@ impl<'a> CycleProblem<'a> {
         self.model.n_p()
     }
 
+    /// Turns on the bits `modes`.
+    pub(super) fn set_modes(&mut self, modes: u8) {
+        self.modes |= modes;
+    }
+
+    pub(super) fn modes(&self) -> u8 {
+        self.modes
+    }
+
+    fn keep_last(&mut self, u: &[f64]) {
+        if self.modes & ENDS_AT_ZERO != 0 {
+            self.last.clear();
+            self.last.extend_from_slice(u);
+        }
+    }
+
+    /// The integral of <a - mean a, b - mean b> over [0, 1] for the orbits in `a` and `b`,
+    /// with the base points weighted by their share of the mesh. Between an orbit and the
+    /// last accepted one it is negative when the amplitude went through zero and the orbit
+    /// came out half a period later.
+    fn mean_free_product(&self, a: &[f64], b: &[f64]) -> f64 {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let mut total = 0.0;
+        for c in 0..n {
+            let (mut uv, mut u, mut v) = (0.0, 0.0, 0.0);
+            for j in 0..self.ntst {
+                let w = (self.mesh[j + 1] - self.mesh[j]) / m as f64;
+                for l in 0..m {
+                    let q = (j * m + l) * n + c;
+                    uv += w * a[q] * b[q];
+                    u += w * a[q];
+                    v += w * b[q];
+                }
+            }
+            total += uv - u * v;
+        }
+        total
+    }
+
     /// Replaces the mesh, with `uref` on the new mesh as the reference of the phase
     /// condition.
     pub(crate) fn set_mesh(&mut self, mesh: Vec<f64>, uref: &[f64]) {
@@ -911,6 +963,12 @@ impl Problem for CycleProblem<'_> {
         }
         let dot: f64 = self.phase.iter().zip(x).map(|(a, b)| a * b).sum();
         out[top + n] = dot - self.phase0;
+        if !self.last.is_empty() && self.mean_free_product(x, &self.last) < 0.0 {
+            self.modes |= CROSSED;
+            return Err(EngineError::NotFinite(
+                "the orbit passed through zero amplitude".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -975,6 +1033,13 @@ impl Problem for CycleProblem<'_> {
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         let k = self.profile_len();
         self.set_reference(&x[..k]);
+        // A branch that moves away from zero again has not ended there.
+        if !self.last.is_empty()
+            && self.mean_free_product(x, x) > self.mean_free_product(&self.last, &self.last)
+        {
+            self.modes &= !CROSSED;
+        }
+        self.keep_last(&x[..k]);
         Ok(())
     }
 
@@ -1018,6 +1083,9 @@ impl Problem for CycleProblem<'_> {
         v[..k].copy_from_slice(&vu);
         self.mesh = new;
         self.set_reference(&x[..k]);
+        if !self.last.is_empty() {
+            self.keep_last(&x[..k]);
+        }
         true
     }
 

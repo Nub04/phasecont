@@ -799,7 +799,7 @@ pub fn continue_hom_curve(
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let hint = "start from an orbit that passes near a saddle or from a cycle of long period";
     run_curve(
-        Scaled::new(p, k, points),
+        &mut Scaled::new(p, k, points),
         x0,
         None,
         hint,

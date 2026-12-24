@@ -11,7 +11,7 @@
 use super::basis::CollocationBasis;
 use super::mesh;
 use super::normal;
-use super::problem::{CycleProblem, CycleSetup, check_dims, try_zeros};
+use super::problem::{CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, check_dims, try_zeros};
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::error::EngineError;
 use crate::model::ModelEval;
@@ -163,6 +163,7 @@ pub fn continue_cycle(
         }
     };
     p.inner.adapt_every = opts.mesh_adapt;
+    p.inner.set_modes(ENDS_AT_ZERO);
     let (k, s) = (p.k, p.s);
     let mut seen = |pt: &Point| {
         let mut q = pt.without_tangent();
@@ -186,6 +187,7 @@ pub fn continue_cycle(
     }
     early.append(&mut branch.warnings);
     branch.warnings = early;
+    zero_amplitude_warning(&mut branch, p.inner.modes());
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -542,6 +544,20 @@ pub(crate) fn floquet_warning(branch: &mut Branch, trivial: usize) {
             "{count} of {total} points have no {what} within {TRIVIAL_TOL:e} of 1 (largest \
              distance {worst:.3e}); the mesh is too coarse, increase NTST or NCOL"
         ));
+    }
+}
+
+/// The warning of a branch that ended because the next orbit would have had a negative
+/// amplitude, from the `modes` of its problem.
+pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
+    if modes & CROSSED != 0
+        && matches!(branch.stop, StopReason::StepTooSmall | StopReason::Singular)
+    {
+        branch.warnings.push(
+            "the orbit has shrunk to zero amplitude, as at a Hopf point, where the family of \
+             periodic orbits ends; the branch stops at the last point before it"
+                .into(),
+        );
     }
 }
 
