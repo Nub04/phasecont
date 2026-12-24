@@ -18,7 +18,7 @@ use lsp_types::{
     Diagnostic, DocumentSymbol, Hover, HoverContents, Location, MarkupContent, MarkupKind,
     Position, Range, SymbolKind as LspKind, TextEdit, Uri, WorkspaceEdit,
 };
-use pc_ode::builtins::{BUILTINS, Builtin, builtin};
+use pc_ode::builtins::{BUILTINS, Builtin, builtin, yields_to_model};
 use pc_ode::options::{NAMES, NUMBERED};
 use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind, TokenKind};
 
@@ -176,7 +176,10 @@ fn describe_builtin(b: &Builtin) -> String {
         Some(n) => format!("builtin function of {}", plural(n)),
         None => "builtin function".to_string(),
     };
-    if !b.smooth {
+    // Every function that is not smooth has a derivative rule, except the random ones.
+    if !b.smooth && !b.simulation_only {
+        text.push_str(". It is not smooth: continuation uses the derivative of the active branch");
+    } else if !b.smooth {
         text.push_str(". Continuation cannot use it, because it has no derivative");
     }
     if b.simulation_only {
@@ -279,6 +282,11 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
     }
     let mut items: Vec<CompletionItem> = BUILTINS
         .iter()
+        // A name that the model declares itself is listed as the model's.
+        .filter(|b| {
+            !(yields_to_model(b.name)
+                && a.loaded.info.symbols.iter().any(|s| s.name.key() == b.name))
+        })
         .map(|b| CompletionItem {
             label: b.name.to_string(),
             kind: Some(CompletionItemKind::FUNCTION),
