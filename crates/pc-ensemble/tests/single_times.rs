@@ -130,3 +130,60 @@ fn times_that_single_numbers_hold_well_still_run() {
     j.output = Output::Samples((1..=1_000_000).map(|k| f64::from(k) * 0.01).collect());
     validate(&j).expect("a long run with dense samples is not refused");
 }
+
+#[test]
+fn a_model_whose_right_hand_side_does_not_read_t_is_not_a_forced_one() {
+    // `t` is read by the aux quantity only, so no state depends on it.
+    let m = build_model("x'=1\naux s=t\ndone\n");
+    let rk4 = Method::Rk4 { dt: 0.5 };
+    let r = run(&span(&m, 1e7, 1e7 + 12.0, rk4, Precision::Single));
+    assert_eq!((r.status[0], r.states[0]), (Status::Ok, 12.0));
+    // `t` read by a recursive function that the right-hand side calls is still read.
+    let m = build_model("f(x,n)=if(n<1)then(x+cos(t))else(f(x,n-1))\nx'=f(0,3)\ndone\n");
+    refusal(&span(&m, 1e7, 1e7 + 12.0, rk4, Precision::Single));
+}
+
+#[test]
+fn a_job_that_starts_at_0_is_not_told_to_start_at_0() {
+    let forced = build_model(FORCED);
+    let lost = span(
+        &forced,
+        0.0,
+        200.0,
+        Method::Rk4 { dt: 1.4e-5 },
+        Precision::Single,
+    );
+    let mut merged = span(
+        &forced,
+        0.0,
+        101.0,
+        Method::Rk4 { dt: 0.5 },
+        Precision::Single,
+    );
+    merged.output = Output::Samples(vec![100.0, 100.000001, 101.0]);
+    for (job, way) in [
+        (lost, "; use double precision, or a larger dt"),
+        (merged, "; use double precision"),
+    ] {
+        let text = validate(&job).expect_err("the job is refused").to_string();
+        assert!(text.ends_with(way), "{text}");
+    }
+}
+
+#[test]
+fn an_end_time_is_named_t1_and_not_a_sample() {
+    // A job with no sample list ends at t1, which is not "sample time 0" to its caller.
+    let m = build_model(CLOCK);
+    let j = span(
+        &m,
+        1e8,
+        1e8 + 1.0,
+        Method::Rk4 { dt: 0.1 },
+        Precision::Single,
+    );
+    let text = refusal(&j);
+    assert!(
+        text.contains("t1 (100000001) is not later than t0"),
+        "{text}"
+    );
+}

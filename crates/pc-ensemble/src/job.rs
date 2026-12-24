@@ -7,9 +7,11 @@
 use core::fmt;
 
 use pc_ir::IrModel;
+use pc_ir::dag::Op;
 
 use crate::device::Backend;
 use crate::real::Real;
+use crate::tape::Tape;
 
 /// The scalar type the integration runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,8 +215,26 @@ pub(crate) fn rk4_steps(a: f64, b: f64, dt: f64, s: f64) -> f64 {
 /// `t1 - t0`.
 const SINGLE_MOVE_MOST: f64 = 1e-3;
 
-/// The way out of a job whose times single numbers cannot hold.
-const TIMES_WAY_OUT: &str = "use double precision, or a time that starts at 0";
+/// The way out of a job whose times single numbers cannot hold. A job that starts at 0 is not
+/// told to do so.
+fn times_way_out(t0: f64) -> &'static str {
+    if t0 == 0.0 {
+        "use double precision"
+    } else {
+        "use double precision, or a time that starts at 0"
+    }
+}
+
+/// True when a right-hand side of `model`, or a function it calls, reads `t`. A model that
+/// reads `t` in an aux quantity only does not. A model the engine cannot run counts as one that
+/// does not, since building its tape reports it.
+fn rhs_reads_t(model: &IrModel) -> bool {
+    Tape::build(model).is_ok_and(|tape| {
+        tape.ops
+            .iter()
+            .any(|op| matches!(op, Op::Param(j) if *j as usize == tape.n_p))
+    })
+}
 
 /// A native right-hand side of a model, compiled by the caller (pc-jit), for CPU runs. A run
 /// of the same precision calls it in place of the [`crate::tape::CpuTape`] interpreter; a run
@@ -603,7 +623,9 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             if !(dt.is_finite() && dt > 0.0) {
                 return bad(format!("dt must be positive and finite, got {}", Short(dt)));
             }
-            let forced_single = job.precision == Precision::Single && !job.model.autonomous;
+            let forced_single = job.precision == Precision::Single
+                && !job.model.autonomous
+                && rhs_reads_t(job.model);
             // The step counters of a kernel are 32 bit, and in single precision the step
             // index is exact only up to 2^24.
             let cap = match job.precision {
@@ -630,10 +652,11 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
                     let spacing = top - top.next_down();
                     if (fb - fa) / (m as f32) < spacing {
                         return bad(format!(
-                            "in single precision dt {} gives steps smaller than the spacing {} of single numbers at t = {}, so the time of this model does not advance at every step; {TIMES_WAY_OUT}, or a larger dt",
+                            "in single precision dt {} gives steps smaller than the spacing {} of single numbers at t = {}, so the time of this model does not advance at every step; {}, or a larger dt",
                             Short(dt),
                             Short(f64::from(spacing)),
-                            Short(f64::from(top))
+                            Short(f64::from(top)),
+                            times_way_out(job.t0)
                         ));
                     }
                 }
@@ -770,9 +793,10 @@ fn check_single_moves(t0: f64, t1: f64, times: &[f64]) -> Result<(), EnsembleErr
                 _ => format!("sample time {}", i - 1),
             };
             return bad(format!(
-                "{what} ({}) becomes {} in single precision, which is off by more than 1/1000 of the run from t0 to t1; {TIMES_WAY_OUT}",
+                "{what} ({}) becomes {} in single precision, which is off by more than 1/1000 of the run from t0 to t1; {}",
                 Short(t),
-                Short(r)
+                Short(r),
+                times_way_out(t0)
             ));
         }
     }
@@ -786,13 +810,19 @@ fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
         let r = T::from_f64(s);
         // A NaN sample time is refused here too, since it compares as neither greater nor less.
         if r.partial_cmp(&prev) != Some(std::cmp::Ordering::Greater) {
+            // The end of the run is named `t1`: a job without a sample list has no sample.
+            let what = if times.get(i + 1).is_none() {
+                "t1".to_owned()
+            } else {
+                format!("sample time {i}")
+            };
             return bad(format!(
-                "sample time {i} ({}) is not later than {} in {} precision{}",
+                "{what} ({}) is not later than {} in {} precision{}",
                 Short(s),
                 before(i, t0),
                 T::NAME,
                 if T::NAME == Precision::Single.name() {
-                    format!("; {TIMES_WAY_OUT}")
+                    format!("; {}", times_way_out(t0))
                 } else {
                     String::new()
                 }
