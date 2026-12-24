@@ -104,8 +104,8 @@ fn main() -> ExitCode {
             fallback,
         }) => session_replay(&file, tol, fallback),
         Err(e) => {
-            eprintln!("pc-cli: {}", e.0);
-            eprintln!("{USAGE}");
+            text::to_stderr(&format!("pc-cli: {}\n", e.0));
+            text::to_stderr_lines(&format!("{USAGE}\n"));
             ExitCode::from(2)
         }
     }
