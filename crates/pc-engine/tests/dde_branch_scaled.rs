@@ -99,3 +99,50 @@ fn equal_units_cross_with_four_roots() {
     assert_eq!(b.points.last().unwrap().unstable, 4);
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
+
+#[test]
+fn too_small_a_degree_is_said_and_the_state_is_not_reported_stable() {
+    // x'' = -x - 0.1 x' + k x(t - 80). Six Hopf points on 0.02 to 0.5.
+    let src = "par k=0.02, tau=80\nx'=y\ny'=-x-0.1*y+k*delay(x,tau)\ndone\n";
+    let p = [0.02, 80.0];
+    let fine = run(src, &p, &[0.0, 0.0], 80, (0.01, 0.5), 0.02);
+    assert_eq!(labels(&fine).len(), 6, "{:?}", fine.warnings);
+    // Roots far left of the axis do not converge at this delay, which is said; none of the
+    // two warnings about roots with a positive real part may appear.
+    let about_unstable = |w: &String| w.contains("too small") || w.contains("positive real part");
+    assert!(
+        !fine.warnings.iter().any(about_unstable),
+        "{:?}",
+        fine.warnings
+    );
+    let coarse = run(src, &p, &[0.0, 0.0], 20, (0.01, 0.5), 0.02);
+    assert!(
+        coarse
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("n = 20 is too small")),
+        "{:?}",
+        coarse.warnings
+    );
+    // The counts are those of the run that resolves the roots, and no Hopf point is made up.
+    let count = |b: &DdeBranch, at: f64| {
+        let i = b
+            .points
+            .partition_point(|p| p.alpha < at)
+            .min(b.points.len() - 1);
+        b.points[i].unstable
+    };
+    for at in [0.1, 0.2, 0.4] {
+        assert_eq!(count(&coarse, at), count(&fine, at), "k = {at}");
+    }
+    assert!(coarse.points.last().unwrap().unstable > 0);
+    for s in &coarse.specials {
+        assert!(
+            fine.specials
+                .iter()
+                .any(|f| (f.alpha - s.alpha).abs() < 1e-6),
+            "a Hopf point at {} that is not there",
+            s.alpha
+        );
+    }
+}

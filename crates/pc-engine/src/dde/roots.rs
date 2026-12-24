@@ -28,6 +28,13 @@ const MULTIPLE_TOL: f64 = 1e-4;
 /// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
 /// without delays.
 const NO_DELAY: f64 = 1e-8;
+/// The line of the second count is `Re lambda = AXIS_OFFSET` times the absolute part of the
+/// tolerances.
+const AXIS_OFFSET: f64 = 1e-9;
+/// The second count evaluates `det Delta` at most `COUNT_WORK / d^3` times and never more
+/// than `COUNT_SAMPLES` times.
+const COUNT_WORK: u64 = 2_000_000;
+const COUNT_SAMPLES: u64 = 100_000;
 /// The absolute part of the tolerances is 1 for matrices of a size from 1 to this.
 const FLOOR_ONE_TO: f64 = 1e4;
 /// Shift of the inverse iteration, relative to `1 + |lambda|`.
@@ -636,6 +643,132 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         roots,
         unrefined,
     })
+}
+
+/// The number of roots with a positive real part, when it differs from what `set`, the
+/// result of [`characteristic_roots`] for `p` and `o`, lists (SPEC section 8c, "A second
+/// count"): the degree `n` is then too small, or a root was lost. `None` when the two agree,
+/// when `n` is large enough for the check to be left out, and when the count cannot be
+/// made.
+pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Option<usize> {
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
+    let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
+    let bound = root_bound(p);
+    // A root with Re >= 0 has |lambda| <= bound, and the pseudospectral matrix of degree n
+    // resolves exp(lambda theta) on the delay interval far beyond |lambda| tau_max = n/2.
+    let reach = bound * tau_max;
+    if reach.is_nan() || reach <= o.n as f64 / 2.0 {
+        return None;
+    }
+    // The line of the count stands a little to the right of the axis, so that a root on the
+    // axis, at a Hopf point or a fold, is not on it.
+    let sigma = AXIS_OFFSET * tolerance_floor(&frobenius_norms(p));
+    let count = winding_count(p, sigma, bound, tau_max)?;
+    let found = set.roots.iter().filter(|r| r.re > sigma).count();
+    (count != found).then_some(count)
+}
+
+/// `arg det Delta(lambda)` and the Frobenius norm of `Delta^-1 Delta'`, which is near the
+/// inverse of the distance to the nearest root. `None` when `Delta` cannot be factored.
+fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
+    let d = p.dim;
+    let (mut a, mut b) = delta(p, lam);
+    let mut arg = 0.0;
+    // Gaussian elimination with partial pivoting of [Delta | Delta'].
+    for k in 0..d {
+        let at = (k..d).max_by(|&i, &j| a[i * d + k].abs().total_cmp(&a[j * d + k].abs()))?;
+        if at != k {
+            arg += std::f64::consts::PI;
+            for c in 0..d {
+                a.swap(k * d + c, at * d + c);
+                b.swap(k * d + c, at * d + c);
+            }
+        }
+        let pivot = a[k * d + k];
+        let size = pivot.re * pivot.re + pivot.im * pivot.im;
+        if !(size > 0.0 && size.is_finite()) {
+            return None;
+        }
+        arg += pivot.im.atan2(pivot.re);
+        let inv = pivot.conj().scale(1.0 / size);
+        for i in k + 1..d {
+            let f = a[i * d + k] * inv;
+            for c in k + 1..d {
+                a[i * d + c] = a[i * d + c] - f * a[k * d + c];
+            }
+            for c in 0..d {
+                b[i * d + c] = b[i * d + c] - f * b[k * d + c];
+            }
+        }
+    }
+    let mut norm = 0.0;
+    for k in (0..d).rev() {
+        let pivot = a[k * d + k];
+        let inv = pivot
+            .conj()
+            .scale(1.0 / (pivot.re * pivot.re + pivot.im * pivot.im));
+        for c in 0..d {
+            let mut v = b[k * d + c];
+            for j in k + 1..d {
+                v = v - a[k * d + j] * b[j * d + c];
+            }
+            let v = v * inv;
+            b[k * d + c] = v;
+            norm += v.re * v.re + v.im * v.im;
+        }
+    }
+    norm.is_finite().then_some((wrap(arg), norm.sqrt()))
+}
+
+/// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.
+fn wrap(a: f64) -> f64 {
+    let turn = 2.0 * std::f64::consts::PI;
+    a - turn * (a / turn).round()
+}
+
+/// The zeros of `det Delta` with `Re lambda > sigma`, by the argument principle on the line
+/// `Re lambda = sigma`. With `N` that number and `phi` the change of `arg det Delta(sigma +
+/// i omega)` from `omega = 0` to infinity, `N = d/2 - phi/pi`. Above `omega = R = max(d, 2)
+/// bound` the determinant is `lambda^d det(I - M/lambda)` with the second factor's angle
+/// inside `(-pi, pi)`, which gives the rest of `phi` in closed form.
+fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<usize> {
+    let d = p.dim as f64;
+    let end = d.max(2.0) * bound + sigma;
+    if !(end.is_finite() && end > 0.0) {
+        return None;
+    }
+    // The delayed terms turn once in 2 pi / tau_max.
+    let longest = (2.0 / tau_max).min(end / 16.0);
+    // A budget in flops, so that a large model or a very stiff one ends without a count.
+    let mut budget = (COUNT_WORK / (p.dim as u64).pow(3)).clamp(1_000, COUNT_SAMPLES);
+    let (mut at, mut omega) = (phase(p, C::new(sigma, 0.0))?, 0.0);
+    let mut step = longest.min(0.5 / at.1);
+    let mut turned = 0.0;
+    while omega < end {
+        budget = budget.checked_sub(1)?;
+        let h = step.min(end - omega);
+        let next = phase(p, C::new(sigma, omega + h))?;
+        let change = wrap(next.0 - at.0);
+        // A step that is long against the distance to a root can hide a whole turn.
+        if change.abs() > 1.0 || h * next.1 > 1.0 {
+            step = 0.5 * h;
+            if omega + step <= omega {
+                return None;
+            }
+            continue;
+        }
+        turned += change;
+        omega += h;
+        at = next;
+        step = longest.min(0.5 / at.1);
+    }
+    let half = std::f64::consts::FRAC_PI_2;
+    let angle = end.atan2(sigma);
+    let rest = wrap(at.0 - d * angle);
+    let phi = turned + d * (half - angle) - rest;
+    let n = d / 2.0 - phi / std::f64::consts::PI;
+    ((n - n.round()).abs() < 0.1 && n.round() >= 0.0).then(|| n.round() as usize)
 }
 
 #[cfg(test)]

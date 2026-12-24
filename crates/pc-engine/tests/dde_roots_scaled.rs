@@ -4,7 +4,7 @@
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
-use pc_engine::{LinearDde, RootOptions, RootSet, characteristic_roots};
+use pc_engine::{LinearDde, RootOptions, RootSet, characteristic_roots, dde_missed_unstable_roots};
 
 fn dde(dim: usize, a0: &[f64], delays: &[(f64, &[f64])]) -> LinearDde {
     LinearDde {
@@ -172,4 +172,54 @@ fn a_ring_of_three_units_counts_its_double_roots() {
     want.extend(roots_of(&double));
     assert!(unstable(&double) > 0);
     same(&run(&ring, 30, -1.0), 1.0, &want, 1e-9, "ring");
+}
+
+#[test]
+fn a_degree_that_is_too_small_is_told_by_a_second_count() {
+    // x' = -a x(t - tau) has 2 K unstable roots, K the number of k >= 0 with
+    // a tau > pi/2 + 2 pi k.
+    for alpha in [1e-9, 1.0, 1e9] {
+        for (a_tau, count) in [(80.0, 26), (20.0, 6)] {
+            let p = dde(1, &[0.0], &[(a_tau / alpha, &[-alpha])]);
+            let o = RootOptions {
+                n: 8,
+                re_min: -0.001 * alpha,
+            };
+            let set = characteristic_roots(&p, &o).unwrap();
+            // 9 eigenvalues cannot give 26 roots; 6 can all be found from them.
+            let found = unstable(&set);
+            assert!(count == 6 || found < count, "{found} of {count}");
+            let seen = dde_missed_unstable_roots(&p, &o, &set);
+            assert_eq!(seen, (found != count).then_some(count), "{a_tau} {alpha:e}");
+        }
+    }
+}
+
+#[test]
+fn the_second_count_says_nothing_when_the_roots_are_complete() {
+    // The oscillator x'' = -x - 0.1 x' + 0.5 x(t - 80) has 12 unstable roots, by an
+    // argument-principle count in an independent program.
+    let p = dde(2, &[0.0, 1.0, -1.0, -0.1], &[(80.0, &[0.0, 0.0, 0.5, 0.0])]);
+    for n in [20, 30] {
+        let o = RootOptions { n, re_min: -0.05 };
+        let set = characteristic_roots(&p, &o).unwrap();
+        assert_eq!(dde_missed_unstable_roots(&p, &o, &set), Some(12), "n {n}");
+    }
+    for n in [60, 120] {
+        let o = RootOptions { n, re_min: -0.05 };
+        let set = characteristic_roots(&p, &o).unwrap();
+        assert_eq!(unstable(&set), 12, "n {n}");
+        assert_eq!(dde_missed_unstable_roots(&p, &o, &set), None, "n {n}");
+    }
+    // Stable and unstable models whose bound is far above what the degree resolves.
+    for (a0, a1) in [(-100.0, -1.0), (-1.0, -100.0), (100.0, 1.0)] {
+        let p = dde(1, &[a0], &[(1.0, &[a1])]);
+        let o = RootOptions {
+            n: 80,
+            re_min: -0.5,
+        };
+        let set = characteristic_roots(&p, &o).unwrap();
+        let seen = dde_missed_unstable_roots(&p, &o, &set);
+        assert_eq!(seen, None, "a0 {a0} a1 {a1}: {} roots", unstable(&set));
+    }
 }

@@ -8,7 +8,7 @@
 
 use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
-use super::roots::{CharRoot, RootOptions, RootSet};
+use super::roots::{CharRoot, RootOptions, RootSet, missed_unstable_roots};
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium};
 use crate::error::EngineError;
@@ -143,6 +143,9 @@ fn open(set: &RootSet) -> usize {
 /// What the counts of the points of a branch say when they are not all known.
 #[derive(Default)]
 struct Unknown {
+    /// Points where the degree `n` missed roots: how many, and the first with the two counts.
+    missed: usize,
+    first_missed: Option<(usize, usize, usize)>,
     /// Points with a candidate of positive real part: how many, and the first.
     open: usize,
     first_open: Option<usize>,
@@ -219,15 +222,26 @@ impl Ctx<'_> {
         }
     }
 
-    /// The count of point `i` and whether it is known. The candidates of positive real part
-    /// are counted with the roots, so that a state that may be unstable is not reported as
-    /// stable.
+    /// The count of point `i` and whether it is known. A second count of the roots
+    /// (`missed_unstable_roots`) replaces the count of a set that lost roots; else the
+    /// candidates of positive real part are counted with the roots, so that a state that may be
+    /// unstable is not reported as stable.
     fn point_count(
-        &self,
+        &mut self,
+        x: &[f64],
         set: &RootSet,
         i: usize,
         unknown: &mut Unknown,
     ) -> Result<(usize, bool), EngineError> {
+        let n = x.len() - 1;
+        let mut p = self.setup.params.clone();
+        p[self.setup.free] = x[n];
+        let lin = linearize(self.m, &x[..n], &p)?;
+        if let Some(all) = missed_unstable_roots(&lin, self.roots, set) {
+            unknown.missed += 1;
+            unknown.first_missed.get_or_insert((i, all, count(set)));
+            return Ok((all, false));
+        }
         let candidates = open(set);
         if candidates > 0 {
             unknown.open += 1;
@@ -339,7 +353,7 @@ pub fn continue_equilibrium(
             0 => first.clone(),
             _ => ctx.roots_at(x, &format!("point {i}"))?,
         };
-        let (unstable, sure) = ctx.point_count(&set, i, &mut unknown)?;
+        let (unstable, sure) = ctx.point_count(x, &set, i, &mut unknown)?;
         counts.push(unstable);
         known.push(sure);
     }
@@ -494,6 +508,15 @@ pub fn continue_equilibrium(
                 k + 1
             ));
         }
+    }
+    if let Some((i, all, found)) = unknown.first_missed {
+        warnings.push(format!(
+            "n = {} is too small for this delay: at {} points roots with a positive real part \
+             are missing (first: point {i}, {found} of {all} found). The count of unstable \
+             roots there is from a second count and no Hopf point is reported next to these \
+             points; raise n",
+            ctx.roots.n, unknown.missed
+        ));
     }
     if let Some(i) = unknown.first_open {
         warnings.push(format!(

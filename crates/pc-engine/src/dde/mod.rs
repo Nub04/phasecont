@@ -33,4 +33,6 @@ pub use lyap::{Lyapunov, lyapunov};
 pub use lyap2::{Lyapunov2, lyapunov2};
 pub use zerohopf::{ZeroHopf, zero_hopf};
 
-pub use roots::{CharRoot, LinearDde, RootOptions, RootSet, characteristic_roots};
+pub use roots::{
+    CharRoot, LinearDde, RootOptions, RootSet, characteristic_roots, missed_unstable_roots,
+};
