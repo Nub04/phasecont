@@ -192,3 +192,24 @@ fn a_refused_l1_on_a_curve_is_counted_in_one_warning() {
     assert_eq!(about.len(), 1, "{:?}", b.warnings);
     assert!(about[0].contains("null space"), "{}", about[0]);
 }
+
+#[test]
+fn a_zero_hopf_point_on_a_curve_gives_no_warning_about_gh() {
+    let src = "par a=1.5707963267948966, b=0, c2=0.3, c3=0.2\n\
+               x'=-a*delay(x,1)-b*delay(x,3)+c2*delay(x,1)*x+c3*delay(x,3)*delay(x,3)-x*x*x\n\
+               done\n";
+    let mut o = opts(0.05, (-3.0, 3.0));
+    o.direction = -1.0;
+    let b = curve(
+        src,
+        [0, 1],
+        &[FRAC_PI_2, 0.0, 0.3, 0.2],
+        &[0.0],
+        FRAC_PI_2,
+        &o,
+        true,
+    );
+    let labels: Vec<_> = b.specials.iter().map(|s| s.label).collect();
+    assert_eq!(labels, ["GH", "ZH"], "{:?}", b.warnings);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}

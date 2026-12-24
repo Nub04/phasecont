@@ -897,6 +897,16 @@ fn run_hopf(
             }
         }
     }
+    // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
+    // 8g-2) and the failed location of one says nothing to the user.
+    for s in specials.iter().filter(|s| s.label == "ZH" && s.index > 0) {
+        let pole = format!(
+            "could not locate GH between points {} and {}",
+            s.index - 1,
+            s.index
+        );
+        warnings.retain(|w| *w != pole);
+    }
     let points: Vec<DdeHopfPoint> = branch.points.iter().map(point_of).collect();
     if lyapunov {
         let refused: Vec<usize> = (0..points.len())
