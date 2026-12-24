@@ -42,6 +42,18 @@ pub(crate) fn refuse_overwrite(input: &Path, output: &Path) -> Option<ExitCode> 
     Some(ExitCode::from(2))
 }
 
+/// The exit code 2 with a message when `output` is `part`, a file that the input model includes.
+pub(crate) fn refuse_overwrite_include(part: &Path, output: &Path) -> Option<ExitCode> {
+    if !same_file(part, output) {
+        return None;
+    }
+    to_stderr(&format!(
+        "pc-cli: the output {} is a file that the model includes, which would be lost; give another name\n",
+        output.display()
+    ));
+    Some(ExitCode::from(2))
+}
+
 /// Renders `file` as `kind`. `standalone` sets the document's `standalone` key. Nothing
 /// is written unless the whole render succeeds.
 pub fn latex(kind: Kind, file: &Path, target: Option<&Path>, standalone: bool) -> ExitCode {

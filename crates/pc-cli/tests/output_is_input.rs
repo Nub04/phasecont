@@ -104,3 +104,22 @@ fn another_name_of_the_input_is_the_input() {
         &["latex", "table", "-o", "t.tex", "t.json"],
     );
 }
+
+#[test]
+fn emit_c_keeps_the_files_that_the_model_includes() {
+    let dir = scratch("include");
+    let top = "#include sub/p.ode\nx'=-a*x\ndone\n";
+    let part = "#include q.ode\npar a=1\n";
+    let deep = "par b=2\n";
+    fs::write(dir.join("m.ode"), top).unwrap();
+    fs::write(dir.join("sub/p.ode"), part).unwrap();
+    fs::write(dir.join("sub/q.ode"), deep).unwrap();
+    for (out, text) in [("sub/p.ode", part), ("./sub/q.ode", deep)] {
+        let o = run(&dir, &["emit-c", "-o", out, "m.ode"]);
+        assert_eq!(code(&o), 2, "{out}: {}", stderr(&o));
+        assert!(stderr(&o).contains("the model includes"), "{}", stderr(&o));
+        assert_eq!(fs::read_to_string(dir.join(out)).unwrap(), text, "{out}");
+    }
+    let o = run(&dir, &["emit-c", "-o", "m.c", "m.ode"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}

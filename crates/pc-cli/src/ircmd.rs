@@ -13,7 +13,7 @@ use pc_ir::check::{EntryReport, Options, check_model, slot_label};
 use pc_ir::eval::live_set;
 use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
 use pc_jit::check::{Row, jit_rows};
-use pc_ode::{Expanded, Severity};
+use pc_ode::{Expanded, FileId, Severity};
 
 use crate::text::{to_stderr, to_stderr_lines};
 use crate::{load_file, out, text};
@@ -22,6 +22,8 @@ use crate::{load_file, out, text};
 pub(crate) struct Prepared {
     pub(crate) loaded: Expanded,
     pub(crate) ir: IrModel,
+    /// The files the model was read from, the input first.
+    pub(crate) files: Vec<String>,
 }
 
 /// Loads `file`, prints its diagnostics and lowers it. `Err` carries the exit
@@ -37,7 +39,12 @@ pub(crate) fn prepare(file: &Path) -> Result<Prepared, ExitCode> {
         return Err(ExitCode::from(1));
     }
     match lower(&loaded.expanded, &loaded.info) {
-        Ok(ir) => Ok(Prepared { loaded, ir }),
+        Ok(ir) => {
+            let files = (0..map.file_count() as u32)
+                .map(|i| map.name(FileId(i)).to_string())
+                .collect();
+            Ok(Prepared { loaded, ir, files })
+        }
         Err(errors) => {
             to_stderr_lines(&text::ir_errors(&map, &file.to_string_lossy(), &errors));
             Err(ExitCode::from(1))
@@ -95,10 +102,17 @@ pub fn emit_c(file: &Path, target: Option<&Path>) -> ExitCode {
     if let Some(code) = target.and_then(|t| crate::latexcmd::refuse_overwrite(file, t)) {
         return code;
     }
-    let Prepared { mut ir, .. } = match prepare(file) {
+    let Prepared { mut ir, files, .. } = match prepare(file) {
         Ok(p) => p,
         Err(code) => return code,
     };
+    if let Some(code) = target.and_then(|t| {
+        files
+            .iter()
+            .find_map(|f| crate::latexcmd::refuse_overwrite_include(Path::new(f), t))
+    }) {
+        return code;
+    }
     let mut entries: Vec<(String, Entry)> = Vec::new();
     for (name, kind) in [
         ("F", EntryKind::F),
@@ -200,7 +214,7 @@ fn tally(entries: &[EntryReport], jit: &[Row], smooth: bool) -> (String, usize) 
 
 /// `check-derivs`: `check_model` plus the JIT against the DAG and the fallback.
 pub fn check_derivs(file: &Path, points: usize, seed: u64) -> ExitCode {
-    let Prepared { loaded, mut ir } = match prepare(file) {
+    let Prepared { loaded, mut ir, .. } = match prepare(file) {
         Ok(p) => p,
         Err(code) => return code,
     };
