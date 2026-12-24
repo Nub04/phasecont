@@ -631,5 +631,20 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        function theTimeLegendFollowsTheTheme(testCase)
+            [st, p] = testCase.open(testCase.Decay);
+            st.setTheme("light");
+            p.clickAt(1, 1);
+            testCase.choose(st, "Time");
+            st.setTheme("dark");
+            ax = testCase.one(st, "pc-time-axes");
+            for name = ["x" "y"]
+                key = findobj(ax, "Tag", "pc-time-key", "-and", "DisplayName", char(name));
+                series = findobj(ax, "Tag", "pc-time-series", "-and", "UserData", name);
+                testCase.assertNotEmpty(series);
+                testCase.verifyEqual(key.Color, series(1).Color, name);
+            end
+        end
     end
 end

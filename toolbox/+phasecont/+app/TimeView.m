@@ -273,7 +273,12 @@ classdef TimeView < handle
             % only when the choice changes, since a drag redraws often.
             ax = obj.Ui.Axes;
             have = flip(findobj(ax, "Tag", "pc-time-key"));
-            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at))
+            colors = ax.ColorOrder;
+            % The colors change with the theme.
+            wanted = colors(mod(at - 1, size(colors, 1)) + 1, :);
+            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at)) ...
+                    && isequal(reshape(arrayfun(@(h) h.Color, have, UniformOutput = false), [], 1), ...
+                    num2cell(wanted, 2))
                 return
             end
             legend(ax, "off");
@@ -281,7 +286,6 @@ classdef TimeView < handle
             if isempty(at)
                 return
             end
-            colors = ax.ColorOrder;
             keys = gobjects(1, numel(at));
             for k = 1:numel(at)
                 color = colors(mod(at(k) - 1, size(colors, 1)) + 1, :);
