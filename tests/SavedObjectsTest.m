@@ -12,6 +12,7 @@ classdef SavedObjectsTest < matlab.unittest.TestCase
         % Every class with a destructor, and the properties given to it.
         Shapes = {"Run", ["Engine" "Rows" "Job" "State"]
             "app.PhasePlane", ["LimListeners" "LimTimer" "Studio" "TraceView" "Orbits"]
+            "app.LatexStudio", ["Made" "Studio"]
             "app.ModelEditor", "Studio"
             "app.Studio", ["CaseBar" "PopOuts" "Plane"]
             "app.RunPanel", ["Timer" "Current" "Studio"]
@@ -125,6 +126,16 @@ classdef SavedObjectsTest < matlab.unittest.TestCase
             file = testCase.craft("app.PhasePlane", struct("LimListeners", char(victim)));
             testCase.dropLoaded(file, "app.PhasePlane");
             testCase.verifyTrue(isfile(victim), "a file was deleted");
+        end
+
+        function aCraftedLatexStudioRemovesNoFolder(testCase)
+            folder = string(tempname);
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, "s"));
+            writelines("scratch", fullfile(folder, "main.tex"));
+            file = testCase.craft("app.LatexStudio", struct("Made", folder));
+            testCase.dropLoaded(file, "app.LatexStudio");
+            testCase.verifyTrue(isfile(fullfile(folder, "main.tex")), "a folder was removed");
         end
 
         function everyCraftedObjectIsDroppedQuietly(testCase)
