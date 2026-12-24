@@ -110,7 +110,9 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     body.push_str("]\n");
 
     for (i, s) in series.iter().enumerate() {
-        let mut opts = vec!["mark=none".to_string()];
+        // A line through one point draws nothing.
+        let mark = if s.x.len() == 1 { "*" } else { "none" };
+        let mut opts = vec![format!("mark={mark}")];
         if let Some(style) = s.style {
             opts.push(style.to_string());
         }
