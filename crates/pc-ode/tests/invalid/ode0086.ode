@@ -1,0 +1,3 @@
+# ODE0086 text on an @ line that is not an option, dropped
+x'=1
+@ total,dt=.5

@@ -76,6 +76,9 @@ pub const DONE_WITH_EQUALS: Code = Code(81);
 /// does (measured 2026-12-23): a tab after a keyword, a blank before `(0)=`,
 /// an indented `@` line, or an option with `@` or a tab right before it.
 pub const XPPAUT_DROPS: Code = Code(82);
+/// An entry of an `@` line that is not `name=value`, dropped as XPPAUT 8.5.2
+/// drops it (measured 2026-12-24).
+pub const DROPPED_ENTRY: Code = Code(86);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -1895,12 +1898,13 @@ impl StmtParser<'_> {
         }
     }
 
-    /// `@ name=value ...`, entries split by commas or blanks.
+    /// `@ name=value ...`, entries split by commas or blanks. An entry that
+    /// cannot be read is dropped with [`DROPPED_ENTRY`] and the others stay.
     fn options_line(&mut self) -> Stmt {
         let start = self.span_at(0).start();
         let at_end = self.span_at(0).end();
         let indented = self.indented_at(start);
-        let mut bad = false;
+        let mut dropped = false;
         self.advance();
         let mut entries = Vec::new();
         loop {
@@ -1912,22 +1916,24 @@ impl StmtParser<'_> {
                 }
                 _ => {}
             }
-            let Some(name) = self.plain_name() else {
-                self.option_error(0, "expected an option name");
-                bad = true;
-                continue;
-            };
-            if *self.kind(0) != TokenKind::Eq {
-                self.option_error(0, &format!("expected `=` after option `{}`", name.text));
-                bad = true;
+            if matches!(self.kind(0), TokenKind::Name) && *self.kind(1) == TokenKind::LBracket {
+                self.indexed_option();
+                dropped = true;
                 continue;
             }
+            if !self.at_option() {
+                self.drop_entries();
+                dropped = true;
+                continue;
+            }
+            // `at_option` has seen the name, the `=` and a value.
+            let Some(name) = self.plain_name() else {
+                break;
+            };
             let eq = self.span_at(0);
             self.advance();
             let Some((value, value_span)) = self.raw_value(false) else {
-                self.option_error(0, &format!("expected a value after `{}=`", name.text));
-                bad = true;
-                continue;
+                break;
             };
             // Only real blanks count: a backslash-newline continuation also
             // sets `preceded_by_blank`, and XPPAUT 8.0 applies `dt=\<newline>.5`
@@ -1957,7 +1963,7 @@ impl StmtParser<'_> {
                 self.report(UNKNOWN_OPTION, name.span, message, None);
             }
             if !indented {
-                self.dropped_option(&name);
+                self.dropped_option(&name, &value);
             }
             let span = name.span.to(value_span);
             entries.push(RawAssign {
@@ -1968,12 +1974,73 @@ impl StmtParser<'_> {
                 spaced,
             });
         }
-        if entries.is_empty() && !bad {
+        if entries.is_empty() && !dropped {
             let span = self.span(at_end, at_end);
-            let message = "`@` needs at least one option, as in `@ total=100`".to_string();
-            self.report(MALFORMED_STATEMENT, span, message, None);
+            let message = "this `@` line sets no option; write each option as `name=value`, \
+                           as in `@ total=100`"
+                .to_string();
+            self.report(DROPPED_ENTRY, span, message, None);
         }
         self.end_statement(start, StmtKind::Options { entries }, true)
+    }
+
+    /// ODE0020 for an option name with an index, `total[1]=2`, and skips to
+    /// the next comma or line end. XPPAUT reads it as `total1`, which sets
+    /// `total`, so it is not dropped.
+    fn indexed_option(&mut self) {
+        let message = format!(
+            "expected `=` after option `{}`, found {}",
+            self.quote(self.span_at(0)),
+            self.describe(1)
+        );
+        self.report(MALFORMED_STATEMENT, self.point_at(1), message, None);
+        while !ends_line(self.kind(0)) && *self.kind(0) != TokenKind::Comma {
+            self.advance();
+        }
+    }
+
+    /// True when a `name=value` option starts at the current token.
+    fn at_option(&self) -> bool {
+        matches!(self.kind(0), TokenKind::Name)
+            && *self.kind(1) == TokenKind::Eq
+            && !ends_line(self.kind(2))
+            && *self.kind(2) != TokenKind::Comma
+    }
+
+    /// Drops the text of an `@` line from the current token to the next
+    /// option that a blank or comma is before, or to the line end. A stray
+    /// character in it is reported with it, except one outside ASCII, which
+    /// stays the error it is everywhere.
+    fn drop_entries(&mut self) {
+        let start = self.span_at(0).start();
+        let mut end = start;
+        let mut foreign = false;
+        while !ends_line(self.kind(0)) {
+            let span = self.span_at(0);
+            foreign |= *self.kind(0) == TokenKind::Unknown && !self.src(span).is_ascii();
+            let split = matches!(
+                self.text.as_bytes()[..span.start()].last(),
+                Some(b' ' | b'\t' | b',' | b'\n' | b'\r')
+            );
+            if span.start() > start && split && self.at_option() {
+                break;
+            }
+            if *self.kind(0) != TokenKind::Comma {
+                end = span.end();
+            }
+            self.advance();
+        }
+        let span = self.span(start, end);
+        if foreign {
+            return; // The lexer reports it.
+        }
+        self.raw.push((span.start(), span.end()));
+        let message = format!(
+            "`{}` is not an option, so it is dropped; write each option as `name=value`, as \
+             in `total=100`",
+            self.quote(span)
+        );
+        self.report(DROPPED_ENTRY, span, message, None);
     }
 
     /// [`XPPAUT_DROPS`] for an `@` at byte `at` with blanks before it on its
@@ -2003,7 +2070,7 @@ impl StmtParser<'_> {
 
     /// [`XPPAUT_DROPS`] for an option that `@` or a tab is right before.
     /// XPPAUT 8.5.2 splits the line at blanks and commas only.
-    fn dropped_option(&mut self, name: &Ident) {
+    fn dropped_option(&mut self, name: &Ident, value: &str) {
         let start = name.span.start();
         let before = self.text.as_bytes()[..start].last().copied();
         let (what, span) = match before {
@@ -2013,27 +2080,16 @@ impl StmtParser<'_> {
         };
         let message = format!(
             "XPPAUT 8.5.2 ignores option `{}` because {what} is right before it; PhaseCont \
-             reads it. Write a blank there",
-            clip(&name.text)
+             reads it as `{}={}`. Write a blank there",
+            clip(&name.text),
+            clip(&name.text),
+            clip(value)
         );
         let fix = FixIt {
             span,
             replacement: " ".to_string(),
         };
         self.report(XPPAUT_DROPS, name.span, message, Some(fix));
-    }
-
-    /// Reports a malformed `@` entry at token `k` and skips to the next
-    /// comma, comment or line end.
-    fn option_error(&mut self, k: usize, what: &str) {
-        if *self.kind(k) != TokenKind::Unknown {
-            let span = self.point_at(k);
-            let message = format!("{what}, found {}", self.describe(k));
-            self.report(MALFORMED_STATEMENT, span, message, None);
-        }
-        while !ends_line(self.kind(0)) && *self.kind(0) != TokenKind::Comma {
-            self.advance();
-        }
     }
 }
 
@@ -2172,8 +2228,9 @@ impl StmtParser<'_> {
         }
         let span = self.rest_of_line();
         let message = format!(
-            "`{}` is not a statement XPPAUT reads; expected a formula such as `x'=...` \
-             or `x=...`, or a keyword such as `par`",
+            "PhaseCont cannot read `{}` as a line of a model; write a formula such as \
+             `x'=...` or `x=...`, or a keyword such as `par`, or put `#` in front to keep \
+             the line as a note",
             self.quote(span)
         );
         self.report(UNRECOGNIZED_STATEMENT, span, message, None);

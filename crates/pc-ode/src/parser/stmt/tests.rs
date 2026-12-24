@@ -880,8 +880,8 @@ fn malformed_statements() {
     check_one("global 1 x {x=0", MALFORMED_STATEMENT, (11, 12), None);
     check_one("set s a=1", MALFORMED_STATEMENT, (6, 7), None);
     check_one("set s {a=1", MALFORMED_STATEMENT, (6, 7), None);
-    check_one("@", MALFORMED_STATEMENT, (1, 1), None);
-    check_one("@ dt", MALFORMED_STATEMENT, (4, 4), None);
+    check_one("@", DROPPED_ENTRY, (1, 1), None);
+    check_one("@ dt", DROPPED_ENTRY, (2, 4), None);
     check_one("#include", MALFORMED_STATEMENT, (0, 8), None);
     check_one("wiener", MALFORMED_STATEMENT, (6, 6), None);
     check_one("table f", MALFORMED_STATEMENT, (7, 7), None);
@@ -1429,7 +1429,7 @@ fn missing_at_line_end_is_zero_width() {
     }
     check_one("markov z\r\n", MALFORMED_STATEMENT, (8, 8), None);
     check_one("aux x\n", MALFORMED_STATEMENT, (5, 5), None);
-    check_one("@ dt\r\n", MALFORMED_STATEMENT, (4, 4), None);
+    check_one("@ dt\r\n", DROPPED_ENTRY, (2, 4), None);
 }
 
 #[test]
@@ -1533,11 +1533,7 @@ fn coverage_gaps() {
 fn message_text_per_code() {
     let cases: [(&str, Code, &str); 20] = [
         ("2\n", OLD_STYLE_FILE, "old XPPAUT format"),
-        (
-            "+x=1",
-            UNRECOGNIZED_STATEMENT,
-            "is not a statement XPPAUT reads",
-        ),
+        ("+x=1", UNRECOGNIZED_STATEMENT, "PhaseCont cannot read"),
         ("par", MALFORMED_STATEMENT, "needs at least one entry"),
         ("x'=1)", TRAILING_TEXT, "after the statement"),
         ("x'=1 # c", DROPPED_COMMENT, "on a line of its own"),
@@ -1953,4 +1949,70 @@ fn many_unclosed_brackets_on_one_line_take_linear_time() {
             &text[..24]
         );
     }
+}
+
+#[test]
+fn an_option_entry_that_cannot_be_read_is_dropped_and_the_others_stay() {
+    // XPPAUT 8.5.2 applies `dt=.5` in each of these (measured 2026-12-24).
+    for (text, dropped) in [
+        ("@ total,dt=.5", "total"),
+        ("@ total 2 dt=.5", "total 2"),
+        ("@ total,2,dt=.5", "total,2"),
+        ("@ =2,dt=.5", "=2"),
+        ("@ total=,dt=.5", "total="),
+        ("@ total==2,dt=.5", "total==2"),
+        ("@ total ,= 2 dt=.5", "total ,= 2"),
+        ("@ 2=3,dt=.5", "2=3"),
+        ("@ dt=.5 total", "total"),
+        ("@ dt=.5 {", "{"),
+        ("@ total:2,dt=.5", "total:2"),
+        ("@ \"x\" dt=.5", "\"x\""),
+    ] {
+        check_one(text, DROPPED_ENTRY, at(text, dropped), None);
+        let d = one(text);
+        assert_eq!(d.severity, Severity::Warning, "{text:?}");
+        assert!(d.message.contains(&format!("`{dropped}`")), "{}", d.message);
+        assert_eq!(
+            kinds(text),
+            vec![StmtKind::Options {
+                entries: vec![raw("dt", ".5")],
+            }],
+            "{text:?}"
+        );
+    }
+    // Every entry dropped, or none at all.
+    for text in ["@", "@ ,", "@ total 2"] {
+        assert_eq!(codes(text), vec![DROPPED_ENTRY], "{text:?}");
+        assert_eq!(kinds(text), vec![StmtKind::Options { entries: vec![] }]);
+    }
+    // A stray character outside ASCII keeps its own error, alone.
+    assert_eq!(codes("@ total\u{e9} dt=.5"), vec![STRAY_CHARACTER]);
+}
+
+#[test]
+fn an_option_right_after_the_at_sign_says_what_it_was_read_as() {
+    let d = one("@total=2");
+    assert_eq!(d.code, XPPAUT_DROPS);
+    assert!(d.message.contains("`total=2`"), "{}", d.message);
+}
+
+#[test]
+fn an_unreadable_line_says_what_to_write() {
+    let d = one("hello");
+    assert_eq!(d.code, UNRECOGNIZED_STATEMENT);
+    assert!(
+        d.message.starts_with("PhaseCont cannot read `hello`"),
+        "{}",
+        d.message
+    );
+    assert!(d.message.contains("`x'=...`"), "{}", d.message);
+    assert!(d.message.contains("`#`"), "{}", d.message);
+    assert!(!d.message.contains("XPPAUT"), "{}", d.message);
+}
+
+#[test]
+fn an_option_name_with_an_index_is_still_refused() {
+    // XPPAUT reads `total[1]` as `total1`, which sets `total`, so it is not
+    // dropped (probe idx-option-total).
+    check_one("@ total[1]=2,dt=1", MALFORMED_STATEMENT, (7, 8), None);
 }

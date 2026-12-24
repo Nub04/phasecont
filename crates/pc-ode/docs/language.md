@@ -128,6 +128,7 @@ These rules fix what the parser does where the manual is silent. Each rule says 
 - `@` lines.
   - An `@` entry is `name=value`, split by commas or blanks. The value is kept as text up to the next comma, blank, comment or line end (PhaseCont choice).
   - A blank before or after `=` makes XPPAUT 8.0 ignore the option, so it gives a warning (measured). A backslash-newline continuation is not a blank: `dt=\` with `.5` on the next line sets `dt` to 0.5 and gives no warning (measured).
+  - An entry that is not `name=value` is dropped with warning ODE0086, and the other entries of the line are read: `@ total,dt=.5` sets `dt` (XPPAUT 8.5.2 reads it the same way, measured 2026-12-24). An entry is dropped up to the next `name=value` that has a blank or comma before it. This covers a name with no `=`, a `=` with no name or no value, `==`, a punctuation character such as `:` inside an entry, and an `@` line with no entry at all. A character outside ASCII stays the error ODE0003, as everywhere, and a name with an index (`total[1]=2`) stays the error ODE0020, since XPPAUT reads it as `total1`.
 - `set` lines.
   - The syntax is `set name {a=1,b=2}` (manual), and `set low {a=1,b=2}` is an accepted line (PhaseCont choice: XPPAUT 8.0 loads it, but a set only changes the GUI parameter set, so no headless run output shows it and no probe can check it).
   - Blanks also separate entries, as in `set s {a=2 b=3}`, and an empty list `set s {}` loads (PhaseCont choice, for the same reason as above: not observable headlessly). Blanks around `=` give no diagnostic (PhaseCont choice).
@@ -473,3 +474,4 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0083 | warning | A comment that holds U+2028, U+2029 or U+0085, which some editors show as a line break ([Lines](#lines)). |
 | ODE0084 | warning | A power without parentheses on the right of a comparison, such as `a<b^c`, which XPPAUT 8.5.2 reads as `(a<b)^c`. Quick fix: add the parentheses of PhaseCont's reading ([Precedence warnings](#precedence-warnings)). |
 | ODE0085 | warning | A trailing comment after a statement other than a `par`, `number` or `@` list, which XPPAUT 8.5.2 drops and PhaseCont drops too. The comment is kept and written back. The fix-it deletes it ([Lines](#lines)). |
+| ODE0086 | warning | An entry of an `@` line that is not `name=value`, or an `@` line with no entry. The entry is dropped and the others are read; it is not written back ([Statement details](#statement-details)). |

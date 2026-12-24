@@ -504,6 +504,11 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a comment after a statement, dropped as XPPAUT 8.5.2 drops it",
     ),
+    (
+        Code(86),
+        Severity::Warning,
+        "an entry of an `@` line that is not an option, dropped",
+    ),
 ];
 
 #[cfg(test)]
