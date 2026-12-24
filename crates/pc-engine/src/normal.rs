@@ -152,10 +152,13 @@ impl Noise {
     }
 }
 
-/// The sizes, component by component, of the derivatives of F on the direction `a`, the sum
-/// of the moduli of `dirs` scaled to length 1. `a` carries the sizes of the critical
-/// eigenvectors and none of their signs or phases, so a form that vanishes on the critical
+/// The sizes, component by component, of the derivatives of F on the direction `a`, the
+/// moduli of one critical eigenvector scaled to length 1. `a` carries the sizes of the
+/// eigenvector and none of its signs or phases, so a form that vanishes on the critical
 /// space by a symmetry, or only in these coordinates, need not vanish on `a`.
+///
+/// Every size is made of components of the same state as the term it bounds, so the unit
+/// of a state does not decide what is noise.
 pub(crate) struct Sizes {
     /// `|B(a, a)|`.
     pub b: Vec<f64>,
@@ -166,11 +169,8 @@ pub(crate) struct Sizes {
 }
 
 impl Sizes {
-    pub(crate) fn new(at: &mut At, dirs: &[&Cv]) -> Result<Sizes, EngineError> {
-        let mut a = vec![0.0; at.n];
-        for d in dirs {
-            a.iter_mut().zip(moduli(d)).for_each(|(a, m)| *a += m);
-        }
+    pub(crate) fn new(at: &mut At, q: &Cv) -> Result<Sizes, EngineError> {
+        let mut a = moduli(q);
         let len = length(&a);
         if len > 0.0 {
             a.iter_mut().for_each(|x| *x /= len);
@@ -181,6 +181,35 @@ impl Sizes {
         let bu = moduli(&at.form(&[&a, &a, &u])?);
         let c = moduli(&at.form(&[&a, &a, &a])?);
         Ok(Sizes { b, bu, c })
+    }
+
+    /// What the rounding of `q` leaves of the terms `B(q, h)`: `|B(Re q, v)| + |B(Im q, v)|`,
+    /// where `v` adds up the moduli of the solved vectors `hs`, each with its weight, and of
+    /// `A^-1 (|B(a, a)| + bu)` from the factors `lu`, the size of a solved vector whose right
+    /// side is itself noise.
+    pub(crate) fn beside(
+        &self,
+        at: &mut At,
+        q: &Cv,
+        lu: &Lu,
+        hs: &[(f64, &[f64])],
+    ) -> Result<Vec<f64>, EngineError> {
+        let mut v: Vec<f64> = self.b.iter().zip(&self.bu).map(|(b, bu)| b + bu).collect();
+        lu.solve(&mut v)?;
+        v.iter_mut().for_each(|x| *x = x.abs());
+        for (w, h) in hs {
+            v.iter_mut().zip(*h).for_each(|(v, h)| *v += w * h);
+        }
+        let v: Cv = (v, Vec::new());
+        let mut out = vec![0.0; at.n];
+        for part in [&q.0, &q.1] {
+            if part.iter().any(|&x| x != 0.0) {
+                let part: Cv = (part.clone(), Vec::new());
+                let b = moduli(&at.form(&[&part, &v])?);
+                out.iter_mut().zip(b).for_each(|(o, b)| *o += b);
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -354,19 +383,12 @@ fn lyapunov(at: &mut At, omega: f64, sized: bool) -> Result<(f64, f64), EngineEr
     let mut size = 0.0;
     if sized {
         let mut terms = || -> Result<f64, EngineError> {
-            let s = Sizes::new(at, &[&q])?;
+            let s = Sizes::new(at, &q)?;
             let (cqqq, bqw1, bcw2) = (moduli(&cqqq), moduli(&bqw1), moduli(&bcw2));
-            let h11 = length(&moduli(&w1));
-            let h20 = length(&moduli(&w2));
-            // The size of B beside 1 / omega, the size of the inverses.
-            let inv = length(&s.b) / omega;
+            let solved = [(2.0, &moduli(&w1)[..]), (1.0, &moduli(&w2)[..])];
+            let beside = s.beside(at, &q, &lu, &solved)?;
             Ok(size_of(&moduli(&p), |i| {
-                cqqq[i]
-                    + s.c[i]
-                    + 2.0 * bqw1[i]
-                    + bcw2[i]
-                    + s.b[i] * (2.0 * h11 + h20)
-                    + (s.b[i] + s.bu[i]) * inv
+                cqqq[i] + s.c[i] + 2.0 * bqw1[i] + bcw2[i] + beside[i]
             }) / (2.0 * omega))
         };
         size = keep_call_limit(terms(), |_| 0.0)?;
@@ -663,24 +685,33 @@ pub(crate) fn zero_hopf_at(at: &mut At, omega: f64) -> Result<ZeroHopf, EngineEr
     let b00 = real(&b00.0);
     let b11 = at.form(&[&q1, &q1c])?;
     let g011 = dot(&p0, &b11.0);
-    let b01 = at.form(&[&q0c, &q1])?;
-    // G200 and G011 that vanish by a symmetry are computed as rounding noise, so both are
-    // measured against the second derivatives at this point.
-    let size = {
-        let mut terms = || -> Result<f64, EngineError> {
-            let s = Sizes::new(at, &[&q0c, &q1])?;
-            let (b00, b01, b11) = (moduli(&b00), moduli(&b01), moduli(&b11));
-            Ok(size_of(&moduli(&p0c), |i| {
-                s.b[i] + s.bu[i] + b00[i] + b01[i] + b11[i]
-            }))
+    // G200 and G011 that vanish by a symmetry are computed as rounding noise. Each is
+    // measured against the second derivatives on its own eigenvector, so the units of the
+    // states do not decide: `q0` and `q1` can be in states of very different units. The
+    // forms on the real and imaginary parts of `q1` show the size of terms that cancel.
+    let (size200, size011) = {
+        let mut terms = || -> Result<(f64, f64), EngineError> {
+            let p = moduli(&p0c);
+            let s0 = Sizes::new(at, &q0c)?;
+            let s1 = Sizes::new(at, &q1)?;
+            let (b00, b11) = (moduli(&b00), moduli(&b11));
+            let (re, im) = (real(&q1.0), real(&q1.1));
+            let rr = moduli(&at.form(&[&re, &re])?);
+            let ii = moduli(&at.form(&[&im, &im])?);
+            let ri = moduli(&at.form(&[&re, &im])?);
+            Ok((
+                size_of(&p, |i| s0.b[i] + s0.bu[i] + b00[i]),
+                size_of(&p, |i| s1.b[i] + s1.bu[i] + b11[i] + rr[i] + ii[i] + ri[i]),
+            ))
         };
-        keep_call_limit(terms(), |_| 0.0)?
+        keep_call_limit(terms(), |_| (0.0, 0.0))?
     };
     let finite = g200.is_finite() && g011.is_finite();
-    if !finite || zero_to_rounding(g200, size) || zero_to_rounding(g011, size) {
+    if !finite || zero_to_rounding(g200, size200) || zero_to_rounding(g011, size011) {
         return Err(EngineError::Singular(DEGENERATE_ZERO_HOPF.into()));
     }
     let b11 = real(&b11.0);
+    let b01 = at.form(&[&q0c, &q1])?;
     let g110 = herm(&p1, &b01);
 
     let h200 = solve_bordered(
@@ -1112,17 +1143,13 @@ pub(crate) fn map_ns_core(
     let d_im = ct * c1.1 - st * c1.0;
     if [c1.0, c1.1, d, d_im].iter().all(|v| v.is_finite()) {
         let mut terms = || -> Result<f64, EngineError> {
-            let s = Sizes::new(at, &[&q])?;
+            let s = Sizes::new(at, &q)?;
             let (c, t1, t2) = (moduli(&c), moduli(&t1), moduli(&t2));
-            let (h11, h20) = (length(&moduli(&h11)), length(&moduli(&h20)));
-            let b = length(&s.b);
+            let solved = [(2.0, &moduli(&h11)[..]), (1.0, &moduli(&h20)[..])];
+            let beside = s.beside(at, &q, &lu, &solved)?;
             Ok(0.5
                 * size_of(&moduli(&p), |i| {
-                    c[i] + s.c[i]
-                        + 2.0 * t1[i]
-                        + t2[i]
-                        + s.b[i] * (2.0 * h11 + h20)
-                        + (s.b[i] + s.bu[i]) * b
+                    c[i] + s.c[i] + 2.0 * t1[i] + t2[i] + beside[i]
                 }))
         };
         let c1_size = keep_call_limit(terms(), |_| 0.0)?;

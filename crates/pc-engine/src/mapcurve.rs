@@ -56,7 +56,7 @@ use crate::cycle::{
 use crate::error::{EngineError, keep_call_limit};
 use crate::hopfcurve::{matmul, matvec, matvec_t, orthonormalize};
 use crate::model::ModelEval;
-use crate::normal::{Noise, SITTING_TOL, Sizes, length, map_ns_core, size_of, zero_to_rounding};
+use crate::normal::{Noise, SITTING_TOL, Sizes, map_ns_core, size_of, zero_to_rounding};
 use crate::palc::{Corrected, correct, run_branch};
 use crate::problem::Problem;
 use pc_linalg::{Lu, eigenvalues, null_left, null_right};
@@ -269,7 +269,7 @@ impl<'a> MapLpPdProblem<'a> {
         let cp = dot(wh, bvv);
         let mut terms = || -> Result<f64, EngineError> {
             let v = (vh.to_vec(), Vec::new());
-            let s = Sizes::new(&mut self.m.at(u), &[&v])?;
+            let s = Sizes::new(&mut self.m.at(u), &v)?;
             Ok(size_of(
                 &wh.iter().map(|x| x.abs()).collect::<Vec<_>>(),
                 |i| bvv[i].abs() + s.b[i] + s.bu[i],
@@ -302,13 +302,13 @@ impl<'a> MapLpPdProblem<'a> {
             let gpd = (dot(wh, &c) + 3.0 * dot(wh, &bvh)) / 6.0;
             let mut terms = || -> Result<f64, EngineError> {
                 let v = (vh.to_vec(), Vec::new());
-                let s = Sizes::new(&mut self.m.at(u), &[&v])?;
-                let (hl, bl) = (length(&h), length(&s.b));
+                let at = &mut self.m.at(u);
+                let s = Sizes::new(at, &v)?;
+                let habs: Vec<f64> = h.iter().map(|x| x.abs()).collect();
+                let beside = s.beside(at, &v, &lu, &[(1.0, &habs)])?;
                 Ok(
                     size_of(&wh.iter().map(|x| x.abs()).collect::<Vec<_>>(), |i| {
-                        c[i].abs()
-                            + s.c[i]
-                            + 3.0 * (bvh[i].abs() + s.b[i] * hl + (s.b[i] + s.bu[i]) * bl)
+                        c[i].abs() + s.c[i] + 3.0 * (bvh[i].abs() + beside[i])
                     }) / 6.0,
                 )
             };

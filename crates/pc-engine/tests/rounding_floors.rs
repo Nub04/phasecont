@@ -717,3 +717,78 @@ fn an_ns_point_at_the_start_of_a_run_has_the_coefficient_of_its_own_pair() {
         }
     }
 }
+
+/// The unit of a state does not decide whether a coefficient is noise. `y` and `z` are
+/// measured in units of `1/s`, so `b = 1` and `c = 2 s^2`.
+#[test]
+fn the_units_of_the_states_do_not_decide_a_zero_hopf_coefficient() {
+    const SRC: &str = "par b1=0, mu=-0.3, s=1\nx'=b1+x^2+s^2*(y^2+z^2)\n\
+        y'=mu*y-z+x*y\nz'=y+mu*z+x*z\ndone\n";
+    for ev in &BOTH {
+        for s in [1e-7, 1.0, 1e7] {
+            let what = format!("{ev:?} s = {s}");
+            let setup = CurveSetup::new([1, 0], vec![-0.25, 0.5, s], vec![-0.5, 0.0, 0.0]);
+            let opts = options((-1.0, 1.0), 0.05, 40);
+            let runs = both_directions(Curve::Hopf, SRC, ev, &setup, &opts);
+            let zh = specials(&runs, "ZH");
+            assert_eq!(zh.len(), 1, "{what}: {:?}", warnings(&runs));
+            let b = zh[0].extras.coefficient;
+            let c = zh[0].extras.coefficient2;
+            assert!(
+                b.is_some_and(|b| (b - 1.0).abs() < 1e-9)
+                    && c.is_some_and(|c| (c / (2.0 * s * s) - 1.0).abs() < 1e-9),
+                "{what}: b = {b:?}, c = {c:?}, {:?}",
+                warnings(&runs)
+            );
+        }
+    }
+}
+
+/// A Bautin point beside a state `z` that follows the pair and is measured in small units,
+/// so its values are about `q` times those of the pair. `l1 = 2 b2` and `l2 = 4`.
+#[test]
+fn a_slaved_state_in_small_units_keeps_the_gh() {
+    const SRC: &str = "par b1=0, b2=-0.5, k=0.7, q=1\nx1=u\nx2=v-k*u^2\nr2=x1^2+x2^2\n\
+        f1=b1*x1-x2+b2*x1*r2+x1*r2^2\nf2=x1+b1*x2+b2*x2*r2+x2*r2^2\n\
+        u'=f1\nv'=f2+2*k*x1*f1\nz'=-z+q*u^2\ndone\n";
+    for ev in &BOTH {
+        for q in [1.0, 1e12] {
+            let setup = CurveSetup::new([1, 0], vec![0.0, -0.012345, 0.7, q], vec![0.0; 3]);
+            let opts = options((-1.0, 1.0), 0.05, 60);
+            let runs = both_directions(Curve::Hopf, SRC, ev, &setup, &opts);
+            let gh = specials(&runs, "GH");
+            assert!(
+                gh.len() == 1 && gh[0].point.u[3].abs() < 1e-8,
+                "{ev:?} q = {q}: GH at b2 = {:?}",
+                gh.iter().map(|s| s.point.u[3]).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+/// The same for CH on an NS curve and for GPD on a PD curve of a map.
+#[test]
+fn a_slaved_state_in_small_units_keeps_the_ch_and_the_gpd() {
+    const NS: &str = "par a1=0, a2=-0.5, del=0.01, q=1\nr2=x^2+y^2\n\
+        gx=x+x^2-y^2+del*r2*(a2*x-y)\ngy=y+2*x*y+del*r2*(a2*y+x)\n\
+        x(t+1)=(1+a1)*(cos(1)*gx-sin(1)*gy)\ny(t+1)=(1+a1)*(sin(1)*gx+cos(1)*gy)\n\
+        z(t+1)=0.5*z+q*x^2\ndone\n";
+    const PD: &str = "par a1=0, a2=-0.5, del=0.01, q=1\n\
+        x(t+1)=-(1+a1)*x+x^2+(del*a2-1)*x^3\ny(t+1)=y/2\nz(t+1)=0.5*z+q*x^2\ndone\n";
+    for ev in &BOTH {
+        for q in [1.0, 1e12] {
+            for (label, curve, src) in [("CH", Curve::MapNs, NS), ("GPD", Curve::MapPd, PD)] {
+                let setup = CurveSetup::new([0, 1], vec![0.0, -0.5, 0.01, q], vec![0.0; 3]);
+                let opts = options((-1.0, 1.0), 0.05, 100);
+                let runs = both_directions(curve, src, ev, &setup, &opts);
+                let found = specials(&runs, label);
+                assert!(
+                    found.len() == 1 && found[0].point.alpha.abs() < 1e-6,
+                    "{ev:?} q = {q}: {label} at {:?}, {:?}",
+                    found.iter().map(|s| s.point.alpha).collect::<Vec<_>>(),
+                    warnings(&runs)
+                );
+            }
+        }
+    }
+}
