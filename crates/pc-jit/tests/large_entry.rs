@@ -36,7 +36,7 @@ fn check(cm: &mut CompiledModel, fb: &Fallback, kind: EntryKind, len: usize) -> 
 
 #[test]
 fn a_model_with_every_state_live_at_once_compiles_fast() {
-    // 40 000 nodes. The backtracking register allocator needed about a minute for them here.
+    // 40 000 nodes. The backtracking register allocator needed 30 to 60 s for them in the tests.
     let n = 20_000;
     let (ir, fb) = model(&format!("x[1..{n}]'=-x[j]\ndone\n"));
     let took = check(&mut CompiledModel::new(ir), &fb, EntryKind::F, n);
