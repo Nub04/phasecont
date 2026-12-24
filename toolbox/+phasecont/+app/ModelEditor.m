@@ -23,6 +23,9 @@ classdef ModelEditor < handle
     % not declared each give a diagnostic, and the model is not built. On
     % the Equations and Table tabs an undeclared symbol also gets a hint,
     % in the list and under it. A failed Check keeps the last good Model.
+    % In a window whose diagram holds branches that are in no saved session,
+    % Check and the Open file button ask before they replace the model. A
+    % script, a hidden window and a batch run are not asked.
     %
     % Initial values are optional on the Equations and Table tabs: a state
     % without one builds, Model.Init holds NaN for it and the status line

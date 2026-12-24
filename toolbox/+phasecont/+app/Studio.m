@@ -76,8 +76,12 @@ classdef Studio < handle
     % and runs when the window is resized.
     %
     % Sessions. openSession(file) and saveSession(file) load and save the
-    % phase-plane session; the toolbar buttons Open and Save session call
-    % them. delete(app) also closes the pop-out figures of the plane.
+    % session of the phase plane, with the branches of the diagram; the
+    % toolbar buttons Open and Save session call them. delete(app) also
+    % closes the pop-out figures of the plane. When the diagram holds
+    % branches that are in no saved session, the close button and the Open
+    % buttons ask first. A hidden window, a script and a batch run are not
+    % asked, and delete and the methods never ask.
     %
     % Methods: openModel, openSession, saveSession, show, setTheme,
     % setStatus, applyLayout, delete. The window
