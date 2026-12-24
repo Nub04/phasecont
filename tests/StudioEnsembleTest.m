@@ -168,6 +168,8 @@ classdef StudioEnsembleTest < matlab.unittest.TestCase
 
         function optionsWithoutDefaultsAreRefused(testCase)
             [st, e, ~] = testCase.makeStudio(testCase.Sink);
+            % The panel opens with usual values; empty them first.
+            e.setT(""); e.setPrecision(""); e.setRtol(""); e.setAtol("");
             testCase.verifyError(@() e.start(), "phasecont:app:badOption");   % no T
             e.setT(3);
             testCase.verifyError(@() e.start(), "phasecont:ensemble:missingPrecision");

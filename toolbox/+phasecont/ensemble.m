@@ -61,10 +61,12 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Device      index of the device within its backend, counting from 0, as
 %                 in phasecont.gpuDevices (default 0). Not with "auto".
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
-%                 cap (default)
+%                 cap. The default is no cap, and for a model that uses t
+%                 (TSPAN(end) - TSPAN(1))/2000, so that a short pulse is not
+%                 stepped over, as in phasecont.simulate
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
-%                 Status "maxSteps"
+%                 Status "maxSteps". MaxStep is not an option
 %     Bounds      positive; a trajectory stops with Status "bounds" when a
 %                 state passes this size in absolute value. Inf turns the test
 %                 off (default)
@@ -112,7 +114,7 @@ arguments
     m (1,1) phasecont.Model
     x0
     p
-    tspan
+    tspan = []
     options.Backend (1,1) string = "auto"
     options.Device = []
     options.Precision (1,1) string = ""
@@ -124,11 +126,22 @@ arguments
     options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
+    options.MaxStep = []
 end
 import phasecont.internal.num2json
 
 n = numel(m.Variables);
 np = numel(m.Parameters);
+
+if ~isempty(options.MaxStep)
+    error("phasecont:ensemble:badOption", ...
+        "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
+end
+if isempty(tspan)
+    error("phasecont:ensemble:badOption", ...
+        "TSPAN is missing: ensemble(M, X0, P, TSPAN, ...) takes the parameters " ...
+        + "before the time span. Give [] for P to keep the values of the model.");
+end
 
 % Required choices first, so a missing one is reported before anything else.
 precision = lower(options.Precision);
@@ -149,7 +162,7 @@ else
     method = chooseMethod(options);
 end
 
-[x0, members] = startStates(x0, n);
+[x0, members] = startStates(m, x0, n);
 [pm, shared] = parameterSets(m, p, members, np);
 
 spanOk = isnumeric(tspan) && isreal(tspan) && isvector(tspan) ...
@@ -173,6 +186,14 @@ elseif ~spanOk
         "TSPAN must be [t0 t1] or [t0 s1 ... t1]: finite, real and increasing.");
 end
 tspan = double(tspan(:)).';
+if method == "dp5" && isempty(options.Hmax) && ~m.Autonomous
+    % The solver steps over a pulse that lies between two of its stages.
+    % The same cap as simulate, so that a member still equals its run.
+    h = (tspan(end) - tspan(1)) / 2000;
+    if h > 0 && isfinite(h)
+        options.Hmax = h;
+    end
+end
 
 if isMap
     % One iterate per unit of time, so the cap never stops a map run.
@@ -232,10 +253,8 @@ end
 if numel(tspan) == 2
     outputJson = """final""";
 else
-    samples = strings(1, numel(tspan) - 1);
-    for k = 2:numel(tspan)
-        samples(k - 1) = num2json(tspan(k));
-    end
+    % num2json is this format; compose writes them all in one call.
+    samples = compose("%.17g", tspan(2:end));
     outputJson = "{""samples"":[" + strjoin(samples, ",") + "]}";
 end
 boundsJson = "null";
@@ -476,18 +495,20 @@ if ~(isnumeric(v) && isreal(v) && isscalar(v) && isfinite(v) && v > 0)
 end
 end
 
-function [x0, members] = startStates(x0, n)
+function [x0, members] = startStates(m, x0, n)
 % The start states as an n-by-M matrix.
 if ~(isnumeric(x0) && isreal(x0) && ismatrix(x0) && ~isempty(x0))
     error("phasecont:model:badStart", ...
-        "X0 must be a nonempty real n-by-M matrix, one start state per column.");
+        "X0 must be a nonempty real n-by-M matrix, one start state per column, " ...
+        + "the rows in the order %s.", strjoin(m.Variables, ", "));
 end
 if size(x0, 1) ~= n
     if isvector(x0) && numel(x0) == n
         x0 = x0(:);
     else
         error("phasecont:model:badStart", ...
-            "X0 needs %d rows, one per state, but has %d.", n, size(x0, 1));
+            "X0 needs %d rows, one per state in the order %s, but has %d.", ...
+            n, strjoin(m.Variables, ", "), size(x0, 1));
     end
 end
 if ~all(isfinite(x0), "all")
@@ -502,6 +523,12 @@ function [pm, shared] = parameterSets(m, p, members, np)
 % np-by-1 and a set per member is np-by-M; the engine takes the shared form
 % as it is, so no copy per member is made.
 shared = true;
+if isstruct(p) && (~isscalar(p) || any(structfun(@(v) numel(v) ~= 1, p)))
+    error("phasecont:model:badParameter", ...
+        "A struct P holds one value per name, for all members. For a set per " ...
+        + "member, give P as a %d-by-M matrix, one column per member, the rows " ...
+        + "in the order %s.", np, strjoin(m.Parameters, ", "));
+end
 if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
     % A struct changes named values; [] keeps the values of the model.
     if isempty(p) && ~isstruct(p)
@@ -514,7 +541,8 @@ if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
 end
 if ~(isnumeric(p) && isreal(p) && ismatrix(p) && all(isfinite(p), "all"))
     error("phasecont:model:badParameter", ...
-        "P must be a struct, [] or a finite real np-by-1 or np-by-M matrix.");
+        "P must be a struct, [] or a finite real np-by-1 or np-by-M matrix, " ...
+        + "one row per parameter in the order %s.", strjoin(m.Parameters, ", "));
 end
 if np == 0
     if ~isempty(p)

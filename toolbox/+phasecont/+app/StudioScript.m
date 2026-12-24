@@ -25,6 +25,12 @@ classdef StudioScript
     % and points of the plane in one figure, and one figure for the branches
     % of each free parameter (or pair).
     %
+    % The runs take the Hmax, the tolerances and the step limit of the run in
+    % the window. The equilibria that the window marks by itself are plotted as
+    % numbers, the window limits are set on a 2D plot, and a map with one
+    % variable is drawn with phasecont.cobweb. The nullclines, the arrows, the
+    % ensemble and the fit are not in the script; it says so.
+    %
     % The script silences phasecont:simulate:stoppedEarly and
     % phasecont:simulate:ignoredOption around the trajectories, as the phase
     % plane does.
@@ -139,6 +145,14 @@ classdef StudioScript
                 emitted(mine) = true;
                 filled(mine) = true;
             end
+            if ~isempty(st.Ensembler) && isvalid(st.Ensembler) && ~isempty(st.Ensembler.Result)
+                L(end+1, 1) = "";
+                L(end+1, 1) = "% The ensemble of the Ensemble tab is not in this script; phasecont.ensemble computes one.";
+            end
+            if ~isempty(st.Fitter) && isvalid(st.Fitter) && ~isempty(st.Fitter.Result)
+                L(end+1, 1) = "";
+                L(end+1, 1) = "% The fit of the Fit tab is not in this script; phasecont.fit computes one.";
+            end
             L = [L; phasecont.app.StudioScript.plotLines(plane, m, branches, filled)];
             txt = join(L, newline) + newline;
         end
@@ -201,12 +215,13 @@ classdef StudioScript
 
         function L = modelLines(m)
             val = @phasecont.app.StudioScript.value;
-            src = splitlines(string(m.Source));
+            % Only a line end splits the source: another control character stays.
+            src = split(replace(string(m.Source), char([13 10]), newline), newline);
             L = strings(0, 1);
             L(end+1, 1) = "% The model, from its source text.";
             L(end+1, 1) = "src = [";
             for k = 1:numel(src)
-                L(end+1, 1) = "    " + val(src(k)) + ";"; %#ok<AGROW>
+                L(end+1, 1) = "    " + phasecont.app.StudioScript.sourceText(src(k)) + ";"; %#ok<AGROW>
             end
             L(end+1, 1) = "];";
             ev = string(m.Evaluator);
@@ -270,14 +285,7 @@ classdef StudioScript
                 if isa(it, "phasecont.Trajectory")
                     iTr = iTr + 1;
                     ts = it.TSpan;
-                    if it.Map
-                        extra = "";
-                    else
-                        extra = ", Hmax = " + val(abs(ts(2) - ts(1)) / 500);
-                    end
-                    if ~it.Map && ~isempty(plane.MaxSteps)
-                        extra = extra + ", MaxSteps = " + val(plane.MaxSteps);
-                    end
+                    extra = phasecont.app.StudioScript.runOptions(it, m, plane);
                     L(end+1, 1) = sprintf("trajectories{%d} = phasecont.simulate(m, %s, %s, Params = %s%s);", ...
                         iTr, val(it.X0(:).'), val(ts), val(pv), extra); %#ok<AGROW>
                 elseif isa(it, "phasecont.Point")
@@ -300,18 +308,29 @@ classdef StudioScript
             nTr = nnz(cellfun(@(c) isa(c, "phasecont.Trajectory"), plane.Items));
             nEq = nnz(cellfun(@(c) isa(c, "phasecont.Point"), plane.Items));
             L = strings(0, 1);
-            if nTr + nEq > 0
+            auto = plane.AutoEquilibria;
+            if nTr + nEq + numel(auto) > 0
                 shown = vars([plane.XIndex plane.YIndex]);
                 if numel(vars) == 1
                     shown = vars;
                 elseif plane.ZIndex > 0
                     shown(3) = vars(plane.ZIndex);
                 end
+                [~, idx] = ismember(shown, vars);
+                cobweb = m.IsMap && numel(vars) == 1 && m.Autonomous;
                 L(end+1, 1) = "";
                 L(end+1, 1) = "% The runs and points of the plane.";
                 L(end+1, 1) = "figure;";
                 L(end+1, 1) = "hold on";
-                if nTr > 0
+                if nTr > 0 && cobweb
+                    L(end+1, 1) = "ws = [warning(""off"", ""phasecont:simulate:stoppedEarly""), ...";
+                    L(end+1, 1) = "    warning(""off"", ""phasecont:simulate:ignoredOption"")];";
+                    L(end+1, 1) = "for k = 1:numel(trajectories)";
+                    L(end+1, 1) = "    t = trajectories{k};";
+                    L(end+1, 1) = "    phasecont.cobweb(m, t.X0, t.TSpan(2) - t.TSpan(1), Params = t.P);";
+                    L(end+1, 1) = "end";
+                    L(end+1, 1) = "warning(ws);";
+                elseif nTr > 0
                     extra = "";
                     if numel(shown) > 1
                         extra = ", Var = " + val(shown);
@@ -321,10 +340,11 @@ classdef StudioScript
                     L(end+1, 1) = "end";
                 end
                 if nEq > 0
-                    [~, idx] = ismember(shown, vars);
                     at = "equilibria{k}.U(" + idx + ")";
                     L(end+1, 1) = "for k = 1:numel(equilibria)";
-                    if numel(shown) == 1
+                    if cobweb
+                        L(end+1, 1) = "    plot(" + at(1) + ", " + at(1) + ", ""o"");";
+                    elseif numel(shown) == 1
                         L(end+1, 1) = "    yline(" + at + ", "":"");";
                     elseif numel(shown) == 2
                         L(end+1, 1) = "    plot(" + at(1) + ", " + at(2) + ", ""o"");";
@@ -332,6 +352,28 @@ classdef StudioScript
                         L(end+1, 1) = "    plot3(" + join(at, ", ") + ", ""o"");";
                     end
                     L(end+1, 1) = "end";
+                end
+                if ~isempty(auto)
+                    % As numbers: a search again could find other points.
+                    U = [auto.U];
+                    L(end+1, 1) = "% The equilibria that the window marks by itself, one column each.";
+                    L(end+1, 1) = "marked = " + val(U(idx, :)) + ";";
+                    if cobweb
+                        L(end+1, 1) = "plot(marked, marked, ""o"");";
+                    elseif numel(shown) == 1
+                        L(end+1, 1) = "yline(marked, "":"");";
+                    elseif numel(shown) == 2
+                        L(end+1, 1) = "plot(marked(1, :), marked(2, :), ""o"");";
+                    else
+                        L(end+1, 1) = "plot3(marked(1, :), marked(2, :), marked(3, :), ""o"");";
+                    end
+                end
+                if ~m.IsMap && ~m.IsDelay && numel(vars) > 1
+                    L(end+1, 1) = "% The nullclines and arrows of the window are not in this script.";
+                end
+                if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
+                    L(end+1, 1) = "xlim(" + val(plane.Window(1:2)) + ");";
+                    L(end+1, 1) = "ylim(" + val(plane.Window(3:4)) + ");";
                 end
                 L(end+1, 1) = "hold off";
             end
@@ -349,6 +391,66 @@ classdef StudioScript
                     L(end+1, 1) = sprintf("plot(branches{%d});", k); %#ok<AGROW>
                 end
                 L(end+1, 1) = "hold off"; %#ok<AGROW>
+            end
+        end
+
+        function s = sourceText(line)
+            % The MATLAB text of a line of the source: a control character
+            % (a tab) is written as char(k) between the quoted pieces.
+            chars = char(line);
+            at = [0 find(chars < 32) numel(chars) + 1];
+            s = strings(1, 0);
+            for k = 1:numel(at) - 1
+                if k > 1
+                    s(end+1) = "char(" + double(chars(at(k))) + ")"; %#ok<AGROW>
+                end
+                piece = string(chars(at(k)+1:at(k+1)-1));
+                s(end+1) = phasecont.app.StudioScript.value(piece); %#ok<AGROW>
+            end
+            s = join(s, " + ");
+        end
+
+        function extra = runOptions(it, m, plane)
+            % The options of the run in the window, from its record, as
+            % arguments of simulate with ", " in front.
+            val = @phasecont.app.StudioScript.value;
+            extra = "";
+            if it.Map
+                return
+            end
+            o = struct();
+            if ~isempty(it.Record)
+                problem = jsondecode(it.Record.Problem);
+                if isfield(problem, "options")
+                    o = problem.options;
+                end
+            end
+            if isfield(o, "hmax")
+                extra = ", Hmax = " + val(o.hmax);
+            elseif isempty(it.Record)
+                % No record: the step the plane takes.
+                divisor = 500;
+                if ~m.Autonomous
+                    divisor = 2000;
+                end
+                extra = ", Hmax = " + val(abs(it.TSpan(2) - it.TSpan(1)) / divisor);
+            elseif ~m.Autonomous
+                % The run had no cap, and simulate would set one.
+                extra = ", Hmax = Inf";
+            end
+            if isfield(o, "rtol")
+                extra = extra + ", RelTol = " + val(o.rtol);
+            end
+            if isfield(o, "atol")
+                extra = extra + ", AbsTol = " + val(o.atol);
+            end
+            if isfield(o, "max_steps")
+                extra = extra + ", MaxSteps = " + val(o.max_steps);
+            elseif ~isempty(plane.MaxSteps)
+                extra = extra + ", MaxSteps = " + val(plane.MaxSteps);
+            end
+            if ~isempty(it.Thin)
+                extra = extra + ", Thin = " + val(it.Thin);
             end
         end
 

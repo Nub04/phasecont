@@ -21,12 +21,17 @@ classdef EnsemblePanel < handle
     %               the inverse cannot map are dropped and counted in the
     %               status line. The end states and paths are drawn through
     %               PhasePlane.toDisplay. Run.ensemble stays in model coordinates
-    %   T           the end time (the end iterate of a map); no default. The
+    %   T           the end time (the end iterate of a map); the panel opens
+    %               with the T of the plane (N of a map), or empty. The
     %               start time is 0
     %   Samples     number of output times after 0, spread evenly to T; empty
     %               means the end time only (the end states)
-    %   Precision   "single" or "double"; no default
-    %   Dt, Rtol, Atol  the step rule: Dt, or Rtol and Atol; no defaults
+    %   Precision   "single" or "double"; the panel opens with "double"
+    %   Dt, Rtol, Atol  the step rule: Dt, or Rtol and Atol. The panel opens
+    %               with Rtol 1e-6 and Atol 1e-9, empty for a map. A box
+    %               that still holds the value the panel filled in is emptied
+    %               when Dt is given or More names it, and filled again when
+    %               that goes. phasecont.ensemble itself has no default
     %   Backend     "auto" (the API default), "cpu", "cuda", "opencl" or
     %               "metal", and Device, the device index within the backend
     %               (empty for the first). Devices lists what the engine found
@@ -88,6 +93,9 @@ classdef EnsemblePanel < handle
         Started = []
         InTick (1,1) logical = false
         DevicesText (1,1) string = ""
+        % The boxes that still hold a value the panel filled in: the bits
+        % TBit, PrecisionBit, RtolBit and AtolBit.
+        Filled (1,1) uint8 = 0
     end
 
     properties (Constant, Hidden)
@@ -95,6 +103,18 @@ classdef EnsemblePanel < handle
         % Members of the grid the panel starts with, per axis.
         DefaultGrid = 10
         MaxMembers = 1e6
+        % The usual values of the boxes the panel fills in at opening.
+        UsualPrecision = "double"
+        UsualRtol = "1e-6"
+        UsualAtol = "1e-9"
+        NoPaths = "No paths: the run kept only the end state. Type 200 in Samples and press Run."
+    end
+
+    properties (Constant, Access = private)
+        TBit = uint8(1)
+        PrecisionBit = uint8(2)
+        RtolBit = uint8(4)
+        AtolBit = uint8(8)
     end
 
     methods
@@ -106,6 +126,7 @@ classdef EnsemblePanel < handle
             obj.Model = studio.Model;
             host = studio.panelHost("Ensemble");
             obj.build(host);
+            obj.fillUsual();
             obj.refreshHeaders();
             obj.refreshControls();
         end
@@ -123,6 +144,7 @@ classdef EnsemblePanel < handle
 
         function setT(obj, t)
             obj.Ui.T.Value = char(string(t));
+            obj.typed("T");
         end
 
         function setSamples(obj, n)
@@ -135,18 +157,22 @@ classdef EnsemblePanel < handle
                 p (1,1) string {mustBeMember(p, ["" "single" "double"])}
             end
             obj.Ui.Precision.Value = char(p);
+            obj.typed("Precision");
         end
 
         function setDt(obj, v)
             obj.Ui.Dt.Value = char(string(v));
+            obj.typed("Dt");
         end
 
         function setRtol(obj, v)
             obj.Ui.Rtol.Value = char(string(v));
+            obj.typed("Rtol");
         end
 
         function setAtol(obj, v)
             obj.Ui.Atol.Value = char(string(v));
+            obj.typed("Atol");
         end
 
         function setBackend(obj, b)
@@ -163,6 +189,7 @@ classdef EnsemblePanel < handle
 
         function setMore(obj, text)
             obj.Ui.More.Value = char(text);
+            obj.typed("More");
         end
 
         function setShow(obj, what)
@@ -171,7 +198,7 @@ classdef EnsemblePanel < handle
                 what (1,1) string {mustBeMember(what, ["End states" "Trajectories"])}
             end
             obj.Ui.Show.Value = char(what);
-            obj.draw();
+            obj.showChanged();
         end
 
         function t = devices(obj)
@@ -291,6 +318,7 @@ classdef EnsemblePanel < handle
             if obj.Busy
                 return
             end
+            obj.refreshT();
             obj.refreshHeaders();
             if isempty(obj.Result)
                 return
@@ -374,6 +402,13 @@ classdef EnsemblePanel < handle
                 error("phasecont:app:noPlane", "There is no phase plane.");
             end
             m = obj.Model;
+            if m.IsDelay
+                error("phasecont:app:badOption", ...
+                    "The Ensemble tab does not run delay models: press Start in the Run tab.");
+            end
+            % A T the panel filled in is the plane's, also when the plane took
+            % another one since.
+            obj.refreshT();
             obj.Dropped = 0;
             n = numel(m.Variables);
             % An empty Grid or T is reported here, the other missing inputs
@@ -450,7 +485,12 @@ classdef EnsemblePanel < handle
             if isnan(s) || s == 0
                 tspan = [0 t1];
             else
-                tspan = linspace(0, t1, s + 1);
+                try
+                    tspan = linspace(0, t1, s + 1);
+                catch
+                    error("phasecont:app:badOption", ...
+                        "Samples = %g is too large for memory: type a smaller number.", s);
+                end
             end
             obj.requireInputs();
             args = {};
@@ -530,6 +570,121 @@ classdef EnsemblePanel < handle
             end
         end
 
+        function fillUsual(obj)
+            % The usual values, in their boxes where the user sees them. The
+            % function ensemble itself still asks for every one. A map takes
+            % no tolerance.
+            obj.Filled = obj.TBit;
+            obj.refreshT();
+            obj.Ui.Precision.Value = char(obj.UsualPrecision);
+            obj.Filled = bitor(obj.Filled, obj.PrecisionBit);
+            if ~obj.Model.IsMap
+                obj.Ui.Rtol.Value = char(obj.UsualRtol);
+                obj.Ui.Atol.Value = char(obj.UsualAtol);
+                obj.Filled = bitor(obj.Filled, bitor(obj.RtolBit, obj.AtolBit));
+            end
+        end
+
+        function refreshT(obj)
+            % The T box follows the T of the plane while the user typed none.
+            plane = obj.Studio.Plane;
+            if ~bitand(obj.Filled, obj.TBit) || isempty(plane) || ~isvalid(plane)
+                return
+            end
+            v = plane.T;
+            if isempty(v) && ~obj.Model.IsMap && ~isfield(obj.Model.Options, "total")
+                v = plane.DefaultT;
+            end
+            text = "";
+            if ~isempty(v)
+                text = phasecont.internal.exactText(v);
+            end
+            obj.Ui.T.Value = char(text);
+        end
+
+        function typed(obj, name)
+            % The box NAME holds what the user put there from now on. Dt and
+            % More decide whether the filled tolerances stay.
+            switch name
+                case "T"
+                    obj.Filled = bitand(obj.Filled, bitcmp(obj.TBit));
+                case "Precision"
+                    obj.Filled = bitand(obj.Filled, bitcmp(obj.PrecisionBit));
+                case "Rtol"
+                    obj.Filled = bitand(obj.Filled, bitcmp(obj.RtolBit));
+                case "Atol"
+                    obj.Filled = bitand(obj.Filled, bitcmp(obj.AtolBit));
+                otherwise
+                    obj.syncUsual();
+            end
+        end
+
+        function syncUsual(obj)
+            % A value the panel filled in leaves its box when More names it,
+            % a tolerance also when a step Dt is given (Runge-Kutta 4 takes
+            % none). It comes back when that goes.
+            given = strings(1, 0);
+            try
+                args = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
+                given = string(args(1:2:end));
+            catch
+                % More cannot be read: the run says why.
+            end
+            named = @(name) any(arrayfun(@(g) startsWith(name, g, IgnoreCase = true), given));
+            step = strtrim(string(obj.Ui.Dt.Value)) ~= "" || named("Dt");
+            if bitand(obj.Filled, obj.PrecisionBit)
+                obj.put("Precision", obj.UsualPrecision, named("Precision"));
+            end
+            if bitand(obj.Filled, obj.RtolBit)
+                obj.put("Rtol", obj.UsualRtol, step || named("Rtol"));
+            end
+            if bitand(obj.Filled, obj.AtolBit)
+                obj.put("Atol", obj.UsualAtol, step || named("Atol"));
+            end
+        end
+
+        function put(obj, name, value, away)
+            if away
+                value = "";
+            end
+            obj.Ui.(name).Value = char(value);
+        end
+
+        function tf = noPaths(obj)
+            % True when Trajectories are asked for a run that kept no output
+            % time but the last: there is no path to draw.
+            tf = ~isempty(obj.Result) && string(obj.Ui.Show.Value) == "Trajectories" ...
+                && size(obj.Result.States, 2) < 2;
+        end
+
+        function tf = showLine(obj)
+            % True for an ODE with one variable. Its marks are on the phase
+            % line, so that tab is shown.
+            tf = false;
+            plane = obj.Studio.Plane;
+            if numel(obj.Model.Variables) > 1 || obj.Model.IsMap || isempty(plane) || ~isvalid(plane)
+                return
+            end
+            phasecont.internal.showPlaneTab(plane);
+            tf = true;
+        end
+
+        function showChanged(obj)
+            obj.draw();
+            if obj.noPaths()
+                obj.setStatus(obj.NoPaths);
+            end
+        end
+
+        function text = said(~, err)
+            % The message of a failed run, with what to do where the engine
+            % does not know the boxes.
+            text = string(err.message);
+            if contains(text, "tolerance too tight")
+                text = text + " Raise Rtol, or choose double in Prec.";
+            end
+        end
+
         function t = droppedText(obj)
             % A sentence for the status line when grid points of the window
             % had no model coordinates (a non-Euclidean plane), else "".
@@ -582,6 +737,12 @@ classdef EnsemblePanel < handle
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
+            if obj.noPaths()
+                text = text + " " + obj.NoPaths;
+            end
+            if obj.showLine()
+                text = text + " The marks are on the phase line.";
+            end
             obj.setStatus(text);
         end
 
@@ -596,7 +757,7 @@ classdef EnsemblePanel < handle
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.releaseBusy("ensemble");
                 obj.refreshControls();
-                obj.setStatus("The ensemble failed: " + string(err.message));
+                obj.setStatus("The ensemble failed: " + obj.said(err));
             end
         end
 
@@ -627,6 +788,10 @@ classdef EnsemblePanel < handle
             else
                 S = size(res.States, 2);
                 M = res.Members;
+                if S < 2
+                    % The start and the end alone are no path.
+                    return
+                end
                 % One line: the start, the output times, then a break.
                 cols = cell(1, numel(idx));
                 for k = 1:numel(idx)
@@ -664,15 +829,19 @@ classdef EnsemblePanel < handle
 
         function fillTable(obj)
             res = obj.Result;
-            rows = cell(0, 4);
+            % One variable is one mean: the two axes hold the same one.
+            plane = obj.Studio.Plane;
+            columns = 1;
+            if ~isempty(plane) && isvalid(plane)
+                columns = unique([plane.XIndex plane.YIndex], "stable");
+            end
+            rows = cell(0, 2 + numel(columns));
             if ~isempty(res)
-                plane = obj.Studio.Plane;
                 F = res.Final;
                 for s = unique(res.Status, "stable")'
                     sel = res.Status == s;
-                    rows(end+1, :) = {char(s), nnz(sel), ...
-                        meanOrDash(F(plane.XIndex, sel)), ...
-                        meanOrDash(F(plane.YIndex, sel))}; %#ok<AGROW>
+                    means = arrayfun(@(k) meanOrDash(F(k, sel)), columns, UniformOutput = false);
+                    rows(end+1, :) = [{char(s), nnz(sel)}, means]; %#ok<AGROW>
                 end
             end
             obj.Summary = rows;
@@ -687,8 +856,8 @@ classdef EnsemblePanel < handle
                 return
             end
             vars = obj.Model.Variables;
-            obj.Ui.Table.ColumnName = {'Status', 'Members', ...
-                char("Mean " + vars(plane.XIndex)), char("Mean " + vars(plane.YIndex))};
+            names = vars(unique([plane.XIndex plane.YIndex], "stable"));
+            obj.Ui.Table.ColumnName = [{'Status', 'Members'}, cellstr("Mean " + names(:).')];
         end
 
         function dropResult(obj)
@@ -737,7 +906,7 @@ classdef EnsemblePanel < handle
                 action();
             catch err
                 if isvalid(obj) && ~isempty(obj.Studio) && isvalid(obj.Studio)
-                    obj.setStatus(string(err.message));
+                    obj.setStatus(obj.said(err));
                     obj.refreshControls();
                 end
             end
@@ -759,22 +928,22 @@ classdef EnsemblePanel < handle
             ui = struct();
             ui.Grid = field(g, 1, 1, "Grid", "pc-ens-grid", num2str(obj.DefaultGrid), ...
                 "Members per plotted axis: a regular grid of start states over the window");
-            ui.T = field(g, 1, 3, "T", "pc-ens-t", '', "End time (end iterate of a map). No default");
+            ui.T = field(g, 1, 3, "T", "pc-ens-t", '', "End time (end iterate of a map). Opens with the T of the plane");
             ui.Samples = field(g, 1, 5, "Samples", "pc-ens-samples", '', ...
                 "Output times after 0, evenly spread to T. Empty: the end time only");
             ui.Show = uidropdown(g, Items = {'End states', 'Trajectories'}, Value = 'End states', ...
                 Tag = "pc-ens-show", Tooltip = "What the plane shows", ...
-                ValueChangedFcn = @(~, ~) obj.guard(@() obj.draw()));
+                ValueChangedFcn = @(~, ~) obj.guard(@() obj.showChanged()));
             ui.Show.Layout.Row = 1;
             ui.Show.Layout.Column = [7 8];
             lbl(g, 2, 7, "Prec.");
             ui.Precision = uidropdown(g, Items = {'', 'double', 'single'}, Value = '', ...
-                Tag = "pc-ens-precision", Tooltip = "Required. Single precision is for screening");
+                Tag = "pc-ens-precision", Tooltip = "Required. Opens with double. Single precision is for screening");
             ui.Precision.Layout.Row = 2;
             ui.Precision.Layout.Column = 8;
             ui.Dt = field(g, 2, 1, "Dt", "pc-ens-dt", '', "Step of Runge-Kutta 4 (or Rtol and Atol)");
-            ui.Rtol = field(g, 2, 3, "Rtol", "pc-ens-rtol", '', "Relative tolerance of Dormand-Prince 5(4)");
-            ui.Atol = field(g, 2, 5, "Atol", "pc-ens-atol", '', "Absolute tolerance of Dormand-Prince 5(4)");
+            ui.Rtol = field(g, 2, 3, "Rtol", "pc-ens-rtol", '', "Relative tolerance of Dormand-Prince 5(4). Emptied when Dt is given");
+            ui.Atol = field(g, 2, 5, "Atol", "pc-ens-atol", '', "Absolute tolerance of Dormand-Prince 5(4). Emptied when Dt is given");
             lbl(g, 4, 1, "Dev.");
             ui.Backend = uidropdown(g, Items = {'auto', 'cpu', 'cuda', 'opencl', 'metal'}, Value = 'auto', ...
                 Tag = "pc-ens-backend", Tooltip = "Backend of the ensemble");
@@ -812,6 +981,10 @@ classdef EnsemblePanel < handle
                 ColumnWidth = {90, 70, 'auto', 'auto'}, RowName = {}, ...
                 Tag = "pc-ens-table", ColumnEditable = false);
             ui.Table.Layout.Row = 2;
+            % What the user types is the user's: the panel no longer fills it.
+            for name = ["T" "Precision" "Dt" "Rtol" "Atol" "More"]
+                ui.(name).ValueChangedFcn = @(~, ~) obj.guard(@() obj.typed(name));
+            end
             obj.Ui = ui;
 
             function lbl(parent, row, col, text)

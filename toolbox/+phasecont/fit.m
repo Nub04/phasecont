@@ -74,6 +74,15 @@ function r = fit(m, x0, P, t, Y, options)
 %   phasecont:ensemble:memberStopped is off while the fit runs. Ctrl+C
 %   cancels the run. A map (M.IsMap) is refused with phasecont:fit:mapModel.
 %
+%   Parameters that act only together, such as a and b in x' = -(a+b)*x,
+%   are estimated, but their values are arbitrary: when the Jacobian, with
+%   columns of length 1, has a singular value below 1e-6 of its largest, the
+%   fit warns phasecont:fit:notIdentifiable and names them.
+%
+%   With Rtol and Atol a model that uses t takes steps of at most
+%   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
+%   option: MaxSteps is the number of steps.
+%
 %   See also phasecont.ensemble, phasecont.FitResult, phasecont.simulate.
 arguments
     m (1,1) phasecont.Model
@@ -95,8 +104,14 @@ arguments
     options.MaxIter = []
     options.MaxSteps = []
     options.Starts = []
+    options.MaxStep = []
 end
 
+% Declared so that MaxStep is not read as a shortened MaxSteps.
+if ~isempty(options.MaxStep)
+    error("phasecont:fit:badOption", ...
+        "MaxStep is not an option: MaxSteps is the number of steps. The largest step length, Hmax in simulate and ensemble, cannot be set in a fit.");
+end
 if m.IsMap
     error("phasecont:fit:mapModel", ...
         "fit fits ODE models, and this model is a map (x(t+1)=... or @ meth=discrete). Fitting a map is not supported.");
@@ -190,20 +205,31 @@ else
     Q0 = p0(fitIdx);
 end
 
+if isnumeric(t) && isempty(t)
+    error("phasecont:fit:badTime", "T holds no times: give at least one data time after T0.");
+end
 if ~(isnumeric(t) && isreal(t) && isvector(t) && all(isfinite(t)))
     error("phasecont:fit:badTime", "T must be a vector of finite real times.");
 end
 t = double(t(:));
 if ~issorted(t, "strictascend") || t(1) <= t0
+    hint = "";
+    if t(1) == t0
+        hint = " Remove the row at T0; X0 is the state there.";
+    end
     error("phasecont:fit:badTime", ...
-        "The data times must increase and all be greater than T0 = %.6g.", t0);
+        "The data times must increase and all be greater than T0 = %.6g.%s", t0, hint);
 end
 nTimes = numel(t);
-if ~(isnumeric(Y) && isreal(Y) && ismatrix(Y) ...
-        && isequal(size(Y), [nTimes nObs]) && all(isfinite(Y), "all"))
+if ~(isnumeric(Y) && isreal(Y) && ismatrix(Y) && isequal(size(Y), [nTimes nObs]))
     error("phasecont:fit:badData", ...
-        "Y must be a finite real %d-by-%d matrix: one row per time, one column per observed variable.", ...
-        nTimes, nObs);
+        "Y must be a finite real %d-by-%d matrix: one row per time, one column per observed variable. Y is %s.", ...
+        nTimes, nObs, strjoin(string(size(Y)), "-by-"));
+end
+bad = find(~all(isfinite(Y), 2), 1);
+if ~isempty(bad)
+    error("phasecont:fit:badData", ...
+        "Y has a value that is not a finite number in row %d, the data at t = %.6g. Fill that value in or remove that time.", bad, t(bad));
 end
 Y = double(Y);
 
@@ -277,6 +303,7 @@ if ~given
     v = results{1};
     v.Starts = phasecont.FitResult.empty(1, 0);
     r = phasecont.FitResult(v);
+    warnWeak(r);
     return
 end
 if all(failed)
@@ -298,6 +325,17 @@ if any(failed)
     warning("phasecont:fit:someStartsFailed", ...
         "%d of %d starts failed. Their entries in R.Starts have Stop ""failed"" and hold the error in Error.", ...
         nnz(failed), K);
+end
+warnWeak(r);
+end
+
+function warnWeak(r)
+% Warns when the data cannot tell parameters of the result apart.
+weak = phasecont.internal.weakParameters(r.Jacobian);
+if any(weak)
+    warning("phasecont:fit:notIdentifiable", ...
+        "The data cannot tell %s apart here: only a combination of them is fixed, so each estimate is arbitrary. Leave one of them out of Fit and fit again.", ...
+        strjoin(r.Fit(weak), ", "));
 end
 end
 
