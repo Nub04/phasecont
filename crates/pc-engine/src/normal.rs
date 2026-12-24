@@ -16,7 +16,7 @@
 
 use crate::branch::{Branch, Extras, SpecialPoint};
 use crate::cycle::nearest_pair;
-use crate::error::EngineError;
+use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use pc_ir::complex::dir_complex;
 use pc_ir::{EntryKind, Slot};
@@ -107,6 +107,86 @@ fn herm(a: &Cv, b: &Cv) -> (f64, f64) {
 
 fn conj(a: &Cv) -> Cv {
     (a.0.clone(), a.1.iter().map(|x| -x).collect())
+}
+
+/// A coefficient of at most this many times `eps` times the size of the terms that make it is
+/// zero to rounding (SPEC sections 6 and 8x).
+const ZERO_ULPS: f64 = 1024.0;
+
+/// Whether `x` is rounding noise for terms of the size `size`. NaN is not.
+pub(crate) fn zero_to_rounding(x: f64, size: f64) -> bool {
+    size.is_finite() && x.abs() <= ZERO_ULPS * f64::EPSILON * size
+}
+
+/// The modulus of every entry of `v`.
+pub(crate) fn moduli(v: &Cv) -> Vec<f64> {
+    let im = |i: usize| v.1.get(i).copied().unwrap_or(0.0);
+    v.0.iter()
+        .enumerate()
+        .map(|(i, &re)| re.hypot(im(i)))
+        .collect()
+}
+
+pub(crate) fn length(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |s, x| s.hypot(*x))
+}
+
+/// The values of a test that are rounding noise where they were computed. A sign change
+/// between two of them is noise and gets no label (SPEC sections 6 and 8x). The values
+/// themselves stay, so a test that is not noise is located as without this rule.
+#[derive(Default)]
+pub(crate) struct Noise(std::collections::HashSet<u64>);
+
+impl Noise {
+    /// `x` itself, noted when it is zero to rounding for terms of the size `size`.
+    pub(crate) fn note(&mut self, x: f64, size: f64) -> f64 {
+        if zero_to_rounding(x, size) {
+            self.0.insert(x.to_bits());
+        }
+        x
+    }
+
+    /// Whether `a` and `b` are both noted.
+    pub(crate) fn both(&self, a: f64, b: f64) -> bool {
+        self.0.contains(&a.to_bits()) && self.0.contains(&b.to_bits())
+    }
+}
+
+/// The sizes, component by component, of the derivatives of F on the direction `a`, the sum
+/// of the moduli of `dirs` scaled to length 1. `a` carries the sizes of the critical
+/// eigenvectors and none of their signs or phases, so a form that vanishes on the critical
+/// space by a symmetry, or only in these coordinates, need not vanish on `a`.
+pub(crate) struct Sizes {
+    /// `|B(a, a)|`.
+    pub b: Vec<f64>,
+    /// `|C(a, a, |u|)|`: how far the rounding of `u` moves `B`, in units of `eps`.
+    pub bu: Vec<f64>,
+    /// `|C(a, a, a)|`.
+    pub c: Vec<f64>,
+}
+
+impl Sizes {
+    pub(crate) fn new(at: &mut At, dirs: &[&Cv]) -> Result<Sizes, EngineError> {
+        let mut a = vec![0.0; at.n];
+        for d in dirs {
+            a.iter_mut().zip(moduli(d)).for_each(|(a, m)| *a += m);
+        }
+        let len = length(&a);
+        if len > 0.0 {
+            a.iter_mut().for_each(|x| *x /= len);
+        }
+        let a: Cv = (a, Vec::new());
+        let u: Cv = (at.u.iter().map(|x| x.abs()).collect(), Vec::new());
+        let b = moduli(&at.form(&[&a, &a])?);
+        let bu = moduli(&at.form(&[&a, &a, &u])?);
+        let c = moduli(&at.form(&[&a, &a, &a])?);
+        Ok(Sizes { b, bu, c })
+    }
+}
+
+/// `sum_i |p_i| term(i)`, the size of an inner product `<p, v>` from the sizes of `v`.
+pub(crate) fn size_of(p: &[f64], term: impl Fn(usize) -> f64) -> f64 {
+    p.iter().enumerate().map(|(i, p)| p * term(i)).sum()
 }
 
 /// Relative size below which `<p,q>` of unit left and right eigenvectors counts as zero: the
@@ -236,6 +316,16 @@ pub fn first_lyapunov(
 
 /// `first_lyapunov` at a prepared point.
 pub(crate) fn first_lyapunov_at(at: &mut At, omega: f64) -> Result<f64, EngineError> {
+    lyapunov(at, omega, false).map(|l| l.0)
+}
+
+/// [`first_lyapunov_at`] with the size of the terms that make `l1`, for
+/// [`zero_to_rounding`]. The size is 0 where it cannot be computed.
+pub(crate) fn first_lyapunov_sized(at: &mut At, omega: f64) -> Result<(f64, f64), EngineError> {
+    lyapunov(at, omega, true)
+}
+
+fn lyapunov(at: &mut At, omega: f64, sized: bool) -> Result<(f64, f64), EngineError> {
     let n = at.n;
     let a = at.jac_u()?;
     let (q, p) = hopf_eigenvectors(&a, n, omega)?;
@@ -252,15 +342,36 @@ pub(crate) fn first_lyapunov_at(at: &mut At, omega: f64) -> Result<f64, EngineEr
     // (2 i omega I - A)^-1 = -(A - 2 i omega I)^-1.
     let w2 = inv_shift(&a, n, 2.0 * omega, &bqq)?;
 
+    let bqw1 = at.form(&[&q, &w1])?;
+    let bcw2 = at.form(&[&qc, &w2])?;
     let t1 = herm(&p, &cqqq);
-    let t2 = herm(&p, &at.form(&[&q, &w1])?);
-    let t3 = herm(&p, &at.form(&[&qc, &w2])?);
+    let t2 = herm(&p, &bqw1);
+    let t3 = herm(&p, &bcw2);
     let l1 = (t1.0 - 2.0 * t2.0 + t3.0) / (2.0 * omega);
-    if l1.is_finite() {
-        Ok(l1)
-    } else {
-        Err(EngineError::NotFinite("first Lyapunov coefficient".into()))
+    if !l1.is_finite() {
+        return Err(EngineError::NotFinite("first Lyapunov coefficient".into()));
     }
+    let mut size = 0.0;
+    if sized {
+        let mut terms = || -> Result<f64, EngineError> {
+            let s = Sizes::new(at, &[&q])?;
+            let (cqqq, bqw1, bcw2) = (moduli(&cqqq), moduli(&bqw1), moduli(&bcw2));
+            let h11 = length(&moduli(&w1));
+            let h20 = length(&moduli(&w2));
+            // The size of B beside 1 / omega, the size of the inverses.
+            let inv = length(&s.b) / omega;
+            Ok(size_of(&moduli(&p), |i| {
+                cqqq[i]
+                    + s.c[i]
+                    + 2.0 * bqw1[i]
+                    + bcw2[i]
+                    + s.b[i] * (2.0 * h11 + h20)
+                    + (s.b[i] + s.bu[i]) * inv
+            }) / (2.0 * omega))
+        };
+        size = keep_call_limit(terms(), |_| 0.0)?;
+    }
+    Ok((l1, size))
 }
 
 /// Normalization string stored with a second Lyapunov coefficient.

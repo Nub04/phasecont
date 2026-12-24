@@ -50,8 +50,8 @@ use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent}
 use crate::error::{EngineError, keep_call_limit, note_nesting};
 use crate::model::ModelEval;
 use crate::normal::{
-    GH_NORMALIZATION, double_hopf_at, first_lyapunov_at, second_lyapunov_at, store_double_hopf,
-    store_zero_hopf, zero_hopf_at,
+    GH_NORMALIZATION, Noise, double_hopf_at, first_lyapunov_sized, second_lyapunov_at,
+    store_double_hopf, store_zero_hopf, zero_hopf_at,
 };
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -252,6 +252,8 @@ pub struct HopfCurveProblem<'a> {
     scale: f64,
     /// `A` and the bordered LU at the x of the last `residual`, for the next `jacobian`.
     cache: Option<BorderedCache>,
+    /// The GH values that are rounding noise.
+    gh_noise: Noise,
 }
 
 impl<'a> HopfCurveProblem<'a> {
@@ -298,6 +300,7 @@ impl<'a> HopfCurveProblem<'a> {
             x0,
             scale,
             cache: None,
+            gh_noise: Noise::default(),
         })
     }
 
@@ -513,9 +516,9 @@ impl Problem for HopfCurveProblem<'_> {
         let u = &x[..n];
         let kappa = x[n + 1] * self.scale;
         let gh = if kappa > 0.0 {
-            keep_call_limit(first_lyapunov_at(&mut self.m.at(u), kappa.sqrt()), |_| {
-                f64::NAN
-            })?
+            let l1 = first_lyapunov_sized(&mut self.m.at(u), kappa.sqrt());
+            let (l1, size) = keep_call_limit(l1, |_| (f64::NAN, 0.0))?;
+            self.gh_noise.note(l1, size)
         } else {
             f64::NAN
         };
@@ -527,6 +530,11 @@ impl Problem for HopfCurveProblem<'_> {
         self.v_b = orthonormalize(&xs, n, "Hopf")?;
         self.w_b = orthonormalize(&ys, n, "Hopf")?;
         Ok(vec![gh, kappa, zh, hh])
+    }
+
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        // GH is the first test of `codim2_tests`.
+        i != 0 || !self.gh_noise.both(a, b)
     }
 
     fn codim2_label(&self, i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
