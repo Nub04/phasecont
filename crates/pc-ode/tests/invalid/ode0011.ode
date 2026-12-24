@@ -1,2 +1,2 @@
-# ODE0011 unary plus
-x'=+1
+# ODE0011 a + right after not
+x'=not +1
