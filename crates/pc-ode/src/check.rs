@@ -562,11 +562,22 @@ impl<'a> Checker<'a> {
             return;
         }
         if yields_to_model(name.key()) {
-            let message = format!(
-                "XPPAUT 8.5.2 has a builtin `{}` and refuses this name (\"is a duplicate name\"); \
-                 PhaseCont uses the model's own. Give it another name to load the file in XPPAUT",
-                name.text
-            );
+            // XPPAUT 8.5.2 refuses every other declaration of the name, but loads a file
+            // with such an `aux` quantity and only reports it (measured 2026-12-24).
+            let message = if kind == SymbolKind::Aux {
+                format!(
+                    "XPPAUT 8.5.2 has a builtin `{}` and reports this aux quantity as a \"duplicate \
+                     name\", though it loads the file. PhaseCont takes the name as the model's own, \
+                     so no formula here can call the builtin. Give the aux quantity another name",
+                    name.text
+                )
+            } else {
+                format!(
+                    "XPPAUT 8.5.2 has a builtin `{}` and refuses this name (\"is a duplicate name\"); \
+                     PhaseCont uses the model's own. Give it another name to load the file in XPPAUT",
+                    name.text
+                )
+            };
             self.report(PORTABILITY, name.span, message, Vec::new());
         }
         if let Some(first) = self.lookup(name.key()) {

@@ -119,8 +119,8 @@ pub const BUILTINS: &[Builtin] = &[
 ];
 
 /// True for the builtins that a model may declare itself. A model that used one of these names
-/// loaded before they were builtins, so its own name wins there, with the portability warning:
-/// XPPAUT 8.5.2 refuses such a declaration ("is a duplicate name").
+/// loaded before they were builtins, so its own name wins there, with the portability warning.
+/// XPPAUT 8.5.2 refuses such a declaration ("is a duplicate name"), except for an `aux` line.
 pub fn yields_to_model(key: &str) -> bool {
     matches!(key, "besseli" | "besselis")
 }

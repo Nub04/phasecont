@@ -99,3 +99,19 @@ fn the_language_reference_names_the_exception() {
         }
     }
 }
+
+/// XPPAUT 8.5.2 refuses a parameter or a function of the name, but loads a file with such an
+/// `aux` quantity and only reports it, so the warning on an aux line must not say "refuses".
+#[test]
+fn the_warning_on_an_aux_name_does_not_say_that_xppaut_refuses_it() {
+    for name in ["besseli", "besselis"] {
+        let text = format!("x'=-x\naux {name}=x\ndone\n");
+        let mut map = SourceMap::new();
+        let top = map.add("t.ode", text);
+        let l = load(top, &mut map, &mut MapLoader::new());
+        let messages: Vec<&str> = l.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(!messages[0].contains("refuses"), "{messages:?}");
+        assert!(messages[0].contains("aux quantity"), "{messages:?}");
+    }
+}
