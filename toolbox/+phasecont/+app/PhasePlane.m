@@ -4881,6 +4881,10 @@ classdef PhasePlane < handle
             ui.Status.Tooltip = char(app.Status);
             app.fitRows();
             app.followValues();
+            % Region boxes that the Closed orbits panel filled itself.
+            if ~isempty(app.Orbits) && isvalid(app.Orbits)
+                app.Orbits.followWindow();
+            end
         end
 
         function showT(app)
@@ -5189,6 +5193,10 @@ classdef PhasePlane < handle
             end
             s.Rows = app.Sliders.rows();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
+            s.Orbits = [];
+            if ~isempty(app.Orbits) && isvalid(app.Orbits)
+                s.Orbits = app.Orbits.state();
+            end
         end
 
         function takeEditState(app, s)
@@ -5279,6 +5287,9 @@ classdef PhasePlane < handle
             app.setStatus("The model is updated.");
             app.updateEquilibria(false);
             app.checkOrbits(false);
+            if ~isempty(s.Orbits) && ~isempty(app.Orbits) && isvalid(app.Orbits)
+                app.Orbits.setState(s.Orbits);
+            end
             app.Items = s.Items;
             app.OpeningRuns = s.Items(bitand(s.ItemBits, app.OpeningBit) ~= 0);
             app.InitialRuns = s.Items(bitand(s.ItemBits, app.InitialBit) ~= 0);

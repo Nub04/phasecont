@@ -18,7 +18,8 @@ classdef OrbitPanel < handle
     %   mapped corners.
     %
     % Controls: the Test list (Gradient, Lyapunov, Dulac, Trapping region),
-    % one box for V or g, the region (first the window) and the grid (first
+    % one box for V or g, the region (first the window, and it follows the
+    % window until a box is typed over) and the grid (first
     % 41 by 41), Use window, Check, Remove marks and the result text. The
     % checks are those of phasecont.closedOrbitChecks, with its default Tol,
     % which the text states before the first check.
@@ -34,7 +35,8 @@ classdef OrbitPanel < handle
     %
     % P.refresh() is for the window to call after the model or a parameter
     % changed. It checks again when the last check took under 100 ms and the
-    % boxes are as they were, and else removes the marks and says that the
+    % boxes are as they were (a region that the panel filled may have
+    % followed the window), and else removes the marks and says that the
     % result is out of date. A model that the checks refuse disables the
     % panel and says why.
 
@@ -71,6 +73,9 @@ classdef OrbitPanel < handle
         % The text of the last result.
         Body (1,1) string = ""
         Marks = gobjects(0, 1)
+        % The region that the panel put into the boxes itself. A box that
+        % still holds it follows the window; a typed one stays.
+        Filled (1,4) double = NaN(1, 4)
     end
 
     properties (Constant, Hidden)
@@ -127,11 +132,72 @@ classdef OrbitPanel < handle
                 elseif ~isempty(obj.Result)
                     if ~obj.OutOfDate && ~isempty(obj.Sample) ...
                             && obj.LastSeconds < obj.FastSeconds ...
-                            && isequaln(obj.boxes(), obj.Inputs)
+                            && obj.unchanged()
                         obj.evaluate(m);
                     else
                         obj.markOutOfDate();
                     end
+                end
+            catch err
+                obj.fail(err);
+            end
+        end
+
+        function followWindow(obj)
+            % The region boxes that the panel filled take the new window.
+            if ~obj.alive() || isempty(obj.Names)
+                return
+            end
+            w = obj.window();
+            if isempty(w)
+                return
+            end
+            boxes = ["X0" "X1" "Y0" "Y1"];
+            for k = 1:4
+                v = obj.Ui.(boxes(k)).Value;
+                if ~isempty(v) && v == obj.Filled(k)
+                    obj.Ui.(boxes(k)).Value = w(k);
+                    obj.Filled(k) = w(k);
+                end
+            end
+        end
+
+        function s = state(obj)
+            % What the plane that replaces this one after an edit of the
+            % model takes over: the inputs and the last result.
+            obj.storeExpression();
+            u = obj.Ui;
+            region = {u.X0.Value, u.X1.Value, u.Y0.Value, u.Y1.Value};
+            typed = cellfun(@(v, f) isempty(v) || v ~= f, region, num2cell(obj.Filled));
+            s = struct("Names", obj.Names, "Test", string(u.Test.Value), ...
+                "Expression", obj.Expression, "Region", {region}, ...
+                "Typed", typed, "Grid", [u.Nx.Value u.Ny.Value], ...
+                "Result", obj.Result, "Inputs", obj.Inputs, "Body", obj.Body);
+        end
+
+        function setState(obj, s)
+            % Take S, the state() of the panel before an edit. It fits
+            % only the same variables. A result is shown as out of date.
+            if ~obj.alive() || ~isequal(s.Names, obj.Names)
+                return
+            end
+            try
+                u = obj.Ui;
+                u.Test.Value = char(s.Test);
+                obj.Shown = s.Test;
+                obj.Expression = s.Expression;
+                obj.showExpression();
+                u.Nx.Value = s.Grid(1);
+                u.Ny.Value = s.Grid(2);
+                boxes = ["X0" "X1" "Y0" "Y1"];
+                for k = find(s.Typed)
+                    u.(boxes(k)).Value = s.Region{k};
+                end
+                if ~isempty(s.Result)
+                    obj.Result = s.Result;
+                    obj.Inputs = s.Inputs;
+                    obj.Body = s.Body;
+                    obj.markOutOfDate();
                 end
             catch err
                 obj.fail(err);
@@ -374,6 +440,16 @@ classdef OrbitPanel < handle
             end
         end
 
+        function tf = unchanged(obj)
+            % True when the boxes ask for the last check again. A region
+            % that the panel filled, then and now, follows the window.
+            in = obj.boxes();
+            if in.Filled && obj.Inputs.Filled
+                in.Region = obj.Inputs.Region;
+            end
+            tf = isequaln(in, obj.Inputs);
+        end
+
         function in = boxes(obj)
             obj.storeExpression();
             test = string(obj.Ui.Test.Value);
@@ -385,7 +461,8 @@ classdef OrbitPanel < handle
             u = obj.Ui;
             in = struct("Test", test, "Expression", e, ...
                 "Region", [u.X0.Value u.X1.Value u.Y0.Value u.Y1.Value], ...
-                "Grid", [u.Nx.Value u.Ny.Value]);
+                "Grid", [u.Nx.Value u.Ny.Value], ...
+                "Filled", isequal([u.X0.Value u.X1.Value u.Y0.Value u.Y1.Value], obj.Filled));
         end
 
         function storeExpression(obj)
@@ -432,6 +509,7 @@ classdef OrbitPanel < handle
         end
 
         function fillRegion(obj, w)
+            obj.Filled = w(:).';
             obj.Ui.X0.Value = w(1);
             obj.Ui.X1.Value = w(2);
             obj.Ui.Y0.Value = w(3);

@@ -220,6 +220,61 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Items{1}.X0, [7; 7]);
         end
 
+        % ---- the Closed orbits panel over an edit ----
+
+        function anEditKeepsTheInputsOfTheClosedOrbitsPanel(testCase)
+            st = testCase.open(testCase.Sinks);
+            testCase.enter(st, "pc-orbit-test", 'Lyapunov');
+            testCase.enter(st, "pc-orbit-expr", 'x^2 + 3*y^2');
+            testCase.enter(st, "pc-orbit-x0", 0);
+            testCase.enter(st, "pc-orbit-x1", 2);
+            testCase.enter(st, "pc-orbit-y0", -1);
+            testCase.enter(st, "pc-orbit-y1", 1);
+            testCase.one(st, "pc-orbit-nx").Value = 11;
+            testCase.push(st, "pc-orbit-check");
+            testCase.assertFalse(startsWith(testCase.orbitText(st), "Press Check"), testCase.orbitText(st));
+            st.openEdited(testCase.model(testCase.Steeper), false);
+            testCase.verifyEqual(string(testCase.one(st, "pc-orbit-test").Value), "Lyapunov");
+            testCase.verifyEqual(string(testCase.one(st, "pc-orbit-expr").Value), "x^2 + 3*y^2");
+            testCase.verifyEqual(testCase.region(st), [0 2 -1 1]);
+            testCase.verifyEqual(testCase.one(st, "pc-orbit-nx").Value, 11);
+            testCase.verifyTrue(startsWith(testCase.orbitText(st), "Out of date"), testCase.orbitText(st));
+            testCase.verifyEmpty(findobj(st.Plane.Axes, "Tag", "pc-orbit-mark"));
+            % Check works on what was kept.
+            testCase.push(st, "pc-orbit-check");
+            testCase.verifyFalse(startsWith(testCase.orbitText(st), "Out of date"), testCase.orbitText(st));
+            % Other variables start afresh.
+            st.openModel(testCase.model(testCase.Other));
+            testCase.verifyEqual(string(testCase.one(st, "pc-orbit-test").Value), "Gradient");
+        end
+
+        function theRegionThatThePanelFilledFollowsTheWindow(testCase)
+            [st, p] = testCase.open(testCase.Sinks);
+            p.setWindow([0 2 0 2.4]);
+            testCase.verifyEqual(testCase.region(st), [0 2 0 2.4]);
+            testCase.enter(st, "pc-orbit-x0", -0.5);
+            p.setWindow([0 5 0 6]);
+            testCase.verifyEqual(testCase.region(st), [-0.5 5 0 6]);
+        end
+
+        function aFastCheckOfTheWholeWindowFollowsTheWindow(testCase)
+            fig = uifigure(Visible = "off");
+            testCase.addTeardown(@() delete(fig));
+            setappdata(fig, "window", [-1 1 -1 1]);
+            m = testCase.model(testCase.Sinks);
+            panel = phasecont.app.OrbitPanel(uipanel(fig), Model = @() m, ...
+                Params = @() m.ParameterValues, Window = @() getappdata(fig, "window"), ...
+                Axes = @() [], Status = @(~) []);
+            panel.FastSeconds = Inf;
+            b = findobj(fig, "Tag", "pc-orbit-check");
+            b.ButtonPushedFcn(b, struct());
+            setappdata(fig, "window", [0 5 0 6]);
+            panel.followWindow();
+            panel.refresh();
+            testCase.verifyFalse(panel.OutOfDate);
+            testCase.verifyEqual(panel.Result.Region(:).', [0 5 0 6]);
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function aMapWithoutNSaysToGiveNFirst(testCase)
