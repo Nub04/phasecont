@@ -393,7 +393,7 @@ classdef Studio < handle
             % button: the picked branch of the diagram (the last one when none
             % is picked) and the model, with the Digits field of the LaTeX
             % tab, which has no default. Without a branch only the model is
-            % written.
+            % written. The status line names the branch of the figure.
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
@@ -413,6 +413,10 @@ classdef Studio < handle
             txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.setStatus(app.Status + " The phase plane is not in the file.");
+            end
+            if k > 0
+                app.setStatus(app.Status + sprintf(" The figure is branch %d of %d of the diagram.", ...
+                    k, numel(app.Runner.Branches)));
             end
         end
 
