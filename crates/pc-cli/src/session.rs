@@ -546,7 +546,8 @@ impl Session {
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Self::parse(&text)
+        // Some editors write a byte order mark first.
+        Self::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
     }
 }
 

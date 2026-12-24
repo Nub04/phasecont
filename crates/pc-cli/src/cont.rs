@@ -24,7 +24,7 @@ const BAD_PROBLEM: u8 = 2;
 
 /// `cont`: runs the problem and prints the result. See `CONT_HELP` for the exit codes.
 pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!(

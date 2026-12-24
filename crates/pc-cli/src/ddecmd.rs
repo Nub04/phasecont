@@ -20,7 +20,7 @@ const BAD_PROBLEM: u8 = 2;
 /// `dde-roots`: reads the problem, computes the roots and prints them. See
 /// `DDE_ROOTS_HELP` for the exit codes.
 pub fn dde_roots(problem_file: &Path) -> ExitCode {
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!(

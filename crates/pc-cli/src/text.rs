@@ -92,6 +92,15 @@ pub fn to_stderr_lines(text: &str) {
     let _ = std::io::stderr().write_all(escape(text, true).as_bytes());
 }
 
+/// The text of a JSON input file, without the byte order mark that some editors write first.
+pub fn read_input(path: &std::path::Path) -> std::io::Result<String> {
+    let mut text = std::fs::read_to_string(path)?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    Ok(text)
+}
+
 /// `s` as a JSON string, with each bidirectional control written as a `\u`
 /// escape too, since `serde_json` escapes only the control characters. The
 /// text stays exact, and the terminal does not reorder it.

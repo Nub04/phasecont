@@ -46,7 +46,7 @@ pub fn dde_eq(problem_file: &Path) -> ExitCode {
         to_stderr(&format!("pc-cli: problem file {shown}: {msg}\n"));
         ExitCode::from(BAD_PROBLEM)
     };
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!("pc-cli: cannot read problem file {shown}: {e}\n"));

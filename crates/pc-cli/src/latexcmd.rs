@@ -17,7 +17,7 @@ fn fail(message: &str) -> ExitCode {
 /// Renders `file` as `kind`. `standalone` sets the document's `standalone` key. Nothing
 /// is written unless the whole render succeeds.
 pub fn latex(kind: Kind, file: &Path, target: Option<&Path>, standalone: bool) -> ExitCode {
-    let text = match std::fs::read_to_string(file) {
+    let text = match crate::text::read_input(file) {
         Ok(t) => t,
         Err(e) => return fail(&format!("cannot read {}: {e}", file.display())),
     };
