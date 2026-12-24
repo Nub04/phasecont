@@ -137,5 +137,42 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(r.Errors(1).Message), "Undefined control sequence.");
             testCase.verifyEqual(testCase.statusOf(app), "Compile failed with 1 error(s).");
         end
+        function anExportWithGreekInAModelCommentCompiles(testCase)
+            alpha = string(char(945));
+            approx = string(char(8776));
+            text = "# rate " + alpha + " " + approx + " 1, x" + string(char(8321)) ...
+                + " and " + string(char(233)) + newline + "par a=1" + newline ...
+                + "x'=a-x" + newline + "init x=0.5" + newline + "done" + newline;
+            st = testCase.open(text);
+            file = string(fullfile(testCase.Temp, "greek.tex"));
+            txt = st.exportLatex(file, Model = true);
+            head = extractBefore(txt, "\begin{document}");
+            testCase.verifySubstring(head, "\DeclareUnicodeCharacter{03B1}");
+            testCase.verifySubstring(head, "\DeclareUnicodeCharacter{2248}");
+            testCase.verifySubstring(txt, "\begin{verbatim}" + newline + st.Model.Source);
+            if testCase.HasLatexmk
+                r = phasecont.latex.build(txt);
+                testCase.verifyTrue(r.Ok, r.Log);
+                rmdir(r.Folder, "s");
+            else
+                testCase.log("latexmk not found: the document was not compiled");
+            end
+        end
+
+        function anExportOfAPlainModelDeclaresNothing(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            txt = st.exportLatex(string(fullfile(testCase.Temp, "plain.tex")), Model = true);
+            testCase.verifyFalse(contains(txt, "DeclareUnicodeCharacter"));
+        end
+
+        function insertModelWarnsAboutGreek(testCase)
+            text = "# rate " + string(char(945)) + newline + "par a=1" + newline ...
+                + "x'=a-x" + newline + "init x=0.5" + newline + "done" + newline;
+            st = testCase.open(text);
+            st.Latex.insertModel(st.Model);
+            testCase.verifySubstring(testCase.statusOf(st.Latex), "pdflatex");
+            testCase.verifySubstring(testCase.statusOf(st.Latex), string(char(945)));
+        end
     end
 end

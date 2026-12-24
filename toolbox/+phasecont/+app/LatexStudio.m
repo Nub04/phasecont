@@ -281,7 +281,14 @@ classdef LatexStudio < handle
                 m (1,1) phasecont.Model
             end
             app.insertText(phasecont.app.LatexStudio.modelBlock(m));
-            app.setStatus("Inserted the model source.");
+            said = "Inserted the model source.";
+            codes = lettersToDeclare(m.Source);
+            if ~isempty(codes)
+                letters = arrayfun(@letterOf, codes(1:min(end, 8)));
+                said = said + " pdflatex may not print " + join(letters, " ") ...
+                    + ": replace these in the model, or declare them before \begin{document}.";
+            end
+            app.setStatus(said);
         end
 
         function refreshDiagram(app)
@@ -458,6 +465,38 @@ classdef LatexStudio < handle
             end
             tex = "\noindent\textbf{Model source}" + newline + "\begin{verbatim}" ...
                 + newline + src + "\end{verbatim}";
+        end
+
+        function lines = declareLetters(lines, src)
+            % LINES with a declaration before \begin{document} for every
+            % character of the model source SRC that pdflatex may not print
+            % in a verbatim block. A source of plain letters changes
+            % nothing. A character without a name here prints as "?" where
+            % LaTeX has no definition of its own.
+            codes = lettersToDeclare(src);
+            if isempty(codes)
+                return
+            end
+            [known, names] = letterNames();
+            add = "% Characters of the model source that pdflatex does not print by itself.";
+            guarded = strings(0, 1);
+            for code = codes
+                hex = string(sprintf("%04X", code));
+                k = find(known == code, 1);
+                if isempty(k)
+                    guarded(end+1, 1) = "\expandafter\ifx\csname u8:\detokenize{" ...
+                        + letterOf(code) + "}\endcsname\relax\DeclareUnicodeCharacter{" ...
+                        + hex + "}{?}\fi"; %#ok<AGROW>
+                else
+                    add(end+1, 1) = "\DeclareUnicodeCharacter{" + hex + "}{" + names(k) + "}"; %#ok<AGROW>
+                end
+            end
+            if ~isempty(guarded)
+                add = [add; "\makeatletter"; guarded; "\makeatother"];
+            end
+            lines = string(lines(:));
+            at = find(startsWith(strtrim(lines), "\begin{document}"), 1);
+            lines = [lines(1:at-1); add; lines(at:end)];
         end
 
         function var = varFor(st, br, override)
@@ -865,6 +904,50 @@ if isempty(text)
 end
 lines = splitlines(join(text, newline));
 c = cellstr(lines);
+end
+
+function codes = lettersToDeclare(src)
+% The code points of SRC that pdflatex may not print: the ones named in
+% letterNames, C1 controls, and everything past Latin Extended-A except the
+% quotes, dashes and signs that LaTeX knows.
+c = double(char(src));
+high = find(c >= 55296 & c <= 56319);
+high = high(high < numel(c));
+for k = fliplr(high(:).')
+    c(k) = 65536 + (c(k) - 55296) * 1024 + (c(k+1) - 56320);
+    c(k+1) = [];
+end
+c = unique(c(c > 127));
+plain = [8211 8212 8216 8217 8218 8220 8221 8222 8224 8225 8226 8230 8364 8482];
+codes = c(ismember(c, letterNames()) | (c >= 128 & c <= 159) | (c >= 384 & ~ismember(c, plain)));
+codes = codes(:).';
+end
+
+function s = letterOf(code)
+% The character of a code point, as a string.
+if code > 65535
+    code = code - 65536;
+    s = string(char([55296 + floor(code / 1024), 56320 + mod(code, 1024)]));
+else
+    s = string(char(code));
+end
+end
+
+function [codes, names] = letterNames()
+% Greek letters, common signs and small digits, with what pdflatex prints.
+greek = ["\alpha" "\beta" "\gamma" "\delta" "\varepsilon" "\zeta" "\eta" "\theta" ...
+    "\iota" "\kappa" "\lambda" "\mu" "\nu" "\xi" "o" "\pi" "\rho" "\varsigma" ...
+    "\sigma" "\tau" "\upsilon" "\varphi" "\chi" "\psi" "\omega"];
+capital = ["A" "B" "\Gamma" "\Delta" "E" "Z" "H" "\Theta" "I" "K" "\Lambda" "M" "N" ...
+    "\Xi" "O" "\Pi" "P" "\Sigma" "T" "\Upsilon" "\Phi" "X" "\Psi" "\Omega"];
+signs = {8722 "-"; 8776 "\approx"; 8800 "\neq"; 8804 "\leq"; 8805 "\geq"; ...
+    8594 "\rightarrow"; 8592 "\leftarrow"; 8596 "\leftrightarrow"; 8658 "\Rightarrow"; ...
+    8734 "\infty"; 8706 "\partial"; 8711 "\nabla"; 8721 "\sum"; 8747 "\int"; ...
+    8730 "\surd"; 8733 "\propto"; 8801 "\equiv"; 8712 "\in"; 8901 "\cdot"; ...
+    8242 "{}^{\prime}"; 8764 "\sim"; 977 "\vartheta"; 981 "\phi"; 1013 "\epsilon"};
+codes = [945:969, 913:929, 931:937, cell2mat(signs(:, 1)).', 8320:8329, 8304, 8308:8313];
+math = [greek, capital, [signs{:, 2}], "{}_{" + (0:9) + "}", "{}^{" + [0 4:9] + "}"];
+names = "\ensuremath{" + math + "}";
 end
 
 function s = missingFileNote(message)

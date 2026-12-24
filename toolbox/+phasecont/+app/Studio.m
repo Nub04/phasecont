@@ -372,6 +372,7 @@ classdef Studio < handle
             if options.Model
                 lines = phasecont.app.LatexStudio.withBlock(lines, ...
                     phasecont.app.LatexStudio.modelBlock(app.Model));
+                lines = phasecont.app.LatexStudio.declareLetters(lines, app.Model.Source);
             end
             txt = join(string(lines(:)), newline);
             fid = fopen(file, "w", "n", "UTF-8");
