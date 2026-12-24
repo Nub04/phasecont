@@ -73,6 +73,8 @@ pub(crate) fn correct(
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
     let mut dx = vec![0.0; n];
+    // The first iteration whose step was at the rounding floor of the problem.
+    let mut floor_at = None;
     for it in 1..=opts.max_newton {
         if cancel.load(Ordering::Relaxed) {
             return Corrected::Stop(StopReason::Cancelled);
@@ -112,6 +114,9 @@ pub(crate) fn correct(
         for i in 0..n {
             x[i] += dx[i];
         }
+        if floor_at.is_none() && p.floor_step(&x, &dx, opts.tol_x) {
+            floor_at = Some(it);
+        }
         if norm_inf(&dx) <= opts.tol_x {
             match p.residual(&x, &mut f) {
                 Ok(()) if norm_inf(&f) <= opts.tol_f => return Corrected::Done { x, iters: it },
@@ -119,6 +124,19 @@ pub(crate) fn correct(
                 Err(EngineError::NotFinite(_)) => return Corrected::Failed,
                 Err(e) => return Corrected::Stop(classify(e)),
             }
+        }
+    }
+    // Every iteration missed the test. Where the last one is at the rounding floor, the
+    // tolerances are out of reach and it is accepted. The iteration count is that of the
+    // first step at the floor, so the step control goes on as in a run that converges.
+    if let Some(iters) = floor_at
+        && p.floor_step(&x, &dx, opts.tol_x)
+    {
+        match p.floor_residual(&x, opts.tol_f) {
+            Ok(true) => return Corrected::Done { x, iters },
+            Ok(false) => {}
+            Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+            Err(e) => return Corrected::Stop(classify(e)),
         }
     }
     Corrected::Failed

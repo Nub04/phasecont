@@ -868,6 +868,15 @@ impl<P: Problem> Problem for Scaled<P> {
         false
     }
 
+    fn floor_step(&self, x: &[f64], dx: &[f64], tol_x: f64) -> bool {
+        self.inner.floor_step(x, dx, tol_x)
+    }
+
+    fn floor_residual(&mut self, x: &[f64], tol_f: f64) -> Result<bool, EngineError> {
+        self.load(x);
+        self.inner.floor_residual(&self.xp, tol_f)
+    }
+
     fn codim2_labels(&self) -> &'static [&'static str] {
         self.inner.codim2_labels()
     }
