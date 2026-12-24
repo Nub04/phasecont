@@ -344,7 +344,7 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont.app.PhasePlane.ZIndex"], members)));
             for name = [names members "phasecont.app.ModelEditor.check" ...
                     "phasecont.ee.solve" "phasecont.ee.jstr"]
-                testCase.verifyEmpty(regexp(string(help(name)), "\<SPEC\>", "once", "match"), name);
+                testCase.verifyEmpty(regexp(char(help(name)), "\<SPEC\>", "once", "match"), name);
             end
             testCase.verifyNotEmpty(strtrim(string(help("phasecont.Model"))));
         end
