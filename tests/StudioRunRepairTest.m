@@ -148,9 +148,9 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
         end
 
         function aStopReasonSaysWhatToDo(testCase)
-            st = testCase.open("par a=1" + newline + "x'=log(a)-x" + newline + "done" + newline);
+            st = testCase.open("par a=1" + newline + "x'=a-abs(x)" + newline + "done" + newline);
             r = st.Runner;
-            r.setState(0);
+            r.setState(1);
             r.setDirection(-1);
             testCase.startButton(st);
             br = r.Branches{1};
