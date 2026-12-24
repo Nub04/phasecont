@@ -66,6 +66,11 @@ hint = "";
 if format ~= "matlab"
     return
 end
+if contains(message, "the function `delay` is not translated")
+    hint = "; fromFunction cannot build delay models, so use " + ...
+        "phasecont.Model.fromEquations or a .ode file";
+    return
+end
 tok = regexp(message, '^`([A-Za-z]\w*)` is not', "tokens", "once");
 if kind == "undeclared" && ~isempty(tok) && isFunctionFile(tok(1))
     % MATLAB calls a function without (); the importer reads name( only.

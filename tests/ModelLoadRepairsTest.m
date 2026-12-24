@@ -300,6 +300,12 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.rhs(2), 6);
         end
 
+        function fromFunctionSaysWhereADelayModelIsBuilt(testCase)
+            testCase.says(@() phasecont.Model.fromFunction( ...
+                @(t, y, p) -delay(y, 1), Init = 1), ...
+                "phasecont:import:unsupported", ["delay" "fromEquations" ".ode file"]);
+        end
+
     end
 end
 
