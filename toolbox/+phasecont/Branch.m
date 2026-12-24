@@ -571,12 +571,20 @@ ax.ColorOrderIndex = mod(idx, size(order, 1)) + 1;
 end
 
 function oneLegendEntry(h)
-% Only the first line of a branch is listed by legend. The handles stay
+% Only one line of a branch is listed by legend: its longest run, so that a
+% short run at the start does not decide the line style. The handles stay
 % visible to findobj.
-for k = 2:numel(h)
-    if isa(h(k), "matlab.graphics.primitive.Line")
-        h(k).Annotation.LegendInformation.IconDisplayStyle = "off";
+isLine = arrayfun(@(o) isa(o, "matlab.graphics.primitive.Line"), h);
+lines = h(isLine);
+rows = zeros(numel(lines), 1);
+for k = 1:numel(lines)
+    if any(lines(k).Tag == ["pc-stable" "pc-unstable"])
+        rows(k) = numel(lines(k).XData);
     end
+end
+[~, best] = max(rows);
+for k = [1:best-1, best+1:numel(lines)]
+    lines(k).Annotation.LegendInformation.IconDisplayStyle = "off";
 end
 end
 

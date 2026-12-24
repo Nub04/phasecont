@@ -140,6 +140,10 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(lg.String), ["trivial" "bifurcated"]);
             colors = vertcat(lg.PlotChildren.Color);
             testCase.verifyEqual(size(unique(colors, "rows"), 1), 2);
+            % The longest run of a branch stands for it: both branches of this
+            % pitchfork are mainly solid, also the one that starts marginal.
+            styles = string({lg.PlotChildren.LineStyle});
+            testCase.verifyEqual(styles(2), "-");
             delete(lg);
             lg = legend(ax);
             testCase.verifyNumElements(lg.String, 2);
