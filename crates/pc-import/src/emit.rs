@@ -222,10 +222,31 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
     }
     out.push_str("done\n");
 
-    Ok(Imported {
-        ode: out,
-        warnings: namer.take_warnings(),
-    })
+    let mut warnings = namer.take_warnings();
+    warnings.extend(long_lines(&out));
+    Ok(Imported { ode: out, warnings })
+}
+
+/// The longest line, without its line break, that XPPAUT 8.5.2 reads (measured 2026-12-24).
+const XPPAUT_LINE: usize = 1021;
+
+/// One warning for all statements that are longer than XPPAUT reads; the text is not changed.
+fn long_lines(ode: &str) -> Option<String> {
+    let mut long = ode
+        .lines()
+        .filter(|l| l.len() > XPPAUT_LINE && !l.starts_with('#'));
+    let first = long.next()?;
+    let head = first.split(['=', '\'', '(']).next().unwrap_or(first);
+    let more = match long.count() {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    Some(format!(
+        "the line of `{}` is {} characters long{more}, and XPPAUT 8.5.2 does not read a line longer \
+         than {XPPAUT_LINE}; PhaseCont reads the file",
+        head.chars().take(40).collect::<String>(),
+        first.len()
+    ))
 }
 
 /// A function body reads its formals, the parameters and other functions, nothing else.
