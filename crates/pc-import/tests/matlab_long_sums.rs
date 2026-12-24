@@ -17,7 +17,11 @@ fn the_refusal_names_the_function_and_says_to_write_it_in_parts() {
     for (body, name, parts) in [
         ("d = sum(x) - x;", "`sum`", "`sum(x(1:100)) + sum("),
         ("d = mean(x) - x;", "`mean`", "`(sum(x(1:100)) + sum("),
-        ("d = dot(x, x) - x;", "`dot`", "`dot(x(1:100), y(1:100)) + dot("),
+        (
+            "d = dot(x, x) - x;",
+            "`dot`",
+            "`dot(x(1:100), y(1:100)) + dot(",
+        ),
         ("d = prod(x) - x;", "`prod`", "`prod(x(1:100)) * prod("),
         ("d = x*sum(1:200);", "`sum`", "`sum(x(1:100)) + sum("),
     ] {
@@ -42,11 +46,7 @@ fn the_refusal_names_the_function_and_says_to_write_it_in_parts() {
 /// `op(a(1:100)) JOIN op(a(101:200)) JOIN ...` for the first `n` entries of `a`.
 fn parts(op: &str, join: &str, n: usize) -> String {
     let part = |i: usize| format!("{op}(a({}:{}))", i + 1, (i + 100).min(n));
-    (0..n)
-        .step_by(100)
-        .map(part)
-        .collect::<Vec<_>>()
-        .join(join)
+    (0..n).step_by(100).map(part).collect::<Vec<_>>().join(join)
 }
 
 // A loop over one variable stops at about 500 turns, so the message does not name one.
