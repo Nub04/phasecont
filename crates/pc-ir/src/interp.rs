@@ -552,7 +552,14 @@ impl<T: Scalar> Scalar for Dual<T> {
             re: n.besseli(x.re),
             eps: Self::sum(
                 Self::term(x.eps, || {
-                    (lo.besseli(x.re) + hi.besseli(x.re)) * T::from_f64(0.5)
+                    let (a, b) = (lo.besseli(x.re), hi.besseli(x.re));
+                    let (sum, half) = (a + b, T::from_f64(0.5));
+                    // As the rule in `diff`: halve first only where the sum is too large.
+                    if sum.value().abs() <= f64::MAX {
+                        sum * half
+                    } else {
+                        a * half + b * half
+                    }
                 }),
                 None,
             ),

@@ -974,7 +974,19 @@ fn call2_rule(
             let jp = g.call2(f, hi, b);
             let sum = g.add(jm, jp);
             let half = g.konst(0.5);
-            let mean = g.mul(sum, half);
+            let mut mean = g.mul(sum, half);
+            // The sum of two values of `besseli` can pass the largest number where their mean
+            // does not; only there each is halved first, which would round the smallest values
+            // twice. `besselis` is at most 1.
+            if f == Fn2::BesselI {
+                let size = g.call1(Fn1::Abs, sum);
+                let largest = g.konst(f64::MAX);
+                let fits = g.cmp(Cmp::Le, size, largest);
+                let low = g.mul(jm, half);
+                let high = g.mul(jp, half);
+                let halves = g.add(low, high);
+                mean = g.select(fits, mean, halves);
+            }
             if f == Fn2::BesselIs {
                 let s = g.call1(Fn1::Sign, b);
                 let fall = g.mul(s, node);

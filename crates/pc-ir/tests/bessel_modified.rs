@@ -292,3 +292,70 @@ fn every_huge_argument_is_infinite_or_small() {
         }
     }
 }
+
+/// From about `x = 713.3` the sum `I_{k-1} + I_{k+1}` is above the largest number while the
+/// slope, half of it, is not. The references come from the series in 113-bit precision.
+#[test]
+fn the_slope_of_besseli_is_finite_as_long_as_its_value_is() {
+    #[allow(clippy::excessive_precision)]
+    const EDGE: [(f64, f64, f64); 4] = [
+        (0.0, 713.5, 1.104_326_513_679_595_2e308),
+        (1.0, 713.9, 1.645_848_140_260_170_4e308),
+        (2.0, 713.5, 1.101_237_499_835_703_8e308),
+        (5.0, 713.9, 1.618_433_387_789_886e308),
+    ];
+    let (mut ir, l) = build(&model("besseli"));
+    let fb = Fallback::new(&l.expanded, &l.info, &ir);
+    for (n, x, want) in EDGE {
+        let got = both(&mut ir, &fb, &EntryKind::JacU, x, n);
+        close(got, want, 4e-14, &format!("d besseli({n},x) at {x}"));
+        let sign = if n == 1.0 || n == 5.0 { 1.0 } else { -1.0 };
+        let got = both(&mut ir, &fb, &EntryKind::JacU, -x, n);
+        close(
+            got,
+            sign * want,
+            4e-14,
+            &format!("d besseli({n},x) at -{x}"),
+        );
+        let second = EntryKind::Dir(vec![Slot::U, Slot::U]);
+        let d2 = both(&mut ir, &fb, &second, x, n);
+        assert!(d2 > 0.99 * want && d2 < 1.01 * want, "d2 {n} {x}: {d2:e}");
+    }
+    // Where the slope itself is above the largest number it stays infinite.
+    for x in [714.0, 1e19, f64::INFINITY] {
+        assert_eq!(
+            both(&mut ir, &fb, &EntryKind::JacU, x, 0.0),
+            f64::INFINITY,
+            "at {x}"
+        );
+    }
+}
+
+/// Where `(I_{k-1} + I_{k+1}) / 2`, added first, is finite, the slope is exactly that number,
+/// down to the values below the smallest normal one.
+#[test]
+fn the_slope_of_besseli_is_the_halved_sum_elsewhere() {
+    use pc_ir::math::besseli;
+    let (mut ir, l) = build(&model("besseli"));
+    let fb = Fallback::new(&l.expanded, &l.info, &ir);
+    let mut xs: Vec<f64> = (0..=1426).map(|i| 0.5 * f64::from(i)).collect();
+    xs.extend((1..=330).flat_map(|d| [1.3, 7.9].map(|m| m * 10f64.powi(-d))));
+    xs.extend([713.2, 713.3, 713.4, f64::MIN_POSITIVE, 5e-324]);
+    for n in 0..=40u32 {
+        let n = f64::from(n);
+        let lower = if n == 0.0 { 1.0 } else { n - 1.0 };
+        for &x in &xs {
+            for x in [x, -x] {
+                let old = (besseli(lower, x) + besseli(n + 1.0, x)) * 0.5;
+                // A slope of 0 may differ in its sign between the two evaluators.
+                if old == 0.0 {
+                    continue;
+                }
+                let got = both(&mut ir, &fb, &EntryKind::JacU, x, n);
+                if old.is_finite() {
+                    assert_eq!(got.to_bits(), old.to_bits(), "n={n} x={x:e}");
+                }
+            }
+        }
+    }
+}
