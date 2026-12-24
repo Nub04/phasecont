@@ -2654,6 +2654,12 @@ classdef RunPanel < handle
                 if ~isempty(findobj(drawn, "LineStyle", ":"))
                     text = text + ", dotted: stability not computed";
                 end
+                if ~isempty(findobj(ax, "Tag", "pc-diagram-seed"))
+                    text = text + ", ring: next start";
+                end
+                if ~isempty(findobj(ax, "Tag", "pc-diagram-now"))
+                    text = text + ", pink: " + obj.DiagramFree + " now";
+                end
             end
             obj.Ui.Key.Text = char(text);
             obj.Ui.Key.Tooltip = char(text);

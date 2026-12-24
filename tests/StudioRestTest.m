@@ -285,6 +285,21 @@ classdef StudioRestTest < matlab.unittest.TestCase
                 "(Engine:");
         end
 
+        function theKeyNamesTheRingAndTheLineOfNow(testCase)
+            st = testCase.open(testCase.Hopf);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            key = testCase.one(st, "pc-diagram-key");
+            testCase.verifyEqual(string(key.Text), ...
+                "solid stable, dashed unstable, pink: mu now");
+            k = find(string({r.Branches{1}.Specials.Label}) == "H", 1);
+            r.pickSpecial(1, k);
+            testCase.verifyEqual(string(key.Text), ...
+                "solid stable, dashed unstable, ring: next start, pink: mu now");
+        end
+
         function awiderWindowStaysOnTheWorkspace(testCase)
             st = testCase.open(testCase.Hopf);
             testCase.resize(st, 900, 700);

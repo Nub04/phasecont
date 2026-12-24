@@ -217,7 +217,7 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             colors = unique(vertcat(lines.Color), "rows");
             testCase.verifySize(colors, [1 3]);
             key = testCase.one(st, "pc-diagram-key");
-            testCase.verifyEqual(string(key.Text), "solid stable, dashed unstable");
+            testCase.verifyEqual(string(key.Text), "solid stable, dashed unstable, pink: mu now");
             testCase.press(st, "pc-diagram-clear");
             testCase.verifyEqual(string(key.Text), "");
         end
@@ -239,7 +239,7 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
                 "LineStyle", ":");
             testCase.verifyNumElements(lines, 2);
             testCase.verifyEqual(unique(string({lines.Tag})), "pc-diagram-unstable");
-            testCase.verifyEqual(string(testCase.one(st, "pc-diagram-key").Text), ...
+            testCase.verifySubstring(string(testCase.one(st, "pc-diagram-key").Text), ...
                 "solid stable, dashed unstable, dotted: stability not computed");
             txt = st.scriptText();
             testCase.verifySubstring(txt, "struct(""NHist"", 12, ""Count"", 4)");
