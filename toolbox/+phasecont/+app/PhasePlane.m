@@ -389,6 +389,10 @@ classdef PhasePlane < handle
         % The nullclines of the x and of the y axis variable: their colors
         % and line styles, on the plane and in the line under it.
         NullclineColors = [0.85 0.33 0.10; 0.00 0.45 0.74]
+        % The same two as text, dark enough on a light window and light
+        % enough on a dark one: 4.5 to 1 or more.
+        KeyColorsLight = [0.72 0.27 0.05; 0.00 0.45 0.74]
+        KeyColorsDark = [0.95 0.50 0.25; 0.30 0.65 0.95]
         NullclineStyles = ["-" "--"]
         % The largest step of a run is T over this; the second for a model
         % that uses t.
@@ -1855,13 +1859,17 @@ classdef PhasePlane < handle
                 idx = [app.XIndex app.YIndex];
                 % Two bars, joined for a solid line and apart for a dashed one.
                 marks = ["&#9644;&#9644;" "&#9644; &#9644;"];
+                colors = app.KeyColorsLight;
+                if isprop(app.Figure, "Theme") && string(app.Figure.Theme.BaseColorStyle) == "dark"
+                    colors = app.KeyColorsDark;
+                end
                 for k = find(app.drawnNullclines())
                     v = app.Model.Variables(idx(k));
                     text = v + "' = 0";
                     if isMap
                         text = v + "(n+1) = " + v;
                     end
-                    hex = sprintf("%02x%02x%02x", round(255 * app.NullclineColors(k, :)));
+                    hex = sprintf("%02x%02x%02x", round(255 * colors(k, :)));
                     % uilabel keeps the color of a font tag, not of a style.
                     parts(end+1) = "<font color=""#" + hex + """>" + marks(k) ...
                         + " " + text + "</font>"; %#ok<AGROW>

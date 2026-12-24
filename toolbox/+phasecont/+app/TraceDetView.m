@@ -69,6 +69,8 @@ classdef TraceDetView < handle
         TableRows = 5
         % Gray for a point the linearization does not decide, and for words.
         Gray = [0.55 0.55 0.55]
+        % The words on a light theme: Gray is too pale there to be read.
+        WordGray = [0.42 0.42 0.42]
     end
 
     methods (Hidden)
@@ -277,16 +279,21 @@ classdef TraceDetView < handle
         end
 
         function drawWords(obj)
+            color = obj.WordGray;
+            fig = ancestor(obj.Axes, "figure");
+            if isprop(fig, "Theme") && string(fig.Theme.BaseColorStyle) == "dark"
+                color = obj.Gray;
+            end
             spots = obj.wordSpots();
             for k = 1:numel(spots)
                 s = spots(k);
                 if numel(obj.Words) < k
                     obj.Words(k) = text(obj.Axes, s.X, s.Y, s.Text, ...
-                        Color = obj.Gray, FontSize = obj.FontSize, ...
+                        FontSize = obj.FontSize, ...
                         VerticalAlignment = "middle", Clipping = "on", ...
                         Tag = "pc-td-word", HitTest = "off");
                 end
-                set(obj.Words(k), Position = [s.X s.Y 0], String = s.Text, ...
+                set(obj.Words(k), Position = [s.X s.Y 0], String = s.Text, Color = color, ...
                     HorizontalAlignment = s.Align, Visible = "on");
             end
             set(obj.Words(numel(spots)+1:end), Visible = "off");

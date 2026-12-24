@@ -272,5 +272,30 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             b = testCase.box(testCase.one(st, "pc-pop-out-view"));
             testCase.verifyEqual(a(2), b(2), AbsTol = 1);
         end
+
+        function theColoredTextCanBeReadInBothThemes(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            testCase.toggle(st, "pc-btn-nullclines", true);
+            for theme = ["light" "dark"]
+                st.Figure.Theme = theme;
+                p.refreshTheme();
+                drawnow;
+                key = testCase.one(st, "pc-color-line");
+                hex = regexp(string(key.Text), "#([0-9a-f]{6})", "tokens");
+                testCase.assertNumElements(hex, 2, theme);
+                for k = 1:2
+                    h = char(hex{k});
+                    c = hex2dec([h(1:2); h(3:4); h(5:6)]).' / 255;
+                    testCase.verifyGreaterThanOrEqual(testCase.contrast(c, st.Figure.Color), ...
+                        4.5, theme + " key " + k);
+                end
+                words = findobj(st.Figure, "Tag", "pc-td-word", "-and", "Visible", "on");
+                testCase.assertNotEmpty(words);
+                for w = reshape(words, 1, [])
+                    testCase.verifyGreaterThanOrEqual(testCase.contrast(w.Color, w.Parent.Color), ...
+                        4.5, theme + " " + string(w.String));
+                end
+            end
+        end
     end
 end
