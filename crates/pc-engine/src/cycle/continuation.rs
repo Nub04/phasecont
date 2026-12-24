@@ -186,7 +186,7 @@ pub fn continue_cycle(
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.inner.modes());
     let planar = p.inner.states() == 2;
-    gate_warnings(&mut branch, &p.inner.gated, planar);
+    gate_warnings(&mut branch, &p.inner.gated, planar, jumps);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -656,12 +656,7 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
             "double trivial Floquet multiplier (by the mean of the two nearest 1)"
         };
         let why = if jumps != 0 {
-            format!(
-                "the model uses {}: if the orbit crosses a jump of the right-hand side, the \
-                 multipliers do not include its effect and a finer mesh will not help; \
-                 otherwise increase NTST or NCOL",
-                jumps::names(jumps)
-            )
+            jump_reason(jumps)
         } else {
             let (lo, hi) = branch
                 .points
@@ -683,6 +678,16 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
              distance {worst:.3e}); {why}"
         ));
     }
+}
+
+/// Why the multipliers of a model that uses `jumps` may be wrong, and what helps.
+fn jump_reason(jumps: u8) -> String {
+    format!(
+        "the model uses {}: if the orbit crosses a jump of the right-hand side, the multipliers \
+         do not include its effect and a finer mesh will not help; otherwise increase NTST or \
+         NCOL",
+        jumps::names(jumps)
+    )
 }
 
 /// [`floquet_warning_for`] without jumps and without periods.
@@ -707,7 +712,8 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
 
 /// The warnings on what `GATE` changed: the points whose multipliers are not those of the
 /// monodromy matrix, and on a planar cycle the folds that the flat LPC test cannot place.
-fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool) {
+/// `jumps` holds the jumping operations of the model (see the module `jumps`).
+fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool, jumps: u8) {
     let key = |pt: &Point| {
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
@@ -725,11 +731,15 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool)
             "they are left out, the stability is not known and no PD or NS point is \
              placed there"
         };
-        branch.warnings.push(format!(
+        let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
-             multipliers (no multiplier within {MULTIPLIER_TOL} of 1), as near a homoclinic \
-             orbit or on a mesh that is too coarse; {what}"
-        ));
+             multipliers (no trivial Floquet multiplier within {MULTIPLIER_TOL} of 1)"
+        );
+        branch.warnings.push(if jumps == 0 {
+            format!("{head}, as near a homoclinic orbit or on a mesh that is too coarse; {what}")
+        } else {
+            format!("{head}; {what}; {}", jump_reason(jumps))
+        });
     }
     if !planar {
         return;
