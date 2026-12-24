@@ -202,6 +202,9 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             [k, j] = testCase.newest(r, "H");
             r.pickSpecial(k, j);
             r.setType("LC");
+            % The Run tab has no range after Diagram: without one the run
+            % would go on for all its steps.
+            r.setBounds([-1 0.5]);
             r.start();
             testCase.assertTrue(r.waitRun(90));
             br = r.Branches{end};
