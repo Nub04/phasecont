@@ -311,6 +311,11 @@ function br = continuation(m, start, options)
 %   A model file with an only line, such as only x,t,w, names the columns of
 %   TR.Output of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
+%
+%   The AUTO options of a model file, @ parmin, parmax, nmax, ds, dsmin and
+%   dsmax, are not read either. The warning
+%   phasecont:continuation:ignoredOption names the ones the model sets, once
+%   per model, and the run is the same as without them.
 arguments
     m (1,1) phasecont.Model
     start
@@ -804,6 +809,7 @@ end
 facts = struct("Model", m, "SourceSha256", m.SourceSha256, "IsDelay", isDelay, ...
     "IsMap", isMap, "Parameters", m.Parameters);
 lines = gobjects(1, 0);
+warnAutoOptions(m);
 if prepareOnly
     br = struct("Model", m, "Problem", problem, "U0", u0, "P", p, ...
         "Bounds", options.Bounds, "Finish", @finish, "RunError", @runError);
@@ -940,6 +946,26 @@ phasecont.internal.warnEnd({br}, false);
         end
         drawnow limitrate
     end
+end
+
+function warnAutoOptions(m)
+% Name the AUTO options of the model, once per model. A warning that is
+% turned off does not use up the notice.
+names = string(fieldnames(m.Options)).';
+names = names(ismember(lower(names), ...
+    ["parmin" "parmax" "nmax" "ds" "dsmin" "dsmax"]));
+id = "phasecont:continuation:ignoredOption";
+if isempty(names)
+    return
+end
+s = warning("query", id);
+if string(s.state) == "off" || ~m.firstNotice("continuationOptions")
+    return
+end
+warning(id, "The model sets @ %s. continuation does not read them: give MaxSteps " ...
+    + "for nmax, Bounds for parmin and parmax, and H0, Hmin and Hmax for ds, " ...
+    + "dsmin and dsmax. This warning comes once per model.", ...
+    strjoin(names, ", "));
 end
 
 function [detectBpc, direction] = delayCycleSwitch(options, meshAdapt)
