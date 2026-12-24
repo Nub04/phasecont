@@ -700,6 +700,25 @@ fn p48_the_returning_arm_is_the_second_of_two_ways_that_go_on() {
 }
 
 #[test]
+fn too_many_partial_ifs_in_a_row_are_refused_for_their_number() {
+    // `dx` has a value after an early return only, so each `if` adds one more way to it. With
+    // 1100 of them the limit is met where an `if` ends, with 1000 where the return joins.
+    for n in [1000, 1100] {
+        let mut body = String::from("if x(2) < 0\n dx = [0; 0];\n return\nend\n");
+        for i in 0..n {
+            body.push_str(&format!("if x(1) > {i}\n dx = [{i}; x(2)];\nend\n"));
+        }
+        let e = import(&two(&body, ""), 2).unwrap_err();
+        assert_eq!(e.kind, Kind::TooLarge, "{n}: {e}");
+        assert!(
+            e.message.contains("`dx`") && e.message.contains("fewer `if` statements"),
+            "{n}: {e}"
+        );
+        assert!(!e.message.contains("only one branch"), "{n}: {e}");
+    }
+}
+
+#[test]
 fn p49_the_output_of_a_local_function_that_may_stay_unset_is_warned() {
     let t = two(
         "dx = [g(x(1)); x(2)];",

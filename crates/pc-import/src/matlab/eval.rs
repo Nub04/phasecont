@@ -163,6 +163,8 @@ pub struct Dead {
     /// `None` when that value is not one the model can give (an element left unset, a loop
     /// whose trip count is not known), and for every variable that is not an output.
     part: Option<Rc<Part>>,
+    /// That value was dropped because its tree grew past `MAX_PART_DEPTH` or `MAX_PART_CELLS`.
+    cut: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -247,6 +249,18 @@ fn why_text(d: &Dead) -> (Kind, String) {
     (kind, msg)
 }
 
+/// The error for the output `name` that the model cannot give, for the reason in `d`.
+fn lost_text(d: &Dead, name: &str) -> (Kind, String) {
+    if !d.cut {
+        return (Kind::Mismatch, why_text(d).1);
+    }
+    let msg = format!(
+        "`{name}` is set by too many `if` statements and early returns in a row to combine \
+         (at most {MAX_PART_DEPTH}, fewer for long vectors); use fewer `if` statements"
+    );
+    (Kind::TooLarge, msg)
+}
+
 /// Deepest tree of partial values, and the most elements such a tree may hold along one path.
 const MAX_PART_DEPTH: u32 = 1000;
 const MAX_PART_CELLS: usize = 1 << 20;
@@ -324,6 +338,7 @@ impl V {
             name: name.to_string(),
             why,
             part: None,
+            cut: false,
         }))
     }
 }
@@ -2777,7 +2792,10 @@ impl<'a> Interp<'a> {
             match v {
                 Ok(v) => out.push(v),
                 Err(_) if nargout == 0 => out.push(V::Empty),
-                Err(Some(d)) => return Err(self.e(f, ex.at, Kind::Mismatch, why_text(&d).1)),
+                Err(Some(d)) => {
+                    let (kind, msg) = lost_text(&d, &func.outs[i]);
+                    return Err(self.e(f, ex.at, kind, msg));
+                }
                 Err(None) => {
                     return Err(self.e(
                         f,
@@ -2922,7 +2940,8 @@ impl<'a> Interp<'a> {
             let v = match finals.into_iter().next() {
                 Some(Ok(v)) => v,
                 Some(Err(Some(d))) => {
-                    return Err(self.err(r.src, func.at, Kind::Mismatch, why_text(&d).1));
+                    let (kind, msg) = lost_text(&d, &func.outs[0]);
+                    return Err(self.err(r.src, func.at, kind, msg));
                 }
                 _ => {
                     return Err(self.err(
@@ -3571,7 +3590,27 @@ impl<'a> Interp<'a> {
                         gap: gx.or(*gy),
                         dead,
                     },
-                    None => Out::Lost(dead),
+                    None => {
+                        let mut d = match dead {
+                            Some(d) => Dead {
+                                name: d.name.clone(),
+                                why: d.why.clone(),
+                                part: None,
+                                cut: false,
+                            },
+                            None => Dead {
+                                name: String::new(),
+                                why: Why::OneBranch {
+                                    line: pos.0,
+                                    col: pos.1,
+                                },
+                                part: None,
+                                cut: false,
+                            },
+                        };
+                        d.cut = true;
+                        Out::Lost(Some(Rc::new(d)))
+                    }
                 }
             }
         })
@@ -3796,6 +3835,7 @@ impl<'a> Interp<'a> {
             let keep = f.outs.contains(&n);
             let merged = match (t.remove(&n), e.remove(&n)) {
                 (Some(a), Some(b)) => {
+                    let was_cut = [&a, &b].iter().any(|v| matches!(v, V::Poison(d) if d.cut));
                     let partial = keep && (matches!(a, V::Poison(_)) || matches!(b, V::Poison(_)));
                     let parts = partial.then(|| (part_of(&a), part_of(&b)));
                     // The reason reported is that of the side whose value cannot be given.
@@ -3806,11 +3846,15 @@ impl<'a> Interp<'a> {
                         _ => None,
                     };
                     match (self.merge_value(f, at, &n, c, a, b, pos)?, parts) {
-                        (V::Poison(d), Some((x, y))) => V::Poison(Rc::new(Dead {
-                            name: n.clone(),
-                            why: lost.unwrap_or_else(|| d.why.clone()),
-                            part: x.zip(y).and_then(|(x, y)| Part::sel(c, &x, &y, true)),
-                        })),
+                        (V::Poison(d), Some((x, y))) => {
+                            let sel = x.zip(y).map(|(x, y)| Part::sel(c, &x, &y, true));
+                            V::Poison(Rc::new(Dead {
+                                name: n.clone(),
+                                why: lost.unwrap_or_else(|| d.why.clone()),
+                                cut: was_cut || matches!(sel, Some(None)),
+                                part: sel.flatten(),
+                            }))
+                        }
                         (m, _) => m,
                     }
                 }
@@ -3820,6 +3864,7 @@ impl<'a> Interp<'a> {
                         line: pos.0,
                         col: pos.1,
                     },
+                    cut: matches!(&a, V::Poison(d) if d.cut),
                     part: match a {
                         _ if !keep => None,
                         V::Poison(d) => d.part.clone(),
@@ -3853,6 +3898,7 @@ impl<'a> Interp<'a> {
                     col: pos.1,
                 },
                 part: None,
+                cut: false,
             }))
         };
         match (a, b) {
@@ -4831,7 +4877,8 @@ impl<'a> Interp<'a> {
                     }
                 })?,
                 Some(Err(Some(d))) => {
-                    return Err(ImportError::new(Kind::Mismatch, why_text(&d).1));
+                    let (kind, msg) = lost_text(&d, &out_names[0]);
+                    return Err(ImportError::new(kind, msg));
                 }
                 _ => {
                     return Err(ImportError::new(
