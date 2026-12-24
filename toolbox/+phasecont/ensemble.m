@@ -33,6 +33,10 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Precision   "single" or "double". Single precision is for screening
 %                 (see EnsembleResult); double is exact to the same level as
 %                 phasecont.simulate on the CPU.
+%                 Single precision integrates between the times rounded to
+%                 single, and R.Times holds them as given; a run where the
+%                 rounding moves t0 or an output time by more than 1/1000 of
+%                 t1 - t0 is refused.
 %     Rtol, Atol  tolerances of the Dormand-Prince 5(4) method with one step
 %                 size per trajectory, or
 %     Dt          step length of the fixed-step Runge-Kutta 4 method.
