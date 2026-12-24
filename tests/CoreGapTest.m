@@ -26,6 +26,19 @@ classdef CoreGapTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function maxIterAndTolOfEquilibriaReachNewton(testCase)
+            % Newton on x^2 - 2 from 10 goes to 10 - 98/20 = 5.1 in one step.
+            m = phasecont.Model.fromEquations("x' = x^2 - 2", Init = struct(x = 1));
+            testCase.addTeardown(@() delete(m));
+            [pts, raw] = phasecont.equilibria(m, 10, MaxIter = 1);
+            testCase.verifyFalse(raw.Converged);
+            testCase.verifyEmpty(pts);
+            pts = phasecont.equilibria(m, 10);
+            testCase.verifyEqual(pts.U, sqrt(2), AbsTol = 1e-9);
+            % A tolerance of 1 takes the first step that is below it.
+            loose = phasecont.equilibria(m, 1.5, Tol = 1);
+            testCase.verifyGreaterThan(abs(loose.U - sqrt(2)), 1e-6);
+        end
     end
 end
 
