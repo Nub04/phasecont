@@ -204,6 +204,18 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st2, "pc-run-remin").Value), "-1");
         end
 
+        function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)
+            st = testCase.open(testCase.Line2);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setBounds([0 10]);
+            testCase.runNow(st);
+            br = r.Branches{1};
+            r.clickDiagram(br.Alpha(end), br.U(end, 1));
+            testCase.verifyGreaterThan(st.Plane.Params(1), 5);
+            testCase.verifySubstring(st.Status, "outside the window: press Fit.");
+        end
+
         function aTickOfALongRunCopiesOnlyWhatItDraws(testCase)
             % StudioCancelLagTest bounds the time of a tick. This bounds its
             % work: the rows of the run that a tick puts together for the

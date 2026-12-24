@@ -3291,6 +3291,9 @@ classdef RunPanel < handle
             elseif removed > 1
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
+            if ~isempty(plane) && isvalid(plane)
+                msg = msg + plane.outsideNote();
+            end
             obj.setStatus(msg);
         end
 
