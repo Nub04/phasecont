@@ -374,8 +374,12 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                     p = testCase.settled(t);
                     wide(j) = p(3);
                     top(j) = p(2);
-                    % A header and one row, and two rows of States.
-                    testCase.verifyGreaterThanOrEqual(p(4), 45, tables(j));
+                    % A header and a row.
+                    testCase.verifyGreaterThanOrEqual(p(4), 47, tables(j));
+                    % The columns share the width of the table, so that a
+                    % long right-hand side does not push Init out of sight.
+                    testCase.verifyTrue( ...
+                        all(endsWith(string(t.ColumnWidth), "x")), tables(j));
                 end
                 testCase.verifyGreaterThan(min(wide), 200);
                 testCase.verifyTrue(issorted(flip(top), "strictascend"), ...
