@@ -24,6 +24,7 @@ use crate::codim2::{
     BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, without_zero,
 };
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{store_zero_hopf, zero_hopf_at};
@@ -305,5 +306,6 @@ pub fn continue_lp_curve(
     if let Err(e) = problem.annotate(&mut branch) {
         branch.end_with_error(e);
     }
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[], opts);
     Ok(branch)
 }

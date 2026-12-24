@@ -52,6 +52,7 @@ use super::roots::{CharRoot, LinearDde, RootOptions, RootSet, SHIFT, characteris
 use super::zerohopf::zero_hopf;
 use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, missing_reason};
 use crate::model::DdeModel;
 use crate::palc::run_branch;
@@ -834,7 +835,7 @@ fn run_hopf(
             *t = -*t;
         }
     }
-    let branch = run_branch(
+    let mut branch = run_branch(
         &mut prob,
         &x,
         Some(&tangent),
@@ -843,6 +844,8 @@ fn run_hopf(
         cancel,
         &mut |_| {},
     )?;
+    // A point ends with a1 and kappa.
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
     let hh_on = extras.hh.is_some();
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],

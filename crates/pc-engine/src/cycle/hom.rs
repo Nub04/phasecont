@@ -19,7 +19,7 @@ use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_
 use super::mesh;
 use super::problem::{CycleProblem, CycleSetup, Extra, check_dims};
 use crate::branch::{Branch, Options, Point};
-use crate::ep::{EpSetup, newton_equilibrium};
+use crate::ep::{EpSetup, newton_equilibrium, rounding_warning};
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -816,7 +816,7 @@ pub fn continue_hom_curve(
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let hint = "start from an orbit that passes near a saddle or from a cycle of long period";
-    run_curve(
+    let mut branch = run_curve(
         Scaled::new(p, k, points),
         x0,
         None,
@@ -825,7 +825,11 @@ pub fn continue_hom_curve(
         opts,
         cancel,
         on_point,
-    )
+    )?;
+    // A point ends with the period, the saddle and a1.
+    let period = model.n() + 1;
+    rounding_warning(&mut branch, &start.params, &start.free, &[period], opts);
+    Ok(branch)
 }
 
 #[cfg(test)]

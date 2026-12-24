@@ -1,7 +1,10 @@
 //! A run that ends with `step_too_small` where states or parameters are large says that the
 //! absolute tolerances may be below the rounding error there (SPEC section 5).
 
-use pc_engine::{Branch, EpSetup, Evaluator, Options, StopReason, build, continue_ep};
+use pc_engine::{
+    Branch, CurveSetup, CycleStart, EpSetup, Evaluator, HopfStart, ModelEval, Options, StopReason,
+    build, continue_cycle, continue_ep, continue_hopf_curve,
+};
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
@@ -90,4 +93,73 @@ fn a_large_branch_that_ends_normally_is_silent() {
     let b = ep("par k=1e6\nx'=k-x\ndone\n", &[1e6], &[1e6], opts);
     assert_eq!(b.stop, StopReason::Bounds);
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+fn model(src: &str) -> Box<dyn ModelEval> {
+    let mut map = SourceMap::new();
+    let top = map.add("m.ode", src.to_string());
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    build(&l.expanded, &l.info, Evaluator::Jit).expect("builds")
+}
+
+/// The Brusselator in units of `s`, with `a = s`: its Hopf point is at `b = 2`.
+fn brusselator(s: f64, extra: &str) -> String {
+    let k = 1.0 / (s * s);
+    format!("par a={s}, b=2{extra}\nx'=a-(b+1)*x+{k:e}*x^2*y\ny'=b*x-{k:e}*x^2*y\ndone\n")
+}
+
+/// A two-parameter curve says it too.
+#[test]
+fn a_large_hopf_curve_that_stops_names_the_tolerances() {
+    let s = 1e6;
+    let mut m = model(&brusselator(s, ""));
+    let setup = CurveSetup::new([1, 0], vec![s, 2.0], vec![s, 2.0 * s]);
+    let opts = Options {
+        h0: 1e4,
+        hmax: s,
+        max_steps: 30,
+        ..Options::default()
+    };
+    let b = continue_hopf_curve(
+        m.as_mut(),
+        &setup,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(names_tolerances(&b), "{:?}", b.warnings);
+}
+
+/// So does a branch of cycles; its period does not count as a state.
+#[test]
+fn a_large_cycle_branch_that_stops_names_the_tolerances() {
+    let s = 1e4;
+    let mut m = model(&brusselator(s, ", big=1e7"));
+    let start = CycleStart::Hopf(HopfStart {
+        free: 1,
+        params: vec![s, 2.0, 1e7],
+        u0: vec![s, 2.0 * s],
+        ntst: 20,
+        ncol: 4,
+    });
+    let opts = Options {
+        h0: 100.0,
+        hmax: s,
+        max_steps: 30,
+        bounds: (1.0, 4.0),
+        ..Options::default()
+    };
+    let b = continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(names_tolerances(&b), "{:?}", b.warnings);
 }

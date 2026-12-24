@@ -37,6 +37,7 @@ use super::mesh;
 use super::normal::CycleBifurcation;
 use super::problem::{CycleProblem, Extra};
 use crate::branch::{Branch, Options, Point};
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -426,6 +427,8 @@ pub fn continue_ns_curve(
         on_point,
     )?;
     neutral_saddle_warning(&mut branch);
+    // A point ends with the period, a1 and kappa.
+    rounding_warning(&mut branch, &start.params, &start.free, &[0, 2], opts);
     Ok(branch)
 }
 

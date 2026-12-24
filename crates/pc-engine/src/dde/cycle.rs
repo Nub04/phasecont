@@ -25,6 +25,7 @@ use crate::cycle::{
     nearest_pair_is_complex, new_mesh, nontrivial, pair_product, phase_row, shifted_product,
     try_zeros,
 };
+use crate::ep::rounding_warning;
 use crate::error::EngineError;
 use crate::lost::{self, Spectrum};
 use crate::model::DdeModel;
@@ -1160,7 +1161,9 @@ fn continue_cycle_on(
     let mut x0 = first.profile;
     x0.push(first.period);
     x0.push(first.alpha);
-    let branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    let mut branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    // The last entry of a point of a cycle branch is the period.
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }
 
@@ -1350,7 +1353,7 @@ pub fn continue_cycle_switch(
     let mut x0 = sw.start.profile.clone();
     x0.push(sw.start.period);
     x0.push(sw.alpha);
-    let branch = run_branch(
+    let mut branch = run_branch(
         &mut p,
         &x0,
         Some(&sw.tangent),
@@ -1359,6 +1362,7 @@ pub fn continue_cycle_switch(
         cancel,
         &mut |_| {},
     )?;
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }
 

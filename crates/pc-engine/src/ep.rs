@@ -493,7 +493,7 @@ pub fn continue_ep(
         }
     }
     lost_warnings(&mut branch, map, opts, setup.start_is_special);
-    rounding_warning(&mut branch, &setup.params, setup.free, opts);
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[], opts);
     jumps::warn_branch(&mut branch, model.jumps(&[setup.free]), map);
     Ok(branch)
 }
@@ -501,7 +501,16 @@ pub fn continue_ep(
 /// The warning of a run that ends with `step_too_small` where a state or a parameter is so
 /// large that rounding error can exceed the absolute tolerances of the corrector (SPEC
 /// section 5).
-pub(crate) fn rounding_warning(branch: &mut Branch, params: &[f64], free: usize, opts: &Options) {
+/// `free` are the parameters that move: their values are those of the point, not of
+/// `params`. `skip` lists the entries of a point that are neither a state nor a parameter, such
+/// as the period of a cycle, counted from the end of the point.
+pub(crate) fn rounding_warning(
+    branch: &mut Branch,
+    params: &[f64],
+    free: &[usize],
+    skip: &[usize],
+    opts: &Options,
+) {
     let Some(last) = branch.points.last() else {
         return;
     };
@@ -513,11 +522,16 @@ pub(crate) fn rounding_warning(branch: &mut Branch, params: &[f64], free: usize,
     let fixed = params
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i != free)
+        .filter(|(i, _)| !free.contains(i))
         .map(|(_, v)| v);
-    let largest = last
+    let values = last
         .u
         .iter()
+        .rev()
+        .enumerate()
+        .filter(|(i, _)| !skip.contains(i))
+        .map(|(_, v)| v);
+    let largest = values
         .chain([&last.alpha])
         .chain(fixed)
         .fold(0.0_f64, |m, v| m.max(v.abs()));

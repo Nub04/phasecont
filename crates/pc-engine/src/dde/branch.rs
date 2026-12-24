@@ -296,7 +296,7 @@ pub fn continue_equilibrium(
     if branch.stop == StopReason::Cancelled {
         return Err(EngineError::Cancelled);
     }
-    rounding_warning(&mut branch, &setup.params, setup.free, &opts);
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[], &opts);
     let mask = Collapsed { m: &mut *ctx.m }.jumps(&[setup.free]);
     jumps::warn_branch(&mut branch, mask, false);
     let mut warnings = branch.warnings.clone();

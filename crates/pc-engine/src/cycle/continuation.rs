@@ -13,6 +13,7 @@ use super::mesh;
 use super::normal;
 use super::problem::{CycleProblem, CycleSetup, check_dims, try_zeros};
 use crate::branch::{Branch, Options, Point, StopReason};
+use crate::ep::rounding_warning;
 use crate::error::EngineError;
 use crate::jumps;
 use crate::lost::{self, Spectrum};
@@ -188,6 +189,8 @@ pub fn continue_cycle(
     }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
+    // The last entry of a point of a cycle branch is the period.
+    rounding_warning(&mut branch, params, &[free], &[0], opts);
     Ok(branch)
 }
 

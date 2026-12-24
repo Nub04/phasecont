@@ -38,6 +38,7 @@
 use crate::branch::{Branch, Options, Point};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients};
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{
@@ -517,6 +518,8 @@ pub fn continue_hopf_curve(
     if let Err(e) = problem.annotate(&mut branch) {
         branch.end_with_error(e);
     }
+    // A point ends with a1 and kappa.
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
     Ok(branch)
 }
 

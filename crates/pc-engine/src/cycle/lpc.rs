@@ -24,6 +24,7 @@ use super::mesh;
 use super::normal::CycleBifurcation;
 use super::problem::{CycleProblem, Extra};
 use crate::branch::{Branch, Options, Point};
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -307,7 +308,7 @@ pub fn continue_lpc_curve(
     p.outer.adapt_every = opts.mesh_adapt;
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
-    run_curve(
+    let mut branch = run_curve(
         Scaled::new(p, k, points),
         x0,
         Some(2),
@@ -316,7 +317,10 @@ pub fn continue_lpc_curve(
         opts,
         cancel,
         on_point,
-    )
+    )?;
+    // A point ends with the period and a1.
+    rounding_warning(&mut branch, &start.params, &start.free, &[1], opts);
+    Ok(branch)
 }
 
 #[cfg(test)]
