@@ -80,6 +80,32 @@ classdef CoreGapTest < matlab.unittest.TestCase
             testCase.verifyEqual(nnz(now ~= old), 1, mat2str(now));
             testCase.verifyTrue(any(now == want), mat2str(now));
         end
+        function theRowButtonsOfTheEditorWork(testCase)
+            st = testCase.studio();
+            table = findobj(st.Figure, "Tag", "pc-editor-params");
+            testCase.assertNumElements(table, 1);
+            % The tables start empty for a model given as equations.
+            testCase.assertSize(table.Data, [0 2]);
+            add = buttonOf(st.Figure, "Add row", "Params");
+            del = buttonOf(st.Figure, "Delete row", "Params");
+            add.ButtonPushedFcn(add, []);
+            add.ButtonPushedFcn(add, []);
+            testCase.verifySize(table.Data, [2 2]);
+            table.Data(:, 1) = {'a'; 'b'};
+            table.CellSelectionCallback(table, struct("Indices", [1 1]));
+            del.ButtonPushedFcn(del, []);
+            testCase.verifyEqual(table.Data(:, 1), {'b'});
+            % Check builds the model of the tab that is showing and says so.
+            says = @() any(arrayfun(@(l) startsWith(strjoin(string(l.Text)), ...
+                "OK: 2 variable(s) (x, y), 2 parameter(s)."), ...
+                findobj(st.Figure, "Type", "uilabel")));
+            testCase.verifyFalse(says());
+            check = findobj(st.Figure, "Type", "uibutton", "Text", "Check");
+            check = check(arrayfun(@(b) contains(func2str(b.ButtonPushedFcn), "onCheck"), check));
+            testCase.assertNumElements(check, 1);
+            check.ButtonPushedFcn(check, []);
+            testCase.verifyTrue(says());
+        end
     end
 end
 
