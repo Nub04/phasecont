@@ -350,8 +350,16 @@ classdef FitPanel < handle
             if ~isempty(Q)
                 args = [args, {"Starts", Q}];
             end
-            args = phasecont.app.RunPanel.mergePairs(args, ...
-                phasecont.app.RunPanel.parseMore(string(obj.Ui.Options.Value)));
+            try
+                more = phasecont.app.RunPanel.parseMore(string(obj.Ui.Options.Value));
+            catch err
+                text = regexprep(string(err.message), "^More", "Options");
+                if ~isempty(regexp(obj.Ui.Options.Value, "=\s*-?\d+,\d", "once"))
+                    text = text + " Write a number with a decimal point, as 1.5.";
+                end
+                error(err.identifier, "%s", text);
+            end
+            args = phasecont.app.RunPanel.mergePairs(args, more);
 
             function n = names(text)
                 n = strtrim(split(strtrim(string(text)), [",", " "]));
