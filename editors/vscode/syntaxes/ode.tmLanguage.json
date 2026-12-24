@@ -5,8 +5,11 @@
   "comment": "Written from crates/pc-ode/docs/language.md and the pc-ode lexer. Not derived from any other grammar. Names are case-insensitive, so every keyword rule uses (?i).",
   "patterns": [
     { "include": "#include" },
+    { "include": "#first-line-comment" },
+    { "include": "#swallowing-comment" },
     { "include": "#comment" },
     { "include": "#active-comment" },
+    { "include": "#done" },
     { "include": "#array-block" },
     { "include": "#derived" },
     { "include": "#options" },
@@ -26,9 +29,77 @@
       },
       "name": "meta.preprocessor.include.ode"
     },
+    "first-line-comment": {
+      "comment": "On the first line of a file a comment keeps its backslash and takes no other line with it.",
+      "patterns": [
+        {
+          "match": "\\A[ \\t]*(#.*)$",
+          "captures": { "1": { "name": "comment.line.number-sign.ode" } }
+        },
+        {
+          "match": "\\A[ \\t]*\".*$",
+          "name": "comment.line.double-quote.ode"
+        }
+      ]
+    },
+    "swallowing-comment": {
+      "comment": "A backslash anywhere in a comment makes the next line part of it, and a backslash in that line takes the one after.",
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.ode",
+          "begin": "#(?=[^\\r\\n]*\\\\)",
+          "end": "^(?![^\\r\\n]*\\\\)[^\\r\\n]*$"
+        },
+        {
+          "name": "comment.line.double-quote.ode",
+          "begin": "^[ \\t]*\"(?=[^\\r\\n]*\\\\)",
+          "end": "^(?![^\\r\\n]*\\\\)[^\\r\\n]*$"
+        }
+      ]
+    },
     "comment": {
       "name": "comment.line.number-sign.ode",
       "match": "#.*$"
+    },
+    "done": {
+      "comment": "A first word that starts with d, with nothing after it or a blank and then not =, ends the file.",
+      "begin": "(?i)^[ \\t]*(d[A-Za-z0-9_.]*)(?=[ \\t]*$|[ \\t]+[^=\\s])",
+      "beginCaptures": { "1": { "name": "keyword.control.declaration.ode" } },
+      "end": "(?!x)x",
+      "contentName": "comment.block.done.ode"
+    },
+    "continuation": {
+      "comment": "A backslash outside a comment joins the next line and XPPAUT drops the text after it. The next line starts no statement.",
+      "begin": "(\\\\)([^\\r\\n]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.separator.continuation.ode" },
+        "2": { "name": "comment.line.backslash.ode" }
+      },
+      "end": "(?!\\G)(?=\\n)",
+      "patterns": [
+        { "include": "#swallowing-comment" },
+        { "include": "#comment" },
+        { "include": "#expression" }
+      ]
+    },
+    "continued-options": {
+      "comment": "An @ line that a backslash carries on.",
+      "begin": "(\\\\)([^\\r\\n]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.separator.continuation.ode" },
+        "2": { "name": "comment.line.backslash.ode" }
+      },
+      "end": "(?!\\G)(?=\\n)",
+      "patterns": [
+        { "include": "#swallowing-comment" },
+        { "include": "#comment" },
+        {
+          "comment": "A value whose = is on the line before.",
+          "match": "^[ \\t]*([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)(?=[\\s,#\\\\]|$)",
+          "captures": { "1": { "name": "constant.numeric.ode" } }
+        },
+        { "include": "#option-entries" }
+      ]
     },
     "active-comment": {
       "comment": "A line that starts with a double quote is an XPPAUT active comment.",
@@ -63,17 +134,21 @@
       "beginCaptures": { "1": { "name": "punctuation.definition.options.ode" } },
       "end": "(?=#)|$",
       "name": "meta.options.ode",
+      "patterns": [{ "include": "#option-entries" }]
+    },
+    "option-entries": {
       "patterns": [
+        { "include": "#continued-options" },
         {
           "match": "[A-Za-z_][A-Za-z0-9_]*(?=[ \\t]*=)",
           "name": "entity.other.attribute-name.option.ode"
         },
         {
-          "match": "(?<==)[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?(?=[\\s,#]|$)",
+          "match": "(?<==)[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?(?=[\\s,#\\\\]|$)",
           "name": "constant.numeric.ode"
         },
         {
-          "match": "(?<==)[^\\s,#]+",
+          "match": "(?<==)[^\\s,#\\\\]+",
           "name": "string.unquoted.option-value.ode"
         },
         { "match": "=", "name": "keyword.operator.assignment.ode" },
@@ -149,6 +224,7 @@
     },
     "expression": {
       "patterns": [
+        { "include": "#continuation" },
         { "include": "#index" },
         { "match": "\\.\\.", "name": "keyword.operator.range.ode" },
         {
@@ -174,11 +250,11 @@
         },
         {
           "comment": "The names in crates/pc-ode/src/builtins.rs, plus sum, which starts sum(..)of(..).",
-          "match": "(?i)(?:sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|ln|log|log10|sqrt|abs|heav|sign|mod|min|max|flr|ceil|erf|erfc|lgamma|besselj|bessely|ran|normal|poisson|delay|shift|del_shft|sum)(?![A-Za-z0-9_.])(?=\\()",
+          "match": "(?i)(?:sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|ln|log|log10|sqrt|abs|heav|sign|mod|min|max|flr|ceil|erf|erfc|lgamma|besselj|bessely|ran|normal|poisson|delay|shift|del_shft|sum)(?![A-Za-z0-9_.])(?=[ \\t]*\\()",
           "name": "support.function.builtin.ode"
         },
         {
-          "match": "[A-Za-z][A-Za-z0-9_]*(?:\\.(?!\\.)[A-Za-z0-9_]*)*(?=\\()",
+          "match": "[A-Za-z][A-Za-z0-9_]*(?:\\.(?!\\.)[A-Za-z0-9_]*)*(?=[ \\t]*\\()",
           "name": "entity.name.function.call.ode"
         },
         { "include": "#number" },
