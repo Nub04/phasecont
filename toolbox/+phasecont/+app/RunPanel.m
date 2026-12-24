@@ -2872,11 +2872,15 @@ classdef RunPanel < handle
 
         function points = curvePixels(obj, sx, sy)
             % Points along the drawn curves in pixels, at most 3 apart; none
-            % while the size of the axes is not known.
+            % while the size of the axes is not known. A segment is cut to
+            % the axes and a margin of 200 pixels first, so that a deep zoom
+            % of the user does not make points without end.
             points = zeros(0, 2);
             if sx == 1 && sy == 1
                 return
             end
+            low = [obj.Ui.Axes.XLim(1) * sx, obj.Ui.Axes.YLim(1) * sy] - 200;
+            high = [obj.Ui.Axes.XLim(2) * sx, obj.Ui.Axes.YLim(2) * sy] + 200;
             for d = obj.Drawn
                 for y = [{d.Y}, {d.Lo}]
                     if numel(d.X) < 2
@@ -2884,11 +2888,27 @@ classdef RunPanel < handle
                     end
                     p = [d.X(:) * sx, y{1}(:) * sy];
                     d1 = diff(p);
+                    p = p(1:end-1, :);
+                    % The part t0 <= t <= t1 of each segment that lies inside.
+                    ta = (low - p) ./ d1;
+                    tb = (high - p) ./ d1;
+                    enter = min(ta, tb);
+                    leave = max(ta, tb);
+                    flat = d1 == 0;
+                    out = flat & (p < low | p > high);
+                    enter(flat) = -Inf;
+                    leave(flat) = Inf;
+                    leave(out) = -Inf;
+                    t0 = max(0, max(enter, [], 2));
+                    t1 = min(1, min(leave, [], 2));
+                    in = t1 >= t0 & all(isfinite(p), 2) & all(isfinite(d1), 2);
+                    p = p(in, :) + t0(in, 1) .* d1(in, :);
+                    d1 = (t1(in, 1) - t0(in, 1)) .* d1(in, :);
                     n = ceil(hypot(d1(:, 1), d1(:, 2)) / 3);
-                    n(~isfinite(n)) = 0;
-                    at = repelem((1:numel(n)).', n);
-                    last = cumsum(n);
-                    t = ((1:numel(at)).' - repelem(last - n, n)) ./ repelem(n, n);
+                    % Columns also when one segment is left.
+                    at = reshape(repelem((1:numel(n)).', n), [], 1);
+                    first = cumsum(n) - n;
+                    t = ((1:numel(at)).' - reshape(first(at), [], 1)) ./ reshape(n(at), [], 1);
                     points = [points; p(at, :) + t .* d1(at, :)]; %#ok<AGROW>
                 end
             end

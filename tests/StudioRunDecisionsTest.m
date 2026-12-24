@@ -413,6 +413,34 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(at(3), 90);
         end
 
+        function aClickInADeeplyZoomedDiagramWorks(testCase)
+            % The labels are placed again after the click, inside the zoom.
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            ax = testCase.one(st, "pc-panel-Diagram");
+            ax = findobj(ax, "Type", "axes");
+            drawnow;
+            pause(1);
+            drawnow;
+            ax.XLim = [-1e-10 1e-10];
+            ax.YLim = [-1e-10 1e-10];
+            hit = r.clickDiagram(0, 0);
+            testCase.verifyNotEmpty(hit, st.Status);
+            testCase.verifyEqual(ax.XLim, [-1e-10 1e-10]);
+        end
+
+        function aBranchOfTwoPointsIsDrawn(testCase)
+            st = testCase.open(testCase.Hopf);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setSteps(1);
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 1, st.Status);
+            testCase.assertSize(r.Branches{1}.Alpha, [2 1]);
+            testCase.verifySubstring(st.Status, "EP branch in mu: 2 points");
+            testCase.verifyFalse(contains(st.Status, "failed"), st.Status);
+        end
+
         function theDiagramIsTallInALowNarrowWindow(testCase)
             st = testCase.hopfDiagram();
             testCase.resize(st, 900, 600);
