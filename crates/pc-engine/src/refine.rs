@@ -779,6 +779,35 @@ pub(crate) fn broken_branch_point(
     }
 }
 
+/// Whether the branch point system, started at one of `ends` of a step, converges to an
+/// equilibrium that is no farther from either end than two step lengths. Only a cancel or a
+/// recursion cap error is an `Err`.
+pub(crate) fn branch_point_on(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    ends: [&Point; 2],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let reach = 2.0 * ends[1].h;
+    for from in ends {
+        let sp = SpecialPoint {
+            label: "BP".to_string(),
+            index: 0,
+            point: from.clone(),
+            extras: Extras::default(),
+        };
+        match solve_special(model, params, free, &sp, &[], opts, cancel) {
+            Ok(Some((r, None))) if ends.iter().all(|e| moved(&r, e) <= reach) => return Ok(true),
+            Err(e @ EngineError::Cancelled) => return Err(e),
+            Err(e) if e.is_call_limit() => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
 /// does not converge to one. Only a cancel or a recursion cap error is an `Err`.
 pub(crate) fn refined_hopf(

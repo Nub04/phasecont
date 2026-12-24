@@ -683,3 +683,25 @@ fn a_neutral_saddle_stays_one_beside_a_damped_pair_in_slow_units_of_time() {
         expect(&b, &[("NSA", 1.0)], 1e-6, &format!("e = {e}, a = {a}"));
     }
 }
+
+#[test]
+fn a_branch_point_stays_where_the_tolerance_is_wider_than_the_two_branches() {
+    // x = 1000 and x = 1000 + (r - 0.03) / 1e4 cross at r = 0.03, at most 1.3e-5 apart here.
+    // The run starts on the second branch, so its points are off by about TolX.
+    let src = "par r=-0.1\nx'=(r-0.03)*(x-1000)-1e4*(x-1000)^2\ndone\n";
+    for tol in [1e-6, 1e-4] {
+        let o = Options {
+            hmax: 0.01,
+            tol_x: tol,
+            tol_f: tol,
+            ..opts(-0.1, 0.17)
+        };
+        let b = flow(src, -0.1, Some(&[1000.0 - 0.13 / 1e4]), &[], &o);
+        one_bp(&b, 0.03, &format!("tolerances {tol}"));
+        assert!(
+            !b.warnings.iter().any(|w| w.contains("stays singular")),
+            "{tol}: {:?}",
+            b.warnings
+        );
+    }
+}

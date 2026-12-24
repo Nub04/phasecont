@@ -632,6 +632,9 @@ fn detect_inner(
             && (opposite(a, b) || a == 0.0 || b == 0.0)
             && p.may_stay_singular()
             && det_is_noise(p, [pk, pk1])?
+            && !p
+                .branch_point_on([pk, pk1], opts, cancel)
+                .map_err(classify)?
         {
             scratch.push(
                 "the Jacobian stays singular to rounding on part of the branch, so no BP point \

@@ -187,6 +187,20 @@ pub trait Problem {
         Ok(false)
     }
 
+    /// Whether the branch point system, started at an end of the step between `ends`, has a
+    /// solution on that step that is an equilibrium. It is asked where the sign of `psi_BP`
+    /// looks like rounding. The default is false. An error is a cancel or a recursion cap
+    /// error.
+    #[doc(hidden)]
+    fn branch_point_on(
+        &mut self,
+        _ends: [&Point; 2],
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+
     /// Whether the Jacobian can stay singular along a whole branch, as with an equation
     /// without a linear term. A sign change of `psi_BP` is then looked at again before it
     /// is taken for a branch point.
