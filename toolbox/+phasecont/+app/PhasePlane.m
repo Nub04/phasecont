@@ -202,6 +202,11 @@ classdef PhasePlane < handle
     %   SearchCount, SelectedIndex, SelectedPoint, Coordinates, Convention, Grid,
     %   AutoSingular
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
         % Trajectory, Point objects the app holds (the Branch objects of a loaded session go to the diagram), in the order
@@ -223,7 +228,13 @@ classdef PhasePlane < handle
         ClickMode (1,1) string = "Integrate"
         Notes (:,1) string = strings(0, 1)
         Status (1,1) string = ""
+    end
+
+    properties (SetAccess = private, Transient)
         Axes = []
+    end
+
+    properties (SetAccess = private)
         % The equilibria (fixed points of a map) the app found by itself in the
         % window, the check box "Find equilibria" (SPEC 8ai-2), and the number
         % of searches it has run.
@@ -284,7 +295,7 @@ classdef PhasePlane < handle
         MaxSteps double {mustBeScalarOrEmpty} = []
     end
 
-    properties (Hidden)
+    properties (Hidden, Transient)
         % Called after each solve of rerunItems, where a callback of the
         % window can run; for the tests of an edit that comes in there.
         RerunHook = []
@@ -293,7 +304,7 @@ classdef PhasePlane < handle
         DragBudget (1,1) double = 0.08
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
         % Counts the changes that make a rerun of the items stale.
         Generation (1,1) double = 0
@@ -519,6 +530,7 @@ classdef PhasePlane < handle
                 options.Convention (1,1) string {mustBeMember(options.Convention, ["" "math" "iso"])} = ""
                 options.Grid (1,1) string {mustBeMember(options.Grid, ["" "none" "polar" "cylindrical" "spherical"])} = ""
             end
+            app.Mark = phasecont.internal.sessionMark();
             items = cell(1, 0);
             appFields = [];
             if isa(source, "phasecont.Model") && isscalar(source)
@@ -1275,6 +1287,9 @@ classdef PhasePlane < handle
         end
 
         function delete(app)
+            if ~phasecont.internal.sessionMark(app.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Close the window and free a model that the app loaded itself.
             app.stopLimWatch();
             app.dropWidgets();
@@ -1942,9 +1957,12 @@ classdef PhasePlane < handle
         end
 
         function stopLimWatch(app)
-            delete(app.LimListeners);
+            % delete of text would remove the file it names.
+            if isa(app.LimListeners, "event.listener")
+                delete(app.LimListeners);
+            end
             app.LimListeners = event.listener.empty;
-            if ~isempty(app.LimTimer) && isvalid(app.LimTimer)
+            if isa(app.LimTimer, "timer") && isvalid(app.LimTimer)
                 stop(app.LimTimer);
                 delete(app.LimTimer);
             end

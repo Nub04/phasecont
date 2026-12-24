@@ -64,6 +64,11 @@ classdef Run < handle
     % engine error is raised by the poll that sees it and again by every later
     % call.
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (SetAccess = private)
         Kind (1,1) string = "continuation"
         State (1,1) string = "running"
@@ -71,9 +76,14 @@ classdef Run < handle
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
     end
 
-    properties (Hidden, SetAccess = private)
+    % The engine run belongs to the session that started it: a run read
+    % from a MAT-file keeps its results and none of the live parts.
+    properties (Hidden, Transient, SetAccess = private)
         % The id of the engine run, 0 once it is freed.
         EngineId (1,1) uint64 = uint64(0)
+    end
+
+    properties (Hidden, SetAccess = private)
         % The branches of the finished run.
         Branches = []
         % The arguments of phasecont.continuation, kept for a caller that
@@ -90,10 +100,13 @@ classdef Run < handle
         PullBudget (1,1) double = Inf
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Job (1,1) struct = struct()
         Engine = []
         Rows = []
+    end
+
+    properties (Access = private)
         Last = []
         Failure = []
         Polls (1,1) double = 0
@@ -279,6 +292,9 @@ classdef Run < handle
         end
 
         function delete(r)
+            if ~phasecont.internal.sessionMark(r.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Cancel the run, wait for the worker and free the engine run.
             r.release();
         end
@@ -347,6 +363,7 @@ classdef Run < handle
         function beginEnsemble(r, m, x0, p, tspan, args)
             % Check the options through phasecont.ensemble in its
             % prepare mode, which also starts the engine run.
+            r.Mark = phasecont.internal.sessionMark();
             prepared = phasecont.internal.prepareEnsemble();
             phasecont.internal.prepareEnsemble(true);
             restore = onCleanup(@() phasecont.internal.prepareEnsemble(prepared));
@@ -406,6 +423,7 @@ classdef Run < handle
         function begin(r, m, start, args)
             % Check the options through phasecont.continuation in its
             % prepare-only mode, then start the engine run.
+            r.Mark = phasecont.internal.sessionMark();
             prepared = phasecont.internal.prepareOnly();
             phasecont.internal.prepareOnly(true);
             restore = onCleanup(@() phasecont.internal.prepareOnly(prepared));
@@ -426,7 +444,10 @@ classdef Run < handle
                 e = r.Engine;
                 r.Engine = [];
                 r.EngineId = uint64(0);
-                delete(e);
+                % delete of text would remove the file it names.
+                if isa(e, "phasecont.internal.Run") || isa(e, "phasecont.internal.Ens")
+                    delete(e);
+                end
             end
         end
 
@@ -450,6 +471,12 @@ classdef Run < handle
         end
 
         function requireLive(r)
+            if r.State == "running" && ~phasecont.internal.sessionMark(r.Mark)
+                error("phasecont:engine:badHandle", ...
+                    "This run was saved while it was going and cannot go on. " + ...
+                    "Start it again with phasecont.Run.continuation or " + ...
+                    "phasecont.Run.ensemble.");
+            end
             r.rethrowFailure();
         end
 

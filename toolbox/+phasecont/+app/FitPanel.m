@@ -56,8 +56,17 @@ classdef FitPanel < handle
     %   Result (a phasecont.FitResult or empty), Overlay (n-by-(S+1) states of
     %   the fitted trajectory at T0 and T), Busy
 
-    properties (SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    % The window is of its session: it is not saved with the object.
+    properties (SetAccess = private, Transient)
         Studio
+    end
+
+    properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         Result = []
@@ -67,7 +76,7 @@ classdef FitPanel < handle
         Data (:,:) double = zeros(0, 0)
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
     end
 
@@ -76,6 +85,7 @@ classdef FitPanel < handle
             arguments
                 studio (1,1) phasecont.app.Studio
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.Studio = studio;
             obj.Model = studio.Model;
             host = studio.panelHost("Fit");
@@ -150,6 +160,9 @@ classdef FitPanel < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             st = obj.Studio;
             obj.Studio = [];
             obj.Busy = false;

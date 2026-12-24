@@ -38,6 +38,11 @@ classdef OrbitPanel < handle
     % result is out of date. A model that the checks refuse disables the
     % panel and says why.
 
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
     properties (Hidden, SetAccess = private)
         % The result of the last check, as phasecont.closedOrbitChecks
         % returns it, or [] without one.
@@ -53,7 +58,7 @@ classdef OrbitPanel < handle
         FastSeconds (1,1) double = 0.1
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Fcn (1,1) struct = struct()
         Ui (1,1) struct = struct()
         % The variables that the boxes are for.
@@ -94,6 +99,7 @@ classdef OrbitPanel < handle
                 options.Status (1,1) function_handle
                 options.ToAxes (1,1) function_handle = @(P) P
             end
+            obj.Mark = phasecont.internal.sessionMark();
             for name = ["Model" "Params" "Window" "Axes" "Status"]
                 if ~isfield(options, name)
                     error("phasecont:app:missingCallback", ...
@@ -139,6 +145,9 @@ classdef OrbitPanel < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             obj.removeMarks();
             if isfield(obj.Ui, "Root") && isvalid(obj.Ui.Root)
                 delete(obj.Ui.Root);

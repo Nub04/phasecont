@@ -83,7 +83,13 @@ classdef Studio < handle
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
-    properties (SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    % A window is of its session: none of it is saved with the object.
+    properties (SetAccess = private, Transient)
         Figure matlab.ui.Figure
         Theme (1,1) string = "auto"
         Panels (1,1) struct = struct()
@@ -119,7 +125,7 @@ classdef Studio < handle
         Busy
     end
 
-    properties (Hidden)
+    properties (Hidden, Transient)
         % Pixels the plane axes need before the right column stays beside it.
         MinAxesWidth (1,1) double = 420
         % Asks the user before unsaved branches are thrown away: a function
@@ -127,7 +133,7 @@ classdef Studio < handle
         Confirm = []
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui = struct()
         AutoTheme (1,1) string = "light"
         Live (1,:) string = string.empty(1, 0)
@@ -164,6 +170,7 @@ classdef Studio < handle
                 options.Live string {mustBeMember(options.Live, ["Model" "Plane" "LaTeX"])} = ["Model" "Plane" "LaTeX"]
                 options.Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
             end
+            app.Mark = phasecont.internal.sessionMark();
             app.Live = reshape(options.Live, 1, []);
             app.buildUi(options.Visible);
             app.setTheme(options.Theme);
@@ -601,6 +608,9 @@ classdef Studio < handle
         end
 
         function delete(app)
+            if ~phasecont.internal.sessionMark(app.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Free the panels and the figure. Safe to call twice and from
             % the close callback.
             app.detachRunner();

@@ -29,19 +29,24 @@ classdef CaseBar < handle
     % most; more rows scroll. Height is the height the bar asks for, and
     % HeightChangedFcn, when set, is called with it when it changes.
 
-    properties (Hidden)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    properties (Hidden, Transient)
         % Called as HeightChangedFcn(pixels) when Height changes.
         HeightChangedFcn = []
     end
 
-    properties (Hidden, SetAccess = private)
+    properties (Hidden, SetAccess = private, Transient)
         % The panel that holds the bar. Set its Layout to place the bar.
         Panel
         % The height in pixels that the bar asks for: one or two rows.
         Height (1,1) double = 26
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         GetValues
         Choose
         SetStatus
@@ -98,6 +103,7 @@ classdef CaseBar < handle
                 choose (1,1) function_handle
                 setStatus (1,1) function_handle
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.GetValues = getValues;
             obj.Choose = choose;
             obj.SetStatus = setStatus;
@@ -208,6 +214,9 @@ classdef CaseBar < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             obj.dropMenus();
             if ~isempty(obj.Panel) && isvalid(obj.Panel)
                 delete(obj.Panel);

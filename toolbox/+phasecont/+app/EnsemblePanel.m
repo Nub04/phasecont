@@ -63,8 +63,17 @@ classdef EnsemblePanel < handle
     % start. Errors: phasecont:app:busy, phasecont:app:badOption, and the
     % identifiers of phasecont.Run.ensemble.
 
-    properties (SetAccess = private)
+    properties (Access = private, Transient)
+        % Set by the constructor; a loaded object lacks it (sessionMark).
+        Mark = []
+    end
+
+    % The window is of its session: it is not saved with the object.
+    properties (SetAccess = private, Transient)
         Studio
+    end
+
+    properties (SetAccess = private)
         Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         % The EnsembleResult of the last run, or empty.
@@ -81,7 +90,7 @@ classdef EnsemblePanel < handle
         Members
     end
 
-    properties (Access = private)
+    properties (Access = private, Transient)
         Ui (1,1) struct = struct()
         Current = []
         Timer = []
@@ -102,6 +111,7 @@ classdef EnsemblePanel < handle
             arguments
                 studio (1,1) phasecont.app.Studio
             end
+            obj.Mark = phasecont.internal.sessionMark();
             obj.Studio = studio;
             obj.Model = studio.Model;
             host = studio.panelHost("Ensemble");
@@ -253,12 +263,15 @@ classdef EnsemblePanel < handle
         end
 
         function delete(obj)
+            if ~phasecont.internal.sessionMark(obj.Mark)
+                return   % read from a MAT-file: nothing here is live
+            end
             % Cancel a run that goes, free the engine run and the timer, and
             % give the panel back to its note.
             obj.stopTimer();
             run = obj.Current;
             obj.Current = [];
-            if ~isempty(run) && isvalid(run)
+            if isa(run, "phasecont.Run") && isvalid(run)
                 delete(run);
             end
             obj.Busy = false;
@@ -713,7 +726,7 @@ classdef EnsemblePanel < handle
         function stopTimer(obj)
             t = obj.Timer;
             obj.Timer = [];
-            if ~isempty(t) && isvalid(t)
+            if isa(t, "timer") && isvalid(t)
                 stop(t);
                 delete(t);
             end
