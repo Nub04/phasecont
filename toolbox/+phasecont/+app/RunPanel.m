@@ -75,8 +75,9 @@ classdef RunPanel < handle
     %   reports (BT, CP, ZH, GH, HH, LPPD, R1 to R4, and so on) and the
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
-    %   Only a plain left click picks: a drag, a right click or a double
-    %   click does nothing, and a click on a label is a click on its point.
+    %   Only a plain left click picks: a drag or a right click does
+    %   nothing, a double click picks once, and a click on a label is a
+    %   click on its point.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
     %   names the others that changed), sets the slice to its state and marks
