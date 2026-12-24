@@ -1,0 +1,12 @@
+# The cusp of cycles of cyc_cpc with a filter z' = k (x - z) that does not feed back. On the
+# fold curve b = -6 (1 + q) q (2 + q) for every k. Own test model.
+par mu=0,nu=0,k=5
+s=x^2+y^2
+q=s-1
+P=mu+nu*q-q^3
+Om=2+q
+x'=x*P-y*Om
+y'=y*P+x*Om
+z'=k*(x-z)
+init x=1,y=0,z=0
+done

@@ -13,7 +13,7 @@
 //! PRJCTN. The bases themselves come from the matrix sign function in `pc-linalg`, not
 //! from the Schur form HomCont uses.
 
-use super::continuation::{Scaled, constant_orbit};
+use super::continuation::{Scaled, constant_orbit, fixed_alpha};
 use super::curve::{CycleCurveStart, run_curve};
 use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_adjoint};
 use super::mesh;
@@ -112,6 +112,13 @@ pub struct HomProblem<'a> {
     /// The adjoint result at the last x it was solved for, so that `accept` reuses what
     /// the tests at the same x computed.
     flips: Option<FlipCache>,
+    /// The rounding floor of each test at its last evaluation; IFS and IFU have their own
+    /// (`IF_BRACKET_FLOOR`).
+    floors: [f64; HOM_CURVE_LABELS.len()],
+    /// Bit i: test i was a number at some evaluation.
+    seen: u16,
+    /// Bit i: test i was above its floor at some evaluation.
+    nonzero: u16,
 }
 
 /// An adjoint solve at `x` with its sign fixed against the last accepted point.
@@ -204,6 +211,15 @@ pub(super) fn hom_curve_tests(
     t[IFU] = ifu;
     t
 }
+
+/// A test that the eigenvalues give is rounding noise up to this, relative to the largest
+/// |lambda|.
+const EIG_FLOOR: f64 = 1e-8;
+/// The same for BLS and BLU, which are squares, relative to the largest |lambda|^2: a
+/// defective double eigenvalue is only known to sqrt(eps).
+const SQUARE_FLOOR: f64 = 1e-12;
+/// The same for OFS and OFU, relative to |f| times the exponential factor of the test.
+const ORBIT_FLOOR: f64 = 1e-8;
 
 /// Sum of the absolute values.
 fn norm1(v: &[f64]) -> f64 {
@@ -437,6 +453,9 @@ impl<'a> HomProblem<'a> {
             phi_prev: None,
             v_prev: [None, None],
             flips: None,
+            floors: [0.0; HOM_CURVE_LABELS.len()],
+            seen: 0,
+            nonzero: 0,
         })
     }
 
@@ -465,10 +484,23 @@ impl<'a> HomProblem<'a> {
         Ok(a)
     }
 
-    /// The bases L_s and L_u at x, rotated against the reference bases.
+    /// The bases L_s and L_u at x, rotated against the reference bases. They span the
+    /// invariant subspaces of the n_s eigenvalues of A with the smallest real parts and of
+    /// the rest, also past a point where one of them has changed sign, where ZES or ZEU is
+    /// located.
     fn bases(&mut self, x: &[f64]) -> Result<BasisPair, EngineError> {
         let (n, ns) = (self.n, self.ns);
-        let a = self.saddle_jacobian(x)?;
+        let mut a = self.saddle_jacobian(x)?;
+        if let Ok(lam) = eigenvalues(&a, n)
+            && lam.iter().filter(|l| l.0 < 0.0).count() != ns
+        {
+            let lam = ascending(&lam);
+            let (below, above) = (lam[ns - 1].0, lam[ns].0);
+            if below < above {
+                let shift = 0.5 * (below + above);
+                a.iter_mut().step_by(n + 1).for_each(|d| *d -= shift);
+            }
+        }
         Ok(self.tracker.bases(BasisOf::Transpose, &a, n, ns)?)
     }
 
@@ -569,13 +601,16 @@ impl<'a> HomProblem<'a> {
         let tlu = if nu >= 3 { sign(ns, ns + 2) } else { f64::NAN };
         let period = x[ext];
         let last = ext - n;
+        let mut orbit_floor = [0.0; 2];
         let mut flip = |w: usize, u: &[f64], l: f64, e: f64| -> Result<f64, EngineError> {
             let Some(wv) = signed_eigvec(&at, n, l, self.w_prev[w].as_deref()) else {
                 return Ok(f64::NAN);
             };
             self.outer.eval_at(x, &EntryKind::F, u, &mut self.f)?;
             let dot: f64 = self.f.iter().zip(&wv).map(|(a, b)| a * b).sum();
-            Ok(dot * pc_ir::hostmath::exp(e * period * l / 2.0))
+            let factor = pc_ir::hostmath::exp(e * period * l / 2.0);
+            orbit_floor[w] = ORBIT_FLOOR * norm1(&self.f) * factor;
+            Ok(dot * factor)
         };
         let (ls, lu) = (lam[ns - 1], lam[ns]);
         let ofs = if is_real(ls) {
@@ -593,7 +628,23 @@ impl<'a> HomProblem<'a> {
         } else {
             (f64::NAN, f64::NAN)
         };
-        Ok(hom_curve_tests(&lam, ns, tls, tlu, [ofs, ofu, ifs, ifu]))
+        let tests = hom_curve_tests(&lam, ns, tls, tlu, [ofs, ofu, ifs, ifu]);
+        let rho = lam.iter().fold(0.0, |r: f64, l| r.max(l.0.hypot(l.1)));
+        for (i, (floor, t)) in self.floors.iter_mut().zip(&tests).enumerate() {
+            *floor = match i {
+                1 | 2 => SQUARE_FLOOR * rho * rho,
+                10 | 11 => orbit_floor[i - 10],
+                IFS | IFU => IF_BRACKET_FLOOR,
+                _ => EIG_FLOOR * rho,
+            };
+            if !t.is_nan() {
+                self.seen |= 1 << i;
+                if t.abs() > *floor {
+                    self.nonzero |= 1 << i;
+                }
+            }
+        }
+        Ok(tests)
     }
 }
 
@@ -712,10 +763,10 @@ impl Problem for HomProblem<'_> {
         self.tests_at(x, eigs)
     }
 
-    /// A zero of IFS or IFU needs a larger end of at least `IF_BRACKET_FLOOR`; below it the
-    /// sign change is rounding noise (SPEC §8b-3). The other tests have no floor.
+    /// A zero needs an end above the rounding floor of its test; below it the sign change
+    /// is noise (SPEC §8b and §8b-3).
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
-        !(i == IFS || i == IFU) || a.abs().max(b.abs()) >= IF_BRACKET_FLOOR
+        a.abs().max(b.abs()) >= self.floors[i]
     }
 
     /// Makes x the reference of the phase row, checks the eigenvalue counts, and keeps the
@@ -810,26 +861,125 @@ pub fn continue_hom_curve(
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
+    // A point ends with the period, the saddle and a1.
+    let period = model.n() + 1;
     let mut p = HomProblem::new_with(model, start, opts, Some(cancel))?;
     p.outer.adapt_every = opts.mesh_adapt;
     p.outer.set_periodic(false);
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let hint = "start from an orbit that passes near a saddle or from a cycle of long period";
-    let mut branch = run_curve(
-        Scaled::new(p, k, points),
-        x0,
-        None,
-        0,
-        hint,
-        opts,
-        cancel,
-        on_point,
-    )?;
-    // A point ends with the period, the saddle and a1.
-    let period = model.n() + 1;
+    let mut p = Scaled::new(p, k, points);
+    let x0 = if start.kind == HomStartKind::Orbit && opts.mesh_adapt > 0 {
+        adapt_start(&mut p, x0, opts, cancel)?
+    } else {
+        x0
+    };
+    let mut branch = run_curve(&mut p, x0, None, 0, hint, opts, cancel, on_point)?;
     rounding_warning(&mut branch, &start.params, &start.free, &[period], opts);
+    let zero = p.inner.seen & !p.inner.nonzero;
+    if branch.points.len() > 2 {
+        for (i, label) in HOM_CURVE_LABELS.iter().enumerate() {
+            if zero & (1 << i) != 0 && i != IFS && i != IFU {
+                branch.warnings.push(format!(
+                    "{label} is zero to rounding at every point of this curve, so no {label} \
+                     point can be placed on it"
+                ));
+            }
+        }
+    }
     Ok(branch)
+}
+
+/// The change of the start orbit under a new mesh, relative to the size of the loop (the
+/// largest spread of a state along it), up to which the given mesh is kept. Relative to
+/// the loop, so the units of the states do not matter.
+/// Meshes that resolve their orbit change it by at most 4e-7 on the test models, the
+/// uniform mesh of 40 intervals on the loop of period 500 by 0.16.
+const START_MESH_TOL: f64 = 1e-4;
+
+/// The passes of `adapt_start`.
+const START_MESH_PASSES: usize = 3;
+
+/// The largest max - min of a state over the base points of `orbit`, n values per point.
+fn spread(n: usize, orbit: &[f64]) -> f64 {
+    (0..n)
+        .map(|c| {
+            let values = orbit.iter().skip(c).step_by(n);
+            let (lo, hi) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+            hi - lo
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A given orbit comes on a uniform mesh, which can put its whole pulse into one interval,
+/// and then the first points are those of a poor discretization. Corrects the start,
+/// moves the mesh to the corrected orbit and corrects again, until the orbit stops
+/// changing. Returns the start to use; when the given mesh was good enough, or a
+/// correction fails, it is `x0` with the mesh as it was.
+fn adapt_start(
+    p: &mut Scaled<HomProblem<'_>>,
+    x0: Vec<f64>,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Vec<f64>, EngineError> {
+    let (k, s, n) = (p.k, p.s, p.inner.n);
+    let m = p.inner.outer.basis().m();
+    let given = p.inner.outer.mesh_points().to_vec();
+    let correct = |p: &mut Scaled<HomProblem<'_>>, mut x: Vec<f64>| {
+        p.scale(&mut x);
+        fixed_alpha(p, x, opts, cancel).map(|mut y| {
+            y[..k].iter_mut().for_each(|v| *v /= s);
+            y
+        })
+    };
+    let mut y = match correct(p, x0.clone()) {
+        Ok(y) => y,
+        Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
+        Err(_) => return Ok(x0),
+    };
+    for pass in 0..START_MESH_PASSES {
+        let old = p.inner.outer.mesh_points().to_vec();
+        let basis = p.inner.outer.basis();
+        let Some(new) = mesh::new_mesh(basis, n, &old, &y[..k], false) else {
+            break;
+        };
+        let Ok(moved) = mesh::interpolate(basis, n, &old, &new, m, &y[..k]) else {
+            break;
+        };
+        p.inner.outer.set_mesh(new, &moved);
+        let mut x = y.clone();
+        x[..k].copy_from_slice(&moved);
+        let z = match correct(p, x) {
+            Ok(z) => z,
+            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
+            Err(_) => {
+                p.inner.outer.set_mesh(old, &y[..k]);
+                break;
+            }
+        };
+        let size = spread(n, &moved);
+        let change = moved
+            .iter()
+            .zip(&z)
+            .fold(0.0, |a: f64, (u, v)| a.max((u - v).abs()))
+            / size;
+        y = z;
+        if change <= START_MESH_TOL {
+            if pass == 0 {
+                p.inner.outer.set_mesh(given, &x0[..k]);
+                return Ok(x0);
+            }
+            return Ok(y);
+        }
+    }
+    if p.inner.outer.mesh_points() == given {
+        p.inner.outer.set_mesh(given, &x0[..k]);
+        return Ok(x0);
+    }
+    Ok(y)
 }
 
 #[cfg(test)]

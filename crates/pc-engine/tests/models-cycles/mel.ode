@@ -1,0 +1,7 @@
+# x'' = x - x^2 + (mu1 + mu2 x) x'. At mu = 0 the loop x = 1.5 sech^2(t/2) is homoclinic
+# to the origin. To first order the homoclinic curve is mu1 = -(6/7) mu2 (Melnikov).
+par mu1=0, mu2=0
+x'=y
+y'=x-x^2+mu1*y+mu2*x*y
+init x=0, y=0
+done

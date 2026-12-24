@@ -166,7 +166,7 @@ pub(super) const CURVE_HINT: &str = "start from a matching special point of a cy
 /// model (see the module `jumps`). `hint` ends the message of a failed start.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_curve<P: Problem>(
-    mut p: Scaled<P>,
+    p: &mut Scaled<P>,
     mut x0: Vec<f64>,
     trivial: Option<usize>,
     jumps: u8,
@@ -180,7 +180,7 @@ pub(super) fn run_curve<P: Problem>(
     }
     let dim = p.dim();
     p.scale(&mut x0);
-    let x0 = match fixed_alpha(&mut p, x0, opts, cancel) {
+    let x0 = match fixed_alpha(p, x0, opts, cancel) {
         Err(EngineError::NewtonFailed { iters, .. }) => {
             return Err(EngineError::BadProblem(format!(
                 "the start did not converge onto the curve in {iters} Newton iterations; {hint}"
@@ -204,11 +204,11 @@ pub(super) fn run_curve<P: Problem>(
     };
     let mut border = vec![0.0; dim];
     border[dim - 1] = 1.0;
-    let mut t = match tangent_or_kernel(&mut p, &x0, &border) {
+    let mut t = match tangent_or_kernel(p, &x0, &border) {
         Err(EngineError::Singular(_) | EngineError::NotFinite(_)) => {
             border.fill(0.0);
             border[dim - 2] = 1.0;
-            tangent_or_kernel(&mut p, &x0, &border)?.0
+            tangent_or_kernel(p, &x0, &border)?.0
         }
         r => r?.0,
     };
@@ -223,7 +223,7 @@ pub(super) fn run_curve<P: Problem>(
         unscale_point(&mut q, k, s);
         on_point(&q);
     };
-    let mut branch = run_branch(&mut p, &x0, Some(&t), opts, false, cancel, &mut seen)?;
+    let mut branch = run_branch(p, &x0, Some(&t), opts, false, cancel, &mut seen)?;
     for pt in branch.points.iter_mut() {
         unscale_point(pt, k, s);
     }

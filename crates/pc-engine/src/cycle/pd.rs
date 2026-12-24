@@ -307,7 +307,7 @@ pub fn continue_pd_curve(
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let mut branch = run_curve(
-        Scaled::new(p, k, points),
+        &mut Scaled::new(p, k, points),
         x0,
         Some(1),
         jumps,

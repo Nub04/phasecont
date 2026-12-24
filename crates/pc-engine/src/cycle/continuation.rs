@@ -9,9 +9,13 @@
 //! original unknowns.
 
 use super::basis::CollocationBasis;
+use super::codim2::nontrivial;
 use super::mesh;
 use super::normal;
-use super::problem::{CycleProblem, CycleSetup, check_dims, try_zeros};
+use super::problem::{
+    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, check_dims,
+    try_zeros,
+};
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
 use crate::error::EngineError;
@@ -22,6 +26,7 @@ use crate::palc::{Corrected, correct, run_branch, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -154,6 +159,7 @@ pub fn continue_cycle(
     let (mut p, x0, tangent, run_opts) =
         first_orbit(model, start, opts, cancel, &mut early).map_err(explain)?;
     p.inner.adapt_every = opts.mesh_adapt;
+    p.inner.set_modes(ENDS_AT_ZERO | GATE);
     let (k, s) = (p.k, p.s);
     let mut seen = |pt: &Point| {
         let mut q = pt.without_tangent();
@@ -178,6 +184,9 @@ pub fn continue_cycle(
     }
     early.append(&mut branch.warnings);
     branch.warnings = early;
+    zero_amplitude_warning(&mut branch, p.inner.modes());
+    let planar = p.inner.states() == 2;
+    gate_warnings(&mut branch, &p.inner.gated, planar);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -682,6 +691,81 @@ fn floquet_warning(branch: &mut Branch, trivial: usize) {
     floquet_warning_for(branch, trivial, 0, false);
 }
 
+/// The warning of a branch that ended because the next orbit would have had a negative
+/// amplitude, from the `modes` of its problem.
+pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
+    if modes & CROSSED != 0
+        && matches!(branch.stop, StopReason::StepTooSmall | StopReason::Singular)
+    {
+        branch.warnings.push(
+            "the orbit has shrunk to zero amplitude, as at a Hopf point, where the family of \
+             periodic orbits ends; the branch stops at the last point before it"
+                .into(),
+        );
+    }
+}
+
+/// The warnings on what `GATE` changed: the points whose multipliers are not those of the
+/// monodromy matrix, and on a planar cycle the folds that the flat LPC test cannot place.
+fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool) {
+    let key = |pt: &Point| {
+        let period = pt.u.last().copied().unwrap_or(f64::NAN);
+        (pt.alpha.to_bits(), period.to_bits())
+    };
+    let count = branch
+        .points
+        .iter()
+        .filter(|pt| gated.contains(&key(pt)))
+        .count();
+    if count > 0 {
+        let total = branch.points.len();
+        let what = if planar {
+            "they are 1 and exp of the integral of the trace of the Jacobian there"
+        } else {
+            "they are left out, the stability is not known and no PD or NS point is \
+             placed there"
+        };
+        branch.warnings.push(format!(
+            "at {count} of {total} points the monodromy matrix cannot give the Floquet \
+             multipliers (no multiplier within {MULTIPLIER_TOL} of 1), as near a homoclinic \
+             orbit or on a mesh that is too coarse; {what}"
+        ));
+    }
+    if !planar {
+        return;
+    }
+    // A planar fold of cycles is where the other multiplier passes 1.
+    let side = |pt: &Point| {
+        let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
+        let mu = nontrivial(&pt.eigenvalues);
+        match mu.first() {
+            Some(m) if flat && m.0 != 1.0 => Some(m.0 > 1.0),
+            _ => None,
+        }
+    };
+    let folds: Vec<usize> = (1..branch.points.len())
+        .filter(|&i| {
+            matches!(
+                (side(&branch.points[i - 1]), side(&branch.points[i])),
+                (Some(a), Some(b)) if a != b
+            )
+        })
+        .filter(|&i| {
+            !branch
+                .specials
+                .iter()
+                .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
+        })
+        .collect();
+    if let Some(&i) = folds.first() {
+        branch.warnings.push(format!(
+            "a fold of cycles lies between points {} and {i} (the multiplier passes 1), but the \
+             parameter is flat to rounding there, so no LPC point is placed",
+            i - 1
+        ));
+    }
+}
+
 /// The problem of a run, its first point and the tangent there, in scaled unknowns.
 pub(crate) type Start<P> = (Scaled<P>, Vec<f64>, Vec<f64>);
 
@@ -800,6 +884,10 @@ impl<P: Problem> Problem for Scaled<P> {
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         self.inner.crossing_ok(i, a, b)
+    }
+
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        self.inner.noise_bracket(i, a, b)
     }
 
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {

@@ -1,0 +1,8 @@
+# r' = r (mu + a r^2 - r^4). The LPC curve mu = -a^2/4, r^2 = a/2 ends at the generalized
+# Hopf point a = mu = 0, where the cycle has shrunk to the origin.
+par mu=-0.25, a=1, g=0.25
+s=x^2+y^2
+x'=x*(mu+a*s-s^2)-y*(1+g*s)
+y'=y*(mu+a*s-s^2)+x*(1+g*s)
+init x=0.7, y=0
+done

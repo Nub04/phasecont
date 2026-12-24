@@ -1,0 +1,9 @@
+# The cycle of radius sqrt(mu) with a second pair (mu - nu) +- i om. The NS curve nu = mu
+# ends at mu = 0, where the cycle has shrunk to the origin.
+par mu=0.5, nu=0.5, om=0.7
+x'=mu*x-y-x*(x^2+y^2)
+y'=x+mu*y-y*(x^2+y^2)
+w'=(mu-nu)*w-om*z-w*(w^2+z^2)
+z'=om*w+(mu-nu)*z-z*(w^2+z^2)
+init x=0.7, y=0, w=0, z=0
+done

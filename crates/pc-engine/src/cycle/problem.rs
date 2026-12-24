@@ -158,7 +158,43 @@ pub struct CycleProblem<'a> {
     adapted_here: bool,
     /// Whether the mesh monitor treats the orbit as periodic (false on a HOM curve).
     periodic: bool,
+    /// The bits `ENDS_AT_ZERO` and `GATE`, set by the run that wants them, and `CROSSED`,
+    /// which the problem sets itself.
+    modes: u8,
+    /// The orbit of the last accepted point on the present mesh. Empty before the first
+    /// accept and without `ENDS_AT_ZERO`.
+    last: Vec<f64>,
+    /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
+    pub(super) gated: std::collections::HashSet<(u64, u64)>,
+    /// Set by `crossing_ok` for `noise_bracket`: both ends of the step have an LPC test of
+    /// at most `LPC_FLOOR`.
+    flat: std::cell::Cell<bool>,
 }
+
+/// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
+pub(super) const ENDS_AT_ZERO: u8 = 1;
+/// `CycleProblem::modes`: the multipliers of a point are checked before they are used.
+pub(super) const GATE: u8 = 2;
+/// `CycleProblem::modes`: a corrector was refused because its orbit had passed through
+/// zero amplitude, and no accepted orbit has grown since.
+pub(super) const CROSSED: u8 = 4;
+/// The multipliers of a point are used when one of them is within this of 1, the one
+/// multiplier whose value is known. A planar cycle also needs the other one this close,
+/// relative to max(1, D), to D, the determinant by Liouville's formula.
+pub(super) const MULTIPLIER_TOL: f64 = 0.1;
+
+/// A sign change of the LPC test whose two ends are both at most this may be rounding
+/// noise. The test is the alpha component of the unit tangent; on the flat part of the
+/// FitzHugh-Nagumo canard it takes both signs up to 2e-8. A parameter in small units makes
+/// it this small at a true fold too, so such a step is dropped only when its multipliers
+/// show no fold either.
+pub(super) const LPC_FLOOR: f64 = 1e-6;
+
+/// c of the rounding floor of `periodic_orbit`: an update up to c eps |x_i| and a residual
+/// up to c eps sum_j |J_ij x_j| count as zero. On Lorenz cycles next to the Hopf point on
+/// meshes of 160 to 400 intervals, Newton's updates stop shrinking between 5e4 eps |x_i|
+/// and 3e6 eps |x_i|; this is 2^24, about 1.7e7.
+const NEWTON_FLOOR: f64 = (1_u32 << 24) as f64;
 
 /// `PointEvals::have` bit: F is stored for every collocation point.
 const HAVE_F: u8 = 1;
@@ -390,6 +426,10 @@ impl<'a> CycleProblem<'a> {
             since: 0,
             adapted_here: false,
             periodic: true,
+            modes: 0,
+            last: Vec::new(),
+            gated: std::collections::HashSet::new(),
+            flat: std::cell::Cell::new(false),
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -434,7 +474,8 @@ impl<'a> CycleProblem<'a> {
     }
 
     /// The normal form coefficient of `kind` at x: b, c or Re d (SPEC §8a). The orbit and T
-    /// are those of x, and the parameters of the `Extra::Param`s are read from it.
+    /// are those of x, and the parameters of the `Extra::Param`s are read from it. On an NS
+    /// curve x holds kappa after a1, which gives the angle of the critical pair.
     pub(super) fn coefficient(
         &mut self,
         kind: CycleBifurcation,
@@ -442,12 +483,14 @@ impl<'a> CycleProblem<'a> {
     ) -> Result<f64, EngineError> {
         let period = self.read_extras(x);
         let k = self.profile_len();
+        let kappa = matches!(kind, CycleBifurcation::Ns).then(|| x[k + 2]);
         let nf = normal_form(
             self.model,
             kind,
             &self.p,
             &x[..k],
             period,
+            kappa,
             &self.mesh,
             self.basis.m(),
         )?;
@@ -817,6 +860,162 @@ impl<'a> CycleProblem<'a> {
         self.model.n_p()
     }
 
+    /// Turns on the bits `modes` of `ENDS_AT_ZERO` and `GATE`.
+    pub(super) fn set_modes(&mut self, modes: u8) {
+        self.modes |= modes;
+    }
+
+    pub(super) fn modes(&self) -> u8 {
+        self.modes
+    }
+
+    /// The number of states.
+    pub(super) fn states(&self) -> usize {
+        self.model.n()
+    }
+
+    fn keep_last(&mut self, u: &[f64]) {
+        if self.modes & ENDS_AT_ZERO != 0 {
+            self.last.clear();
+            self.last.extend_from_slice(u);
+        }
+    }
+
+    /// The integral of <a - mean a, b - mean b> over [0, 1] for the orbits in `a` and `b`,
+    /// with the base points weighted by their share of the mesh. Between an orbit and the
+    /// last accepted one it is negative when the amplitude went through zero and the orbit
+    /// came out half a period later.
+    fn mean_free_product(&self, a: &[f64], b: &[f64]) -> f64 {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let mut total = 0.0;
+        for c in 0..n {
+            let (mut uv, mut u, mut v) = (0.0, 0.0, 0.0);
+            for j in 0..self.ntst {
+                let w = (self.mesh[j + 1] - self.mesh[j]) / m as f64;
+                for l in 0..m {
+                    let q = (j * m + l) * n + c;
+                    uv += w * a[q] * b[q];
+                    u += w * a[q];
+                    v += w * b[q];
+                }
+            }
+            total += uv - u * v;
+        }
+        total
+    }
+
+    /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
+    /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
+    /// cannot, with D of `trace_det`, and `None` otherwise.
+    fn gate(&mut self, x: &[f64], mono: Vec<f64>) -> Result<Option<Vec<f64>>, EngineError> {
+        let n = self.model.n();
+        let Ok(eigs) = eigenvalues(&mono, n) else {
+            return Ok(Some(mono));
+        };
+        let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+        let Some(near) = (0..eigs.len()).min_by(|&a, &b| dist(&eigs[a]).total_cmp(&dist(&eigs[b])))
+        else {
+            return Ok(Some(mono));
+        };
+        let trusted = dist(&eigs[near]) <= MULTIPLIER_TOL;
+        let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
+        let trusted = trusted
+            && !(n == 2 && det.is_finite() && {
+                let mu = eigs[1 - near];
+                (mu.0 - det).hypot(mu.1) > MULTIPLIER_TOL * det.abs().max(1.0)
+            });
+        if trusted {
+            return Ok(Some(mono));
+        }
+        let k = self.profile_len();
+        self.gated
+            .insert((x[x.len() - 1].to_bits(), x[k].to_bits()));
+        if det.is_finite() {
+            return Ok(Some(vec![1.0, 0.0, 0.0, det]));
+        }
+        Ok(None)
+    }
+
+    /// The determinant of the monodromy matrix of a planar cycle by Liouville's formula,
+    /// exp(T int tr F_u), with the Gauss rule of the collocation points. The trace does not
+    /// lose digits however far the multipliers are apart. The determinants of the
+    /// collocation blocks would not do: on the long intervals that an adapted mesh puts on
+    /// the slow part of a canard their product is off by a factor of 30.
+    fn trace_det(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+        let (n, m) = (self.model.n(), self.basis.m());
+        let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_J)?;
+        let mut log = 0.0;
+        for (j, interval) in self
+            .evals
+            .jac_u
+            .chunks_exact(m * n * n)
+            .take(self.ntst)
+            .enumerate()
+        {
+            let h = self.mesh[j + 1] - self.mesh[j];
+            for (i, a) in interval.chunks_exact(n * n).enumerate() {
+                let trace: f64 = a.iter().step_by(n + 1).sum();
+                log += h * self.basis.weights()[i] * trace;
+            }
+        }
+        Ok(pc_ir::hostmath::exp(period * log))
+    }
+
+    /// For each row of the residual at x, sum_j |J_ij x_j| without the alpha column: the
+    /// size of the terms whose rounding the row cannot go below.
+    fn row_scale(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
+        let (n, m, ntst) = (self.model.n(), self.basis.m(), self.ntst);
+        let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_F | HAVE_J)?;
+        let mut out = Vec::with_capacity(self.dim() - 1);
+        for j in 0..ntst {
+            let h = self.mesh[j + 1] - self.mesh[j];
+            let u = &x[j * m * n..(j * m + m + 1) * n];
+            for i in 0..m {
+                let at = (j * m + i) * n;
+                let f = &self.evals.f[at..at + n];
+                let a = &self.evals.jac_u[at * n..(at + n) * n];
+                for (c, fc) in f.iter().enumerate() {
+                    let mut s = (period * fc).abs();
+                    for l in 0..=m {
+                        let d = self.basis.derivative_at_node(i, l) / h;
+                        let v = period * self.basis.value_at_node(i, l);
+                        s += (d * u[l * n + c]).abs();
+                        for k in 0..n {
+                            s += (v * a[k * n + c] * u[l * n + k]).abs();
+                        }
+                    }
+                    out.push(s);
+                }
+            }
+        }
+        out.extend((0..n).map(|c| x[c].abs() + x[ntst * m * n + c].abs()));
+        let phase: f64 = self.phase.iter().zip(x).map(|(a, b)| (a * b).abs()).sum();
+        out.push(phase + self.phase0.abs());
+        Ok(out)
+    }
+
+    /// Whether the update `dx` that gave `x`, and the residual there, are at the rounding
+    /// floor, where the absolute tolerances of `opts` may be out of reach: a long period,
+    /// whose last place is above `tol_x`, or a system next to a Hopf point.
+    fn at_rounding_floor(
+        &mut self,
+        x: &[f64],
+        dx: &[f64],
+        opts: &Options,
+    ) -> Result<bool, EngineError> {
+        let floor = NEWTON_FLOOR * f64::EPSILON;
+        let small = |d: f64, tol: f64, size: f64| d.abs() <= tol.max(floor * size.abs());
+        if !dx.iter().zip(x).all(|(d, v)| small(*d, opts.tol_x, *v)) {
+            return Ok(false);
+        }
+        let mut f = vec![0.0; self.dim() - 1];
+        self.residual(x, &mut f)?;
+        let size = self.row_scale(x)?;
+        Ok(f.iter().zip(&size).all(|(r, s)| small(*r, opts.tol_f, *s)))
+    }
+
     /// Replaces the mesh, with `uref` on the new mesh as the reference of the phase
     /// condition.
     pub(crate) fn set_mesh(&mut self, mesh: Vec<f64>, uref: &[f64]) {
@@ -908,6 +1107,12 @@ impl Problem for CycleProblem<'_> {
         }
         let dot: f64 = self.phase.iter().zip(x).map(|(a, b)| a * b).sum();
         out[top + n] = dot - self.phase0;
+        if !self.last.is_empty() && self.mean_free_product(x, &self.last) < 0.0 {
+            self.modes |= CROSSED;
+            return Err(EngineError::NotFinite(
+                "the orbit passed through zero amplitude".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -927,7 +1132,11 @@ impl Problem for CycleProblem<'_> {
     }
 
     fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
-        self.monodromy(x).map(Some)
+        let mono = self.monodromy(x)?;
+        if self.modes & GATE == 0 {
+            return Ok(Some(mono));
+        }
+        self.gate(x, mono)
     }
 
     fn ep_tests(&self) -> bool {
@@ -969,9 +1178,38 @@ impl Problem for CycleProblem<'_> {
         nearest_pair_is_complex(&nontrivial(eigs)).then_some("NS")
     }
 
+    fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
+        // `noise_bracket`, asked next about the same step, decides.
+        if i == 0 {
+            self.flat.set(a.abs().max(b.abs()) <= LPC_FLOOR);
+        }
+        true
+    }
+
+    /// At a fold of cycles one real multiplier passes 1, so their number above 1 changes
+    /// by one. A step with a flat LPC test and no such change, or without multipliers, is
+    /// rounding noise.
+    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        let odd_above_one = |eigs: &[(f64, f64)]| {
+            nontrivial(eigs)
+                .iter()
+                .fold(false, |odd, m| odd ^ (m.1 == 0.0 && m.0 > 1.0))
+        };
+        i == 0
+            && self.flat.get()
+            && (a.is_empty() || b.is_empty() || odd_above_one(a) == odd_above_one(b))
+    }
+
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         let k = self.profile_len();
         self.set_reference(&x[..k]);
+        // A branch that moves away from zero again has not ended there.
+        if !self.last.is_empty()
+            && self.mean_free_product(x, x) > self.mean_free_product(&self.last, &self.last)
+        {
+            self.modes &= !CROSSED;
+        }
+        self.keep_last(&x[..k]);
         Ok(())
     }
 
@@ -1015,6 +1253,9 @@ impl Problem for CycleProblem<'_> {
         v[..k].copy_from_slice(&vu);
         self.mesh = new;
         self.set_reference(&x[..k]);
+        if !self.last.is_empty() {
+            self.keep_last(&x[..k]);
+        }
         true
     }
 
@@ -1064,14 +1305,15 @@ fn norm_inf(v: &[f64]) -> f64 {
 
 /// Newton's method on the collocation equations at the parameters of `setup`, for the
 /// orbit and the period, from `setup.profile` and `setup.period`. Uses the tolerances and
-/// the iteration cap of the corrector; gives `NewtonFailed` otherwise. The multipliers
-/// are the eigenvalues of the monodromy matrix at the solution.
+/// the iteration cap of the corrector. When every iteration has failed them, the last
+/// iterate is accepted if it is at the rounding floor (`NEWTON_FLOOR`); gives
+/// `NewtonFailed` otherwise. The multipliers are the eigenvalues of the monodromy matrix
+/// at the solution.
 pub fn periodic_orbit(
     model: &mut dyn ModelEval,
     setup: &CycleSetup,
     opts: &Options,
 ) -> Result<PeriodicOrbit, EngineError> {
-    let n = model.n();
     let mut p = CycleProblem::new(model, setup)?;
     let dim = p.dim();
     let mut x = setup.profile.clone();
@@ -1097,23 +1339,35 @@ pub fn periodic_orbit(
         p.residual(&x, &mut f)?;
         res = norm_inf(&f);
         if norm_inf(&dx) <= opts.tol_x && res <= opts.tol_f {
-            let mut multipliers = eigenvalues(&p.monodromy(&x)?, n)?;
-            let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
-            multipliers.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
-            x.truncate(dim - 1);
-            let period = x.pop().unwrap_or(f64::NAN);
-            return Ok(PeriodicOrbit {
-                u: x,
-                period,
-                mesh: p.mesh.clone(),
-                multipliers,
-                newton_iters: it,
-            });
+            return solution(p, x, it);
         }
+    }
+    if res.is_finite() && p.at_rounding_floor(&x, &dx, opts)? {
+        return solution(p, x, opts.max_newton);
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,
         residual: res,
+    })
+}
+
+/// The result of `periodic_orbit` at the solution `x`.
+fn solution(
+    mut p: CycleProblem<'_>,
+    mut x: Vec<f64>,
+    newton_iters: usize,
+) -> Result<PeriodicOrbit, EngineError> {
+    let mut multipliers = eigenvalues(&p.monodromy(&x)?, p.model.n())?;
+    let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+    multipliers.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
+    x.truncate(x.len() - 1);
+    let period = x.pop().unwrap_or(f64::NAN);
+    Ok(PeriodicOrbit {
+        u: x,
+        period,
+        mesh: p.mesh.clone(),
+        multipliers,
+        newton_iters,
     })
 }
 

@@ -5,10 +5,12 @@
 //! integrals of the second and third derivatives of f over one period. No Poincaré map is
 //! formed. The formulas are in SPEC §8a with their sources.
 //!
-//! Every problem is the same kind: g' = T (M(tau) g + r(tau) - s q(tau)) on tau in [0, 1],
-//! with a boundary condition, one border row and one scalar unknown s. [`Grid::solve`]
-//! assembles it in the block layout of `pc-linalg` and solves it with the condensation
-//! solver, as the continuation does for the cycle itself.
+//! Every problem is the same kind: g' = T (M(tau) g + r(tau) - Q(tau) s) on tau in [0, 1]
+//! with g(1) = sigma g(0), sigma = 1 or -1, and one or two border rows over the profile
+//! with as many unknowns s. [`Grid::solve`] assembles it in the block layout of
+//! `pc-linalg` and solves it with the condensation solver, as the continuation does for
+//! the cycle itself. No function is integrated forward from the monodromy matrix: along a
+//! direction that contracts or expands strongly in the cycle that loses every digit.
 
 use super::basis::{CollocationBasis, NCOL_RANGE};
 use crate::branch::{Branch, Point};
@@ -16,11 +18,12 @@ use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::{At, Cv};
 use pc_ir::EntryKind;
-use pc_linalg::{
-    BlockSystem, CondenseShape, Condenser, eigenvalues, eigvec, null_left, null_right,
-};
+use pc_linalg::{BlockSystem, CondenseShape, Condenser, eigenvalues};
 use std::cell::RefCell;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, SQRT_2};
+
+/// The steps of the two Weyl sequences that give the generic borders, as on an NS curve.
+const GOLDEN: f64 = 0.618_033_988_749_894_9;
 
 /// A bifurcation of a limit cycle that has a normal form coefficient.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +74,7 @@ pub fn lc_point_normal_form(
     let mut p = params.to_vec();
     p[free] = point.alpha;
     p.push(0.0);
-    normal_form(model, kind, &p, orbit, *period, &point.mesh, ncol)
+    normal_form(model, kind, &p, orbit, *period, None, &point.mesh, ncol)
 }
 
 /// The normal form coefficient at `point` of a curve of cycles in the parameters `free` =
@@ -92,10 +95,13 @@ pub fn curve_point_normal_form(
     if params.len() != n_p || free[0] >= n_p || free[1] >= n_p || free[0] == free[1] {
         return bad("normal form: parameters or free indices do not fit the model".into());
     }
-    // An NS curve point carries kappa after a1, which the coefficient does not use.
-    let x = match kind {
-        CycleBifurcation::Ns => point.u.split_last().map_or(&[][..], |(_, x)| x),
-        _ => &point.u[..],
+    // An NS curve point carries kappa after a1, the cosine of the angle of the multiplier.
+    let (kappa, x) = match kind {
+        CycleBifurcation::Ns => point
+            .u
+            .split_last()
+            .map_or((None, &[][..]), |(k, x)| (Some(*k), x)),
+        _ => (None, &point.u[..]),
     };
     let [orbit @ .., period, a1] = x else {
         return bad("normal form: the curve point has no orbit".into());
@@ -108,7 +114,7 @@ pub fn curve_point_normal_form(
     p[free[0]] = *a1;
     p[free[1]] = point.alpha;
     p.push(0.0);
-    normal_form(model, kind, &p, orbit, *period, &point.mesh, ncol)
+    normal_form(model, kind, &p, orbit, *period, kappa, &point.mesh, ncol)
 }
 
 /// Gives every LPC, PD and NS special point of the cycle branch `branch` its normal form
@@ -148,13 +154,15 @@ pub(crate) fn attach_coefficients(
 }
 
 /// The coefficient for the orbit at the base points of `mesh`, with `p` the parameters
-/// and t = 0.
+/// and t = 0. `kappa` is the cosine of the angle of the critical pair on an NS curve.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn normal_form(
     model: &mut dyn ModelEval,
     kind: CycleBifurcation,
     p: &[f64],
     orbit: &[f64],
     period: f64,
+    kappa: Option<f64>,
     mesh: &[f64],
     ncol: usize,
 ) -> Result<CycleNormalForm, EngineError> {
@@ -184,7 +192,7 @@ pub(crate) fn normal_form(
     match kind {
         CycleBifurcation::Lpc => lpc(&grid, model, p, &orb),
         CycleBifurcation::Pd => pd(&grid, model, p, &orb),
-        CycleBifurcation::Ns => ns(&grid, model, p, &orb),
+        CycleBifurcation::Ns => ns(&grid, model, p, &orb, kappa),
     }
 }
 
@@ -194,9 +202,10 @@ struct Grid {
     basis: CollocationBasis,
     mesh: Vec<f64>,
     period: f64,
-    /// One condenser per system size nn, made on first use and kept for the later solves
-    /// of the same size, so the symbolic analysis of the reduced system runs once per size.
-    condensers: RefCell<Vec<(usize, Condenser)>>,
+    /// One condenser per system size (nn, k), made on first use and kept for the later
+    /// solves of the same size, so the symbolic analysis of the reduced system runs once
+    /// per size.
+    condensers: RefCell<Vec<((usize, usize), Condenser)>>,
 }
 
 /// F and F_u of the cycle at the Gauss nodes, node q = j m + i for interval j.
@@ -206,25 +215,27 @@ struct Orbit {
     a: Vec<Vec<f64>>,
 }
 
-/// How a problem closes at tau = 0 and 1.
-enum Bc {
-    /// g(1) = sigma g(0), with sigma = 1 or -1.
-    Periodic(f64),
-    /// g(0) = w.
-    Initial(Vec<f64>),
-}
-
-/// A linear problem g' = T (M g + r - s q) with one border row.
+/// A linear problem g' = T (M g + r - Q s) with g(1) = sigma g(0) and k border rows,
+/// k = 1 or 2.
 struct Lin<'a> {
     /// M at the Gauss nodes, nn by nn column-major.
     mat: &'a [Vec<f64>],
     rhs: Option<&'a [Vec<f64>]>,
-    col: Option<&'a [Vec<f64>]>,
-    bc: Bc,
-    /// The border row over the profile, and its weight on s.
-    border: Vec<f64>,
-    border_s: f64,
-    border_rhs: f64,
+    /// The columns of Q at the Gauss nodes, at most k; a missing one is zero.
+    cols: &'a [&'a [Vec<f64>]],
+    sigma: f64,
+    /// The k border rows over the profile.
+    rows: &'a [Vec<f64>],
+    /// The weight of s_r in border row r.
+    weight: f64,
+    /// The right-hand side of the first border row; the others are 0.
+    first: f64,
+}
+
+/// The first `len` values of the Weyl sequence of `step`, in [-1/2, 1/2): a border with a
+/// part along any fixed vector.
+fn weyl(len: usize, step: f64) -> Vec<f64> {
+    (1..=len).map(|q| (q as f64 * step).fract() - 0.5).collect()
 }
 
 impl Grid {
@@ -328,14 +339,15 @@ impl Grid {
     fn blocks(
         &self,
         nn: usize,
+        k: usize,
         lin_mat: &[Vec<f64>],
-        col: Option<&[Vec<f64>]>,
+        cols: &[&[Vec<f64>]],
         rhs: Option<&[Vec<f64>]>,
     ) -> (Vec<f64>, Vec<f64>) {
         let m = self.m();
         let nm = nn * m;
         let tcol = nn * (m + 1);
-        let size = nm * (tcol + 1);
+        let size = nm * (tcol + k);
         let mut blocks = vec![0.0; self.nint() * size];
         let mut r = vec![0.0; self.nint() * nm];
         for j in 0..self.nint() {
@@ -353,8 +365,8 @@ impl Grid {
                             blk[row + nm * (l * nn + c2)] = if c2 == c { e + d } else { e };
                         }
                     }
-                    if let Some(q) = col {
-                        blk[row + nm * tcol] = ht * q[j * m + i][c];
+                    for (e, q) in cols.iter().enumerate() {
+                        blk[row + nm * (tcol + e)] = ht * q[j * m + i][c];
                     }
                     if let Some(src) = rhs {
                         r[j * nm + row] = ht * src[j * m + i][c];
@@ -365,9 +377,9 @@ impl Grid {
         (blocks, r)
     }
 
-    /// The boundary rows, nn by 2 nn + 1 column-major.
-    fn boundary(nn: usize, sigma: f64) -> Vec<f64> {
-        let mut bc = vec![0.0; nn * (2 * nn + 1)];
+    /// The boundary rows g(0) - sigma g(1), nn by 2 nn + k column-major.
+    fn boundary(nn: usize, k: usize, sigma: f64) -> Vec<f64> {
+        let mut bc = vec![0.0; nn * (2 * nn + k)];
         for c in 0..nn {
             bc[c + nn * c] = 1.0;
             bc[c + nn * (nn + c)] = -sigma;
@@ -377,71 +389,121 @@ impl Grid {
 
     /// The monodromy matrix of g' = T M g, n by n column-major, mapping g(0) to g(1).
     fn monodromy(&self, nn: usize, mat: &[Vec<f64>]) -> Result<Vec<f64>, EngineError> {
-        let (blocks, _) = self.blocks(nn, mat, None, None);
+        let (blocks, _) = self.blocks(nn, 1, mat, &[], None);
         let shape = CondenseShape::new(nn, self.m(), self.nint(), 1)?;
-        let bc = Grid::boundary(nn, 1.0);
+        let bc = Grid::boundary(nn, 1, 1.0);
         let border = vec![0.0; shape.dim()];
         let sys = BlockSystem {
             blocks: &blocks,
             bc: &bc,
             border: &border,
         };
-        self.with_condenser(nn, shape, |cond| {
+        self.with_condenser(shape, |cond| {
             cond.condense_intervals(&sys, shape.parallel_pays())?;
             Ok(cond.monodromy()?)
         })
     }
 
-    /// Runs `f` with the kept condenser for systems of size nn, making it on first use.
+    /// Runs `f` with the kept condenser for systems of this shape, making it on first use.
     fn with_condenser<T>(
         &self,
-        nn: usize,
         shape: CondenseShape,
         f: impl FnOnce(&mut Condenser) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
+        let key = (shape.n(), shape.k());
         let mut kept = self.condensers.borrow_mut();
-        let at = match kept.iter().position(|(k, _)| *k == nn) {
+        let at = match kept.iter().position(|(k, _)| *k == key) {
             Some(at) => at,
             None => {
-                kept.push((nn, Condenser::new(shape)?));
+                kept.push((key, Condenser::new(shape)?));
                 kept.len() - 1
             }
         };
         f(&mut kept[at].1)
     }
 
-    /// Solves `lin` for the profile of nn values per base point and the scalar s.
-    fn solve(&self, nn: usize, lin: &Lin<'_>) -> Result<(Vec<f64>, f64), EngineError> {
-        let (blocks, mut rhs) = self.blocks(nn, lin.mat, lin.col, lin.rhs);
-        let shape = CondenseShape::new(nn, self.m(), self.nint(), 1)?;
-        let (bc, bc_rhs) = match &lin.bc {
-            Bc::Periodic(sigma) => (Grid::boundary(nn, *sigma), vec![0.0; nn]),
-            Bc::Initial(w) => {
-                let mut bc = vec![0.0; nn * (2 * nn + 1)];
-                for c in 0..nn {
-                    bc[c + nn * c] = 1.0;
-                }
-                (bc, w.clone())
-            }
-        };
+    /// Solves `lin` for the profile of nn values per base point.
+    fn solve(&self, nn: usize, lin: &Lin<'_>) -> Result<Vec<f64>, EngineError> {
+        let k = lin.rows.len();
+        let (blocks, mut rhs) = self.blocks(nn, k, lin.mat, lin.cols, lin.rhs);
+        let shape = CondenseShape::new(nn, self.m(), self.nint(), k)?;
+        let bc = Grid::boundary(nn, k, lin.sigma);
         let ext = nn * self.points();
-        let mut border = vec![0.0; shape.dim()];
-        border[..ext].copy_from_slice(&lin.border);
-        border[ext] = lin.border_s;
-        rhs.extend(bc_rhs);
-        rhs.push(lin.border_rhs);
+        let mut border = vec![0.0; k * shape.dim()];
+        for (r, row) in lin.rows.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                border[r + k * c] = *v;
+            }
+            border[r + k * (ext + r)] = lin.weight;
+        }
+        rhs.resize(rhs.len() + nn, 0.0);
+        rhs.push(lin.first);
+        rhs.resize(shape.dim(), 0.0);
         let sys = BlockSystem {
             blocks: &blocks,
             bc: &bc,
             border: &border,
         };
         let mut sol = vec![0.0; shape.dim()];
-        self.with_condenser(nn, shape, |cond| {
+        self.with_condenser(shape, |cond| {
             Ok(cond.solve(&sys, &rhs, &mut sol, shape.parallel_pays())?)
         })?;
-        let s = sol[ext];
         sol.truncate(ext);
-        Ok((sol, s))
+        Ok(sol)
+    }
+
+    /// The eigenfunction g' = T M g with g(1) = sigma g(0) at a bifurcation, scaled by
+    /// <r, g> = 1: the bordered problem g' = T (M g - q s) with a generic column q and row
+    /// r, in which s = 0 where the discrete problem is singular. `steps` picks q and r.
+    fn kernel(
+        &self,
+        mat: &[Vec<f64>],
+        sigma: f64,
+        steps: [f64; 2],
+    ) -> Result<Vec<f64>, EngineError> {
+        let n = self.n;
+        let col: Vec<Vec<f64>> = weyl(n * self.nodes(), steps[0])
+            .chunks(n)
+            .map(<[f64]>::to_vec)
+            .collect();
+        self.solve(
+            n,
+            &Lin {
+                mat,
+                rhs: None,
+                cols: &[&col],
+                sigma,
+                rows: &[weyl(n * self.points(), steps[1])],
+                weight: 0.0,
+                first: 1.0,
+            },
+        )
+    }
+
+    /// The periodic eigenfunction of a complex problem given by its doubled real form
+    /// `mat` of size 2 n, as (re, im) per base point. The column and the row are complex
+    /// multiples of real generic ones, so the real system has two borders.
+    fn kernel_complex(&self, mat: &[Vec<f64>], steps: [f64; 2]) -> Result<Vec<f64>, EngineError> {
+        let n = self.n;
+        let q = weyl(n * self.nodes(), steps[0]);
+        let r = weyl(n * self.points(), steps[1]);
+        let zero = vec![0.0; n];
+        let re_col: Vec<Vec<f64>> = q.chunks(n).map(|c| [c, &zero].concat()).collect();
+        let im_col: Vec<Vec<f64>> = q.chunks(n).map(|c| [&zero, c].concat()).collect();
+        let re_row: Vec<f64> = r.chunks(n).flat_map(|c| [c, &zero].concat()).collect();
+        let im_row: Vec<f64> = r.chunks(n).flat_map(|c| [&zero, c].concat()).collect();
+        self.solve(
+            2 * n,
+            &Lin {
+                mat,
+                rhs: None,
+                cols: &[&re_col, &im_col],
+                sigma: 1.0,
+                rows: &[re_row, im_row],
+                weight: 0.0,
+                first: 1.0,
+            },
+        )
     }
 }
 
@@ -496,25 +558,20 @@ fn lpc(
     orb: &Orbit,
 ) -> Result<CycleNormalForm, EngineError> {
     let n = g.n;
-    let pts = g.points();
-    // phi*(0) spans the left null space of M - I, M the monodromy matrix: at the fold the
-    // multiplier 1 is double with one eigenvector, so M - I has rank n - 1.
-    let mut mono = g.monodromy(n, &orb.a)?;
-    for c in 0..n {
-        mono[c + n * c] -= 1.0;
-    }
-    let w = null_left(&mono, n, n, 1)?.swap_remove(0);
+    // phi* is the periodic adjoint with one dimension of solutions at the fold, scaled by
+    // a generic row here and divided by int <phi*, phi1> below. The column F is outside the
+    // range of the adjoint problem, so s = 0.
     let adj = minus_transpose(&orb.a, n);
-    let (ps, _) = g.solve(
+    let ps = g.solve(
         n,
         &Lin {
             mat: &adj,
             rhs: None,
-            col: None,
-            bc: Bc::Initial(w),
-            border: vec![0.0; n * pts],
-            border_s: 1.0,
-            border_rhs: 0.0,
+            cols: &[&orb.f],
+            sigma: 1.0,
+            rows: &[weyl(n * g.points(), SQRT_2)],
+            weight: 0.0,
+            first: 1.0,
         },
     )?;
     let ps_nodes = g.at_nodes(n, &ps);
@@ -523,16 +580,16 @@ fn lpc(
         .iter()
         .map(|f| f.iter().map(|v| -v).collect())
         .collect();
-    let (phi1, _) = g.solve(
+    let phi1 = g.solve(
         n,
         &Lin {
             mat: &orb.a,
             rhs: Some(&neg_f),
-            col: Some(&ps_nodes),
-            bc: Bc::Periodic(1.0),
-            border: g.functional(n, &orb.f),
-            border_s: 0.0,
-            border_rhs: 0.0,
+            cols: &[&ps_nodes],
+            sigma: 1.0,
+            rows: &[g.functional(n, &orb.f)],
+            weight: 0.0,
+            first: 0.0,
         },
     )?;
     let phi1_nodes = g.at_nodes(n, &phi1);
@@ -576,31 +633,9 @@ fn pd(
 ) -> Result<CycleNormalForm, EngineError> {
     let n = g.n;
     let nodes = g.nodes();
-    let zero = vec![0.0; n * g.points()];
-    // v(0) and v*(0) span the right and left null spaces of M + I, M the monodromy matrix.
-    let mut mono = g.monodromy(n, &orb.a)?;
-    for c in 0..n {
-        mono[c + n * c] += 1.0;
-    }
-    let v0 = null_right(&mono, n, n, 1)?.swap_remove(0);
-    let w0 = null_left(&mono, n, n, 1)?.swap_remove(0);
-    let initial = |mat: &[Vec<f64>], w: Vec<f64>| {
-        g.solve(
-            n,
-            &Lin {
-                mat,
-                rhs: None,
-                col: None,
-                bc: Bc::Initial(w),
-                border: zero.clone(),
-                border_s: 1.0,
-                border_rhs: 0.0,
-            },
-        )
-    };
     let adj = minus_transpose(&orb.a, n);
-    let mut v = g.at_nodes(n, &initial(&orb.a, v0)?.0);
-    let mut vs = g.at_nodes(n, &initial(&adj, w0)?.0);
+    let mut v = g.at_nodes(n, &g.kernel(&orb.a, -1.0, [GOLDEN, SQRT_2])?);
+    let mut vs = g.at_nodes(n, &g.kernel(&adj, -1.0, [SQRT_2, GOLDEN])?);
     let norm: Vec<f64> = v.iter().map(|x| dot(x, x)).collect();
     let nv = g.integrate(&norm).sqrt();
     let overlap: Vec<f64> = (0..nodes).map(|q| dot(&vs[q], &v[q])).collect();
@@ -613,16 +648,16 @@ fn pd(
     v.iter_mut().flatten().for_each(|x| *x /= nv);
     vs.iter_mut().flatten().for_each(|x| *x *= nv / ov);
     // phi*: the periodic adjoint, with the column F and the border int <F, g> = 1.
-    let (phi, _) = g.solve(
+    let phi = g.solve(
         n,
         &Lin {
             mat: &adj,
             rhs: None,
-            col: Some(&orb.f),
-            bc: Bc::Periodic(1.0),
-            border: g.functional(n, &orb.f),
-            border_s: 0.0,
-            border_rhs: 1.0,
+            cols: &[&orb.f],
+            sigma: 1.0,
+            rows: &[g.functional(n, &orb.f)],
+            weight: 0.0,
+            first: 1.0,
         },
     )?;
     let phi = g.at_nodes(n, &phi);
@@ -631,16 +666,16 @@ fn pd(
         .collect::<Result<Vec<_>, _>>()?;
     let weighted: Vec<f64> = (0..nodes).map(|q| dot(&phi[q], &bvv[q])).collect();
     let alpha1 = 0.5 * g.integrate(&weighted);
-    let (h2, _) = g.solve(
+    let h2 = g.solve(
         n,
         &Lin {
             mat: &orb.a,
             rhs: Some(&bvv),
-            col: Some(&orb.f),
-            bc: Bc::Periodic(1.0),
-            border: g.functional(n, &phi),
-            border_s: 0.0,
-            border_rhs: 0.0,
+            cols: &[&orb.f],
+            sigma: 1.0,
+            rows: &[g.functional(n, &phi)],
+            weight: 0.0,
+            first: 0.0,
         },
     )?;
     let h2 = g.at_nodes(n, &h2);
@@ -736,57 +771,47 @@ fn ns(
     model: &mut dyn ModelEval,
     p: &[f64],
     orb: &Orbit,
+    kappa: Option<f64>,
 ) -> Result<CycleNormalForm, EngineError> {
     let (n, nn) = (g.n, 2 * g.n);
     let (nodes, pts) = (g.nodes(), g.points());
-    let mono = g.monodromy(n, &orb.a)?;
-    // The multiplier of the pair with the argument in (0, pi) that is closest to the unit
-    // circle.
-    let mu = eigenvalues(&mono, n)?
-        .into_iter()
-        .filter(|&(_, im)| im > 0.0)
-        .min_by(|a, b| {
-            (a.0.hypot(a.1) - 1.0)
-                .abs()
-                .total_cmp(&(b.0.hypot(b.1) - 1.0).abs())
-        })
-        .ok_or_else(|| EngineError::Singular("the monodromy matrix has no complex pair".into()))?;
-    let theta = mu.1.atan2(mu.0);
+    let theta = match kappa.filter(|k| k.abs() < 1.0) {
+        // An NS curve solves for cos theta, which holds where a multiplier is too large
+        // for the eigenvalues of the monodromy matrix to give the pair.
+        Some(k) => ((1.0 - k) * (1.0 + k)).sqrt().atan2(k),
+        None => {
+            // The multiplier of the pair with the argument in (0, pi) that is closest to
+            // the unit circle.
+            let mono = g.monodromy(n, &orb.a)?;
+            let mu = eigenvalues(&mono, n)?
+                .into_iter()
+                .filter(|&(_, im)| im > 0.0)
+                .min_by(|a, b| {
+                    (a.0.hypot(a.1) - 1.0)
+                        .abs()
+                        .total_cmp(&(b.0.hypot(b.1) - 1.0).abs())
+                })
+                .ok_or_else(|| {
+                    EngineError::Singular("the monodromy matrix has no complex pair".into())
+                })?;
+            mu.1.atan2(mu.0)
+        }
+    };
     if !(theta > 1e-6 && theta < PI - 1e-6) {
         return Err(EngineError::Singular(
             "the multiplier is too close to 1 or -1 (strong resonance R1 or R2)".into(),
         ));
     }
     let omega = theta / g.period;
-    // v(0) is the right eigenvector of the monodromy matrix for exp(i theta), and v*(0) the
-    // eigenvector of its transpose for exp(-i theta), as then <v*, v> is the complex
-    // pairing that stays constant along the orbit.
-    let v0 = eigvec(&mono, n, mu)?;
-    let mut mono_t = vec![0.0; n * n];
-    for c in 0..n {
-        for r in 0..n {
-            mono_t[r + n * c] = mono[c + n * r];
-        }
-    }
-    let w0 = eigvec(&mono_t, n, (mu.0, -mu.1))?;
-    let zero2 = vec![0.0; nn * pts];
-    let initial = |mat: &[Vec<f64>], w: &Cv| {
-        g.solve(
-            nn,
-            &Lin {
-                mat,
-                rhs: None,
-                col: None,
-                bc: Bc::Initial(join(w)),
-                border: zero2.clone(),
-                border_s: 1.0,
-                border_rhs: 0.0,
-            },
-        )
-    };
     let adj = minus_transpose(&orb.a, n);
-    let mut v = g.at_nodes(nn, &initial(&doubled(&orb.a, n, -omega), &v0)?.0);
-    let mut vs = g.at_nodes(nn, &initial(&doubled(&adj, n, -omega), &w0)?.0);
+    let mut v = g.at_nodes(
+        nn,
+        &g.kernel_complex(&doubled(&orb.a, n, -omega), [GOLDEN, SQRT_2])?,
+    );
+    let mut vs = g.at_nodes(
+        nn,
+        &g.kernel_complex(&doubled(&adj, n, -omega), [SQRT_2, GOLDEN])?,
+    );
     let norm: Vec<f64> = v.iter().map(|x| dot(x, x)).collect();
     let nv = g.integrate(&norm).sqrt();
     if !(nv.is_finite() && nv > 0.0) {
@@ -821,16 +846,16 @@ fn ns(
     let vsc: Vec<Cv> = vs.iter().map(|x| split(x)).collect();
     let vbar: Vec<Cv> = vc.iter().map(conj).collect();
     // phi*: the periodic adjoint, with the column F and the border int <F, g> = 1.
-    let (phi, _) = g.solve(
+    let phi = g.solve(
         n,
         &Lin {
             mat: &adj,
             rhs: None,
-            col: Some(&orb.f),
-            bc: Bc::Periodic(1.0),
-            border: g.functional(n, &orb.f),
-            border_s: 0.0,
-            border_rhs: 1.0,
+            cols: &[&orb.f],
+            sigma: 1.0,
+            rows: &[g.functional(n, &orb.f)],
+            weight: 0.0,
+            first: 1.0,
         },
     )?;
     let phi = g.at_nodes(n, &phi);
@@ -842,29 +867,31 @@ fn ns(
     }
     let weighted: Vec<f64> = (0..nodes).map(|q| dot(&phi[q], &b11[q])).collect();
     let alpha1 = g.integrate(&weighted);
-    let (h11, _) = g.solve(
+    let h11 = g.solve(
         n,
         &Lin {
             mat: &orb.a,
             rhs: Some(&b11),
-            col: Some(&orb.f),
-            bc: Bc::Periodic(1.0),
-            border: g.functional(n, &phi),
-            border_s: 0.0,
-            border_rhs: 0.0,
+            cols: &[&orb.f],
+            sigma: 1.0,
+            rows: &[g.functional(n, &phi)],
+            weight: 0.0,
+            first: 0.0,
         },
     )?;
     let h11 = g.at_nodes(n, &h11);
-    let (h20, _) = g.solve(
+    // h20 has no border: zero rows with weight 1 only set s = 0. Two of them give the shape
+    // of the kernel solves above, whose condenser and symbolic analysis this one reuses.
+    let h20 = g.solve(
         nn,
         &Lin {
             mat: &doubled(&orb.a, n, -2.0 * omega),
             rhs: Some(&b20),
-            col: None,
-            bc: Bc::Periodic(1.0),
-            border: zero2.clone(),
-            border_s: 1.0,
-            border_rhs: 0.0,
+            cols: &[],
+            sigma: 1.0,
+            rows: &[vec![0.0; nn * pts], vec![0.0; nn * pts]],
+            weight: 1.0,
+            first: 0.0,
         },
     )?;
     let h20 = g.at_nodes(nn, &h20);

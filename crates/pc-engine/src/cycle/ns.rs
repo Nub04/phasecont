@@ -31,11 +31,11 @@ use super::codim2::{
     NS_CURVE_LABELS, neutral_saddle_gap, nontrivial, ns_curve_label, ns_curve_scaled,
     ns_curve_tests,
 };
-use super::continuation::Scaled;
+use super::continuation::{Scaled, zero_amplitude_warning};
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
 use super::mesh;
 use super::normal::CycleBifurcation;
-use super::problem::{CycleProblem, Extra};
+use super::problem::{CycleProblem, ENDS_AT_ZERO, Extra};
 use crate::branch::{Branch, Options, Point};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
@@ -416,8 +416,10 @@ pub fn continue_ns_curve(
     p.outer.adapt_every = opts.mesh_adapt;
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
+    p.outer.set_modes(ENDS_AT_ZERO);
+    let mut p = Scaled::new(p, k, points);
     let mut branch = run_curve(
-        Scaled::new(p, k, points),
+        &mut p,
         x0,
         Some(1),
         jumps,
@@ -426,6 +428,7 @@ pub fn continue_ns_curve(
         cancel,
         on_point,
     )?;
+    zero_amplitude_warning(&mut branch, p.inner.outer.modes());
     neutral_saddle_warning(&mut branch);
     // A point ends with the period, a1 and kappa.
     rounding_warning(&mut branch, &start.params, &start.free, &[0, 2], opts);

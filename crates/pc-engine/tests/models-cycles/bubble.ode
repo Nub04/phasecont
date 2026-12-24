@@ -1,0 +1,6 @@
+# Cycles of radius r^2 = mu (1 - mu) between the Hopf points mu = 0 and mu = 1.
+par mu=0.3
+x'=(mu*(1-mu))*x-y-x*(x^2+y^2)
+y'=x+(mu*(1-mu))*y-y*(x^2+y^2)
+init x=0, y=0
+done
