@@ -97,69 +97,47 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
     report(&run, &state)
 }
 
+/// Most bytes of the JSON that are held before they go to stdout. A run that ended for lack of
+/// memory has no room for the whole text.
+const HELD: usize = 1 << 16;
+
+/// Points of a continuation branch that are copied out of the run at a time.
+const POINTS_AT_A_TIME: usize = 64;
+
+/// Sends `text` to stdout and empties it once it holds [`HELD`] bytes. The first write error is
+/// kept, and nothing is written after it.
+fn spill(text: &mut Vec<u8>, failed: &mut Option<std::io::Error>) {
+    if text.len() >= HELD {
+        if failed.is_none() {
+            *failed = std::io::stdout().lock().write_all(text).err();
+        }
+        text.clear();
+    }
+}
+
 /// Prints the branches and the special points and picks the exit code.
 ///
-/// The JSON is written straight into one buffer. A `serde_json::Value` per point would
-/// allocate eight map keys for each of the points, which takes longer than the run itself
-/// on a small model. The keys come out in alphabetical order, as `json!` printed them.
+/// The lines of stderr come first. The JSON is then written into a buffer that goes to stdout
+/// piece by piece. A `serde_json::Value` per point would allocate eight map keys for each of the
+/// points, which takes longer than the run itself on a small model. The keys come out in
+/// alphabetical order, as `json!` printed them.
 fn report(run: &Run, state: &RunState) -> ExitCode {
     let counts = run.poll().points;
     let mut err = String::new();
-    let mut text: Vec<u8> = Vec::with_capacity(1 << 16);
-    text.extend_from_slice(b"{\"branches\":[");
-    for (b, &n) in counts.iter().enumerate() {
-        if b > 0 {
-            text.push(b',');
-        }
-        text.push(b'{');
-        // A map EP or map curve run gives the k of F^k of each branch (SPEC 8y).
-        if let Some(k) = run.iterate(b) {
-            let _ = write!(text, "\"iterate\":{k},");
-        }
-        text.extend_from_slice(b"\"points\":[");
-        if let Some(stride) = run.row_stride(b) {
-            write_rows(&mut text, run, b, n, stride);
-        } else {
-            for (i, p) in run.points(b, 0, n).iter().enumerate() {
-                if i > 0 {
-                    text.push(b',');
-                }
-                write_point(&mut text, p);
-            }
-        }
-        let specials = run.specials(b);
-        let stop = run.stop(b);
+    for b in 0..counts.len() {
         let _ = writeln!(err, "branch {b}");
-        for s in &specials {
+        for s in &run.specials(b) {
             let _ = writeln!(err, "{}", special_line(s));
         }
-        let warnings = run.warnings(b);
-        for w in &warnings {
+        for w in &run.warnings(b) {
             let _ = writeln!(err, "branch {b} warning: {}", escaped(w));
         }
-        if let Some(StopReason::Error(e)) = &stop
+        if let Some(StopReason::Error(e)) = &run.stop(b)
             && *e != EngineError::Cancelled
         {
             let _ = writeln!(err, "branch {b} stopped: {}", escaped(&e.to_string()));
         }
-        // A panic leaves the placeholder stop on the branch it cut short.
-        let cut_short =
-            b + 1 == counts.len() && matches!(state, RunState::Panicked { .. } | RunState::Running);
-        let stop_text = if cut_short {
-            "error"
-        } else {
-            stop.as_ref().map_or("none", stop_name)
-        };
-        text.extend_from_slice(b"],\"specials\":");
-        let specials_json: Vec<Value> = specials.iter().map(special_json).collect();
-        let _ = serde_json::to_writer(&mut text, &specials_json);
-        text.extend_from_slice(b",\"stop\":");
-        let _ = serde_json::to_writer(&mut text, stop_text);
-        text.extend_from_slice(b",\"warnings\":");
-        let _ = serde_json::to_writer(&mut text, &warnings);
-        text.push(b'}');
     }
-    text.extend_from_slice(b"]}\n");
     let code = match state {
         RunState::Done => 0,
         RunState::Failed(e) => {
@@ -185,13 +163,73 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         }
     };
     to_stderr_lines(&err);
+    let mut text: Vec<u8> = Vec::with_capacity(2 * HELD);
+    let mut failed = None;
+    text.extend_from_slice(b"{\"branches\":[");
+    for (b, &n) in counts.iter().enumerate() {
+        if b > 0 {
+            text.push(b',');
+        }
+        text.push(b'{');
+        // A map EP or map curve run gives the k of F^k of each branch (SPEC 8y).
+        if let Some(k) = run.iterate(b) {
+            let _ = write!(text, "\"iterate\":{k},");
+        }
+        text.extend_from_slice(b"\"points\":[");
+        if let Some(stride) = run.row_stride(b) {
+            write_rows(&mut text, &mut failed, run, b, n, stride);
+        } else {
+            for start in (0..n).step_by(POINTS_AT_A_TIME) {
+                let block = run.points(b, start, POINTS_AT_A_TIME.min(n - start));
+                for (i, p) in block.iter().enumerate() {
+                    if start + i > 0 {
+                        text.push(b',');
+                    }
+                    write_point(&mut text, p);
+                    spill(&mut text, &mut failed);
+                }
+            }
+        }
+        let specials = run.specials(b);
+        let stop = run.stop(b);
+        let warnings = run.warnings(b);
+        // A panic leaves the placeholder stop on the branch it cut short.
+        let cut_short =
+            b + 1 == counts.len() && matches!(state, RunState::Panicked { .. } | RunState::Running);
+        let stop_text = if cut_short {
+            "error"
+        } else {
+            stop.as_ref().map_or("none", stop_name)
+        };
+        text.extend_from_slice(b"],\"specials\":");
+        let specials_json: Vec<Value> = specials.iter().map(special_json).collect();
+        let _ = serde_json::to_writer(&mut text, &specials_json);
+        text.extend_from_slice(b",\"stop\":");
+        let _ = serde_json::to_writer(&mut text, stop_text);
+        text.extend_from_slice(b",\"warnings\":");
+        let _ = serde_json::to_writer(&mut text, &warnings);
+        text.push(b'}');
+        spill(&mut text, &mut failed);
+    }
+    text.extend_from_slice(b"]}\n");
+    if let Some(e) = failed {
+        to_stderr(&format!("pc-cli: cannot write output: {e}\n"));
+        return ExitCode::from(1);
+    }
     out(&text, code)
 }
 
 /// The first `n` rows of the flat branch `b` of an IVP or ITER run (SPEC 8af-1) as point
 /// objects, with the keys of [`write_point`] less `h`. They are read a block at a time so the
 /// run is not copied whole.
-fn write_rows(text: &mut Vec<u8>, run: &Run, b: usize, n: usize, stride: usize) {
+fn write_rows(
+    text: &mut Vec<u8>,
+    failed: &mut Option<std::io::Error>,
+    run: &Run,
+    b: usize,
+    n: usize,
+    stride: usize,
+) {
     const BLOCK: usize = 4096;
     let mut buf = vec![0.0; BLOCK.min(n) * stride];
     let mut start = 0;
@@ -214,6 +252,7 @@ fn write_rows(text: &mut Vec<u8>, run: &Run, b: usize, n: usize, stride: usize) 
             );
             let _ = serde_json::to_writer(&mut *text, &row[1..]);
             text.push(b'}');
+            spill(text, failed);
         }
         if got < count {
             break;
