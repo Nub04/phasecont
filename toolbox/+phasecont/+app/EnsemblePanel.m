@@ -198,7 +198,7 @@ classdef EnsemblePanel < handle
                 what (1,1) string {mustBeMember(what, ["End states" "Trajectories"])}
             end
             obj.Ui.Show.Value = char(what);
-            obj.draw();
+            obj.showChanged();
         end
 
         function t = devices(obj)
@@ -728,6 +728,9 @@ classdef EnsemblePanel < handle
             if lab.SinglePrecision
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
+            if obj.noPaths()
+                text = text + " " + obj.NoPaths;
+            end
             obj.setStatus(text);
         end
 
@@ -773,6 +776,10 @@ classdef EnsemblePanel < handle
             else
                 S = size(res.States, 2);
                 M = res.Members;
+                if S < 2
+                    % The start and the end alone are no path.
+                    return
+                end
                 % One line: the start, the output times, then a break.
                 cols = cell(1, numel(idx));
                 for k = 1:numel(idx)
@@ -910,7 +917,7 @@ classdef EnsemblePanel < handle
                 "Output times after 0, evenly spread to T. Empty: the end time only");
             ui.Show = uidropdown(g, Items = {'End states', 'Trajectories'}, Value = 'End states', ...
                 Tag = "pc-ens-show", Tooltip = "What the plane shows", ...
-                ValueChangedFcn = @(~, ~) obj.guard(@() obj.draw()));
+                ValueChangedFcn = @(~, ~) obj.guard(@() obj.showChanged()));
             ui.Show.Layout.Row = 1;
             ui.Show.Layout.Column = [7 8];
             lbl(g, 2, 7, "Prec.");
