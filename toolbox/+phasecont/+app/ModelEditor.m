@@ -1405,11 +1405,16 @@ if ~isempty(regexp(line, "[,;]\s*(d\s*)?" + name + "(\s*'|\s*/\s*dt)\s*=", "once
     return
 end
 % rx with the parameter r and the variable x is meant as r*x.
-params = regexp(regexprep(par, '[%#].*$', ''), '[A-Za-z_]\w*(?=\s*=)', "match");
-params = string([params{:}]);
-states = regexp(lines, "^\s*(?:([A-Za-z_]\w*)'|d([A-Za-z_]\w*)\s*/\s*dt)\s*=", ...
-    "tokens", "once");
-states = string([states{:}]);
+params = regexp(strjoin(regexprep(par, '[%#].*$', ''), newline), ...
+    '[A-Za-z_]\w*(?=\s*=)', "match");
+states = strings(1, 0);
+for k = 1:numel(lines)
+    % One line at a time, and no group inside a group, whose text regexp
+    % does not return.
+    tok = regexp(lines(k), "^\s*([A-Za-z_]\w*)'\s*=|^\s*d([A-Za-z_]\w*)\s*/\s*dt\s*=", ...
+        "tokens", "once");
+    states = [states reshape(string(tok), 1, [])]; %#ok<AGROW>
+end
 for k = 1:strlength(name) - 1
     first = extractBefore(name, k + 1);
     rest = extractAfter(name, k);
