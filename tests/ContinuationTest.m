@@ -271,7 +271,7 @@ classdef ContinuationTest < matlab.unittest.TestCase
 
         function startErrors(testCase)
             m = testCase.model(testCase.Fold, "jit");
-            other = testCase.model(testCase.Fold, "jit");
+            other = testCase.model(replace(testCase.Fold, "a+x^2", "a+2*x^2"), "jit");
             eq = phasecont.equilibrium(m, -1);
             foreign = phasecont.equilibrium(other, -1);
             testCase.verifyError( ...

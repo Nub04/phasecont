@@ -54,7 +54,8 @@ classdef StartMessageTest < matlab.unittest.TestCase
     methods (Test)
         function aPointOfAnotherModelObjectSaysWhatToPass(testCase)
             m = testCase.fold();
-            other = testCase.fold();
+            other = testCase.model("x' = a + 2*x^2", Params = struct(a = -1), ...
+                Init = struct(x = -1));
             eq = phasecont.equilibrium(other, -1);
             testCase.verifyMessage(@() phasecont.continuation(m, eq, Free = "a"), ...
                 "phasecont:model:badStart", ["br.Model" "p.U" "p.P"]);

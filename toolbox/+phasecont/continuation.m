@@ -275,6 +275,10 @@ function br = continuation(m, start, options)
 %   from a Hopf point or a PD point leaves that point one way only:
 %   Direction is ignored there, and BR.Warnings says so when it is -1.
 %
+%   START may be a point or branch of M, or of a model with the same text
+%   and parameter names, as one that was built or loaded again. A
+%   Trajectory must be of M itself.
+%
 %   If START is a special point (any label except "EP"), the run does not
 %   report that point again at its first step.
 %
@@ -1088,7 +1092,7 @@ if isa(start, "phasecont.Point")
     if ~isscalar(start)
         startCountError(start);
     end
-    if ~isempty(start.Model) && start.Model ~= m
+    if otherModelObject(start.Model, m)
         otherModel("point", otherPoint());
     end
     u0 = start.U;
@@ -1168,13 +1172,25 @@ phasecont.internal.displayError("phasecont:model:badStart", ...
     "whole orbit, not a state. %s", withArticle(label), advice);
 end
 
+function tf = otherModelObject(a, m)
+% True when A, the model of a start point or branch, does not go with M: a
+% deleted model, another model text or other parameter names. A model built
+% or loaded again from the same text goes with M.
+tf = ~isempty(a) && a ~= m && ~(isvalid(a) && a.SourceSha256 == m.SourceSha256 ...
+    && isequal(a.Parameters, m.Parameters));
+end
+
 function otherModel(what, advice)
-% The error of a start WHAT that belongs to another Model object, with what
-% to pass instead. A model built or loaded again is a new object.
+% The error of a start WHAT that belongs to another model, with what to
+% pass instead.
+why = "Its model has another text or other parameter names, or was deleted.";
+if what == "trajectory"
+    why = "A model that was built or loaded again is a new object, also " ...
+        + "from the same text.";
+end
 phasecont.internal.displayError("phasecont:model:badStart", ...
-    "The start %s belongs to a different model. A model that was built " + ...
-    "or loaded again is a new object, also from the same text. Pass %s", ...
-    what, advice);
+    "The start %s belongs to a different model. %s Pass %s", ...
+    what, why, advice);
 end
 
 function advice = otherPoint()
@@ -1231,7 +1247,7 @@ if isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
             "An LC run starts from a Hopf point or a PD point, not from ""%s"".", ...
             start.Label);
     end
-    if ~isempty(start.Model) && start.Model ~= m
+    if otherModelObject(start.Model, m)
         otherModel("point", otherPoint());
     end
     if numel(start.P) ~= numel(m.Parameters)
@@ -1265,7 +1281,7 @@ if ~(isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ..
         "%s curve starts from %s point of an LC branch%s.", ...
         capitalized(withArticle(type)), withArticle(type), given);
 end
-if ~isempty(start.Model) && start.Model ~= m
+if otherModelObject(start.Model, m)
     otherModel("point", otherPoint());
 end
 if numel(start.P) ~= numel(m.Parameters)
@@ -1287,7 +1303,7 @@ if isa(start, "phasecont.Branch")
         error("phasecont:model:badStart", ...
             "A HOM curve starts from one LC Branch or from a struct with fields t, x and p.");
     end
-    if ~isempty(start.Model) && start.Model ~= m
+    if otherModelObject(start.Model, m)
         otherModel("branch", "br.Model of the branch as the model.");
     end
     i = options.Index;
