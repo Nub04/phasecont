@@ -183,6 +183,9 @@ pub(crate) const CROSSED: u8 = 4;
 /// `CycleProblem::modes`: the amplitude of the last accepted orbit is less than half of the
 /// largest one accepted. A branch that has not shrunk did not reach zero.
 pub(crate) const SHRUNK: u8 = 8;
+/// `CycleProblem::modes`: the right-hand side has a jump or a kink, where the determinant of
+/// a planar cycle by Liouville's formula is not accurate.
+pub(super) const ROUGH: u8 = 16;
 /// The multipliers of a point are used when one of them is within this of 1, the one
 /// multiplier whose value is known. A planar cycle needs it within `PLANAR_TOL`, and the
 /// other one this close, relative to max(1, D), to D, the determinant by Liouville's
@@ -936,6 +939,16 @@ impl<'a> CycleProblem<'a> {
         self.model.n()
     }
 
+    /// How far off 1 the trivial multiplier may be before the multipliers of the monodromy
+    /// matrix are not used.
+    pub(super) fn trivial_bound(&self) -> f64 {
+        if self.states() == 2 && self.modes & ROUGH == 0 {
+            PLANAR_TOL
+        } else {
+            MULTIPLIER_TOL
+        }
+    }
+
     fn keep_last(&mut self, u: &[f64]) {
         if self.modes & ENDS_AT_ZERO != 0 {
             self.last.clear();
@@ -960,7 +973,7 @@ impl<'a> CycleProblem<'a> {
         else {
             return Ok(Some(mono));
         };
-        let off = if n == 2 { PLANAR_TOL } else { MULTIPLIER_TOL };
+        let off = self.trivial_bound();
         let trusted = dist(&eigs[near]) <= off;
         let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
         // A determinant past the largest number stands for a multiplier that no product of

@@ -13,8 +13,8 @@ use super::codim2::nontrivial;
 use super::mesh;
 use super::normal;
 use super::problem::{
-    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, PLANAR_TOL,
-    SHRUNK, check_dims, side_of_one, trivial_error, try_zeros,
+    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, ROUGH, SHRUNK, check_dims,
+    side_of_one, trivial_error, try_zeros,
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
@@ -154,6 +154,7 @@ pub fn continue_cycle(
         CycleStart::Pd(s) => s.free,
     };
     let jumps = model.jumps(&[free]);
+    let rough = jumps != 0 || model.kinks(&[free]);
     let explain = |e| start_error(e, start, opts, jumps);
     // Only a failure to find the first orbit is one that the first step can cure.
     let advise = |e| match explain(e) {
@@ -175,7 +176,8 @@ pub fn continue_cycle(
     let (mut p, x0, tangent, run_opts) =
         first_orbit(model, start, opts, cancel, &mut early, &mut onset).map_err(advise)?;
     p.inner.adapt_every = opts.mesh_adapt;
-    p.inner.set_modes(ENDS_AT_ZERO | GATE);
+    p.inner
+        .set_modes(ENDS_AT_ZERO | GATE | (ROUGH * u8::from(rough)));
     let (k, s) = (p.k, p.s);
     let mut seen = |pt: &Point| {
         let mut q = pt.without_tangent();
@@ -202,7 +204,8 @@ pub fn continue_cycle(
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.inner.modes());
     let planar = p.inner.states() == 2;
-    gate_warnings(&mut branch, &p.inner.gated, planar, jumps);
+    let off = p.inner.trivial_bound();
+    gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -874,7 +877,13 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
 /// The warnings on what `GATE` changed: the points whose multipliers are not those of the
 /// monodromy matrix, and on a planar cycle the folds that the flat LPC test cannot place.
 /// `jumps` holds the jumping operations of the model (see the module `jumps`).
-fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool, jumps: u8) {
+fn gate_warnings(
+    branch: &mut Branch,
+    gated: &HashSet<(u64, u64)>,
+    planar: bool,
+    jumps: u8,
+    off: f64,
+) {
     let key = |pt: &Point| {
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
@@ -903,7 +912,6 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
                 count - none
             )
         };
-        let off = if planar { PLANAR_TOL } else { MULTIPLIER_TOL };
         let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
              multipliers (no trivial Floquet multiplier within {off} of 1)"
