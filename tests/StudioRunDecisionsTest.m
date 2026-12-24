@@ -120,6 +120,50 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- the Diagram button ----
+
+        function diagramTakes5000StepsWhenStepsIsEmpty(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            testCase.verifyEqual(testCase.option(r.BranchCalls{1}, "MaxSteps"), 5000);
+            testCase.verifyEqual(testCase.option(r.BranchCalls{2}, "MaxSteps"), 5000);
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-steps").Value), "");
+            testCase.verifySubstring(string(testCase.one(st, "pc-run-steps").Tooltip), "5000");
+            r.setSteps(7);
+            testCase.diagram(st);
+            testCase.verifyEqual(testCase.option(r.BranchCalls{end}, "MaxSteps"), 7);
+        end
+
+        function aSecondPressReplacesTheBranchesOfTheLast(testCase)
+            st = testCase.hopfDiagram();
+            testCase.verifyFalse(contains(st.Status, "Replaced"), st.Status);
+            testCase.diagram(st);
+            testCase.verifyNumElements(st.Runner.Branches, 2);
+            testCase.verifySubstring(st.Status, "Replaced the 2 branches of the last Diagram press.");
+        end
+
+        function branchesThatARunStartedFromStay(testCase)
+            st = testCase.hopfDiagram();
+            r = st.Runner;
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            r.setSteps(20);
+            testCase.runNow(st);
+            r.setSteps([]);
+            testCase.assertNumElements(r.Branches, 3);
+            testCase.diagram(st);
+            testCase.verifyNumElements(r.Branches, 5);
+        end
+
+        function savedBranchesStay(testCase)
+            st = testCase.hopfDiagram();
+            file = string(tempname) + ".pcsession.json";
+            testCase.addTeardown(@() delete(file));
+            st.saveSession(file);
+            testCase.diagram(st);
+            testCase.verifyNumElements(st.Runner.Branches, 4);
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)

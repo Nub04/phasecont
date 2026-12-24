@@ -126,6 +126,9 @@ classdef RunPanel < handle
         BranchRuns (1,:) double = zeros(1, 0)
         % The branch the diagram picked last, or 0.
         PickedBranch (1,1) double = 0
+        % The last press of the button Diagram: its parameter, the run
+        % numbers of its branches, and whether a run was started from one.
+        LastPress (1,1) struct = struct("Free", "", "Runs", zeros(1, 0), "Used", false)
         % The arguments of the last Run.continuation call, {m, seed, Name,
         % Value, ...}. phasecont.continuation(LastCall{:}) gives the same
         % branch bit for bit.
@@ -205,6 +208,17 @@ classdef RunPanel < handle
         % The limits [XLim YLim] that the last drawing set, so that a zoom or
         % pan of the user can be told from them.
         Padded = []
+        % The press of the button Diagram that goes: its parameter, the run
+        % numbers it made, those of the last press that its branches
+        % replace, and whether it took DiagramSteps; or [].
+        Pressing = []
+        % The run number of the diagram branch the seed was picked from, or 0.
+        SeedRun (1,1) double = 0
+        % A left button press on the diagram, the data point and the pointer
+        % position in pixels, or [].
+        Click = []
+        % The window that lists the warnings of the branches, or empty.
+        WarningFigure = []
     end
 
     properties (Constant, Hidden)
@@ -223,6 +237,9 @@ classdef RunPanel < handle
         StaleBit = uint8(1)
         PickBit = uint8(2)
         UnsavedBit = uint8(4)
+        % MaxSteps of a run of the button Diagram while Steps is empty
+        % (owner, 2026-12-23).
+        DiagramSteps = 5000
     end
 
     methods
@@ -539,6 +556,7 @@ classdef RunPanel < handle
                     "A run is going. Cancel it or wait for it to end.");
             end
             obj.Studio.requireIdle("run");
+            origin = obj.startOrigin();
             [m, startArg, args] = obj.startCall();
             if m.IsDelay && isempty(obj.Pending)
                 % Said here with the names of the boxes; the function names
@@ -555,6 +573,10 @@ classdef RunPanel < handle
                 end
             end
             run = phasecont.Run.continuation(m, startArg, args{:});
+            if any(obj.LastPress.Runs == origin)
+                % Something was started from the last Diagram: it stays.
+                obj.LastPress.Used = true;
+            end
             run.PullBudget = obj.PullBudget;
             obj.Current = run;
             obj.LastCall = run.Call;
@@ -586,6 +608,10 @@ classdef RunPanel < handle
             % Say so before the engine is asked: a timer tick can run inside
             % the cancel and end the run, and its status must come last.
             obj.Queue = [];
+            if ~isempty(obj.Pressing)
+                % A cancelled press replaces nothing.
+                obj.Pressing.Old = zeros(1, 0);
+            end
             run = obj.Current;
             obj.setStatus("Cancelling the run.");
             obj.Ui.Cancel.Enable = "off";
@@ -728,6 +754,7 @@ classdef RunPanel < handle
             obj.Pending = [];
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
+            obj.SeedRun = 0;
             obj.View = "branches";
             obj.DiagramFree = "";
             if ~isempty(list)
@@ -772,6 +799,7 @@ classdef RunPanel < handle
             obj.SeedIndex = 0;
             obj.Pending = [];
             obj.DiagramFree = "";
+            obj.SeedRun = 0;
             obj.refreshViews();
             obj.Studio.diagramChanged();
             obj.showSeed();
@@ -917,6 +945,8 @@ classdef RunPanel < handle
 
         function markSaved(obj)
             obj.Flags = bitand(obj.Flags, bitcmp(obj.UnsavedBit));
+            % Saved branches are not replaced by the next Diagram.
+            obj.LastPress.Runs = zeros(1, 0);
         end
 
         function noteSource(obj, file)
@@ -953,9 +983,12 @@ classdef RunPanel < handle
             % row). The Run tab shows the type and the free parameter of
             % what runs. From, To, Direction and Steps keep what they held:
             % the button passes its own bounds and direction to its two
-            % runs, and a number typed in Steps holds for both. Switch and
-            % More are emptied, so they take their defaults. cancel ends
-            % both runs.
+            % runs, and a number typed in Steps holds for both; without one
+            % each run takes up to DiagramSteps steps. Switch and More are
+            % emptied, so they take their defaults. cancel ends both runs.
+            % A second press for the same parameter replaces the branches of
+            % the last one when both its runs end and nothing was started
+            % from them and none of them is saved in a session.
             obj.requireIdle();
             obj.setSeed(pt);
             obj.setType("EP");
@@ -966,10 +999,17 @@ classdef RunPanel < handle
             % Before start: a short run can end inside it, when the timer
             % gets its first tick there.
             obj.Queue = [-1; bounds(:)];
+            old = zeros(1, 0);
+            if obj.LastPress.Free == name && ~obj.LastPress.Used
+                old = obj.LastPress.Runs;
+            end
+            obj.Pressing = struct("Free", name, "Runs", zeros(1, 0), "Old", old, ...
+                "Default", strtrim(string(obj.Ui.Steps.Value)) == "");
             try
                 obj.startWith(1, bounds);
             catch err
                 obj.Queue = [];
+                obj.Pressing = [];
                 rethrow(err);
             end
         end
@@ -1333,6 +1373,7 @@ classdef RunPanel < handle
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
+            obj.SeedRun = 0;
             obj.Pending = [];
             obj.Ui.State.Value = '';
             if hadPending
@@ -1483,6 +1524,46 @@ classdef RunPanel < handle
             % From, To, Direction and Steps as the boxes hold them.
             texts = strtrim([string(obj.Ui.From.Value), string(obj.Ui.To.Value), ...
                 string(obj.Ui.Direction.Value), string(obj.Ui.Steps.Value)]);
+        end
+
+        function k = startOrigin(obj)
+            % The run number of the diagram branch that the next run starts
+            % from, or 0.
+            k = 0;
+            if ~isempty(obj.Pending)
+                k = obj.Pending.Run;
+            elseif obj.SeedBranch > 0 && obj.SeedBranch <= numel(obj.BranchRuns)
+                k = obj.BranchRuns(obj.SeedBranch);
+            elseif strtrim(string(obj.Ui.State.Value)) == "" && ~isempty(obj.Seed)
+                k = obj.SeedRun;
+            end
+            if k == 0
+                k = NaN;
+            end
+        end
+
+        function note = endPress(obj, cancelled)
+            % A press of the button Diagram ended: the branches of the last
+            % press for the same parameter go, when nothing was started from
+            % them. NOTE says so, or is "".
+            note = "";
+            press = obj.Pressing;
+            obj.Pressing = [];
+            if isempty(press.Runs)
+                return
+            end
+            gone = ismember(obj.BranchRuns, press.Old);
+            n = nnz(gone);
+            if ~cancelled && n > 0
+                obj.Branches(gone) = [];
+                obj.BranchCalls(gone) = [];
+                obj.BranchRuns(gone) = [];
+                note = sprintf("Replaced the %d branches of the last Diagram press.", n);
+                if n == 1
+                    note = "Replaced the branch of the last Diagram press.";
+                end
+            end
+            obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
         end
 
         function checkSeed(obj)
@@ -1697,7 +1778,8 @@ classdef RunPanel < handle
             ui.To.Layout.Column = 6;
             lbl(g, 4, 1, "Steps");
             ui.Steps = uieditfield(g, "text", Tag = "pc-run-steps", Placeholder = "default", ...
-                Tooltip = "MaxSteps: most steps per branch");
+                Tooltip = sprintf("MaxSteps: most steps per branch. The button Diagram " ...
+                + "takes up to %d when this box is empty.", obj.DiagramSteps));
             ui.Steps.Layout.Row = 4;
             ui.Steps.Layout.Column = 2;
             lbl(g, 4, 3, "NTST");
@@ -1916,8 +1998,15 @@ classdef RunPanel < handle
             end
             if ~isempty(br)
                 obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
+                if ~isempty(obj.Pressing)
+                    obj.Pressing.Runs(end+1) = obj.RunCount;
+                end
             end
             obj.PickedBranch = 0;
+            replaced = "";
+            if ~isempty(obj.Pressing) && (isempty(obj.Queue) || state == "cancelled")
+                replaced = obj.endPress(state == "cancelled");
+            end
             if ~isempty(br) && phasecont.app.RunPanel.isCurveType(br(1).Type)
                 obj.View = obj.viewKeyFor(br(1).Free);
             else
@@ -1935,6 +2024,7 @@ classdef RunPanel < handle
             obj.refreshControls();
             obj.drawAll();
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + obj.summary(br, state, call));
+            text = strip(text + " " + replaced);
             obj.Earlier = "";
             obj.Took = "";
             obj.setStatus(text);
@@ -1949,13 +2039,17 @@ classdef RunPanel < handle
         end
 
         function startWith(obj, direction, bounds)
-            % One run of the button Diagram. Its direction and bounds are
-            % in the boxes only while start reads them.
-            boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction};
+            % One run of the button Diagram. Its direction, bounds and, with
+            % Steps empty, DiagramSteps are in the boxes only while start
+            % reads them.
+            boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps};
             kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
             obj.setDirection(direction);
             obj.setBounds(bounds);
+            if strtrim(string(obj.Ui.Steps.Value)) == ""
+                obj.setSteps(obj.DiagramSteps);
+            end
             obj.start();
         end
 
@@ -1974,6 +2068,12 @@ classdef RunPanel < handle
             obj.Queue = [];
             obj.Earlier = "";
             obj.Took = "";
+            if ~isempty(obj.Pressing)
+                % The branches that stand stay; the next press replaces them.
+                obj.LastPress = struct("Free", obj.Pressing.Free, ...
+                    "Runs", [obj.Pressing.Old, obj.Pressing.Runs], "Used", false);
+                obj.Pressing = [];
+            end
             if ~isempty(obj.Studio) && isvalid(obj.Studio)
                 obj.Studio.setBusy(false);
                 obj.refreshControls();
@@ -2001,6 +2101,9 @@ classdef RunPanel < handle
             end
             text = sprintf("%s run in %s from %s: %d points. Cancel stops it.", ...
                 obj.Type, strjoin(obj.freeNames(), ", "), from, points);
+            if ~isempty(obj.Pressing) && obj.Pressing.Default
+                text = text + sprintf(" Diagram takes up to %d steps each way.", obj.DiagramSteps);
+            end
             text = strip(obj.Took + " " + text);
         end
 
@@ -2746,6 +2849,7 @@ classdef RunPanel < handle
             elseif special
                 obj.clearStart();
                 obj.Seed = sp;
+                obj.SeedRun = obj.BranchRuns(hit.Branch);
                 if isscalar(br.Free) && ~phasecont.app.RunPanel.isCurveType(br.Type)
                     obj.setFreeFromBranch(br.Free);
                 end
@@ -2782,6 +2886,7 @@ classdef RunPanel < handle
                     "Model", obj.Model);
                 obj.clearStart();
                 obj.Seed = seed;
+                obj.SeedRun = obj.BranchRuns(hit.Branch);
                 obj.offerTypes(types);
                 obj.showSeed();
             end
