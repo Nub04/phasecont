@@ -473,5 +473,23 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
                 testCase.verifySubstring(string(testCase.one(st, "pc-color-line").Text), "run");
             end
         end
+
+        function theNamesOfTheTDViewDoNotStack(testCase)
+            [st, ~] = testCase.open(testCase.Line);
+            % The names are placed again when the axes have their size.
+            drawnow;
+            pause(1);
+            drawnow;
+            ax = testCase.one(st, "pc-td-axes");
+            names = findobj(ax, "Tag", "pc-td-name");
+            testCase.assertGreaterThan(numel(names), 10);
+            words = findobj(ax, "Tag", "pc-td-word");
+            % Reading Extent draws a hidden figure, which places the names
+            % again for the size that the axes have.
+            arrayfun(@(h) h.Extent, [names; words], UniformOutput = false);
+            drawnow;
+            testCase.verifyEqual(testCase.overlaps([names; words]), 0);
+            testCase.verifyTrue(any(arrayfun(@(t) logical(t.Visible), names)));
+        end
     end
 end

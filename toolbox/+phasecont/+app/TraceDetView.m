@@ -433,6 +433,12 @@ classdef TraceDetView < handle
                 end
                 [box, right] = obj.spot(at(k, :), strlength(obj.Names(k)), ...
                     area, used, [marks; words]);
+                if overlaps(box, [used; words])
+                    % No clear place is left, as on a line of equilibria:
+                    % the table still lists the point.
+                    obj.Texts(k).Visible = "off";
+                    continue
+                end
                 used(end+1, :) = box; %#ok<AGROW>
                 if right
                     x = box(1);
