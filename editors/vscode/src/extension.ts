@@ -16,6 +16,7 @@ let started: Promise<void> = Promise.resolve();
 /** Activation, restarts and deactivation take their turns on this chain. */
 let turns: Promise<void> = Promise.resolve();
 let output: vscode.LogOutputChannel | undefined;
+let fileEvents: vscode.FileSystemWatcher | undefined;
 
 function isFile(file: string): boolean {
   try {
@@ -76,6 +77,7 @@ function startClient(context: vscode.ExtensionContext): Promise<void> {
     // pc-lsp reads file: URIs only, so unsaved untitled buffers are skipped.
     documentSelector: [{ scheme: "file", language: "ode" }],
     outputChannel: output,
+    synchronize: { fileEvents },
   };
   const next = new LanguageClient(
     "phasecont",
@@ -119,6 +121,10 @@ export async function activate(
 ): Promise<void> {
   output = vscode.window.createOutputChannel("PhaseCont", { log: true });
   context.subscriptions.push(output);
+  // pc-lsp reads included files from disk, whatever their name, so it has to
+  // hear when one of them changes.
+  fileEvents = vscode.workspace.createFileSystemWatcher("**/*");
+  context.subscriptions.push(fileEvents);
 
   const restart = async (): Promise<void> => {
     let running = Promise.resolve();

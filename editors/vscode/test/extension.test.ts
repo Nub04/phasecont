@@ -121,3 +121,9 @@ test("a server that never starts does not block the next restart", async () => {
   const running = clients.filter((c) => c.state === "running");
   assert.equal(running.length, 1, "the restart after the hung one started");
 });
+
+test("the server is told about files that change on disk", async () => {
+  await extension.activate(context);
+  assert.deepEqual(watched, ["**/*"]);
+  assert.ok(lastOptions?.synchronize?.fileEvents);
+});
