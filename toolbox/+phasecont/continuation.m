@@ -27,6 +27,9 @@ function br = continuation(m, start, options)
 %   holds [a b] at each point and the codim-2 points (CP, BT, ZH for "LP";
 %   GH, BT, ZH, HH for "H") are in C.Specials. Detect, Switch and Var apply
 %   to equilibrium runs only.
+%   On a Hopf curve of an ODE the "BT" column of C.Codim2 is kappa, the
+%   square of the frequency: past a BT point it is below 0, and there the
+%   curve follows neutral saddles, not Hopf points.
 %
 %   LC = phasecont.continuation(M, START, Type = "LC", Free = "r", NTST = 40,
 %   NCOL = 4) follows the limit cycles that start at START, either a Hopf

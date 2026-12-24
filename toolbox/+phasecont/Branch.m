@@ -79,6 +79,9 @@ classdef Branch < handle
     %                ["LPPD" "LPNS" "CP" "R1"] for "LP" of a map, ["LPPD"
     %                "PDNS" "GPD" "R2"] for "PD" of a map and ["R1" "R2" "R3"
     %                "R4" "LPNS" "PDNS" "NSNS" "CH"] for "NS" of a map
+    %                On an ODE "H" curve the "BT" column is kappa, the square
+    %                of the frequency; where it is below 0 the point is a
+    %                neutral saddle, not a Hopf point.
     %   Period       period of the orbit at each point, N-by-1 (cycles
     %                only); for "HOM", the fixed truncation time T
     %   X0           the saddle at each point, N-by-n ("HOM" only)
