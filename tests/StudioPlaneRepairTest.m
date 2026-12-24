@@ -444,5 +444,26 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             p.dragParameter("a", 0, true);
             testCase.verifyTrue(endsWith(p.Status, "Equilibria in the window: 1 before, 3 now."), p.Status);
         end
+
+        % ---- the T-D view ----
+
+        function aClickInTheTraceDeterminantViewPicksThePoint(testCase)
+            [st, p] = testCase.open("x'=x-x^3" + newline + "y'=-y" + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 3);
+            marks = findobj(st.Figure, "Tag", "pc-td-point", "-and", "Visible", "on");
+            testCase.assertNumElements(marks, 3);
+            h = marks([marks.UserData] == 2);
+            testCase.verifyEqual(string(h.HitTest), "on");
+            testCase.verifyNotEqual(string(h.PickableParts), "none");
+            testCase.assertNotEmpty(h.ButtonDownFcn);
+            h.ButtonDownFcn(h, struct());
+            testCase.verifyEqual(p.SelectedIndex, 2);
+            testCase.verifySubstring(p.Status, "Point 2 of 3");
+            tbl = testCase.one(st, "pc-td-table");
+            testCase.assertNotEmpty(tbl.CellSelectionCallback);
+            tbl.CellSelectionCallback(tbl, struct("Indices", [3 2]));
+            testCase.verifyEqual(p.SelectedIndex, 3);
+        end
     end
 end

@@ -28,6 +28,12 @@ classdef TraceDetView < handle
         Grid
     end
 
+    properties (Hidden)
+        % Called with the number of a point of the last show when its mark
+        % or its table row is clicked, or empty.
+        Picked = []
+    end
+
     properties (Access = private)
         Note
         Axes = []
@@ -165,7 +171,8 @@ classdef TraceDetView < handle
             obj.Axes = ax;
             tbl = uitable(obj.Grid, ColumnName = {'Point', 'T', 'D', 'T^2-4D'}, ...
                 RowName = {}, ColumnWidth = {obj.NameWidth, '5x', '5x', '8x'}, ...
-                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 10);
+                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 10, ...
+                CellSelectionCallback = @(~, ev) obj.pickRow(ev));
             tbl.Layout.Row = 3;
             tbl.Layout.Column = 1;
             addStyle(tbl, uistyle(HorizontalAlignment = "right"), "column", 2:4);
@@ -285,6 +292,25 @@ classdef TraceDetView < handle
             set(obj.Words(numel(spots)+1:end), Visible = "off");
         end
 
+        function pickMark(obj, src)
+            % Only a plain left click picks.
+            if string(ancestor(src, "figure").SelectionType) == "normal"
+                obj.pick(src.UserData);
+            end
+        end
+
+        function pickRow(obj, ev)
+            if ~isempty(ev.Indices)
+                obj.pick(ev.Indices(1, 1));
+            end
+        end
+
+        function pick(obj, k)
+            if ~isempty(obj.Picked)
+                obj.Picked(k);
+            end
+        end
+
         function fillTable(obj)
             c = obj.Results;
             n = numel(c);
@@ -334,7 +360,8 @@ classdef TraceDetView < handle
                 if numel(obj.Markers) < k
                     obj.Markers(k) = line(ax, 0, 0, LineStyle = "none", ...
                         Marker = "o", MarkerSize = 7, LineWidth = 1.2, ...
-                        Tag = "pc-td-point", UserData = k, HitTest = "off");
+                        Tag = "pc-td-point", UserData = k, ...
+                        ButtonDownFcn = @(src, ~) obj.pickMark(src));
                 end
                 if ~has(k)
                     obj.Markers(k).Visible = "off";

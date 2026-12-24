@@ -2502,6 +2502,9 @@ classdef PhasePlane < handle
                 view_.showNote(why);
             else
                 names = app.pointNames(numel(c));
+                % A click in the view is a click on the row of the Points
+                % list; OK gives the row of each point shown.
+                view_.Picked = @(k) app.guard(@() app.onPointRow(struct("Indices", [ok(k) 1])));
                 view_.show(names(ok), [c{ok}], app.Model.IsMap);
             end
         end
