@@ -405,6 +405,9 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "'auto','cpu','cuda','opencl','metal'");
             testCase.verifySubstring(text, "'double','single'");
             testCase.verifySubstring(text, "'jit','fallback','aot'");
+            testCase.verifySubstring(text, ...
+                "'cramer','adjugate','inverse','gaussjordan'");
+            testCase.verifySubstring(text, "'adjugate','gaussjordan'}");
         end
 
     end
@@ -481,8 +484,12 @@ for name = publicNames(toolbox)
         else
             list = strings(1, 0);
         end
-        % A name that the function refuses with a hint is not offered.
-        if tok(1) ~= "MaxStep" && ~any(list == tok(1))
+        % A name that the function refuses with a hint is not offered, nor
+        % one that only the toolbox itself passes: Studio takes the window
+        % of a panel, Record the run of a point, Source a text for a model.
+        inner = any(tok(1) == ["MaxStep" "Studio" "Record"]) ...
+            || (tok(1) == "Source" && current == "phasecont.Model");
+        if ~inner && ~any(list == tok(1))
             map(key) = [list tok(1)];
         end
     end

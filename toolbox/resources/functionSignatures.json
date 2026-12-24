@@ -136,8 +136,7 @@
   ]},
   "phasecont.Model": {"inputs": [
     {"name": "file", "kind": "required", "type": "file"},
-    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"},
-    {"name": "Source", "kind": "namevalue"}
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
   ]},
   "phasecont.Model.fromSource": {"inputs": [
     {"name": "text", "kind": "required"},
@@ -183,7 +182,6 @@
     {"name": "Index", "kind": "namevalue"},
     {"name": "Data", "kind": "namevalue", "type": "choices={'inline','external'}"},
     {"name": "Model", "kind": "namevalue"},
-    {"name": "Record", "kind": "namevalue"},
     {"name": "Iterate", "kind": "namevalue"}
   ]},
   "phasecont.Point.classify": {"inputs": [
@@ -220,7 +218,7 @@
   ]},
   "phasecont.ee.inverse": {"inputs": [
     {"name": "A", "kind": "required"},
-    {"name": "Method", "kind": "namevalue"},
+    {"name": "Method", "kind": "namevalue", "type": "choices={'adjugate','gaussjordan'}"},
     {"name": "Tol", "kind": "namevalue"}
   ]},
   "phasecont.ee.jstr": {"inputs": [
@@ -230,7 +228,7 @@
   "phasecont.ee.solve": {"inputs": [
     {"name": "A", "kind": "required"},
     {"name": "b", "kind": "required"},
-    {"name": "Method", "kind": "namevalue"},
+    {"name": "Method", "kind": "namevalue", "type": "choices={'cramer','adjugate','inverse','gaussjordan'}"},
     {"name": "Tol", "kind": "namevalue"}
   ]},
   "phasecont.latex.build": {"inputs": [
@@ -283,14 +281,12 @@
   "phasecont.app.PhasePlane": {"inputs": [
     {"name": "source", "kind": "required"},
     {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
-    {"name": "Studio", "kind": "namevalue"},
     {"name": "Coordinates", "kind": "namevalue", "type": "choices={'euclidean','polar','cylindrical','spherical'}"},
     {"name": "Convention", "kind": "namevalue", "type": "choices={'math','iso'}"},
     {"name": "Grid", "kind": "namevalue", "type": "choices={'none','polar','cylindrical','spherical'}"}
   ]},
   "phasecont.app.ModelEditor": {"inputs": [
-    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
-    {"name": "Studio", "kind": "namevalue"}
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"}
   ]},
   "phasecont.app.ModelEditor.setTable": {"inputs": [
     {"name": "app", "kind": "required", "type": "phasecont.app.ModelEditor"},
@@ -313,8 +309,7 @@
     {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
     {"name": "Executable", "kind": "namevalue"},
     {"name": "Timeout", "kind": "namevalue"},
-    {"name": "Opener", "kind": "namevalue"},
-    {"name": "Studio", "kind": "namevalue"}
+    {"name": "Opener", "kind": "namevalue"}
   ]},
   "phasecont.app.LatexStudio.insertFigure": {"inputs": [
     {"name": "app", "kind": "required", "type": "phasecont.app.LatexStudio"},
