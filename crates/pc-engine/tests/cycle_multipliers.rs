@@ -350,3 +350,35 @@ fn a_determinant_that_is_not_finite_is_said_to_give_no_multipliers() {
         "{none}: {w}"
     );
 }
+
+/// The determinant of a fast repeller is exp(4 pi k a). Where that is not a finite number,
+/// the trivial multiplier alone does not show that the other one is right: it was reported
+/// as 66 where it is exp(15000).
+#[test]
+fn a_determinant_past_the_largest_number_gives_no_multiplier() {
+    let mut m = model("fast_repeller");
+    let b = hopf(
+        0,
+        &[0.0, 3000.0],
+        &[0.0, 0.0],
+        40,
+        (-0.1, 0.5),
+        0.05,
+        100,
+        m.as_mut(),
+    );
+    let exact = |a: f64| 4.0 * std::f64::consts::PI * 3000.0 * a;
+    let mut past = 0;
+    for p in &b.points {
+        past += usize::from(exact(p.alpha) > 710.0);
+        let big = p.eigenvalues.iter().fold(0.0_f64, |v, e| v.max(e.0));
+        assert!(
+            p.eigenvalues.is_empty()
+                || (big.ln() - exact(p.alpha)).abs() < 0.1 * exact(p.alpha) + 0.1,
+            "a = {}: {:?}",
+            p.alpha,
+            p.eigenvalues
+        );
+    }
+    assert!(past > 5, "{past}");
+}

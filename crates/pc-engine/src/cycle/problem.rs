@@ -982,11 +982,15 @@ impl<'a> CycleProblem<'a> {
         let off = if n == 2 { PLANAR_TOL } else { MULTIPLIER_TOL };
         let trusted = dist(&eigs[near]) <= off;
         let det = if n == 2 { self.trace_det(x)? } else { f64::NAN };
+        // A determinant past the largest number stands for a multiplier that no product of
+        // blocks holds.
         let trusted = trusted
-            && !(n == 2 && det.is_finite() && {
-                let mu = eigs[1 - near];
-                (mu.0 - det).hypot(mu.1) > MULTIPLIER_TOL * det.abs().max(1.0)
-            });
+            && (n != 2
+                || det.is_finite() && {
+                    let mu = eigs[1 - near];
+                    let off = (mu.0 - det).hypot(mu.1);
+                    off <= MULTIPLIER_TOL * det.abs().max(1.0)
+                });
         if trusted {
             return Ok(Some(mono));
         }

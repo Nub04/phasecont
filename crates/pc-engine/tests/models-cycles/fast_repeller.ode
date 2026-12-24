@@ -1,0 +1,6 @@
+# A circle of radius sqrt(a) that repels so fast that its multiplier exp(4 pi k a)
+# is past what an f64 holds
+par a=0, k=3000
+x'=-y+k*x*(x^2+y^2-a)
+y'=x+k*y*(x^2+y^2-a)
+done
