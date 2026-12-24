@@ -1,0 +1,154 @@
+classdef StudioFirstPressTest < matlab.unittest.TestCase
+    % The opening window, the first press, the session settings of the plane
+    % and one-variable delay models (release 1.1.1).
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            here = fileparts(mfilename("fullpath"));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(here, "..", "toolbox")));
+        end
+    end
+
+    methods (TestMethodSetup)
+        function temporaryFolder(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = t.Folder;
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = window(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function [p, st] = opened(testCase, text)
+            % The opening picture of a model that the user typed or opened.
+            st = testCase.window();
+            p = st.openEdited(testCase.model(text), true);
+        end
+
+        function [p, st] = shown(testCase, text)
+            % The window of openModel, which draws no run.
+            st = testCase.window();
+            st.openModel(testCase.model(text));
+            p = st.Plane;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function enter(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            if ~isempty(f.ValueChangedFcn)
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function choose(testCase, st, title)
+            tabs = testCase.one(st, "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == title);
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+        end
+
+        function r = runs(~, p)
+            r = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+        end
+
+        function f = file(testCase, name)
+            f = string(fullfile(testCase.Temp, name + ".pcsession.json"));
+        end
+
+        function part = inside(testCase, p, tr, columns)
+            % The part of the rows of the run TR that the window holds.
+            w = p.Window;
+            X = tr.X(:, columns);
+            ok = X(:, 1) >= w(1) & X(:, 1) <= w(2);
+            if numel(columns) > 1
+                ok = ok & X(:, 2) >= w(3) & X(:, 2) <= w(4);
+            end
+            part = nnz(ok) / numel(ok);
+            testCase.assertNotEmpty(ok);
+        end
+    end
+
+    methods (Test)
+        % ---- the step of a model that uses t ----
+
+        function aShortPulseIsNotSteppedOverByARunOfThePlane(testCase)
+            m = testCase.model("par on=20" + newline + "v'=-v+heav(t-on)*heav(on+1-t)" + newline ...
+                + "init v=0" + newline + "done" + newline);
+            p = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            p.setT(1000);
+            top = zeros(1, 20);
+            onsets = 40.3 + (0:19) * 47.37;
+            for k = 1:20
+                p.setParameter("on", onsets(k));
+                tr = p.clickAt(0, 0);
+                top(k) = max(tr.X(:, 1));
+            end
+            testCase.verifyEqual(top, repmat(1 - exp(-1), 1, 20), AbsTol = 1e-3);
+        end
+
+        function aPulseFiresTheNeuronAtEveryStartTime(testCase)
+            m = testCase.model("par on=200" + newline ...
+                + "v'=v-v^3/3-w+1.5*heav(t-on)*heav(on+2-t)" + newline ...
+                + "w'=0.08*(v+0.7-0.8*w)" + newline ...
+                + "init v=-1.19940803524,w=-0.62426004405" + newline + "done" + newline);
+            p = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            p.setT(1000);
+            top = zeros(1, 20);
+            onsets = 40.3 + (0:19) * 47.37;
+            for k = 1:20
+                p.setParameter("on", onsets(k));
+                tr = p.clickAt(-1.19940803524, -0.62426004405);
+                top(k) = max(tr.X(:, 1));
+            end
+            testCase.verifyGreaterThan(min(top), 2);
+        end
+
+        function aChangeOfTKeepsTheSmallStepOfAForcedModel(testCase)
+            m = testCase.model("x'=-x+sin(t)" + newline + "y'=-y" + newline + "done" + newline);
+            p = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            p.setT(40);
+            p.clickAt(1, 1);
+            p.editT(400);
+            r = testCase.runs(p);
+            testCase.verifyLessThanOrEqual(max(diff(r{end}.T)), 400 / 2000 * (1 + 1e-9));
+        end
+
+        function aModelWithoutTKeepsTheStepOfTOver500(testCase)
+            m = testCase.model("x'=-x" + newline + "y'=-y" + newline + "done" + newline);
+            p = phasecont.app.PhasePlane(m, Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            tr = p.clickAt(1, 1);
+            step = max(diff(tr.T));
+            testCase.verifyLessThanOrEqual(step, 20 / 500 * (1 + 1e-9));
+            testCase.verifyGreaterThan(step, 20 / 2000 * 1.5);
+        end
+
+    end
+end

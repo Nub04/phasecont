@@ -37,7 +37,8 @@ classdef PhasePlane < handle
     %                 note says so. On a map the note names dt, bound,
     %                 bounds and any meth that does not start with d.
     % The view range only changes the display. Each integration uses
-    % Hmax = T/500 so the drawn lines stay smooth.
+    % Hmax = T/500 so the drawn lines stay smooth, and T/2000 for a model
+    % that uses t, so that a short pulse is not stepped over.
     %
     % A model that uses t integrates with t running from 0 to T (Forward),
     % 0 to -T (Backward) or both. Branches loaded from a
@@ -371,7 +372,10 @@ classdef PhasePlane < handle
         % and line styles, on the plane and in the line under it.
         NullclineColors = [0.85 0.33 0.10; 0.00 0.45 0.74]
         NullclineStyles = ["-" "--"]
+        % The largest step of a run is T over this; the second for a model
+        % that uses t.
         HmaxDivisor = 500
+        HmaxDivisorForced = 2000
         CobwebSamples = 401
         MaxIterates = 1e6
         % Pixel height of the status area: room for the longest click status
@@ -1402,7 +1406,7 @@ classdef PhasePlane < handle
             limit = app.stepArgs();
             for k = 1:numel(spans)
                 runs{k} = phasecont.simulate(app.Model, x0, spans{k}, limit{:}, ...
-                    Params = app.Params, Hmax = T / app.HmaxDivisor);
+                    Params = app.Params, Hmax = app.largestStep(T));
             end
             tr = [runs{:}];
         end
@@ -2111,6 +2115,15 @@ classdef PhasePlane < handle
                 stops = unique(stops, "stable");
             end
             app.setStatus(msg + strjoin(stops, ""));
+        end
+
+        function h = largestStep(app, len)
+            % The Hmax of a run over the time LEN.
+            if app.Model.Autonomous
+                h = len / app.HmaxDivisor;
+            else
+                h = len / app.HmaxDivisorForced;
+            end
         end
 
         function n = stepLimit(app)
@@ -6592,7 +6605,7 @@ classdef PhasePlane < handle
             else
                 limit = app.stepArgs();
                 new = phasecont.simulate(m, x0, old.TSpan(1) + [0 sign(diff(old.TSpan)) * len], limit{:}, ...
-                    Params = app.Params, Hmax = len / app.HmaxDivisor);
+                    Params = app.Params, Hmax = app.largestStep(len));
             end
         end
 
