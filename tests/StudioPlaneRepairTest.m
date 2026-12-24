@@ -664,5 +664,23 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(strjoin(p.Notes, newline), ...
                 "The model sets @ dt, meth, njmp, t0, trans.");
         end
+
+        function aSessionSettingThatIsNotTextIsLeftOut(testCase)
+            file = fullfile(testCase.Temp, "odd.pcsession.json");
+            save(phasecont.Session(testCase.model(testCase.Sinks), {}), file);
+            plain = string(fileread(file));
+            for bad = ["{""coordinates"":{""a"":1}}" "{""coordinates"":[""a"",""b""]}" ...
+                    "{""grid"":{""a"":1},""convention"":7}"]
+                f = fopen(file, "w");
+                fwrite(f, char(regexprep(plain, "^\s*\{", "{""app"":" + bad + ",", "once")));
+                fclose(f);
+                st = testCase.open(testCase.Decay);
+                st.openSession(file);
+                testCase.verifyEqual(st.Plane.Model.Variables(:).', ["x" "y"]);
+                testCase.verifyEqual(st.Plane.Coordinates, "euclidean");
+                testCase.verifySubstring(strjoin(st.Plane.Notes, newline), "is not text", bad);
+                testCase.verifyNotEmpty(st.Plane.AutoEquilibria);
+            end
+        end
     end
 end

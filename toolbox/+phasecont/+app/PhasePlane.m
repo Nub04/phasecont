@@ -3013,7 +3013,13 @@ classdef PhasePlane < handle
             % Take the "app" object of a session file. A field that does not
             % fit this model is left out with a note.
             vars = app.Model.Variables;
-            text = @(key) string(getfield_(f, key, ""));
+            % A session edited by hand can hold anything here.
+            text = @(key) textField(f, key);
+            for key = ["coordinates" "convention" "grid" "x" "y" "z"]
+                if ~isempty(getfield_(f, key, [])) && ~isTextField(getfield_(f, key, []))
+                    app.Notes(end+1, 1) = "The session's " + key + " setting is not text and was left out.";
+                end
+            end
             sys = text("coordinates");
             if sys == ""
                 sys = "euclidean";
@@ -3078,7 +3084,7 @@ classdef PhasePlane < handle
             % (F). The axes come first, since a window belongs to a pair, and
             % one that does not fit this model is left out with a note; none
             % stops the file from opening. The z axis is not one of them.
-            plain = any(string(getfield_(f, "coordinates", "")) == ["" "euclidean"]);
+            plain = any(textField(f, "coordinates") == ["" "euclidean"]);
             bad = strings(1, 0);
             for key = ["x" "window" "T" "direction" "field" "nullclines" "parameters" "slice"]
                 if ~isfield(f, key)
@@ -6767,6 +6773,22 @@ if isfield(s, key)
     v = s.(key);
 else
     v = default;
+end
+end
+
+function tf = isTextField(v)
+% A value of a session file that names something: a char row or one string.
+tf = (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v));
+end
+
+function v = textField(s, key)
+% The text of the field KEY of S, or "" when it has none or holds something
+% else.
+v = getfield_(s, key, "");
+if isTextField(v)
+    v = string(v);
+else
+    v = "";
 end
 end
 
