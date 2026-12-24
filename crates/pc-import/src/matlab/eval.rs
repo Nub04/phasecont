@@ -155,6 +155,33 @@ impl Sc {
     }
 }
 
+/// Whether one of the two values sets an element of a `zeros` vector that the other leaves.
+fn one_way_element(a: &V, b: &V) -> bool {
+    match (a, b) {
+        (V::S(x), V::S(y)) => x.un != y.un,
+        (V::Vec(x, rx), V::Vec(y, ry)) => {
+            x.len() == y.len() && rx == ry && x.iter().zip(y).any(|(p, q)| p.un != q.un)
+        }
+        _ => false,
+    }
+}
+
+/// The refusal for such an element of `name`; `at_if` is where the ways part, when known.
+fn one_way_text(name: &str, at_if: Option<(u32, u32)>) -> String {
+    let what = if name == "the output" {
+        name.to_string()
+    } else {
+        format!("`{name}`")
+    };
+    let of = at_if.map_or_else(String::new, |(line, col)| {
+        format!(" of the `if` at line {line}, column {col}")
+    });
+    format!(
+        "an element of {what} is assigned on one path only{of}; give every way the full value, \
+         for example the literal `[0;0]`, before each `return`"
+    )
+}
+
 /// Why a variable has no value on some way and, for an output, the value it has on the ways
 /// that set it.
 #[derive(Debug)]
@@ -3522,7 +3549,8 @@ impl<'a> Interp<'a> {
             } else {
                 second.at
             };
-            outs.push(self.combine(f, at, &first.flag, pos, a, b)?);
+            let name = &f.outs[outs.len()];
+            outs.push(self.combine(f, at, &first.flag, pos, name, a, b)?);
         }
         Ok(Ret {
             flag,
@@ -3580,7 +3608,8 @@ impl<'a> Interp<'a> {
                     .map_err(|er| self.locate(f, at, er))?;
                 let mut outs = Vec::new();
                 for (a, b) in t.outs.iter().zip(&e.outs) {
-                    outs.push(self.combine(f, at, c, pos, a, b)?);
+                    let name = &f.outs[outs.len()];
+                    outs.push(self.combine(f, at, c, pos, name, a, b)?);
                 }
                 Some(Ret {
                     flag,
@@ -3593,12 +3622,14 @@ impl<'a> Interp<'a> {
 
     /// One output where `c` holds (`a`) and where it does not (`b`). `pos` is the `if` behind a
     /// way on which the output is not set.
+    #[allow(clippy::too_many_arguments)]
     fn combine(
         &mut self,
         f: &Frame,
         at: usize,
         c: &Expr,
         pos: (u32, u32),
+        name: &str,
         a: &Out,
         b: &Out,
     ) -> Result<Out> {
@@ -3645,6 +3676,10 @@ impl<'a> Interp<'a> {
                 let part = match (&x.node, &y.node) {
                     // Two plain values are selected at once, as before.
                     (PNode::Is(p), PNode::Is(q)) if *fx && *fy => {
+                        if one_way_element(p, q) {
+                            let msg = one_way_text(name, Some(pos));
+                            return Err(self.e(f, at, Kind::Mismatch, msg));
+                        }
                         Some(Part::is(self.select_value(f, at, c, p, q)?))
                     }
                     _ => Part::sel(c, x, y, false),
@@ -3697,8 +3732,8 @@ impl<'a> Interp<'a> {
     ) -> Result<Vec<std::result::Result<V, Option<Rc<Dead>>>>> {
         let mut outs = out_values(&f.env, &f.outs);
         if let Some(r) = f.ret.take() {
-            for (now, early) in outs.iter_mut().zip(&r.outs) {
-                *now = self.combine(f, at, &r.flag, r.at, early, now)?;
+            for ((now, early), name) in outs.iter_mut().zip(&r.outs).zip(&f.outs) {
+                *now = self.combine(f, at, &r.flag, r.at, name, early, now)?;
             }
         }
         let mut done = Vec::with_capacity(outs.len());
@@ -3787,6 +3822,9 @@ impl<'a> Interp<'a> {
                 }
             }
         }
+        if one_way_element(&x, &y) {
+            return Err(self.e(f, at, Kind::Mismatch, one_way_text(name, None)));
+        }
         let v = match self.select_value(f, at, c, &x, &y)? {
             V::S(s) => V::S(self.shorten(f, at, name, s)?),
             V::Vec(e, row) => {
@@ -3833,8 +3871,8 @@ impl<'a> Interp<'a> {
                 at,
                 Kind::Mismatch,
                 "the outputs differ in size or kind between the paths of the function; give the \
-                 output the same size and orientation on every way, for example with \
-                 `zeros(n,1)` before the first `if`",
+                 output the same size and orientation on every way: the full value, for example \
+                 the literal `[0;0]`, before each `return`",
             )),
         }
     }
@@ -3849,12 +3887,7 @@ impl<'a> Interp<'a> {
         y: &Sc,
     ) -> Result<Sc> {
         if x.un != y.un {
-            return Err(self.e(
-                f,
-                at,
-                Kind::Mismatch,
-                "a vector element is assigned on one path only",
-            ));
+            return Err(self.e(f, at, Kind::Mismatch, one_way_text("the output", None)));
         }
         if x.e == y.e {
             return Ok(Sc {

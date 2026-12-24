@@ -882,3 +882,55 @@ fn p57_a_wrong_length_behind_an_if_that_can_leave_it_unset_still_loads() {
     let imp = import(&t, 2).unwrap();
     assert!(imp.ode.contains("x1'=x2\nx2'=(-x1)\n"), "{}", imp.ode);
 }
+
+/// An element of a `zeros` vector that only one way sets. The message names the output and the
+/// `if`, and the remedy it gives loads.
+#[test]
+fn p60_the_advice_for_an_element_of_one_way_loads() {
+    let rest = "dx = [x(2); -x(1)];";
+    for body in [
+        format!("dx = zeros(2,1);\nif x(1) > 0\n return\nend\n{rest}"),
+        "dx = zeros(2,1);\nif x(1) > 0\n return\nend\ndx(1) = x(2);\ndx(2) = -x(1);".to_string(),
+        format!("if x(1) > 0\n dx = zeros(2,1);\n return\nend\n{rest}"),
+    ] {
+        let line = body.lines().position(|l| l.starts_with("if")).unwrap() + 2;
+        refused(
+            &two(&body, ""),
+            2,
+            &[
+                "an element of `dx` is assigned on one path only",
+                &format!("the `if` at line {line},"),
+                "for example the literal `[0;0]`, before each `return`",
+            ],
+        );
+    }
+    // What the message says to write.
+    for body in [
+        format!("dx = [0;0];\nif x(1) > 0\n return\nend\n{rest}"),
+        "dx = zeros(2,1);\nif x(1) > 0\n dx = [0;0];\n return\nend\ndx(1) = x(2);\ndx(2) = -x(1);"
+            .to_string(),
+        format!("if x(1) > 0\n dx = [0;0];\n return\nend\n{rest}"),
+    ] {
+        right(
+            &two(&body, ""),
+            &[(&[1.0, 2.0], &[0.0, 0.0]), (&[-1.0, 2.0], &[2.0, 1.0])],
+        );
+    }
+}
+
+/// Outputs of different size on two ways: the message asks for the full value before `return`.
+#[test]
+fn p61_the_mismatch_message_asks_for_the_full_value() {
+    let t = two(
+        "if x(1) > 0\n dx = 0;\n return\nend\ndx = [x(2); -x(1)];",
+        "",
+    );
+    refused(
+        &t,
+        2,
+        &[
+            "differ in size or kind",
+            "the full value, for example the literal `[0;0]`, before each `return`",
+        ],
+    );
+}
