@@ -57,7 +57,7 @@ function r = closedOrbitChecks(m, options)
 %               does not count against the check; extra fields Sign,
 %               FixedPointSamples, VMin, VMinAt, VMax, VMaxAt (the range of
 %               V) and Expression. V is not tested for positivity.
-%     Dulac     q = div(G*f), S = max(|G tr J| + |G_x f1| + |G_y f2|);
+%     Dulac     q = div(G*f), S = max(|G J11| + |G J22| + |G_x f1| + |G_y f2|);
 %               extra fields Sign, ZeroSamples and Expression
 %     Trapping  q = f.n on each side, a corner tested against both of its
 %               sides; S = max norm(f) on the boundary; Samples is the

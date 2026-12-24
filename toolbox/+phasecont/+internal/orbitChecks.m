@@ -357,7 +357,9 @@ function [c, v] = dulacCheck(G, dG, J, F, X, tol, e)
 trJ = J(1, :) + J(4, :);
 terms = [G .* trJ; dG .* F];
 q = sum(terms, 1);
-s = max(sum(abs(terms), 1));
+% The two terms of tr J are apart in the scale: where they cancel, what is
+% left is rounding, not a sign.
+s = max(sum(abs([G .* J(1, :); G .* J(4, :); dG .* F]), 1));
 c = extremes(dulacNotRun(), q, X, s);
 c.Expression = e;
 pos = q > tol * s;

@@ -343,5 +343,13 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "Points list");
             testCase.verifyFalse(contains(p.Status, "closer"), p.Status);
         end
+
+        function aDulacFunctionOneOnAConservativeFieldIsInconclusive(testCase)
+            m = phasecont.Model.fromSource("x'=3*x^3*y^2+x*cos(x*y)" + newline ...
+                + "y'=-(3*x^2*y^3+y*cos(x*y))" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            r = phasecont.closedOrbitChecks(m, Region = [-2 2 -2 2], Grid = [41 41], Dulac = "1");
+            testCase.verifyEqual(r.Dulac.Verdict, "inconclusive", r.Dulac.Reason);
+        end
     end
 end
