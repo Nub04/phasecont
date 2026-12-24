@@ -250,6 +250,28 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
                 MaxIter = 200));
         end
 
+        function theExampleModelsFitWithoutTheWarning(testCase)
+            folder = fullfile(fileparts(fileparts(mfilename("fullpath"))), "toolbox", "examples");
+            cases = {"fitzhugh_nagumo.ode", ["a" "b" "tau" "I"], 100; ...
+                "morris_lecar.ode", ["I" "gL" "gK" "gCa" "phi"], 300};
+            for k = 1:size(cases, 1)
+                m = phasecont.Model(fullfile(folder, cases{k, 1}));
+                testCase.addTeardown(@() delete(m));
+                names = cases{k, 2};
+                t = linspace(cases{k, 3} / 100, cases{k, 3}, 100).';
+                e = phasecont.ensemble(m, m.Init, [], [0; t].', Precision = "double", ...
+                    Dt = 0.05, Backend = "cpu");
+                Y = reshape(e.States, numel(m.Variables), []).';
+                P = struct();
+                for name = names
+                    P.(name) = 1.02 * m.ParameterValues(m.Parameters == name);
+                end
+                testCase.verifyWarningFree(@() phasecont.fit(m, m.Init, P, t, Y, ...
+                    Fit = names, Observe = m.Variables, T0 = 0, Dt = 0.05, FdStep = 1e-7, ...
+                    FdScale = 1, Tau = 1e-3, GradTol = 1e-8, StepTol = 1e-8, MaxIter = 200));
+            end
+        end
+
         function theCheckOfAFitWithManyDataPointsFits(testCase)
             % Two columns that only differ in length, then two that differ.
             t = linspace(0, 1, 2e5).';
