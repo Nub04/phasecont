@@ -30,7 +30,8 @@ isCurve = ~any(br.Type == ["EP" "LC"]);
 if isCurve
     if ~isempty(options.Var)
         error("phasecont:model:badOption", ...
-            "A %s curve is drawn in its parameter plane and takes no Var.", br.Type);
+            "%s %s curve is drawn in its parameter plane and takes no Var.", ...
+            phasecont.internal.curveArticle(br.Type), br.Type);
     end
     [series, marks, xlabel, ylabel] = curveData(br, options.Color);
 else

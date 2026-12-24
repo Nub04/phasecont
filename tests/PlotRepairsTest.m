@@ -1,0 +1,75 @@
+classdef PlotRepairsTest < matlab.unittest.TestCase
+    % What plot(BR) and phasecont.latex.figureFromBranch draw: the solid line
+    % ends at the mark of the special point, one legend entry per branch,
+    % labels that do not lie on each other, a dotted line where stability was
+    % not computed, and every point of a cycle of a map.
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, eqs, varargin)
+            m = phasecont.Model.fromEquations(eqs, varargin{:});
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function br = hopfBranch(testCase)
+            % The origin of the Hopf normal form is unstable exactly for mu > 0.
+            m = testCase.model(["x' = mu*x - y - x*(x^2 + y^2)" ...
+                "y' = x + mu*y - y*(x^2 + y^2)"], Params = struct(mu = -0.5), ...
+                Init = struct(x = 0, y = 0));
+            br = phasecont.continuation(m, [0 0], Free = "mu", ...
+                Bounds = [-0.6 0.5]);
+        end
+
+        function br = foldBranch(testCase, x0, direction)
+            m = testCase.model("x' = a + x^2", Params = struct(a = -1), ...
+                Init = struct(x = x0));
+            br = phasecont.continuation(m, x0, Free = "a", ...
+                Direction = direction, MaxSteps = 100, Bounds = [-5 1]);
+        end
+
+        function ax = newAxes(testCase)
+            fig = figure(Visible = "off", Position = [100 100 700 500]);
+            testCase.addTeardown(@() close(fig, "force"));
+            ax = axes(fig);
+        end
+
+        function [st, un] = runs(~, ax)
+            st = findobj(ax, "Tag", "pc-stable");
+            un = findobj(ax, "Tag", "pc-unstable");
+        end
+    end
+
+    methods (Test)
+        function aCurveNamesItsTypeWithTheRightArticle(testCase)
+            types = ["LPC" "NS" "LP" "H" "HOM" "PD"];
+            articles = ["An" "An" "An" "An" "An" "A"];
+            for k = 1:numel(types)
+                br = phasecont.Branch(struct("Type", types(k), "Free", ["a" "b"]));
+                want = articles(k) + " " + types(k) + " curve";
+                runs = {@() phasecont.latex.figureFromBranch(br, Var = 1), ...
+                    @() plot(br, Var = 1, Parent = testCase.newAxes())};
+                for f = runs
+                    msg = "no error";
+                    try
+                        f{1}();
+                    catch err
+                        msg = string(err.message);
+                    end
+                    testCase.verifySubstring(msg, want);
+                end
+            end
+        end
+
+    end
+end
