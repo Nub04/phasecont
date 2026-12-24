@@ -893,6 +893,44 @@ classdef RunPanel < handle
             obj.drawAll();
         end
 
+        function s = fieldsToSave(obj)
+            % The texts of the boxes of the Run tab that a session keeps,
+            % From, To, Steps, More, Roots N and ReMin, each only when it
+            % differs from the empty box of a new model.
+            s = struct();
+            for f = ["From" "To" "Steps" "More" "RootsN" "ReMin"]
+                text = char(obj.Ui.(f).Value);
+                if ~isempty(text)
+                    s.(f) = text;
+                end
+            end
+        end
+
+        function note = loadFields(obj, s)
+            % NOTE = loadFields(obj, S) puts the texts of fieldsToSave into
+            % the boxes; a box that S does not name is emptied. NOTE is ""
+            % or says that something of S was not read.
+            obj.requireIdle();
+            note = "";
+            bad = "Some Run settings of the session were not read. Check the boxes of the Run tab.";
+            names = ["From" "To" "Steps" "More" "RootsN" "ReMin"];
+            for f = names
+                obj.Ui.(f).Value = '';
+            end
+            if ~isstruct(s) || ~isscalar(s)
+                note = bad;
+                return
+            end
+            for f = names(isfield(s, cellstr(names)))
+                v = s.(f);
+                if (ischar(v) && (isrow(v) || isempty(v))) || (isstring(v) && isscalar(v))
+                    obj.Ui.(f).Value = char(v);
+                else
+                    note = bad;
+                end
+            end
+        end
+
         function why = noStart(obj)
             % Why no run can start on this model, or "": the text of the
             % Start button's tooltip and of the status line.

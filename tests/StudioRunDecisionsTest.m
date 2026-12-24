@@ -164,6 +164,34 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyNumElements(st.Runner.Branches, 4);
         end
 
+        % ---- the Run settings of a session ----
+
+        function theRunSettingsAreTheBoxesThatDiffer(testCase)
+            st = testCase.open(testCase.Hopf);
+            r = st.Runner;
+            testCase.verifyEmpty(fieldnames(r.fieldsToSave()));
+            r.setBounds([-1 2]);
+            r.setSteps(400);
+            r.setMore("Hmax = 2, H0 = 0.5");
+            s = r.fieldsToSave();
+            testCase.verifyEqual(s, struct("From", '-1', "To", '2', "Steps", '400', ...
+                "More", 'Hmax = 2, H0 = 0.5'));
+            other = testCase.open(testCase.Hopf);
+            note = other.Runner.loadFields(jsondecode(jsonencode(s)));
+            testCase.verifyEqual(note, "");
+            testCase.verifyEqual(other.Runner.fieldsToSave(), s);
+            testCase.verifyEqual(other.Runner.loadFields(struct()), "");
+            testCase.verifyEmpty(fieldnames(other.Runner.fieldsToSave()));
+            testCase.verifyNotEqual(other.Runner.loadFields(struct("From", 3)), "");
+            testCase.verifyEmpty(fieldnames(other.Runner.fieldsToSave()));
+        end
+
+        function theRootsOfADelayRunAreKept(testCase)
+            st = testCase.open(testCase.Wright);
+            st.Runner.setRoots(20, -1);
+            testCase.verifyEqual(st.Runner.fieldsToSave(), struct("RootsN", '20', "ReMin", '-1'));
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
