@@ -172,10 +172,14 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             ncol = rec.Grid(2);
             u = 1 + (1:n*(rec.Grid(1)*ncol + 1));
             other = rec.Points{1};
+            mesh = u(end) + 1 + (1:rec.Grid(1) + 1);
             for k = 1:size(other, 2)
-                % The same orbits, each started one mesh interval later.
+                % The same orbits, each started one mesh interval later: the
+                % states and the interval widths move together.
                 x = reshape(other(u, k), n, []);
                 other(u, k) = reshape(x(:, [ncol+1:end, 2:ncol+1]), [], 1);
+                widths = diff(other(mesh, k));
+                other(mesh, k) = [0; cumsum(widths([2:end 1]))];
             end
             [applies, ok, why] = phasecont.internal.replayOrbits(rec, {other}, ...
                 rec.Specials, 1e-8);
@@ -191,6 +195,33 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
                 testCase.verifyFalse(ok);
                 testCase.verifySubstring(why, parts{k, 2});
             end
+        end
+
+        function smallQuantitiesAreComparedAtTheirOwnSize(testCase)
+            % One state, a cycle in units 1e4 times as large as usual: a
+            % parameter or a state changed by half of its size must fail.
+            old = 1e-4 * testCase.oneStateRow(0);
+            testCase.verifyReplayOrbits(old, 1e-4 * testCase.oneStateRow(0.4), "");
+            moved = 1e-4 * testCase.oneStateRow(0.4);
+            moved(1) = 1.5 * moved(1);
+            testCase.verifyReplayOrbits(old, moved, "parameters and periods");
+            bent = 1e-4 * testCase.oneStateRow(0);
+            bent(2) = 1.5 * bent(2);
+            testCase.verifyReplayOrbits(old, bent, "orbits");
+        end
+
+        function aChangedOrbitOfOneStateFails(testCase)
+            % The orbit of one state as a curve is only its range, so a
+            % point moved inside the range is seen by the mean and the root
+            % mean square.
+            old = testCase.oneStateRow(0);
+            testCase.verifyReplayOrbits(old, testCase.oneStateRow(0.4), "");
+            inside = old;
+            inside(1 + 6) = -0.5;
+            testCase.verifyReplayOrbits(old, inside, "orbits");
+            meshed = old;
+            meshed(43 + 3) = 0.29;
+            testCase.verifyReplayOrbits(old, meshed, "orbits");
         end
 
         % ---- Bounds, Type, MaxStep ----------------------------------------
@@ -242,6 +273,31 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             end
             br = phasecont.continuation(m, [1 1.5], Free = "b", MaxSteps = 3);
             testCase.verifyEqual(br.Stop, "MaxSteps");
+        end
+    end
+
+    methods (Access = private)
+        function row = oneStateRow(~, phase)
+            % A stored LC row of one state on 10 intervals of 4: p, the
+            % orbit cos, T, the mesh, the multiplier and four more values.
+            row = [0.5; cos(phase + 2*pi*(0:40).'/40); 6.25; (0:10).'/10; ...
+                0.5; 0; 0.01; 2];
+        end
+
+        function verifyReplayOrbits(testCase, old, new, part)
+            % Compare the row NEW with the stored row OLD; PART is what
+            % differs, or "" for a pass. The size of each value is that of
+            % OLD, so the two parameters 1e-4 apart keep their scale.
+            rec = struct("Json", '{"state":"done","kind":"LC","branches":[]}', ...
+                "N", 1, "Grid", [10 4], ...
+                "Points", {{old}}, "Specials", {{zeros(numel(old), 0)}});
+            [applies, ok, why] = phasecont.internal.replayOrbits(rec, {new}, ...
+                rec.Specials, 1e-8);
+            testCase.verifyTrue(applies);
+            testCase.verifyEqual(ok, part == "", why);
+            if part ~= ""
+                testCase.verifySubstring(why, part);
+            end
         end
     end
 end

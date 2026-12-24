@@ -9,7 +9,11 @@ function [applies, ok, why] = replayOrbits(rec, points, specials, tol)
 %   on a HOM curve) and period, within max(TOL, 1e-3), by its multipliers
 %   matched as a set, within max(TOL, 1e-2), and by its orbit: the largest
 %   distance of a mesh point of one orbit from the curve of the other,
-%   within max(TOL, 1e-3). Step lengths, iteration counts, meshes and test
+%   within max(TOL, 1e-3), and by the mean and the root mean square of each
+%   state over one period, which also fail a changed orbit of one state.
+%   Below 1 the size of a value is that of the largest stored value of the
+%   same quantity, so a small quantity is not compared as if it were of size 1.
+%   Step lengths, iteration counts and test
 %   values are left out. OK says whether all of that holds and WHY what does
 %   not. As pc-cli session replay does it (crates/pc-cli/src/session.rs).
 %
@@ -27,12 +31,18 @@ n = rec.N;
 ntst = rec.Grid(1);
 ncol = rec.Grid(2);
 ns = n * (ntst*ncol + 1);
-at = struct("Params", 1, "Period", ns + 2, "Re", [], "Im", []);
+% Mesh: the rows that hold the mesh, none for a uniform one.
+at = struct("Params", 1, "Period", ns + 2, "Re", [], "Im", [], "Mesh", []);
 if numel(rec.Grid) >= 3
     % A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, ...].
     count = rec.Grid(3);
     at.Re = ns + 4 + (1:count);
     at.Im = ns + 4 + count + (1:count);
+    if numel(rec.Grid) == 4 && rec.Grid(4) == 1
+        % An adapted mesh ends the row.
+        width = size(rec.Points{1}, 1);
+        at.Mesh = width - ntst:width;
+    end
 else
     switch kind
         case "LC"
@@ -49,8 +59,19 @@ else
     end
     at.Re = mesh + ntst + (1:n);
     at.Im = mesh + ntst + n + (1:n);
+    at.Mesh = mesh:mesh + ntst;
 end
 limit = max(tol, [1e-3 1e-2 1e-3]);   % values, multipliers, orbit
+% A difference of TOL passes the comparison of the values, so about zero the
+% size of a quantity is not taken below TOL over the limit.
+least = min(1, tol ./ limit);
+% The largest stored size of each parameter and of the period.
+v = [at.Params, at.Period];
+column = zeros(numel(v), 1);
+for b = 1:numel(points)
+    stored = [rec.Points{b}, rec.Specials{b}];
+    column = max([column, abs(stored(v, :))], [], 2);
+end
 worst = [0 0 0];
 for b = 1:numel(points)
     for pair = {points{b}, rec.Points{b}; specials{b}, rec.Specials{b}}.'
@@ -58,15 +79,21 @@ for b = 1:numel(points)
         for k = 1:size(old, 2)
             x = new(:, k);
             y = old(:, k);
-            v = [at.Params, at.Period];
-            worst(1) = max([worst(1); relative(x(v), y(v))]);
+            worst(1) = max([worst(1); relative(x(v), y(v), column, least(1))]);
             worst(2) = max(worst(2), setDistance(complex(x(at.Re), x(at.Im)), ...
-                complex(y(at.Re), y(at.Im))));
+                complex(y(at.Re), y(at.Im)), least(2)));
             u = x(1 + (1:ns));
             w = y(1 + (1:ns));
-            if ~isequaln(u, w)
-                worst(3) = max(worst(3), orbitDistance(reshape(u, n, []), ...
-                    reshape(w, n, []), ncol));
+            if isempty(at.Mesh)
+                h = linspace(0, 1, ntst + 1).';
+                hStored = h;
+            else
+                h = x(at.Mesh);
+                hStored = y(at.Mesh);
+            end
+            if ~isequaln([u; h], [w; hStored])
+                worst(3) = max(worst(3), orbitDifference(reshape(u, n, []), h, ...
+                    reshape(w, n, []), hStored, ncol, least(3)));
             end
         end
     end
@@ -80,15 +107,19 @@ if ~ok
 end
 end
 
-function d = relative(a, b)
-% |a - b| / max(1, |b|), 0 where both are the same value or both NaN.
-d = abs(a - b) ./ max(1, abs(b));
+function d = relative(a, b, column, least)
+% |a - b| over the size of the stored value b, 0 where both are the same value
+% or both NaN. Below 1 the size is that of COLUMN, the largest value of the
+% same quantity, and never below LEAST.
+d = abs(a - b) ./ max(max(abs(b), min(column, 1)), least);
 d(a == b | (isnan(a) & isnan(b))) = 0;
 end
 
-function worst = setDistance(a, b)
+function worst = setDistance(a, b, least)
 % The largest relative distance of the multipliers B from those of A, each
 % taken once. Rows of the same NaN pattern (not computed) count as equal.
+% The eigenvalues of a saddle have the unit of 1 over time, so below 1 the
+% size is that of the largest one. A cycle holds the multiplier 1.
 a = a(~isnan(a));
 b = b(~isnan(b));
 if numel(a) ~= numel(b)
@@ -96,20 +127,36 @@ if numel(a) ~= numel(b)
     return
 end
 worst = 0;
+largest = max([0; abs(b)]);
 for k = 1:numel(b)
-    [d, i] = min(abs(a - b(k)) / max(1, abs(b(k))));
+    [d, i] = min(abs(a - b(k)) / max([abs(b(k)), min(largest, 1), least]));
     worst = max(worst, d);
     a(i) = [];
 end
 end
 
-function d = orbitDistance(x, y, ncol)
-% The largest distance of a mesh point of one orbit (n by points) from the
-% curve of the other, both ways, each state scaled by its largest size in Y.
-s = max(1, max(abs(y), [], 2));
+function d = orbitDifference(x, h, y, hStored, ncol, least)
+% The largest difference between two orbits (n by points) with the meshes H and
+% HSTORED: the distance of a mesh point of one from the curve of the other, both
+% ways, and the differences of the mean and the root mean square of each
+% state. Each state is scaled by its largest size in Y, at least LEAST.
+s = max(least, max(abs(y), [], 2));
 x = x ./ s;
 y = y ./ s;
-d = max(toCurve(x, curve(y, ncol)), toCurve(y, curve(x, ncol)));
+fx = curve(x, ncol);
+fy = curve(y, ncol);
+d = max([toCurve(x, fy); toCurve(y, fx); abs(moments(fx, h) - moments(fy, hStored))]);
+end
+
+function v = moments(f, mesh)
+% The mean and the root mean square of each state over one period, by
+% Simpson's rule on the points of CURVE and the interval widths of MESH.
+m = (size(f, 2) - 1) / (numel(mesh) - 1);   % an even number
+weights = [1, repmat([4 2], 1, m/2 - 1), 4, 1].' / (3*m);
+at = (0:numel(mesh) - 2) * m + (1:m + 1).';
+w = weights * diff(mesh(:)).';
+f = f(:, at(:));
+v = [f * w(:); sqrt(max(0, f.^2 * w(:)))];
 end
 
 function f = curve(u, ncol)

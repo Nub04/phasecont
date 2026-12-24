@@ -25,8 +25,10 @@ function r = replay(file, options)
 %   with another phase and mesh. When such a run fails on values only, each
 %   of its points is compared by its parameters and period within
 %   max(Tol, 1e-3), by its multipliers within max(Tol, 1e-2) and by the
-%   distance between the two orbits within max(Tol, 1e-3). Step lengths,
-%   iteration counts, meshes and test values do not count then.
+%   distance between the two orbits, their means and root mean squares within
+%   max(Tol, 1e-3). A value below 1 is compared at the size of the stored
+%   values, not as if it were of size 1. Step lengths,
+%   iteration counts and test values do not count then.
 %
 %   R = phasecont.session.replay(FILE, Tol = 1e-8, Evaluator = "jit")
 %   sets the tolerance (default 1e-8) and builds the model with another

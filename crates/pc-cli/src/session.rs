@@ -1128,6 +1128,8 @@ struct OrbitRow {
     /// First column of the real parts and number of multipliers (or saddle eigenvalues);
     /// the imaginary parts follow the real parts.
     multipliers: (usize, usize),
+    /// Column of the first of the `ntst + 1` mesh values, `None` for a uniform mesh.
+    mesh: Option<usize>,
 }
 
 /// The layout of the rows of `rec`, or `None` when it is not a run of cycles.
@@ -1136,9 +1138,13 @@ fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
     let n = rec.n;
     let states = n * (ntst * ncol + 1);
     let t = 1 + states;
-    let (values, multipliers) = if rec.grid.len() > 2 {
+    let (values, multipliers, mesh) = if rec.grid.len() > 2 {
         // A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, ...].
-        (vec![0, t], (t + 3, rec.grid[2]))
+        // An adapted mesh ends the row.
+        let adapted = rec.grid.get(3) == Some(&1);
+        let cols = rec.rows.first()?.cols();
+        let mesh = adapted.then(|| cols - (ntst + 1));
+        (vec![0, t], (t + 3, rec.grid[2]), mesh)
     } else {
         let (values, mesh) = match kind {
             "LC" => (vec![0, t], t + 1),
@@ -1151,7 +1157,7 @@ fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
             }
             _ => return None,
         };
-        (values, (mesh + ntst + 1, n))
+        (values, (mesh + ntst + 1, n), Some(mesh))
     };
     matches!(kind, "LC" | "LPC" | "PD" | "NS" | "HOM").then_some(OrbitRow {
         n,
@@ -1159,21 +1165,25 @@ fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
         states,
         values,
         multipliers,
+        mesh,
     })
 }
 
-/// `|a - b| / max(1, |b|)`, 0 for the same value or two NaN.
-fn relative(a: f64, b: f64) -> f64 {
+/// `|a - b|` over the size of the stored value `b`, 0 for the same value or two NaN.
+/// Below 1 the size is that of `column`, the largest value of the same stored quantity, so
+/// that a small quantity is not compared as if it were of size 1. `floor` keeps the size
+/// away from the noise about zero; it is at most 1.
+fn relative(a: f64, b: f64, column: f64, floor: f64) -> f64 {
     if a == b || (a.is_nan() && b.is_nan()) {
         0.0
     } else {
-        (a - b).abs() / b.abs().max(1.0)
+        (a - b).abs() / b.abs().max(column.min(1.0)).max(floor)
     }
 }
 
 /// The largest relative distance of the multipliers of one row from those of the other,
 /// each taken once. NaN entries (not computed) are left out.
-fn set_distance(a: &[f64], b: &[f64], first: usize, count: usize) -> f64 {
+fn set_distance(a: &[f64], b: &[f64], first: usize, count: usize, floor: f64) -> f64 {
     let pairs = |row: &[f64]| -> Vec<(f64, f64)> {
         (first..first + count)
             .map(|j| (row[j], row[j + count]))
@@ -1184,9 +1194,12 @@ fn set_distance(a: &[f64], b: &[f64], first: usize, count: usize) -> f64 {
     if left.len() != right.len() {
         return f64::INFINITY;
     }
+    // The eigenvalues of a saddle have the unit of 1 over time, so below 1 the size is
+    // that of the largest one of the row. A cycle holds the multiplier 1.
+    let row = right.iter().fold(0.0, |m, x| f64::max(m, x.0.hypot(x.1)));
     let mut worst = 0.0f64;
     for (re, im) in right {
-        let scale = re.hypot(im).max(1.0);
+        let scale = re.hypot(im).max(row.min(1.0)).max(floor);
         let near = left
             .iter()
             .map(|x| (x.0 - re).hypot(x.1 - im) / scale)
@@ -1284,39 +1297,110 @@ fn to_curve(u: &[f64], line: &[f64], n: usize, scale: &[f64], near: f64) -> f64 
     worst.sqrt()
 }
 
-/// The largest distance between two orbits as curves, both ways, each state scaled by its
-/// largest size in `stored`.
-fn orbit_distance(new: &[f64], stored: &[f64], n: usize, ncol: usize, near: f64) -> f64 {
+/// The time mean and the root mean square of each state over one period, by Simpson's rule
+/// on the points of [`curve`] and the interval widths of `mesh`.
+fn moments(line: &[f64], n: usize, mesh: &[f64]) -> Vec<f64> {
+    let ntst = mesh.len() - 1;
+    // Points of `line` per mesh interval, an even number.
+    let m = (line.len() / n - 1) / ntst;
+    let mut sum = vec![0.0; 2 * n];
+    for i in 0..ntst {
+        let h = (mesh[i + 1] - mesh[i]) / (3 * m) as f64;
+        for s in 0..=m {
+            let w = h * if s == 0 || s == m {
+                1.0
+            } else if s & 1 == 1 {
+                4.0
+            } else {
+                2.0
+            };
+            for c in 0..n {
+                let v = line[(i * m + s) * n + c];
+                sum[c] += w * v;
+                sum[n + c] += w * v * v;
+            }
+        }
+    }
+    sum[n..].iter_mut().for_each(|v| *v = v.max(0.0).sqrt());
+    sum
+}
+
+/// The largest difference between two orbits, each a pair of the states and the mesh: the
+/// distance of the orbits as curves, both ways, and the differences of the mean and the root
+/// mean square of each state, which also fail a changed orbit of one state. Each state is
+/// scaled by its largest size in `stored`, at least `floor`.
+fn orbit_difference(
+    new: (&[f64], &[f64]),
+    stored: (&[f64], &[f64]),
+    n: usize,
+    ncol: usize,
+    near: f64,
+    floor: f64,
+) -> f64 {
+    let ((new, new_mesh), (stored, stored_mesh)) = (new, stored);
     let scale: Vec<f64> = (0..n)
         .map(|c| {
             stored
                 .iter()
                 .skip(c)
                 .step_by(n)
-                .fold(1.0, |m, v| f64::max(m, v.abs()))
+                .fold(floor, |m, v| f64::max(m, v.abs()))
         })
         .collect();
-    let ahead = to_curve(new, &curve(stored, n, ncol, &scale), n, &scale, near);
-    let back = to_curve(stored, &curve(new, n, ncol, &scale), n, &scale, near);
-    ahead.max(back)
+    let (old, fresh) = (curve(stored, n, ncol, &scale), curve(new, n, ncol, &scale));
+    let ahead = to_curve(new, &old, n, &scale, near);
+    let back = to_curve(stored, &fresh, n, &scale, near);
+    moments(&fresh, n, new_mesh)
+        .iter()
+        .zip(moments(&old, n, stored_mesh))
+        .fold(ahead.max(back), |m, (a, b)| m.max((a - b).abs()))
 }
 
 /// Compares the rows and specials of a rerun without their phase. The blocks have the same
 /// shapes. An empty result means that they agree within the limits.
 fn compare_orbits(layout: &OrbitRow, stored: &[&Block], new: &[&Block], tol: f64) -> Vec<String> {
     let limits = ORBIT_LIMITS.map(|l| l.max(tol));
+    // A difference of `tol` passes the comparison of the values, so about zero the size of a
+    // quantity is not taken below `tol` over the limit.
+    let floors = limits.map(|l| (tol / l).min(1.0));
+    // The largest stored size of each of `layout.values`.
+    let columns: Vec<f64> = layout
+        .values
+        .iter()
+        .map(|&j| {
+            stored
+                .iter()
+                .flat_map(|s| s.data.chunks_exact(s.cols.max(1)))
+                .fold(0.0, |m, row| f64::max(m, row[j].abs()))
+        })
+        .collect();
     let mut worst = [0.0f64; 3];
     for (s, n) in stored.iter().zip(new) {
         let cols = s.cols.max(1);
         for (y, x) in s.data.chunks_exact(cols).zip(n.data.chunks_exact(cols)) {
-            for &j in &layout.values {
-                worst[0] = worst[0].max(relative(x[j], y[j]));
+            for (&j, &column) in layout.values.iter().zip(&columns) {
+                worst[0] = worst[0].max(relative(x[j], y[j], column, floors[0]));
             }
             let (first, count) = layout.multipliers;
-            worst[1] = worst[1].max(set_distance(x, y, first, count));
+            worst[1] = worst[1].max(set_distance(x, y, first, count, floors[1]));
             let (u, w) = (&x[1..=layout.states], &y[1..=layout.states]);
-            if u.iter().zip(w).any(|(a, b)| a.to_bits() != b.to_bits()) {
-                let d = orbit_distance(u, w, layout.n, layout.ncol, 0.1 * limits[2]);
+            let ntst = (layout.states / layout.n - 1) / layout.ncol;
+            let uniform: Vec<f64>;
+            let (h, k) = match layout.mesh {
+                Some(m) => (&x[m..=m + ntst], &y[m..=m + ntst]),
+                None => {
+                    uniform = (0..=ntst).map(|i| i as f64 / ntst as f64).collect();
+                    (&uniform[..], &uniform[..])
+                }
+            };
+            if u.iter()
+                .chain(h)
+                .zip(w.iter().chain(k))
+                .any(|(a, b)| a.to_bits() != b.to_bits())
+            {
+                let near = 0.1 * limits[2];
+                let (n, ncol, floor) = (layout.n, layout.ncol, floors[2]);
+                let d = orbit_difference((u, h), (w, k), n, ncol, near, floor);
                 worst[2] = worst[2].max(d);
             }
         }
@@ -1880,6 +1964,7 @@ mod tests {
             states: 82,
             values: vec![0, 83],
             multipliers: (95, 2),
+            mesh: Some(84),
         };
         let differs = |row: Vec<f64>| {
             let stored = Block::new(1, 104, cycle_row(0.0, [1.0, 0.25]));
@@ -1897,6 +1982,89 @@ mod tests {
         let mut bent = cycle_row(0.4, [1.0, 0.25]);
         bent[1 + 2 * 7 + 1] *= 1.02; // y at the top of the circle, so off the curve
         assert!(differs(bent)[0].starts_with("the orbits differ"));
+    }
+
+    #[test]
+    fn small_quantities_are_compared_at_their_own_size() {
+        // The same orbit and parameter in units 1e4 times as large: a change of one half of
+        // the size fails as it does at size 1.
+        let layout = OrbitRow {
+            n: 2,
+            ncol: 4,
+            states: 82,
+            values: vec![0, 83],
+            multipliers: (95, 2),
+            mesh: Some(84),
+        };
+        let small = |phase: f64, mu: [f64; 2]| {
+            let mut row = cycle_row(phase, mu);
+            row[..83].iter_mut().for_each(|v| *v *= 1e-4);
+            row
+        };
+        let differs = |new: Vec<f64>| {
+            let stored = Block::new(1, 104, small(0.0, [2e-4, -1e-4]));
+            compare_orbits(&layout, &[&stored], &[&Block::new(1, 104, new)], 1e-8)
+        };
+        assert_eq!(differs(small(0.4, [-1e-4, 2e-4])), Vec::<String>::new());
+        let only = |new: Vec<f64>, what: &str| {
+            let said = differs(new);
+            assert!(
+                said.len() == 1 && said[0].starts_with(what),
+                "{what}: {said:?}"
+            );
+        };
+        let mut moved = small(0.4, [2e-4, -1e-4]);
+        moved[0] *= 1.5;
+        only(moved, "the parameters and periods differ");
+        let mut bent = small(0.4, [2e-4, -1e-4]);
+        bent[1 + 2 * 7 + 1] *= 1.5;
+        only(bent, "the orbits differ");
+        // The eigenvalues of a saddle have the unit of 1 over time.
+        only(small(0.4, [3e-4, -1e-4]), "the multipliers differ");
+    }
+
+    #[test]
+    fn a_changed_orbit_of_one_state_fails() {
+        // One state: the orbit as a curve is only the range of the values, so its mean and
+        // root mean square over the period are compared too.
+        let layout = OrbitRow {
+            n: 1,
+            ncol: 4,
+            states: 41,
+            values: vec![0, 42],
+            multipliers: (54, 1),
+            mesh: Some(43),
+        };
+        let row = |phase: f64| {
+            let mut row = vec![0.5];
+            row.extend(
+                (0..=40).map(|k| (phase + std::f64::consts::TAU * f64::from(k) / 40.0).cos()),
+            );
+            row.push(6.25);
+            row.extend((0..=10).map(|i| f64::from(i) / 10.0));
+            row.extend([0.5, 0.0, 0.01, 2.0]);
+            row
+        };
+        let differs = |new: Vec<f64>| {
+            let stored = Block::new(1, 58, row(0.0));
+            compare_orbits(&layout, &[&stored], &[&Block::new(1, 58, new)], 1e-8)
+        };
+        assert_eq!(differs(row(0.4)), Vec::<String>::new());
+        let only = |new: Vec<f64>| {
+            let said = differs(new);
+            assert!(
+                said.len() == 1 && said[0].starts_with("the orbits differ"),
+                "{said:?}"
+            );
+        };
+        // One point of the orbit moved inside its range.
+        let mut inside = row(0.0);
+        inside[1 + 5] = -0.5;
+        only(inside);
+        // A mesh point moved, the values as they were.
+        let mut meshed = row(0.0);
+        meshed[43 + 2] = 0.29;
+        only(meshed);
     }
 
     #[test]
