@@ -7618,8 +7618,13 @@ end
 
 function [r, notes] = rangeFrom(o, lo, hi, notes)
 % The range [lo hi] from two @ options, or [] with a note when it is not
-% usable. Nothing is returned when neither option is set.
+% usable. Nothing is returned when neither option is set. With @ xp = t
+% the four limits are those of XPP's plot against time, not of the states,
+% and are not used.
 r = [];
+if isfield(o, "xp") && strcmpi(o.xp, "t")
+    return
+end
 hasLo = isfield(o, lo);
 hasHi = isfield(o, hi);
 if ~hasLo && ~hasHi

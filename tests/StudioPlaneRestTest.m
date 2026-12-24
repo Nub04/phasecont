@@ -1,0 +1,75 @@
+classdef StudioPlaneRestTest < matlab.unittest.TestCase
+    % Smaller repairs of the phase plane of the Studio window: the window of
+    % an XPPAUT time plot, the T box of the Ensemble tab, status lines and the
+    % colors of a popped out plot. The windows are hidden.
+
+    properties (Constant)
+        Line2 = "par a=0" + newline + "x'=a-x" + newline + "y'=-y" + newline + "done" + newline
+        % No equilibrium: x' is 1 or more.
+        None = "x'=1+x^2" + newline + "y'=-y" + newline + "done" + newline
+        % The one equilibrium is far outside the window.
+        Far = "x'=x-10" + newline + "y'=-y" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = open(testCase, text)
+            m = testCase.model(text);
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+    end
+
+    methods (Test)
+        function theLimitsOfATimePlotAreNotStateLimits(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            text = string(fileread(fullfile(root, "toolbox", "examples", "fitzhugh_nagumo.ode")));
+            testCase.assertSubstring(text, "xp=t");
+            st = testCase.open(text);
+            plain = testCase.open(erase(text, ",xlo=0,xhi=200,ylo=-2.5,yhi=2.5"));
+            testCase.verifyEqual(st.Plane.Window, plain.Plane.Window);
+            testCase.verifyLessThan(st.Plane.Window(2), 10);
+        end
+
+        function aPhaseLineOfATimePlotKeepsItsOwnRange(testCase)
+            text = "x'=1-x" + newline + "init x=0.5" + newline;
+            st = testCase.open(text + "@ xp=t,yp=x,xlo=0,xhi=200,ylo=0,yhi=2" + newline + "done" + newline);
+            plain = testCase.open(text + "done" + newline);
+            testCase.verifyEqual(st.Plane.Window, plain.Plane.Window);
+        end
+    end
+end
+
+function t = shownTab(st)
+tabs = ancestor(st.Plane.Axes, "uitab").Parent;
+t = string(tabs.SelectedTab.Title);
+end
+
+function text = said(fn)
+text = "";
+try
+    fn();
+catch err
+    text = string(err.message);
+end
+end
