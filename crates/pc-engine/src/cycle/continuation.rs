@@ -517,11 +517,13 @@ fn onset_warning(
     let (lo, hi) = opts.bounds;
     let room = |o: Onset| if o.shift < 0.0 { at - lo } else { hi - at };
     let outside = |o: Onset| o.shift.abs() > room(o);
+    // Shifts and distances up to this say nothing: the Hopf value that another run found is
+    // a bound only to rounding.
+    let noise = 1e3 * opts.tol_x * (1.0 + at.abs());
     // A Hopf point on or outside a bound leaves no room that another H0 could use.
-    if !(lo..=hi).contains(&at) || room(first) <= 0.0 {
+    if !(lo..=hi).contains(&at) || room(first) <= noise {
         return None;
     }
-    let noise = 1e3 * opts.tol_x * (1.0 + at.abs());
     let lost = outside(first);
     if !lost && first.off_law(noise) <= MAY_TURN {
         return None;

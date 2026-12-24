@@ -158,3 +158,16 @@ fn a_hopf_point_on_a_bound_gets_no_advice() {
     assert_eq!(b.points.len(), 1);
     assert!(about_h0(&b).is_empty(), "{:?}", b.warnings);
 }
+
+/// The Hopf value that an equilibrium run finds is the bound only to rounding: the branch
+/// still leaves at once whatever H0 is.
+#[test]
+fn a_hopf_point_on_a_bound_to_rounding_gets_no_advice() {
+    let q = "((x^2+y^2)/1e-3^2)";
+    let src = format!(
+        "par al=0\nx'=al*x-1.3*y-0.7*x*{q}\ny'=1.3*x+al*y-0.7*y*{q}\ninit x=0, y=0\ndone\n"
+    );
+    let b = run(&src, &[-1e-17], &[0.0, 0.0], 0.01, (-0.5, 0.0));
+    assert_eq!(b.points.len(), 1);
+    assert!(about_h0(&b).is_empty(), "{:?}", b.warnings);
+}
