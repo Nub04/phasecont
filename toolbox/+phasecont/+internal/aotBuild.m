@@ -149,7 +149,14 @@ end
 lockFile = java.io.RandomAccessFile(char(fullfile(root, "publish.lock")), 'rw');
 closeLock = onCleanup(@() lockFile.close());
 channel = lockFile.getChannel();
-lock = channel.lock(); %#ok<NASGU>
+try
+    lock = channel.lock(); %#ok<NASGU>
+catch
+    % Some file systems lock no file. The text of Java is a stack of 15 lines.
+    error("phasecont:aot:compile", ...
+        "The AOT cache folder %s cannot be locked. Set TEMP and TMP to a folder on a local drive.", ...
+        root);
+end
 if isIntact(lib, record)
     phasecont.internal.aotCacheStamp(dest);
     phasecont.internal.aotKnownKeys(key, true);
