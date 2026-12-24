@@ -74,6 +74,7 @@ pub fn dde_branch(problem_file: &Path) -> ExitCode {
             .position(|p| p.to_lowercase() == key)
     };
     let mut params = ir.par_values[..n_user].to_vec();
+    crate::text::warn_same_parameter(&problem.params);
     for (name, value) in &problem.params {
         match find(name) {
             Some(i) => params[i] = *value,

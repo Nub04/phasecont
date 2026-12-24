@@ -69,6 +69,7 @@ pub fn dde_eq(problem_file: &Path) -> ExitCode {
     // The declared parameters come first in `param_names`; the hidden slots follow.
     let n_user = ir.n_user_params;
     let mut params = ir.par_values[..n_user].to_vec();
+    crate::text::warn_same_parameter(&problem.params);
     for (name, value) in &problem.params {
         let key = name.to_lowercase();
         match ir.param_names[..n_user]

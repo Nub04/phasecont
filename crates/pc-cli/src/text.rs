@@ -152,6 +152,20 @@ pub fn warn_repeated_keys(path: &std::path::Path, text: &str) {
     }
 }
 
+/// One warning for each name of `params` that a later one gives again in another case.
+/// Parameter names ignore case, so the last value of a parameter is the one used.
+pub fn warn_same_parameter(params: &[(String, f64)]) {
+    for (i, (name, _)) in params.iter().enumerate() {
+        let key = name.to_lowercase();
+        let mut after = params[i + 1..].iter().rev();
+        if let Some((last, _)) = after.find(|(n, _)| n.to_lowercase() == key) {
+            to_stderr(&format!(
+                "pc-cli: warning: params: \"{name}\" and \"{last}\" name the same parameter; the value of \"{last}\" is used\n"
+            ));
+        }
+    }
+}
+
 /// `s` as a JSON string, with each bidirectional control written as a `\u`
 /// escape too, since `serde_json` escapes only the control characters. The
 /// text stays exact, and the terminal does not reorder it.
