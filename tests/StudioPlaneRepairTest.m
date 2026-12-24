@@ -378,5 +378,24 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.typeBox(testCase.one(st, "pc-z-to"), 8);
             testCase.verifyEqual(p.ZWindow, [4 8]);
         end
+
+        function theStatusSaysWhatAWindowEditOrAButtonDid(testCase)
+            [st, p] = testCase.open(testCase.Sinks);
+            p.setWindow([-1 3 -1 1]);
+            testCase.typeBox(testCase.windowBox(st, "x", 2), 4);
+            testCase.verifyTrue(startsWith(p.Status, "Window: x -1 to 4, y -1 to 1."), p.Status);
+            testCase.toggle(st, "pc-btn-arrows", true);
+            testCase.verifyEqual(p.Status, "Arrows on.");
+            testCase.toggle(st, "pc-btn-arrows", false);
+            testCase.verifyEqual(p.Status, "Arrows off.");
+            testCase.toggle(st, "pc-btn-nullclines", true);
+            testCase.verifyEqual(p.Status, "Nullclines on: x' = 0 (orange) and y' = 0 (blue).");
+            testCase.toggle(st, "pc-btn-nullclines", false);
+            testCase.verifyEqual(p.Status, "Nullclines off.");
+            testCase.toggle(st, "pc-btn-backward", true);
+            testCase.verifyEqual(p.Status, "Direction: runs go forward and backward in time.");
+            testCase.toggle(st, "pc-btn-backward", false);
+            testCase.verifyEqual(p.Status, "Direction: runs go forward in time.");
+        end
     end
 end

@@ -6142,7 +6142,55 @@ classdef PhasePlane < handle
         function onZWindowChanged(app)
             ui = app.Ui;
             values = [ui.ZLo.Value ui.ZHi.Value];
-            app.guard(@() app.takeRange(@app.setZWindow, values, ["z from" "z to"]));
+            app.guard(@() app.takeRange(@app.takeZWindow, values, ["z from" "z to"]));
+        end
+
+        % What a control did goes to the status line. The methods that
+        % scripts call stay silent.
+
+        function takeWindow(app, window)
+            % Set before the view, so that a failed search is added to it.
+            app.setStatus(sprintf("Window: x %.4g to %.4g, y %.4g to %.4g.", window));
+            app.setWindow(window);
+        end
+
+        function takeZWindow(app, range)
+            app.setStatus(sprintf("Window: z %.4g to %.4g.", range));
+            app.setZWindow(range);
+        end
+
+        function takeArrows(app, on)
+            app.showField(on);
+            words = "Arrows off.";
+            if on
+                words = "Arrows on.";
+            end
+            app.setStatus(words);
+        end
+
+        function takeNullclines(app, on)
+            app.showNullclines(on);
+            if ~on
+                app.setStatus("Nullclines off.");
+                return
+            end
+            % In another coordinate system showNullclines has said it.
+            if app.Coordinates ~= "euclidean"
+                return
+            end
+            vars = app.Model.Variables([app.XIndex app.YIndex]);
+            curves = vars + "' = 0";
+            if app.Model.IsMap
+                curves = vars + "(n+1) = " + vars;
+            end
+            app.setStatus(sprintf("Nullclines on: %s (orange) and %s (blue).", curves(1), curves(2)));
+        end
+
+        function takeDirection(app, direction)
+            app.setDirection(direction);
+            words = struct("Forward", "forward", "Backward", "backward", ...
+                "Both", "forward and backward");
+            app.setStatus("Direction: runs go " + words.(direction) + " in time.");
         end
 
         function takeRange(app, set, values, names)
@@ -6398,11 +6446,11 @@ classdef PhasePlane < handle
         end
 
         function onNullButton(app, src)
-            app.guard(@() app.showNullclines(logical(src.Value)));
+            app.guard(@() app.takeNullclines(logical(src.Value)));
         end
 
         function onArrowButton(app, src)
-            app.guard(@() app.showField(logical(src.Value)));
+            app.guard(@() app.takeArrows(logical(src.Value)));
         end
 
         function onBackButton(app, src)
@@ -6410,7 +6458,7 @@ classdef PhasePlane < handle
             if src.Value
                 direction = "Both";
             end
-            app.guard(@() app.setDirection(direction));
+            app.guard(@() app.takeDirection(direction));
         end
 
         function onMore(app, src)
@@ -6423,7 +6471,7 @@ classdef PhasePlane < handle
         end
 
         function onDirection(app)
-            app.guard(@() app.setDirection(string(app.Ui.DirDrop.Value)));
+            app.guard(@() app.takeDirection(string(app.Ui.DirDrop.Value)));
         end
 
         function onClickMode(app)
@@ -6431,11 +6479,11 @@ classdef PhasePlane < handle
         end
 
         function onField(app)
-            app.guard(@() app.showField(logical(app.Ui.FieldBox.Value)));
+            app.guard(@() app.takeArrows(logical(app.Ui.FieldBox.Value)));
         end
 
         function onNullclines(app)
-            app.guard(@() app.showNullclines(logical(app.Ui.NullBox.Value)));
+            app.guard(@() app.takeNullclines(logical(app.Ui.NullBox.Value)));
         end
 
         function onTheme(app)
@@ -6449,7 +6497,7 @@ classdef PhasePlane < handle
         function onWindowChanged(app)
             ui = app.Ui;
             values = [ui.XLo.Value ui.XHi.Value ui.YLo.Value ui.YHi.Value];
-            app.guard(@() app.takeRange(@app.setWindow, values, ["x from" "x to" "y from" "y to"]));
+            app.guard(@() app.takeRange(@app.takeWindow, values, ["x from" "x to" "y from" "y to"]));
         end
 
         function onParamEdited(app, src, ev)
