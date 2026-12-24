@@ -331,7 +331,7 @@ fn form_feed_vertical_tab_and_a_last_ctrl_z_are_read() {
 // --- what to type instead (SYN-9, SYN-10, files-6, SYN-11) -----------
 
 #[test]
-fn undeclared_names_from_other_languages_get_a_note() {
+fn undeclared_names_from_other_languages_get_a_hint() {
     for (formula, hint) in [
         ("floor(x)", "`flr`"),
         ("heaviside(x)", "`heav`"),
@@ -345,9 +345,10 @@ fn undeclared_names_from_other_languages_get_a_note() {
         ("x.^2", "without the dot"),
     ] {
         let all = diags(&format!("x'={formula}\ndone\n"));
+        // MATLAB shows the message and not the notes.
         assert!(
-            all.iter()
-                .any(|d| d.notes.iter().any(|(_, n)| n.contains(hint))),
+            all.iter().any(|d| d.message.contains(hint)
+                || formula == "e^x" && d.notes.iter().any(|(_, n)| n.contains(hint))),
             "{formula}: {all:#?}"
         );
     }

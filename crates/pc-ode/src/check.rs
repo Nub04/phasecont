@@ -182,7 +182,7 @@ fn habit_note(key: &str) -> Option<&'static str> {
         "rand" => "a uniform random number is `ran`",
         "e" => "for Euler's number write `exp(1)`",
         _ if key.ends_with('.') => {
-            "write `*`, `/` and `^` without the dot; there are no element-wise operators"
+            "write `^`, `*` and `/` without the dot; there are no element-wise operators"
         }
         _ => return None,
     })
@@ -809,11 +809,18 @@ impl<'a> Checker<'a> {
                 self.report(MAYBE_UNDEFINED, name.span, message, vec![note]);
             }
             None => {
-                let message = format!("{what}`{}` is not declared", name.text);
-                let notes = habit_note(name.key())
-                    .map(|note| (name.span, note.to_string()))
-                    .into_iter()
-                    .collect();
+                let mut message = format!("{what}`{}` is not declared", name.text);
+                let mut notes = Vec::new();
+                if let Some(hint) = habit_note(name.key()) {
+                    // The MATLAB editor reads the message of an undeclared value,
+                    // and MATLAB shows no notes: a value keeps its text.
+                    if function || name.key().ends_with('.') {
+                        message.push_str("; ");
+                        message.push_str(hint);
+                    } else {
+                        notes.push((name.span, hint.to_string()));
+                    }
+                }
                 self.report(UNDEFINED_NAME, name.span, message, notes);
             }
         }
