@@ -80,3 +80,20 @@ fn besselj_cannot_be_declared() {
     let l = loaded("x'=-x\npar besselj=1\ndone\n");
     assert_eq!(codes(&l, Severity::Error), ["ODE0040"]);
 }
+
+/// Where the language reference says which names are reserved, it names the two that a model
+/// may declare.
+#[test]
+fn the_language_reference_names_the_exception() {
+    let text = include_str!("../docs/language.md");
+    for start in [
+        "- Reserved names cannot be declared",
+        "- Function parameters follow the same rules",
+        "| ODE0040 |",
+    ] {
+        let line = text.lines().find(|l| l.starts_with(start)).expect(start);
+        for name in ["`besseli`", "`besselis`"] {
+            assert!(line.contains(name), "{start}: no {name}");
+        }
+    }
+}
