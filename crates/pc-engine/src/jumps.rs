@@ -19,18 +19,22 @@ const NAMES: [&str; 7] = ["if", "sign", "heav", "mod", "flr", "ceil", "a compari
 /// argument reads a state or one of the parameters `free`, so that it can cross a switching
 /// value during a run that moves only those. A switch on a constant cannot.
 pub(crate) fn scan(ir: &IrModel, free: &[usize]) -> u8 {
-    // The formals of a function body move when some call passes a value that does.
-    let (found, passed) = pass(ir, free, false);
-    if passed {
-        pass(ir, free, true).0
-    } else {
-        found
+    // Bit i of `formals`: some call passes a value that moves as argument i (every
+    // position above 62 shares bit 63). Bodies read their formals by position, so the walk
+    // is repeated until no call adds a position; a recursion counter stays still.
+    let mut formals = 0u64;
+    loop {
+        let (found, passed) = pass(ir, free, formals);
+        if passed & !formals == 0 {
+            return found;
+        }
+        formals |= passed;
     }
 }
 
-/// One walk of [`scan`], with the formals of function bodies moving or not. Also says
-/// whether some call passes a value that moves.
-fn pass(ir: &IrModel, free: &[usize], formals: bool) -> (u8, bool) {
+/// One walk of [`scan`] with the formals of `formals` moving. Also says at which positions
+/// some call passes a value that moves.
+fn pass(ir: &IrModel, free: &[usize], formals: u64) -> (u8, u64) {
     const SEEN: u8 = 1;
     const MOVES: u8 = 2;
     let dag = &ir.dag;
@@ -38,7 +42,7 @@ fn pass(ir: &IrModel, free: &[usize], formals: bool) -> (u8, bool) {
     // A node is visited twice: first to push its operands, then to combine them.
     let mut stack: Vec<(NodeId, bool)> = ir.f.iter().map(|&id| (id, false)).collect();
     let mut found = 0u8;
-    let mut passed = false;
+    let mut passed = 0u64;
     while let Some((id, ready)) = stack.pop() {
         let at = id.0 as usize;
         if !ready {
@@ -60,12 +64,16 @@ fn pass(ir: &IrModel, free: &[usize], formals: bool) -> (u8, bool) {
         let op = dag.op(id);
         let mut any = match *op {
             Op::Var(_) => true,
-            Op::Arg(_) => formals,
+            Op::Arg(k) => formals >> k.min(63) & 1 != 0,
             Op::Param(j) => free.contains(&(j as usize)),
             _ => false,
         };
         dag.operands(op, &mut |c| any |= moves(c));
-        passed |= any && matches!(op, Op::Call(..));
+        if let Op::Call(_, list) = *op {
+            for (i, &a) in dag.args(list).iter().enumerate() {
+                passed |= u64::from(moves(a)) << i.min(63);
+            }
+        }
         if let Op::Call(u, _) = *op
             && let Some(out) = dag.unit(u).and_then(|u| u.outputs())
         {

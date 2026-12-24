@@ -295,3 +295,17 @@ fn a_delay_cycle_without_multipliers_is_not_checked() {
         b.warnings
     );
 }
+
+/// The counter of a recursive function is a constant, so its `if` cannot switch along the
+/// branch. A counter that a state moves can.
+#[test]
+fn the_constant_counter_of_a_recursion_is_no_switch() {
+    let constant = "par a=0\nrs(v,k)=if(k>0)then(v+rs(v,k-1))else(0)\nx'=a-rs(x,4)/4\ndone\n";
+    for b in ep_of(constant, &[0.0], &[0.0], &unit_opts()) {
+        assert!(jumps(&b).is_empty(), "{:?}", b.warnings);
+    }
+    let moving = "par a=0\nrs(v,k)=if(k>2+v)then(v+rs(v,k-1))else(0)\nx'=a-rs(x,4)/4-x\ndone\n";
+    for b in ep_of(moving, &[0.0], &[0.0], &unit_opts()) {
+        assert_eq!(jumps(&b).len(), 1, "{:?}", b.warnings);
+    }
+}
