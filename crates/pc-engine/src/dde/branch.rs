@@ -140,6 +140,17 @@ fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
 }
 
+/// The size of the largest of the roots within `floor` of zero, when there are two or more.
+fn two_near_zero(set: &RootSet, floor: f64) -> Option<f64> {
+    let mut near = set
+        .roots
+        .iter()
+        .map(|r| r.re.hypot(r.im))
+        .filter(|size| *size <= floor);
+    let (a, b) = (near.next()?, near.next()?);
+    Some(near.fold(a.max(b), f64::max))
+}
+
 /// The roots on each side of the imaginary axis, and those too close to say.
 fn side_count(set: &RootSet) -> Option<lost::Count> {
     let roots: Vec<(f64, f64)> = set.roots.iter().map(|r| (r.re, r.im)).collect();
@@ -596,16 +607,19 @@ pub fn continue_equilibrium(
                     if !at_fold {
                         real_unexplained = true;
                     } else if let Some(r) = lead.filter(|r| r.im.abs() > OMEGA_MIN * size) {
-                        double_zero = Some(r.im.abs());
+                        double_zero = Some(("a pair with the imaginary part", r.im.abs()));
+                    } else if let Some(w) = two_near_zero(&set, DOUBLE_ZERO_OMEGA_MIN * size) {
+                        // Rounding can also leave the two on the real axis.
+                        double_zero = double_zero.or(Some(("two real roots of the size", w)));
                     }
                 }
             }
         }
-        if let Some(w) = double_zero {
+        if let Some((as_what, w)) = double_zero {
             warnings.push(format!(
                 "between points {k} and {} two roots are zero together at the fold or branch \
-                 point, a double zero root as at a Bogdanov-Takens point; they come out as a \
-                 pair with the imaginary part {w:.1e}, which is not reported as H",
+                 point, a double zero root as at a Bogdanov-Takens point; they come out as \
+                 {as_what} {w:.1e}, which is not reported as H",
                 k + 1
             ));
         }

@@ -23,8 +23,17 @@ const DEDUPE_TOL: f64 = 1e-11;
 /// Starts with real part down to `re_min - START_SLACK (1 + |re_min|)` are refined.
 const START_SLACK: f64 = 1e-6;
 /// Eigenvalues of the pseudospectral matrix within `MULTIPLE_TOL (1 + |lambda|)` of a root
-/// count for its multiplicity.
+/// bound its multiplicity, and the zeros of `det Delta` are counted within a distance of this
+/// kind of it.
 const MULTIPLE_TOL: f64 = 1e-4;
+/// The longest step of the angle on the circle that counts the zeros at a root.
+const CIRCLE_STEP: f64 = 0.4;
+/// That circle is given up after this many evaluations of `det Delta`, and as many more per
+/// copy of the root in the list.
+const CIRCLE_SAMPLES: usize = 64;
+const CIRCLE_SAMPLES_PER_COPY: usize = 16;
+/// Nor evaluates it more than `CIRCLE_WORK / d^3` times.
+const CIRCLE_WORK: u64 = 400_000_000;
 /// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
 /// without delays.
 const NO_DELAY: f64 = 1e-8;
@@ -533,6 +542,174 @@ fn without_delays(p: &LinearDde) -> Vec<f64> {
     out
 }
 
+/// A root of the list being built.
+struct Kept {
+    root: C,
+    residual: f64,
+    /// How often it stands in the list (only its copy above the real axis, when it is one
+    /// of a pair).
+    times: usize,
+    /// How many starts ended here, counted like `times`.
+    landed: usize,
+    /// The largest distance of a counted start's refinement from `root`.
+    spread: f64,
+    /// Off the real axis beyond the tolerance, so listed with its conjugate.
+    pair: bool,
+}
+
+/// The number of zeros of `det Delta` inside the circle about `centre`, by the change of its
+/// argument. `None` when a point of the circle is a zero, when the steps do not get through
+/// in `budget` evaluations and when the change is not near a whole number of turns.
+fn circle_count(p: &LinearDde, centre: C, radius: f64, budget: usize) -> Option<usize> {
+    let at = |angle: f64| {
+        let (s, c) = angle.sin_cos();
+        phase(p, centre + C::new(radius * c, radius * s))
+    };
+    let turn = 2.0 * std::f64::consts::PI;
+    let step = |trace: f64| CIRCLE_STEP.min(0.75 / (radius * trace));
+    let (mut arg, _, trace) = at(0.0)?;
+    let (mut angle, mut h, mut turned) = (0.0, step(trace), 0.0);
+    for _ in 0..budget {
+        if angle >= turn {
+            let n: f64 = turned / turn;
+            return ((n - n.round()).abs() < 0.1 && n.round() >= 0.0).then(|| n.round() as usize);
+        }
+        let h_now = h.min(turn - angle);
+        let (next, _, trace) = at(angle + h_now)?;
+        let change = wrap(next - arg);
+        // A step that is long against the rate of the angle can hide a whole turn.
+        if change.abs() > 1.0 || radius * h_now * trace > 1.5 {
+            h = 0.5 * h_now;
+            continue;
+        }
+        turned += change;
+        angle += h_now;
+        arg = next;
+        h = step(trace);
+    }
+    None
+}
+
+/// Sets `times` where more than one start ended at a place to the number of zeros of
+/// `det Delta` there, and never above the number of those starts (SPEC section 8c,
+/// "Multiple roots"). How many starts end at a root does not say its multiplicity: the
+/// pseudospectral matrix has eigenvalues that are no roots, and Newton carries some of them
+/// to a root; and the eigenvalues of a multiple root can lie far from it. `floor` is the
+/// absolute part of the tolerances.
+///
+/// The roots that lie within `r = MULTIPLE_TOL (g + |lambda|)` of each other are one group,
+/// with `g` the smaller of `floor` and `1 / tau_max`: `floor` alone follows the largest
+/// entry, and one fast state would make `r` as wide as the distance between slow roots. The
+/// zeros are counted on two circles about the group; when the two counts differ or cannot
+/// be made, the group stays as it is.
+fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
+    let near = floor.min(1.0 / tau_max);
+    let radius = |k: &Kept| (MULTIPLE_TOL * (near + k.root.abs())).max(2.0 * k.spread);
+    let distance = |a: C, b: C| (a - b).abs().min((a - b.conj()).abs());
+    let n = kept.len();
+    let mut grouped = vec![false; n];
+    for first in 0..n {
+        if grouped[first] {
+            continue;
+        }
+        grouped[first] = true;
+        let mut group = vec![first];
+        let mut at = 0;
+        while at < group.len() {
+            let a = &kept[group[at]];
+            for (i, b) in kept.iter().enumerate() {
+                if !grouped[i] && distance(a.root, b.root) <= radius(a).max(radius(b)) {
+                    grouped[i] = true;
+                    group.push(i);
+                }
+            }
+            at += 1;
+        }
+        // `kept` is sorted by residual, so the first of the group is its best root.
+        let best = &kept[first];
+        let r = radius(best);
+        // The circle of a group at the real axis holds the conjugates as well.
+        let axis = group.iter().any(|&i| kept[i].root.im <= radius(&kept[i]));
+        let copies = |k: &Kept| if axis && k.pair { 2 } else { 1 };
+        let listed: usize = group
+            .iter()
+            .map(|&i| kept[i].times * copies(&kept[i]))
+            .sum();
+        let reached: usize = group
+            .iter()
+            .map(|&i| kept[i].landed * copies(&kept[i]))
+            .sum();
+        if reached < 2 {
+            continue;
+        }
+        let centre = if axis {
+            C::new(best.root.re, 0.0)
+        } else {
+            best.root
+        };
+        let extent = group.iter().fold(0.0_f64, |m, &i| {
+            m.max((kept[i].root - centre).abs()).max(if axis {
+                (kept[i].root.conj() - centre).abs()
+            } else {
+                0.0
+            })
+        });
+        let outside = (0..n)
+            .filter(|i| !group.contains(i))
+            .fold(f64::INFINITY, |m, i| m.min(distance(centre, kept[i].root)));
+        // Halfway to the nearest root that is not in the group, at most.
+        let halfway = 0.5 * (extent + outside);
+        // A circle costs `d^3` per evaluation, so a large model ends without a count.
+        let budget = (CIRCLE_SAMPLES + CIRCLE_SAMPLES_PER_COPY * reached)
+            .min(usize::try_from(CIRCLE_WORK / (p.dim as u64).pow(3)).unwrap_or(usize::MAX));
+        let count = |margin: f64| circle_count(p, centre, (extent + margin).min(halfway), budget);
+        let Some(zeros) = count(0.5 * r) else {
+            continue;
+        };
+        let number = zeros.min(reached);
+        if number == 0 || number == listed || count(r) != Some(zeros) {
+            continue;
+        }
+        // One copy of every root first, in the order of the residuals, then the rest. A
+        // root that gets none is a second copy of a zero that another one stands for.
+        let mut left = number;
+        let mut given = vec![0_usize; group.len()];
+        for round in 0.. {
+            let mut any = false;
+            for (g, &i) in group.iter().enumerate() {
+                let cost = copies(&kept[i]);
+                let wants = if round == 0 {
+                    true
+                } else {
+                    given[g] > 0 && given[g] < kept[i].landed
+                };
+                if wants && cost <= left {
+                    given[g] += 1;
+                    left -= cost;
+                    any = true;
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+        // An odd count at the real axis is a real root: a copy that no pair can take goes
+        // to the first real root of the group, or makes the best one real.
+        if left > 0 && axis {
+            let g = group.iter().position(|&i| !kept[i].pair).unwrap_or(0);
+            let k = &mut kept[group[g]];
+            if k.pair {
+                k.pair = false;
+                k.root.im = 0.0;
+            }
+            given[g] += left;
+        }
+        for (g, &i) in group.iter().enumerate() {
+            kept[i].times = given[g];
+        }
+    }
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let order = validate(p, o)?;
@@ -597,48 +774,58 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     }
     // Two starts can refine to the same root. Keep the one with the smaller residual.
     found.sort_by(|x, y| x.1.total_cmp(&y.1));
-    // Each kept root, its residual and its multiplicity.
-    let mut kept: Vec<(C, f64, usize)> = Vec::new();
+    let mut kept: Vec<Kept> = Vec::new();
     for (lam, rho, start) in found {
         let tol = DEDUPE_TOL * (floor + lam.abs());
-        let at = match kept.iter().position(|(k, _, _)| (lam - *k).abs() <= tol) {
+        let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
             Some(i) => i,
             None => {
-                kept.push((lam, rho, 0));
+                kept.push(Kept {
+                    root: lam,
+                    residual: rho,
+                    times: 0,
+                    landed: 0,
+                    spread: 0.0,
+                    // A root this close to the real axis is its own conjugate within the
+                    // tolerance.
+                    pair: lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()),
+                });
                 kept.len() - 1
             }
         };
-        // The eigenvalues that the pseudospectral matrix has at the root give its
-        // multiplicity. A start far from the root does not count.
-        let root = kept[at].0;
-        let away = (start - root).abs();
-        if away <= MULTIPLE_TOL * (floor + root.abs()) {
-            let real = 2.0 * root.im <= DEDUPE_TOL * (floor + root.abs());
-            kept[at].2 += if real {
-                // A start above the axis stands for its conjugate too.
-                1 + usize::from(start.im > 0.0)
-            } else {
-                usize::from(away <= root.im)
-            };
+        // The starts that end at a root bound its multiplicity. Where the zeros of
+        // `det Delta` cannot be counted, the eigenvalues that the pseudospectral matrix has
+        // near the root give it.
+        let k = &mut kept[at];
+        k.spread = k.spread.max((lam - k.root).abs());
+        let away = (start - k.root).abs();
+        // A start above the axis stands for its conjugate too.
+        let stands_for = 1 + usize::from(!k.pair && start.im > 0.0);
+        k.landed += stands_for;
+        if away <= MULTIPLE_TOL * (floor + k.root.abs()) && (!k.pair || away <= k.root.im) {
+            k.times += stands_for;
         }
     }
+    for k in &mut kept {
+        k.times = k.times.clamp(1, p.dim * (o.n + 1));
+        k.landed = k.landed.min(p.dim * (o.n + 1));
+    }
+    count_multiple(p, &mut kept, floor, tau_max);
     let mut roots = Vec::with_capacity(2 * kept.len());
-    for (lam, rho, times) in kept {
-        let times = times.clamp(1, p.dim * (o.n + 1));
+    for k in kept {
         let root = CharRoot {
-            re: lam.re,
-            im: lam.im,
-            residual: rho,
+            re: k.root.re,
+            im: k.root.im,
+            residual: k.residual,
         };
-        roots.extend(std::iter::repeat_n(root, times));
-        // A root this close to the real axis is its own conjugate within the tolerance.
-        if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()) {
+        roots.extend(std::iter::repeat_n(root, k.times));
+        if k.pair {
             roots.extend(std::iter::repeat_n(
                 CharRoot {
-                    im: -lam.im,
+                    im: -k.root.im,
                     ..root
                 },
-                times,
+                k.times,
             ));
         }
     }
@@ -691,9 +878,10 @@ pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> O
 
 /// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
 /// is near the inverse of the distance to the nearest root, and of the absolute value of the
-/// real part of its trace, which is the rate of the angle along the line. `None` when `Delta`
-/// cannot be factored.
-fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
+/// real part of its trace, which is the rate of the angle along the line; then the absolute
+/// value of that trace, which bounds the rate of the angle along any path. `None` when
+/// `Delta` cannot be factored.
+fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
     let d = p.dim;
     let (mut a, mut b) = delta(p, lam);
     let mut arg = 0.0;
@@ -745,7 +933,7 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
         }
     }
     norm.is_finite()
-        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs())))
+        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs()), trace.abs()))
 }
 
 /// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.

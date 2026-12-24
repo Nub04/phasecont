@@ -257,7 +257,10 @@ fn the_second_count_of_a_model_with_many_states_is_made() {
         (64, 8.0, 4, false),
     ] {
         let p = copies(d, tau);
-        let set = characteristic_roots(&p, &o).unwrap();
+        let mut set = characteristic_roots(&p, &o).unwrap();
+        // One root short, so that the count has something to say for every list.
+        let at = set.roots.iter().position(|r| r.re > 0.0).unwrap();
+        set.roots.remove(at);
         let want = DdeMissed::Count {
             all: d * each,
             listed: unstable(&set),
@@ -282,4 +285,80 @@ fn a_count_that_cannot_be_made_is_told() {
         dde_missed_unstable_roots(&p, &o, &set),
         Some(DdeMissed::NotCounted)
     );
+}
+
+/// Every root once: no two of the list lie within `1e-6 (1 + |root|)` of each other.
+fn all_simple(s: &RootSet, what: &str) {
+    for (i, a) in s.roots.iter().enumerate() {
+        for b in &s.roots[i + 1..] {
+            assert!(
+                (a.re - b.re).hypot(a.im - b.im) > 1e-9,
+                "{what}: {a:?} is listed twice"
+            );
+        }
+    }
+}
+
+/// Three states without a coupling: a fast one `-k x`, `c y` and `-e z - 1e-9 z(t - tau)`.
+fn three_units(k: f64, c: f64, e: f64, tau: f64) -> LinearDde {
+    dde(
+        3,
+        &[-k, 0.0, 0.0, 0.0, c, 0.0, 0.0, 0.0, -e],
+        &[(tau, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1e-9])],
+    )
+}
+
+// The pseudospectral matrix has many eigenvalues near a root of a long delay, and Newton
+// carries several of them to it. That does not make the root multiple.
+#[test]
+fn a_simple_root_is_listed_once_whatever_number_of_starts_reaches_it() {
+    for (k, c, e, tau) in [
+        (1e8, 4e-4, 5e-4, 1000.0),
+        (5e7, 7e-4, 3e-4, 2000.0),
+        (1.0, 7e-4, 3e-4, 2000.0),
+    ] {
+        let what = format!("k {k:e} tau {tau}");
+        let s = run(&three_units(k, c, e, tau), 20, -0.01);
+        all_simple(&s, &what);
+        assert_eq!(unstable(&s), 1, "{what}: {:?}", s.roots);
+        assert!(s.roots.iter().any(|r| (r.re - c).abs() <= 1e-12), "{what}");
+        // At tau = 2000 three pairs and a real root of z are right of re_min as well.
+        let total = if tau < 1500.0 { 2 } else { 9 };
+        assert_eq!(s.roots.len(), total, "{what}: {:?}", s.roots);
+    }
+}
+
+// x' = -x(t - tau) / (e tau) has the double root -1/tau. In the units of time below the
+// two copies can come out as one real root and one pair, which listed it three times.
+#[test]
+fn a_double_root_is_listed_twice_in_every_unit_of_time() {
+    for e in -14..=14 {
+        let al = 10f64.powi(e);
+        let p = dde(1, &[0.0], &[(1.0 / al, &[-(-1.0f64).exp() * al])]);
+        let s = run(&p, 30, -2.0 * al);
+        assert_eq!(s.roots.len(), 2, "unit 1e{e}: {:?}", s.roots);
+        for r in &s.roots {
+            assert!(
+                (r.re / al + 1.0).abs() < 1e-5 && (r.im / al).abs() < 1e-5,
+                "unit 1e{e}: {r:?}"
+            );
+        }
+    }
+}
+
+// Two equal states beside a fast one keep both copies of every root.
+#[test]
+fn equal_units_beside_a_fast_state_count_every_root_twice() {
+    let one = run(&dde(1, &[0.0], &[(1.0, &[-2.0])]), 30, -1.0);
+    let mut want = roots_of(&one);
+    want.extend(roots_of(&one));
+    for coupling in [0.0, 1.0] {
+        let p = dde(
+            3,
+            &[-1e8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &[(1.0, &[0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, coupling, -2.0])],
+        );
+        let got = run(&p, 30, -1.0);
+        same(&got, 1.0, &want, 1e-5, &format!("coupling {coupling}"));
+    }
 }
