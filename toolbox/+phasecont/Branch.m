@@ -232,8 +232,9 @@ classdef Branch < handle
             % not computed. Where solid turns dashed, the located special
             % point is a vertex of both lines, so the solid part ends at the
             % H, LP, BP or PD mark. Special points get a marker (Tag
-            % "pc-special") and a text label (Tag "pc-label"); a label that
-            % would lie on an earlier one goes to another side of its point.
+            % "pc-special") and a text label (Tag "pc-label") a few pixels off
+            % it, also after a zoom; a label that would lie on an earlier one
+            % goes to another side of its point.
             % A curve (Type "LP", "H", "LPC", "PD", "NS" or "HOM") is one solid line
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
@@ -599,37 +600,102 @@ end
 end
 
 function placeLabels(ax)
-% A label that would lie on an earlier one goes to another side of its
-% point, and then higher up. One label stays one text at its point. The
-% box of a text holds blank space around its letters, so boxes that
-% touch by 2 pixels are apart; only a higher label leaves its mark on zoom.
-labels = flipud(findobj(ax, "Tag", "pc-label"));
-if numel(labels) < 2
-    return   % nothing to move, and the pixel units cost a layout
+% The labels of the special points stand a few pixels off their markers. They
+% are placed now and again when the limits or the size of the axes change, so
+% that the offset holds after a zoom. A figure saved and opened again keeps
+% them where they were.
+if isappdata(ax, "PhaseContLabelState")
+    rmappdata(ax, "PhaseContLabelState");   % new labels: place them all
 end
+layLabels(ax);
+if isempty(findobj(ax, "Tag", "pc-label"))
+    return
+end
+keeper = getappdata(ax, "PhaseContLabels");
+if ~isempty(keeper) && ~isempty(keeper.Listener)
+    return
+end
+try
+    l = listener(ax, "MarkedClean", @(~, ~) layLabels(ax));
+catch
+    return   % no listener: the labels stay where they are
+end
+keeper = phasecont.internal.ThinKeeper;
+keeper.Listener = l;
+setappdata(ax, "PhaseContLabels", keeper);
+end
+
+function layLabels(ax)
+% A label that would lie on an earlier one goes to another side of its
+% point, and then higher up. One label stays one text, whose UserData holds
+% its point. The box of a text holds blank space around its letters: boxes
+% one above the other may touch by 2 pixels, boxes side by side keep 4
+% pixels, so that two labels do not read as one word.
+if ~isvalid(ax)
+    return
+end
+labels = flipud(findobj(ax, "Tag", "pc-label"));
+if isempty(labels)
+    return
+end
+box = getpixelposition(ax);
+state = [ax.XLim ax.YLim ax.View box(3:4) numel(labels) ...
+    ax.XScale == "log", ax.YScale == "log", ax.XDir == "reverse", ax.YDir == "reverse"];
+if isequal(state, getappdata(ax, "PhaseContLabelState"))
+    return
+end
+% Before the labels move: moving them brings this function here again.
+setappdata(ax, "PhaseContLabelState", state);
+flat = isequal(ax.View, [0 90]);
+% Pixels from the point of a mark to the anchor of its label.
+dx = 5;
+dy = 3;
 placed = zeros(0, 4);
 sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
 ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
 up = [0 0 0 0 1:8];
+xl = ax.XLim;
+yl = ax.YLim;
 for k = 1:numel(labels)
     t = labels(k);
-    t.Units = "pixels";
-    at = t.Position;
-    if all(isfinite(at))
-        for c = 1:numel(up)
-            t.HorizontalAlignment = sides(c);
-            t.VerticalAlignment = ends(c);
-            t.Position = at + [0, up(c) * t.Extent(4), 0];
-            box = t.Extent;
-            if isempty(placed) || all(box(1) + box(3) <= placed(:, 1) + 2 ...
-                    | box(1) >= placed(:, 1) + placed(:, 3) - 2 ...
-                    | box(2) + box(4) <= placed(:, 2) + 2 ...
-                    | box(2) >= placed(:, 2) + placed(:, 4) - 2)
-                break
-            end
-        end
-        placed(end+1, :) = box; %#ok<AGROW>
+    mark = t.UserData;
+    if numel(mark) ~= 2 || ~all(isfinite(mark))
+        continue
     end
+    t.Units = "data";
+    t.Position = [xl(1) yl(1) 0];
+    t.Units = "pixels";
+    low = t.Position(1:2);
+    t.Units = "data";
+    t.Position = [xl(2) yl(2) 0];
+    t.Units = "pixels";
+    high = t.Position(1:2);
+    t.Units = "data";
+    t.Position = [mark(:).' 0];
+    % The label of a mark outside the axes is clipped with it.
+    if ~flat || mark(1) < xl(1) || mark(1) > xl(2) || mark(2) < yl(1) || mark(2) > yl(2)
+        continue
+    end
+    t.Units = "pixels";
+    at = t.Position(1:2);
+    for c = 1:numel(up)
+        t.HorizontalAlignment = sides(c);
+        t.VerticalAlignment = ends(c);
+        off = [dx * (1 - 2 * (sides(c) == "right")), dy * (1 - 2 * (ends(c) == "top"))];
+        % Kept inside the axes: a label outside them is not drawn.
+        p = min(max(at + off, min(low, high)), max(low, high));
+        t.Position = [p(1), p(2), 0];
+        p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
+        t.Position = [p(1), p(2), 0];
+        box = t.Extent;
+        if isempty(placed) || all(box(1) + box(3) + 4 <= placed(:, 1) ...
+                | box(1) >= placed(:, 1) + placed(:, 3) + 4 ...
+                | box(2) + box(4) <= placed(:, 2) + 2 ...
+                | box(2) >= placed(:, 2) + placed(:, 4) - 2)
+            break
+        end
+    end
+    placed(end+1, :) = box; %#ok<AGROW>
     t.Units = "data";
 end
 end
@@ -668,8 +734,8 @@ function h = specialMarks(ax, specials, px, py)
 % A marker (Tag "pc-special") and a text label ("pc-label") per special point.
 % The marker takes the axes foreground for its edge and the axes background
 % for its face, so it shows on light and dark axes.
-% The label is anchored at its marker, its lower left corner at the point, so
-% it stays there on zoom, and it is clipped with the marker.
+% The label is made at its marker, with that point in UserData; placeLabels
+% moves it a few pixels off. It is clipped with the marker.
 h = gobjects(0, 1);
 edge = ax.XColor;
 face = ax.Color;
@@ -682,6 +748,6 @@ for k = 1:numel(specials)
         MarkerFaceColor = face, Tag = "pc-special"); %#ok<AGROW>
     h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
-        Clipping = "on", Tag = "pc-label"); %#ok<AGROW>
+        Clipping = "on", UserData = [px(k) py(k)], Tag = "pc-label"); %#ok<AGROW>
 end
 end

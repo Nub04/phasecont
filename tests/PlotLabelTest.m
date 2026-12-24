@@ -15,10 +15,39 @@ classdef PlotLabelTest < matlab.unittest.TestCase
     end
 
     methods
+        function br = twoPoints(~, u, p, labels)
+            % A branch with a special point at each (p(k), u(k)).
+            sp = phasecont.Point.empty;
+            for k = 1:numel(u)
+                sp = [sp; phasecont.Point(U = u(k), P = p(k), Label = labels(k))]; %#ok<AGROW>
+            end
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 1, ...
+                "Alpha", (0:3).', "U", (0:3).', "Stable", true(4, 1), ...
+                "Specials", sp));
+        end
+
         function m = fold(testCase)
             m = phasecont.Model.fromEquations("x' = a + x^2", ...
                 Params = struct(a = -1), Init = struct(x = -1));
             testCase.addTeardown(@() delete(m));
+        end
+
+        function verifyApart(testCase, ax, gap)
+            % No two labels touch: GAP pixels side by side, or one above
+            % the other.
+            tx = findobj(ax, "Tag", "pc-label");
+            set(tx, "Units", "pixels");
+            for i = 1:numel(tx)
+                for j = i+1:numel(tx)
+                    a = tx(i).Extent;
+                    b = tx(j).Extent;
+                    apart = a(1) + a(3) + gap <= b(1) || b(1) + b(3) + gap <= a(1) ...
+                        || a(2) + a(4) <= b(2) + 2 || b(2) + b(4) <= a(2) + 2;
+                    testCase.verifyTrue(apart, tx(i).String + " and " + tx(j).String ...
+                        + " " + mat2str([a; b], 4));
+                end
+            end
+            set(tx, "Units", "data");
         end
 
         function ax = newAxes(testCase)
@@ -34,8 +63,9 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             testCase.assertNumElements(labels, numel(marks));
             for k = 1:numel(labels)
                 testCase.verifyEqual(string(labels(k).Clipping), "on");
-                testCase.verifyEqual(labels(k).Position(1:2), ...
-                    [marks(k).XData marks(k).YData]);
+                off = pixelsFrom(ax, labels(k), marks(k));
+                testCase.verifyTrue(abs(off(1)) >= 3 && abs(off(1)) <= 9, mat2str(off, 3));
+                testCase.verifyTrue(abs(off(2)) >= 1 && abs(off(2)) <= 6, mat2str(off, 3));
             end
         end
     end
@@ -49,6 +79,68 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             plot(br, Parent = ax);
             testCase.verifyLabelsAtMarks(ax);
         end
+        function theOffsetHoldsInPixelsAfterAZoom(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 2], [1 2], ["BP" "H"]), Parent = ax);
+            drawnow
+            marks = findobj(ax, "Tag", "pc-special");
+            labels = findobj(ax, "Tag", "pc-label");
+            before = [pixelsFrom(ax, labels(1), marks(1)); pixelsFrom(ax, labels(2), marks(2))];
+            xlim(ax, [0.9 2.1]);
+            ylim(ax, [0.9 2.1]);
+            drawnow
+            testCase.verifyEqual(pixelsFrom(ax, labels(2), marks(2)), before(2, :), AbsTol = 1);
+            testCase.verifyEqual(pixelsFrom(ax, labels(1), marks(1)), before(1, :), AbsTol = 1);
+            testCase.verifyLabelsAtMarks(ax);
+        end
+
+        function labelsOfCloseMarksDoNotReadAsOneWord(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 1 1.00001], [1 1.0001 1], ["LP" "NS" "PD"]), Parent = ax);
+            drawnow
+            testCase.verifyApart(ax, 6);
+        end
+
+        function labelsThatMeetAfterAZoomMoveApart(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 1.2], [1 1.2], ["BP" "H"]), Parent = ax);
+            drawnow
+            xlim(ax, [-50 50]);
+            ylim(ax, [-50 50]);
+            drawnow
+            testCase.verifyApart(ax, 3);
+        end
+
+        function sixLabelsAtOnePlaceStayThereAfterAZoom(testCase)
+            ax = testCase.newAxes();
+            u = 1 + (0:5) * 1e-6;
+            plot(testCase.twoPoints(u, u, ["BP" "H" "LP" "PD" "NS" "GH"]), Parent = ax);
+            drawnow
+            xlim(ax, [0.99 1.01]);
+            ylim(ax, [0.99 1.01]);
+            drawnow
+            testCase.verifyApart(ax, 3);
+            marks = findobj(ax, "Tag", "pc-special");
+            for t = findobj(ax, "Tag", "pc-label").'
+                % Six labels fit around one mark within a few lines.
+                off = pixelsFrom(ax, t, marks(1));
+                testCase.verifyLessThan(abs(off(2)), 80, t.String);
+                testCase.verifyLessThanOrEqual(t.Position(2), 1.01, t.String);
+            end
+        end
+
+        function aLabelOfAMarkAtTheEdgeStaysInside(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 2], [1 2], ["BP" "H"]), Parent = ax);
+            xlim(ax, [1 2]);
+            ylim(ax, [1 2]);
+            drawnow
+            for t = findobj(ax, "Tag", "pc-label").'
+                testCase.verifyGreaterThanOrEqual(t.Position(1:2), [1 1], t.String);
+                testCase.verifyLessThanOrEqual(t.Position(1:2), [2 2], t.String);
+            end
+        end
+
         function aFailedLivePlotKeepsTheAxes(testCase)
             m = testCase.fold();
             ax = testCase.newAxes();
@@ -72,4 +164,11 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(numel(br.Alpha), 1);
         end
     end
+end
+
+function off = pixelsFrom(ax, label, mark)
+% The offset in pixels of the anchor of LABEL from the point of MARK.
+p = getpixelposition(ax);
+off = [(label.Position(1) - mark.XData) / diff(ax.XLim) * p(3), ...
+    (label.Position(2) - mark.YData) / diff(ax.YLim) * p(4)];
 end
