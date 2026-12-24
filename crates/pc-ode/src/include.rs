@@ -194,12 +194,13 @@ impl FsLoader {
         Ok(())
     }
 
-    /// Fails when the loader is confined and `path` leaves the folder tree.
-    /// Passes when it is not confined.
+    /// Fails when the loader is confined and `path` leaves the folder tree,
+    /// or is longer than the system opens. Passes when it is not confined.
     pub fn check_inside(&self, path: &Path) -> Result<(), String> {
         let Some(confine) = &self.confine else {
             return Ok(());
         };
+        check_length(path)?;
         let inside = match std::fs::canonicalize(path) {
             Ok(real) => real.starts_with(&confine.root),
             // A file that cannot be resolved must not tell whether a file
@@ -208,7 +209,10 @@ impl FsLoader {
             Err(_) => {
                 let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
                 // A link with a missing target is judged by where it points.
-                let full = normalize(&follow_links(&full));
+                let Some(followed) = follow_links(&full) else {
+                    return Err(too_long(path));
+                };
+                let full = normalize(&followed);
                 // Resolve the longest part that exists, so a link in the
                 // folder part is followed and the root compares like for like.
                 let mut rest = PathBuf::new();
@@ -289,6 +293,7 @@ impl SourceLoader for FsLoader {
         let from = self.real_path(from_name);
         let dir = from.parent().unwrap_or(Path::new(""));
         let full = dir.join(path);
+        check_length(&full)?;
         check_referenced_path(dir, supplied)?;
         self.check_inside(&full)?;
         regular(&full)?;
@@ -371,6 +376,7 @@ pub fn check_referenced_path(base: &Path, supplied: &str) -> Result<(), String> 
     let _ = (base, supplied);
     #[cfg(windows)]
     {
+        check_length(&base.join(supplied))?;
         let kind = classify_supplied_path(supplied)?;
         use std::os::windows::fs::MetadataExt;
         #[link(name = "kernel32")]
@@ -509,10 +515,33 @@ fn line_of(bytes: &[u8], at: usize) -> usize {
     ends.count() + 1
 }
 
+/// The longest path an include may make, in bytes: the most Windows opens
+/// (32767 characters) and Linux opens (4096 bytes; macOS opens less). The
+/// checks below look at a path name by name, which takes a time that grows
+/// with the square of its length.
+const MAX_PATH_BYTES: usize = if cfg!(windows) { 32767 } else { 4096 };
+
+fn check_length(path: &Path) -> Result<(), String> {
+    if path.as_os_str().len() > MAX_PATH_BYTES {
+        return Err(too_long(path));
+    }
+    Ok(())
+}
+
+/// The message for a path above the limit. Only its start is printed.
+fn too_long(path: &Path) -> String {
+    let start: String = path.display().to_string().chars().take(80).collect();
+    format!(
+        "{}...: the path is too long (more than {MAX_PATH_BYTES} bytes). Use a shorter include path.",
+        show(&start)
+    )
+}
+
 /// `path` with every symbolic link on it followed, one component at a time, so
 /// that a link whose target is missing still shows where it points. After 40
-/// links, as in a loop of links, the rest is kept as written.
-fn follow_links(path: &Path) -> PathBuf {
+/// links, as in a loop of links, the rest is kept as written. `None` when the
+/// targets of the links make the path longer than the system opens.
+fn follow_links(path: &Path) -> Option<PathBuf> {
     let mut todo: Vec<std::ffi::OsString> = Vec::new();
     let push = |todo: &mut Vec<std::ffi::OsString>, path: &Path| {
         todo.extend(path.components().rev().map(|c| c.as_os_str().to_owned()));
@@ -533,11 +562,15 @@ fn follow_links(path: &Path) -> PathBuf {
                     done = PathBuf::new();
                 }
                 push(&mut todo, &target);
+                let left: usize = todo.iter().map(|part| part.len() + 1).sum();
+                if done.as_os_str().len() + left > MAX_PATH_BYTES {
+                    return None;
+                }
             }
             _ => done = next,
         }
     }
-    done
+    Some(done)
 }
 
 /// `path` without its `.` components. `..` is kept.
