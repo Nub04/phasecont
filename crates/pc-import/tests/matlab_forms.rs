@@ -350,6 +350,23 @@ fn min_and_max_of_whole_numbers_may_end_a_range() {
     assert!(import(&t, 2).is_err());
 }
 
+#[test]
+fn the_loop_warning_names_only_functions_the_text_holds() {
+    let t = two("y = x(1); n = 0;\nwhile y > 1\n y = y/2;\n n = n + 1;\nend\ndx = [y; y];");
+    let imp = ok(&t, 2);
+    let w = imp
+        .warnings
+        .iter()
+        .find(|w| w.contains("lp1v1"))
+        .unwrap_or_else(|| panic!("{:?}", imp.warnings));
+    assert!(
+        imp.ode.contains("lp1v1(") && !imp.ode.contains("lp1v2("),
+        "{}",
+        imp.ode
+    );
+    assert!(!w.contains("lp1v2"), "{w}");
+}
+
 // ---- SBML: the id of a species reference in math -----------------------------------------------
 
 /// `2 A -> B` with the law `k*n1*A`, where `n1` is the id of the species reference of `A`.

@@ -153,6 +153,7 @@ pub fn translate(input: &FunctionInput<'_>) -> Result<(OdeModel, Vec<String>)> {
     drop_dead_loops(&mut functions, &it.loop_fns, &rhs, &all_fixed);
     let fixed = drop_dead_merges(&it.fixed, &rhs, &functions);
     drop_dead_loops(&mut functions, &it.loop_fns, &rhs, &fixed);
+    name_kept_loops(&mut warnings, &it.loop_warnings, &functions);
     let mut used: HashSet<String> = HashSet::new();
     let mut collect = |e: &Expr| {
         e.visit_vars(&mut |v| {
@@ -281,6 +282,25 @@ fn drop_dead_loops(
         }
     }
     functions.retain(|f| !loop_fns.contains(&f.name) || called.contains(&f.name));
+}
+
+/// A loop warning lists the functions that are in the text, and goes when none of them is.
+fn name_kept_loops(
+    warnings: &mut Vec<String>,
+    loops: &[(String, String)],
+    functions: &[crate::emit::OdeFunction],
+) {
+    for (warning, listed) in loops {
+        let kept: Vec<&str> = listed
+            .split(", ")
+            .filter(|n| functions.iter().any(|f| f.name == *n))
+            .collect();
+        if kept.is_empty() {
+            warnings.retain(|w| w != warning);
+        } else if let Some(w) = warnings.iter_mut().find(|w| *w == warning) {
+            *w = w.replacen(listed.as_str(), &kept.join(", "), 1);
+        }
+    }
 }
 
 fn drop_dead_merges(

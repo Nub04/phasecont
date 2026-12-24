@@ -480,6 +480,8 @@ pub struct Interp<'a> {
     slot_tried: bool,
     warned: HashSet<String>,
     pub structural: HashSet<String>,
+    /// Each warning about a loop written as `.ode` functions, with the names it lists.
+    pub loop_warnings: Vec<(String, String)>,
     read_caps: HashSet<String>,
     /// The next suffix to try for a base name, so `fresh` stays fast over a long loop.
     suffix: HashMap<String, usize>,
@@ -561,6 +563,7 @@ impl<'a> Interp<'a> {
             slot_tried: false,
             warned: HashSet::new(),
             structural: HashSet::new(),
+            loop_warnings: Vec::new(),
             read_caps: HashSet::new(),
             suffix: HashMap::new(),
             fdepth: HashMap::new(),
@@ -4428,16 +4431,18 @@ impl<'a> Interp<'a> {
                     globals: true,
                 });
             }
-            self.warn(format!(
+            let listed = names.join(", ");
+            let warning = format!(
                 "the {what} at line {line}, column {col} has a trip count that depends on the \
-                 state, `t` or a parameter, so it is written as the `.ode` functions {} (one for \
-                 each variable it changes; each runs the whole loop, so it costs one run per \
+                 state, `t` or a parameter, so it is written as the `.ode` functions {listed} (one \
+                 for each variable it changes; each runs the whole loop, so it costs one run per \
                  variable that is used afterwards). The model has no AOT C route, since that refuses \
                  recursion, and the GPU stack holds 4096 trips. A loop that does not end stops with \
                  an engine error after 1000000 trips, and a NaN in its condition or range is an \
-                 engine error where MATLAB raises its own",
-                names.join(", ")
-            ));
+                 engine error where MATLAB raises its own"
+            );
+            self.loop_warnings.push((warning.clone(), listed));
+            self.warn(warning);
             // After the loop each carried variable is the call, kept as a quantity so the loop
             // runs once however often the variable is read.
             let mut results: Vec<Sc> = Vec::with_capacity(nfuns);
