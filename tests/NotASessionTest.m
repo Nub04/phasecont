@@ -12,6 +12,22 @@ classdef NotASessionTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aModelFileGetsTheCallThatOpensIt(testCase)
+            f = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = string(fullfile(f.Folder, "m.ode"));
+            writelines("x'=-x" + newline + "done", file);
+            try
+                phasecont.app.PhasePlane(file, Visible = "off");
+                err = MException.empty;
+            catch err
+            end
+            testCase.assertNotEmpty(err);
+            testCase.verifyEqual(string(err.identifier), "phasecont:session:badFile");
+            testCase.verifySubstring(string(err.message), "is not a session file");
+            testCase.verifySubstring(string(err.message), ...
+                "phasecont.app.PhasePlane(phasecont.Model(""" + file + """))");
+        end
+
         function aNameThatReadsAsALinkStaysText(testCase)
             f = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
             writelines("x'=-x" + newline + "done", fullfile(f.Folder, "m.ode"));
