@@ -793,7 +793,7 @@ classdef Studio < handle
                     app.Editor = [];
                     for t = ["Equations" "Table" "Source"]
                         delete(app.Ui.ModelTabHosts.(t).Children);
-                        app.note(app.Ui.ModelTabHosts.(t), "The " + lower(t) + " editor of the model goes here.");
+                        app.note(app.Ui.ModelTabHosts.(t), app.modelNote(t));
                     end
                     app.Ui.ModelGrid.RowHeight = {"1x", 0, 0, 0};
                 case "Plane"
@@ -818,7 +818,7 @@ classdef Studio < handle
                     end
                     app.Latex = [];
                     delete(app.Panels.LaTeX.Children);
-                    app.note(app.Panels.LaTeX, "The LaTeX studio goes here.");
+                    app.note(app.Panels.LaTeX, app.latexNote());
             end
         end
 
@@ -1458,7 +1458,7 @@ classdef Studio < handle
             app.Ui.ViewTabs = views;
             app.Ui.WorkTab = work;
             app.Panels.LaTeX = latex;
-            app.note(latex, "The LaTeX studio goes here.");
+            app.note(latex, app.latexNote());
             % The right column moves into this tab when the window is narrow.
             diag = uitab(views, Title = "Diagram and runs", Tag = "pc-view-diagram");
             app.Ui.DiagTab = diag;
@@ -1492,6 +1492,9 @@ classdef Studio < handle
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
                 "Copy MATLAB code that repeats the plane runs and the branches of the diagram"];
             names = ["Open" "Save session" "Replay" "Export LaTeX" "Copy as script"];
+            if ~app.planeAutoOpens()
+                tips(1) = "This window cannot open a file. Type phasecont.app.Studio for one that can.";
+            end
             for k = 1:5
                 b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k)));
                 b.Layout.Column = k;
@@ -1543,7 +1546,7 @@ classdef Studio < handle
             host = struct();
             for name = ["Equations" "Table" "Source"]
                 tab = uitab(tabs, Title = char(name));
-                app.note(tab, "The " + lower(name) + " editor of the model goes here.");
+                app.note(tab, app.modelNote(name));
                 host.(name) = tab;
             end
             app.Ui.ModelTabs = tabs;
@@ -1784,6 +1787,27 @@ classdef Studio < handle
                 app.Panels.(name) = tab;
             end
             app.Ui.RunTabs = tabs;
+        end
+
+        function text = modelNote(app, tab)
+            % The text of the Model tab TAB while it has no editor. A window
+            % that is opened without the editor says how to get one.
+            if ismember("Model", app.Live)
+                text = "The " + lower(tab) + " editor of the model goes here.";
+            else
+                text = "This window has no equations editor. " ...
+                    + "Type phasecont.app.Studio for a window with one.";
+            end
+        end
+
+        function text = latexNote(app)
+            % The same for the LaTeX tab.
+            if ismember("LaTeX", app.Live)
+                text = "The LaTeX studio goes here.";
+            else
+                text = "This window has no LaTeX editor. " ...
+                    + "Type phasecont.app.Studio for a window with one.";
+            end
         end
 
         function p = titledPanel(app, parent, row, title, text)
