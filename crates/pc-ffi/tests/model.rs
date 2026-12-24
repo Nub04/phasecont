@@ -884,7 +884,7 @@ fn njmpx_is_listed_as_njmp_and_the_last_of_nout_njmp_and_njmpx_wins() {
     assert_eq!(options_of(&m), pairs(&[("njmp", "5"), ("xp", "v")]));
 }
 
-// XPPAUT 8.0 ignores an option with blanks around `=` (the parser warns about it), so the
+// XPPAUT 8.5.2 ignores an option with blanks around `=` (the parser warns about it), so the
 // list leaves it out instead of reporting a value XPPAUT would not use.
 #[test]
 fn an_option_with_blanks_around_the_equals_sign_is_left_out() {

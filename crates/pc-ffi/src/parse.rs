@@ -135,7 +135,7 @@ fn first_error(v: &Value) -> String {
 }
 
 /// The `@` options as (lower-case name, value) pairs in the order the names first appear, with the
-/// last value winning. XPPAUT 8.0 ignores an option that has a blank around `=`, so the parser
+/// last value winning. XPPAUT 8.5.2 ignores an option that has a blank around `=`, so the parser
 /// warns about it, marks it `spaced`, and this list leaves it out. Unknown names stay. XPPAUT
 /// 8.2.2 reads `nout`, and any key that starts with `nout` or `njmp`, as `njmp` (probes
 /// `opt-nout-*`, `opt-njmpx*` and `opt-nout-njmpx-*`), so those keys are listed as `njmp` and
