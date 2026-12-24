@@ -5,7 +5,9 @@
 mod common;
 
 use common::load;
-use pc_import::{FunctionInput, ImportError, Imported, Kind, from_function};
+use pc_import::{
+    FunctionInput, FunctionSource, ImportError, Imported, Kind, SourceKind, from_function,
+};
 
 fn import(text: &str, n: usize) -> Result<Imported, ImportError> {
     let init = vec![1.0; n];
@@ -163,4 +165,56 @@ fn a_local_variable_named_like_a_state_is_renamed() {
     // the count of equations is still checked against the states that are read
     let e = import(&two("dx = [x(1); x(2)];"), 3).unwrap_err();
     assert_eq!(e.kind, Kind::Mismatch, "{e}");
+}
+
+// ---- a captured handle to a built-in function -------------------------------------------------
+
+fn alias(name: &str, target: &str) -> FunctionSource {
+    FunctionSource {
+        name: name.into(),
+        kind: SourceKind::Alias,
+        target: target.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_captured_handle_to_a_built_in_is_that_function() {
+    let cases: [(&str, &str, [f64; 2]); 5] = [
+        ("@(t,x) b(x)", "sin", [2f64.sin(), 3f64.sin()]),
+        ("@(t,x) b(x)", "abs", [2.0, 3.0]),
+        ("@(t,x) b(x, 2.5)", "max", [2.5, 3.0]),
+        (
+            "@(t,x) b(x)",
+            "exp",
+            [pc_ir::hostmath::exp(2.0), pc_ir::hostmath::exp(3.0)],
+        ),
+        (
+            "function dx = f(t,x)\ng = @b;\ndx = g(x);\nend\n",
+            "sin",
+            [2f64.sin(), 3f64.sin()],
+        ),
+    ];
+    for (text, target, want) in cases {
+        let functions = [alias("b", target)];
+        let imp = from_function(&FunctionInput {
+            text,
+            functions: &functions,
+            init: &[1.0, 1.0],
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| panic!("{text} with {target}: {e}"));
+        let got = load(&imp.ode).f(&[2.0, 3.0], &[], 0.0);
+        assert_eq!(got, want, "{text} with {target}");
+    }
+    // a handle to a name that is nothing is still refused
+    let functions = [alias("b", "nothing")];
+    let e = from_function(&FunctionInput {
+        text: "@(t,x) b(x)",
+        functions: &functions,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap_err();
+    assert!(e.message.contains("not translated"), "{e}");
 }

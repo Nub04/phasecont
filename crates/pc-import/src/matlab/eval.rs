@@ -295,6 +295,8 @@ enum Target {
     Anon(Rc<Anon>),
     /// `@name`: the call arguments go to the function of that name.
     Named(Rc<str>),
+    /// A captured handle to a built-in function, whatever the source defines under that name.
+    Builtin(Rc<str>),
 }
 
 #[derive(Clone, Debug)]
@@ -1098,6 +1100,21 @@ impl<'a> Interp<'a> {
         None
     }
 
+    /// The built-in function a chain of aliases ends at, when nothing supplied has its name. A
+    /// name that is a built-in itself keeps meaning that one.
+    fn builtin_alias(&self, name: &str) -> Option<Rc<str>> {
+        let mut cur = name;
+        for _ in 0..8 {
+            match self.sup.get(cur) {
+                Some(Supplied::Alias(t)) => cur = t,
+                Some(_) => return None,
+                None => break,
+            }
+        }
+        let other = cur != name && !is_known_builtin(name);
+        (other && is_known_builtin(cur)).then(|| Rc::from(cur))
+    }
+
     fn supplied_value(&mut self, name: &str) -> Option<V> {
         match self.sup_resolve(name)? {
             Supplied::Anon(i) => {
@@ -1743,7 +1760,13 @@ impl<'a> Interp<'a> {
         if let Some(v) = self.supplied_value(name) {
             return Ok(v);
         }
-        let known = self.find_func(f.src, name).is_some() || is_known_builtin(name);
+        let alias = self
+            .find_func(f.src, name)
+            .is_none()
+            .then(|| self.builtin_alias(name))
+            .flatten();
+        let known =
+            alias.is_some() || self.find_func(f.src, name).is_some() || is_known_builtin(name);
         if !known {
             return Err(self.e(
                 f,
@@ -1753,7 +1776,10 @@ impl<'a> Interp<'a> {
             ));
         }
         Ok(V::Clo(Rc::new(Closure {
-            target: Target::Named(name.into()),
+            target: match alias {
+                Some(t) => Target::Builtin(t),
+                None => Target::Named(name.into()),
+            },
             env: HashMap::new(),
             src: f.src,
             caps: f.caps.clone(),
@@ -2126,6 +2152,10 @@ impl<'a> Interp<'a> {
             let vals = self.eval_args(f, args)?;
             return self.call_user(f, ex, name, fr, vals, nargout);
         }
+        if let Some(target) = self.builtin_alias(name) {
+            let vals = self.eval_args(f, args)?;
+            return super::builtins::call(self, f, ex, &target, vals, nargout);
+        }
         if is_known_builtin(name) {
             let vals = self.eval_args(f, args)?;
             return super::builtins::call(self, f, ex, name, vals, nargout);
@@ -2437,7 +2467,7 @@ impl<'a> Interp<'a> {
                 c.src
             }
             // A named handle has no text of its own: errors belong to the call.
-            Target::Named(_) => f.src,
+            Target::Named(_) | Target::Builtin(_) => f.src,
         };
         let mut g = Frame {
             env,
@@ -2457,6 +2487,7 @@ impl<'a> Interp<'a> {
         match &c.target {
             Target::Anon(a) => Ok(vec![self.eval(&mut g, &a.body)?]),
             Target::Named(name) => self.call_named(&mut g, ex, c.src, name, vals),
+            Target::Builtin(name) => super::builtins::call(self, &mut g, ex, name, vals, 1),
         }
     }
 
