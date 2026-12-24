@@ -1424,14 +1424,16 @@ with $A(t) = \partial f/\partial y_0$ and $J_k(t) = \partial f/\partial y_k$ at 
 - rows $(j, c)$, $j \ge 1$: $\sum_l D_{jl} W_{l,c}$, where $D_{jl} = \ell_l'(\theta_j)$ (the history moves along the segment);
 - rows $(0, c)$: $\sum_{c'} A_{cc'}(t) W_{0,c'} + \sum_k J_{k,c}(t) \sum_l \ell_l(-\tau_k) W_{l,\sigma_k}$ (the equation itself, with the delayed value taken from the interpolant). The values $\ell_l(-\tau_k)$ are `Nodes::lagrange_at`, which returns a unit vector when $\tau_k$ is a node, so a delay equal to $\tau_{\max}$ is exact.
 
-**Time integration.** $\Phi' = G(t)\Phi$, $\Phi(0) = I_d$, is integrated over $[0,T]$ interval by interval of the mesh of Section 8l with the Radau IIA method of $s = m+2$ stages (Hairer and Wanner, *Solving Ordinary Differential Equations II*, section IV.5). Its nodes $0 < c_1 < \dots < c_s = 1$ are the zeros of $P_s(2x-1) - P_{s-1}(2x-1)$, its matrix is $a_{il} = \int_0^{c_i} \ell_l(z)\,dz$ with $\ell_l$ the Lagrange basis on the nodes, and its weights are the last row of $a$. It has order $2s-1 = 2m+3$ and is L-stable. L-stability also damps a little a mode that only turns, and $s = m+1$ stages move the NS point of test 1 of Section 8o by $1.3\cdot10^{-11}$, so the method has one stage more. The history rows of $G$ are constant and their eigenvalues grow like $M^2/\tau_{\max}$, so a step $h = T/N$ that is long against a delay is stiff. A method that is only A-stable, such as Gauss collocation, keeps those modes with a modulus near 1, and they show up as multipliers that do not exist. $A$ and $J_k$ are evaluated at the stage times $(j + c_i)h$, with $u$ from the polynomial of interval $j$ and the delayed values as in Section 8l. These are not the Gauss points of the corrector, so `trivial_error` has the size of the error of the orbit on its mesh. On a very sharp orbit on a coarse mesh it is larger than with stage points at those of the corrector, and a finer mesh brings it down. One interval from $\Phi_a$ to $\Phi_b$ solves
+**Time integration.** $\Phi' = G(t)\Phi$, $\Phi(0) = I_d$, is integrated over $[0,T]$ interval by interval of the mesh of Section 8l with the Radau IIA method of $s = m+2$ stages (Hairer and Wanner, *Solving Ordinary Differential Equations II*, section IV.5). Its nodes $0 < c_1 < \dots < c_s = 1$ are the zeros of $P_s(2x-1) - P_{s-1}(2x-1)$, its matrix is $a_{il} = \int_0^{c_i} \ell_l(z)\,dz$ with $\ell_l$ the Lagrange basis on the nodes, and its weights are the last row of $a$. It has order $2s-1 = 2m+3$ and is L-stable. L-stability also damps a little a mode that only turns, and $s = m+1$ stages move the NS point of test 1 of Section 8o by $1.3\cdot10^{-11}$, so the method has one stage more. The history rows of $G$ are constant and their eigenvalues grow like $M^2/\tau_{\max}$, so a step $h = T/N$ that is long against a delay is stiff. A method that is only A-stable, such as Gauss collocation, keeps those modes with a modulus near 1, and they show up as multipliers that do not exist. $A$ and $J_k$ are evaluated at the stage times $(j + c_i)h$, with $u$ from the polynomial of interval $j$ and the delayed values as in Section 8l. These are not the Gauss points of the corrector, so the trivial multiplier of this matrix has the size of the error of the orbit on its mesh; the Gauss values below bring it back to rounding where the two agree. One interval from $\Phi_a$ to $\Phi_b$ solves
 $$Y_i - h\sum_{l=1}^{s} a_{il}\,G_l\,Y_l = \Phi_a\ (i = 1, \dots, s),\qquad \Phi_b = Y_s.$$
 
 **Elimination of the history.** Split $Y_i$ into the $n$ rows $X_i$ at $\theta_0$ and the history rows. Let $\tilde D$ be $D$ without row and column 0, $d_0$ its column 0 without row 0, $y^c$ the $M$ history rows of state $c$ in $\Phi_a$, and $Y_l^c$ the same rows of $Y_l$. The history rows of one state give
 $$(I_{sM} - h\,a \otimes \tilde D)\,Y^c = \mathbf 1_s \otimes y^c + h\,(a \otimes d_0)\,X^c,$$
 so $Y_l^c = P_l\,y^c + \sum_r Q_{lr} X_r^c$, where $P$ and $Q$ solve that system with the right sides $\mathbf 1_s \otimes I_M$ and $h\,a \otimes d_0$. The matrix does not depend on $c$ or on the time, only on $h$, so it is factored once on a uniform mesh. Put into the rows at $\theta_0$, this leaves one system of order $sn$ with $d$ right sides per interval:
 $$X_i - h\sum_l a_{il}\Bigl(A_l X_l + \sum_k J_{k,l}\, v_{kl}\Bigr) = x_a,\qquad v_{kl} = \ell_0(-\tau_k)\,X_l^{\sigma_k} + \sum_r (w_k^{\!\top} Q_{lr})\,X_r^{\sigma_k} + w_k^{\!\top} P_l\, y^{\sigma_k},$$
-with $w_k = (\ell_1(-\tau_k), \dots, \ell_M(-\tau_k))$ and $x_a$ the first $n$ rows of $\Phi_a$. At the end of the interval the first $n$ rows of $\Phi_b$ are $X_s$ and the history rows of state $c$ are $P_s y^c + \sum_r Q_{sr} X_r^c$. $\Phi(T)$ is the product over the $N$ intervals. The multipliers are the eigenvalues of $\Phi(T)$ (`pc_linalg::eig::eigenvalues`).
+with $w_k = (\ell_1(-\tau_k), \dots, \ell_M(-\tau_k))$ and $x_a$ the first $n$ rows of $\Phi_a$. At the end of the interval the first $n$ rows of $\Phi_b$ are $X_s$ and the history rows of state $c$ are $P_s y^c + \sum_r Q_{sr} X_r^c$. $\Phi(T)$ is the product over the $N$ intervals. The multipliers are the eigenvalues of $\Phi(T)$ (`pc_linalg::eig::eigenvalues`), with the Gauss values of the next paragraph.
+
+**The Gauss values.** A second matrix is built on the same mesh intervals with Gauss collocation at the $m$ points of the corrector, with the same elimination; its weights $b_i$ give the end of an interval, $\Phi_b = \Phi_a + h\sum_i b_i\,G_i Y_i$. This method keeps the trivial multiplier of a resolved orbit to rounding, but the stiff history modes stay in it with a modulus near 1. So a value of it is used only where the Radau matrix has one close by. Each Radau eigenvalue with a modulus above `REFINE_FLOOR` $= 0.01$, the largest first, takes the nearest Gauss eigenvalue that no other one has taken, when it lies within `REFINE_DISTANCE` $= 0.05$ times its modulus. A real value takes a real one, and a conjugate pair takes a pair. So the list keeps its length and its numbers of real values and of pairs, and a value that only the Gauss matrix has never enters it. Where the Gauss matrix or its eigenvalues cannot be computed, the Radau values stay. `trivial_error`, the result and the tests of Section 8o use the list after this step. A distance of 0.5 let history values of the Gauss matrix with a modulus up to 0.13 in for short delays. The two matrices and the second eigenvalue computation take about 1.1 to 1.9 times the time of the Radau matrix alone.
 
 **Result.** The multipliers are sorted by modulus, largest first, with ties in the order of `eigenvalues` (real part descending, then imaginary part descending, so a conjugate pair keeps its member with positive imaginary part first). The first `count` are returned. A cut can fall inside a conjugate pair, and then the result has one member of it. The caller who needs the pair asks for one more.
 
@@ -1470,32 +1472,32 @@ Test 1 and 2, `OSC` at $N = 40$, $m = 4$, with `nhist` $= 16$ for $K = 0$ and `n
 
 | $K$ | $\mu$ | 1st | 2nd | 3rd | `trivial_error` |
 |---|---|---|---|---|---|
-| 0 | 0.1 | 3.4e-12 | 4.2e-11 | 4.6e-8 | 2.9e-14 |
-| 0 | 0.2 | 2.4e-11 | 4.6e-11 | 4.6e-8 | 2.7e-14 |
-| 0 | 0.3 | 4.9e-11 | 1.0e-10 | 4.4e-8 | 3.6e-14 |
-| 0 | 0.5 | 1.1e-11 | 6.9e-10 | 5.5e-8 | 4.8e-14 |
-| 1 | 0.1 | 6.3e-10 | 1.5e-10 | 8.6e-8 | 2.2e-14 |
-| 1 | 0.3 | 8.5e-8 | 9.9e-9 | 4.3e-6 | 2.1e-14 |
-| 1 | 0.5 | 7.8e-7 | 7.6e-7 | 4.8e-5 | 1.8e-14 |
+| 0 | 0.1 | 3.4e-12 | 4.2e-11 | 4.6e-8 | 1.2e-13 |
+| 0 | 0.2 | 2.4e-11 | 4.6e-11 | 4.6e-8 | 1.1e-13 |
+| 0 | 0.3 | 4.8e-11 | 1.0e-10 | 4.4e-8 | 1.0e-13 |
+| 0 | 0.5 | 1.0e-11 | 6.9e-10 | 5.5e-8 | 9.3e-14 |
+| 1 | 0.1 | 6.3e-10 | 1.5e-10 | 8.6e-8 | 5.2e-13 |
+| 1 | 0.3 | 8.5e-8 | 9.9e-9 | 4.3e-6 | 3.3e-13 |
+| 1 | 0.5 | 7.8e-7 | 7.6e-7 | 4.8e-5 | 2.4e-13 |
 
-The bounds in `ORACLE_BOUND` are 1.5e-10, 1.5e-9 and 1.5e-7 for $K = 0$ and 2e-6, 2e-6 and 1.2e-4 for $K = 1$. The bound for the first multiplier at $K = 0$ is close to the resolution of the oracle (about ten decimals), so a tighter bound would test the oracle. `TRIVIAL_BOUND` is $10^{-11}$ for both $K$, about 200 times the largest measured value, because `trivial_error` is at the level of the rounding error of $\Phi(T)$ and a factor of 2 to 3 would make the test depend on the platform's floating-point library.
+The bounds in `ORACLE_BOUND` are 1.5e-10, 1.5e-9 and 1.5e-7 for $K = 0$ and 2e-6, 2e-6 and 1.2e-4 for $K = 1$. The bound for the first multiplier at $K = 0$ is close to the resolution of the oracle (about ten decimals), so a tighter bound would test the oracle. `TRIVIAL_BOUND` is $10^{-11}$ for both $K$, about 20 times the largest measured value, because `trivial_error` is at the level of the rounding error of $\Phi(T)$ and a factor of 2 to 3 would make the test depend on the platform's floating-point library.
 
 Test 3, $\mu = 0.3$, error of the leading nontrivial multiplier. Left, by `nhist` at $N = 40$, $m = 4$. Right, by mesh at `nhist` $= 16$ ($K = 0$) and `nhist` $= 24$ ($K = 1$).
 
 | $K$ | `nhist` | error | | $K$ | $(N, m)$ | error |
 |---|---|---|---|---|---|---|
 | 0 | 4 | 1.4e-3 | | 0 | (10, 3) | 1.1e-4 |
-| 0 | 6 | 6.4e-6 | | 0 | (20, 3) | 3.1e-8 |
-| 0 | 8 | 2.6e-7 | | 0 | (20, 4) | 6.1e-11 |
-| 0 | 12 | 2.2e-11 | | 0 | (40, 4) | 4.9e-11 |
-| 1 | 8 | 1.9e-2 | | 1 | (10, 3) | 5.0e-4 |
-| 1 | 12 | 5.3e-4 | | 1 | (20, 3) | 1.0e-7 |
+| 0 | 6 | 6.4e-6 | | 0 | (20, 3) | 3.8e-8 |
+| 0 | 8 | 2.6e-7 | | 0 | (20, 4) | 2.3e-12 |
+| 0 | 12 | 2.3e-11 | | 0 | (40, 4) | 4.8e-11 |
+| 1 | 8 | 1.9e-2 | | 1 | (10, 3) | 5.4e-4 |
+| 1 | 12 | 5.3e-4 | | 1 | (20, 3) | 3.7e-7 |
 | 1 | 16 | 4.4e-5 | | 1 | (20, 4) | 8.5e-8 |
 | 1 | 24 | 8.5e-8 | | 1 | (40, 4) | 8.5e-8 |
 
-In each sequence a step at least halves the error unless the error before the step is at most `ERROR_FLOOR` $= 2\cdot10^{-7}$, and the test requires nothing of the steps after that. For $K = 0$ the error stops at about 5e-11 from $(20, 4)$ on, which is the orbit's own error and rounding at that level. For $K = 1$ the error stops at 8.5e-8 from $(20, 4)$ on, the level that the history discretization sets at `nhist` $= 24$.
+In each sequence a step at least halves the error unless the error before the step is at most `ERROR_FLOOR` $= 2\cdot10^{-7}$, and the test requires nothing of the steps after that. For $K = 0$ the step from $(20, 4)$ to $(40, 4)$ goes up from 2.3e-12 to 4.8e-11, which is the orbit's own error and rounding at that level. For $K = 1$ the error stops at 8.5e-8 from $(20, 4)$ on, the level that the history discretization sets at `nhist` $= 24$.
 
-Test 5, `FORCED` at $K = 0$: the multiplier $e^{-0.1T}$ is reproduced to $4\cdot10^{-15}$ (the bound is $10^{-9}$), and the three leading multipliers of the `OSC` block have the errors of the $K = 0$, $\mu = 0.3$ row above.
+Test 5, `FORCED` at $K = 0$: the multiplier $e^{-0.1T}$ is reproduced to $1.3\cdot10^{-15}$ (the bound is $10^{-9}$), and the three leading multipliers of the `OSC` block have the errors of the $K = 0$, $\mu = 0.3$ row above.
 
 ## 8n. Continuation of periodic solutions of a delay equation (phase E9b, step 2b)
 
@@ -1582,7 +1584,7 @@ Step 3 of E9b puts the Floquet multipliers of Section 8m on the branch of Sectio
 - The product for NS is formed with an exact power-of-two rescaling (by $2^{\pm 500}$, with the exponent tracked), so that a product that overflows in the plain loop saturates to a signed infinity instead of giving NaN. The result has the bits of the plain loop whenever no value in the plain loop overflows or falls into the subnormal range. Where the plain loop underflows, the rescaled product keeps digits the plain loop loses, and the stored value of a product below the subnormal range is a signed zero. Where a stored end value of a step is 0 or subnormal, the locator rebuilds the product at both ends and at every trial from the stored multipliers and compares it in units of a power of two (`Problem::codim2_scaled`), so the zero is still found. The same holds for the products of the factors mu + 1 or mu - 1, which underflow when many multipliers lie near -1 or 1. So it covers PD and NS of a map, an ODE cycle or a delay cycle, LPPD and R1 of an LPC curve, LPPD and R2 of a PD curve, LPNS and PDNS of the LPC, PD and NS curves, and LPPD, PDNS, LPNS and NSNS of the map curves. The stored test value does not change. A product with a factor that is exactly 0 is 0 in either form and stays quiet, unless the factor is left out of the test (Section 8v). The locator rule that skips an infinite test value with a warning (Section 5, item 5) holds on every run kind, so it also applies to the ODE problems of Sections 6 and 7, but only where a test value is infinite, which a finite test never is. No run of the tests reaches an overflow, so the saturation is tested on its own and not on a branch.
 
 **Formulation.**
-- *The multipliers.* The state block of the problem is $\Phi(T)$ of Section 8m at the profile, the period and the parameter of the point, with `nhist` from the `floquet` options. The engine takes all $d$ eigenvalues of it and stores them with the point. `floquet_multipliers` and the branch use the same code to build $\Phi(T)$, so they give the same eigenvalues for the same point.
+- *The multipliers.* The state block of the problem is $\Phi(T)$ of Section 8m at the profile, the period and the parameter of the point, with `nhist` from the `floquet` options. The engine takes all $d$ eigenvalues of it, gives them the Gauss values of Section 8m, and stores them with the point. `floquet_multipliers` and the branch use the same code for both, so they give the same eigenvalues for the same point.
 - *The tests.* There are three, in this order, with the labels `LPC`, `PD` and `NS`. LPC is the $\alpha$ component of the tangent of the branch. Let $\mu_1, \dots, \mu_{d-1}$ be all eigenvalues except the one nearest 1 (the trivial multiplier). PD is the real part of $\prod_i (\mu_i + 1)$ and NS is the real part of $\prod_{i<j} (\mu_i \mu_j - 1)$. Both products are real, since the eigenvalues of a real matrix come in conjugate pairs. A sign change of a test between two accepted points is located and refined as for any other test of the branch engine, with `max_locate` and `tol_refine`. The NS product also vanishes when two real multipliers have product 1, so a zero of NS is labeled only if the pair $(\mu_i, \mu_j)$ whose product is nearest 1 is a complex conjugate pair, as in Section 7. Any other zero is dropped.
 - *Without `floquet`.* The tests are $[\mathrm{LPC}, \mathrm{NaN}, \mathrm{NaN}]$, so only LPC is labeled.
 - *The points.* A point keeps its profile, period and $\alpha$. With `floquet` it also gets the leading `count` multipliers by modulus and `trivial_error` of Section 8m. The corrector does not use them, so they do not change the points. A run with `floquet` in which some point has `trivial_error` above $10^{-6}$ or NaN gets one warning that counts those points.
@@ -1616,18 +1618,18 @@ Step 3 of E9b puts the Floquet multipliers of Section 8m on the branch of Sectio
 
 | Test | Quantity | Measured | Bound |
 |---|---|---|---|
-| 1 | $\lvert\alpha - \pi/2\rvert$ at the `NS` special | $6.9\cdot10^{-15}$ | $10^{-12}$ |
-| 1 | nearest multiplier to $e^{\pm i\theta}$ | $3.0\cdot10^{-11}$ | $4\cdot10^{-9}$ |
-| 2 | $\lvert\alpha - \sqrt{0.34}\rvert$ at the `PD` special | $2.2\cdot10^{-12}$ | $10^{-11}$ |
-| 2 | nearest multiplier to $-1$ at that point | $1.3\cdot10^{-15}$ | $10^{-12}$ |
-| 2 | leading multiplier at $s = 0.7$ against the closed form | $8.1\cdot10^{-11}$ | $4\cdot10^{-10}$ |
+| 1 | $\lvert\alpha - \pi/2\rvert$ at the `NS` special | $4.4\cdot10^{-16}$ | $10^{-12}$ |
+| 1 | nearest multiplier to $e^{\pm i\theta}$ | $1.3\cdot10^{-9}$ | $4\cdot10^{-9}$ |
+| 2 | $\lvert\alpha - \sqrt{0.34}\rvert$ at the `PD` special | $3.3\cdot10^{-12}$ | $10^{-11}$ |
+| 2 | nearest multiplier to $-1$ at that point | $4.4\cdot10^{-16}$ | $10^{-12}$ |
+| 2 | leading multiplier at $s = 0.7$ against the closed form | $1.2\cdot10^{-10}$ | $4\cdot10^{-10}$ |
 | 3 | $\lvert\alpha\rvert$ at the `LPC` special | $5.8\cdot10^{-12}$ | $2\cdot10^{-11}$ |
 | 3 | $\lvert\rho^2 - 1\rvert$ at that point | $3.8\cdot10^{-11}$ | $10^{-10}$ |
 | 3 | $\lvert T - 2\pi\rvert$ at that point | $2.3\cdot10^{-11}$ | $8\cdot10^{-11}$ |
 | 3 | worst $\lvert(\rho - 1)^2 - \alpha\rvert$ over the run | $5.4\cdot10^{-10}$ | $2\cdot10^{-9}$ |
 | 7 | $\alpha$ of a special, JIT against fallback | $0$ | $10^{-10}$ |
 
-The rows of tests 1 and 2 were measured again with the Radau method of Section 8m and the bounds were not changed, so some of them are further above the value. The first and fourth bounds are wider than 4 times the measured value, since those values are at rounding level and rounding differs between platforms. The last bound is wider since the measured difference is exactly zero. The runs gave `NS` at index 15 of 18 points, `LPC` at index 21 of 47 points, and 11 points for the `PD` run. The tests compare indices between runs (tests 4 and 7) and never against a fixed value.
+The first and fourth bounds are wider than 4 times the measured value, since those values are at rounding level and rounding differs between platforms. The last bound is wider since the measured difference is exactly zero. The runs gave `NS` at index 15 of 18 points, `LPC` at index 21 of 47 points, and 11 points for the `PD` run. The tests compare indices between runs (tests 4 and 7) and never against a fixed value.
 
 **Reachability of one check.** `build_dde` refuses a model without a `delay(...)` call, so the check "the model has a delay" of the list under **The API** cannot fail for a model built through it. Test 6 reaches it by clearing the delay list of a built model, as the tests of Section 8m do. The check stays as a guard for a model made some other way.
 
@@ -1651,7 +1653,7 @@ Step 4 of E9b lets the continuation of Sections 8n and 8o move the collocation m
 - *The mesh.* The mesh points are $0 = s_0 < s_1 < \dots < s_N = 1$ with $\delta_j = s_{j+1} - s_j$, in units of the period. On interval $j$ the $m + 1$ base points are $s_j + (l/m)\,\delta_j$ for $l = 0, \dots, m$ (the last one is the first of the next interval) and the Gauss points are $s_j + c_i\delta_j$. The unknowns are those of Section 8l and only their positions depend on the mesh.
 - *The rows.* The collocation row at Gauss point $i$ of interval $j$ is $\delta_j^{-1}\,\dot p_j(\zeta_i) - T f$, where $p_j$ is the Lagrange polynomial of the interval in $\zeta \in [0, 1]$ and $f$ is evaluated at $u(s)$ and at the delayed values. With $\delta_j = 1/N$ this is the row of Section 8l. The periodicity rows do not change. The phase row does not change either, since the factors $\delta_j$ cancel in it, which is why it is mesh independent already in Section 8l.
 - *The delayed points.* For delay $\tau_k$ the shifted point is $s' = \mathrm{frac}(s - \tau_k/T)$. It lies in the interval $j'$ with $s_{j'} \le s' < s_{j'+1}$, at $\zeta = (s' - s_{j'})/\delta_{j'}$, and a point that falls on a mesh node belongs to the interval that starts there, as in Section 8l. The derivatives with respect to $T$ and to a delay time are those of Section 8l with these $\delta$.
-- *The monodromy matrix.* The stage steps of Section 8m are $h_j = T\delta_j$, the stage nodes are $s_j + c_i\delta_j$ with the Radau nodes $c_i$ of Section 8m, and the delayed lookups are those above. The history matrix is factored again for every step size.
+- *The monodromy matrix.* The stage steps of Section 8m are $h_j = T\delta_j$, the stage nodes are $s_j + c_i\delta_j$ with the Radau nodes $c_i$ of Section 8m (for the Gauss values, the Gauss points of the interval), and the delayed lookups are those above. The history matrix is factored again for every step size.
 - *The uniform mesh.* While the mesh is the uniform one, the formulas of Sections 8l and 8m run as written there and give the same bits. Only after the first adaptation does the general form run.
 - *The adaptation.* As `CycleProblem` of Section 7: every `every` accepted points, and after a failed corrector, at most once per accepted point, the new mesh comes from the profile and the current mesh (`new_mesh`, with the orbit periodic). The profile and the tangent are interpolated onto the new mesh, with $T$ and $\alpha$ unchanged, and the whole tangent is then divided by its Euclidean norm, since the corrector takes $v^\top (x - x_k) = h$ as the step length. The interpolated profile becomes the phase reference. When every $m$-th derivative is below $10^{-7}$, or the interpolation cannot get its memory, the mesh stays.
 - *The order in a step.* The specials of a step are located on the mesh of that step. Then the point is accepted, then the mesh adapts. A point stores the mesh its own profile lives on, and a special stores the mesh of the step that contains it.
@@ -1703,10 +1705,8 @@ Table 2, the same run with `floquet` ($\mathrm{nhist} = 16$, $\mathrm{count} = 2
 
 | Quantity | Measured | Bound |
 |---|---|---|
-| `trivial_error`, every point | $2.3\times10^{-11}$ to $2.5\times10^{-8}$ | the test asks for at most $10^{-11}$ and fails; see below |
+| `trivial_error`, every point | $5.4\times10^{-15}$ to $1.5\times10^{-14}$ | at most $10^{-11}$, the bound of Section 8o, not 4 times the value |
 | distance of the second multiplier from $e^{2\pi\lambda_0}$ | $1.0\times10^{-12}$ at point 0, rising to $1.46\times10^{-9}$ at point 9 | at most $6\times10^{-9}$ |
-
-`trivial_error` was at rounding level on this run with Gauss collocation in Section 8m: the $(y_1, y_2)$ block turns with the orbit, and Gauss collocation at the points of the corrector keeps that exactly. The Radau points are other points, so `trivial_error` now has the size of the error of the orbit ($T$ is off by up to $2.5\cdot10^{-8}$ on this run). The bound of test 2 has not been changed.
 
 Table 3, the $\mu$-line (OSC, $K = 0$), `every` $= 1$ (13 points):
 
@@ -1722,7 +1722,7 @@ Table 4, the hand-made mesh of test 5 (intervals alternate between $0.5/N$ and $
 | Quantity | Measured | Bound |
 |---|---|---|
 | largest collocation residual of the exact orbit | $3.44\times10^{-5}$ | at most $1.5\times10^{-4}$ |
-| largest distance of the two leading multipliers from those of the uniform mesh (`nhist` $= 16$) | $6.2\times10^{-8}$ | at most $1.2\times10^{-7}$ |
+| largest distance of the two leading multipliers from those of the uniform mesh (`nhist` $= 16$) | $2.7\times10^{-8}$; the test, which takes the hand-made mesh without the Gauss values, measures $6.2\times10^{-8}$ | at most $1.2\times10^{-7}$ |
 
 **One-time check of the uniform path.** Before the code of this step was written, the output of `pc-cli dde-cycle` for three problems (the $\mu$-line with `branch`, the same with `floquet`, and the STEEP model with `branch` and `floquet`, all without `adapt`) was saved. After the step the same three problems give the same output byte for byte. This was run once on the development machine, with the debug build, and is not a test, because the last bits of `sin` and `tanh` differ between platforms.
 

@@ -340,7 +340,11 @@ pub(crate) fn evaluate(
     let eigs = match p.state_jacobian(x)? {
         Some(a) => {
             let n_state = side(a.len());
-            match settle_eigenvalues(eigenvalues(&a, n_state), warnings)? {
+            let mut computed = settle_eigenvalues(eigenvalues(&a, n_state), warnings)?;
+            if let Some(eigs) = computed.as_mut() {
+                p.refine_eigenvalues(x, eigs)?;
+            }
+            match computed {
                 Some(e) => e,
                 None => {
                     eig_failed = true;

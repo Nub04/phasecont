@@ -37,6 +37,16 @@ pub trait Problem {
         Ok(None)
     }
 
+    /// Improves the eigenvalues `eigs` of the matrix that `state_jacobian` gave at `x`,
+    /// before the point takes them. The default leaves them as they are.
+    fn refine_eigenvalues(
+        &mut self,
+        _x: &[f64],
+        _eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     /// Whether the equilibrium-branch tests (`psi_LP`, `psi_BP`, `psi_H`) apply to this
     /// problem. Curve problems return false, which leaves those three NaN and moves the
     /// detection to `codim2_tests`. The default is true.

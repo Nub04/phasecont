@@ -17,7 +17,7 @@
 //! in all, so the solution set is a curve in `(u, T, alpha)`.
 
 use super::eq::{check_params, time_of};
-use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, summarize};
+use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, refine, summarize};
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
@@ -240,6 +240,27 @@ pub(super) fn locate(mesh: &[f64], sp: f64) -> (usize, f64) {
 }
 
 impl<'a> DdeCycleProblem<'a> {
+    /// The setup and the orbit that the unknowns `x` stand for.
+    fn orbit_at(&self, x: &[f64]) -> Result<(DdeCycleSetup, DdeCycleStart), EngineError> {
+        if x.len() != self.dim {
+            return Err(EngineError::BadProblem("wrong length of x".into()));
+        }
+        let plen = self.dim - 2;
+        let mut params = self.params.clone();
+        params[self.free] = x[self.dim - 1];
+        let setup = DdeCycleSetup {
+            params,
+            free: self.free,
+            ntst: self.ntst,
+            ncol: self.basis.m(),
+        };
+        let start = DdeCycleStart {
+            profile: x[..plen].to_vec(),
+            period: x[plen],
+        };
+        Ok((setup, start))
+    }
+
     fn new(
         m: &'a mut DdeModel,
         s: &DdeCycleSetup,
@@ -517,25 +538,23 @@ impl Problem for DdeCycleProblem<'_> {
         let Some(options) = self.floquet.clone() else {
             return Ok(None);
         };
-        if x.len() != self.dim {
-            return Err(EngineError::BadProblem("wrong length of x".into()));
-        }
-        let plen = self.dim - 2;
-        let mut params = self.params.clone();
-        params[self.free] = x[self.dim - 1];
-        let setup = DdeCycleSetup {
-            params,
-            free: self.free,
-            ntst: self.ntst,
-            ncol: self.basis.m(),
-        };
-        let start = DdeCycleStart {
-            profile: x[..plen].to_vec(),
-            period: x[plen],
-        };
+        let (setup, start) = self.orbit_at(x)?;
         let mesh = (!self.uniform).then_some(self.mesh.as_slice());
         let (phi, _) = monodromy_on(self.m, &setup, &start, &options, mesh, &self.never)?;
         Ok(Some(phi))
+    }
+
+    fn refine_eigenvalues(
+        &mut self,
+        x: &[f64],
+        eigs: &mut [(f64, f64)],
+    ) -> Result<(), EngineError> {
+        let Some(options) = self.floquet.clone() else {
+            return Ok(());
+        };
+        let (setup, start) = self.orbit_at(x)?;
+        let mesh = (!self.uniform).then_some(self.mesh.as_slice());
+        refine(self.m, &setup, &start, &options, mesh, &self.never, eigs)
     }
 
     fn codim2_labels(&self) -> &'static [&'static str] {

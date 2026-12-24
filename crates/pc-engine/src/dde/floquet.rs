@@ -6,10 +6,13 @@
 //! the history are constant, and they are stiff where a mesh interval of the orbit is long
 //! against a delay. So the matrix `Phi(T)` of the ODE is built on the mesh intervals of the
 //! orbit with the Radau IIA method with `ncol + 2` stages, which is L-stable (Hairer and
-//! Wanner, Solving Ordinary Differential Equations II, section IV.5). The history unknowns are
-//! eliminated from the stage equations: their matrix depends on the step size only, and what
-//! remains for one interval has order `n (ncol + 2)`. The multipliers are the eigenvalues of
-//! `Phi(T)`.
+//! Wanner, Solving Ordinary Differential Equations II, section IV.5). Its eigenvalues are the
+//! multipliers, and it has none that the history does not have. A second matrix is built with
+//! the Gauss method at the collocation points of the orbit, which keeps the multiplier 1 of a
+//! resolved orbit to rounding; where an eigenvalue of it lies close to one of the first, the
+//! multiplier takes its value ([`refine`]). The history unknowns are eliminated from the
+//! stage equations: their matrix depends on the step size only, and what remains for one
+//! interval has order `n` times the number of stages.
 //!
 //! The formulation is my own derivation; it is checked against a numerical oracle and closed
 //! forms in the tests, not against a published formula.
@@ -28,6 +31,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Largest `ncol n (nhist + 1)`. It bounds the time and the memory of one mesh interval: the
 /// largest matrix, that of the history, has order `(ncol + 2) nhist` and needs 32 MB at most.
 const MAX_STAGE: usize = 1000;
+
+/// A multiplier of the Radau matrix with a modulus above this takes the value of the Gauss
+/// matrix where one lies within [`REFINE_DISTANCE`] of its modulus. Below it the two methods
+/// need not agree on anything, and the Radau value is kept.
+const REFINE_FLOOR: f64 = 0.01;
+/// See [`REFINE_FLOOR`].
+const REFINE_DISTANCE: f64 = 0.05;
 
 /// How many history nodes to use and how many multipliers to keep. There is no default for
 /// either.
@@ -121,7 +131,8 @@ pub fn floquet_multipliers(
     cancel: &AtomicBool,
 ) -> Result<DdeFloquet, EngineError> {
     let (phi, d) = monodromy(model, setup, cycle, options, cancel)?;
-    let all = eigenvalues(&phi, d)?;
+    let mut all = eigenvalues(&phi, d)?;
+    refine(model, setup, cycle, options, None, cancel, &mut all)?;
     Ok(summarize(all, options.count))
 }
 
@@ -149,211 +160,386 @@ pub(super) fn monodromy_on(
     mesh: Option<&[f64]>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<f64>, usize), EngineError> {
-    let (n, _) = check_setup(model, setup)?;
-    check_profile(&cycle.profile, n, setup)?;
-    if let Some(mesh) = mesh {
-        check_mesh(mesh, setup.ntst)?;
-    }
-    if !(cycle.period.is_finite() && cycle.period > 0.0) {
-        return Err(EngineError::BadProblem(format!(
-            "the period is {}; it must be finite and positive",
-            cycle.period
-        )));
-    }
-    let d = check_floquet(model, setup, n, options)?;
-    let n_s = model.delays.len();
-    let nhist = options.nhist;
-    let mm = setup.ncol;
-
-    let basis = CollocationBasis::new(mm)?;
+    let (orbit, d) = Orbit::new(model, setup, cycle, options, mesh)?;
     // Two stages more than the orbit has collocation points. The method damps an oscillating
     // multiplier a little, and with one stage more it moves an NS point visibly.
-    let rk = Radau::new(&basis, mm + 2);
-    let stages = rk.c.len();
-    let ntst = setup.ntst;
-    let t = cycle.period;
-    let params = setup.params.clone();
-    let taus: Vec<f64> = model.delays.iter().map(|s| time_of(s, &params)).collect();
-    let tau_max = taus.iter().fold(0.0_f64, |a, v| a.max(*v));
-    let nodes = Nodes::chebyshev(nhist, tau_max);
-    // The delayed value of the history at -tau_k as a combination of the nodal values.
-    let lag: Vec<Vec<f64>> = taus.iter().map(|&tau| nodes.lagrange_at(-tau)).collect();
-    // The step of interval `j`: `T / N` on the uniform mesh.
-    let h_of = |j: usize| match mesh {
-        None => t / ntst as f64,
-        Some(mesh) => t * (mesh[j + 1] - mesh[j]),
+    let rk = Tableau::radau(&orbit.basis, setup.ncol + 2);
+    Ok((orbit.phi(model, &rk, cancel)?, d))
+}
+
+/// Gives the multipliers `all` of the Radau matrix of [`monodromy_on`] the values of the
+/// Gauss matrix at the same orbit where the two agree. Where the Gauss matrix or its
+/// eigenvalues cannot be computed, `all` stays as it is.
+///
+/// A multiplier of a modulus above [`REFINE_FLOOR`] takes the nearest eigenvalue of the Gauss
+/// matrix that no larger one has taken, when it lies within [`REFINE_DISTANCE`] of its
+/// modulus: a real one a real value, and a conjugate pair a pair. So the list keeps its
+/// length and its numbers of real values and pairs, and no multiplier that only the Gauss
+/// method has can appear in it.
+pub(super) fn refine(
+    model: &mut DdeModel,
+    setup: &DdeCycleSetup,
+    cycle: &DdeCycleStart,
+    options: &DdeFloquetOptions,
+    mesh: Option<&[f64]>,
+    cancel: &AtomicBool,
+    all: &mut [(f64, f64)],
+) -> Result<(), EngineError> {
+    let (orbit, d) = Orbit::new(model, setup, cycle, options, mesh)?;
+    let rk = Tableau::gauss(&orbit.basis);
+    let phi = match orbit.phi(model, &rk, cancel) {
+        Ok(phi) => phi,
+        Err(EngineError::NotFinite(_) | EngineError::Singular(_)) => return Ok(()),
+        Err(e) => return Err(e),
     };
-
-    let n_user = model.n_user_params;
-    let n_p = model.eval.n_p();
-    let mut full = params;
-    full.resize(n_user + n_s + 1, 0.0);
-    let states: Vec<usize> = model.delays.iter().map(|s| s.state).collect();
-    let nn = ntst as f64;
-    // The unknowns of one interval: the states at every stage.
-    let sn = stages * n;
-
-    // The orbit polynomial of an interval at the stage points, `mm + 1` values per stage.
-    let mut at_stage = vec![0.0; stages * (mm + 1)];
-    for (row, &c) in at_stage.chunks_mut(mm + 1).zip(&rk.c) {
-        basis.values(c, row);
+    if let Ok(gauss) = eigenvalues(&phi, d) {
+        take_partners(all, &gauss);
     }
-    let mut u = vec![0.0; n];
-    let mut ju = vec![0.0; n * n];
-    let mut jp = vec![0.0; n * n_p];
-    let mut lv = vec![0.0; mm + 1];
-    // Per stage, the Jacobian in the state (n by n, column-major) and the column of each
-    // delayed value.
-    let mut jac_now = try_zeros(sn.checked_mul(n))?;
-    let mut jac_lag = try_zeros(sn.checked_mul(n_s))?;
-    let mut system = try_zeros(sn.checked_mul(sn))?;
-    let mut rhs = vec![0.0; sn];
-    let mut from_old = vec![0.0; n_s * stages];
-    let mut old = vec![0.0; nhist];
-    let mut new = vec![0.0; nhist];
-    let mut history: Option<History> = None;
-    let mut phi = try_zeros(d.checked_mul(d))?;
-    for i in 0..d {
-        phi[i + d * i] = 1.0;
-    }
-    for j in 0..ntst {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(EngineError::Cancelled);
-        }
-        let at = j * mm * n;
-        let h = h_of(j);
-        for i in 0..stages {
-            for (cc, uc) in u.iter_mut().enumerate() {
-                *uc = (0..=mm)
-                    .map(|l| at_stage[i * (mm + 1) + l] * cycle.profile[at + l * n + cc])
-                    .sum();
-            }
-            let s = match mesh {
-                None => (j as f64 + rk.c[i]) / nn,
-                Some(mesh) => mesh[j] + rk.c[i] * (mesh[j + 1] - mesh[j]),
-            };
-            for k in 0..n_s {
-                let sp = (s - taus[k] / t).rem_euclid(1.0);
-                let (jk, zeta) = match mesh {
-                    None => {
-                        let jk = ((nn * sp).floor() as usize).min(ntst - 1);
-                        (jk, nn * sp - jk as f64)
-                    }
-                    Some(mesh) => locate(mesh, sp),
-                };
-                basis.values(zeta, &mut lv);
-                let base = jk * mm * n;
-                full[n_user + k] = (0..=mm)
-                    .map(|l| lv[l] * cycle.profile[base + l * n + states[k]])
-                    .sum();
-            }
-            model.eval.eval(&EntryKind::JacU, &u, &full, &[], &mut ju)?;
-            model.eval.eval(&EntryKind::JacP, &u, &full, &[], &mut jp)?;
-            let delayed = &jp[n * n_user..n * (n_user + n_s)];
-            if ju.iter().chain(delayed).any(|v| !v.is_finite()) {
-                return Err(EngineError::NotFinite("a model derivative".into()));
-            }
-            jac_now[i * n * n..(i + 1) * n * n].copy_from_slice(&ju);
-            jac_lag[i * n * n_s..(i + 1) * n * n_s].copy_from_slice(delayed);
-        }
-        let hist = match history.take() {
-            Some(hist) if hist.step == h.to_bits() => history.insert(hist),
-            _ => history.insert(History::new(h, &rk, &nodes, nhist, &lag)?),
+    Ok(())
+}
+
+/// The matching of [`refine`]. Both lists hold their complex values in exact conjugate pairs.
+fn take_partners(all: &mut [(f64, f64)], gauss: &[(f64, f64)]) {
+    let size = |z: (f64, f64)| z.0.hypot(z.1);
+    // The reals and the upper halves of the pairs, the largest modulus first.
+    let mut order: Vec<usize> = (0..all.len())
+        .filter(|&i| all[i].1 >= 0.0 && size(all[i]) > REFINE_FLOOR)
+        .collect();
+    order.sort_by(|&i, &j| size(all[j]).total_cmp(&size(all[i])));
+    let mut used = vec![0_u64; gauss.len().div_ceil(64)];
+    for i in order {
+        let z = all[i];
+        let gap = |w: (f64, f64)| (w.0 - z.0).hypot(w.1 - z.1);
+        let nearest = (0..gauss.len())
+            .filter(|&k| used[k >> 6] & (1 << (k & 63)) == 0)
+            .filter(|&k| gauss[k].1 >= 0.0 && (gauss[k].1 > 0.0) == (z.1 > 0.0))
+            .min_by(|&k, &l| gap(gauss[k]).total_cmp(&gap(gauss[l])));
+        let Some(k) = nearest.filter(|&k| gap(gauss[k]) <= REFINE_DISTANCE * size(z)) else {
+            continue;
         };
-        // The equation rows of the stages, with the history at the stages put in:
-        // X_i - h sum_l a_il (A_l X_l + sum_k J_kl v_kl) = x, where v_kl is the delayed value
-        // at stage l. The part of v_kl that comes from the old history is on the right.
-        system.fill(0.0);
-        for i in 0..sn {
-            system[i + sn * i] = 1.0;
+        used[k >> 6] |= 1 << (k & 63);
+        if z.1 > 0.0
+            && let Some(j) = all.iter().position(|&w| w == (z.0, -z.1))
+        {
+            all[j] = (gauss[k].0, -gauss[k].1);
         }
-        for i in 0..stages {
-            for l in 0..stages {
-                let f = h * rk.a[i * stages + l];
-                for cc in 0..n {
-                    let row = i * n + cc;
-                    for c2 in 0..n {
-                        system[row + sn * (l * n + c2)] -= f * jac_now[l * n * n + cc + n * c2];
-                    }
-                    for k in 0..n_s {
-                        let v = f * jac_lag[l * n * n_s + k * n + cc];
-                        // Node 0 of the history is the state at the stage itself.
-                        system[row + sn * (l * n + states[k])] -= v * lag[k][0];
-                        let feed = &hist.lag_feed[(k * stages + l) * stages..][..stages];
-                        for (r, w) in feed.iter().enumerate() {
-                            system[row + sn * (r * n + states[k])] -= v * w;
-                        }
-                    }
-                }
+        all[i] = gauss[k];
+    }
+}
+
+/// What `Phi(T)` of one orbit is built from, the same for both methods.
+struct Orbit<'a> {
+    basis: CollocationBasis,
+    profile: &'a [f64],
+    period: f64,
+    mesh: Option<&'a [f64]>,
+    ntst: usize,
+    params: Vec<f64>,
+    taus: Vec<f64>,
+    nodes: Nodes,
+    lag: Vec<Vec<f64>>,
+    n: usize,
+    nhist: usize,
+}
+
+impl<'a> Orbit<'a> {
+    /// The orbit `cycle` of the model at `setup.params` on `mesh`, after all the checks of
+    /// [`floquet_multipliers`], and `d = n (nhist + 1)`.
+    fn new(
+        model: &DdeModel,
+        setup: &DdeCycleSetup,
+        cycle: &'a DdeCycleStart,
+        options: &DdeFloquetOptions,
+        mesh: Option<&'a [f64]>,
+    ) -> Result<(Orbit<'a>, usize), EngineError> {
+        let (n, _) = check_setup(model, setup)?;
+        check_profile(&cycle.profile, n, setup)?;
+        if let Some(mesh) = mesh {
+            check_mesh(mesh, setup.ntst)?;
+        }
+        if !(cycle.period.is_finite() && cycle.period > 0.0) {
+            return Err(EngineError::BadProblem(format!(
+                "the period is {}; it must be finite and positive",
+                cycle.period
+            )));
+        }
+        let d = check_floquet(model, setup, n, options)?;
+        let nhist = options.nhist;
+        let params = setup.params.clone();
+        let taus: Vec<f64> = model.delays.iter().map(|s| time_of(s, &params)).collect();
+        let tau_max = taus.iter().fold(0.0_f64, |a, v| a.max(*v));
+        let nodes = Nodes::chebyshev(nhist, tau_max);
+        // The delayed value of the history at -tau_k as a combination of the nodal values.
+        let lag: Vec<Vec<f64>> = taus.iter().map(|&tau| nodes.lagrange_at(-tau)).collect();
+        let orbit = Orbit {
+            basis: CollocationBasis::new(setup.ncol)?,
+            profile: &cycle.profile,
+            period: cycle.period,
+            mesh,
+            ntst: setup.ntst,
+            params,
+            taus,
+            nodes,
+            lag,
+            n,
+            nhist,
+        };
+        Ok((orbit, d))
+    }
+
+    /// `Phi(T)`, column-major, by the method `rk`.
+    fn phi(
+        &self,
+        model: &mut DdeModel,
+        rk: &Tableau,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f64>, EngineError> {
+        let Orbit {
+            ref basis,
+            profile,
+            period: t,
+            mesh,
+            ntst,
+            ref params,
+            ref taus,
+            ref nodes,
+            ref lag,
+            n,
+            nhist,
+        } = *self;
+        let mm = basis.m();
+        let d = n * (nhist + 1);
+        let n_s = model.delays.len();
+        let stages = rk.c.len();
+        // The step of interval `j`: `T / N` on the uniform mesh.
+        let h_of = |j: usize| match mesh {
+            None => t / ntst as f64,
+            Some(mesh) => t * (mesh[j + 1] - mesh[j]),
+        };
+
+        let n_user = model.n_user_params;
+        let n_p = model.eval.n_p();
+        let mut full = params.clone();
+        full.resize(n_user + n_s + 1, 0.0);
+        let states: Vec<usize> = model.delays.iter().map(|s| s.state).collect();
+        let nn = ntst as f64;
+        // The unknowns of one interval: the states at every stage.
+        let sn = stages * n;
+
+        let mut u = vec![0.0; n];
+        let mut ju = vec![0.0; n * n];
+        let mut jp = vec![0.0; n * n_p];
+        let mut lv = vec![0.0; mm + 1];
+        // Per stage, the Jacobian in the state (n by n, column-major) and the column of each
+        // delayed value.
+        let mut jac_now = try_zeros(sn.checked_mul(n))?;
+        let mut jac_lag = try_zeros(sn.checked_mul(n_s))?;
+        let mut system = try_zeros(sn.checked_mul(sn))?;
+        let mut rhs = vec![0.0; sn];
+        let mut from_old = vec![0.0; n_s * stages];
+        let mut old = vec![0.0; nhist];
+        let mut new = vec![0.0; nhist];
+        // The right-hand side at a stage, for a method whose end is not its last stage.
+        let mut slope = vec![0.0; n];
+        let mut state = vec![0.0; n];
+        let mut history: Option<History> = None;
+        let mut phi = try_zeros(d.checked_mul(d))?;
+        for i in 0..d {
+            phi[i + d * i] = 1.0;
+        }
+        for j in 0..ntst {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EngineError::Cancelled);
             }
-        }
-        let lu = Lu::new(&system, sn)?;
-        for column in phi.chunks_mut(d) {
-            for k in 0..n_s {
-                for l in 0..stages {
-                    let w = &hist.lag_keep[(k * stages + l) * nhist..][..nhist];
-                    from_old[k * stages + l] = w
-                        .iter()
-                        .enumerate()
-                        .map(|(node, w)| w * column[(node + 1) * n + states[k]])
+            let at = j * mm * n;
+            let h = h_of(j);
+            for i in 0..stages {
+                for (cc, uc) in u.iter_mut().enumerate() {
+                    *uc = (0..=mm)
+                        .map(|l| rk.at_stage[i * (mm + 1) + l] * profile[at + l * n + cc])
                         .sum();
                 }
+                let s = match mesh {
+                    None => (j as f64 + rk.c[i]) / nn,
+                    Some(mesh) => mesh[j] + rk.c[i] * (mesh[j + 1] - mesh[j]),
+                };
+                for k in 0..n_s {
+                    let sp = (s - taus[k] / t).rem_euclid(1.0);
+                    let (jk, zeta) = match mesh {
+                        None => {
+                            let jk = ((nn * sp).floor() as usize).min(ntst - 1);
+                            (jk, nn * sp - jk as f64)
+                        }
+                        Some(mesh) => locate(mesh, sp),
+                    };
+                    basis.values(zeta, &mut lv);
+                    let base = jk * mm * n;
+                    full[n_user + k] = (0..=mm)
+                        .map(|l| lv[l] * profile[base + l * n + states[k]])
+                        .sum();
+                }
+                model.eval.eval(&EntryKind::JacU, &u, &full, &[], &mut ju)?;
+                model.eval.eval(&EntryKind::JacP, &u, &full, &[], &mut jp)?;
+                let delayed = &jp[n * n_user..n * (n_user + n_s)];
+                if ju.iter().chain(delayed).any(|v| !v.is_finite()) {
+                    return Err(EngineError::NotFinite("a model derivative".into()));
+                }
+                jac_now[i * n * n..(i + 1) * n * n].copy_from_slice(&ju);
+                jac_lag[i * n * n_s..(i + 1) * n * n_s].copy_from_slice(delayed);
+            }
+            let hist = match history.take() {
+                Some(hist) if hist.step == h.to_bits() => history.insert(hist),
+                _ => history.insert(History::new(h, rk, nodes, nhist, lag)?),
+            };
+            // The equation rows of the stages, with the history at the stages put in:
+            // X_i - h sum_l a_il (A_l X_l + sum_k J_kl v_kl) = x, where v_kl is the delayed
+            // value at stage l. The part of v_kl that comes from the old history is on the
+            // right.
+            system.fill(0.0);
+            for i in 0..sn {
+                system[i + sn * i] = 1.0;
             }
             for i in 0..stages {
-                for cc in 0..n {
-                    let mut v = column[cc];
-                    for l in 0..stages {
-                        let f = h * rk.a[i * stages + l];
+                for l in 0..stages {
+                    let f = h * rk.a[i * stages + l];
+                    for cc in 0..n {
+                        let row = i * n + cc;
+                        for c2 in 0..n {
+                            system[row + sn * (l * n + c2)] -= f * jac_now[l * n * n + cc + n * c2];
+                        }
                         for k in 0..n_s {
-                            v += f * jac_lag[l * n * n_s + k * n + cc] * from_old[k * stages + l];
+                            let v = f * jac_lag[l * n * n_s + k * n + cc];
+                            // Node 0 of the history is the state at the stage itself.
+                            system[row + sn * (l * n + states[k])] -= v * lag[k][0];
+                            let feed = &hist.lag_feed[(k * stages + l) * stages..][..stages];
+                            for (r, w) in feed.iter().enumerate() {
+                                system[row + sn * (r * n + states[k])] -= v * w;
+                            }
                         }
                     }
-                    rhs[i * n + cc] = v;
                 }
             }
-            lu.solve(&mut rhs)?;
-            // The history at the end of the step, state by state, and the state itself,
-            // which is the last stage.
-            for cc in 0..n {
-                for (node, v) in old.iter_mut().enumerate() {
-                    *v = column[(node + 1) * n + cc];
-                }
-                new.fill(0.0);
-                let from_history = hist.keep.chunks(nhist).zip(old.iter().copied());
-                let stage_values = rhs.iter().skip(cc).step_by(n).copied();
-                let from_state = hist.feed.chunks(nhist).zip(stage_values);
-                for (coefficients, v) in from_history.chain(from_state) {
-                    for (out, a) in new.iter_mut().zip(coefficients) {
-                        *out += a * v;
+            let lu = Lu::new(&system, sn)?;
+            for column in phi.chunks_mut(d) {
+                for k in 0..n_s {
+                    for l in 0..stages {
+                        let w = &hist.lag_keep[(k * stages + l) * nhist..][..nhist];
+                        from_old[k * stages + l] = w
+                            .iter()
+                            .enumerate()
+                            .map(|(node, w)| w * column[(node + 1) * n + states[k]])
+                            .sum();
                     }
                 }
-                for (node, v) in new.iter().enumerate() {
-                    column[(node + 1) * n + cc] = *v;
+                for i in 0..stages {
+                    for cc in 0..n {
+                        let mut v = column[cc];
+                        for l in 0..stages {
+                            let f = h * rk.a[i * stages + l];
+                            for k in 0..n_s {
+                                v += f
+                                    * jac_lag[l * n * n_s + k * n + cc]
+                                    * from_old[k * stages + l];
+                            }
+                        }
+                        rhs[i * n + cc] = v;
+                    }
                 }
+                lu.solve(&mut rhs)?;
+                // The history at the end of the step, state by state.
+                for cc in 0..n {
+                    for (node, v) in old.iter_mut().enumerate() {
+                        *v = column[(node + 1) * n + cc];
+                    }
+                    new.fill(0.0);
+                    let from_history = hist.keep.chunks(nhist).zip(old.iter().copied());
+                    let stage_values = rhs.iter().skip(cc).step_by(n).copied();
+                    let from_state = hist.feed.chunks(nhist).zip(stage_values);
+                    for (coefficients, v) in from_history.chain(from_state) {
+                        for (out, a) in new.iter_mut().zip(coefficients) {
+                            *out += a * v;
+                        }
+                    }
+                    for (node, v) in new.iter().enumerate() {
+                        column[(node + 1) * n + cc] = *v;
+                    }
+                }
+                // The state at the end of the step.
+                let Some(b) = &rk.b else {
+                    column[..n].copy_from_slice(&rhs[sn - n..]);
+                    continue;
+                };
+                // x + h sum_i b_i (A_i X_i + sum_k J_ki v_ki). `from_old` holds the part of
+                // v_ki from the history of the start of the step.
+                state.copy_from_slice(&column[..n]);
+                for i in 0..stages {
+                    slope.fill(0.0);
+                    for c2 in 0..n {
+                        let x = rhs[i * n + c2];
+                        let col = &jac_now[i * n * n + n * c2..][..n];
+                        for (out, a) in slope.iter_mut().zip(col) {
+                            *out += a * x;
+                        }
+                    }
+                    for k in 0..n_s {
+                        let feed = &hist.lag_feed[(k * stages + i) * stages..][..stages];
+                        let mut v = from_old[k * stages + i] + lag[k][0] * rhs[i * n + states[k]];
+                        for (r, w) in feed.iter().enumerate() {
+                            v += w * rhs[r * n + states[k]];
+                        }
+                        let col = &jac_lag[i * n * n_s + k * n..][..n];
+                        for (out, a) in slope.iter_mut().zip(col) {
+                            *out += a * v;
+                        }
+                    }
+                    for (out, f) in state.iter_mut().zip(&slope) {
+                        *out += h * b[i] * f;
+                    }
+                }
+                column[..n].copy_from_slice(&state);
             }
-            column[..n].copy_from_slice(&rhs[sn - n..]);
+            if phi.iter().any(|v| !v.is_finite()) {
+                return Err(EngineError::NotFinite("the monodromy matrix".into()));
+            }
         }
-        if phi.iter().any(|v| !v.is_finite()) {
-            return Err(EngineError::NotFinite("the monodromy matrix".into()));
+        Ok(phi)
+    }
+}
+
+/// One of the two methods that step the history ODE.
+struct Tableau {
+    /// The nodes in (0, 1], ascending.
+    c: Vec<f64>,
+    /// The matrix of [`collocation_matrix`] on `c`.
+    a: Vec<f64>,
+    /// The weights of the end of the step, or `None` when the end is the last stage, whose row
+    /// of `a` holds them.
+    b: Option<Vec<f64>>,
+    /// The orbit polynomial of an interval at the stage points, `m + 1` values per stage.
+    at_stage: Vec<f64>,
+}
+
+impl Tableau {
+    /// The Gauss method at the collocation points of the orbit: order twice their number.
+    fn gauss(basis: &CollocationBasis) -> Tableau {
+        let m = basis.m();
+        let c = basis.nodes().to_vec();
+        let at_stage = (0..m)
+            .flat_map(|i| (0..=m).map(move |l| (i, l)))
+            .map(|(i, l)| basis.value_at_node(i, l))
+            .collect();
+        Tableau {
+            a: collocation_matrix(&c, basis),
+            b: Some(basis.weights().to_vec()),
+            c,
+            at_stage,
         }
     }
 
-    Ok((phi, d))
-}
-
-/// The Radau IIA method with `s` stages: order `2s - 1`, L-stable, and its last stage is the
-/// value at the end of the step (Hairer and Wanner II, section IV.5).
-struct Radau {
-    /// The nodes in (0, 1], ascending; the last one is 1.
-    c: Vec<f64>,
-    /// The matrix of [`collocation_matrix`] on `c`; its last row holds the weights.
-    a: Vec<f64>,
-}
-
-impl Radau {
-    /// `stages` is at least 2 and at most twice the number of collocation points of `basis`,
-    /// and at most 9.
-    fn new(basis: &CollocationBasis, stages: usize) -> Radau {
+    /// The Radau IIA method with `stages` stages: order `2s - 1`, L-stable, and its last stage
+    /// is the value at the end of the step (Hairer and Wanner II, section IV.5). `stages` is
+    /// at least 2 and at most twice the number of collocation points of `basis`, and at most 9.
+    fn radau(basis: &CollocationBasis, stages: usize) -> Tableau {
         // The nodes are the zeros of P_s - P_{s-1}, `s` the number of stages, moved from
         // [-1, 1] to [0, 1]. The last is 1. The others lie below 127/128 and more than 1/128
         // apart for s <= 9, so each sits in its own cell of the grid; bisection finds it.
@@ -381,8 +567,17 @@ impl Radau {
             });
         }
         c.push(1.0);
-        let a = collocation_matrix(&c, basis);
-        Radau { c, a }
+        let m = basis.m();
+        let mut at_stage = vec![0.0; c.len() * (m + 1)];
+        for (row, &c) in at_stage.chunks_mut(m + 1).zip(&c) {
+            basis.values(c, row);
+        }
+        Tableau {
+            a: collocation_matrix(&c, basis),
+            b: None,
+            c,
+            at_stage,
+        }
     }
 }
 
@@ -437,9 +632,11 @@ fn irk_matrix(basis: &CollocationBasis) -> Vec<f64> {
 struct History {
     /// The bits of `h`.
     step: u64,
-    /// `P_s`, M by M, column-major.
+    /// What the history at the end of the step takes from the history at its start, M by M,
+    /// column-major: `P_s`, or `I + h sum_i b_i D P_i` for weights `b`.
     keep: Vec<f64>,
-    /// `Q_sr` for each stage r, M by s, column-major.
+    /// What it takes from the state at each stage r, M by s, column-major: `Q_sr`, or
+    /// `h sum_i b_i D Q_ir + h b_r d0`.
     feed: Vec<f64>,
     /// `w_k' P_l`, M values for each delay k and stage l, where `w_k` are the weights of the
     /// delayed value at `-tau_k` on the nodes 1 to M.
@@ -451,7 +648,7 @@ struct History {
 impl History {
     fn new(
         h: f64,
-        rk: &Radau,
+        rk: &Tableau,
         nodes: &Nodes,
         nhist: usize,
         lag: &[Vec<f64>],
@@ -498,7 +695,28 @@ impl History {
                 }
             }
             lu.solve(&mut y)?;
-            let end = &y[order - nhist..];
+            let weighted;
+            let end = match &rk.b {
+                None => &y[order - nhist..],
+                Some(b) => {
+                    // y_end = y + h sum_i b_i (D Y_i + d0 X_i).
+                    weighted = (0..nhist)
+                        .map(|row| {
+                            let start = match col.checked_sub(nhist) {
+                                None => f64::from(u8::from(row == col)),
+                                Some(r) => h * b[r] * nodes.diff(row + 1, 0),
+                            };
+                            y.chunks(nhist).zip(b).fold(start, |v, (stage, w)| {
+                                let dy: f64 = (0..nhist)
+                                    .map(|k| nodes.diff(row + 1, k + 1) * stage[k])
+                                    .sum();
+                                v + h * w * dy
+                            })
+                        })
+                        .collect::<Vec<f64>>();
+                    &weighted[..]
+                }
+            };
             match col.checked_sub(nhist) {
                 None => keep[nhist * col..nhist * (col + 1)].copy_from_slice(end),
                 Some(r) => feed[nhist * r..nhist * (r + 1)].copy_from_slice(end),
@@ -660,7 +878,7 @@ mod tests {
     /// The 3 stage Radau IIA tableau (Hairer and Wanner II, section IV.5).
     #[test]
     fn radau_with_three_stages_is_the_tableau_of_the_book() {
-        let r = Radau::new(&CollocationBasis::new(2).unwrap(), 3);
+        let r = Tableau::radau(&CollocationBasis::new(2).unwrap(), 3);
         let q = 6.0_f64.sqrt();
         let c = [(4.0 - q) / 10.0, (4.0 + q) / 10.0, 1.0];
         let a = [
@@ -686,7 +904,7 @@ mod tests {
     fn radau_has_the_row_sums_and_order_conditions() {
         for m in 2..=7usize {
             let s = m + 2;
-            let r = Radau::new(&CollocationBasis::new(m).unwrap(), s);
+            let r = Tableau::radau(&CollocationBasis::new(m).unwrap(), s);
             assert_eq!(r.c.len(), s);
             assert_eq!(r.c[s - 1], 1.0);
             assert!(
@@ -710,6 +928,29 @@ mod tests {
                 assert!((got - 1.0 / k as f64).abs() <= 1e-13, "m={m} k={k}");
             }
         }
+    }
+
+    /// Only a Radau value above the floor takes a Gauss value, each Gauss value once, a real
+    /// one a real value and a pair a pair.
+    #[test]
+    fn a_multiplier_takes_the_gauss_value_only_when_it_is_close() {
+        let mut all = vec![(1.0, 0.0), (0.99, 0.0), (0.5, 0.3), (0.5, -0.3), (0.2, 0.0)];
+        all.extend([(0.009, 0.0), (-0.4, 0.0)]);
+        let gauss = [
+            (1.0 + 1e-12, 0.0),
+            (0.97, 0.0),
+            (0.5, 0.31),
+            (0.5, -0.31),
+            (0.215, 0.0),
+            (0.00901, 0.0),
+            (-0.4, 1e-3),
+            (-0.4, -1e-3),
+        ];
+        take_partners(&mut all, &gauss);
+        let mut want = vec![(1.0 + 1e-12, 0.0), (0.97, 0.0), (0.5, 0.31), (0.5, -0.31)];
+        // 0.2 has no partner within 5 %, 0.009 is below the floor, and -0.4 is real.
+        want.extend([(0.2, 0.0), (0.009, 0.0), (-0.4, 0.0)]);
+        assert_eq!(all, want);
     }
 
     #[test]
