@@ -408,6 +408,8 @@ classdef PhasePlane < handle
         % The widths of the buttons above the plot: Nullclines, Arrows,
         % Backward, Fill, Clear, Reset, Fit, More and Pop out (fitButtons).
         ButtonWidths = [76 56 70 36 46 46 36 50 58]
+        % A plot column narrower than this many pixels takes two button rows.
+        TwoRowWidth = 440
         ColorLineHeight = 18
         CharPixels = 6.5
         % A check of closed orbits that took longer than this is not made
@@ -5025,6 +5027,9 @@ classdef PhasePlane < handle
                 return
             end
             app.fitButtons();
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.fit(app.Studio.plotWidth());
+            end
             ui = app.Ui;
             mark = 0;
             if isempty(app.T) && ~isempty(app.runTime())
@@ -5053,7 +5058,21 @@ classdef PhasePlane < handle
                 strip.RowHeight = {26};
             end
             % Column 9 of the start row holds T while it is beside Run.
-            ui.StartRow.ColumnWidth{9} = group * ~own;
+            % A name too long for the row is cut, so that Run stays in reach.
+            widths = ui.StartRow.ColumnWidth;
+            shown = find(arrayfun(@(f) ~isempty(f.UserData) && f.UserData ~= "", ui.StartField));
+            if ~isempty(shown)
+                names = arrayfun(@(l) ceil(strlength(l.Text) * app.CharPixels), ui.StartLabel(shown));
+                room = app.Studio.plotWidth() - 76 - group * ~own ...
+                    - 8 * ui.StartRow.ColumnSpacing - 58 * numel(shown);
+                if sum(names) > room
+                    widths(2 * shown) = {max(24, floor(room / numel(shown)))};
+                else
+                    widths(2 * shown) = {"fit"};
+                end
+            end
+            widths{9} = group * ~own;
+            ui.StartRow.ColumnWidth = widths;
             app.Studio.setStripHeight(gridHeight(strip));
         end
 
@@ -6357,19 +6376,40 @@ classdef PhasePlane < handle
 
         function fitButtons(app)
             % The buttons above the plot keep their set widths while the row
-            % holds them; in a narrower plot each is as wide as its text.
+            % holds them; in a narrower plot each is as wide as its text, and
+            % in a plot narrower than that they take two rows.
             if ~isfield(app.Ui, "ButtonRow") || ~isvalid(app.Ui.ButtonRow)
                 return
             end
-            row = app.Ui.ButtonRow;
-            need = sum(app.ButtonWidths) + numel(app.ButtonWidths) * 4;
-            if need > app.Studio.plotWidth()
+            ui = app.Ui;
+            row = ui.ButtonRow;
+            buttons = [ui.NullBtn ui.ArrowBtn ui.BackBtn ui.FillBtn ui.ClearBtn ...
+                ui.ResetBtn ui.Fit ui.MoreBtn ui.PopBtn];
+            count = numel(buttons);
+            width = app.Studio.plotWidth();
+            lines = 1 + (width < app.TwoRowWidth);
+            each = ceil(count / lines);
+            if lines > 1
+                row.RowHeight = {app.ButtonHeight, app.ButtonHeight};
+            end
+            for k = 1:count
+                place(buttons(k), ceil(k / each), 1 + mod(k - 1, each));
+            end
+            if lines > 1 || sum(app.ButtonWidths) + count * 4 > width
                 row.ColumnSpacing = 2;
-                row.ColumnWidth = [repmat({"fit"}, 1, numel(app.ButtonWidths)), {"1x"}];
+                row.ColumnWidth = [repmat({"fit"}, 1, each), {"1x"}];
             else
                 row.ColumnSpacing = 4;
                 row.ColumnWidth = [num2cell(app.ButtonWidths), {"1x"}];
             end
+            if lines == 1
+                row.RowHeight = {"1x"};
+            end
+            row.RowSpacing = 2;
+            height = lines * app.ButtonHeight + 2 * (lines - 1);
+            ui.Bar.RowHeight = {app.HeadingHeight, height};
+            root = ui.Bar.Parent;
+            root.RowHeight{1} = app.HeadingHeight + 2 + height;
         end
 
         function fitHeading(app)

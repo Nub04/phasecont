@@ -248,5 +248,29 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             text = strjoin(string(findobj(time, "Type", "axes").Title.String), " ");
             testCase.verifySubstring(text, "r = 28");
         end
+
+        function theSliderCanBeDraggedInANarrowWindow(testCase)
+            [st, ~] = testCase.open(testCase.Long);
+            testCase.resize(st, 900, 600);
+            slider = testCase.box(testCase.one(st, "pc-slider-1"));
+            testCase.verifyGreaterThanOrEqual(slider(3), 60, "slider width");
+            bar = testCase.box(testCase.one(st, "pc-buttons"));
+            for tag = ["pc-btn-nullclines" "pc-more" "pc-pop-out-view" "pc-btn-reset"]
+                b = testCase.box(testCase.one(st, tag));
+                testCase.verifyLessThanOrEqual(b(1) + b(3), bar(1) + bar(3) + 1, tag);
+                testCase.verifyGreaterThanOrEqual(b(2), bar(2) - 1, tag);
+                testCase.verifyGreaterThan(b(3), 20, tag);
+            end
+            run = testCase.one(st, "pc-run-initial");
+            r = testCase.box(run);
+            row = testCase.box(run.Parent);
+            testCase.verifyLessThanOrEqual(r(1) + r(3), row(1) + row(3) + 1, "Run");
+            testCase.verifyGreaterThan(r(3), 30, "Run");
+            % A wide window has one row of buttons again.
+            testCase.resize(st, 1400, 850);
+            a = testCase.box(testCase.one(st, "pc-btn-nullclines"));
+            b = testCase.box(testCase.one(st, "pc-pop-out-view"));
+            testCase.verifyEqual(a(2), b(2), AbsTol = 1);
+        end
     end
 end

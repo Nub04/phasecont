@@ -47,11 +47,18 @@ classdef SliderStrip < handle
         State (1,1) uint8 = 0
     end
 
+    properties (SetAccess = private, Hidden)
+        % True where the plot is too narrow for the full widths of a row.
+        Narrow (1,1) logical = false
+    end
+
     properties (Constant, Access = private)
         Moving = uint8(1)
         Release = uint8(2)
         MaxRows = 3
         RowHeight = 26
+        % A plot column narrower than this many pixels takes the narrow row.
+        NarrowWidth = 440
         RowSpacing = 2
     end
 
@@ -74,6 +81,19 @@ classdef SliderStrip < handle
             obj.Grid.Layout.Row = row;
             obj.Grid.RowSpacing = obj.RowSpacing;
             obj.reset();
+        end
+
+        function fit(obj, width)
+            % Narrow boxes in a plot column of WIDTH pixels, so that the
+            % slider keeps a length that can be dragged.
+            narrow = width < obj.NarrowWidth;
+            if narrow == obj.Narrow
+                return
+            end
+            obj.Narrow = narrow;
+            for row = reshape(obj.Grid.Children, 1, [])
+                obj.setColumns(row);
+            end
         end
 
         function s = rows(obj)
@@ -246,6 +266,16 @@ classdef SliderStrip < handle
             obj.Ranges(k, :) = r;
         end
 
+        function setColumns(obj, row)
+            if obj.Narrow
+                row.ColumnWidth = {54, 40, "1x", 40, 50, 56, 20};
+                row.ColumnSpacing = 2;
+            else
+                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
+                row.ColumnSpacing = 4;
+            end
+        end
+
         function build(obj)
             % Make the rows again from Codes. Each row is a grid of its
             % own with the target list in column 1.
@@ -258,10 +288,7 @@ classdef SliderStrip < handle
                 row = uigridlayout(obj.Grid, [1 7], Padding = [0 0 0 0]);
                 row.Layout.Row = k;
                 row.RowHeight = {"1x"};
-                % The fixed widths are small: the slider gets what is left,
-                % which is little where the plane is narrowest.
-                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
-                row.ColumnSpacing = 4;
+                obj.setColumns(row);
                 ui(k).Target = uidropdown(row, Items = cellstr(labels), ItemsData = cellstr(codes), ...
                     Value = char(obj.Codes(k)), Tag = "pc-slider-target-" + k, ...
                     ValueChangedFcn = @(src, ~) obj.pickTarget(k, string(src.Value)));
