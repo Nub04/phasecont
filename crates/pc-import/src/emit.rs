@@ -232,9 +232,7 @@ const XPPAUT_LINE: usize = 1021;
 
 /// One warning for all statements that are longer than XPPAUT reads; the text is not changed.
 fn long_lines(ode: &str) -> Option<String> {
-    let mut long = ode
-        .lines()
-        .filter(|l| l.len() > XPPAUT_LINE && !l.starts_with('#'));
+    let mut long = ode.lines().filter(|l| l.len() > XPPAUT_LINE);
     let first = long.next()?;
     let head = first.split(['=', '\'', '(']).next().unwrap_or(first);
     let more = match long.count() {
@@ -328,7 +326,8 @@ fn check_reads(
     }
 }
 
-/// A title as a one-line `.ode` comment: ASCII only, no line break.
+/// A title as a one-line `.ode` comment: ASCII only, no line break, and short enough for XPPAUT,
+/// which breaks on a comment line that is too long as well.
 fn comment(title: &str) -> String {
     let s: String = title
         .chars()
@@ -340,5 +339,9 @@ fn comment(title: &str) -> String {
             }
         })
         .collect();
-    s.trim().to_string()
+    let mut s = s.trim().to_string();
+    // ASCII, so any byte is a character boundary; `# ` takes two of the line.
+    s.truncate(XPPAUT_LINE - 2);
+    s.truncate(s.trim_end().len());
+    s
 }

@@ -60,3 +60,29 @@ fn short_lines_get_no_warning() {
         imp.warnings
     );
 }
+
+/// The title is a comment, and XPPAUT 8.5.2 breaks on a long comment line too, so the title that
+/// the importer writes from the model's name is cut.
+#[test]
+fn a_long_title_is_cut_to_a_line_that_xppaut_reads() {
+    for name in ["n".repeat(3000), "rate of α ".repeat(150)] {
+        let text = format!(
+            "<sbml xmlns=\"http://www.sbml.org/sbml/level3/version1/core\" level=\"3\" version=\"1\">\
+             <model name=\"{name}\"><listOfParameters>\
+             <parameter id=\"S\" value=\"0\" constant=\"false\"/></listOfParameters>\
+             <listOfRules><rateRule variable=\"S\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\">\
+             <cn>1</cn></math></rateRule></listOfRules></model></sbml>"
+        );
+        let imp = from_sbml(text.as_bytes()).unwrap_or_else(|e| panic!("{e:?}"));
+        let title = imp.ode.lines().next().unwrap();
+        assert!(title.starts_with("# "), "{title}");
+        assert!(title.len() <= 1021, "{} characters", title.len());
+        assert!(title.len() > 1000, "{} characters", title.len());
+        assert_eq!(title, title.trim_end());
+        assert!(
+            long_line_warnings(&imp.warnings).is_empty(),
+            "{:?}",
+            imp.warnings
+        );
+    }
+}
