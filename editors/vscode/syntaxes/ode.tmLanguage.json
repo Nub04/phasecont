@@ -44,8 +44,8 @@
       ]
     },
     "first-line-trailing-comment": {
-      "comment": "On the first line a comment behind code keeps its backslash too. A backslash in the code still joins the next line, so such a line is left to the other rules.",
-      "match": "\\A([^#\"\\\\\\r\\n]+)(#[^\\r\\n]*\\\\[^\\r\\n]*)$",
+      "comment": "On the first line a comment behind code keeps its backslash too. A backslash in the code still joins the next line, so such a line is left to the other rules. So is a line that the done rule takes.",
+      "match": "\\A(?![ \\t]*[dD][A-Za-z0-9_.]*[ \\t]+[^=\\s])([^#\"\\\\\\r\\n]+)(#[^\\r\\n]*\\\\[^\\r\\n]*)$",
       "captures": {
         "1": { "patterns": [{ "include": "$self" }] },
         "2": { "name": "comment.line.number-sign.ode" }

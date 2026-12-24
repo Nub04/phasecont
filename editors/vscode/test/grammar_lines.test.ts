@@ -130,8 +130,13 @@ test("a trailing comment on the first line takes no line with it", () => {
   // Past the first line the same comment does take the next line.
   comment(["x'=-x", "y'=1 # n \\", "par a=1"], 2, "par");
   // A backslash before the comment still joins the next line.
-  assert.notEqual(
-    scopeAt(["x'=-x \\ # n \\", "par a=1"], 1, "par"),
-    KEYWORD,
-  );
+  scope(["x'=-x \\ # n \\", "par a=1"], 1, "par", "variable.other.ode");
+  // A `done` on line 1 still ends the file, with a comment behind it too.
+  comment(["done # n \\", "par a=1"], 1, "par");
+  comment(["d # n \\", "par a=1"], 1, "par");
+  comment(["done x # n \\", "par a=1"], 1, "par");
+  // A first word that only starts with d does not.
+  scope(["dummy = 1 # n \\", "par a=1"], 1, "par", KEYWORD);
+  scope(["dx/dt=-x # n \\", "par a=1"], 1, "par", KEYWORD);
+  scope(["d=1 # n \\", "par a=1"], 1, "par", KEYWORD);
 });
