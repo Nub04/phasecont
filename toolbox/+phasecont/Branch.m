@@ -238,7 +238,9 @@ classdef Branch < handle
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
             % max and the min of Var over each orbit, both styled by
-            % stability, with its special points at the max. legend gives one
+            % stability, with its special points at the max. A branch of a
+            % map's fixed points of F^K draws all K points of each cycle,
+            % with its special points marked on the first. legend gives one
             % entry per branch.
             % On 2-D axes a line with more rows than 4 times the axes width
             % in pixels is drawn through the rows that keep it within half
@@ -473,6 +475,10 @@ classdef Branch < handle
             else
                 y = br.U(:, vi);
                 h = stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
+                for other = phasecont.internal.mapImages(br)
+                    h = [h; stabilityRuns(ax, alpha, other.U(:, vi), br.Stable, ...
+                        color, sp, px, other.Special(:, vi))]; %#ok<AGROW>
+                end
             end
             h = [h; specialMarks(ax, sp, px, py)];
             xlabel(ax, br.Free);

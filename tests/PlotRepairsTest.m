@@ -192,5 +192,27 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(count(string(r.Tex), "dotted"), 2);
         end
 
+        function aDoubledBranchOfAMapDrawsBothPoints(testCase)
+            m = testCase.model("x(t+1) = r*x*(1 - x)", Params = struct(r = 2.8), ...
+                Init = struct(x = 0.6));
+            brs = phasecont.continuation(m, 1 - 1/2.8, Free = "r", ...
+                Bounds = [2.5 3.6], Switch = "PD1", Hmax = 0.05);
+            testCase.assertNumElements(brs, 2);
+            br = brs(2);
+            testCase.assertEqual(br.Iterate, 2);
+            r = 3.6;
+            low = (r + 1 - sqrt((r - 3)*(r + 1))) / (2*r);
+            high = (r + 1 + sqrt((r - 3)*(r + 1))) / (2*r);
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
+            y = [ln.YData];
+            testCase.verifyEqual(min(y), low, AbsTol = 1e-6);
+            testCase.verifyEqual(max(y), high, AbsTol = 1e-6);
+            fig = phasecont.latex.figureFromBranch(br);
+            y = vertcat(fig.Series.Y);
+            testCase.verifyEqual(min(y), low, AbsTol = 1e-6);
+            testCase.verifyEqual(max(y), high, AbsTol = 1e-6);
+        end
     end
 end

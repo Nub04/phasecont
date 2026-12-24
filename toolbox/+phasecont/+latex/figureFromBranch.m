@@ -10,8 +10,9 @@ function fig = figureFromBranch(br, options)
 %   one series in the plane of its two free parameters and takes no Var.
 %   Stable runs are solid and unstable runs dashed, and they meet at the
 %   special point where the stability changes, as in plot(BR). The cycles of
-%   a delay model are dotted, since their stability is not computed. Each
-%   special point is a mark with its label.
+%   a delay model are dotted, since their stability is not computed. A
+%   branch of a map's fixed points of F^K gives all K points of each cycle.
+%   Each special point is a mark with its label.
 %
 %   Options
 %     Var    name or index of the state variable, default the first
@@ -113,6 +114,10 @@ if ~isempty(br.Alpha)
         end
     else
         series = stabilityRuns(br.Alpha, br.U(:, vi), br.Stable, color, sp, px, py);
+        for other = phasecont.internal.mapImages(br)
+            series = [series; stabilityRuns(br.Alpha, other.U(:, vi), br.Stable, ...
+                color, sp, px, other.Special(:, vi))]; %#ok<AGROW>
+        end
     end
 end
 marks = markList(labels, px, py);
