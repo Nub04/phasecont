@@ -209,7 +209,7 @@ done
 `<scratch>/strogatz-probe/probe.m`:
 
 ```matlab
-root = '\\wsl.localhost\FedoraLinux-44\home\nub04\dev\phasecont\.claude\worktrees\wf_382b34d0-0bc-1';
+root = '\\wsl.localhost\<distro>\home\<you>\dev\phasecont';
 addpath(fullfile(root, 'toolbox'));
 addpath(fullfile(getenv('USERPROFILE'), 'phasecont-stage', 'bin', 'win64'));
 M = @(name) phasecont.Model(fullfile(root, 'books', 'strogatz', 'models', name), Evaluator = "jit");
