@@ -936,8 +936,9 @@ significant digits to print (1 to 17); nothing is filled in for it. A value
 that is null, NaN or infinite is an error that names the series and the point.
 
 pgfplots keys: xlabel, ylabel, digits (required); title, data (\"inline\" or
-\"external\"), basename (required for external), series[] with class (\"stable\" or
-\"unstable\"), x[], y[] and optional name and color (#RRGGBB), marks[] with
+\"external\"), basename (required for external), series[] with class (\"stable\",
+\"unstable\" or \"unknown\": solid, dashed, and dotted for stability that is not
+computed), x[], y[] and optional name and color (#RRGGBB), marks[] with
 label, x, y. table keys: columns[], rows[] with label, type, values[], digits.
 Unknown keys are errors. See docs/SPEC.md section 13.
 A figure of more than about 10000 points with long numbers, or 20000 with short ones,
