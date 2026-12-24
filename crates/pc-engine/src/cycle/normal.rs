@@ -548,7 +548,9 @@ fn matvec(a: &[f64], n: usize, x: &[f64]) -> Vec<f64> {
 }
 
 /// The largest cosine between the adjoint phi* and F = u0' at which the coefficient of a
-/// fold of cycles is computed. It is 0 at a fold, at most 3e-6 on the located folds of the
+/// fold of cycles is computed. The cosine is taken state by state, |int <phi*, F>| against
+/// the sum over the states of the norm of phi*_i times that of F_i, so that the unit of a
+/// state does not enter it. It is 0 at a fold, at most 3e-6 on the located folds of the
 /// tests and near 1 on a fold of a family with one period. Close to such a family it grows
 /// with the error of the adjoint: up to 0.23 the coefficient was off by at most a few per
 /// cent, and every meaningless one had 0.98 or more.
@@ -585,12 +587,16 @@ fn lpc(
     // phi1 exists only where <phi*, F> = 0. That fails where the two multipliers at 1 have
     // two eigenfunctions, as where all orbits nearby have the same period: the solve below
     // is then singular to rounding, and b would be rounding noise divided by rounding noise.
-    let inner = |a: &[Vec<f64>], b: &[Vec<f64>]| {
-        let at_nodes: Vec<f64> = a.iter().zip(b).map(|(a, b)| dot(a, b)).collect();
+    let product = |i: usize, a: &[Vec<f64>], b: &[Vec<f64>]| {
+        let at_nodes: Vec<f64> = a.iter().zip(b).map(|(a, b)| a[i] * b[i]).collect();
         g.integrate(&at_nodes)
     };
-    let norms = (inner(&ps_nodes, &ps_nodes) * inner(&orb.f, &orb.f)).sqrt();
-    if inner(&ps_nodes, &orb.f).abs() > NOT_A_FOLD * norms {
+    let (mut inner, mut norms) = (0.0, 0.0);
+    for i in 0..n {
+        inner += product(i, &ps_nodes, &orb.f);
+        norms += product(i, &ps_nodes, &ps_nodes).sqrt() * product(i, &orb.f, &orb.f).sqrt();
+    }
+    if inner.abs() > NOT_A_FOLD * norms {
         return Err(EngineError::Singular(
             "the fold is degenerate, as where all orbits nearby have the same period".into(),
         ));
