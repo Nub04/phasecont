@@ -149,6 +149,29 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 ["Params" "row 2 has no name"]);
         end
 
+        function anErrorAboutParamsOrInitNamesTheArgument(testCase)
+            calls = {
+                {struct(k = 1, K = 2), struct(x = 1)}, "Params.K"
+                {struct(k = 1, x = 1), struct(x = 1)}, "Params.x"
+                {struct(k = 1, t = 3), struct(x = 1)}, "Params.t"
+                };
+            for n = 1:size(calls, 1)
+                a = calls{n, 1};
+                err = testCase.caught(@() phasecont.Model.fromEquations( ...
+                    "x' = -k*x", Params = a{1}, Init = a{2}));
+                testCase.verifyEqual(string(err.identifier), "phasecont:engine:model");
+                testCase.verifySubstring(err.message, calls{n, 2});
+                testCase.verifyFalse(contains(err.message, "equations.ode:"), err.message);
+            end
+            err = testCase.caught(@() phasecont.Model.fromEquations( ...
+                ["x' = -x"; "x(0) = 1"], Init = struct(x = 2)));
+            testCase.verifySubstring(err.message, "Init.x");
+            testCase.verifyFalse(contains(err.message, "equations.ode:3"), err.message);
+            % A line of the text itself keeps its line and column.
+            testCase.says(@() phasecont.Model.fromEquations("x' = -q*x", ...
+                Init = struct(x = 1)), "phasecont:engine:model", "equations.ode:1:");
+        end
+
     end
 end
 

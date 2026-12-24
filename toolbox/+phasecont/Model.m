@@ -688,6 +688,10 @@ classdef Model < handle
                         "Init has names that are not states of the model: %s.", ...
                         join(extra, ", "));
                 end
+                if needInit
+                    % The editor places these lines itself.
+                    phasecont.Model.nameArgument(err, text, source);
+                end
                 rethrow(err);
             end
             if ~needInit
@@ -713,6 +717,49 @@ classdef Model < handle
                     join(extra, ", "));
             end
             obj.forgetInit(missing);
+        end
+
+        function nameArgument(err, text, source)
+            % An error on a par or init line that was added to TEXT is about
+            % Params or Init: raise it with the name of the argument in place
+            % of a line and column that the caller never wrote. Every other
+            % error is left to the caller.
+            if err.identifier ~= "phasecont:engine:model"
+                return
+            end
+            tok = regexp(char(err.message), '^.*?:(\d+):(\d+):\s*(.*)$', ...
+                "tokens", "once");
+            if isempty(tok)
+                return
+            end
+            lines = splitlines(source);
+            row = str2double(tok{1});
+            own = splitlines(text);
+            if own(end) == ""
+                own(end) = [];
+            end
+            done = find(~cellfun(@isempty, regexpi(cellstr(own), ...
+                '^\s*d(one)?\s*(#.*)?$', 'once')), 1);
+            if isempty(done)
+                done = numel(own) + 1;
+            end
+            if row < done || row > numel(lines)
+                return
+            end
+            line = char(lines(row));
+            box = "";
+            if startsWith(line, "par ")
+                box = "Params";
+            elseif startsWith(line, "init ")
+                box = "Init";
+            end
+            [at, names] = regexp(line, '[A-Za-z_]\w*(?==)', "start", "match");
+            if box == "" || isempty(at)
+                return
+            end
+            k = max(1, nnz(at <= str2double(tok{2})));
+            phasecont.internal.displayError("phasecont:engine:model", ...
+                "%s.%s: %s", box, names{k}, tok{3});
         end
 
         function unknownForEditor(extra, variables)
