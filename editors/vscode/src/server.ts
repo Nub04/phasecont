@@ -76,7 +76,10 @@ export function resolveServer(env: ServerEnv): Resolution {
   if (!env.isFile(full)) {
     return {
       ok: false,
-      message: `The bundled language server is missing: ${full}`,
+      message:
+        `The bundled language server is missing: ${full}. ` +
+        `Build it with cargo build --release -p pc-lsp in the PhaseCont repository ` +
+        `and copy it there, or set phasecont.server.path.`,
     };
   }
   return { ok: true, command: full, source: "bundled" };
