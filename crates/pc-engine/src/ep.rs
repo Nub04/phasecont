@@ -10,7 +10,7 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
-use crate::palc::{residual_at_floor, run_branch, step_at_floor};
+use crate::palc::{NOT_FINITE_STOP, residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
 use crate::tests_fn::{by_modulus, sign_log_without};
@@ -626,6 +626,8 @@ pub(crate) fn rounding_warning(
     skip: &[usize],
     opts: &Options,
 ) {
+    // A stop that a value which is not finite caused is not one of rounding.
+    let no_value = branch.warnings.iter().position(|w| w == NOT_FINITE_STOP);
     let Some(last) = branch.points.last() else {
         return;
     };
@@ -651,7 +653,13 @@ pub(crate) fn rounding_warning(
         .chain(fixed)
         .fold(0.0_f64, |m, v| m.max(v.abs()));
     // Eight units in the last place: the rounding noise of a right-hand side is a few units.
-    if largest.is_finite() && largest * (8.0 * f64::EPSILON) >= opts.tol_x.min(opts.tol_f) {
+    let large = largest.is_finite() && largest * (8.0 * f64::EPSILON) >= opts.tol_x.min(opts.tol_f);
+    if let Some(at) = no_value {
+        // At small values the stop says enough, as it did before.
+        if !large {
+            branch.warnings.remove(at);
+        }
+    } else if large {
         let power = (largest * f64::EPSILON * 1e3).log10().ceil() as i32;
         branch.warnings.push(format!(
             "the step became too small where states or parameters reach {largest:.1e}; \

@@ -42,6 +42,13 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// True for a `NotFinite` of the model itself, which names the entry that gave a NaN or an
+    /// infinity. The other `NotFinite` are refusals of a step, and say why in words.
+    pub(crate) fn is_model_value(&self) -> bool {
+        matches!(self, EngineError::NotFinite(k)
+            if ["F", "Aux", "JacU", "JacP", "Dir("].iter().any(|e| k.starts_with(e)))
+    }
+
     /// True for a `NotFinite` that comes from the nesting limit of the fallback evaluator and
     /// not from the values of the model.
     pub(crate) fn is_nesting_limit(&self) -> bool {
