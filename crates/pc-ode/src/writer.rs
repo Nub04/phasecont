@@ -35,8 +35,9 @@
 //!   `(a<2)x` is not implicit: `a<2x` is written `a < 2x` and keeps the
 //!   warning of the source. A hand-built product whose left operand does
 //!   not end with a literal is written with `*` and loses the flag.
-//! - `#include` lines, range lines, `%` blocks, comments and the trailing
-//!   comments of `par`, `number` and `@` lines are kept. Unsupported
+//! - `#include` lines, range lines, `%` blocks, comment lines and the trailing
+//!   comments of statements are kept, each on its line. The comments after
+//!   `%[..]` and `%` are not stored, so they are not written. Unsupported
 //!   statements are written as their raw text.
 //! - A text whose first line would start with a digit (`0=x-y`) gets a
 //!   blank first line, since that digit marks an old-format file.
@@ -238,6 +239,8 @@ fn stmt(out: &mut String, s: &Stmt) {
             lines,
         } => {
             out.push_str(&format!("markov {} {states}", ident(name)));
+            // The comment of this statement is that of its header line.
+            trailing(out, &s.comment);
             for line in lines {
                 out.push('\n');
                 match line {
@@ -286,7 +289,9 @@ fn stmt(out: &mut String, s: &Stmt) {
         StmtKind::Unsupported { text, .. } => out.push_str(text),
         StmtKind::Done => out.push_str("done"),
     }
-    trailing(out, &s.comment);
+    if !matches!(s.kind, StmtKind::Markov { .. }) {
+        trailing(out, &s.comment);
+    }
     // The parser never keeps a trailing backslash in a statement: it reads
     // the backslash and any blanks after it as a line continuation, so no
     // guard is needed here. A comment is guarded by `push_comment`.

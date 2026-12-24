@@ -2406,3 +2406,19 @@ fn an_implicit_product_after_a_sign_stays_one() {
     assert_eq!(canon("a*-b"), "a*(-b)");
     assert_eq!(canon("--b"), "-(-b)");
 }
+
+#[test]
+fn a_comment_on_a_markov_header_stays_on_it() {
+    // The statement ends with its last row, but the comment belongs to the
+    // header line.
+    let src = "markov z 2 # head\n{0}{1} # row\n{1}{0}\n";
+    let (first, diags) = parse(src, FileId(0));
+    assert!(
+        diags.iter().all(|d| d.severity == Severity::Warning),
+        "{diags:#?}"
+    );
+    let text = write(&first);
+    assert_eq!(text, src);
+    let (again, _) = parse(&text, FileId(0));
+    assert_eq!(first.strip_spans(), again.strip_spans());
+}
