@@ -731,6 +731,9 @@ classdef EnsemblePanel < handle
             if obj.noPaths()
                 text = text + " " + obj.NoPaths;
             end
+            if obj.hiddenLine()
+                text = text + " The marks are on the phase line, in the 2D tab.";
+            end
             obj.setStatus(text);
         end
 
@@ -817,15 +820,19 @@ classdef EnsemblePanel < handle
 
         function fillTable(obj)
             res = obj.Result;
-            rows = cell(0, 4);
+            % One variable is one mean: the two axes hold the same one.
+            plane = obj.Studio.Plane;
+            columns = 1;
+            if ~isempty(plane) && isvalid(plane)
+                columns = unique([plane.XIndex plane.YIndex], "stable");
+            end
+            rows = cell(0, 2 + numel(columns));
             if ~isempty(res)
-                plane = obj.Studio.Plane;
                 F = res.Final;
                 for s = unique(res.Status, "stable")'
                     sel = res.Status == s;
-                    rows(end+1, :) = {char(s), nnz(sel), ...
-                        meanOrDash(F(plane.XIndex, sel)), ...
-                        meanOrDash(F(plane.YIndex, sel))}; %#ok<AGROW>
+                    means = arrayfun(@(k) meanOrDash(F(k, sel)), columns, UniformOutput = false);
+                    rows(end+1, :) = [{char(s), nnz(sel)}, means]; %#ok<AGROW>
                 end
             end
             obj.Summary = rows;
@@ -840,8 +847,8 @@ classdef EnsemblePanel < handle
                 return
             end
             vars = obj.Model.Variables;
-            obj.Ui.Table.ColumnName = {'Status', 'Members', ...
-                char("Mean " + vars(plane.XIndex)), char("Mean " + vars(plane.YIndex))};
+            names = vars(unique([plane.XIndex plane.YIndex], "stable"));
+            obj.Ui.Table.ColumnName = [{'Status', 'Members'}, cellstr("Mean " + names(:).')];
         end
 
         function dropResult(obj)
