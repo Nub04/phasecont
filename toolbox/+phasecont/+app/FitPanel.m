@@ -16,7 +16,9 @@ classdef FitPanel < handle
     %             whose other columns are the observed values, one column per
     %             name in Observe, in that order. A table works like a matrix.
     %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
-    %             or is a .mat file with one numeric variable
+    %             or is a .mat file with one numeric variable.
+    %             A .mat file can run code when MATLAB loads it, so take a
+    %             .mat file only from someone you trust, or use a .csv file
     %   Fit       the parameters to fit, names separated by commas or spaces
     %   Observe   the variables the data belongs to
     %   X0        the start state, numbers; "Use slice" copies the slice of the
@@ -229,7 +231,7 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    S = load(text);
+                    S = phasecont.app.FitPanel.loadData(text);
                     names = string(fieldnames(S));
                     isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
                     if nnz(isNum) ~= 1
@@ -254,6 +256,31 @@ classdef FitPanel < handle
             D = double(D);
             t = D(:, 1);
             Y = D(:, 2:end);
+        end
+
+        function S = loadData(file)
+            % MATLAB runs code of a .mat file when it loads a variable of it.
+            % A version 7.3 file tells the class of a variable without loading
+            % it, so of such a file only numbers and tables are loaded.
+            head = '';
+            fid = fopen(file, "r");
+            if fid >= 0
+                head = fread(fid, [1 19], "*char");
+                fclose(fid);
+            end
+            if ~strcmp(head, 'MATLAB 7.3 MAT-file')
+                S = load(file);
+                return
+            end
+            data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
+                "int32" "uint32" "int64" "uint64" "table"];
+            names = string(who("-file", file));
+            kind = arrayfun(@(n) string(h5readatt(file, "/" + n, "MATLAB_class")), names);
+            keep = cellstr(names(ismember(kind, data)));
+            S = struct();
+            if ~isempty(keep)
+                S = load(file, keep{:});
+            end
         end
     end
 
@@ -483,7 +510,8 @@ classdef FitPanel < handle
             g.ColumnWidth = {48, "1x", 48, "1x"};
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
-                "A workspace variable or a file: times in column 1, one column per observed variable");
+                "A workspace variable or a file: times in column 1, one column per observed variable. " + ...
+                "A .mat file can run code when MATLAB loads it, so take one only from someone you trust, or use a .csv file");
             lbl(g, 2, 1, "Fit");
             ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...
                 Tooltip = "Parameters to fit");
