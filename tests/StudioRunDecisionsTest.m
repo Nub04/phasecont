@@ -148,6 +148,13 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), -1);
         end
 
+        function copyAsScriptIsOffWhileAnEnsembleHoldsTheWindow(testCase)
+            st = testCase.open(testCase.Hopf);
+            st.claimBusy("ensemble");
+            testCase.verifyEqual(string(testCase.one(st, "pc-tool-copy-as-script").Enable), "off");
+            st.releaseBusy("ensemble");
+            testCase.verifyEqual(string(testCase.one(st, "pc-tool-copy-as-script").Enable), "on");
+        end
     end
 
     methods

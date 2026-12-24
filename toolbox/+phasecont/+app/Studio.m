@@ -1372,7 +1372,7 @@ classdef Studio < handle
                     && ~isa(h(k), "matlab.ui.control.Label");
             end
             h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
-                app.Ui.Replay; app.Ui.ExportLatex];
+                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript];
             h = h(:);
             vals = strings(numel(h), 1);
             for k = 1:numel(h)
