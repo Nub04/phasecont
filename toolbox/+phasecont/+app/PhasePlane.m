@@ -101,7 +101,8 @@ classdef PhasePlane < handle
     % parameter, an initial value or T while the plot follows. A parameter
     % acts as an edit in the table; an initial value computes the run from
     % the start values again. The button Diagram of a parameter row follows
-    % the picked equilibrium over the range of the slider, both ways.
+    % the picked equilibrium over the range of the slider, both ways; with
+    % none in the window it looks in a box ten times as large.
     %
     % Time tab (phasecont.app.TimeView). The variables of the runs against
     % t (n on a map). A one-variable ODE opens on it. The button Pop out
@@ -405,6 +406,9 @@ classdef PhasePlane < handle
         % Seconds the 3D axes limits must stay still before the field and the
         % search run again after a mouse zoom.
         LimitDelay = 0.4
+        % How many times as large as the window the box is that the opening
+        % picture and Diagram search when the window does not do.
+        WideFactor = 10
         % Starts per axis of the button Fill.
         FillStarts = 4
         % Bits of Marks and of the toggles that an edit of the model keeps.
@@ -2745,13 +2749,18 @@ classdef PhasePlane < handle
                 pts = app.searchEquilibriaMapped();
                 return
             end
-            w = app.Window;
+            pts = app.searchBox(app.Window, app.ZWindow);
+        end
+
+        function pts = searchBox(app, w, zw)
+            % phasecont.equilibria over the window W, and the z range ZW in
+            % the 3D view.
             idx = app.plottedIndices();
             box = [w(1:2); w(3:4)];
             box = box(1:min(2, numel(idx)), :);
             g = app.AutoGrid;
             if app.ZIndex > 0
-                box = [box; app.ZWindow];
+                box = [box; zw];
                 g = app.AutoGrid3;
             end
             % Only entries of plotted variables can be NaN after this call.
@@ -2761,6 +2770,22 @@ classdef PhasePlane < handle
             pts = phasecont.equilibria(app.Model, Window = box, ...
                 Variables = app.Model.Variables(idx), At = at, Grid = g, ...
                 Params = app.Params);
+        end
+
+        function pts = searchAround(app)
+            % The equilibria of the box WideFactor times as large as the
+            % window, about its middle; none where the search does not apply
+            % or fails.
+            pts = phasecont.Point.empty;
+            if app.Coordinates ~= "euclidean" || ~app.autoApplicable() || app.Model.IsDelay || app.missingText() ~= ""
+                return
+            end
+            try
+                pts = app.searchBox(widened(app.Window, app.WideFactor), ...
+                    widened(app.ZWindow, app.WideFactor));
+            catch
+                % The wider box can leave the domain of the model.
+            end
         end
 
         function drawAuto(app)
@@ -5865,8 +5890,18 @@ classdef PhasePlane < handle
             if isempty(pt) && isscalar(app.AutoEquilibria)
                 pt = app.AutoEquilibria;
             end
+            % With none in the window, look further out: one is the start.
+            found = phasecont.Point.empty;
+            if app.EquilibriaOn && isempty(pt) && isempty(app.AutoEquilibria) && isempty(app.AutoSingular)
+                found = app.searchAround();
+                if isscalar(found)
+                    pt = found;
+                end
+            end
             text = "";
-            if isempty(pt) && isempty(app.AutoEquilibria)
+            if isempty(pt) && numel(found) > 1
+                text = sprintf("There is no equilibrium in the window, and the box ten times as large holds %d equilibria. Widen the window, pick one in the Points list, then press Diagram.", numel(found));
+            elseif isempty(pt) && isempty(app.AutoEquilibria)
                 text = "There is no equilibrium in the window to start the diagram from. " ...
                     + "Press Fit or widen the window, then press Diagram.";
             elseif isempty(pt)
@@ -7239,6 +7274,15 @@ end
 function v = givenOrZero(v)
 % The center of a default window: 0 for a value that is not given.
 v(isnan(v)) = 0;
+end
+
+function w = widened(w, factor)
+% The ranges W = [lo hi lo hi ...], each FACTOR times as long about its
+% middle.
+mid = (w(1:2:end) + w(2:2:end)) / 2;
+half = factor * (w(2:2:end) - w(1:2:end)) / 2;
+w(1:2:end) = mid - half;
+w(2:2:end) = mid + half;
 end
 
 function v = givenOrNaN(v)

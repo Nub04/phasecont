@@ -321,5 +321,41 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-line-graph"));
         end
 
+        % ---- Diagram with no equilibrium in the window ----
+
+        function diagramSearchesOutsideTheWindow(testCase)
+            [p, st] = testCase.shown("par i0=0.2" + newline + "v'=v-v^3/3-w+i0" + newline ...
+                + "w'=0.08*(v+0.7-0.8*w)" + newline + "init v=-1,w=-0.5" + newline + "done" + newline);
+            p.setWindow([0 2 0 1]);
+            testCase.assertEmpty(p.AutoEquilibria);
+            n = p.SearchCount;
+            p.diagramFrom("i0", [0 1]);
+            r = st.Runner;
+            t0 = tic;
+            while r.Busy && toc(t0) < 90
+                pause(0.05);
+            end
+            testCase.verifyNotEmpty(r.Branches);
+            testCase.verifyEqual(p.SearchCount, n);
+        end
+
+        function diagramWithSeveralEquilibriaOutsideAsksForOne(testCase)
+            [p, st] = testCase.shown("par c=0" + newline + "x'=x-x^3+c" + newline + "y'=-y" + newline ...
+                + "done" + newline);
+            p.setWindow([2 3 -0.5 0.5]);
+            testCase.assertEmpty(p.AutoEquilibria);
+            p.diagramFrom("c", [-1 1]);
+            testCase.verifyEmpty(st.Runner.Branches);
+            testCase.verifySubstring(p.Status, "3 equilibria");
+        end
+
+        function diagramWithNoEquilibriumAtAllSaysSo(testCase)
+            [p, st] = testCase.shown("par c=1" + newline + "x'=x^2+c" + newline + "y'=-y" + newline ...
+                + "done" + newline);
+            p.diagramFrom("c", [0 2]);
+            testCase.verifyEmpty(st.Runner.Branches);
+            testCase.verifySubstring(p.Status, "no equilibrium in the window");
+        end
+
     end
 end
