@@ -73,7 +73,7 @@ The first word of a line decides what the line is.
 | File table | `table h data.tab` | tabulated function | unsupported, warning |
 | Options | `@ total=100,dt=.05` | numerical options | full |
 | Include | `#include other.ode` | include a file | full |
-| Set | `set low {a=1,b=2}` | named parameter set | full |
+| Set | `set low {a=1,b=2}` | named parameter set | read and written back; no command applies a set |
 | Only | `only x,y` | output columns | full ([The `only` list](#the-only-list)) |
 | Global flag | `global 1 x-1 {x=0}` | event | simulation only |
 | Markov | `markov z 2` plus one line per state | Markov chain | simulation only |
