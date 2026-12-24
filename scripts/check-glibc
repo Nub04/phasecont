@@ -21,11 +21,19 @@ for f in "$@"; do
     status=1
     continue
   fi
+  # objdump fails on a file that is not an ELF binary, and then nothing was checked.
+  if ! syms="$(objdump -T "$f")"; then
+    echo "check-glibc: objdump cannot read $f" >&2
+    status=1
+    continue
+  fi
   # Versions of the undefined (imported) symbols only.
-  need="$(objdump -T "$f" | awk '$0 ~ /\*UND\*/' | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -u -V || true)"
+  need="$(awk '$0 ~ /\*UND\*/' <<<"$syms" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -u -V || true)"
   top="$(printf '%s\n' "$need" | sed '/^$/d' | tail -n 1)"
   if [[ -z "$top" ]]; then
-    echo "check-glibc: $f imports no versioned glibc symbol"
+    # Every Linux file of a release imports from glibc, so this is the wrong file.
+    echo "check-glibc: $f imports no versioned glibc symbol, so it is not a Linux release binary" >&2
+    status=1
     continue
   fi
   if [[ "$(printf '%s\n%s\n' "$max" "$top" | sort -V | tail -n 1)" != "$max" ]]; then

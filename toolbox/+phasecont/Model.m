@@ -356,7 +356,10 @@ classdef Model < handle
             % function handles the handle captured. A recursive function
             % becomes a recursive .ode function. A while loop, or a for loop
             % whose bounds depend on the state, t or a parameter, also
-            % becomes recursive .ode functions (no AOT C or GPU). A matrix product,
+            % becomes recursive .ode functions (no AOT C or GPU). Their
+            % derivatives are those of the trips taken, so a loop that stops
+            % on a tolerance can have a poor or zero derivative; give such an
+            % iteration a fixed number of trips. A matrix product,
             % a nested function, a return inside such a loop and any other
             % unknown call raise
             % phasecont:import:unsupported with their position; a position in
@@ -410,8 +413,20 @@ classdef Model < handle
             %   .ode            an XPP/XPPAUT file, as phasecont.Model(FILE)
             %   .xml, .sbml     SBML levels 2 and 3 (species, parameters,
             %                   compartments, reactions, rate and assignment
-            %                   rules; events, delays and algebraic rules are
-            %                   refused by name)
+            %                   rules). Refused by name: events, function
+            %                   definitions, initial assignments, algebraic
+            %                   rules, conversion factors, stoichiometry math,
+            %                   a denominator on a species reference,
+            %                   compartments with 0 spatial dimensions, fast
+            %                   reactions, rules that change a compartment size
+            %                   or a stoichiometry, required packages, and in
+            %                   the math delay, rateOf, avogadro, infinity,
+            %                   notanumber, a piecewise without otherwise,
+            %                   chained comparisons, xor, implies, max, min,
+            %                   factorial, quotient, rem, the inverse
+            %                   hyperbolic functions, arcsec, arccsc, arccot and
+            %                   any other operator or symbol that the reader
+            %                   does not translate
             %   .m              a MATLAB function file, translated as in
             %                   fromFunction: the first function is the entry,
             %                   and the functions it calls are read as text

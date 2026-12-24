@@ -22,7 +22,12 @@ if [[ "$stage" =~ ^[A-Za-z]:[\\/] ]]; then
 fi
 
 rust_ver="$(rustc -vV | sed -n 's/^release: //p')"
-if ! std_ver="$(rpm -q --qf '%{VERSION}\n' rust-std-static-x86_64-pc-windows-gnu 2>&1)"; then
+# The version check reads Fedora's packages. Without rpm it is skipped, and cargo
+# itself stops when the Windows std is missing.
+if ! command -v rpm >/dev/null; then
+  echo "build-pckern: no rpm here, so the Windows std version is not checked against rustc $rust_ver" >&2
+  std_ver="$rust_ver"
+elif ! std_ver="$(rpm -q --qf '%{VERSION}\n' rust-std-static-x86_64-pc-windows-gnu 2>&1)"; then
   echo "build-pckern: rust-std-static-x86_64-pc-windows-gnu is not installed; install it at the same version as rustc ($rust_ver)" >&2
   exit 1
 fi
@@ -52,12 +57,24 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDO
 # that cranelift-codegen includes, so it needs its own prefix. The flags apply
 # to the Windows target only, so the host build of pc-cli keeps its cache.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-remap="--remap-path-prefix=$repo=/src --remap-path-prefix=$cargo_home=/cargo"
+flags=("--remap-path-prefix=$repo=/src" "--remap-path-prefix=$cargo_home=/cargo")
 if [[ "$target_dir" != "$repo" && "$target_dir" != "$repo"/* ]]; then
-  remap="$remap --remap-path-prefix=$target_dir=/target"
+  flags+=("--remap-path-prefix=$target_dir=/target")
 fi
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$remap ${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS:-}"
-cargo build --release --locked --target x86_64-pc-windows-gnu -p pc-ffi
+# Cargo splits the flags of the target variable at spaces, which would break a
+# path with a space apart. Only then they go through CARGO_ENCODED_RUSTFLAGS,
+# which keeps each one whole. It is set for the one cargo command, and with
+# --target it does not reach build scripts and proc macros. The flags of the
+# caller come after the remap flags in both cases.
+if [[ "$repo$cargo_home$target_dir" == *' '* ]]; then
+  read -r -a more <<<"${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS:-}"
+  flags+=("${more[@]}")
+  CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; printf '%s' "${flags[*]}")" \
+    cargo build --release --locked --target x86_64-pc-windows-gnu -p pc-ffi
+else
+  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="${flags[*]} ${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS:-}" \
+    cargo build --release --locked --target x86_64-pc-windows-gnu -p pc-ffi
+fi
 
 dll="$target_dir/x86_64-pc-windows-gnu/release/pckern.dll"
 cargo build --release --locked -p pc-cli

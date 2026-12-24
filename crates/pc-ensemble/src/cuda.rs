@@ -20,9 +20,12 @@
 //! search the current folder for cudarc's leaf names there and no usable CUDA runs on macOS.
 //!
 //! In the default exact tier the kernel is compiled without fused multiply-add
-//! (`--fmad=false`), so a run reproduces the CPU backend operation for operation. The opt-in
-//! fma tier ([`crate::Math::Fma`], double precision only) drops that option, and its results
-//! are not bit-reproducible; the tier is part of the kernel cache key. The compile route follows the spike S4 result:
+//! (`--fmad=false`), so each operation of the model rounds once, as on the CPU. That is
+//! enough for a fixed step or map run of `+ - * /` to give the CPU's bits; device math
+//! functions and the DP5 step control can differ in the last digits (SPEC section 8an-2).
+//! The opt-in fma tier ([`crate::Math::Fma`], double precision only) drops that option,
+//! and its results are not bit-reproducible; the tier is part of the kernel cache key.
+//! The compile route follows the spike S4 result:
 //! PTX when the driver is at least as new as NVRTC, a cubin for the exact architecture
 //! when the driver is a 13.x release that is older.
 //!
@@ -651,8 +654,9 @@ fn c_text(raw: &[c_char]) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The NVRTC options for `arch`. The exact tier turns off fused multiply-add, so a run gives
-/// the same bits as the CPU; the fma tier leaves NVRTC free to fuse.
+/// The NVRTC options for `arch`. The exact tier turns off fused multiply-add, so a fixed step
+/// or map run of `+ - * /` gives the CPU's bits (SPEC section 8an-2); the fma tier leaves NVRTC
+/// free to fuse.
 fn options(arch: &str, math: Math) -> Vec<String> {
     let fmad = match math {
         Math::Exact => "--fmad=false",

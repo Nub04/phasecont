@@ -88,9 +88,17 @@ system(sprintf('xattr -dr com.apple.quarantine "%s"', d));
 
 Please also open an issue with the message, since nobody has installed PhaseCont on a physical Mac yet.
 
+The Windows files `pckern.mexw64` and `pckern.dll` are not signed either. When Smart App Control of Windows 11 is on and cannot judge a program, it blocks one that has no valid signature, and MATLAB then reports `MATLAB:mex:ErrInvalidMEXFile`. It blocked locally built copies of these files on the development machine. The released package has not been tried on a machine with Smart App Control on. To see whether it is on, run this in PowerShell:
+
+```powershell
+(Get-MpComputerStatus).SmartAppControlState
+```
+
+Smart App Control has no exception for a single program. It can be turned off in Windows Security under App & browser control ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)), which takes its protection away from every program on the computer, so weigh that first. If you do not want that, run PhaseCont on a machine where it is off. Before you decide, check that the download matches `SHA256SUMS` (`Get-FileHash PhaseCont-<version>.mltbx` in PowerShell), and please open an issue with the message.
+
 ## Upgrading
 
-Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install 1.0.0. Then install the new `.mltbx`.
+Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install a release. Then install the new `.mltbx`.
 
 ## PhaseCont Studio
 
@@ -242,7 +250,7 @@ The app names `meth`, `dt` and `bound` in its notes and does not use them, since
 | `bndry`, `hom_bcs` | boundary value problems |
 | `sum(...)of(...)` | sums over an index |
 | `shift`, `del_shft` | variables picked by their position in the list |
-| `special`, `export`, `only`, `options` | network functions, values passed to a DLL, output selection and option files |
+| `special`, `export`, `options` | network functions, values passed to a DLL and option files |
 | `table` read from a file | tabulated data; a table given by a formula (`table h % 51 0 1 t^2`) works |
 
 The reader also stops with an error on these files:
@@ -251,6 +259,8 @@ The reader also stops with an error on these files:
 - A file that has both ODE lines (`x'=`) and map lines (`x(t+1)=`).
 - A file with `#include`. MATLAB passes the model to the engine as text, so the included file cannot be found. Paste its lines into the model instead.
 - A file with more than 100000 lines that hold a statement or a comment (ODE0079), or more than 2000000 tokens, counting each name, number, operator and comment line as one (ODE0080). Lines after `done` do not refuse the model. These limits bound the memory a load takes.
+
+An `only` line is read. It picks the columns of `TR.Output` that `simulate` returns, and `continuation` ignores it with a warning.
 
 Some lines load and do nothing. Active comments (lines that start with `"`) give the warning `phasecont:model:parseWarning`, and `set` blocks are ignored with no warning.
 
@@ -344,7 +354,7 @@ params = table("c", 0.1, VariableNames=["Name" "Value"]);
 m = phasecont.Model.fromTable(States=states, Params=params);
 ```
 
-A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation.
+A function handle or a function file. PhaseCont reads the text of the function and never calls it. It translates arithmetic, indexing, vectors of known length, the usual math functions, `if` statements, `for` loops whose range it can read, and calls to your own functions and anonymous functions. Some constructs raise `phasecont:import:unsupported` with the position: a matrix product, `return` inside a loop whose trip count depends on the state, a nested function. A `while` loop or a `for` loop whose trip count depends on the state, `t` or a parameter becomes `.ode` recursive functions (no AOT C or GPU route; see docs/SPEC.md). Their derivatives are those of the trips the loop takes, not of the limit it approaches, so a loop that stops on a tolerance can give a poor or zero derivative and wrong eigenvalues. Give such an iteration a fixed number of trips. A translation that grows past its limits (10 000 loop trips, 24 nested calls, an accumulation of about 500 trips, a formula 150 deep) raises `phasecont:import:tooLarge`. A captured number is a constant. Pass `CapturedAsParams=true` to make it a parameter you can vary in continuation.
 
 The calls below also read a function file. Save this as `pendulum.m` first:
 
@@ -366,7 +376,7 @@ m = phasecont.Model.fromFunction(@(t, x) -k*x(1), Init=1, CapturedAsParams=true)
 m.Parameters   % "k"
 ```
 
-An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). Events, delays and algebraic rules are refused by name. To try it, save this as `decay.xml`:
+An SBML file (level 2 or 3: species, parameters, compartments, reactions, rate rules and assignment rules). These are refused by name: events, function definitions, initial assignments, algebraic rules, conversion factors, stoichiometry math, a `denominator` on a species reference, compartments with 0 spatial dimensions, reactions marked fast, rules that change a compartment size or a stoichiometry, packages marked required, and in the math `delay`, `rateOf`, `avogadro`, `infinity`, `notanumber`, a `piecewise` without `otherwise`, chained comparisons, `xor`, `implies`, `max`, `min`, `factorial`, `quotient`, `rem`, the inverse hyperbolic functions, `arcsec`, `arccsc`, `arccot` and any other operator or symbol that the reader does not translate. To try it, save this as `decay.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -451,15 +461,16 @@ The ensemble engine has backends for the CPU, for CUDA (NVIDIA, through NVRTC), 
    f64 = r.refine(3);
    ```
 
-4. From a shell, the command line tool gives the same answers and runs the full tiers. It exits with 0 on a pass, 1 on a failure and 3 when the backend or device does not exist (which is not a pass):
+4. From a shell, the command line tool gives the same answers and runs the full tiers. The installed toolbox does not include it, so this step needs a source checkout and Rust (see [Build from source](#build-from-source)). It exits with 0 on a pass, 1 on a failure and 3 when the backend or device does not exist (which is not a pass):
 
    ```sh
-   target/debug/pc-cli gpu list
-   target/debug/pc-cli gpu selftest --backend opencl --device 0 --precision single
-   target/debug/pc-cli ensemble --bench
+   cargo build --release -p pc-cli
+   target/release/pc-cli gpu list
+   target/release/pc-cli gpu selftest --backend opencl --device 0 --precision single
+   target/release/pc-cli ensemble --bench
    ```
 
-5. Run the test suites so that a missing GPU fails instead of skipping. Without the variable, a GPU test with no device prints `SKIPPED: no <backend> device` and passes:
+5. Run the test suites so that a missing GPU fails instead of skipping. Without the variable, a GPU test with no device prints `SKIPPED: no <backend> device` and passes. On WSL, `scripts/matlab-win` adds the name to `WSLENV`, so the variable reaches Windows MATLAB:
 
    ```sh
    PC_REQUIRE_GPU=cuda,opencl cargo test -p pc-ensemble
@@ -607,9 +618,12 @@ cargo deny check
 | `crates/pc-ode` | lexer, parser, AST, diagnostics, `.ode` writer |
 | `crates/pc-ir` | expression DAG and symbolic differentiation |
 | `crates/pc-jit` | Cranelift lowering of the right-hand side and its derivatives |
-| `crates/pc-codegen` | C emitter for the optional AOT path |
+| `crates/pc-codegen` | emitters for C (the optional AOT path), CUDA C, OpenCL C and Metal Shading Language |
 | `crates/pc-linalg` | bordered solvers, condensation and Floquet multipliers |
 | `crates/pc-engine` | continuation core and problem types |
+| `crates/pc-ensemble` | ensembles on the CPU and on GPUs, and the GPU self-test |
+| `crates/pc-import` | MATLAB functions and SBML files to `.ode` text |
+| `crates/pc-latex` | pgfplots figures and booktabs tables |
 | `crates/pc-ffi` | C ABI, handle registry, panic barrier |
 | `crates/pc-cli` | headless runner |
 | `crates/pc-lsp` | language server for `.ode` files |
@@ -625,4 +639,4 @@ The technical spec is `docs/SPEC.md`. Section 10 describes the C ABI, section 11
 
 ## Licensing
 
-PhaseCont is licensed under Apache-2.0 (see `LICENSE`). Third-party Rust dependencies must be MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib or Unicode-3.0, and `cargo deny check licenses` enforces that. The package ships the license text of every crate linked into the engine in `THIRD_PARTY_LICENSES.txt`. Ported code is listed in `THIRD_PARTY_NOTICES.md`. The project does not use or copy MatCont.
+PhaseCont is licensed under Apache-2.0 (see `LICENSE`). Third-party Rust dependencies must be MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib or Unicode-3.0, and `cargo deny check licenses` enforces that. The package ships the license text of every crate linked into the engine, and the notices of the Rust standard library and the MinGW-w64 runtime that are linked in with them, in `THIRD_PARTY_LICENSES.txt`. Ported code is listed in `THIRD_PARTY_NOTICES.md`. The project does not use or copy MatCont.

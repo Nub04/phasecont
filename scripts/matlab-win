@@ -41,4 +41,10 @@ else
   cmd="${1:?usage: matlab-win \"<MATLAB command>\" | --run file.m}"
 fi
 
+# WSL passes an environment variable to a Windows program only when WSLENV
+# names it. tests/EnsembleTest.m reads PC_REQUIRE_GPU.
+if [[ -n "${PC_REQUIRE_GPU:-}" ]]; then
+  export WSLENV="${WSLENV:+$WSLENV:}PC_REQUIRE_GPU"
+fi
+
 exec "$MATLAB_EXE" -batch "cd('$win_cwd'); $cmd"

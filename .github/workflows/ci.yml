@@ -92,15 +92,14 @@ jobs:
   # pc-engine) builds on that target only, so the msvc leg of the rust job never
   # compiles it. This job runs clippy and the tests with the gnu host toolchain.
   # GitHub sets CI on every runner, so the hashes pinned to the dev machine
-  # compare their counts only, as on the other legs. continue-on-error keeps the
-  # job from blocking a merge until it has been green for a week of pushes on
-  # the pinned MinGW (see "x87 precision on windows-gnu" in docs/STATUS.md).
+  # compare their counts only, as on the other legs. The job blocks, like the rust
+  # job: it was green for a week of pushes on the pinned MinGW first (see "x87
+  # precision on windows-gnu" in docs/STATUS.md).
   # The job links with MinGW-Builds 16.2.0 (mingw-w64 v14, msvcrt), pinned by
   # SHA256, because Rust's windows-gnu std links msvcrt and the MinGW of the
   # runner image (15.2.0 ucrt on 2026-11-25) changes with the image.
   rust-windows-gnu:
     if: github.event_name != 'schedule'
-    continue-on-error: true
     runs-on: windows-latest
     defaults:
       run:
@@ -252,9 +251,9 @@ jobs:
         run: |
           set -eu
           if [ -n "$RUST_TARGET" ]; then
-            cargo build --release -p pc-lsp --target "$RUST_TARGET"
+            cargo build --locked --release -p pc-lsp --target "$RUST_TARGET"
           else
-            cargo build --release -p pc-lsp
+            cargo build --locked --release -p pc-lsp
           fi
       - name: Place the server and check that it starts
         env:
@@ -641,13 +640,15 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly
+          # Pinned so that a new nightly cannot fail a run with no change in the
+          # repository. To move it, change the date here and in the two commands.
+          toolchain: nightly-2026-12-23
           components: rust-src
           targets: x86_64-unknown-linux-gnu
       - name: Test pc-ffi under AddressSanitizer
-        run: cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-ffi
+        run: cargo +nightly-2026-12-23 test --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-ffi
       - name: Build pc-cli under AddressSanitizer
-        run: cargo +nightly build -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-cli
+        run: cargo +nightly-2026-12-23 build --locked -Zbuild-std --target x86_64-unknown-linux-gnu -p pc-cli
       - name: Run pc-cli cont on the fold and Lorenz models
         run: |
           set -eu

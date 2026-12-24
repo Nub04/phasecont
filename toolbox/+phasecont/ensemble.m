@@ -37,9 +37,9 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 size per trajectory, or
 %     Dt          step length of the fixed-step Runge-Kutta 4 method.
 %                 Give Rtol and Atol, or Dt, not both.
-%   A relative tolerance below what the precision resolves (13 times the
-%   unit roundoff: 7.8e-7 in single, 1.4e-15 in double) raises
-%   phasecont:ensemble:toleranceTooTight. It is never changed for you.
+%   A relative tolerance below what the precision resolves, which is about
+%   1.6e-6 in single, 3e-15 in double (13 times 2^-23 and 13 times 2.3e-16),
+%   raises phasecont:ensemble:toleranceTooTight. It is never changed for you.
 %
 %   Other name-value options
 %     Backend     "auto" (default), "cpu", "cuda", "opencl" or "metal".
@@ -51,6 +51,13 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 order runs it. Other errors, such as a failed or timed out
 %                 launch, stay errors, and so does every error of a named
 %                 Backend. R.Label says which one ran.
+%                 Without FastMath, a run of a map, or with Dt, whose right-hand
+%                 side uses only + - * / is tested to give the CPU's results bit
+%                 for bit in the same precision. A run with Rtol and Atol, or a
+%                 model with functions such as sin or exp, can differ from the
+%                 CPU in the last digits, and with Rtol and Atol in its step
+%                 counts too. A chaotic model makes such a difference grow with
+%                 time.
 %     Device      index of the device within its backend, counting from 0, as
 %                 in phasecont.gpuDevices (default 0). Not with "auto".
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
@@ -84,6 +91,11 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 R.Label.Stack is the layout asked for and R.Label.StackRan
 %                 the one that ran: "member", "warp", or "mixed" when an
 %                 "auto" run used both.
+%
+%   A model whose right-hand side uses a function from a "table" line, erf,
+%   erfc, lgamma or a Bessel function cannot run in an ensemble on any
+%   backend and raises phasecont:engine:unsupportedModel. A delay model
+%   raises phasecont:engine:badArg.
 %
 %   A trajectory that stops with "stepTooSmall", "maxSteps", "notFinite" or
 %   "recursionDepth" is reported with the warning ID
