@@ -1863,6 +1863,9 @@ classdef RunPanel < handle
             state = run.State;
             call = run.Call;
             br = run.result();
+            % A run that was cancelled before its first point (a delay run
+            % can be) has nothing to draw, save or export.
+            br = br(arrayfun(@(b) ~isempty(b.Alpha), br));
             obj.stopTimer();
             obj.Current = [];
             delete(run);
@@ -1886,6 +1889,11 @@ classdef RunPanel < handle
             obj.Busy = false;
             obj.Studio.setBusy(false);
             obj.Studio.diagramChanged();
+            % Without a new branch the diagram goes back to one that it has.
+            names = obj.branchParameters();
+            if isempty(br) && ~isempty(names) && ~any(names == obj.DiagramFree)
+                obj.DiagramFree = names(end);
+            end
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
@@ -1962,6 +1970,11 @@ classdef RunPanel < handle
         function text = summary(obj, br, state, call)
             % The status of a run that ended: each branch with its points,
             % special points and stop, and the engine's warnings.
+            if isempty(br) && state == "cancelled"
+                text = "Cancelled before the first point, so no branch was added.";
+                obj.Progress = 0;
+                return
+            end
             parts = strings(1, 0);
             warnings = strings(0, 1);
             advice = strings(1, 0);
