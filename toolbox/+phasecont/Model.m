@@ -122,7 +122,18 @@ classdef Model < handle
             else
                 obj.Evaluator = options.Evaluator;
             end
-            obj.build();
+            try
+                obj.build();
+            catch err
+                [~, ~, ext] = fileparts(full);
+                if ismissing(options.Source) && err.identifier == "phasecont:engine:model" ...
+                        && any(lower(ext) == [".m" ".xml" ".sbml"])
+                    % The constructor reads every file as .ode text.
+                    error(err.identifier, "%s", err.message + ...
+                        " Use phasecont.Model.fromFile for this file.");
+                end
+                rethrow(err);
+            end
         end
 
         function f = rhs(obj, x, p, t)

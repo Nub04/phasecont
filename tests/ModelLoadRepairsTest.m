@@ -172,6 +172,21 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 Init = struct(x = 1)), "phasecont:engine:model", "equations.ode:1:");
         end
 
+        function theConstructorNamesFromFileForOtherKinds(testCase)
+            for name = ["a.xml" "a.sbml"]
+                f = testCase.write(name, "<?xml version=""1.0""?><sbml/>");
+                testCase.says(@() phasecont.Model(f), "phasecont:engine:model", ...
+                    "phasecont.Model.fromFile");
+            end
+            f = testCase.write("fm.m", ...
+                ["function dx = fm(t, x)", "dx = -x;", "end", ""]);
+            testCase.says(@() phasecont.Model(f), "phasecont:engine:model", ...
+                "phasecont.Model.fromFile");
+            % Text given as a source says nothing about files.
+            err = testCase.caught(@() phasecont.Model.fromSource("nonsense", Name = "a.m"));
+            testCase.verifyFalse(contains(err.message, "fromFile"), err.message);
+        end
+
     end
 end
 
