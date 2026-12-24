@@ -10,6 +10,10 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         Root = ["x' = a - x^2"; "y' = -y"; "par a=1"; "init x=1,y=0"];
         Two = ["x' = a - x"; "y' = c*x - y"; "par a=0.5, c=1"; "init x=0,y=0"];
         VdP = ["x' = y"; "y' = mu*(1-x^2)*y - x"; "par mu=1"; "init x=1,y=0"];
+        % A fold of cycles at mu = -c^2/4 = -1e-6, beside the Hopf point at 0.
+        NearFold = ["x' = mu*x - y + c*x*(x^2+y^2) - x*(x^2+y^2)^2"; ...
+            "y' = x + mu*y + c*y*(x^2+y^2) - y*(x^2+y^2)^2"; ...
+            "par mu=-1, c=0.002"; "init x=0,y=0"];
         Forced = ["x' = y"; "y' = -x - a*y + sin(t)"; "par a=0.5"; "init x=1,y=0"];
     end
 
@@ -241,6 +245,19 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Warning: " + r.Branches{2}.Warnings(1));
             testCase.verifySubstring(st.Status, ...
                 "stopped after 1000 steps; set From and To to limit the range");
+            % Two labels on one place.
+            [st, p] = testCase.open(testCase.NearFold);
+            p.selectPoint(1);
+            r = st.Runner;
+            r.setFree("mu");
+            r.setBounds([-1 1]);
+            testCase.runIt(r);
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            r.setType("LC");
+            r.setBounds([-1 1]);
+            testCase.runIt(r);
+            testCase.assertEqual(string({r.Branches{2}.Specials.Label}), "LPC");
+            testCase.verifyEqual(r.Branches{2}.Specials(1).P(1), -1e-6, AbsTol = 1e-10);
             labels = findobj(st.Figure, "Tag", "pc-diagram-label");
             testCase.assertNumElements(labels, 2);
             a = [string(labels(1).HorizontalAlignment) string(labels(1).VerticalAlignment)];
