@@ -109,6 +109,40 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- the Points table ----
+
+        function thePointsTableShowsRoundingNoiseAsZero(testCase)
+            [st, p] = testCase.open(testCase.Competition);
+            p.setWindow([-1 120 -1 100]);
+            tbl = testCase.one(st, "pc-auto-table");
+            testCase.assertGreaterThan(size(tbl.Data, 1), 2);
+            v = [tbl.Data{:, 1:2}];
+            testCase.verifyTrue(all(v == 0 | abs(v) > 1e-9), mat2str(v));
+            % The points themselves are not changed.
+            u = [p.AutoEquilibria.U];
+            testCase.verifyEqual(sort(v(:)), sort(u(:)), AbsTol = 1e-9);
+        end
+
+        function theNumbersOfThePointsAreShownWhole(testCase)
+            [st, p] = testCase.open(testCase.Spread);
+            p.setWindow([-1 1 -200000 0]);
+            tbl = testCase.one(st, "pc-auto-table");
+            testCase.assertSize(tbl.Data, [1 3]);
+            testCase.verifyEqual(string(tbl.ColumnFormat(1:2)), ["short g" "short g"]);
+            % "1.2345e-05" and "-1.2346e+05" need more than 50 pixels.
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{1}, 75);
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 75);
+        end
+
+        function theTooltipOfThePointsHasTheWholeTypes(testCase)
+            [st, p] = testCase.open(testCase.Three);
+            p.setWindow([-1 1 -1 1]);
+            tbl = testCase.one(st, "pc-auto-table");
+            tip = strjoin(string(tbl.Tooltip), newline);
+            testCase.verifySubstring(tip, "inside the window");
+            testCase.verifySubstring(tip, "P1: " + string(tbl.Data{1, 3}));
+        end
+
         % ---- sliders, cases, pop-outs and texts ----
 
         function thePopOutsAreNotDocked(testCase)

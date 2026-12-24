@@ -2620,6 +2620,16 @@ classdef PhasePlane < handle
             names = "P" + (1:n);
         end
 
+        function text = searchText(app)
+            % What the Points list holds, for its tooltip and the opening
+            % status.
+            what = "equilibria";
+            if app.Model.IsMap
+                what = "fixed points";
+            end
+            text = "Points lists the " + what + " inside the window.";
+        end
+
         function drawPointNames(app, fg)
             % A text with the name of each point of the Points list, beside
             % its marker: the automatic ones first, then those on the
@@ -2761,13 +2771,14 @@ classdef PhasePlane < handle
             nc = numel(idx);
             names = cellstr(app.Model.Variables(idx));
             tbl.ColumnName = [names(:).', {'Type'}];
-            if nc == 3
-                tbl.ColumnWidth = {40, 40, 40, 'auto'};
-            elseif nc == 1
-                tbl.ColumnWidth = {50, 'auto'};
-            else
-                tbl.ColumnWidth = {50, 50, 'auto'};
+            % A coordinate at rounding level for its axis is shown as 0.
+            % The points keep their values.
+            w = app.Window;
+            sizes = [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            if app.Coordinates ~= "euclidean"
+                sizes(:) = max(sizes(1:2));
             end
+            tiny = 1e-12 * sizes;
             % The list shows only when the search applies (not on a
             % cobweb, not for a model that uses t).
             tbl.Visible = app.autoApplicable();
@@ -2789,17 +2800,49 @@ classdef PhasePlane < handle
                 if ~isempty(others)
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
+                    u = pt.U(others);
+                    u(abs(u) <= max(tiny(1:2))) = 0;
                     type = strjoin(app.Model.Variables(others) ...
-                    + " = " + compose("%.4g", pt.U(others).'), ", ") + "; " + type;
+                    + " = " + compose("%.4g", u.'), ", ") + "; " + type;
                 end
                 data{j, nc + 1} = char(type);
             end
             data = [data; app.singularRows(idx, nc)];
+            % A column is as wide as its longest number, so that no exponent
+            % is cut off. A long variable name may be cut in the head.
+            widths = cell(1, nc);
+            for c = 1:nc
+                long = min(strlength(app.Model.Variables(idx(c))), 6);
+                for j = 1:size(data, 1)
+                    v = data{j, c};
+                    if isnumeric(v)
+                        if abs(v) <= tiny(c)
+                            v = 0;
+                            data{j, c} = v;
+                        end
+                        long = max(long, strlength(compose("%.5g", v)));
+                    end
+                end
+                widths{c} = max(34, 7 * long + 12);
+            end
+            tbl.ColumnWidth = [widths, {'auto'}];
+            tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
             tbl.RowName = {};
             tbl.Data = data;
+            rowNames = strings(1, 0);
             if size(data, 1) > 0
-                tbl.RowName = cellstr(app.pointNames(size(data, 1)));
+                rowNames = app.pointNames(size(data, 1));
+                tbl.RowName = cellstr(rowNames);
             end
+            % A type that the column cuts is whole in the tooltip.
+            tip = "";
+            if app.autoApplicable()
+                tip = app.searchText();
+                for j = 1:size(data, 1)
+                    tip(end+1) = rowNames(j) + ": " + data{j, nc + 1}; %#ok<AGROW>
+                end
+            end
+            tbl.Tooltip = char(strjoin(tip, newline));
             app.showTraceDet(found);
         end
 
