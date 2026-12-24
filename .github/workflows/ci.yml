@@ -691,7 +691,14 @@ jobs:
         id: base
         run: |
           set -euo pipefail
-          if tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null)"; then
+          # A tag on HEAD itself is left out, or a run on a release commit (one
+          # started on the tag) would compare the release with itself. The
+          # ${skip[@]+...} form is for the old bash of macOS.
+          skip=()
+          while IFS= read -r t; do
+            skip+=("--exclude=$t")
+          done < <(git tag --points-at HEAD)
+          if tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' ${skip[@]+"${skip[@]}"} HEAD 2>/dev/null)"; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
             echo "comparing with $tag ($(git rev-parse --short "$tag^{commit}"))"
           else
