@@ -121,5 +121,10 @@ classdef StartMessageTest < matlab.unittest.TestCase
                 Free = "b", NTST = 10, NCOL = 4), "phasecont:engine:numeric", ...
                 ["singular matrix" "br.points(""H"")"]);
         end
+        function twoFreeNamesForABranchSaySo(testCase)
+            [m, eq] = testCase.brus();
+            testCase.verifyMessage(@() phasecont.continuation(m, eq, Free = ["a" "b"]), ...
+                "phasecont:model:unknownParameter", ["takes one parameter in Free" """LP"""]);
+        end
     end
 end
