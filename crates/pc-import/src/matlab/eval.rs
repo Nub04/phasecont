@@ -46,7 +46,8 @@ pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
 /// Most vector elements one import holds at once, over the variables, their copies and the values
-/// being computed. Measured at about this many (2026-12-24, release build): a peak of 2.2 GB.
+/// being computed. An element takes about 370 bytes for a sum of two numbers and more for a longer
+/// expression (measured 2026-12-24, release build), so the bound allows 6 GB and more.
 pub const MAX_LIVE_ELEMS: u64 = 1 << 24;
 /// Most elements a join of vectors may have.
 pub const MAX_JOINED_ELEMS: usize = 1 << 20;
