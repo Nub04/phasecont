@@ -22,6 +22,9 @@ const STEP_TOL: f64 = 1e-13;
 const DEDUPE_TOL: f64 = 1e-11;
 /// Starts with real part down to `re_min - START_SLACK (1 + |re_min|)` are refined.
 const START_SLACK: f64 = 1e-6;
+/// Eigenvalues of the pseudospectral matrix within `MULTIPLE_TOL (1 + |lambda|)` of a root
+/// count for its multiplicity.
+const MULTIPLE_TOL: f64 = 1e-4;
 /// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
 /// without delays.
 const NO_DELAY: f64 = 1e-8;
@@ -554,7 +557,8 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         eigenvalues(&assemble(p, &nodes, o.n), order)?
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
-    let mut found: Vec<(C, f64)> = Vec::new();
+    // Each root with its residual and the eigenvalue it was refined from.
+    let mut found: Vec<(C, f64, C)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
     for &(re, im) in &ev {
         if im < 0.0 || re < o.re_min - slack {
@@ -565,7 +569,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
-                    found.push((lam, rho));
+                    found.push((lam, rho, C::new(re, im)));
                 }
             }
             _ => {
@@ -580,29 +584,49 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     }
     // Two starts can refine to the same root. Keep the one with the smaller residual.
     found.sort_by(|x, y| x.1.total_cmp(&y.1));
-    let mut kept: Vec<(C, f64)> = Vec::new();
-    for (lam, rho) in found {
-        let same = kept
-            .iter()
-            .any(|(k, _)| (lam - *k).abs() <= DEDUPE_TOL * (floor + lam.abs()));
-        if !same {
-            kept.push((lam, rho));
+    // Each kept root, its residual and its multiplicity.
+    let mut kept: Vec<(C, f64, usize)> = Vec::new();
+    for (lam, rho, start) in found {
+        let tol = DEDUPE_TOL * (floor + lam.abs());
+        let at = match kept.iter().position(|(k, _, _)| (lam - *k).abs() <= tol) {
+            Some(i) => i,
+            None => {
+                kept.push((lam, rho, 0));
+                kept.len() - 1
+            }
+        };
+        // The eigenvalues that the pseudospectral matrix has at the root give its
+        // multiplicity. A start far from the root does not count.
+        let root = kept[at].0;
+        let away = (start - root).abs();
+        if away <= MULTIPLE_TOL * (floor + root.abs()) {
+            let real = 2.0 * root.im <= DEDUPE_TOL * (floor + root.abs());
+            kept[at].2 += if real {
+                // A start above the axis stands for its conjugate too.
+                1 + usize::from(start.im > 0.0)
+            } else {
+                usize::from(away <= root.im)
+            };
         }
     }
     let mut roots = Vec::with_capacity(2 * kept.len());
-    for (lam, rho) in kept {
-        roots.push(CharRoot {
+    for (lam, rho, times) in kept {
+        let times = times.clamp(1, p.dim * (o.n + 1));
+        let root = CharRoot {
             re: lam.re,
             im: lam.im,
             residual: rho,
-        });
+        };
+        roots.extend(std::iter::repeat_n(root, times));
         // A root this close to the real axis is its own conjugate within the tolerance.
         if lam.im > 0.0 && 2.0 * lam.im > DEDUPE_TOL * (floor + lam.abs()) {
-            roots.push(CharRoot {
-                re: lam.re,
-                im: -lam.im,
-                residual: rho,
-            });
+            roots.extend(std::iter::repeat_n(
+                CharRoot {
+                    im: -lam.im,
+                    ..root
+                },
+                times,
+            ));
         }
     }
     roots.sort_by(|x, y| y.re.total_cmp(&x.re).then(y.im.total_cmp(&x.im)));

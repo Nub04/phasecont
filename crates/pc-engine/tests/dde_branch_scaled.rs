@@ -87,3 +87,15 @@ fn a_large_one_way_coupling_keeps_the_one_hopf_point_of_a_branch() {
         assert!(b.warnings.is_empty(), "k {k:e} n {n}: {:?}", b.warnings);
     }
 }
+
+#[test]
+fn equal_units_cross_with_four_roots() {
+    let src = "par b=1.3\nx'=-b*delay(x,1)\ny'=-b*delay(y,1)\ndone\n";
+    let b = run(src, &[1.3], &[0.0, 0.0], 30, (1.2, 2.0), 0.05);
+    assert_eq!(labels(&b), ["H"], "{:?}", b.warnings);
+    let h = &b.specials[0];
+    assert!((h.alpha - FRAC_PI_2).abs() < 1e-7);
+    assert_eq!((h.unstable_before, h.unstable_after), (0, 4));
+    assert_eq!(b.points.last().unwrap().unstable, 4);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}

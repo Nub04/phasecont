@@ -132,3 +132,44 @@ fn matrices_that_are_zero_have_the_root_zero() {
     let got = run(&dde(2, &[0.0; 4], &[(1.0, &[0.0; 4])]), 20, -1.0);
     same(&got, 1.0, &[(0.0, 0.0), (0.0, 0.0)], 0.0, "two states");
 }
+
+#[test]
+fn equal_units_count_every_root_twice() {
+    // x' = -b x(t - 1) and the same for y, with b = 2 above pi/2: one unstable pair each.
+    let one = run(&dde(1, &[0.0], &[(1.0, &[-2.0])]), 30, -1.0);
+    let two = run(
+        &dde(2, &[0.0; 4], &[(1.0, &[-2.0, 0.0, 0.0, -2.0])]),
+        30,
+        -1.0,
+    );
+    let want: Vec<(f64, f64)> = roots_of(&one).into_iter().chain(roots_of(&one)).collect();
+    same(&two, 1.0, &want, 1e-9, "twins");
+    assert_eq!(unstable(&two), 4);
+    // The same with y driven by x, a Jordan block: the roots keep the multiplicity 2.
+    let jordan = run(
+        &dde(2, &[0.0; 4], &[(1.0, &[-2.0, 0.0, 1.0, -2.0])]),
+        30,
+        -1.0,
+    );
+    assert_eq!(unstable(&jordan), 4, "{:?}", jordan.roots);
+}
+
+#[test]
+fn a_ring_of_three_units_counts_its_double_roots() {
+    // x_i' = -x_i - b (x_j(t - 1) + x_k(t - 1)): the coupling has the eigenvalues 2 once and
+    // -1 twice, so the roots are those of l = -1 - 2 b exp(-l) once and of
+    // l = -1 + b exp(-l) twice.
+    let b = 2.5;
+    let ring = dde(
+        3,
+        &[-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0],
+        &[(1.0, &[0.0, -b, -b, -b, 0.0, -b, -b, -b, 0.0])],
+    );
+    let single = run(&dde(1, &[-1.0], &[(1.0, &[-2.0 * b])]), 30, -1.0);
+    let double = run(&dde(1, &[-1.0], &[(1.0, &[b])]), 30, -1.0);
+    let mut want = roots_of(&single);
+    want.extend(roots_of(&double));
+    want.extend(roots_of(&double));
+    assert!(unstable(&double) > 0);
+    same(&run(&ring, 30, -1.0), 1.0, &want, 1e-9, "ring");
+}
