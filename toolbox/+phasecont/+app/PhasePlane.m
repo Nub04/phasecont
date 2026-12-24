@@ -1881,7 +1881,7 @@ classdef PhasePlane < handle
             off = off(isnan(app.Slice(off)));
             if app.EquilibriaOn && ~app.Model.IsDelay && isempty(off) ...
                     || any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
-                parts(end+1) = "&#9679; stable &nbsp; &#9675; unstable";
+                parts(end+1) = "&#9679; stable &nbsp; &#9675; unstable or marginal";
             end
             if app.ZIndex > 0
                 parts(end+1) = "drag to rotate";
