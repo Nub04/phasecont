@@ -205,13 +205,13 @@ else
     Q0 = p0(fitIdx);
 end
 
+if isnumeric(t) && isempty(t)
+    error("phasecont:fit:badTime", "T holds no times: give at least one data time after T0.");
+end
 if ~(isnumeric(t) && isreal(t) && isvector(t) && all(isfinite(t)))
     error("phasecont:fit:badTime", "T must be a vector of finite real times.");
 end
 t = double(t(:));
-if isempty(t)
-    error("phasecont:fit:badTime", "T holds no times: give at least one data time after T0.");
-end
 if ~issorted(t, "strictascend") || t(1) <= t0
     hint = "";
     if t(1) == t0

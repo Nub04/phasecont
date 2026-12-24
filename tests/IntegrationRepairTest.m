@@ -186,6 +186,9 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
             text = testCase.messageOf(@() phasecont.ensemble(m, [0; 1], [0 1]), ...
                 "phasecont:ensemble:badOption");
             testCase.verifySubstring(text, "[]");
+            text = testCase.messageOf(@() phasecont.ensemble(m, [0; 1]), ...
+                "phasecont:ensemble:badOption");
+            testCase.verifySubstring(text, "TSPAN");
         end
 
         function aTooTightToleranceIsNamed(testCase)
@@ -215,6 +218,8 @@ classdef IntegrationRepairTest < matlab.unittest.TestCase
             text = testCase.messageOf(@() fit([0; 1], [1; 1]), "phasecont:fit:badTime");
             testCase.verifySubstring(text, "Remove the row at T0");
             text = testCase.messageOf(@() fit(zeros(0, 1), zeros(0, 1)), "phasecont:fit:badTime");
+            testCase.verifySubstring(text, "no times");
+            text = testCase.messageOf(@() fit([], []), "phasecont:fit:badTime");
             testCase.verifySubstring(text, "no times");
             text = testCase.messageOf(@() fit([1; 2; 3; 4], [1; 1; NaN; 1]), "phasecont:fit:badData");
             testCase.verifySubstring(text, "row 3");

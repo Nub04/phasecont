@@ -113,7 +113,7 @@ function r = ensemble(m, x0, p, tspan, options)
 arguments
     m (1,1) phasecont.Model
     x0
-    p
+    p = []
     tspan = []
     options.Backend (1,1) string = "auto"
     options.Device = []
