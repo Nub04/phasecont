@@ -2467,10 +2467,10 @@ classdef RunPanel < handle
 
         function drawPlane(obj, kept, colors)
             % The parameter plane of the view "p|q": the curves whose free
-            % parameters are p and q as lines, each special point (the
-            % codim-2 labels of a curve, the LP, H, BP, ... of the branches
-            % of one parameter) as a ring with its label at its values of p
-            % and q.
+            % parameters are p and q as lines, each with a line style of its
+            % type and its name, and each special point (the codim-2 labels
+            % of a curve, the LP, H, BP, ... of the branches of one
+            % parameter) as a ring with its label at its values of p and q.
             ax = obj.Ui.Axes;
             parts = split(obj.View, "|");
             [pname, qname] = deal(parts(1), parts(2));
@@ -2480,6 +2480,7 @@ classdef RunPanel < handle
             xlabel(ax, pname, Interpreter = "none");
             ylabel(ax, qname, Interpreter = "none");
             drawn = 0;
+            curves = struct("X", {}, "Y", {}, "Type", {}, "Color", {});
             for k = 1:numel(obj.Branches)
                 br = obj.Branches{k};
                 if isempty(br.Alpha)
@@ -2495,8 +2496,10 @@ classdef RunPanel < handle
                     y = br.Alpha(:, 3 - col);
                     color = obj.colorOf(colors(k));
                     h = line(ax, x, y, Color = color, LineWidth = 1.5, ...
+                        LineStyle = curveStyle(br.Type), ...
                         Tag = "pc-diagram-curve", PickableParts = "none");
                     phasecont.internal.drawThin(h, x, y, (1:numel(x)).');
+                    curves(end+1) = struct("X", x, "Y", y, "Type", br.Type, "Color", color); %#ok<AGROW>
                     drawn = drawn + 1;
                 end
                 sp = br.Specials;
@@ -2531,9 +2534,56 @@ classdef RunPanel < handle
                 obj.padLimits();
                 obj.keepLimits(kept);
                 obj.placeLabels();
+                obj.nameCurves(curves);
             else
                 ax.XLimMode = "auto";
                 ax.YLimMode = "auto";
+            end
+        end
+
+        function nameCurves(obj, curves)
+            % The name of each curve beside it, as far as it can be from
+            % the labels of the special points and from the other names.
+            ax = obj.Ui.Axes;
+            [sx, sy] = obj.pixelScale();
+            taken = zeros(0, 2);
+            for t = findobj(ax, "Tag", "pc-diagram-label").'
+                taken(end+1, :) = t.UserData(1:2) .* [sx sy]; %#ok<AGROW>
+            end
+            for c = curves
+                p = [c.X(:) * sx, c.Y(:) * sy];
+                along = [0; cumsum(hypot(diff(p(:, 1)), diff(p(:, 2))))];
+                along(~isfinite(along)) = 0;
+                best = -1;
+                at = 1;
+                for f = [0.5 0.3 0.7 0.15 0.85]
+                    i = find(along >= f * max(along), 1);
+                    if isempty(i)
+                        continue
+                    end
+                    d = Inf;
+                    if ~isempty(taken)
+                        d = min(hypot(taken(:, 1) - p(i, 1), taken(:, 2) - p(i, 2)));
+                    end
+                    if c.X(i) < ax.XLim(1) || c.X(i) > ax.XLim(2) || c.Y(i) < ax.YLim(1) ...
+                            || c.Y(i) > ax.YLim(2)
+                        d = 0;
+                    end
+                    if min(d, 60) > best
+                        best = min(d, 60);
+                        at = i;
+                    end
+                end
+                side = "left";
+                if c.X(at) > mean(ax.XLim)
+                    side = "right";
+                end
+                taken(end+1, :) = p(at, :); %#ok<AGROW>
+                % Six pixels to the side, clear of the line.
+                dx = 6 / sx * (1 - 2 * (side == "right"));
+                text(ax, c.X(at) + dx, c.Y(at), c.Type + " curve", Color = c.Color, ...
+                    HorizontalAlignment = side, VerticalAlignment = "top", ...
+                    Tag = "pc-diagram-name", PickableParts = "none", HitTest = "off");
             end
         end
 
@@ -3156,6 +3206,22 @@ function tf = sameStart(a, b)
 % True when the branches A and B start at the same first point.
 tf = a.Type == b.Type && isequal(a.Free, b.Free) && ~isempty(a.Alpha) && ~isempty(b.Alpha) ...
     && isequal(a.Alpha(1, :), b.Alpha(1, :)) && isequal(a.U(1, :), b.U(1, :));
+end
+
+function style = curveStyle(type)
+% The line style of a curve of TYPE in the parameter plane.
+switch type
+    case "LP"
+        style = "-";
+    case "H"
+        style = "--";
+    case "LPC"
+        style = "-.";
+    case "NS"
+        style = "-.";
+    otherwise
+        style = ":";
+end
 end
 
 function args = dropPair(args, name)
