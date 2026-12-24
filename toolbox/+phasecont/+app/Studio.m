@@ -321,7 +321,7 @@ classdef Studio < handle
             % y axis of the diagram, which must be a variable. A branch
             % without special points has no table. The file is written last,
             % so an error leaves no file. The text also goes into the LaTeX
-            % tab when it is open.
+            % tab when it is open, and Save in that tab then writes FILE.
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
@@ -381,7 +381,7 @@ classdef Studio < handle
             fprintf(fid, "%s", char(txt));
             clear closer
             if ~isempty(app.Latex) && isvalid(app.Latex)
-                app.Latex.setSource(txt);
+                app.Latex.showExport(txt, file);
             end
             app.setStatus("Exported " + file + ".");
         end

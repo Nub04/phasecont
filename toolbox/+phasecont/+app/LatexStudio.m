@@ -34,6 +34,9 @@ classdef LatexStudio < handle
     % Properties (read only)
     %   Source, Digits, Result, File, Status, Figure
     %
+    % File is the file that Save writes: the one that Open or Save last
+    % used, or the one that an export of the window put into the editor.
+    %
     % Result is the struct of phasecont.latex.build (Ok, Pdf, Folder, Log,
     % Errors, Command, TimedOut) for the last Compile. Digits is NaN while
     % the field is empty or is not a number.
@@ -50,7 +53,7 @@ classdef LatexStudio < handle
         Result (1,1) struct = struct("Ok", false, "Pdf", "", "Folder", "", ...
             "Log", "", "Errors", repmat(struct("File", "", "Line", 0, ...
             "Message", ""), 0, 1), "Command", "", "TimedOut", false)
-        % The file that Open or Save last used, or "".
+        % The file that Open, Save or an export last used, or "".
         File (1,1) string = ""
         Status (1,1) string = ""
     end
@@ -404,6 +407,21 @@ classdef LatexStudio < handle
             % studio out of the Studio window. Remove the build folders it made.
             app.dropStudio();
             app.removeMade("");
+        end
+    end
+
+    methods (Hidden)
+        function showExport(app, text, file)
+            % SHOWEXPORT(APP, TEXT, FILE) puts the exported document TEXT,
+            % just written to FILE, into the editor. FILE becomes the File
+            % of the tab, so Save never writes the export over another
+            % document.
+            app.setSource(text);
+            d = dir(file);
+            if isscalar(d)
+                file = string(fullfile(d.folder, d.name));
+            end
+            app.File = file;
         end
     end
 
