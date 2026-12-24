@@ -3030,6 +3030,14 @@ impl<'a> Interp<'a> {
     }
 
     fn assign(&mut self, f: &mut Frame, st: &St, lhs: &[Lhs], rhs: &Ex) -> Result<()> {
+        if lhs.is_empty() {
+            return Err(self.e(
+                f,
+                st.at,
+                Kind::Syntax,
+                "`[]` cannot be the target of a value; name a variable",
+            ));
+        }
         if lhs.len() > 1 {
             let vals = self.eval_multi(f, rhs, lhs.len())?;
             for (l, v) in lhs.iter().zip(vals) {

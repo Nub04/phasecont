@@ -319,3 +319,14 @@ fn seventy_captured_parameters_of_one_count_are_all_reported() {
         imp.warnings
     );
 }
+
+// ---- small ones --------------------------------------------------------------------------------
+
+#[test]
+fn an_empty_output_list_is_a_syntax_error() {
+    let e = import(&two("[] = size(x);\ndx = x;"), 2).unwrap_err();
+    assert_eq!(e.kind, Kind::Syntax, "{e}");
+    assert_eq!(e.line, Some(2), "{e}");
+    let e = import(&two("[] = x;\ndx = x;"), 2).unwrap_err();
+    assert_eq!(e.kind, Kind::Syntax, "{e}");
+}
