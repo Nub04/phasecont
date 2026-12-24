@@ -19,6 +19,11 @@ pub(crate) fn host_isa() -> Result<OwnedTargetIsa, JitError> {
     if cfg!(target_arch = "x86_64") {
         flags.push(("is_pic", "true"));
     }
+    // Cranelift checks its own IR by default, which takes about a tenth of a one-step run.
+    // The check does not change the code, so only debug builds, and so the tests, keep it.
+    if !cfg!(debug_assertions) {
+        flags.push(("enable_verifier", "false"));
+    }
     for (k, v) in flags {
         cl(k, fb.set(k, v))?;
     }
