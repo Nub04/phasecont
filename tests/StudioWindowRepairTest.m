@@ -124,5 +124,15 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             st.openModel(testCase.model(testCase.Two));
             testCase.verifyFalse(contains(st.Status, "diagram branch"), st.Status);
         end
+        function theThemeAutoFollowsTheDesktop(testCase)
+            st = testCase.open(testCase.One);
+            testCase.assumeTrue(isprop(st.Figure, "ThemeMode"), "no ThemeMode in this release");
+            testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
+            st.setTheme("dark");
+            testCase.verifyEqual(st.ActiveTheme, "dark");
+            testCase.verifyEqual(string(st.Figure.ThemeMode), "manual");
+            st.setTheme("auto");
+            testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
+        end
     end
 end

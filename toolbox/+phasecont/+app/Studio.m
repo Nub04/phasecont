@@ -50,11 +50,11 @@ classdef Studio < handle
     % and the 240 pixel column, the column gives way while they are open.
     % The cases of the case bar belong to the window: a new model keeps them.
     %
-    % Theme. "light" and "dark" set the figure Theme. "auto" sets the theme
-    % the figure had when Studio opened, which is the one MATLAB picked
-    % from its own appearance setting. MATLAB has no value that follows the
-    % setting afterwards, so a change of that setting while Studio is open
-    % needs a new choice here.
+    % Theme. "light" and "dark" set the figure Theme. "auto" gives the
+    % figure back to MATLAB (ThemeMode "auto"), so it follows the
+    % appearance setting also when that changes while Studio is open. A
+    % release without ThemeMode takes the theme the figure had when Studio
+    % opened.
     %
     % Properties (read only)
     %   Figure        the uifigure
@@ -581,10 +581,12 @@ classdef Studio < handle
                 mode (1,1) string {mustBeMember(mode, ["auto" "light" "dark"])}
             end
             app.requireWindow();
-            if mode == "auto"
-                app.Figure.Theme = app.AutoTheme;
-            else
+            if mode ~= "auto"
                 app.Figure.Theme = mode;
+            elseif isprop(app.Figure, "ThemeMode")
+                app.Figure.ThemeMode = "auto";
+            else
+                app.Figure.Theme = app.AutoTheme;
             end
             app.Theme = mode;
             app.Ui.ThemeBox.Value = char(upper(extractBefore(mode, 2)) + extractAfter(mode, 1));
