@@ -187,6 +187,10 @@ impl ModelEval for IteratedMap<'_> {
         self.inner.n_p()
     }
 
+    fn jumps(&self, free: &[usize]) -> u8 {
+        self.inner.jumps(free)
+    }
+
     fn eval(
         &mut self,
         kind: &EntryKind,

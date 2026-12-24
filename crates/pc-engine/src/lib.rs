@@ -20,6 +20,7 @@ mod error;
 mod hopfcurve;
 mod iterate;
 mod ivp;
+mod jumps;
 mod locate;
 mod lost;
 mod lpcurve;

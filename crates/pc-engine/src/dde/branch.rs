@@ -12,8 +12,9 @@ use super::roots::{CharRoot, RootOptions, RootSet};
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
+use crate::jumps;
 use crate::lost::{self, Count, Spectrum};
-use crate::model::DdeModel;
+use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, correct, run_branch};
 use pc_ir::DelayTime;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -296,6 +297,8 @@ pub fn continue_equilibrium(
         return Err(EngineError::Cancelled);
     }
     rounding_warning(&mut branch, &setup.params, setup.free, &opts);
+    let mask = Collapsed { m: &mut *ctx.m }.jumps(&[setup.free]);
+    jumps::warn_branch(&mut branch, mask, false);
     let mut warnings = branch.warnings.clone();
 
     let states: Vec<Vec<f64>> = branch

@@ -302,6 +302,7 @@ pub fn continue_lpc_curve(
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
+    let jumps = model.jumps(&start.free);
     let mut p = LpcProblem::new(model, start)?;
     p.outer.adapt_every = opts.mesh_adapt;
     let x0 = p.x0.clone();
@@ -310,6 +311,7 @@ pub fn continue_lpc_curve(
         Scaled::new(p, k, points),
         x0,
         Some(2),
+        jumps,
         CURVE_HINT,
         opts,
         cancel,

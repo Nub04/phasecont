@@ -30,6 +30,10 @@ impl ModelEval for MapAsRoot<'_> {
         self.inner.n_p()
     }
 
+    fn jumps(&self, free: &[usize]) -> u8 {
+        self.inner.jumps(free)
+    }
+
     fn map_residual(&self) -> bool {
         true
     }

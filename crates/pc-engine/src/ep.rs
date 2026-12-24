@@ -6,6 +6,7 @@ use crate::cycle::{
     shifted_product_scaled, split_factors,
 };
 use crate::error::EngineError;
+use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
@@ -482,6 +483,7 @@ pub fn continue_ep(
     }
     lost_warnings(&mut branch, map, opts, setup.start_is_special);
     rounding_warning(&mut branch, &setup.params, setup.free, opts);
+    jumps::warn_branch(&mut branch, model.jumps(&[setup.free]), map);
     Ok(branch)
 }
 

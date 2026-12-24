@@ -68,7 +68,7 @@ Parsing rules:
 
 **Non-smooth models.**
 - Any of `heav sign abs mod flr ceil min max if`, a comparison (`< <= > >= ==`), `&`, `|`, `not`, or a table, marks a model as non-smooth.
-- Equilibrium continuation is allowed, with a warning, as long as no switching surface is crossed.
+- Equilibrium continuation is allowed. A run whose right-hand side has an `if`, `sign`, `heav`, `mod`, `flr`, `ceil`, a comparison, `&`, `|` or `not` on a value that the run moves (a state or a free parameter) gets a warning that names them, since the branch is computed as if the right-hand side were smooth. A kink (`abs`, `min`, `max`), a table and a switch on a constant get none.
 - Derivatives use one-sided rules and the result is flagged.
 
 **Diagnostics.**
@@ -1532,7 +1532,7 @@ Step 3 of E9b puts the Floquet multipliers of Section 8m on the branch of Sectio
 - *The multipliers.* The state block of the problem is $\Phi(T)$ of Section 8m at the profile, the period and the parameter of the point, with `nhist` from the `floquet` options. The engine takes all $d$ eigenvalues of it and stores them with the point. `floquet_multipliers` and the branch use the same code to build $\Phi(T)$, so they give the same eigenvalues for the same point.
 - *The tests.* There are three, in this order, with the labels `LPC`, `PD` and `NS`. LPC is the $\alpha$ component of the tangent of the branch. Let $\mu_1, \dots, \mu_{d-1}$ be all eigenvalues except the one nearest 1 (the trivial multiplier). PD is the real part of $\prod_i (\mu_i + 1)$ and NS is the real part of $\prod_{i<j} (\mu_i \mu_j - 1)$. Both products are real, since the eigenvalues of a real matrix come in conjugate pairs. A sign change of a test between two accepted points is located and refined as for any other test of the branch engine, with `max_locate` and `tol_refine`. The NS product also vanishes when two real multipliers have product 1, so a zero of NS is labeled only if the pair $(\mu_i, \mu_j)$ whose product is nearest 1 is a complex conjugate pair, as in Section 7. Any other zero is dropped.
 - *Without `floquet`.* The tests are $[\mathrm{LPC}, \mathrm{NaN}, \mathrm{NaN}]$, so only LPC is labeled.
-- *The points.* A point keeps its profile, period and $\alpha$. With `floquet` it also gets the leading `count` multipliers by modulus and `trivial_error` of Section 8m. The corrector does not use them, so they do not change the points.
+- *The points.* A point keeps its profile, period and $\alpha$. With `floquet` it also gets the leading `count` multipliers by modulus and `trivial_error` of Section 8m. The corrector does not use them, so they do not change the points. A run with `floquet` in which some point has `trivial_error` above $10^{-6}$ or NaN gets one warning that counts those points.
 - *The phase reference.* As in Section 8n, a trial point of the locator uses the phase reference of the previous accepted point.
 - *Cancellation.* The state block has no cancel flag, so $\Phi(T)$ is built without one. A flag set during a run stops it at the next step, as in Section 8n.
 

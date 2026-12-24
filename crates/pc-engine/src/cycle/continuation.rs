@@ -14,6 +14,7 @@ use super::normal;
 use super::problem::{CycleProblem, CycleSetup, check_dims, try_zeros};
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::error::EngineError;
+use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::palc::{Corrected, correct, run_branch, tangent_or_kernel};
@@ -141,28 +142,16 @@ pub fn continue_cycle(
     if cancel.load(Ordering::Relaxed) {
         return Err(EngineError::Cancelled);
     }
-    let mut early = Vec::new();
-    let (mut p, x0, tangent, run_opts) = match start {
-        CycleStart::Orbit(setup) => {
-            let mut p = Scaled::cycle(CycleProblem::new(model, setup)?);
-            let mut x = setup.profile.clone();
-            x.push(setup.period);
-            x.push(setup.params[setup.free]);
-            p.scale(&mut x);
-            let x0 = fixed_alpha(&mut p, x, opts, cancel)?;
-            (p, x0, None, opts.clone())
-        }
-        CycleStart::Hopf(h) => {
-            let (p, x0, t0) = hopf_start(model, h, opts, cancel, &mut early)?;
-            let what = "a Hopf point; the branch leaves it with growing amplitude";
-            (p, x0, Some(t0), switched(opts, what, &mut early))
-        }
-        CycleStart::Pd(s) => {
-            let (p, x0, t0) = pd_start(model, s, opts, cancel, &mut early)?;
-            let what = "a PD point; the two directions give the same orbits, half a period apart";
-            (p, x0, Some(t0), switched(opts, what, &mut early))
-        }
+    let free = match start {
+        CycleStart::Orbit(s) => s.free,
+        CycleStart::Hopf(h) => h.free,
+        CycleStart::Pd(s) => s.free,
     };
+    let jumps = model.jumps(&[free]);
+    let explain = |e| start_error(e, jumps);
+    let mut early = Vec::new();
+    let (mut p, x0, tangent, run_opts) =
+        first_orbit(model, start, opts, cancel, &mut early).map_err(explain)?;
     p.inner.adapt_every = opts.mesh_adapt;
     let (k, s) = (p.k, p.s);
     let mut seen = |pt: &Point| {
@@ -178,7 +167,8 @@ pub fn continue_cycle(
         false,
         cancel,
         &mut seen,
-    )?;
+    )
+    .map_err(explain)?;
     for pt in branch.points.iter_mut() {
         unscale_point(pt, k, s);
     }
@@ -196,9 +186,62 @@ pub fn continue_cycle(
     if let Err(e) = normal::attach_coefficients(model, &mut branch, free, params, ncol) {
         branch.end_with_error(e);
     }
-    floquet_warning(&mut branch, 1);
+    floquet_warning_for(&mut branch, 1, jumps);
     lost_warnings(&mut branch);
     Ok(branch)
+}
+
+/// The problem of a cycle run, its first orbit, the tangent there when the start gives one,
+/// and the options of the run.
+#[allow(clippy::type_complexity)]
+fn first_orbit<'a>(
+    model: &'a mut dyn ModelEval,
+    start: &CycleStart,
+    opts: &Options,
+    cancel: &AtomicBool,
+    early: &mut Vec<String>,
+) -> Result<
+    (
+        Scaled<CycleProblem<'a>>,
+        Vec<f64>,
+        Option<Vec<f64>>,
+        Options,
+    ),
+    EngineError,
+> {
+    Ok(match start {
+        CycleStart::Orbit(setup) => {
+            let mut p = Scaled::cycle(CycleProblem::new(model, setup)?);
+            let mut x = setup.profile.clone();
+            x.push(setup.period);
+            x.push(setup.params[setup.free]);
+            p.scale(&mut x);
+            let x0 = fixed_alpha(&mut p, x, opts, cancel)?;
+            (p, x0, None, opts.clone())
+        }
+        CycleStart::Hopf(h) => {
+            let (p, x0, t0) = hopf_start(model, h, opts, cancel, early)?;
+            let what = "a Hopf point; the branch leaves it with growing amplitude";
+            (p, x0, Some(t0), switched(opts, what, early))
+        }
+        CycleStart::Pd(s) => {
+            let (p, x0, t0) = pd_start(model, s, opts, cancel, early)?;
+            let what = "a PD point; the two directions give the same orbits, half a period apart";
+            (p, x0, Some(t0), switched(opts, what, early))
+        }
+    })
+}
+
+/// Names the jumps of the model where the first orbit fails on a singular matrix.
+fn start_error(e: EngineError, jumps: u8) -> EngineError {
+    match e {
+        EngineError::Singular(m) if jumps != 0 => EngineError::Singular(format!(
+            "{m}; the model uses {}, so the right-hand side may jump along the orbit, and \
+             cycle continuation does not follow jumps of the right-hand side",
+            jumps::names(jumps)
+        )),
+        e => e,
+    }
 }
 
 /// Adds the warnings of `lost::lost_points` to a cycle branch.
@@ -516,7 +559,8 @@ pub(crate) fn unscale_point(pt: &mut Point, k: usize, s: f64) {
 /// of 1. On an LPC curve `trivial` is 2: the multiplier 1 is double there, with a Jordan
 /// block, so an error e in the monodromy matrix moves the two by about sqrt(e), and their
 /// mean, which moves by about e, is checked instead.
-pub(crate) fn floquet_warning(branch: &mut Branch, trivial: usize) {
+/// `jumps` holds the jumping operations of the model (see the module `jumps`).
+pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8) {
     let dist = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1);
     let (mut count, mut total, mut worst) = (0, 0, 0.0_f64);
     for pt in &branch.points {
@@ -552,11 +596,27 @@ pub(crate) fn floquet_warning(branch: &mut Branch, trivial: usize) {
         } else {
             "double trivial Floquet multiplier (by the mean of the two nearest 1)"
         };
+        let why = if jumps != 0 {
+            format!(
+                "the model uses {}: if the orbit crosses a jump of the right-hand side, the \
+                 multipliers do not include its effect and a finer mesh will not help; \
+                 otherwise increase NTST or NCOL",
+                jumps::names(jumps)
+            )
+        } else {
+            "the mesh is too coarse, increase NTST or NCOL".to_string()
+        };
         branch.warnings.push(format!(
             "{count} of {total} points have no {what} within {TRIVIAL_TOL:e} of 1 (largest \
-             distance {worst:.3e}); the mesh is too coarse, increase NTST or NCOL"
+             distance {worst:.3e}); {why}"
         ));
     }
+}
+
+/// [`floquet_warning_for`] without jumps.
+#[cfg(test)]
+fn floquet_warning(branch: &mut Branch, trivial: usize) {
+    floquet_warning_for(branch, trivial, 0);
 }
 
 /// The problem of a run, its first point and the tangent there, in scaled unknowns.

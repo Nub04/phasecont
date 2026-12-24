@@ -300,6 +300,7 @@ pub fn continue_pd_curve(
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
+    let jumps = model.jumps(&start.free);
     let mut p = PdProblem::new(model, start)?;
     p.outer.adapt_every = opts.mesh_adapt;
     let x0 = p.x0.clone();
@@ -308,6 +309,7 @@ pub fn continue_pd_curve(
         Scaled::new(p, k, points),
         x0,
         Some(1),
+        jumps,
         CURVE_HINT,
         opts,
         cancel,

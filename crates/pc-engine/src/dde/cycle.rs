@@ -1071,6 +1071,32 @@ fn run_options(opts: &Options, bpc: bool) -> Options {
     opts
 }
 
+/// Above this distance from 1 a point has no trivial multiplier to trust the others by.
+const DDE_TRIVIAL_TOL: f64 = 1e-6;
+
+/// Adds one warning for the points without a multiplier within [`DDE_TRIVIAL_TOL`] of 1.
+fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
+    let (mut bad, mut worst) = (0, 0.0_f64);
+    for d in points.iter().map(|p| p.trivial_error) {
+        if d.is_nan() || d > DDE_TRIVIAL_TOL {
+            bad += 1;
+            worst = if d.is_nan() || worst.is_nan() {
+                f64::NAN
+            } else {
+                worst.max(d)
+            };
+        }
+    }
+    if bad > 0 {
+        warnings.push(format!(
+            "{bad} of {} points have no trivial Floquet multiplier within {DDE_TRIVIAL_TOL:e} of 1 \
+             (largest distance {worst:.3e}), so the multipliers and the labels there may be \
+             wrong; increase NTST or NCOL, or NHist for the multipliers",
+            points.len()
+        ));
+    }
+}
+
 /// Turns the points and specials of a finished run into a [`DdeCycleBranch`].
 fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
     // Without Floquet options a point has no multipliers, and no step is checked.
@@ -1082,11 +1108,15 @@ fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> 
     let labels = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
     let found = lost::lost_points(Spectrum::Cycle, &sides, labels, false, &[]);
     branch.warnings.extend(found);
-    let points = branch
+    let points: Vec<_> = branch
         .points
         .iter()
         .map(|q| cycle_point(q, dim, count))
         .collect();
+    // A run that asked for no multipliers has none to check.
+    if count > 0 {
+        trivial_warning(&mut branch.warnings, &points);
+    }
     let specials = branch
         .specials
         .iter()

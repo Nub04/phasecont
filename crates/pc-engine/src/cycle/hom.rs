@@ -813,6 +813,7 @@ pub fn continue_hom_curve(
         Scaled::new(p, k, points),
         x0,
         None,
+        0,
         hint,
         opts,
         cancel,

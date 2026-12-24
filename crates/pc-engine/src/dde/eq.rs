@@ -116,6 +116,10 @@ impl ModelEval for Collapsed<'_> {
         self.m.n_user_params
     }
 
+    fn jumps(&self, free: &[usize]) -> u8 {
+        self.m.eval.jumps(free)
+    }
+
     fn eval(
         &mut self,
         kind: &EntryKind,
