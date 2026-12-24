@@ -175,5 +175,15 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifyLessThan(diff(p.Window(3:4)), 50);
             testCase.verifyGreaterThan(diff(p.Window(3:4)), 1);
         end
+
+        function theTimePlotHasRoomAboveTheCurve(testCase)
+            [st, p] = testCase.open(testCase.Charge);
+            p.clickAt(0, 0);
+            testCase.choose(st, "Time");
+            ax = testCase.one(st, "pc-time-axes");
+            top = max(arrayfun(@(h) max(h.YData), findobj(ax, "Tag", "pc-time-series")));
+            drawnow;
+            testCase.verifyGreaterThan(ax.YLim(2), top + 0.01 * top);
+        end
     end
 end

@@ -119,6 +119,8 @@ classdef TimeView < handle
             ui.Axes.Layout.Column = 2;
             ui.Axes.NextPlot = "add";
             ui.Axes.Toolbar.Visible = "off";
+            % Room above and below, so that no curve lies on the frame.
+            ui.Axes.YLimitMethod = "padded";
             grid(ui.Axes, "on");
             obj.Ui = ui;
             obj.Names = strings(1, 0);
