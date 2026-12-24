@@ -318,6 +318,10 @@ classdef Studio < handle
             end
             nPass = nnz([res.Pass]);
             nSame = nnz([res.Identical]);
+            if isempty(res)
+                app.setStatus("The session holds no run, so nothing was replayed.");
+                return
+            end
             app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
                 numel(res), nPass, nSame) + failedRuns(res));
         end

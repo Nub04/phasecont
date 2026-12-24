@@ -131,5 +131,27 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
             row = R.Findings(R.Findings.Rule == "SCAN010", :);
             testCase.verifySubstring(row.Message, "for Euler's number write `exp(1)`");
         end
+
+        % ---- a session with no run ----
+
+        function replayOfASessionWithNoRunSaysSo(testCase)
+            file = fullfile(testCase.Temp, "none.pcsession.json");
+            save(phasecont.Session(testCase.model(testCase.Plane + "done" + newline), {}), file);
+            r = testCase.verifyWarning(@() phasecont.session.replay(file), ...
+                "phasecont:session:noRuns");
+            testCase.verifyEmpty(r);
+        end
+
+        function studioSaysThatASessionHoldsNoRun(testCase)
+            file = fullfile(testCase.Temp, "none_studio.pcsession.json");
+            m = testCase.model(testCase.Plane + "done" + newline);
+            save(phasecont.Session(m, {}), file);
+            st = testCase.studio(Model = m);
+            w = warning("off", "phasecont:session:noRuns");
+            testCase.addTeardown(@() warning(w));
+            st.replaySession(file);
+            testCase.verifyEqual(st.Status, ...
+                "The session holds no run, so nothing was replayed.");
+        end
     end
 end

@@ -42,6 +42,9 @@ function r = replay(file, options)
 % A run that cannot be rerun gets Pass = false and a phasecont:session:runFailed
 % warning, and the other runs still replay.
 %
+% A session with no run gives an empty R and the warning
+% phasecont:session:noRuns: nothing was run again, so nothing was compared.
+%
 % The error phasecont:session:hashMismatch means the stored source does not
 % match its stored SHA-256, and phasecont:session:badFile means the file is
 % not a session file of version 1 or 2.
@@ -51,6 +54,10 @@ arguments
     options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
 end
 S = phasecont.internal.sessionCodec.readFile(file);
+if isempty(S.Records)
+    phasecont.internal.displayWarning("phasecont:session:noRuns", ...
+        "The session holds no run, so nothing was replayed.");
+end
 m = phasecont.internal.sessionCodec.buildModel(S, options.Evaluator);
 empty = struct("Kind", "", "Type", "", "Rows", struct("Stored", [], "New", []), ...
     "Identical", false, "MaxRelDiff", Inf, "LabelsMatch", false, ...
