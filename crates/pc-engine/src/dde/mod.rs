@@ -30,6 +30,7 @@ pub use hopf::{
     hopf_pairs, special_coefficients,
 };
 pub use hopfhopf::{HhCase, HopfHopf, hopf_hopf, unfolding_case};
+pub(crate) use lyap::RESONANCE_MIN;
 pub use lyap::{Lyapunov, kernel_in_doubt, lyapunov};
 pub use lyap2::{Lyapunov2, lyapunov2};
 pub use zerohopf::{ZeroHopf, zero_hopf};

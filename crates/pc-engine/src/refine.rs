@@ -1153,11 +1153,19 @@ fn refine_each(
                         branch.end_with_error(e);
                         return;
                     }
-                    Err(_) => {
-                        let msg = format!(
-                            "could not compute the <a|l1> coefficient near point {}",
-                            sp.index
-                        );
+                    Err(e) => {
+                        let msg = if sp.label == "H" {
+                            format!(
+                                "could not compute the first Lyapunov coefficient l1 of the H \
+                                 point near point {}: {e}",
+                                sp.index
+                            )
+                        } else {
+                            format!(
+                                "could not compute the <a|l1> coefficient near point {}",
+                                sp.index
+                            )
+                        };
                         branch.warnings.push(msg);
                     }
                 }

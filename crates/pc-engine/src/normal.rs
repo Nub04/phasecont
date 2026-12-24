@@ -937,10 +937,47 @@ pub fn special_coefficient(
                 .extras
                 .omega
                 .ok_or_else(|| EngineError::Singular("Hopf point has no frequency".into()))?;
+            // l1 holds A^-1 and (2 i omega - A)^-1.
+            let poles = [
+                ((0.0, 0.0), ZERO_HOPF),
+                ((0.0, 2.0 * omega), TWICE_THE_FREQUENCY),
+            ];
+            refuse_pole(&sp.point.eigenvalues, &poles, omega)?;
             let l1 = first_lyapunov(model, params, free, u, alpha, omega)?;
             Ok(Some((l1, H_NORMALIZATION)))
         }
         _ => Ok(None),
+    }
+}
+
+/// Distance of another eigenvalue from a pole of a coefficient, relative to the size of the
+/// critical one, below which the point has no coefficient. A delay equation uses the same
+/// number (SPEC section 8g).
+const POLE_DISTANCE: f64 = crate::dde::RESONANCE_MIN;
+
+const ZERO_HOPF: &str = "a zero eigenvalue beside the pair, so this is a zero-Hopf point";
+const TWICE_THE_FREQUENCY: &str = "an eigenvalue at twice the frequency (a 1:2 resonance)";
+const FOLD_FLIP: &str = "a multiplier 1 beside the multiplier -1, so this is a fold-flip point";
+const FOLD_NS: &str = "a multiplier 1 beside the pair, so this is a fold-Neimark-Sacker point";
+const TWICE_THE_ANGLE: &str = "a multiplier at twice the angle of the pair (a 1:2 resonance)";
+
+/// An error that names the first of `poles` with an eigenvalue on it. The coefficient there
+/// would be a finite number divided by rounding noise.
+fn refuse_pole(
+    eigs: &[(f64, f64)],
+    poles: &[((f64, f64), &str)],
+    size: f64,
+) -> Result<(), EngineError> {
+    let near = |z: (f64, f64)| {
+        eigs.iter()
+            .any(|e| (e.0 - z.0).hypot(e.1 - z.1) < POLE_DISTANCE * size)
+    };
+    match poles.iter().find(|p| near(p.0)) {
+        Some(p) => Err(EngineError::Singular(format!(
+            "{}, where the coefficient has a pole",
+            p.1
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -1084,11 +1121,20 @@ pub(crate) fn map_ns_at(
     let n = at.n;
     let gx = at.jac_u()?;
     let a = map_jacobian(&gx, n);
-    let mu = eigenvalues(&a, n)?;
-    let mu = without_sitting(&mu, before, after);
+    let mut all = eigenvalues(&a, n)?;
+    let mu = without_sitting(&all, before, after);
     let (i, j) = nearest_pair(&mu)
         .ok_or_else(|| EngineError::Singular("fewer than two multipliers".into()))?;
     let m = if mu[i].1 > 0.0 { mu[i] } else { mu[j] };
+    // The coefficient holds (I - A)^-1 and (e^{2 i theta} I - A)^-1. The pair itself meets the
+    // second one only at 1:3, which has its own error.
+    all.retain(|z| *z != m && *z != (m.0, -m.1));
+    let twice = 2.0 * m.1.atan2(m.0);
+    let poles = [
+        ((1.0, 0.0), FOLD_NS),
+        ((twice.cos(), twice.sin()), TWICE_THE_ANGLE),
+    ];
+    refuse_pole(&all, &poles, 1.0)?;
     map_ns_core(at, &a, &gx, m)
 }
 
@@ -1181,6 +1227,8 @@ pub(crate) fn attach_map_coefficients(
         let (u, alpha) = (&sp.point.u, sp.point.alpha);
         let result = at_point(&mut *model, params, free, u, alpha).and_then(|(_, mut at)| {
             if sp.label == "PD" {
+                // b holds (I - A)^-1.
+                refuse_pole(&sp.point.eigenvalues, &[((1.0, 0.0), FOLD_FLIP)], 1.0)?;
                 let b = map_flip_at(&mut at)?;
                 Ok((b, None, MAP_PD_NORMALIZATION, Vec::new()))
             } else {
