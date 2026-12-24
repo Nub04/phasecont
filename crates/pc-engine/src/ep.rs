@@ -323,7 +323,9 @@ fn newton_equilibrium(
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        let lu = match Lu::new(&jac, n) {
+        // The search keeps the plain pivot test: its rule for a singular Jacobian is
+        // stated on it (SPEC 8ai-2).
+        let lu = match Lu::new_unscaled(&jac, n) {
             Ok(lu) => lu,
             // See `equilibrium_degenerate` for the rule.
             Err(LinalgError::Singular)
