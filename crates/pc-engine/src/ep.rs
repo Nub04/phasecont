@@ -202,6 +202,10 @@ impl Problem for EpProblem<'_> {
         Ok(Some(a))
     }
 
+    fn may_stay_singular(&self) -> bool {
+        true
+    }
+
     fn sitting_sums(&self) -> bool {
         true
     }

@@ -136,6 +136,14 @@ pub trait Problem {
         Ok(false)
     }
 
+    /// Whether the Jacobian can stay singular along a whole branch, as with an equation
+    /// without a linear term. A sign change of `psi_BP` is then looked at again before it
+    /// is taken for a branch point.
+    #[doc(hidden)]
+    fn may_stay_singular(&self) -> bool {
+        false
+    }
+
     /// The mesh that the unknowns live on, stored with each point; empty for a problem
     /// without one.
     fn mesh(&self) -> Vec<f64> {

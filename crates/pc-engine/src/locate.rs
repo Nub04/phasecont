@@ -17,7 +17,7 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
-use crate::palc::{Corrected, correct, tangent_or_kernel};
+use crate::palc::{Corrected, correct, det_is_noise, tangent_or_kernel};
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
 use std::sync::atomic::AtomicBool;
@@ -534,6 +534,20 @@ fn detect_inner(
                 Score::Hopf(la, sitting),
             )
         };
+        // Where the Jacobian stays singular the sign of psi_BP is that of rounding.
+        if t == BP
+            && (opposite(a, b) || a == 0.0 || b == 0.0)
+            && p.may_stay_singular()
+            && det_is_noise(p, [pk, pk1], opts)?
+        {
+            scratch.push(
+                "the Jacobian stays singular to rounding on part of the branch, so no BP point \
+                 is reported there; look for an equation that does not depend on one of the \
+                 variables to first order"
+                    .into(),
+            );
+            continue;
+        }
         // The first point is the start of the run, so a zero there was not reported before.
         // Later, a zero at point k was reported by the step that reached it. A test that is
         // also zero at the second point, or undefined there, is not a crossing of zero: the

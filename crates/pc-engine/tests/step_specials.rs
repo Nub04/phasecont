@@ -137,6 +137,46 @@ fn a_conjugate_pair_wins_a_tie_with_pairs_that_are_not() {
 }
 
 #[test]
+fn a_zero_eigenvalue_for_every_parameter_gives_no_branch_point() {
+    // y' has no linear term, so the Jacobian at the origin has a zero row for every a.
+    let src = "par a=-2\n\
+         x'=0.15*x+1.6*y-1.88*x*y-x*x*x+a*x\n\
+         y'=-1.99*x*x+0.75*y*y-y*y*y\n\
+         done\n";
+    let u0 = [-5.6174159707393514e-11, -6.495137216167375e-11];
+    let b = flow(src, -2.0, Some(&u0), &[], &opts(-2.0, 2.0));
+    let bp: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "BP").collect();
+    assert!(bp.is_empty(), "{bp:?}");
+    let said = b
+        .warnings
+        .iter()
+        .filter(|w| w.contains("the Jacobian stays singular"))
+        .count();
+    assert_eq!(said, 1, "{:?}", b.warnings);
+}
+
+#[test]
+fn a_branch_point_stays_where_the_rows_differ_in_size_or_the_units_are_slow() {
+    // x = 0 and x = mu - 1 cross at mu = 1.
+    let stiff = "par mu=0\n\
+         x'=(mu-1.0)*x-x^2\n\
+         y'=-1e10*y\n\
+         done\n";
+    let slow = "par mu=0\n\
+         x'=1e-12*((mu-1.0)*x-x^2)\n\
+         y'=-1e-12*y\n\
+         done\n";
+    for (case, src) in [("stiff", stiff), ("slow", slow)] {
+        let b = flow(src, 0.0, None, &[], &opts(-0.1, 2.0));
+        let bp: Vec<_> = specials(&b).into_iter().filter(|s| s.0 == "BP").collect();
+        assert!(
+            bp.len() == 1 && (bp[0].1 - 1.0).abs() < 1e-6,
+            "{case}: {bp:?}"
+        );
+    }
+}
+
+#[test]
 fn an_oscillator_at_the_frequency_of_the_hopf_point_gives_no_point_elsewhere() {
     // u' = v + x, v' = -u has the frequency of the Hopf point at al = 0, where the two
     // pairs meet in a double root. Nothing else crosses the axis.

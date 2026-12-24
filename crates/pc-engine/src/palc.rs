@@ -182,6 +182,42 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
     })
 }
 
+/// How far x is moved, in units of what the corrector leaves open in it, to see whether the
+/// sign of `psi_BP` at a point says anything.
+const NOISE_REACH: f64 = 10.0;
+
+/// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
+/// least its own size when every x_j moves by `NOISE_REACH` times `tol_x`, or times the
+/// rounding floor of x_j where that is larger. So it is where the Jacobian stays singular
+/// along the branch, and not near a branch point, where the determinant passes through zero
+/// along the branch alone. Scaling an equation scales both determinants and changes nothing.
+pub(crate) fn det_is_noise(
+    p: &mut dyn Problem,
+    ends: [&Point; 2],
+    opts: &Options,
+) -> Result<bool, StopReason> {
+    for pt in ends {
+        let mut x: Vec<f64> = pt.u.clone();
+        x.push(pt.alpha);
+        let moved: Vec<f64> = x
+            .iter()
+            .map(|x| x + NOISE_REACH * opts.tol_x.max(FLOOR * x.abs()))
+            .collect();
+        let mut det = |x: &[f64]| match tangent(p, x, &pt.tangent) {
+            Ok((_, det)) => Ok(det),
+            Err(EngineError::Singular(_)) => Ok(0.0),
+            Err(e) => Err(classify(e)),
+        };
+        let (here, there) = (det(&x)?, det(&moved)?);
+        // Not noise also where a determinant is not finite.
+        let noise = here.abs() <= (there - here).abs();
+        if !noise {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Unit tangent at `x` from the bordered system with the given border. Returns the
 /// tangent and the determinant of the bordered matrix.
 fn tangent(p: &mut dyn Problem, x: &[f64], border: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
@@ -439,6 +475,9 @@ fn broken_step(
         }
     }
     if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
+        return Ok(false);
+    }
+    if p.may_stay_singular() && det_is_noise(p, [&points[k - 1], &points[k]], opts)? {
         return Ok(false);
     }
     p.false_branch_point(None, 2.0 * h, opts, cancel)
