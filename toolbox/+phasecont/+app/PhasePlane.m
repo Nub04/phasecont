@@ -6165,13 +6165,19 @@ classdef PhasePlane < handle
                 end
             end
             text = "";
+            one = "equilibrium";
+            many = "equilibria";
+            if app.Model.IsMap
+                one = "fixed point";
+                many = "fixed points";
+            end
             if isempty(pt) && numel(found) > 1
-                text = sprintf("There is no equilibrium in the window, and the box ten times as large holds %d equilibria. Widen the window, pick one in the Points list, then press Diagram.", numel(found));
+                text = sprintf("There is no %s in the window, and the box ten times as large holds %d %s. Widen the window, pick one in the Points list, then press Diagram.", one, numel(found), many);
             elseif isempty(pt) && isempty(app.AutoEquilibria)
-                text = "There is no equilibrium in the window to start the diagram from. " ...
+                text = "There is no " + one + " in the window to start the diagram from. " ...
                     + "Press Fit or widen the window, then press Diagram.";
             elseif isempty(pt)
-                text = "Pick the equilibrium to start from in the Points list, then press Diagram.";
+                text = "Pick the " + one + " to start from in the Points list, then press Diagram.";
             elseif value < bounds(1) || value > bounds(2)
                 text = sprintf("%s = %.6g is outside the range from %.6g to %.6g. Widen the range, then press Diagram.", ...
                     name, value, bounds);

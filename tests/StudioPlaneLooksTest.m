@@ -546,5 +546,24 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             drawnow;
             testCase.verifyWordsInside(p, "zoomed");
         end
+
+        function theDiagramTextsOfAMapSayFixedPoint(testCase)
+            [~, p] = testCase.open("par c=1" + newline + "x(t+1)=x^2+c" + newline + "y(t+1)=0.5*y" ...
+                + newline + "done" + newline);
+            p.diagramFrom("c", [0 2]);
+            testCase.verifyEqual(p.Status, "There is no fixed point in the window to start the " ...
+                + "diagram from. Press Fit or widen the window, then press Diagram.");
+            [~, p] = testCase.open("par c=-6" + newline + "x(t+1)=x^2+c" + newline + "y(t+1)=0.5*y" ...
+                + newline + "done" + newline);
+            p.setWindow([-1 1 -1 1]);
+            p.diagramFrom("c", [-7 0]);
+            testCase.verifyEqual(p.Status, "There is no fixed point in the window, and the box ten " ...
+                + "times as large holds 2 fixed points. Widen the window, pick one in the Points " ...
+                + "list, then press Diagram.");
+            p.setWindow([-4 4 -1 1]);
+            p.diagramFrom("c", [-7 0]);
+            testCase.verifyEqual(p.Status, ...
+                "Pick the fixed point to start from in the Points list, then press Diagram.");
+        end
     end
 end
