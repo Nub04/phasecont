@@ -13,7 +13,7 @@
 //! PRJCTN. The bases themselves come from the matrix sign function in `pc-linalg`, not
 //! from the Schur form HomCont uses.
 
-use super::continuation::Scaled;
+use super::continuation::{Scaled, constant_orbit};
 use super::curve::{CycleCurveStart, run_curve};
 use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_adjoint};
 use super::mesh;
@@ -404,15 +404,10 @@ impl<'a> HomProblem<'a> {
                 n - ns
             )));
         }
-        let flat = 1e-8 * (1.0 + x0.iter().fold(0.0_f64, |m, v| m.max(v.abs())));
-        if setup
-            .profile
-            .chunks_exact(n)
-            .all(|u| u.iter().zip(&x0).all(|(a, b)| (a - b).abs() <= flat))
-        {
+        if constant_orbit(&setup.profile, n) {
             return Err(bad(
-                "the start orbit does not leave the saddle: all its points are at the \
-                 equilibrium; give an orbit that leaves it and comes back"
+                "the start orbit does not leave the saddle: all its points are the same; \
+                 give an orbit that leaves the equilibrium and comes back"
                     .into(),
             ));
         }

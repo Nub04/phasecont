@@ -232,8 +232,20 @@ fn first_orbit<'a>(
     })
 }
 
-/// Below this size, relative to 1 plus the largest state, an orbit does not move.
+/// Below this size, relative to 1 plus the largest state, the first step off a Hopf point
+/// is lost in the rounding of the equilibrium.
 const FLAT: f64 = 1e-8;
+
+/// Whether all points of `profile`, `n` states each, are the same to rounding, relative to
+/// the largest entry, so that the answer does not depend on the units of the states. No
+/// solve can start from such an orbit: the phase condition has no derivative to hold on to.
+pub(crate) fn constant_orbit(profile: &[f64], n: usize) -> bool {
+    let tol = 1e-12 * profile.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    n > 0
+        && profile
+            .chunks_exact(n)
+            .all(|row| row.iter().zip(profile).all(|(a, b)| (a - b).abs() <= tol))
+}
 
 /// Puts an error of the first orbit into the words of the start, where they are known.
 fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) -> EngineError {
@@ -248,14 +260,7 @@ fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) ->
     match start {
         CycleStart::Orbit(s) => {
             let n = s.profile.len() / (s.ntst * s.ncol + 1).max(1);
-            let flat = FLAT * (1.0 + largest(&s.profile));
-            if n > 0
-                && s.profile.chunks_exact(n).all(|row| {
-                    row.iter()
-                        .zip(&s.profile)
-                        .all(|(a, b)| (a - b).abs() <= flat)
-                })
-            {
+            if constant_orbit(&s.profile, n) {
                 return EngineError::BadProblem(
                     "the start orbit does not oscillate: all its points are the same, so it \
                      is no cycle; give an orbit of one period"
@@ -264,7 +269,8 @@ fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) ->
             }
         }
         CycleStart::Hopf(h) => {
-            if opts.h0 < FLAT * (1.0 + largest(&h.u0)) {
+            // The default H0 is never blamed, whatever the size of the states.
+            if opts.h0 < Options::default().h0 && opts.h0 < FLAT * (1.0 + largest(&h.u0)) {
                 return EngineError::BadProblem(format!(
                     "the first step H0 = {:e} is too small: the first orbit cannot be told \
                      apart from the equilibrium; raise H0",

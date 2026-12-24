@@ -482,3 +482,68 @@ fn a_tiny_delay_is_not_called_nan() {
         assert!(!t.contains("NaN") && !t.contains("delay time is"), "{t}");
     }
 }
+
+// ---- small units ----
+
+/// The start texts do not depend on the units of the states: an orbit of amplitude 1e-9
+/// moves, however small its numbers are.
+#[test]
+fn a_small_cycle_guess_is_not_called_constant() {
+    let src = "par a=1e-9, b=3, s=1e18\nx'=a-(b+1)*x+s*x^2*y\ny'=b*x-s*x^2*y\ndone\n";
+    let mut m = from_text(src);
+    let (ntst, ncol) = (20, 4);
+    let mut profile = Vec::new();
+    for i in 0..=ntst * ncol {
+        let t = 2.0 * PI * i as f64 / (ntst * ncol) as f64;
+        profile.extend([1e-9 + 1e-9 * t.cos(), 3e-9 + 1e-9 * t.sin()]);
+    }
+    let setup = CycleSetup {
+        params: vec![1e-9, 3.0, 1e18],
+        free: 1,
+        ntst,
+        ncol,
+        profile,
+        period: 6.0,
+    };
+    let r = continue_cycle(
+        m.as_mut(),
+        &CycleStart::Orbit(setup),
+        &Options::default(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    let t = text(r);
+    assert!(!t.contains("does not oscillate"), "{t}");
+}
+
+#[test]
+fn a_small_homoclinic_guess_is_not_called_flat() {
+    let mut m = from_text("par p=0, q=0\nx'=x+p*x*x\ny'=-2*y+q\ndone\n");
+    let mut orbit = Vec::new();
+    for i in 0..=30 {
+        let t = 2.0 * PI * i as f64 / 30.0;
+        orbit.extend([1e-9 * (1.0 - t.cos()), 1e-9 * t.sin()]);
+    }
+    let start = HomStart {
+        free: [0, 1],
+        params: vec![0.0, 0.0],
+        kind: HomStartKind::Orbit,
+        orbit,
+        period: 20.0,
+        mesh: None,
+        ntst: 10,
+        ncol: 3,
+        inclination_flips: false,
+    };
+    let r = continue_hom_curve(
+        m.as_mut(),
+        &start,
+        &Options::default(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    if let Err(e) = r {
+        let t = e.to_string();
+        assert!(!t.contains("does not leave the saddle"), "{t}");
+    }
+}
