@@ -1969,7 +1969,10 @@ classdef RunPanel < handle
             advice = unique(advice(advice ~= ""), "stable");
             text = strjoin([text, reshape(advice, 1, [])], " ");
             for w = unique(warnings, "stable").'
-                text = text + " Warning: " + w + ".";
+                text = text + " Warning: " + w;
+                if ~endsWith(w, ".")
+                    text = text + ".";
+                end
             end
             why = strings(1, 0);
             for k = 1:numel(br)
