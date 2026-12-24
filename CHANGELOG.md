@@ -48,7 +48,8 @@ Sessions saved by 1.1.0 and earlier open. Replay uses the settings each run was 
 - Import of MATLAB functions and SBML. `zeros(size(x))`, captured function handles, `dx(1) = ...` after `dx = x`, names such as `x1` and SBML species reference ids are accepted. A relative SBML file name is read from the current folder only. A joined vector in an imported function may hold at most 1048576 elements.
 - Sessions. A file with a byte order mark loads, and a save writes a new file and then renames it over the old one.
 - Memory and time. Models and runs that do not fit in memory give an error, or run without compiling, instead of ending MATLAB. Long recursive evaluations can be cancelled. A loaded `phasecont.Run` no longer frees the handle of another object.
-- Command line. `pc-cli` reports the warnings of each branch and refuses huge counts. `pc-cli session replay` also compares labels and stop reasons, and fails on a session with no runs.
+- Ensembles and GPU. Member and point counts too large for memory are refused, and so is single precision that cannot hold the times.
+- Command line. `pc-cli` reports the warnings of each branch, reads JSON with a byte order mark, warns about a key given twice and refuses huge counts. `pc-cli session replay` also compares labels and stop reasons, and fails on a session with no runs.
 - VS Code. Hover and go to definition on function arguments and array names, a fast outline of large files, and no leftover servers after a restart.
 - Security. A `.mat` file made by somebody else could run code when a saved PhaseCont model, run or window object in it was loaded, and could delete a file or a folder when that object was cleared. 1.1.1 refuses such objects.
 
