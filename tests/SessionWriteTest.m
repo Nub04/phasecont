@@ -58,6 +58,47 @@ classdef SessionWriteTest < matlab.unittest.TestCase
             testCase.verifyOnly(folder, "a.pcsession.json");
         end
 
+        function aSaveKeepsTheRightsOfTheFile(testCase)
+            % A file that only its owner may read stays so. The saved file
+            % is a new one, which would get the rights of any new file.
+            [s, folder] = testCase.session();
+            file = fullfile(folder, "a.pcsession.json");
+            save(s, file);
+            if ispc
+                % Without the rights of the first other account in the list.
+                testCase.assumeTrue(usejava("jvm"));
+                path = java.io.File(char(file)).toPath();
+                options = javaArray('java.nio.file.LinkOption', 0);
+                list = @() java.nio.file.Files.getAttribute(path, "acl:acl", options);
+                rights = java.util.ArrayList(list());
+                owner = java.nio.file.Files.getOwner(path, options);
+                k = 0;
+                while k < rights.size() && rights.get(k).principal().equals(owner)
+                    k = k + 1;
+                end
+                testCase.assumeLessThan(k, rights.size(), "only the owner has rights");
+                rights.remove(rights.get(k));
+                java.nio.file.Files.setAttribute(path, "acl:acl", rights, options);
+                old = list();
+                save(s, file);
+                testCase.verifyTrue(old.equals(list()));
+            else
+                names = ["GroupRead" "GroupWrite" "OtherRead" "OtherWrite"];
+                p = filePermissions(file);
+                for name = names
+                    p.(name) = false;
+                end
+                save(s, file);
+                p = filePermissions(file);
+                testCase.verifyTrue(p.Readable && p.Writable);
+                for name = names
+                    testCase.verifyFalse(p.(name), name);
+                end
+            end
+            testCase.verifyNumElements(phasecont.Session.load(file).Items, 1);
+            testCase.verifyOnly(folder, "a.pcsession.json");
+        end
+
         function aGoodSaveLeavesOneFile(testCase)
             [s, folder] = testCase.session();
             file = fullfile(folder, "a.pcsession.json");

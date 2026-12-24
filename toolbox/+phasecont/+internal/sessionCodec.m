@@ -203,10 +203,11 @@ classdef sessionCodec
         function replaceFile(file, bytes, writer)
             % Make BYTES the content of FILE. The bytes go to a new file in
             % the same folder, which takes the name of FILE only when all of
-            % them are on disk, so a failed write leaves FILE as it was. A
-            % link stays a link: the file it points to is replaced. WRITER
-            % is fwrite; a test passes another. Every error is
-            % phasecont:session:badFile with the reason.
+            % them are on disk, so a failed write leaves FILE as it was. The
+            % new file has the access rights of the old one. A link stays a
+            % link: the file it points to is replaced. WRITER is fwrite; a
+            % test passes another. Every error is phasecont:session:badFile
+            % with the reason.
             arguments
                 file (1,1) string
                 bytes uint8
@@ -240,6 +241,10 @@ classdef sessionCodec
                 sessionCodec.cannotWrite(file, why);
             end
             try
+                if isfile(target)
+                    % Before the bytes, so that nobody new can read them.
+                    keepRights(target, part);
+                end
                 count = writer(fid, bytes, "uint8");
                 closed = fclose(fid);
                 fid = -1;
@@ -249,7 +254,7 @@ classdef sessionCodec
                     sessionCodec.cannotWrite(file, ...
                         "not all bytes could be written; is the disk full?");
                 end
-                [moved, why] = movefile(part, target);
+                [moved, why] = takeName(part, target);
                 if ~moved
                     sessionCodec.cannotWrite(file, why);
                 end
@@ -977,4 +982,39 @@ classdef sessionCodec
             end
         end
     end
+end
+
+function keepRights(old, new)
+% Give the file NEW the permission bits of the file OLD. Windows has none: there
+% takeName keeps the access list.
+if ispc
+    return
+end
+try
+    from = filePermissions(old);
+    to = filePermissions(new);
+    for name = ["GroupRead" "GroupWrite" "GroupExecute" "OtherRead" ...
+            "OtherWrite" "OtherExecute" "UserExecute"]
+        to.(name) = from.(name);
+    end
+catch
+    % A file system without them: NEW keeps the bits of any new file.
+end
+end
+
+function [done, why] = takeName(part, target)
+% Give the file PART the name TARGET, which may be taken. On Windows
+% File.Replace leaves the access list of the replaced file as it was. A share
+% may not support it; there movefile replaces the file without its list.
+if ispc && isfile(target)
+    try
+        System.IO.File.Replace(phasecont.internal.absolutePath(part), ...
+            phasecont.internal.absolutePath(target), []);
+        done = true;
+        why = '';
+        return
+    catch
+    end
+end
+[done, why] = movefile(part, target);
 end
