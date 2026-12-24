@@ -351,5 +351,14 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             r = phasecont.closedOrbitChecks(m, Region = [-2 2 -2 2], Grid = [41 41], Dulac = "1");
             testCase.verifyEqual(r.Dulac.Verdict, "inconclusive", r.Dulac.Reason);
         end
+
+        function aClickOnAMapWithoutNNamesTheBox(testCase)
+            [st, p] = testCase.open(testCase.Henon);
+            testCase.press(p, "normal");
+            testCase.verifyEqual(p.Status, "Enter the number of iterates N first.");
+            b = testCase.one(st, "pc-run-initial");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyEqual(p.Status, "Enter the number of iterates N first.");
+        end
     end
 end

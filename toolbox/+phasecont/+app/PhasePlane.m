@@ -2690,6 +2690,10 @@ classdef PhasePlane < handle
         function report(app, err)
             % Show an error from a callback.
             text = phasecont.app.RunPanel.plainError(err);
+            if err.identifier == "phasecont:app:missingTime" && app.Model.IsMap
+                % A click needs N, and nothing on the screen is named @ total.
+                text = "Enter the number of iterates N first.";
+            end
             if contains(string(err.message), "singular matrix") && app.notIsolated()
                 text = "The equilibria are not isolated, so a search from a click cannot" ...
                     + " settle on one: pick one in the Points list.";
