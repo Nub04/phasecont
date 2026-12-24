@@ -10,10 +10,16 @@ use crate::num::format_significant;
 use crate::{PGFPLOTS_COMPAT, Rendered, standalone_document, take_standalone};
 use serde_json::Value;
 
-/// Above this many points, all series together, the file says that pdflatex may run out of memory.
-/// Measured 2026-12-24 with TeX Live and 6 digits: 19000 points compile and 20000 do not; with 17
-/// digits 19000 do not. MiKTeX was not measured.
-const PDFLATEX_POINTS: usize = 16_000;
+/// pdflatex stops with "TeX capacity exceeded" when a picture holds too much data. The memory a
+/// point takes grows with the length of its two numbers as written, so the file says that
+/// pdflatex may run out of memory when `points * WORDS_PER_POINT + characters * WORDS_PER_CHAR`,
+/// all series together, is above `PDFLATEX_WORDS`. Measured 2026-12-24 with TeX Live (main memory
+/// 6000000 words): 24000 points of short numbers, 12000 of numbers with 17 digits and 11000 of
+/// those with three-digit exponents do not compile; 22000, 16000 of 6 digits with three-digit
+/// exponents and 10000 of the longest ones do. MiKTeX was not measured.
+const PDFLATEX_WORDS: usize = 4_400_000;
+const WORDS_PER_POINT: usize = 180;
+const WORDS_PER_CHAR: usize = 6;
 
 struct Series {
     name: Option<String>,
@@ -93,11 +99,8 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
         ));
     }
     let points: usize = series.iter().map(|s| s.x.len()).sum();
-    if points > PDFLATEX_POINTS {
-        body.push_str(&format!(
-            "% {points} points: above about {PDFLATEX_POINTS} pdflatex can run out of memory; compile with lualatex.\n"
-        ));
-    }
+    let note_at = body.len();
+    let mut chars = 0usize;
     body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n");
     body.push_str(&format!("  xlabel={{{}}},\n", label(&xlabel)));
     body.push_str(&format!("  ylabel={{{}}},\n", label(&ylabel)));
@@ -123,19 +126,31 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             body.push_str(&format!(" table[x=x, y=y] {{{file}}};\n"));
             let mut content = String::from("x y\n");
             for (x, y) in s.x.iter().zip(&s.y) {
-                content.push_str(&format!("{} {}\n", fmt(*x), fmt(*y)));
+                let (x, y) = (fmt(*x), fmt(*y));
+                chars += x.len() + y.len();
+                content.push_str(&format!("{x} {y}\n"));
             }
             data_files.push((file, content));
         } else {
             body.push_str(" coordinates {\n");
             for (x, y) in s.x.iter().zip(&s.y) {
-                body.push_str(&format!("  ({},{})\n", fmt(*x), fmt(*y)));
+                let (x, y) = (fmt(*x), fmt(*y));
+                chars += x.len() + y.len();
+                body.push_str(&format!("  ({x},{y})\n"));
             }
             body.push_str("};\n");
         }
         if let Some(name) = &s.name {
             body.push_str(&format!("\\addlegendentry{{{}}}\n", label(name)));
         }
+    }
+    if points * WORDS_PER_POINT + chars * WORDS_PER_CHAR > PDFLATEX_WORDS {
+        body.insert_str(
+            note_at,
+            &format!(
+                "% {points} points: pdflatex can run out of memory on a figure with this much data; compile with lualatex.\n"
+            ),
+        );
     }
     for m in &marks {
         let (x, y) = (fmt(m.x), fmt(m.y));
