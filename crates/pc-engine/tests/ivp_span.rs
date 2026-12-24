@@ -42,11 +42,18 @@ fn stop_of(src: &'static str, t0: f64, t1: f64, tol: f64) -> (StopReason, usize)
 #[test]
 fn a_span_that_overflows_ends_at_once() {
     for (t0, t1) in [(-1e308, 1e308), (1e308, -1e308)] {
-        // Tolerances this small make the starting step overflow too. 1.1.0 ended this run
-        // with the NaN of its probe.
+        // A tolerance this small over so slow a rate makes the starting step infinite, and
+        // the probe there gives NaN.
+        assert_eq!(
+            stop_of("x'=-1e-150*x\ninit x=1\ndone\n", t0, t1, 1e-300),
+            (StopReason::Error(EngineError::NotFinite("F".into())), 1),
+            "[{t0}, {t1}]"
+        );
+        // Here the squares of the starting step overflow. The step is found and is too
+        // small for a time of 1e308.
         assert_eq!(
             stop_of("x'=-x\ninit x=1\ndone\n", t0, t1, 1e-300),
-            (StopReason::Error(EngineError::NotFinite("F".into())), 1),
+            (StopReason::StepTooSmall, 1),
             "[{t0}, {t1}]"
         );
         // With ordinary tolerances the run ended this way before, and still does.

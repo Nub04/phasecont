@@ -171,6 +171,20 @@ fn step(
     Ok((sum / n as f64).sqrt())
 }
 
+/// The Euclidean norm of `term(0..n)` with every term divided by the largest one, for a sum
+/// of squares that overflows. An infinite term gives infinity.
+fn scaled_norm(n: usize, term: impl Fn(usize) -> f64) -> f64 {
+    let m = (0..n).fold(0.0, |m: f64, i| m.max(term(i).abs()));
+    if !m.is_finite() {
+        return m;
+    }
+    let sum = (0..n).fold(0.0, |sum, i| {
+        let w = term(i) / m;
+        sum + w * w
+    });
+    m * sum.sqrt()
+}
+
 /// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
 /// gives NaN or infinity is a trial evaluation like a stage of a step: it is repeated, first
 /// with the step cut to end at `tend` when it reaches past it, then a fifth as long each time
@@ -186,8 +200,23 @@ fn initial_step(
     let sk: Vec<f64> = y.iter().map(|v| atol + rtol * v.abs()).collect();
     let dnf: f64 = (0..n).map(|i| (f0[i] / sk[i]).powi(2)).sum();
     let dny: f64 = (0..n).map(|i| (y[i] / sk[i]).powi(2)).sum();
+    // A norm whose sum of squares overflows is taken again with `scaled_norm`, as in the
+    // ensemble; every other norm keeps its bits.
+    let big = dnf == f64::INFINITY;
+    let root_dnf = if big {
+        scaled_norm(n, |i| f0[i] / sk[i])
+    } else {
+        dnf.sqrt()
+    };
     let h = if dnf <= 1e-10 || dny <= 1e-10 {
         1e-6
+    } else if big {
+        let root_dny = if dny == f64::INFINITY {
+            scaled_norm(n, |i| y[i] / sk[i])
+        } else {
+            dny.sqrt()
+        };
+        root_dny / root_dnf * 0.01
     } else {
         (dny / dnf).sqrt() * 0.01
     };
@@ -218,12 +247,14 @@ fn initial_step(
             y1[i] = y[i] + h * f0[i];
         }
     }
-    let der2 = (0..n)
-        .map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2))
-        .sum::<f64>()
-        .sqrt()
-        / h.abs();
-    let der12 = der2.abs().max(dnf.sqrt());
+    let s2: f64 = (0..n).map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2)).sum();
+    let root_s2 = if s2 == f64::INFINITY {
+        scaled_norm(n, |i| (f1[i] - f0[i]) / sk[i])
+    } else {
+        s2.sqrt()
+    };
+    let der2 = root_s2 / h.abs();
+    let der12 = der2.abs().max(root_dnf);
     let h1 = if der12 <= 1e-15 {
         (1e-6_f64).max(h.abs() * 1e-3)
     } else {
