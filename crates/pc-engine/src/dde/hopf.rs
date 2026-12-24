@@ -567,8 +567,9 @@ const NOISE: f64 = 64.0;
 
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
 /// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
-/// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of the
-/// first block are divided by `r` and the last row is `c.(b r) = 0`. For `S = 1`, which is
+/// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of
+/// `R(kappa) a - kappa S(kappa) b` are divided by `r` and the last row is `c.(b r) = 0`. For
+/// `S = 1`, which is
 /// every start with `kappa` below `KAPPA_SCALE_MIN`, every number is that of
 /// `HopfProblem`.
 struct ScaledHopf<'a, 'm> {
