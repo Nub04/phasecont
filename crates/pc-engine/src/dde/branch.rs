@@ -134,6 +134,20 @@ fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
 }
 
+/// Candidates with `Re > 0` that did not refine: while there is one, the set does not say how
+/// many roots are unstable.
+fn open(set: &RootSet) -> usize {
+    set.unrefined.iter().filter(|r| r.0 > 0.0).count()
+}
+
+/// What the counts of the points of a branch say when they are not all known.
+#[derive(Default)]
+struct Unknown {
+    /// Points with a candidate of positive real part: how many, and the first.
+    open: usize,
+    first_open: Option<usize>,
+}
+
 /// The root with the smallest positive real part.
 fn leading_positive(set: &RootSet) -> Option<CharRoot> {
     set.roots
@@ -203,6 +217,23 @@ impl Ctx<'_> {
             Corrected::Stop(StopReason::Error(e)) => Err(e),
             Corrected::Stop(_) => Ok(None),
         }
+    }
+
+    /// The count of point `i` and whether it is known. The candidates of positive real part
+    /// are counted with the roots, so that a state that may be unstable is not reported as
+    /// stable.
+    fn point_count(
+        &self,
+        set: &RootSet,
+        i: usize,
+        unknown: &mut Unknown,
+    ) -> Result<(usize, bool), EngineError> {
+        let candidates = open(set);
+        if candidates > 0 {
+            unknown.open += 1;
+            unknown.first_open.get_or_insert(i);
+        }
+        Ok((count(set) + candidates, candidates == 0))
     }
 
     fn check_cancel(&self) -> Result<(), EngineError> {
@@ -299,11 +330,18 @@ pub fn continue_equilibrium(
             x
         })
         .collect();
+    let mut unknown = Unknown::default();
     let mut counts = Vec::with_capacity(states.len());
-    counts.push(count(&first));
-    for (i, x) in states.iter().enumerate().skip(1) {
+    let mut known = Vec::with_capacity(states.len());
+    for (i, x) in states.iter().enumerate() {
         ctx.check_cancel()?;
-        counts.push(count(&ctx.roots_at(x, &format!("point {i}"))?));
+        let set = match i {
+            0 => first.clone(),
+            _ => ctx.roots_at(x, &format!("point {i}"))?,
+        };
+        let (unstable, sure) = ctx.point_count(&set, i, &mut unknown)?;
+        counts.push(unstable);
+        known.push(sure);
     }
 
     // (step, distance from the start of the step, special)
@@ -343,7 +381,8 @@ pub fn continue_equilibrium(
 
     for k in 0..states.len().saturating_sub(1) {
         let (n0, n1) = (counts[k], counts[k + 1]);
-        if n0 == n1 {
+        // No crossing is bracketed from a count that is not known.
+        if n0 == n1 || !(known[k] && known[k + 1]) {
             continue;
         }
         ctx.check_cancel()?;
@@ -414,6 +453,14 @@ pub fn continue_equilibrium(
                 continue;
             };
             let set = ctx.roots_at(&x_end, "a classification point")?;
+            if open(&set) > 0 {
+                warnings.push(format!(
+                    "a root with a positive real part did not converge at a crossing between \
+                     points {k} and {}, so no Hopf point is reported for it",
+                    k + 1
+                ));
+                continue;
+            }
             let lead = leading_positive(&set);
             let floor = ctx.omega_floor(&x_end)?;
             match lead {
@@ -447,6 +494,14 @@ pub fn continue_equilibrium(
                 k + 1
             ));
         }
+    }
+    if let Some(i) = unknown.first_open {
+        warnings.push(format!(
+            "at {} points a root with a positive real part did not converge (first: point \
+             {i}): the count of unstable roots includes it and no Hopf point is reported next \
+             to these points",
+            unknown.open
+        ));
     }
     if ctx.unrefined > 0 {
         warnings.push(format!(

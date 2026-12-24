@@ -4,9 +4,10 @@
 //! characteristic equation with a normalized null vector refines them, and the result is
 //! kept only when the scaled residual is small.
 
+use super::balance::{BADLY_SCALED, scaled_copy};
 use super::nodes::Nodes;
 use crate::error::EngineError;
-use pc_linalg::{Lu, eigenvalues};
+use pc_linalg::{LinalgError, Lu, eigenvalues};
 use std::ops::{Add, Mul, Neg, Sub};
 
 /// Largest `d (n + 1)`, the order of the pseudospectral matrix.
@@ -310,20 +311,22 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
 }
 
 /// One Newton run of [`refine`]: the last iterate, its scaled residual and whether a step
-/// met the step tolerance.
+/// met the step tolerance. `None` when no start vector can be computed or an iterate is not
+/// finite. A Jacobian that cannot be factored ends the iteration, and the residual then
+/// decides.
 fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
     // Start vector: two steps of inverse iteration at a shifted eigenvalue.
     let shifted = C::new(start.re + SHIFT * (1.0 + start.abs()), start.im);
-    let lu = Lu::new(&embed(&delta(p, shifted).0, d), 2 * d).ok()?;
+    let factor = Factor::new(&embed(&delta(p, shifted).0, d), 2 * d)?;
     let mut v: Vec<C> = (0..d)
         .map(|i| C::new(1.0 + i as f64 / (d as f64 + 1.0), 0.0))
         .collect();
     for _ in 0..2 {
         let mut rhs: Vec<f64> = v.iter().map(|z| z.re).collect();
         rhs.extend(v.iter().map(|z| z.im));
-        lu.solve(&mut rhs).ok()?;
+        factor.solve(&mut rhs)?;
         v = (0..d).map(|i| C::new(rhs[i], rhs[d + i])).collect();
         let nrm = norm2(&v);
         if !nrm.is_finite() || nrm == 0.0 {
@@ -359,7 +362,12 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         rhs.push(-(chv.re - 1.0));
         rhs.extend(dv.iter().map(|z| -z.im));
         rhs.push(-chv.im);
-        Lu::new(&embed(&j, k), 2 * k).ok()?.solve(&mut rhs).ok()?;
+        if Factor::new(&embed(&j, k), 2 * k)
+            .and_then(|f| f.solve(&mut rhs))
+            .is_none()
+        {
+            break;
+        }
         for i in 0..d {
             v[i] = v[i] + C::new(rhs[i], rhs[k + i]);
         }
@@ -384,20 +392,107 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
     Some((lam, rho, settled))
 }
 
+/// A factorization of a real square matrix for one Newton or inverse iteration step. These
+/// matrices are close to singular on purpose, so a matrix that `Lu` calls singular is
+/// factored again by an elimination that refuses only a pivot that is exactly 0.
+enum Factor {
+    Lu(Lu),
+    Near(NearLu),
+}
+
+impl Factor {
+    /// `a` is `n` by `n`, column-major.
+    fn new(a: &[f64], n: usize) -> Option<Factor> {
+        match Lu::new(a, n) {
+            Ok(lu) => Some(Factor::Lu(lu)),
+            Err(LinalgError::Singular) => NearLu::new(a, n).map(Factor::Near),
+            Err(_) => None,
+        }
+    }
+
+    /// Overwrites `b` with the solution; `None` when it is not finite.
+    fn solve(&self, b: &mut [f64]) -> Option<()> {
+        match self {
+            Factor::Lu(lu) => lu.solve(b).ok()?,
+            Factor::Near(lu) => lu.solve(b),
+        }
+        b.iter().all(|v| v.is_finite()).then_some(())
+    }
+}
+
+/// Gaussian elimination with partial pivoting, column-major.
+struct NearLu {
+    n: usize,
+    a: Vec<f64>,
+    /// Row exchanged with row `k` at step `k`.
+    swaps: Vec<usize>,
+}
+
+impl NearLu {
+    /// `None` when a pivot is 0 or not finite.
+    fn new(a: &[f64], n: usize) -> Option<NearLu> {
+        let mut a = a.to_vec();
+        let mut swaps = Vec::with_capacity(n);
+        for k in 0..n {
+            let p = (k..n).max_by(|&i, &j| a[i + n * k].abs().total_cmp(&a[j + n * k].abs()))?;
+            swaps.push(p);
+            for c in 0..n {
+                a.swap(k + n * c, p + n * c);
+            }
+            let pivot = a[k + n * k];
+            if pivot == 0.0 || !pivot.is_finite() {
+                return None;
+            }
+            for i in k + 1..n {
+                a[i + n * k] /= pivot;
+            }
+            for c in k + 1..n {
+                let top = a[k + n * c];
+                for i in k + 1..n {
+                    a[i + n * c] -= a[i + n * k] * top;
+                }
+            }
+        }
+        Some(NearLu { n, a, swaps })
+    }
+
+    fn solve(&self, b: &mut [f64]) {
+        let n = self.n;
+        for (k, &p) in self.swaps.iter().enumerate() {
+            b.swap(k, p);
+        }
+        for k in 0..n {
+            for i in k + 1..n {
+                b[i] -= self.a[i + n * k] * b[k];
+            }
+        }
+        for k in (0..n).rev() {
+            b[k] /= self.a[k + n * k];
+            for i in 0..k {
+                b[i] -= self.a[i + n * k] * b[k];
+            }
+        }
+    }
+}
+
+/// The Frobenius norms of `A_0` and of every `A_j`.
+fn frobenius_norms(p: &LinearDde) -> (f64, Vec<f64>) {
+    (
+        frobenius(&p.a0),
+        p.delays.iter().map(|(_, a)| frobenius(a)).collect(),
+    )
+}
+
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let order = validate(p, o)?;
+    // The roots of D^-1 A D are those of A.
+    let scaled = scaled_copy(p, BADLY_SCALED);
+    let p = scaled.as_ref().map_or(p, |(p, _)| p);
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
+    let norms = frobenius_norms(p);
     let nodes = Nodes::chebyshev(o.n, tau_max);
-    let a = assemble(p, &nodes, o.n);
-    let ev = eigenvalues(&a, order)?;
-    let norms = (
-        frobenius(&p.a0),
-        p.delays
-            .iter()
-            .map(|(_, a)| frobenius(a))
-            .collect::<Vec<_>>(),
-    );
+    let ev = eigenvalues(&assemble(p, &nodes, o.n), order)?;
     let slack = START_SLACK * (1.0 + o.re_min.abs());
     let mut found: Vec<(C, f64)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();

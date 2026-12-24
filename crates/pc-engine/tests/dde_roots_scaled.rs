@@ -1,0 +1,87 @@
+//! Characteristic roots when the states or the unit of time differ widely in size, and
+//! multiple roots (SPEC section 8c).
+
+// Test references may use the std functions; see clippy.toml.
+#![allow(clippy::disallowed_methods)]
+
+use pc_engine::{LinearDde, RootOptions, RootSet, characteristic_roots};
+
+fn dde(dim: usize, a0: &[f64], delays: &[(f64, &[f64])]) -> LinearDde {
+    LinearDde {
+        dim,
+        a0: a0.to_vec(),
+        delays: delays.iter().map(|(t, a)| (*t, a.to_vec())).collect(),
+    }
+}
+
+fn run(p: &LinearDde, n: usize, re_min: f64) -> RootSet {
+    characteristic_roots(p, &RootOptions { n, re_min }).unwrap()
+}
+
+fn unstable(s: &RootSet) -> usize {
+    s.roots.iter().filter(|r| r.re > 0.0).count()
+}
+
+/// Every root of `got` is within `tol (1 + |root|)` of one of `want`, after the division by
+/// `unit`, and the two have the same number.
+fn same(got: &RootSet, unit: f64, want: &[(f64, f64)], tol: f64, what: &str) {
+    assert!(got.unrefined.is_empty(), "{what}: {:?}", got.unrefined);
+    let mut left = want.to_vec();
+    for r in &got.roots {
+        let z = (r.re / unit, r.im / unit);
+        let at = left
+            .iter()
+            .position(|w| (w.0 - z.0).hypot(w.1 - z.1) <= tol * (1.0 + w.0.hypot(w.1)))
+            .unwrap_or_else(|| panic!("{what}: root {z:?} is not in {want:?}"));
+        left.swap_remove(at);
+    }
+    assert!(left.is_empty(), "{what}: missing {left:?}");
+}
+
+fn roots_of(s: &RootSet) -> Vec<(f64, f64)> {
+    s.roots.iter().map(|r| (r.re, r.im)).collect()
+}
+
+/// `y' = k x - y`, `x' = -a x(t - 1)`: the roots are those of `lambda = -a exp(-lambda)`
+/// and `-1`, for every `k`.
+fn one_way(k: f64, a: f64) -> LinearDde {
+    dde(2, &[0.0, 0.0, k, -1.0], &[(1.0, &[-a, 0.0, 0.0, 0.0])])
+}
+
+#[test]
+fn a_large_one_way_coupling_keeps_every_root() {
+    for a in [1.0, 3.0] {
+        let want = run(&one_way(1.0, a), 30, -2.0);
+        assert!(want.unrefined.is_empty());
+        for k in [1e3, 1e4, 2e4, 1e5, 1e6, 1e9] {
+            let got = run(&one_way(k, a), 30, -2.0);
+            same(
+                &got,
+                1.0,
+                &roots_of(&want),
+                1e-10,
+                &format!("a {a}, k {k:e}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn states_of_very_different_size_keep_the_unstable_pair() {
+    // x' = -x - K a y(t - 1), y' = x / K: det Delta = l^2 + l + a exp(-l) for every K. The
+    // pair below is from Newton's method on that equation, in an independent program.
+    let want = [
+        (0.343_634_628_684_3, 1.151_955_950_680_4),
+        (0.343_634_628_684_3, -1.151_955_950_680_4),
+    ];
+    for k in [1.0, 1e3, 5e3, 1e4, 1e5, 1e6, 1e9, 1e-9] {
+        let p = dde(
+            2,
+            &[-1.0, 0.0, 1.0 / k, 0.0],
+            &[(1.0, &[0.0, -3.0 * k, 0.0, 0.0])],
+        );
+        let got = run(&p, 30, -0.1);
+        same(&got, 1.0, &want, 1e-9, &format!("K {k:e}"));
+        assert_eq!(unstable(&got), 2, "K {k:e}");
+    }
+}
