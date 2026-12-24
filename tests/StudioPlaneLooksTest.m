@@ -323,5 +323,25 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
                 testCase.verifyEqual(strtrim(string(word.String)), want(k));
             end
         end
+
+        function aLineOfEquilibriaIsReadableAndSaysSo(testCase)
+            testCase.verifyWarningFree(@() testCase.open(testCase.Line));
+            [~, p] = testCase.open(testCase.Line);
+            labels = findobj(p.Axes, "Tag", "pc-auto-label");
+            testCase.assertGreaterThan(numel(labels), 10);
+            drawnow;
+            testCase.verifyEqual(testCase.overlaps(labels), 0, "type labels");
+            testCase.verifyEqual(testCase.overlaps(findobj(p.Axes, "Tag", "pc-point-name")), 0, "names");
+            testCase.verifyTrue(any(arrayfun(@(t) logical(t.Visible), labels)));
+            testCase.verifySubstring(p.Status, "not isolated");
+        end
+
+        function aClickOnALineOfEquilibriaGivesAdviceThatHelps(testCase)
+            [~, p] = testCase.open(testCase.Axis);
+            p.setClickMode("Equilibrium");
+            testCase.press(p, "normal");
+            testCase.verifySubstring(p.Status, "Points list");
+            testCase.verifyFalse(contains(p.Status, "closer"), p.Status);
+        end
     end
 end

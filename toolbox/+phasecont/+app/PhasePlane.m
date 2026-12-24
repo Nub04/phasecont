@@ -414,6 +414,10 @@ classdef PhasePlane < handle
         ButtonWidths = [76 56 70 36 46 46 36 50 58]
         % A plot column narrower than this many pixels takes two button rows.
         TwoRowWidth = 440
+        % The pixel height of a type label or point name, and how many
+        % points with a zero eigenvalue make a line of equilibria.
+        LabelPixels = 18
+        LineCount = 5
         ColorLineHeight = 18
         CharPixels = 6.5
         % A check of closed orbits that took longer than this is not made
@@ -2686,6 +2690,10 @@ classdef PhasePlane < handle
         function report(app, err)
             % Show an error from a callback.
             text = phasecont.app.RunPanel.plainError(err);
+            if contains(string(err.message), "singular matrix") && app.notIsolated()
+                text = "The equilibria are not isolated, so a search from a click cannot" ...
+                    + " settle on one: pick one in the Points list.";
+            end
             app.setStatus(text);
             if ~isempty(app.Figure) && isvalid(app.Figure) && logical(app.Figure.Visible)
                 uialert(app.Figure, text, "PhaseCont", Icon = "warning");
@@ -2946,6 +2954,7 @@ classdef PhasePlane < handle
             end
             app.drawAutoSingular(fg);
             app.drawPointNames(fg);
+            app.hideCrowded();
             app.drawSelection();
             app.raiseAuto();
         end
@@ -2964,6 +2973,10 @@ classdef PhasePlane < handle
                 what = "fixed points";
             end
             text = "Points lists the " + what + " inside the window.";
+            if app.notIsolated()
+                text = text + " The " + what + " are not isolated: many have a zero eigenvalue," ...
+                    + " as points on a line of them do.";
+            end
         end
 
         function drawPointNames(app, fg)
@@ -6567,6 +6580,59 @@ classdef PhasePlane < handle
                     [h.Position, h.HorizontalAlignment, h.VerticalAlignment] = app.nameSpot(h.UserData);
                 end
             end
+            app.hideCrowded();
+        end
+
+        function hideCrowded(app)
+            % Of the type labels with one word, and of the point names, show
+            % only those clear of the ones before: the points of a line of
+            % equilibria would stack them. The boxes are estimates in
+            % pixels, since reading Extent draws the figure.
+            ax = app.Axes;
+            if app.ZIndex > 0
+                return
+            end
+            ip = ax.InnerPosition;
+            if any(ip(3:4) < 50)
+                ip(3:4) = [400 400];
+            end
+            scale = ip(3:4) ./ [diff(ax.XLim) diff(ax.YLim)];
+            for tag = ["pc-auto-label" "pc-point-name"]
+                boxes = zeros(0, 4);
+                words = strings(0, 1);
+                for t = reshape(flip(findobj(ax, "Tag", tag)), 1, [])
+                    at = (t.Position(1:2) - [ax.XLim(1) ax.YLim(1)]) .* scale;
+                    wide = app.CharPixels * strlength(t.String) + 4;
+                    left = at(1) - wide * (t.HorizontalAlignment == "right");
+                    low = at(2) - app.LabelPixels * (t.VerticalAlignment == "top");
+                    box = [left, left + wide, low, low + app.LabelPixels];
+                    word = "";
+                    if tag == "pc-auto-label"
+                        word = string(t.String);
+                    end
+                    crowded = any(words == word & box(1) < boxes(:, 2) & box(2) > boxes(:, 1) ...
+                        & box(3) < boxes(:, 4) & box(4) > boxes(:, 3));
+                    t.Visible = ~crowded;
+                    if ~crowded
+                        boxes(end+1, :) = box; %#ok<AGROW>
+                        words(end+1, 1) = word; %#ok<AGROW>
+                    end
+                end
+            end
+        end
+
+        function yes = notIsolated(app)
+            % True when so many of the equilibria have a zero eigenvalue (a
+            % multiplier 1 on a map) that they lie on a line of them.
+            count = 0;
+            for pt = app.AutoEquilibria
+                ev = pt.Eigenvalues;
+                if app.Model.IsMap
+                    ev = ev - 1;
+                end
+                count = count + any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
+            end
+            yes = count >= app.LineCount;
         end
 
         function [pos, side, stand] = nameSpot(app, anchor)
@@ -7726,6 +7792,11 @@ end
 
 function c = classifyOrEmpty(pt)
 % The classify struct of a Point, or [] when classify refuses it.
+% A point on a line of equilibria has a singular Jacobian, and classify
+% solves with it: the warnings of that would flood the command window.
+quiet = [warning("off", "MATLAB:nearlySingularMatrix"), ...
+    warning("off", "MATLAB:singularMatrix")];
+restore = onCleanup(@() warning(quiet));
 try
     c = pt.classify();
 catch err
