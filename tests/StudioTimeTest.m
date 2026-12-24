@@ -125,11 +125,12 @@ classdef StudioTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(x.Parent.XLabel.String), "t");
             testCase.verifyEqual(string(x.Parent.Legend.String), ["x" "y"]);
             testCase.verifyEqual(testCase.emptyText(st), "");
-            % A second run is added while the tab is shown, in the same colors.
+            % A second run is added while the tab is shown: each run then
+            % takes its color of the plane.
             p.clickAt(1, 1);
             x = testCase.series(st, "x");
             testCase.assertNumElements(x, 2);
-            testCase.verifyEqual(x(1).Color, x(2).Color);
+            testCase.verifyNotEqual(x(1).Color, x(2).Color);
             testCase.verifyEqual(string(x(1).Parent.Legend.String), ["x" "y"]);
         end
 
