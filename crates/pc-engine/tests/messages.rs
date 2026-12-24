@@ -596,3 +596,71 @@ fn a_start_with_no_slope_is_told_to_try_another_start() {
     ));
     assert!(t.contains("another start"), "{t}");
 }
+
+/// The loop of x'' = x - x^2 + b x' - 0.1 x x' in the slow time s t. The factor s changes no
+/// orbit, so b is the same along the whole curve, and a b that moves is the error of the time
+/// T, which the run keeps at 20 while the rates of the saddle fall with s.
+#[test]
+fn a_homoclinic_curve_says_where_its_time_is_too_short() {
+    let (ntst, ncol, period) = (40, 4, 20.0);
+    let orbit: Vec<f64> = (0..=ntst * ncol)
+        .flat_map(|k| {
+            let t = period * (k as f64 / (ntst * ncol) as f64 - 0.5);
+            let s = 1.0 / (t / 2.0).cosh().powi(2);
+            [1.5 * s, -1.5 * s * (t / 2.0).tanh()]
+        })
+        .collect();
+    let run = |lowest: f64| {
+        let mut m =
+            from_text("par b=0.0857, s=1\nx'=s*y\ny'=s*(x-x^2+b*y-0.1*x*y)\ninit x=0,y=0\ndone\n");
+        let start = HomStart {
+            kind: HomStartKind::Orbit,
+            free: [0, 1],
+            params: vec![0.0857, 1.0],
+            orbit: orbit.clone(),
+            period,
+            mesh: None,
+            ntst,
+            ncol,
+            inclination_flips: false,
+        };
+        let opts = Options {
+            direction: -1.0,
+            hmax: 0.05,
+            max_steps: 400,
+            bounds: (lowest, 1.1),
+            ..Options::default()
+        };
+        continue_hom_curve(
+            m.as_mut(),
+            &start,
+            &opts,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    let error = |b: &Branch, i: usize| {
+        let value = |i: usize| *b.points[i].u.last().unwrap();
+        (value(i) / value(0) - 1.0).abs()
+    };
+    let near = run(0.6);
+    assert!(error(&near, near.points.len() - 1) < 1e-4);
+    assert!(!has_warning(&near, &["too short"]), "{:?}", near.warnings);
+
+    let far = run(0.1);
+    assert!(error(&far, far.points.len() - 1) > 0.4);
+    let w = far
+        .warnings
+        .iter()
+        .find(|w| w.contains("too short"))
+        .unwrap_or_else(|| panic!("no warning: {:?}", far.warnings));
+    assert!(w.contains("T = 20") && w.contains("percent"), "{w}");
+    let first: usize = w
+        .split("first: point ")
+        .nth(1)
+        .and_then(|r| r.split(')').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no first point: {w}"));
+    assert!((0..first).all(|i| error(&far, i) < 1e-3), "{w}");
+}

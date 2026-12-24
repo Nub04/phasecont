@@ -862,7 +862,8 @@ pub fn continue_hom_curve(
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
     // A point ends with the period, the saddle and a1.
-    let period = model.n() + 1;
+    let model_n = model.n();
+    let period = model_n + 1;
     let mut p = HomProblem::new_with(model, start, opts, Some(cancel))?;
     p.outer.adapt_every = opts.mesh_adapt;
     p.outer.set_periodic(false);
@@ -888,7 +889,50 @@ pub fn continue_hom_curve(
             }
         }
     }
+    end_warning(&mut branch, model_n, start.period);
     Ok(branch)
+}
+
+/// The distance of an end of the orbit from the saddle, relative to the size of the loop,
+/// up to which the time T counts as long enough. The conditions at the ends are those of the
+/// linear saddle, so their error falls with the square of that distance (Beyn 1990). At this
+/// limit a1 is off by 5e-3 of its value on the Bogdanov-Takens curve of section 8b, test 4,
+/// followed down to b2 = -0.05, and by 2e-4 on a loop whose rates fall alone.
+const END_LIMIT: f64 = 0.05;
+
+/// Says where the ends of the orbit are far from the saddle. T stays as the start gave it, so
+/// it gets too short where the rates of the saddle fall along the curve, and the points leave
+/// the curve although every correction converges.
+fn end_warning(branch: &mut Branch, n: usize, period: f64) {
+    let far = |p: &Point| {
+        // The orbit, T, the saddle and a1.
+        let k = p.u.len() - n - 2;
+        let (orbit, x0) = (&p.u[..k], &p.u[k + 1..k + 1 + n]);
+        let gap = |end: &[f64]| {
+            end.iter()
+                .zip(x0)
+                .fold(0.0, |a: f64, (u, v)| a.max((u - v).abs()))
+        };
+        gap(&orbit[..n]).max(gap(&orbit[k - n..])) / spread(n, orbit)
+    };
+    let gaps: Vec<f64> = branch.points.iter().map(far).collect();
+    let Some(first) = gaps.iter().position(|&g| g > END_LIMIT) else {
+        return;
+    };
+    let count = gaps.iter().filter(|&&g| g > END_LIMIT).count();
+    let worst = gaps.iter().copied().fold(0.0, f64::max);
+    // Four digits of T are enough to know it again.
+    let period: f64 = format!("{period:.3e}").parse().unwrap_or(period);
+    branch.warnings.push(format!(
+        "at {count} of {} points (first: point {first}) an end of the orbit lies more than {} \
+         percent of its size away from the saddle (at most {:.0} percent): the run keeps the \
+         time T = {period} of its start, which is too short there, so the parameter values \
+         drift off the curve; start again near that point from a longer orbit or from a cycle \
+         of longer period",
+        gaps.len(),
+        100.0 * END_LIMIT,
+        100.0 * worst,
+    ));
 }
 
 /// The change of the start orbit under a new mesh, relative to the size of the loop (the

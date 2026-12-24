@@ -75,7 +75,8 @@ function br = continuation(m, start, options)
 %   to a homoclinic one; T is then t(end) - t(1), the orbit is resampled
 %   with pchip on a uniform mesh, and NTST and NCOL are required. C.Alpha
 %   holds [a b], C.X0 the saddle, C.Eigenvalues the eigenvalues of the
-%   Jacobian at the saddle and C.cycle(i) the orbit at point i. The codim-2
+%   Jacobian at the saddle and C.cycle(i) the orbit at point i. T stays
+%   fixed, and C.Warnings says where it has become too short. The codim-2
 %   points (NSA, BLS, BLU, NSF, NDS, NDU, TLS, TLU, ZES, ZEU, OFS, OFU) are
 %   in C.Specials. With InclinationFlips = true the engine also solves an
 %   adjoint problem at every point and reports the inclination flips IFS and
