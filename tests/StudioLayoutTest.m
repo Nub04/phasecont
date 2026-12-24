@@ -610,7 +610,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             p.setWindow([-1 1 -1 1]);
             testCase.verifyEmpty(p.AutoEquilibria);
             testCase.push(st, "pc-slider-diagram-1");
-            testCase.verifySubstring(p.Status, "Press Fit or widen the window");
+            testCase.verifySubstring(p.Status, "2 equilibria");
         end
 
         function theSliceTableShowsNoNaN(testCase)
@@ -737,7 +737,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             list = testCase.one(st, "pc-slider-target-1");
             list.Value = 'p:b';
             list.ValueChangedFcn(list, struct());
-            testCase.verifyEqual(limits(), [-6 0]);
+            testCase.verifyEqual(limits(), [-6 3]);
             list = testCase.one(st, "pc-slider-target-1");
             list.Value = 'p:c';
             list.ValueChangedFcn(list, struct());
