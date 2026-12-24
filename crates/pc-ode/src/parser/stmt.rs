@@ -1980,13 +1980,16 @@ impl StmtParser<'_> {
         {
             return false;
         }
-        let message = "XPPAUT 8.5.2 ignores an `@` line that does not start in the first \
-                       column; PhaseCont reads it. Delete the blanks before `@`"
-            .to_string();
         // An `@` with its first option glued to it needs the blank behind it
         // too, or that option is still dropped.
         let glued =
             self.text[at + 1..].starts_with(|c: char| !matches!(c, ' ' | '\t' | '\r' | '\n' | '#'));
+        let mut message = "XPPAUT 8.5.2 ignores an `@` line that does not start in the first \
+                           column; PhaseCont reads it. Delete the blanks before `@`"
+            .to_string();
+        if glued {
+            message.push_str(" and write a blank after it");
+        }
         let fix = if glued {
             FixIt {
                 span: self.span(at - lead.len(), at + 1),

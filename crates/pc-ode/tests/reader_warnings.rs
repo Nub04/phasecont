@@ -285,6 +285,19 @@ fn an_option_line_that_xppaut_drops_warns() {
         without(&format!("x'=-x\n{line}\ndone\n"), XPPAUT_DROPS);
     }
     without("x'=-x\n@ total=3 \\\n  dt=1\ndone\n", XPPAUT_DROPS);
+    // Both things that stand in the way of a glued, indented option are said.
+    let d = one("x'=-x\n  @total=3\ndone\n", XPPAUT_DROPS);
+    assert!(
+        d.message.contains("write a blank after it"),
+        "{}",
+        d.message
+    );
+    let d = one("x'=-x\n  @ total=3\ndone\n", XPPAUT_DROPS);
+    assert!(
+        !d.message.contains("write a blank after it"),
+        "{}",
+        d.message
+    );
 }
 
 #[test]
