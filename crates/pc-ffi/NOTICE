@@ -3,9 +3,17 @@ PhaseCont pc-ffi: the toolchain libraries inside the engine libraries
 pckern.dll, libpckern.so and libpckern.dylib are built from the Rust crates that
 have their own headings in this file. They also contain parts of the Rust
 standard library, and pckern.dll contains parts of the MinGW-w64 runtime. Cargo
-does not list these two, so their notices are here. The texts are copied from
-the files of the Fedora packages rust-1.100.1-1.fc45, rust-src-1.100.1-1.fc45
-and mingw64-crt-14.0.0-3.fc45.
+does not list these two, so their notices are here.
+
+The release builds the libraries with Rust 1.99.1, and pckern.dll with
+MinGW-w64 14.0.0. The Rust texts below are copied from the files of the Fedora
+packages rust-1.100.1-1.fc45 and rust-src-1.100.1-1.fc45 and were compared with
+tag 1.99.1 of rust-lang/rust: LICENSE-MIT, the LICENSE.txt files of
+compiler-builtins and libm and the Unicode license have the same words, and the
+crates listed below have the same versions in the library/Cargo.lock of the
+tag. The list of in-tree files is generated when Rust is packaged; its entries
+were checked against REUSE.toml of the tag. The MinGW-w64 texts are copied from
+the Fedora package mingw64-crt-14.0.0-3.fc45, the version the release pins.
 
 1. Rust standard library (all engine libraries)
 
