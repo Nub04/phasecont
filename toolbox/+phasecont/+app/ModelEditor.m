@@ -350,6 +350,8 @@ classdef ModelEditor < handle
             end
             if options.Visible == "on" && ~logical(app.Studio.Figure.Visible)
                 app.Studio.Figure.Visible = "on";
+                % A hidden window keeps its theme; shown, it follows Auto.
+                app.Studio.setTheme(app.Studio.Theme);
             end
             pp = app.Studio.openEdited(app.Model, app.Fresh);
             app.Fresh = false;

@@ -259,6 +259,18 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(left.RowHeight{3}, tall);
         end
 
+        function aWindowShownByTheEditorFollowsTheThemeAuto(testCase)
+            st = testCase.window();
+            st.Editor.setEquations("x' = -x");
+            st.Editor.setInitial("x = 1");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.assumeTrue(isprop(st.Figure, "ThemeMode"));
+            st.setTheme("auto");
+            st.Editor.openPhasePlane();
+            testCase.verifyTrue(logical(st.Figure.Visible));
+            testCase.verifyEqual(string(st.Figure.ThemeMode), "auto");
+        end
+
         function aTickOfALongRunCopiesOnlyWhatItDraws(testCase)
             % StudioCancelLagTest bounds the time of a tick. This bounds its
             % work: the rows of the run that a tick puts together for the
