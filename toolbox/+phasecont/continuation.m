@@ -1091,6 +1091,9 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
         error("phasecont:model:badStart", ...
             "The start vector needs %d states, got %d.", n, numel(start));
     end
+    if ~all(isfinite(start))
+        error("phasecont:engine:numeric", "The start vector must be finite.");
+    end
     u0 = double(start(:));
     special = false;
     if isempty(params) && ~isstruct(params)

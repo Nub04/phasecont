@@ -126,5 +126,15 @@ classdef StartMessageTest < matlab.unittest.TestCase
             testCase.verifyMessage(@() phasecont.continuation(m, eq, Free = ["a" "b"]), ...
                 "phasecont:model:unknownParameter", ["takes one parameter in Free" """LP"""]);
         end
+        function aStartThatIsNotFiniteIsNamed(testCase)
+            m = testCase.model(testCase.Brus, Params = struct(a = 1, b = 1.5), ...
+                Init = struct(x = 1, y = 1.5));
+            for x0 = {[NaN 1], [Inf 1]}
+                testCase.verifyMessage(@() phasecont.equilibrium(m, x0{1}), ...
+                    "phasecont:engine:numeric", "The start vector must be finite.");
+                testCase.verifyMessage(@() phasecont.continuation(m, x0{1}, Free = "b"), ...
+                    "phasecont:engine:numeric", "The start vector must be finite.");
+            end
+        end
     end
 end
