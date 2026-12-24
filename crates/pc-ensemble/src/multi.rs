@@ -116,6 +116,7 @@ impl<'a> Lane<'a> {
             EnsembleError::Unsupported(m) => EnsembleError::Unsupported(on(m)),
             EnsembleError::GpuUnavailable(m) => EnsembleError::GpuUnavailable(on(m)),
             EnsembleError::GpuCompile(m) => EnsembleError::GpuCompile(on(m)),
+            EnsembleError::GpuLoad(m) => EnsembleError::GpuLoad(on(m)),
             EnsembleError::GpuLaunch(m) => EnsembleError::GpuLaunch(on(m)),
             EnsembleError::GpuTimeout(m) => EnsembleError::GpuTimeout(on(m)),
             EnsembleError::Cancelled => EnsembleError::Cancelled,
