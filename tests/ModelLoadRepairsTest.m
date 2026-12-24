@@ -322,6 +322,17 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(text, "development machine"), text);
         end
 
+        function theExampleOfScanModelRuns(testCase)
+            text = string(help("phasecont.scanModel"));
+            block = extractBetween(text, "Example", "See also");
+            testCase.assertNumElements(block, 1);
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
+            code = strjoin(strtrim(splitlines(block)), newline);
+            out = evalc(code);
+            testCase.verifySubstring(out, "ok");
+        end
+
     end
 end
 

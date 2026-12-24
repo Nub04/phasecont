@@ -81,7 +81,7 @@ function R = scanModel(source, options)
 %   session. A model the engine refuses is a finding, not an error.
 %
 %   Example
-%     R = phasecont.scanModel("lorenz.ode");
+%     R = phasecont.scanModel(Text = "x'=-x");
 %     R.Verdict
 %
 %   See also phasecont.Model.
