@@ -122,6 +122,20 @@ classdef SliderStrip < handle
                 obj.showRow(k);
             end
         end
+
+        function reopen(obj)
+            % Each row gets the range that the value of now would open with
+            % (the button Reset, after the values are back).
+            if isempty(obj.Grid) || ~isvalid(obj.Grid)
+                return
+            end
+            for k = 1:numel(obj.Codes)
+                v = obj.valueOf(obj.Codes(k));
+                obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
+                obj.Last(k) = v;
+                obj.showRow(k);
+            end
+        end
     end
 
     methods (Access = private)

@@ -288,6 +288,16 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
 
         % ---- sliders, cases, pop-outs and texts ----
 
+        function resetBringsBackTheSliderRanges(testCase)
+            st = testCase.open(testCase.Decay);
+            testCase.enter(st, "pc-slider-value-1", 1e6);
+            testCase.enter(st, "pc-slider-value-1", 1);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-1").Limits, [0 1e6]);
+            testCase.push(st, "pc-btn-reset");
+            testCase.verifyEqual(testCase.one(st, "pc-slider-1").Limits, [0 2]);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 2);
+        end
+
         function aMapWithoutNSaysToGiveNFirst(testCase)
             [st, p] = testCase.open(testCase.Henon);
             testCase.verifyTrue(startsWith(p.Status, "Give N, then click in the plot."), p.Status);

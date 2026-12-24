@@ -5485,6 +5485,10 @@ classdef PhasePlane < handle
             end
             app.EquilibriaOn = app.autoApplicable();
             app.refreshControls();
+            % The sliders cover what they covered when the model opened.
+            if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                app.Sliders.reopen();
+            end
             app.redraw();
             kind = "clear";
             if changed
