@@ -116,3 +116,32 @@ fn the_state_vector_merges_with_a_computed_vector() {
     assert_eq!(m.f(&[2.0, 3.0], &[5.0, 7.0], 0.0), [2.0, 3.0]);
     assert_eq!(m.f(&[0.5, 3.0], &[5.0, 7.0], 0.0), [2.5, 21.0]);
 }
+
+// ---- a copy of the state vector changed by index ----------------------------------------------
+
+#[test]
+fn a_copy_of_the_state_vector_can_be_changed_by_index() {
+    let t = two("dx = x;\ndx(1) = x(2);\ndx(2) = -x(1);");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [3.0, -2.0]);
+    let t = two("v = x;\nfor i = 1:2\n v(i) = -x(i);\nend\ndx = v;");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [-2.0, -3.0]);
+    // the argument itself: MATLAB changes its own copy
+    let t = two("x(2) = max(x(2), 0);\ndx = x;");
+    assert_eq!(rhs(&t, &[2.0, -3.0]), [2.0, 0.0]);
+    // a later read sees the new value
+    let t = two("dx = x;\ndx(1) = x(2);\ndx(2) = -dx(1);");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [3.0, -3.0]);
+    let t = two("y = x;\nif x(1) > 0\n y(1) = 7;\nend\ndx = y;");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [7.0, 3.0]);
+    assert_eq!(rhs(&t, &[-2.0, 3.0]), [-2.0, 3.0]);
+    let t = "function dx = f(t,x,p)\np(2) = 2*p(1);\ndx = p;\nend\n";
+    let params = [("a".to_string(), 5.0), ("b".to_string(), 7.0)];
+    let imp = from_function(&FunctionInput {
+        text: t,
+        params: &params,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(load(&imp.ode).f(&[0.0, 0.0], &[5.0, 7.0], 0.0), [5.0, 10.0]);
+}

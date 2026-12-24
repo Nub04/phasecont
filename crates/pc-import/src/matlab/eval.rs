@@ -3023,14 +3023,8 @@ impl<'a> Interp<'a> {
             Some(V::Poison(_)) | None => V::Empty,
             Some(v) => v.clone(),
         };
-        if matches!(cur, V::State | V::Param) {
-            return Err(self.e(
-                f,
-                at,
-                Kind::Unsupported,
-                format!("`{name}` is an argument vector; assign to a new variable"),
-            ));
-        }
+        // A copy of the state or parameter vector is an ordinary vector once it changes.
+        let cur = self.as_vec(f, at, cur)?;
         let (mut elems, row) = match cur {
             V::Empty => (Vec::new(), true),
             V::S(s) => (vec![s], true),
