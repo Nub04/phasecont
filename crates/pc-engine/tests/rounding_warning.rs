@@ -165,3 +165,26 @@ fn a_large_cycle_branch_that_stops_names_the_tolerances() {
     assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
     assert!(names_tolerances(&b), "{:?}", b.warnings);
 }
+
+/// A branch also ends so at the edge of the domain of the model, here of `sqrt`, and then
+/// larger tolerances do not help: the warning says that rounding is one possible cause.
+#[test]
+fn the_warning_leaves_room_for_the_end_of_the_domain() {
+    let src = "par r=1, k=1000000\nx'=r-sqrt(x)\ny'=k*(x-y)\ndone\n";
+    let opts = Options {
+        bounds: (-2.0, 2.0),
+        direction: -1.0,
+        hmax: 0.1,
+        ..Options::default()
+    };
+    let b = ep(src, &[1.0, 1e6], &[1.0, 1.0], opts);
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(names_tolerances(&b), "{:?}", b.warnings);
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("if the branch does not end at the edge of the model's domain")),
+        "{:?}",
+        b.warnings
+    );
+}

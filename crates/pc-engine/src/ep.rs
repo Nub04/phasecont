@@ -650,7 +650,8 @@ pub(crate) fn rounding_warning(
         branch.warnings.push(format!(
             "the step became too small where states or parameters reach {largest:.1e}; \
              rounding error at that size can exceed the absolute tolerances TolX = {:e} and \
-             TolF = {:e}, so raise both (for example to 1e{power}) or rescale the model",
+             TolF = {:e}; if the branch does not end at the edge of the model's domain, raise \
+             both (for example to 1e{power}) or rescale the model",
             opts.tol_x, opts.tol_f
         ));
     }
