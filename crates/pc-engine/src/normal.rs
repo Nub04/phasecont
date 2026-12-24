@@ -1032,15 +1032,17 @@ fn without_sitting(
     after: &[(f64, f64)],
 ) -> Vec<(f64, f64)> {
     let sits = |m: &&(f64, f64)| m.1 > 0.0 && (m.0 * m.0 + m.1 * m.1 - 1.0).abs() <= SITTING_TOL;
+    let mut early: Vec<(f64, f64)> = before.iter().filter(sits).copied().collect();
     let mut later: Vec<(f64, f64)> = after.iter().filter(sits).copied().collect();
     let mut rest = mu.to_vec();
-    for s in before.iter().filter(sits) {
-        if later.is_empty() {
-            break;
-        }
-        let dist = |t: &(f64, f64)| (t.0 - s.0).hypot(t.1 - s.1);
-        let at = nearest(&later, dist);
-        let t = later.swap_remove(at);
+    // The nearest two first: a pair that is on the circle at one end only, as at an NS point
+    // at the start of a run, must not take the partner of a pair that sits.
+    let gap = |s: &(f64, f64), t: &(f64, f64)| (t.0 - s.0).hypot(t.1 - s.1);
+    while let Some((i, j)) = (0..early.len())
+        .flat_map(|i| (0..later.len()).map(move |j| (i, j)))
+        .min_by(|a, b| gap(&early[a.0], &later[a.1]).total_cmp(&gap(&early[b.0], &later[b.1])))
+    {
+        let (s, t) = (early.swap_remove(i), later.swap_remove(j));
         let mid = (0.5 * (s.0 + t.0), 0.5 * (s.1 + t.1));
         remove_nearest(&mut rest, mid);
         remove_nearest(&mut rest, (mid.0, -mid.1));
@@ -1050,14 +1052,6 @@ fn without_sitting(
     } else {
         mu.to_vec()
     }
-}
-
-/// The index of the entry of `v` with the smallest `dist`, 0 for an empty `v`.
-fn nearest(v: &[(f64, f64)], dist: impl Fn(&(f64, f64)) -> f64) -> usize {
-    v.iter()
-        .enumerate()
-        .min_by(|a, b| dist(a.1).total_cmp(&dist(b.1)))
-        .map_or(0, |e| e.0)
 }
 
 /// Neimark-Sacker coefficients at an NS point of a map, with `at` on the residual
@@ -1242,5 +1236,25 @@ fn first(mut v: Vec<Vec<f64>>) -> Result<Vec<f64>, EngineError> {
         Err(EngineError::Singular("no null vector".into()))
     } else {
         Ok(v.swap_remove(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At an NS point at the start of a run, the crossing pair is on the circle at one end of
+    /// the step only. It must not take the partner of the pair that sits at both ends.
+    #[test]
+    fn a_pair_on_the_circle_at_one_end_is_not_taken_for_the_one_that_sits() {
+        let pair = |r: f64, th: f64| [(r * th.cos(), r * th.sin()), (r * th.cos(), -r * th.sin())];
+        let (crossing, sitting) = (pair(1.0, 1.1), pair(1.0, 1.6));
+        for (first, second) in [(crossing, sitting), (sitting, crossing)] {
+            let both: Vec<(f64, f64)> = first.into_iter().chain(second).collect();
+            let after: Vec<(f64, f64)> = pair(1.05, 1.1).into_iter().chain(sitting).collect();
+            let rest = without_sitting(&both, &both, &after);
+            assert_eq!(rest.len(), 2, "{rest:?}");
+            assert!(rest.iter().all(|m| m.0 == crossing[0].0), "{rest:?}");
+        }
     }
 }
