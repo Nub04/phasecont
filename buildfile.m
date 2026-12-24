@@ -15,10 +15,25 @@ plan = buildplan(localfunctions);
 plan("test") = matlab.buildtool.tasks.TestTask("tests", ...
     Description = "Run the matlab.unittest suites in tests/", ...
     TestResults = fullfile("build", "test-results", "junit.xml"));
+plan("test").Actions = [@requireEngine, plan("test").Actions];
 
 plan("mex").Dependencies = "cargo";
 plan("package").Dependencies = ["mex", "test"];
 plan.DefaultTasks = "test";
+end
+
+function requireEngine(context, varargin)
+% Without pckern in the binary folder the engine tests skip themselves and
+% "buildtool test" passes having tested little. Fail first and say why.
+root = context.Plan.RootFolder;
+cleanup = addHelpersToPath(root); %#ok<NASGU>
+bin = fixtures.binFolder(root);
+file = "pckern." + mexext;
+if ~isfile(fullfile(bin, file))
+    error("phasecont:build:noEngine", ...
+        "There is no %s in %s, so every engine test would be skipped. " + ...
+        "Run ""buildtool mex test"".", file, bin);
+end
 end
 
 function cargoTask(context)
