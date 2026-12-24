@@ -38,5 +38,11 @@ classdef LatexMessageTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function pgfplotsOfABranchNamesFigureFromBranch(testCase)
+            br = testCase.branch();
+            msg = testCase.badInput(@() phasecont.latex.pgfplots(br, Digits = 6));
+            testCase.verifySubstring(msg, "phasecont.latex.figureFromBranch(br)");
+            testCase.badInput(@() phasecont.latex.pgfplots(3, Digits = 6));
+        end
     end
 end
