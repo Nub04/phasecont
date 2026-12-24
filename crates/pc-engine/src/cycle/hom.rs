@@ -112,6 +112,13 @@ pub struct HomProblem<'a> {
     /// The adjoint result at the last x it was solved for, so that `accept` reuses what
     /// the tests at the same x computed.
     flips: Option<FlipCache>,
+    /// The rounding floor of each test at its last evaluation; IFS and IFU have their own
+    /// (`IF_BRACKET_FLOOR`).
+    floors: [f64; HOM_CURVE_LABELS.len()],
+    /// Bit i: test i was a number at some evaluation.
+    seen: u16,
+    /// Bit i: test i was above its floor at some evaluation.
+    nonzero: u16,
 }
 
 /// An adjoint solve at `x` with its sign fixed against the last accepted point.
@@ -204,6 +211,15 @@ pub(super) fn hom_curve_tests(
     t[IFU] = ifu;
     t
 }
+
+/// A test that the eigenvalues give is rounding noise up to this, relative to the largest
+/// |lambda|.
+const EIG_FLOOR: f64 = 1e-8;
+/// The same for BLS and BLU, which are squares, relative to the largest |lambda|^2: a
+/// defective double eigenvalue is only known to sqrt(eps).
+const SQUARE_FLOOR: f64 = 1e-12;
+/// The same for OFS and OFU, relative to |f| times the exponential factor of the test.
+const ORBIT_FLOOR: f64 = 1e-8;
 
 /// Sum of the absolute values.
 fn norm1(v: &[f64]) -> f64 {
@@ -419,6 +435,9 @@ impl<'a> HomProblem<'a> {
             phi_prev: None,
             v_prev: [None, None],
             flips: None,
+            floors: [0.0; HOM_CURVE_LABELS.len()],
+            seen: 0,
+            nonzero: 0,
         })
     }
 
@@ -564,13 +583,16 @@ impl<'a> HomProblem<'a> {
         let tlu = if nu >= 3 { sign(ns, ns + 2) } else { f64::NAN };
         let period = x[ext];
         let last = ext - n;
+        let mut orbit_floor = [0.0; 2];
         let mut flip = |w: usize, u: &[f64], l: f64, e: f64| -> Result<f64, EngineError> {
             let Some(wv) = signed_eigvec(&at, n, l, self.w_prev[w].as_deref()) else {
                 return Ok(f64::NAN);
             };
             self.outer.eval_at(x, &EntryKind::F, u, &mut self.f)?;
             let dot: f64 = self.f.iter().zip(&wv).map(|(a, b)| a * b).sum();
-            Ok(dot * pc_ir::hostmath::exp(e * period * l / 2.0))
+            let factor = pc_ir::hostmath::exp(e * period * l / 2.0);
+            orbit_floor[w] = ORBIT_FLOOR * norm1(&self.f) * factor;
+            Ok(dot * factor)
         };
         let (ls, lu) = (lam[ns - 1], lam[ns]);
         let ofs = if is_real(ls) {
@@ -588,7 +610,23 @@ impl<'a> HomProblem<'a> {
         } else {
             (f64::NAN, f64::NAN)
         };
-        Ok(hom_curve_tests(&lam, ns, tls, tlu, [ofs, ofu, ifs, ifu]))
+        let tests = hom_curve_tests(&lam, ns, tls, tlu, [ofs, ofu, ifs, ifu]);
+        let rho = lam.iter().fold(0.0, |r: f64, l| r.max(l.0.hypot(l.1)));
+        for (i, (floor, t)) in self.floors.iter_mut().zip(&tests).enumerate() {
+            *floor = match i {
+                1 | 2 => SQUARE_FLOOR * rho * rho,
+                10 | 11 => orbit_floor[i - 10],
+                IFS | IFU => IF_BRACKET_FLOOR,
+                _ => EIG_FLOOR * rho,
+            };
+            if !t.is_nan() {
+                self.seen |= 1 << i;
+                if t.abs() > *floor {
+                    self.nonzero |= 1 << i;
+                }
+            }
+        }
+        Ok(tests)
     }
 }
 
@@ -707,10 +745,10 @@ impl Problem for HomProblem<'_> {
         self.tests_at(x, eigs)
     }
 
-    /// A zero of IFS or IFU needs a larger end of at least `IF_BRACKET_FLOOR`; below it the
-    /// sign change is rounding noise (SPEC §8b-3). The other tests have no floor.
+    /// A zero needs an end above the rounding floor of its test; below it the sign change
+    /// is noise (SPEC §8b and §8b-3).
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
-        !(i == IFS || i == IFU) || a.abs().max(b.abs()) >= IF_BRACKET_FLOOR
+        a.abs().max(b.abs()) >= self.floors[i]
     }
 
     /// Makes x the reference of the phase row, checks the eigenvalue counts, and keeps the
@@ -817,7 +855,19 @@ pub fn continue_hom_curve(
     } else {
         x0
     };
-    run_curve(&mut p, x0, None, hint, opts, cancel, on_point)
+    let mut branch = run_curve(&mut p, x0, None, hint, opts, cancel, on_point)?;
+    let zero = p.inner.seen & !p.inner.nonzero;
+    if branch.points.len() > 2 {
+        for (i, label) in HOM_CURVE_LABELS.iter().enumerate() {
+            if zero & (1 << i) != 0 && i != IFS && i != IFU {
+                branch.warnings.push(format!(
+                    "{label} is zero to rounding at every point of this curve, so no {label} \
+                     point can be placed on it"
+                ));
+            }
+        }
+    }
+    Ok(branch)
 }
 
 /// The change of the start orbit under a new mesh, relative to max(1, its largest value),
