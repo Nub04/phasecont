@@ -209,6 +209,13 @@ pub(crate) fn rk4_steps(a: f64, b: f64, dt: f64, s: f64) -> f64 {
     (q - slack).ceil().max(1.0)
 }
 
+/// The most that single precision may move `t0` or an output time, as a part of the run
+/// `t1 - t0`.
+const SINGLE_MOVE_MOST: f64 = 1e-3;
+
+/// The way out of a job whose times single numbers cannot hold.
+const TIMES_WAY_OUT: &str = "use double precision, or a time that starts at 0";
+
 /// A native right-hand side of a model, compiled by the caller (pc-jit), for CPU runs. A run
 /// of the same precision calls it in place of the [`crate::tape::CpuTape`] interpreter; a run
 /// of the other precision ignores it.
@@ -585,7 +592,10 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
         }
     };
     match job.precision {
-        Precision::Single => check_times::<f32>(job.t0, &times)?,
+        Precision::Single => {
+            check_times::<f32>(job.t0, &times)?;
+            check_single_moves(job.t0, job.t1, &times)?;
+        }
         Precision::Double => check_times::<f64>(job.t0, &times)?,
     }
     match job.method {
@@ -593,6 +603,7 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             if !(dt.is_finite() && dt > 0.0) {
                 return bad(format!("dt must be positive and finite, got {}", Short(dt)));
             }
+            let forced_single = job.precision == Precision::Single && !job.model.autonomous;
             // The step counters of a kernel are 32 bit, and in single precision the step
             // index is exact only up to 2^24.
             let cap = match job.precision {
@@ -609,6 +620,22 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
                         Short(b),
                         job.precision.name()
                     ));
+                }
+                // The times of a step are `a + i h`: where h is below the spacing of single
+                // numbers they stay the same for several steps, which only a model that
+                // reads t sees.
+                if forced_single {
+                    let (fa, fb) = (a as f32, b as f32);
+                    let top = fa.abs().max(fb.abs());
+                    let spacing = top - top.next_down();
+                    if (fb - fa) / (m as f32) < spacing {
+                        return bad(format!(
+                            "in single precision dt {} gives steps smaller than the spacing {} of single numbers at t = {}, so the time of this model does not advance at every step; {TIMES_WAY_OUT}, or a larger dt",
+                            Short(dt),
+                            Short(f64::from(spacing)),
+                            Short(f64::from(top))
+                        ));
+                    }
                 }
                 a = b;
             }
@@ -729,6 +756,29 @@ fn check_inputs<T: Real>(job: &Job, n: usize, n_p: usize) -> Result<(), Ensemble
     Ok(())
 }
 
+/// In single precision the integrator runs between the rounded times. A time that moves by
+/// more than [`SINGLE_MOVE_MOST`] of the run makes a member of another run under the times
+/// that were asked for, so such a job is refused.
+fn check_single_moves(t0: f64, t1: f64, times: &[f64]) -> Result<(), EnsembleError> {
+    let most = SINGLE_MOVE_MOST * (t1 - t0);
+    for (i, &t) in std::iter::once(&t0).chain(times).enumerate() {
+        let r = f64::from(t as f32);
+        if (r - t).abs() > most {
+            let what = match i {
+                0 => "t0".to_owned(),
+                _ if t == t1 => "t1".to_owned(),
+                _ => format!("sample time {}", i - 1),
+            };
+            return bad(format!(
+                "{what} ({}) becomes {} in single precision, which is off by more than 1/1000 of the run from t0 to t1; {TIMES_WAY_OUT}",
+                Short(t),
+                Short(r)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The output times must stay strictly increasing after rounding to `T`.
 fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
     let mut prev = T::from_f64(t0);
@@ -737,10 +787,15 @@ fn check_times<T: Real>(t0: f64, times: &[f64]) -> Result<(), EnsembleError> {
         // A NaN sample time is refused here too, since it compares as neither greater nor less.
         if r.partial_cmp(&prev) != Some(std::cmp::Ordering::Greater) {
             return bad(format!(
-                "sample time {i} ({}) is not later than {} in {} precision",
+                "sample time {i} ({}) is not later than {} in {} precision{}",
                 Short(s),
                 before(i, t0),
-                T::NAME
+                T::NAME,
+                if T::NAME == Precision::Single.name() {
+                    format!("; {TIMES_WAY_OUT}")
+                } else {
+                    String::new()
+                }
             ));
         }
         prev = r;
