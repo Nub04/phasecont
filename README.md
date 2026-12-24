@@ -258,6 +258,22 @@ pts = phasecont.equilibria(m2, Window = [-3 3 -1 1]);                 % x and y 
 pts = phasecont.equilibria(m2, Window = struct("x", [-3 3]), At = [0; 2]);  % starts have y = 2
 ```
 
+To draw a phase portrait from a script, open the plane without showing it, ask for the arrows and the nullclines, add a run and copy the plot into a figure of its own:
+
+```matlab
+m = phasecont.Model.fromEquations(["x' = y" "y' = -sin(x) - 0.2*y"], ...
+    Init = struct(x = 2, y = 0));
+app = phasecont.app.PhasePlane(m, Visible = "off");
+app.setWindow([-4 4 -3 3]);                        % from saddle to saddle
+app.showField(true);                              % the arrows
+app.showNullclines(true);
+app.addTrajectory(2, 0);                          % a run from x = 2, y = 0
+fig = app.popOut();
+fig.Visible = "on";
+```
+
+The figure is a plain copy of the plot, so `title(fig.CurrentAxes, "Damped pendulum")` and `exportgraphics(fig, "pendulum.png")` work on it. `delete(app)` closes the window and the copy with it, so save the picture first.
+
 ## `@` options
 
 PhaseCont reads only a few of the `@` options in an `.ode` file, and only in the phase-plane app:
