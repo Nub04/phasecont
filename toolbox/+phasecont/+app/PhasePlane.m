@@ -507,8 +507,8 @@ classdef PhasePlane < handle
             end
             if k > numel(app.AutoEquilibria)
                 error("phasecont:app:badPoint", ...
-                    "The list has %d points, so point %d does not exist.", ...
-                    numel(app.AutoEquilibria), k);
+                    "The list has %s, so point %d does not exist.", ...
+                    counted(numel(app.AutoEquilibria), "point", "points"), k);
             end
             app.SelectedIndex = k;
             app.drawSelection();
@@ -2936,12 +2936,14 @@ classdef PhasePlane < handle
             elseif missing ~= ""
                 app.setStatus(app.Status + " " + missing);
             elseif announce
-                what = "equilibria";
+                one = "equilibrium";
+                many = "equilibria";
                 if app.View == "map"
-                    what = "fixed points";
+                    one = "fixed point";
+                    many = "fixed points";
                 end
-                app.setStatus(sprintf("Found %d %s in the window.", ...
-                    numel(app.AutoEquilibria) + numel(app.AutoSingular), what));
+                app.setStatus("Found " + counted(numel(app.AutoEquilibria) ...
+                    + numel(app.AutoSingular), one, many) + " in the window.");
             end
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
@@ -6020,7 +6022,8 @@ classdef PhasePlane < handle
             app.raiseAuto();
             app.timeChanged();
             app.updateColorLine();
-            text = sprintf("Filled the window from %d starts over |t| up to %.4g.", numel(x0) - failed, T);
+            text = "Filled the window from " + counted(numel(x0) - failed, "start", "starts") ...
+                + sprintf(" over |t| up to %.4g.", T);
             stopped = nnz(cellfun(@(c) c.Stop ~= "End", runs));
             if stopped > 0
                 text = text + " " + counted(stopped, "run", "runs") + " stopped early.";

@@ -74,6 +74,19 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "9");
         end
 
+        function onePointIsSaidInTheSingular(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.showEquilibria(false);
+            st.Plane.showEquilibria(true);
+            testCase.verifySubstring(st.Plane.Status, "Found 1 equilibrium in the window.");
+            testCase.verifySubstring(said(@() st.Plane.selectPoint(3)), "The list has 1 point,");
+            testCase.verifySubstring(said(@() st.Runner.pickPoint(1, 1)), "There are 0 branches, not 1.");
+            map = testCase.open("x(t+1)=0.5*x" + newline + "y(t+1)=0.5*y" + newline + "done" + newline);
+            map.Plane.showEquilibria(false);
+            map.Plane.showEquilibria(true);
+            testCase.verifySubstring(map.Plane.Status, "Found 1 fixed point in the window.");
+        end
+
         function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
             st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
             testCase.assertEqual(shownTab(st), "Time");
