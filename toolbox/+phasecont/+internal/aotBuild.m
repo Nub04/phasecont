@@ -92,11 +92,17 @@ if isIntact(lib, record)
     return
 end
 
-% Use the emitted file directly unless a test hook supplied different text.
-sourceName = string(base) + ".c";
+% The source is compiled under a short name. TEMP, the cache folder and the
+% name the engine gives, which holds a SHA-256, pass the 260 characters that
+% the Windows compiler opens when TEMP is long.
+sourceName = output + ".c";
 if ~isempty(hook)
-    sourceName = output + ".c";
     writeText(fullfile(emitDir, sourceName), text);
+else
+    [copied, msg] = copyfile(cfile, fullfile(emitDir, sourceName));
+    if ~copied
+        error("phasecont:aot:compile", "Cannot copy the C file: %s", string(msg));
+    end
 end
 stub = fullfile(emitDir, output + "_stub.c");
 writeText(stub, "void mexFunction(int nlhs, void **plhs, int nrhs, " + ...
