@@ -14,7 +14,10 @@ fn run(power: u32, a: f64, x0: f64, direction: f64, hmax: f64) -> DdeBranch {
     let l = load(top, &mut map, &mut MapLoader::new());
     let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("model builds");
     let setup = EpSetup::new(0, vec![a], vec![x0]);
-    let ro = RootOptions { n: 20, re_min: -1.0 };
+    let ro = RootOptions {
+        n: 20,
+        re_min: -1.0,
+    };
     let opts = Options {
         hmax,
         bounds: (-1.5, 1.5),
@@ -41,7 +44,12 @@ fn a_fold_with_a_double_zero_root_has_no_hopf_point() {
         assert_eq!(said.count(), 1, "hmax {hmax}: {:?}", b.warnings);
 
         let b = run(3, -1.0, -1.3247, 1.0, hmax);
-        assert_eq!(labels(&b), ["LP", "LP"], "cube, hmax {hmax}: {:?}", b.warnings);
+        assert_eq!(
+            labels(&b),
+            ["LP", "LP"],
+            "cube, hmax {hmax}: {:?}",
+            b.warnings
+        );
         let fold = 2.0 / (3.0 * 3.0_f64.sqrt());
         assert!((b.specials[0].alpha - fold).abs() < 1e-8);
         assert!((b.specials[1].alpha + fold).abs() < 1e-8);

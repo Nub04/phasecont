@@ -569,7 +569,12 @@ pub fn continue_equilibrium(
             // A fold or a branch point lies in this step or at its start.
             let at_fold = explained || (at_start && b.lo <= near);
             let size = ctx.omega_scale(&x_end)?;
-            let floor = size * if at_fold { DOUBLE_ZERO_OMEGA_MIN } else { OMEGA_MIN };
+            let floor = size
+                * if at_fold {
+                    DOUBLE_ZERO_OMEGA_MIN
+                } else {
+                    OMEGA_MIN
+                };
             match lead {
                 Some(r) if r.im.abs() > floor => {
                     let n = x_end.len() - 1;
