@@ -2164,3 +2164,36 @@ fn a_tab_next_to_equals_is_not_said_to_be_ignored_by_xppaut() {
         );
     }
 }
+
+// XPPAUT 8.5.2 reads `dz[j]/dt=` inside a `%[..]` block as `z[j]'=`, and gives the same
+// numbers for both spellings (measured 2026-12-24).
+#[test]
+fn a_block_reads_the_d_dt_form_of_an_indexed_name() {
+    let kinds = clean("%[6..7]\ndz[j]/dt=-z[j]\nDw[j+1]/DT=1\n%");
+    let StmtKind::Block { body, .. } = &kinds[0] else {
+        panic!("not a block: {kinds:?}");
+    };
+    assert_eq!(
+        body[0].kind,
+        StmtKind::Ode {
+            name: ident_j("z"),
+            form: OdeForm::Ddt,
+            rhs: Box::new(neg(Expr::Name(ident_j("z")))),
+        }
+    );
+    let StmtKind::Ode { name, form, .. } = &body[1].kind else {
+        panic!("not an ODE: {:?}", body[1].kind);
+    };
+    assert_eq!((&name.text[..], *form), ("w", OdeForm::Ddt));
+    assert!(matches!(name.index.as_deref(), Some(Index::Var { .. })));
+    // The writer keeps the form, and the text it writes reads back as the same model.
+    let model = parse_all("%[6..7]\ndz[j]/dt=-z[j]\n%").0;
+    let text = crate::writer::write(&model);
+    assert!(text.contains("dz[j]/dt="), "{text}");
+    assert_eq!(stmts(&text), stmts("%[6..7]\ndz[j]/dt=-z[j]\n%"));
+    // After the block closes, the line is not read, as before.
+    assert_eq!(
+        codes("%[6..7]\nz[j]'=1\n%\ndy[j]/dt=1"),
+        vec![UNRECOGNIZED_STATEMENT]
+    );
+}

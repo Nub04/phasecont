@@ -275,6 +275,7 @@ pub(crate) fn parse_bounded_with(
         dead: Vec::new(),
         keep,
         done: false,
+        in_block: false,
         unmatched: Vec::new(),
     };
     let mut p = parser(!(stopped && build == Build::UnlessRefused));
@@ -408,6 +409,8 @@ struct StmtParser<'a> {
     /// False when the file is refused and no statement is kept: each one is
     /// dropped once it is parsed, so its diagnostics are still given.
     keep: bool,
+    /// True while the statement being read stands inside a `%[..]` block.
+    in_block: bool,
     /// True once a `done` statement has been read.
     done: bool,
     /// The `[` tokens that the expression parser has found to have no `]` on
@@ -778,6 +781,7 @@ impl StmtParser<'_> {
                 self.block_line(&mut block, &mut top);
                 continue;
             }
+            self.in_block = block.is_some();
             let Some(stmt) = self.statement() else {
                 continue;
             };
@@ -2331,15 +2335,20 @@ impl StmtParser<'_> {
     }
 
     /// True when `name`, just read, is `dy[2]` of a `dy[2]/dt=` left side,
-    /// with the current token at the `/`. Only a constant index is read
-    /// here; XPPAUT 8.2.2 was measured on `dy[2]/dt=` alone.
+    /// with the current token at the `/`. A constant index is read anywhere
+    /// (XPPAUT 8.2.2, measured on `dy[2]/dt=`), and `[j]`, `[j+n]`, `[j-n]` or
+    /// `[j*n]` inside a `%[..]` block, as XPPAUT 8.5.2 reads them there.
     fn ddt_fixed_index(&self, name: &Ident) -> bool {
         let mut chars = name.key().chars();
         let starts_d =
             chars.next() == Some('d') && chars.next().is_some_and(|c| c.is_ascii_alphabetic());
         let is_dt = self.name_is(1, "dt");
         starts_d
-            && matches!(name.index.as_deref(), Some(Index::Fixed { .. }))
+            && match name.index.as_deref() {
+                Some(Index::Fixed { .. }) => true,
+                Some(Index::Var { .. }) => self.in_block,
+                _ => false,
+            }
             && is_dt
             && *self.kind(2) == TokenKind::Eq
     }
