@@ -19,7 +19,9 @@ function [devices, backends] = gpuDevices()
 %   driver or NVRTC). A backend with no devices is not an error.
 %
 %   The first call loads the GPU libraries, which can take a moment. A
-%   missing library only changes the State of its backend.
+%   missing library only changes the State of its backend. The answer of that
+%   first call, also a failure, is kept until MATLAB restarts: restart MATLAB
+%   after you install a driver or free memory, to ask the devices again.
 raw = jsondecode(string(phasecont.internal.gateway("ens_devices")));
 
 d = phasecont.internal.jsonRows(raw.devices, ...
