@@ -684,8 +684,9 @@ pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> O
 }
 
 /// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
-/// is near the inverse of the distance to the nearest root, and of the absolute value of its
-/// trace, which is the rate at which the angle turns. `None` when `Delta` cannot be factored.
+/// is near the inverse of the distance to the nearest root, and of the absolute value of the
+/// real part of its trace, which is the rate of the angle along the line. `None` when `Delta`
+/// cannot be factored.
 fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
     let d = p.dim;
     let (mut a, mut b) = delta(p, lam);
@@ -738,7 +739,7 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
         }
     }
     norm.is_finite()
-        .then_some((wrap(arg), norm.sqrt().max(trace.abs())))
+        .then_some((wrap(arg), norm.sqrt().max(trace.re.abs())))
 }
 
 /// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.
