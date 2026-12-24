@@ -655,5 +655,14 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             p.setSlice("z", 1.5);
             testCase.verifySubstring(key.Text, "click to start a run on z = 1.5");
         end
+
+        % ---- notes and session files ----
+
+        function theNoteNamesEveryIgnoredOption(testCase)
+            [~, p] = testCase.open("x'=-x+t" + newline + "init x=1" + newline + ...
+                "@ t0=5,total=2,meth=rk4,dt=.01,trans=0,njmp=2" + newline + "done" + newline);
+            testCase.verifySubstring(strjoin(p.Notes, newline), ...
+                "The model sets @ dt, meth, njmp, t0, trans.");
+        end
     end
 end

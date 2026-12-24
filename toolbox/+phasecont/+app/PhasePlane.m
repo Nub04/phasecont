@@ -1447,7 +1447,7 @@ classdef PhasePlane < handle
             notes = [notes; note(note ~= "")];
             fields = string(fieldnames(o)).';
             if ~m.IsMap
-                ignored = intersect(["meth" "dt" "bound" "bounds"], fields);
+                ignored = intersect(["meth" "dt" "bound" "bounds" "t0" "trans" "njmp"], fields);
                 if ~isempty(ignored)
                     notes(end+1, 1) = "The model sets @ " + strjoin(ignored, ", ") ...
                         + ". The app integrates with Dormand-Prince 5(4) and ignores them.";
@@ -1464,7 +1464,7 @@ classdef PhasePlane < handle
                 end
             else
                 % A meth that starts with d is what makes x'=... a map.
-                ignored = intersect(["bound" "bounds" "dt"], fields);
+                ignored = intersect(["bound" "bounds" "dt" "t0" "trans" "njmp"], fields);
                 if isfield(o, "meth") && ~startsWith(string(o.meth), ["d" "D"])
                     ignored = sort([ignored "meth"]);
                 end
