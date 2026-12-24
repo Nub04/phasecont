@@ -167,6 +167,9 @@ end
 
 [x0, members] = startStates(m, x0, n);
 [pm, shared] = parameterSets(m, p, members, np);
+if precision == "single"
+    checkSingleRange(m, x0, pm, shared);
+end
 
 spanOk = isnumeric(tspan) && isreal(tspan) && isvector(tspan) ...
     && numel(tspan) >= 2 && all(isfinite(tspan)) ...
@@ -599,6 +602,27 @@ if size(p, 1) ~= np || ~any(size(p, 2) == [1 members])
 end
 shared = size(p, 2) == 1;
 pm = double(p);
+end
+
+function checkSingleRange(m, x0, pm, shared)
+% A value that single precision cannot hold. The engine refuses it too, but
+% it prints every digit and counts the members from 0.
+[i, k] = find(isinf(single(x0)), 1);
+if ~isempty(i)
+    error("phasecont:engine:badProblem", ...
+        "%s of member %d is %g, too large for single precision (largest size %.2g). Use Precision = ""double"".", ...
+        m.Variables(i), k, x0(i, k), realmax("single"));
+end
+[i, k] = find(isinf(single(pm)), 1);
+if ~isempty(i)
+    of = "";
+    if ~shared
+        of = " of member " + k;
+    end
+    error("phasecont:engine:badProblem", ...
+        "Parameter %s%s is %g, too large for single precision (largest size %.2g). Use Precision = ""double"".", ...
+        m.Parameters(i), of, pm(i, k), realmax("single"));
+end
 end
 
 function cands = deviceOrder(options, precision)
