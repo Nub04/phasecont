@@ -15,9 +15,10 @@ classdef RunPanel < handle
     %               or a point of a cycle branch of the diagram
     %   State       a start state typed as numbers, [x y] or x y. When it is
     %               not empty the run starts from it (with the parameter
-    %               values of the plane as Params) and not from the seed. A
-    %               delay model has no Points list, so it starts here.
-    %               Picking a seed empties it
+    %               values of the plane as Params) and not from the seed.
+    %               Picking a seed empties it. A delay model has no Points
+    %               list: its State shows the initial values while no seed
+    %               is picked, and they can be edited
     %   Type        the kind of run, from the model: EP (branch of
     %               equilibria, or fixed points of a map), LC (cycles from an
     %               H point), LP, H (curves of fold and Hopf points), LPC, PD,
@@ -273,6 +274,7 @@ classdef RunPanel < handle
             obj.buildDiagram(host);
             obj.refreshViews();
             obj.refreshControls();
+            obj.fillState();
             obj.showSeed();
         end
 
@@ -786,6 +788,7 @@ classdef RunPanel < handle
             end
             obj.refreshViews();
             obj.Studio.diagramChanged();
+            obj.fillState();
             obj.showSeed();
             obj.refreshControls();
             obj.drawAll();
@@ -816,6 +819,7 @@ classdef RunPanel < handle
             obj.SeedRun = 0;
             obj.refreshViews();
             obj.Studio.diagramChanged();
+            obj.fillState();
             obj.showSeed();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
@@ -905,6 +909,7 @@ classdef RunPanel < handle
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.offerTypes([]);
+            obj.fillState();
             obj.showSeed();
             obj.drawAll();
         end
@@ -1680,6 +1685,18 @@ classdef RunPanel < handle
                 end
             end
             obj.LastPress = struct("Free", press.Free, "Runs", press.Runs, "Used", false);
+        end
+
+        function fillState(obj)
+            % A delay model has no Points list: without a seed the State box
+            % shows the Initial values, where they can be changed.
+            m = obj.Model;
+            if ~m.IsDelay || ~isempty(obj.Seed) || ~isempty(obj.Pending) || obj.SeedBranch > 0 ...
+                    || strtrim(string(obj.Ui.State.Value)) ~= "" || ~all(isfinite(m.Init))
+                return
+            end
+            obj.Ui.State.Value = char(strjoin(arrayfun(@phasecont.app.RunPanel.numText, ...
+                m.Init(:).', UniformOutput = false), ' '));
         end
 
         function at = labelAnchor(obj, at)

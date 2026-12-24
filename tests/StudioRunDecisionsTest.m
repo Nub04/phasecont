@@ -509,6 +509,29 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(label.Text), "Save asks for a file name.");
         end
 
+        % ---- delay runs ----
+
+        function theStateBoxShowsTheInitialValuesOfADelayModel(testCase)
+            st = testCase.open(testCase.Wright);
+            box = testCase.one(st, "pc-run-state");
+            testCase.verifyEqual(string(box.Value), "0.1 0");
+            testCase.verifyEqual(string(box.Enable), "on");
+            r = st.Runner;
+            r.setFree("a");
+            r.setBounds([1 2]);
+            r.setRoots(20, -1);
+            testCase.runNow(st);
+            testCase.verifyNumElements(r.Branches, 1, st.Status);
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            testCase.verifyEqual(string(box.Value), "");
+            st.Plane.setParameter("a", 1.1);
+            testCase.verifyEmpty(r.Seed);
+            testCase.verifyEqual(string(box.Value), "0.1 0");
+            testCase.verifyEqual(string(testCase.one(testCase.open(testCase.Hopf), ...
+                "pc-run-state").Value), "");
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
