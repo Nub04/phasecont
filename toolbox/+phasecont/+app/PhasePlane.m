@@ -2869,6 +2869,10 @@ classdef PhasePlane < handle
                 app.setStatus(sprintf("Found %d %s in the window.", ...
                     numel(app.AutoEquilibria) + numel(app.AutoSingular), what));
             end
+            line = app.lineText();
+            if line ~= "" && ~contains(app.Status, line)
+                app.setStatus(strtrim(app.Status + " " + line));
+            end
         end
 
         function pts = searchEquilibria(app)
@@ -2977,9 +2981,8 @@ classdef PhasePlane < handle
                 what = "fixed points";
             end
             text = "Points lists the " + what + " inside the window.";
-            if app.notIsolated()
-                text = text + " The " + what + " are not isolated: many have a zero eigenvalue," ...
-                    + " as points on a line of them do.";
+            if app.lineText() ~= ""
+                text = text + " " + app.lineText();
             end
         end
 
@@ -6622,6 +6625,21 @@ classdef PhasePlane < handle
                         words(end+1, 1) = word; %#ok<AGROW>
                     end
                 end
+            end
+        end
+
+        function text = lineText(app)
+            % What to say when the equilibria are a line of them, else "".
+            text = "";
+            if ~app.notIsolated()
+                return
+            end
+            if app.Model.IsMap
+                text = "The fixed points are not isolated: many have a multiplier 1," ...
+                    + " as points on a line of them do.";
+            else
+                text = "The equilibria are not isolated: many have a zero eigenvalue," ...
+                    + " as points on a line of them do.";
             end
         end
 
