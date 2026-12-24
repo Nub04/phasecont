@@ -13,7 +13,7 @@
 //! PRJCTN. The bases themselves come from the matrix sign function in `pc-linalg`, not
 //! from the Schur form HomCont uses.
 
-use super::continuation::Scaled;
+use super::continuation::{Scaled, fixed_alpha};
 use super::curve::{CycleCurveStart, run_curve};
 use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_adjoint};
 use super::mesh;
@@ -798,15 +798,90 @@ pub fn continue_hom_curve(
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let hint = "start from an orbit that passes near a saddle or from a cycle of long period";
-    run_curve(
-        &mut Scaled::new(p, k, points),
-        x0,
-        None,
-        hint,
-        opts,
-        cancel,
-        on_point,
-    )
+    let mut p = Scaled::new(p, k, points);
+    let x0 = if start.kind == HomStartKind::Orbit && opts.mesh_adapt > 0 {
+        adapt_start(&mut p, x0, opts, cancel)?
+    } else {
+        x0
+    };
+    run_curve(&mut p, x0, None, hint, opts, cancel, on_point)
+}
+
+/// The change of the start orbit under a new mesh, relative to max(1, its largest value),
+/// up to which the given mesh is kept.
+/// Meshes that resolve their orbit change it by at most 4e-7 on the test models, the
+/// uniform mesh of 40 intervals on the loop of period 500 by 0.16.
+const START_MESH_TOL: f64 = 1e-4;
+
+/// The passes of `adapt_start`.
+const START_MESH_PASSES: usize = 3;
+
+/// A given orbit comes on a uniform mesh, which can put its whole pulse into one interval,
+/// and then the first points are those of a poor discretization. Corrects the start,
+/// moves the mesh to the corrected orbit and corrects again, until the orbit stops
+/// changing. Returns the start to use; when the given mesh was good enough, or a
+/// correction fails, it is `x0` with the mesh as it was.
+fn adapt_start(
+    p: &mut Scaled<HomProblem<'_>>,
+    x0: Vec<f64>,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Vec<f64>, EngineError> {
+    let (k, s, n) = (p.k, p.s, p.inner.n);
+    let m = p.inner.outer.basis().m();
+    let given = p.inner.outer.mesh_points().to_vec();
+    let correct = |p: &mut Scaled<HomProblem<'_>>, mut x: Vec<f64>| {
+        p.scale(&mut x);
+        fixed_alpha(p, x, opts, cancel).map(|mut y| {
+            y[..k].iter_mut().for_each(|v| *v /= s);
+            y
+        })
+    };
+    let mut y = match correct(p, x0.clone()) {
+        Ok(y) => y,
+        Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
+        Err(_) => return Ok(x0),
+    };
+    for pass in 0..START_MESH_PASSES {
+        let old = p.inner.outer.mesh_points().to_vec();
+        let basis = p.inner.outer.basis();
+        let Some(new) = mesh::new_mesh(basis, n, &old, &y[..k], false) else {
+            break;
+        };
+        let Ok(moved) = mesh::interpolate(basis, n, &old, &new, m, &y[..k]) else {
+            break;
+        };
+        p.inner.outer.set_mesh(new, &moved);
+        let mut x = y.clone();
+        x[..k].copy_from_slice(&moved);
+        let z = match correct(p, x) {
+            Ok(z) => z,
+            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
+            Err(_) => {
+                p.inner.outer.set_mesh(old, &y[..k]);
+                break;
+            }
+        };
+        let size = moved.iter().fold(1.0, |a: f64, v| a.max(v.abs()));
+        let change = moved
+            .iter()
+            .zip(&z)
+            .fold(0.0, |a: f64, (u, v)| a.max((u - v).abs()))
+            / size;
+        y = z;
+        if change <= START_MESH_TOL {
+            if pass == 0 {
+                p.inner.outer.set_mesh(given, &x0[..k]);
+                return Ok(x0);
+            }
+            return Ok(y);
+        }
+    }
+    if p.inner.outer.mesh_points() == given {
+        p.inner.outer.set_mesh(given, &x0[..k]);
+        return Ok(x0);
+    }
+    Ok(y)
 }
 
 #[cfg(test)]
