@@ -51,6 +51,20 @@ classdef EnsembleStepLimitTest < matlab.unittest.TestCase
             testCase.verifySubstring(out, "100002 steps");
         end
 
+        function aMemberThatStopsEarlierIsNotPromisedMaxSteps(testCase)
+            m = phasecont.Model.fromSource("par a=1" + newline + ...
+                "init x=1" + newline + "x'=a-x^2" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            r = []; %#ok<NASGU>
+            out = string(evalc("r = phasecont.ensemble(m, -5, [], [0 20], " ...
+                + "Backend = ""cpu"", Precision = ""double"", Dt = 1e-4, " ...
+                + "Bounds = 10);"));
+            out = join(split(out), " ");   % the console wraps lines
+            testCase.verifyEqual(r.Status, "bounds");
+            testCase.verifySubstring(out, "200000 steps");
+            testCase.verifyFalse(contains(out, "every member will stop"));
+        end
+
         function aGivenMaxStepsStaysQuiet(testCase)
             m = testCase.decay();
             for most = [100 300000]
