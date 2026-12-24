@@ -8,6 +8,14 @@ use pc_linalg::LinalgError;
 /// limit.
 pub(crate) const NESTING_LIMIT: &str = "levels the fallback evaluator follows";
 
+/// What to try when the first orbit of a cycle branch from a Hopf point is not found.
+pub(crate) const TRY_H0: &str =
+    "if the states are far from 1 in size, set H0 to about 0.01 of their size or rescale the model";
+
+/// The residual of the `NewtonFailed` of that first orbit: a NaN whose payload tells it
+/// from a residual that is just not available, so that the text can say what to try.
+pub(crate) const NO_FIRST_ORBIT: f64 = f64::from_bits(0x7ff8_0000_0000_0001);
+
 /// Why an engine call failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineError {
@@ -34,6 +42,13 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// True for a `NotFinite` of the model itself, which names the entry that gave a NaN or an
+    /// infinity. The other `NotFinite` are refusals of a step, and say why in words.
+    pub(crate) fn is_model_value(&self) -> bool {
+        matches!(self, EngineError::NotFinite(k)
+            if ["F", "Aux", "JacU", "JacP", "Dir("].iter().any(|e| k.starts_with(e)))
+    }
+
     /// True for a `NotFinite` that comes from the nesting limit of the fallback evaluator and
     /// not from the values of the model.
     pub(crate) fn is_nesting_limit(&self) -> bool {
@@ -88,10 +103,19 @@ impl std::fmt::Display for EngineError {
             EngineError::NotFinite(k) if k.starts_with("a delay time is") => f.write_str(k),
             EngineError::NotFinite(k) => write!(f, "NaN or infinity in {k}"),
             EngineError::Singular(m) => write!(f, "singular matrix: {m}"),
-            EngineError::NewtonFailed { iters, residual } if residual.is_nan() => write!(
-                f,
-                "Newton failed after {iters} iterations, residual not available"
-            ),
+            EngineError::NewtonFailed { iters, residual } if residual.is_nan() => {
+                write!(
+                    f,
+                    "Newton failed after {iters} iterations, residual not available"
+                )?;
+                if residual.to_bits() == NO_FIRST_ORBIT.to_bits() {
+                    write!(
+                        f,
+                        "; the first orbit next to the Hopf point was not found: {TRY_H0}"
+                    )?;
+                }
+                Ok(())
+            }
             EngineError::NewtonFailed { iters, residual } => {
                 write!(
                     f,

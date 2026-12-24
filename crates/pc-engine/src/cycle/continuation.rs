@@ -13,12 +13,12 @@ use super::codim2::nontrivial;
 use super::mesh;
 use super::normal;
 use super::problem::{
-    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, check_dims,
-    try_zeros,
+    CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, PLANAR_TOL,
+    check_dims, side_of_one, try_zeros,
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
-use crate::error::EngineError;
+use crate::error::{EngineError, NO_FIRST_ORBIT, TRY_H0};
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
@@ -155,9 +155,24 @@ pub fn continue_cycle(
     };
     let jumps = model.jumps(&[free]);
     let explain = |e| start_error(e, start, opts, jumps);
+    // Only a failure to find the first orbit is one that the first step can cure.
+    let advise = |e| match explain(e) {
+        EngineError::Singular(m) if jumps == 0 && matches!(start, CycleStart::Hopf(_)) => {
+            EngineError::Singular(format!("{m}; {TRY_H0}"))
+        }
+        EngineError::NewtonFailed { iters, residual }
+            if matches!(start, CycleStart::Hopf(_)) && residual.is_nan() =>
+        {
+            EngineError::NewtonFailed {
+                iters,
+                residual: NO_FIRST_ORBIT,
+            }
+        }
+        e => e,
+    };
     let mut early = Vec::new();
     let (mut p, x0, tangent, run_opts) =
-        first_orbit(model, start, opts, cancel, &mut early).map_err(explain)?;
+        first_orbit(model, start, opts, cancel, &mut early).map_err(advise)?;
     p.inner.adapt_every = opts.mesh_adapt;
     p.inner.set_modes(ENDS_AT_ZERO | GATE);
     let (k, s) = (p.k, p.s);
@@ -724,22 +739,34 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
         (pt.alpha.to_bits(), period.to_bits())
     };
-    let count = branch
-        .points
-        .iter()
-        .filter(|pt| gated.contains(&key(pt)))
-        .count();
+    let gated = || branch.points.iter().filter(|pt| gated.contains(&key(pt)));
+    let count = gated().count();
     if count > 0 {
         let total = branch.points.len();
-        let what = if planar {
-            "they are 1 and exp of the integral of the trace of the Jacobian there"
-        } else {
+        // A planar point has none when the determinant is not a finite number.
+        let none = gated().filter(|pt| pt.eigenvalues.is_empty()).count();
+        let given = "1 and exp of the integral of the trace of the Jacobian";
+        let what = if !planar {
             "they are left out, the stability is not known and no PD or NS point is \
              placed there"
+                .into()
+        } else if none == 0 {
+            format!("they are {given} there")
+        } else if none == count {
+            "exp of the integral of the trace of the Jacobian, one of them, is not a finite \
+             number there, so they are left out and the stability is not known"
+                .into()
+        } else {
+            format!(
+                "they are {given} at {} of them; at the other {none} that number is not \
+                 finite, so they are left out and the stability is not known",
+                count - none
+            )
         };
+        let off = if planar { PLANAR_TOL } else { MULTIPLIER_TOL };
         let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
-             multipliers (no trivial Floquet multiplier within {MULTIPLIER_TOL} of 1)"
+             multipliers (no trivial Floquet multiplier within {off} of 1)"
         );
         let why = if jumps == 0 {
             mesh_reason(branch, true)
@@ -756,7 +783,7 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
         let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
         let mu = nontrivial(&pt.eigenvalues);
         match mu.first() {
-            Some(m) if flat && m.0 != 1.0 => Some(m.0 > 1.0),
+            Some(m) if flat => side_of_one(m.0),
             _ => None,
         }
     };
@@ -774,13 +801,33 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
                 .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
         })
         .collect();
-    if let Some(&i) = folds.first() {
-        branch.warnings.push(format!(
-            "a fold of cycles lies between points {} and {i} (the multiplier passes 1), but the \
-             parameter is flat to rounding there, so no LPC point is placed",
-            i - 1
-        ));
-    }
+    branch.warnings.extend(fold_warning(&folds));
+}
+
+/// The warning on the folds that no LPC point marks, each given by the second of the two
+/// points around it: up to three are named, more are counted as well.
+fn fold_warning(folds: &[usize]) -> Option<String> {
+    let pair = |i: &usize| format!("between points {} and {i}", i - 1);
+    let flat = "but the parameter is flat to rounding there";
+    let named: Vec<String> = folds.iter().take(3).map(pair).collect();
+    let list = match named.as_slice() {
+        [] => return None,
+        [one] => {
+            return Some(format!(
+                "a fold of cycles lies {one} (the multiplier passes 1), {flat}, so no LPC \
+                 point is placed"
+            ));
+        }
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let head = if folds.len() > 3 {
+        format!("{} folds of cycles, the first three {list}", folds.len())
+    } else {
+        format!("folds of cycles lie {list}")
+    };
+    Some(format!(
+        "{head} (the multiplier passes 1 there), {flat}, so no LPC points are placed"
+    ))
 }
 
 /// The problem of a run, its first point and the tangent there, in scaled unknowns.
@@ -967,6 +1014,31 @@ impl<P: Problem> Problem for Scaled<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fold_warning_names_up_to_three_folds_and_counts_the_rest() {
+        let of = |f: &[usize]| fold_warning(f).unwrap_or_default();
+        assert_eq!(fold_warning(&[]), None);
+        assert_eq!(
+            of(&[42]),
+            "a fold of cycles lies between points 41 and 42 (the multiplier passes 1), but \
+             the parameter is flat to rounding there, so no LPC point is placed"
+        );
+        assert_eq!(
+            of(&[2, 7]),
+            "folds of cycles lie between points 1 and 2 and between points 6 and 7 (the \
+             multiplier passes 1 there), but the parameter is flat to rounding there, so no \
+             LPC points are placed"
+        );
+        assert!(of(&[2, 7, 9]).starts_with(
+            "folds of cycles lie between points 1 and 2, between points 6 and 7 and between \
+             points 8 and 9 ("
+        ));
+        assert!(of(&[2, 7, 9, 12, 20]).starts_with(
+            "5 folds of cycles, the first three between points 1 and 2, between points 6 and \
+             7 and between points 8 and 9 ("
+        ));
+    }
 
     fn branch_of(mults: &[&[(f64, f64)]]) -> Branch {
         let points = mults

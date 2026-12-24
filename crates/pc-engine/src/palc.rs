@@ -63,6 +63,11 @@ const STEP_VECTORS: usize = 64;
 const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
     states or, for a cycle, a smaller NTST";
 
+/// The warning of a run whose step became too small because the model gave no finite value.
+pub(crate) const NOT_FINITE_STOP: &str = "the step became too small because the model is not a \
+    finite number (NaN or infinity) just past the last point; check where its right-hand side \
+    is defined, for example the argument of a square root or a logarithm";
+
 /// Newton on G(x) = 0 for the hyperplane `vᵀ(x - xk) = hh`, starting at `start`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn correct(
@@ -73,6 +78,22 @@ pub(crate) fn correct(
     start: Vec<f64>,
     opts: &Options,
     cancel: &AtomicBool,
+) -> Corrected {
+    correct_noting(p, xk, v, hh, start, opts, cancel, &mut false)
+}
+
+/// [`correct`] that also sets `no_value` when it failed because the model gave a NaN or an
+/// infinity.
+#[allow(clippy::too_many_arguments)]
+fn correct_noting(
+    p: &mut dyn Problem,
+    xk: &[f64],
+    v: &[f64],
+    hh: f64,
+    start: Vec<f64>,
+    opts: &Options,
+    cancel: &AtomicBool,
+    no_value: &mut bool,
 ) -> Corrected {
     let n = p.dim();
     let mut x = start;
@@ -107,7 +128,10 @@ pub(crate) fn correct(
             .and_then(|_| p.jacobian(&x, &mut jac));
         if let Err(e) = step {
             return match e {
-                EngineError::NotFinite(_) => Corrected::Failed,
+                EngineError::NotFinite(_) => {
+                    *no_value = e.is_model_value();
+                    Corrected::Failed
+                }
                 e => Corrected::Stop(classify(e)),
             };
         }
@@ -131,7 +155,10 @@ pub(crate) fn correct(
             Err(EngineError::Singular(_)) if norm_inf(&rhs) <= opts.tol_f => {
                 return Corrected::Done { x, iters: it };
             }
-            Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+            Err(e @ EngineError::NotFinite(_)) => {
+                *no_value = e.is_model_value();
+                return Corrected::Failed;
+            }
             Err(e) => return Corrected::Stop(classify(e)),
         }
         if norm_inf(&dx).is_nan() {
@@ -152,7 +179,10 @@ pub(crate) fn correct(
             match p.residual(&x, &mut f) {
                 Ok(()) if norm_inf(&f) <= opts.tol_f => return Corrected::Done { x, iters: it },
                 Ok(()) => {}
-                Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+                Err(e @ EngineError::NotFinite(_)) => {
+                    *no_value = e.is_model_value();
+                    return Corrected::Failed;
+                }
                 Err(e) => return Corrected::Stop(classify(e)),
             }
         }
@@ -174,7 +204,10 @@ pub(crate) fn correct(
                 return Corrected::Done { x, iters };
             }
             Ok(false) => {}
-            Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+            Err(e @ EngineError::NotFinite(_)) => {
+                *no_value = e.is_model_value();
+                return Corrected::Failed;
+            }
             Err(e) => return Corrected::Stop(classify(e)),
         }
     }
@@ -711,6 +744,7 @@ pub(crate) fn run_branch(
         let mut h = opts.h0.min(opts.hmax);
         // Why the last attempt failed, where that is the reason if no shorter step is left.
         let mut singular = false;
+        let mut no_value = false;
         let mut landing = None;
         // The tests for a step that left the branch are for equilibrium branches.
         let guarded = p.ep_tests();
@@ -730,6 +764,9 @@ pub(crate) fn run_branch(
                     ));
                     break 'run e;
                 }
+                if no_value && !singular {
+                    warnings.push(NOT_FINITE_STOP.into());
+                }
                 // A singular matrix that no shorter step avoided is the reason.
                 break 'run if singular {
                     StopReason::Singular
@@ -741,7 +778,8 @@ pub(crate) fn run_branch(
             let last_try = h / 2.0 < opts.hmin;
             // Corrector, halving h on failure.
             let start: Vec<f64> = x.iter().zip(&v).map(|(a, t)| a + h * t).collect();
-            let corrected = correct(p, &x, &v, h, start, opts, cancel);
+            no_value = false;
+            let corrected = correct_noting(p, &x, &v, h, start, opts, cancel, &mut no_value);
             singular = matches!(corrected, Corrected::Stop(StopReason::Singular));
             landing = None;
             let (x1, iters) = match corrected {

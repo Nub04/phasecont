@@ -132,17 +132,52 @@ fn a_large_hopf_curve_that_stops_names_the_tolerances() {
     assert!(names_tolerances(&b), "{:?}", b.warnings);
 }
 
-/// So does a branch of cycles. The equations do not use `big`: it lifts the largest value past
-/// the threshold, since a Hopf start at states that large fails before the first point. The
-/// right-hand side is NaN beyond b = 2.0001, which stops the branch there.
+fn not_finite(b: &Branch) -> bool {
+    b.warnings
+        .iter()
+        .any(|w| w.contains("not a finite number (NaN or infinity) just past the last point"))
+}
+
+/// Where the right-hand side is NaN beside the last point, the tolerances are not to blame.
 #[test]
-fn a_large_cycle_branch_that_stops_names_the_tolerances() {
+fn a_large_branch_that_stops_at_a_nan_does_not_name_the_tolerances() {
+    let src = "par al=0, c=1e6\nx'=al+1e-30*sqrt(c-al)-x\ndone\n";
+    let opts = Options {
+        bounds: (0.0, 2e6),
+        h0: 1e3,
+        hmax: 1e5,
+        ..Options::default()
+    };
+    let b = ep(src, &[0.9e6, 1e6], &[0.9e6], opts);
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(!names_tolerances(&b), "{:?}", b.warnings);
+    assert!(not_finite(&b), "{:?}", b.warnings);
+}
+
+/// With small values nothing is added to what the run said before.
+#[test]
+fn a_small_branch_that_stops_at_a_nan_gets_no_warning() {
+    let src = "par al=0\nx'=al+1e-30*sqrt(1-al)-x\ndone\n";
+    let opts = Options {
+        bounds: (0.0, 2.0),
+        ..Options::default()
+    };
+    let b = ep(src, &[0.5], &[0.5], opts);
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+/// A branch of cycles from the Hopf point of the Brusselator at states of 1e4, stopped by
+/// `term`, which is 0 up to b = 2.0001. The equations do not use `big`: it lifts the largest
+/// value past the threshold, since a Hopf start at states that large fails before the first
+/// point.
+fn large_cycle_branch(term: &str) -> Branch {
     let s = 1e4;
-    let src = brusselator(s, ", big=1e7").replace("x'=a-", "x'=1e-30*sqrt(2.0001-b)+a-");
+    let src = brusselator(s, ", big=1e7, K=1e9").replace("x'=a-", &format!("x'={term}+a-"));
     let mut m = model(&src);
     let start = CycleStart::Hopf(HopfStart {
         free: 1,
-        params: vec![s, 2.0, 1e7],
+        params: vec![s, 2.0, 1e7, 1e9],
         u0: vec![s, 2.0 * s],
         ntst: 20,
         ncol: 4,
@@ -154,22 +189,37 @@ fn a_large_cycle_branch_that_stops_names_the_tolerances() {
         bounds: (1.0, 4.0),
         ..Options::default()
     };
-    let b = continue_cycle(
+    continue_cycle(
         m.as_mut(),
         &start,
         &opts,
         &AtomicBool::new(false),
         &mut |_| {},
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// So does a branch of cycles. Beyond b = 2.0001 the last digits of `K*K + x` are lost,
+/// which no step length avoids.
+#[test]
+fn a_large_cycle_branch_that_stops_names_the_tolerances() {
+    let b = large_cycle_branch("heav(b-2.0001)*(((K*K+x)-K*K)-x)");
     assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
     assert!(names_tolerances(&b), "{:?}", b.warnings);
 }
 
-/// A branch also ends so at the edge of the domain of the model, here of `sqrt`, and then
-/// larger tolerances do not help: the warning says that rounding is one possible cause.
 #[test]
-fn the_warning_leaves_room_for_the_end_of_the_domain() {
+fn a_large_cycle_branch_that_stops_at_a_nan_does_not_name_them() {
+    let b = large_cycle_branch("1e-30*sqrt(2.0001-b)");
+    assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
+    assert!(!names_tolerances(&b), "{:?}", b.warnings);
+    assert!(not_finite(&b), "{:?}", b.warnings);
+}
+
+/// A branch that ends at the edge of the domain of the model, here of `sqrt`, says that the
+/// model has no value there. Where rounding stops a run, the text leaves room for such an edge.
+#[test]
+fn the_end_of_the_domain_is_not_put_down_to_rounding() {
     let src = "par r=1, k=1000000\nx'=r-sqrt(x)\ny'=k*(x-y)\ndone\n";
     let opts = Options {
         bounds: (-2.0, 2.0),
@@ -179,11 +229,17 @@ fn the_warning_leaves_room_for_the_end_of_the_domain() {
     };
     let b = ep(src, &[1.0, 1e6], &[1.0, 1.0], opts);
     assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
-    assert!(names_tolerances(&b), "{:?}", b.warnings);
+    assert!(!names_tolerances(&b), "{:?}", b.warnings);
+    assert!(not_finite(&b), "{:?}", b.warnings);
+
+    let opts = Options {
+        bounds: (0.0, 1e4),
+        ..Options::default()
+    };
+    let b = ep(CANCELS, &[1.0, 1e9], &[1.0], opts);
+    let room = "if the branch does not end at the edge of the model's domain";
     assert!(
-        b.warnings
-            .iter()
-            .any(|w| w.contains("if the branch does not end at the edge of the model's domain")),
+        b.warnings.iter().any(|w| w.contains(room)),
         "{:?}",
         b.warnings
     );

@@ -282,3 +282,71 @@ fn a_fold_is_found_when_the_parameter_is_in_small_units() {
         b.warnings
     );
 }
+
+/// On a planar cycle the trivial multiplier is the value that is known: where the computed
+/// one is off by more than 0.01, the two are not reported but replaced by 1 and the
+/// determinant. Three points of this run were off by 0.011 to 0.012.
+#[test]
+fn a_planar_cycle_reports_no_multiplier_above_the_bound() {
+    let mut m = model("homoclinic_quad");
+    let start = HopfStart {
+        free: 0,
+        params: vec![-1.0, 1.0],
+        u0: vec![1.0, 0.0],
+        ntst: 80,
+        ncol: 4,
+    };
+    let opts = Options {
+        hmax: 0.05,
+        max_newton: 15,
+        max_steps: 1700,
+        ..Options::default()
+    };
+    let b = cycle(m.as_mut(), CycleStart::Hopf(start), &opts);
+    assert!(b.points.len() > 1000, "{}", b.points.len());
+    for (k, p) in b.points.iter().enumerate() {
+        let largest = p
+            .eigenvalues
+            .iter()
+            .fold(0.0_f64, |a, m| a.max(m.0.hypot(m.1)));
+        assert!(largest <= 1.01, "point {k}: {largest}");
+    }
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("no trivial Floquet multiplier within 0.01 of 1")),
+        "{:?}",
+        b.warnings
+    );
+}
+
+/// Where the determinant of a planar cycle is past the largest number and the trivial
+/// multiplier is lost as well, a point has no multipliers, and the warning says so instead
+/// of naming 1 and the determinant for all the points it counts.
+#[test]
+fn a_determinant_that_is_not_finite_is_said_to_give_no_multipliers() {
+    let mut m = model("reversed_relaxation");
+    let b = hopf(
+        0,
+        &[0.0, 40.0],
+        &[0.0, 0.0],
+        30,
+        (-0.1, 2.0),
+        1.0,
+        100,
+        m.as_mut(),
+    );
+    let none = b.points.iter().filter(|p| p.eigenvalues.is_empty()).count();
+    assert!(none > 0, "no point without multipliers");
+    let w = b
+        .warnings
+        .iter()
+        .find(|w| w.contains("cannot give the Floquet multipliers"))
+        .expect("the warning");
+    assert!(
+        w.contains(&format!(
+            "at the other {none} that number is not finite, so they are left out"
+        )),
+        "{none}: {w}"
+    );
+}
