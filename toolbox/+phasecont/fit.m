@@ -74,6 +74,11 @@ function r = fit(m, x0, P, t, Y, options)
 %   phasecont:ensemble:memberStopped is off while the fit runs. Ctrl+C
 %   cancels the run. A map (M.IsMap) is refused with phasecont:fit:mapModel.
 %
+%   Parameters that act only together, such as a and b in x' = -(a+b)*x,
+%   are estimated, but their values are arbitrary: when the Jacobian, with
+%   columns of length 1, has a singular value below 1e-6 of its largest, the
+%   fit warns phasecont:fit:notIdentifiable and names them.
+%
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
 %   option: MaxSteps is the number of steps.
@@ -298,6 +303,7 @@ if ~given
     v = results{1};
     v.Starts = phasecont.FitResult.empty(1, 0);
     r = phasecont.FitResult(v);
+    warnWeak(r);
     return
 end
 if all(failed)
@@ -319,6 +325,17 @@ if any(failed)
     warning("phasecont:fit:someStartsFailed", ...
         "%d of %d starts failed. Their entries in R.Starts have Stop ""failed"" and hold the error in Error.", ...
         nnz(failed), K);
+end
+warnWeak(r);
+end
+
+function warnWeak(r)
+% Warns when the data cannot tell parameters of the result apart.
+weak = phasecont.internal.weakParameters(r.Jacobian);
+if any(weak)
+    warning("phasecont:fit:notIdentifiable", ...
+        "The data cannot tell %s apart here: only a combination of them is fixed, so each estimate is arbitrary. Fit one of them fewer.", ...
+        strjoin(r.Fit(weak), ", "));
 end
 end
 

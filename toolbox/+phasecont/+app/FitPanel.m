@@ -169,7 +169,8 @@ classdef FitPanel < handle
             obj.fillTable();
             obj.draw();
             obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
-                r.Cost, r.Iterations, r.Stop, convergedText(r)));
+                r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
+                + obj.apartText() + obj.lineText());
         end
 
         function clearOverlay(obj)
