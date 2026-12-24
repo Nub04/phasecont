@@ -68,7 +68,7 @@ Parsing rules:
 
 **Non-smooth models.**
 - Any of `heav sign abs mod flr ceil min max if`, a comparison (`< <= > >= ==`), `&`, `|`, `not`, or a table, marks a model as non-smooth.
-- Equilibrium continuation is allowed. A run whose right-hand side has an `if`, `sign`, `heav`, `mod`, `flr`, `ceil`, a comparison, `&`, `|` or `not` on a value that the run moves (a state or a free parameter) gets a warning that names them, since the branch is computed as if the right-hand side were smooth. A kink (`abs`, `min`, `max`), a table and a switch on a constant get none.
+- Equilibrium continuation is allowed. An equilibrium or fixed point run whose right-hand side has an `if`, `sign`, `heav`, `mod`, `flr`, `ceil`, a comparison, `&`, `|` or `not` on a value that the run moves (a state or a free parameter) gets a warning that names them, since the branch is computed as if the right-hand side were smooth. A kink (`abs`, `min`, `max`), a table and a switch on a constant get none.
 - Derivatives use one-sided rules and the result is flagged.
 
 **Diagnostics.**
