@@ -582,7 +582,8 @@ classdef LatexStudio < handle
                     "Compile stopped after %g s. Raise Timeout, or look for a loop in the document.", ...
                     app.Timeout));
             elseif n > 0
-                app.setStatus(sprintf("Compile failed with %d error(s).", n));
+                app.setStatus(sprintf("Compile failed with %d error(s).", n) ...
+                    + missingFileNote(r.Errors(1).Message));
             else
                 app.setStatus("Compile failed. The Log tab has the output.");
             end
@@ -864,6 +865,21 @@ if isempty(text)
 end
 lines = splitlines(join(text, newline));
 c = cellstr(lines);
+end
+
+function s = missingFileNote(message)
+% What to do when TeX did not find a file, or "".
+s = "";
+name = regexp(string(message), "File `(.*?)' not found", "tokens", "once");
+if isempty(name)
+    return
+end
+if endsWith(name, [".sty" ".cls"])
+    s = " TeX has no " + name + ". Install that package, then click Compile.";
+else
+    s = " " + name + " was not found: Compile reads only the text in this tab, " ...
+        + "so save the document and compile it in its own folder.";
+end
 end
 
 function s = timedOutNote(timedOut, seconds)

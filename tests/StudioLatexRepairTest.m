@@ -104,5 +104,38 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             testCase.verifyTrue(endsWith(st.Status, ...
                 " The figure is branch 2 of 2 of the diagram."), st.Status);
         end
+        function aMissingInputFileIsNamed(testCase)
+            log = ["! LaTeX Error: File `part.tex' not found."; ""; ...
+                "Type X to quit or <RETURN> to proceed,"; "Enter file name: "; ...
+                "./main.tex:3: Emergency stop."];
+            app = testCase.latex(Executable = testCase.standIn("missing", log, false));
+            app.setSource("\documentclass{article}");
+            r = app.compile();
+            testCase.assertNumElements(r.Errors, 1);
+            testCase.verifyEqual(r.Errors(1).Line, 3);
+            testCase.verifySubstring(string(r.Errors(1).Message), "part.tex");
+            testCase.verifySubstring(testCase.statusOf(app), "part.tex");
+            testCase.verifySubstring(testCase.statusOf(app), "only the text in this tab");
+        end
+
+        function aMissingPackageAsksForTheInstall(testCase)
+            log = ["! LaTeX Error: File `nothere.sty' not found."; ""; ...
+                "./main.tex:2: Emergency stop."];
+            app = testCase.latex(Executable = testCase.standIn("nosty", log, false));
+            app.setSource("\documentclass{article}");
+            app.compile();
+            testCase.verifySubstring(testCase.statusOf(app), "nothere.sty");
+            testCase.verifySubstring(testCase.statusOf(app), "Install");
+        end
+
+        function anOrdinaryErrorKeepsItsText(testCase)
+            log = ["./main.tex:3: Undefined control sequence."; "l.3 \nope"];
+            app = testCase.latex(Executable = testCase.standIn("ordinary", log, false));
+            app.setSource("\documentclass{article}");
+            r = app.compile();
+            testCase.assertNumElements(r.Errors, 1);
+            testCase.verifyEqual(string(r.Errors(1).Message), "Undefined control sequence.");
+            testCase.verifyEqual(testCase.statusOf(app), "Compile failed with 1 error(s).");
+        end
     end
 end
