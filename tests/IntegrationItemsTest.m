@@ -161,6 +161,16 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
             testCase.verifySubstring(text, "equilibrium run takes up to 50 unless MaxNewton is given");
         end
 
+        function aGivenMaxNewtonHoldsForTheFirstPointToo(testCase)
+            % From 20 Newton's method needs more than 6 steps to x^3 = 1.
+            % Without MaxNewton the run gets there; a given 6 does not.
+            m = testCase.model("par a=1" + newline + "x'=x^3-a" + newline + "done" + newline);
+            br = phasecont.continuation(m, 20, Free = "a", MaxSteps = 2);
+            testCase.verifyEqual(br.U(1), 1, AbsTol = 1e-8);
+            testCase.verifyError(@() phasecont.continuation(m, 20, Free = "a", ...
+                MaxSteps = 2, MaxNewton = 6), "phasecont:engine:numeric");
+        end
+
         function aMissingStartValueIsSaidOnce(testCase)
             st = testCase.studio();
             e = st.Editor;
