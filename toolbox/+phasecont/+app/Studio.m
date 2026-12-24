@@ -1193,9 +1193,10 @@ classdef Studio < handle
         function host = runHost(app)
             % The containers the Run panel builds into.
             app.requireWindow();
+            ax = app.diagramAxes();
             ui = app.Ui;
             host = struct(Tab = app.Panels.Run, Panel = app.Panels.Diagram, ...
-                Axes = ui.DiagramAxes, VarBox = ui.DiagramVar, ...
+                Axes = ax, VarBox = ui.DiagramVar, ...
                 ClearButton = ui.DiagramClear, Hint = ui.DiagramHint, ...
                 ViewBox = ui.DiagramView);
         end
@@ -1209,7 +1210,7 @@ classdef Studio < handle
             app.setBusy(false);
             delete(app.Panels.Run.Children);
             app.note(app.Panels.Run, "Start, cancel and watch a continuation run.");
-            ax = app.Ui.DiagramAxes;
+            ax = app.diagramAxes();
             cla(ax);
             xlabel(ax, "parameter");
             ylabel(ax, "state");
@@ -1856,6 +1857,7 @@ classdef Studio < handle
             app.Ui.DiagramView.Layout.Column = 5;
             app.Ui.DiagramClear.Layout.Column = 6;
             app.Ui.DiagramHint.Layout.Column = 7;
+            app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
             app.Panels.Diagram = dia;
@@ -1871,6 +1873,17 @@ classdef Studio < handle
                 app.Panels.(name) = tab;
             end
             app.Ui.RunTabs = tabs;
+        end
+
+        function ax = diagramAxes(app)
+            % The axes of the diagram, made again when they were deleted
+            % (only the Command Window can do that).
+            if ~isgraphics(app.Ui.DiagramAxes)
+                app.Ui.DiagramAxes = app.emptyAxes(app.Ui.DiagramGrid, "parameter", ...
+                    "state", "Bifurcation diagram");
+                app.Ui.DiagramAxes.Layout.Row = 2;
+            end
+            ax = app.Ui.DiagramAxes;
         end
 
         function text = modelNote(app, tab)
