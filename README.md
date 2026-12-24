@@ -242,7 +242,7 @@ br = r.result();                                  % r.cancel() stops early; r.cu
 
 `phasecont.Run.ensemble(m, x0, p, tspan, ...)` does the same for `phasecont.ensemble`. `simulate` stays blocking.
 
-To find every equilibrium in a box, pass a matrix of starts, one per column. The Newton solves run on several CPU threads in one engine call, and the starts that reach the same point within `MergeTol` (default 1e-6) give one Point:
+To find every equilibrium in a box, pass a matrix of starts, one per column. The Newton solves run on several CPU threads in the engine, and the starts that reach the same point within `MergeTol` (default 1e-6) give one Point:
 
 ```matlab
 [pts, raw] = phasecont.equilibria(m, linspace(-3, 3, 61));   % x = -1 and x = 1

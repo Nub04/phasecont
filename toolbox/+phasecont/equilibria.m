@@ -2,7 +2,9 @@ function [pts, raw] = equilibria(m, X0, options)
 %EQUILIBRIA Find the equilibria of a model from many starting points.
 %   PTS = phasecont.equilibria(M, X0) runs the Newton solve of
 %   phasecont.equilibrium from every column of X0, an n-by-K matrix of
-%   starts, in one engine call that spreads the starts over the CPU threads.
+%   starts, in the engine, which spreads the starts over the CPU threads. On a
+%   map with Iterate above 1 the starts go in blocks, so that Ctrl+C acts
+%   between two of them; the results do not depend on the blocks.
 %   The converged starts are merged into groups, and PTS is a 1-by-G array
 %   of phasecont.Point, one per group, in the order the groups were made.
 %   Each point is the one phasecont.equilibrium returns from the first
@@ -133,7 +135,7 @@ else
 end
 opts = opts + "}";
 X0 = double(X0);
-[U, E, res, status] = phasecont.internal.gateway("model_equilibrium_many", m.Id, X0, p, char(opts));
+[U, E, res, status] = solveStarts(m.Id, X0, p, char(opts), k);
 K = size(X0, 2);
 conv = status == 0;
 group = zeros(1, K);
@@ -189,6 +191,33 @@ if nargout > 1
     raw = struct("U", U, "Eigenvalues", E, "Residual", res, ...
         "Converged", conv, "Group", group);
 end
+end
+
+function [U, E, res, status] = solveStarts(id, X0, p, opts, iterate)
+% The engine call of all starts. A call cannot be interrupted, and on a map a
+% start costs about ITERATE evaluations per Newton step, so with ITERATE above
+% 1 the starts go in blocks: Ctrl+C acts between two of them. A start has the
+% same bytes in any block. A block has at least 32 starts, so that the worker
+% threads of the engine stay busy.
+K = size(X0, 2);
+block = K;
+if iterate > 1
+    block = max(32, floor(1e7 / iterate));
+end
+if K <= block
+    [U, E, res, status] = phasecont.internal.gateway( ...
+        "model_equilibrium_many", id, X0, p, opts);
+    return
+end
+parts = cell(4, ceil(K / block));
+for b = 1:size(parts, 2)
+    [parts{:, b}] = phasecont.internal.gateway("model_equilibrium_many", ...
+        id, X0(:, (b - 1) * block + 1:min(b * block, K)), p, opts);
+end
+U = [parts{1, :}];
+E = [parts{2, :}];
+res = [parts{3, :}];
+status = [parts{4, :}];
 end
 
 function [X0, free, box] = windowStarts(m, n, options)
