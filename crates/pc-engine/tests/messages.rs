@@ -55,6 +55,27 @@ fn a_conserved_quantity_is_named_as_a_cause_of_the_singular_start() {
 }
 
 #[test]
+fn a_start_at_a_branch_point_sends_the_user_to_a_point_before_it() {
+    let mut m = from_text("par r=0\nx'=r*x-x^3\ndone\n");
+    let mut setup = EpSetup::new(0, vec![0.0], vec![0.0]);
+    setup.start_is_special = true;
+    let t = text(continue_ep(
+        m.as_mut(),
+        &setup,
+        &Options::default(),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    ));
+    // A run cannot start at the branch point with Switch either, so the advice names the
+    // start that works.
+    assert!(t.contains("the start is a branch point"), "{t}");
+    assert!(
+        t.contains("start from a point of the branch before it") && t.contains("Switch"),
+        "{t}"
+    );
+}
+
+#[test]
 fn a_delay_equilibrium_start_says_the_same() {
     let mut map = SourceMap::new();
     let top = map.add(

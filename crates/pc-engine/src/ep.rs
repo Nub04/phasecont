@@ -702,7 +702,8 @@ fn special_tangent(problem: &mut EpProblem<'_>, x: &[f64]) -> Result<Vec<f64>, E
     if s[n - 1] <= RANK_TOL * s[0] {
         return Err(EngineError::BadProblem(
             "the start is a branch point, where the tangent is not unique; \
-             use the Switch option to leave on the other branch"
+             start from a point of the branch before it, and use Switch there to follow \
+             the other branch as well"
                 .into(),
         ));
     }
