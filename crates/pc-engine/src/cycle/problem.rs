@@ -160,8 +160,8 @@ pub struct CycleProblem<'a> {
     periodic: bool,
     /// The largest `mean_free_product` of an accepted orbit with itself.
     largest: f64,
-    /// The bits `ENDS_AT_ZERO` and `GATE`, set by the run that wants them, and `CROSSED`,
-    /// which the problem sets itself.
+    /// The bits `ENDS_AT_ZERO` and `GATE`, set by the run that wants them, and `CROSSED`
+    /// and `SHRUNK`, which the problem sets itself.
     modes: u8,
     /// The orbit of the last accepted point on the present mesh. Empty before the first
     /// accept and without `ENDS_AT_ZERO`.
