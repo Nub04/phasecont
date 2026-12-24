@@ -38,10 +38,11 @@ if isempty(hopf)
         "The branch of rest states has no Hopf point.");
 end
 
-% Limit cycles from the first Hopf point, on a coarse mesh (NTST 40, NCOL 4).
-% The run reports the fold of cycles.
+% Limit cycles from the first Hopf point. The run reports the fold of cycles.
+% The cycles come close to a homoclinic orbit, where a coarser mesh (NTST 40,
+% NCOL 4) gives Floquet multipliers that are off by up to 0.05.
 lc = phasecont.continuation(m, hopf(1), Type = "LC", Free = "I", ...
-    NTST = 40, NCOL = 4, Bounds = [80 120], Hmax = 0.5, ...
+    NTST = 80, NCOL = 5, Bounds = [80 120], Hmax = 0.5, ...
     MaxNewton = 15, MaxSteps = 300, Plot = false);
 fold = lc.points("LPC");
 if isempty(fold)
