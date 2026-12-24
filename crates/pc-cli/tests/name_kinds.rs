@@ -76,3 +76,23 @@ fn a_delay_command_names_the_kind() {
     refused(&dir, &problem("q", ""), &args, start, what);
     refused(&dir, &problem("a", "\"q\":1"), &args, start, what);
 }
+
+#[test]
+fn a_message_that_only_ends_in_quotes_is_left_alone() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("name-kinds-other");
+    fs::create_dir_all(&dir).unwrap();
+    // `iter` and `bp1` are the last quoted words of two messages about other keys.
+    fs::write(
+        dir.join("m.ode"),
+        "par a=1\niter'=-a*iter\nbp1'=-bp1\ndone\n",
+    )
+    .unwrap();
+    for (problem, end) in [
+        (r#"{"type":"x","free":"a"}"#, "\"IVP\" or \"ITER\""),
+        (r#"{"type":"EP","free":"a","switch":"q"}"#, "like \"BP1\""),
+    ] {
+        fs::write(dir.join("p.json"), problem).unwrap();
+        let text = stderr(&run(&dir, &["cont", "m.ode", "p.json"]));
+        assert!(text.trim_end().ends_with(end), "{problem}: {text}");
+    }
+}

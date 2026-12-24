@@ -589,12 +589,13 @@ fn param_index(ir: &IrModel, name: &str) -> Option<usize> {
         .position(|p| p.to_lowercase() == key)
 }
 
-/// The message `msg`, which ends with a quoted name that is not a parameter, with what the
-/// model declares that name as. A name the model does not have leaves it as it was.
+/// The message `msg`, which ends with `parameter "name"` for a name that is not a parameter,
+/// with what the model declares that name as. A name the model does not have, and any other
+/// message, is left as it was.
 pub fn with_name_kind(mut msg: String, symbols: &[Symbol]) -> String {
     let name = msg
         .strip_suffix('"')
-        .and_then(|m| m.rsplit_once('"'))
+        .and_then(|m| m.rsplit_once("parameter \""))
         .map(|(_, name)| name.to_lowercase());
     let Some(s) = name.and_then(|n| symbols.iter().find(|s| s.name.text.to_lowercase() == n))
     else {
