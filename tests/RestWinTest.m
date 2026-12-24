@@ -160,6 +160,16 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "Copy as script");
         end
 
+        % ---- a singular matrix with no cause from the engine ----
+
+        function aSingularMatrixWithoutACauseSaysWhatIsKnown(testCase)
+            said = phasecont.app.RunPanel.plainError(MException("phasecont:engine:numeric", ...
+                "%s", "singular matrix: matrix is singular to working precision"), true);
+            testCase.verifySubstring(said, "No equilibrium was found from this start");
+            testCase.verifySubstring(said, "Try another start");
+            testCase.verifyFalse(contains(said, "not isolated"), said);
+        end
+
     end
 end
 
