@@ -655,3 +655,31 @@ fn a_branch_point_stays_under_a_stiff_coupling() {
         }
     }
 }
+
+#[test]
+fn a_neutral_saddle_stays_one_beside_a_damped_pair_in_slow_units_of_time() {
+    // The saddle (m, -1) is neutral at m = 1. The pair -a +- i is damped for every m by a
+    // hundredth or more of its size, so it never crosses, in any unit of time e.
+    for (e, a) in [
+        (1.0, 0.03),
+        (1e-7, 0.03),
+        (1e-8, 0.3),
+        (3e-8, 0.1),
+        (1e-7, 0.01),
+    ] {
+        let src = format!(
+            "par m=0.5\n\
+             x'={e}*m*x\n\
+             y'=-{e}*y\n\
+             u'={e}*(-{a}*u-v)\n\
+             v'={e}*(u-{a}*v)\n\
+             done\n"
+        );
+        let o = Options {
+            hmax: 0.13,
+            ..opts(0.5, 1.5)
+        };
+        let b = flow(&src, 0.5, None, &[], &o);
+        expect(&b, &[("NSA", 1.0)], 1e-6, &format!("e = {e}, a = {a}"));
+    }
+}
