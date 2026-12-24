@@ -52,12 +52,21 @@ pub(crate) fn modified(k: u32, x: f64, scaled: bool) -> f64 {
     if x < 0.0 && k & 1 == 1 { -v } else { v }
 }
 
+/// From this `x` up every `I_k(x)` with `k <= 10000`, the orders that are accepted, is above
+/// the largest number: one term of the series DLMF 10.25.2, all of whose terms are positive,
+/// is above `exp(5300)` at `x = 1e4`, and `I_k(x)` grows with `x`.
+const OVERFLOW_X: f64 = 1e4;
+
 /// `v * exp(x) * 2^-down` for `x >= 0`, without overflow before the end: `exp(x)` alone is
 /// infinite from 709.79 on. `exp(x)` is taken as `2^m exp(x - m ln 2)`.
 fn times_exp(v: f64, x: f64, down: i32) -> f64 {
+    // The return also keeps a huge `x` out of `rest` below, which is lost to rounding there:
+    // from about 1e19 it can be so far below 0 that `exp(rest)` is 0, and so was the result.
+    if x >= OVERFLOW_X {
+        return f64::INFINITY;
+    }
     let m = libm::floor(x * std::f64::consts::LOG2_E);
     let rest = (x - m * LN2_HI) - m * LN2_LO;
-    // The cast saturates for a huge `x`, where the result is infinite.
     libm::scalbn(v * libm::exp(rest), (m as i32).saturating_sub(down))
 }
 

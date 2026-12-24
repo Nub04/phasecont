@@ -35,7 +35,16 @@ fn modified_bessel_matches_eval_in_aot() {
     for cc in compilers() {
         let aot = compile_c(cc, "bessel_modified", &c);
         for n in [0.0, 1.0, 2.5, -1.0, 7.0, 10001.0] {
-            for x in [-3.0, 0.0, 0.5, 40.0, 700.0] {
+            for x in [
+                -3.0,
+                0.0,
+                0.5,
+                40.0,
+                700.0,
+                1e4,
+                -9.536036000000002e18,
+                1e300,
+            ] {
                 let p = [n, 0.0];
                 for (name, e) in [("f", &es[0]), ("ju", &es[1])] {
                     let mut want = [f64::MAX];

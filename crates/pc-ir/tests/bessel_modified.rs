@@ -257,3 +257,38 @@ fn a_table_formula_weighs_them_by_the_order() {
         assert_eq!(evals("-50"), 1000 * (2 + 1100), "{f}");
     }
 }
+
+/// Huge arguments: every order to 40, many points in each decade and both signs. From `|x|`
+/// of 1000 up `I_n(x)` is above the largest number, and `exp(-|x|) I_n(x)` falls as
+/// `1 / sqrt(2 pi |x|)`.
+#[test]
+fn every_huge_argument_is_infinite_or_small() {
+    use pc_ir::math::{besseli, besselis};
+    let mut xs: Vec<f64> = Vec::new();
+    for decade in 3..=307 {
+        for step in 0..97 {
+            xs.push((1.0 + f64::from(step) * 0.092_783) * 10f64.powi(decade));
+        }
+    }
+    xs.extend([1e308, f64::MAX.next_down(), f64::MAX]);
+    for n in 0..=40u32 {
+        let order = f64::from(n);
+        let mut last = f64::INFINITY;
+        for &x in &xs {
+            let sign = if n & 1 == 1 { -1.0 } else { 1.0 };
+            assert_eq!(besseli(order, x), f64::INFINITY, "besseli({n},{x:e})");
+            assert_eq!(
+                besseli(order, -x),
+                sign * f64::INFINITY,
+                "besseli({n},{:e})",
+                -x
+            );
+            let s = besselis(order, x);
+            // It rises until x is near n^2, 1600 here, and falls from there.
+            let limit = if x > 2000.0 { last } else { 1.0 };
+            assert!(s > 0.0 && s <= limit, "besselis({n},{x:e}) = {s:e}");
+            assert_eq!(besselis(order, -x), sign * s, "besselis({n},{:e})", -x);
+            last = s;
+        }
+    }
+}
