@@ -2921,6 +2921,15 @@ classdef PhasePlane < handle
                 data{j, nc + 1} = char(type);
             end
             data = [data; app.singularRows(idx, nc)];
+            % The T-D view has the marked singular points too, after the
+            % others, so that its names are those of the list.
+            for s = app.AutoSingular
+                c = [];
+                if ~contains(s.Type, "not classified")
+                    c = phasecont.internal.classifyJacobian(s.Jacobian, false, []);
+                end
+                found{end+1} = c; %#ok<AGROW>
+            end
             % A column is as wide as its longest number, so that no exponent
             % is cut off. A long variable name may be cut in the head.
             widths = cell(1, nc);

@@ -507,6 +507,21 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Axes.View, [30 10]);
         end
 
+        function theMarkedOriginIsInTheTraceDeterminantView(testCase)
+            % r' = r (1 - r^2), theta' = 1: at 0 the Jacobian is [1 -1; 1 1],
+            % so T = 2 and D = 2.
+            [st, p] = testCase.open("r'=r*(1-r^2)" + newline + "theta'=1" + newline + ...
+                "init r=0.5,theta=0" + newline + "done" + newline);
+            p.setCoordinates("polar");
+            testCase.assertNumElements(p.AutoSingular, 1);
+            tbl = testCase.one(st, "pc-td-table");
+            testCase.verifySize(tbl.Data, [1 4]);
+            testCase.verifyEqual(str2double(string(tbl.Data(1, 2:3))), [2 2], AbsTol = 1e-6);
+            % Its row and mark give no start, as the row of the Points list.
+            tbl.CellSelectionCallback(tbl, struct("Indices", [1 1]));
+            testCase.verifySubstring(p.Status, "on the coordinate singular set");
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
