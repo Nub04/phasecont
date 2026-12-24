@@ -346,7 +346,12 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                     "phasecont.ee.solve" "phasecont.ee.jstr"]
                 testCase.verifyEmpty(regexp(char(help(name)), "\<SPEC\>", "once", "match"), name);
             end
-            testCase.verifyNotEmpty(strtrim(string(help("phasecont.Model"))));
+            for name = ["phasecont.Model" "phasecont.scanModel" ...
+                    "phasecont.app.ModelEditor" "phasecont.Model.fromFile" ...
+                    "phasecont.app.ModelEditor.check" "phasecont.Model.Only" ...
+                    "phasecont.Model.AuxNames"]
+                testCase.verifyNotEmpty(strtrim(string(help(name))), name);
+            end
         end
 
         function bothContentsFilesListEveryFunction(testCase)
