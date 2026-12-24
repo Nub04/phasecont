@@ -174,5 +174,21 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(testCase.statusOf(st.Latex), "pdflatex");
             testCase.verifySubstring(testCase.statusOf(st.Latex), string(char(945)));
         end
+        function savePdfKeepsAPdfAfterTheWindowCloses(testCase)
+            exe = testCase.standIn("good", "This is pdfTeX.", true);
+            app = phasecont.app.LatexStudio(Visible = "off", Executable = exe);
+            testCase.addTeardown(@() delete(app));
+            b = findobj(app.Figure, "Type", "uibutton", "Text", "Save PDF");
+            testCase.assertNumElements(b, 1);
+            target = string(fullfile(testCase.Temp, "kept.pdf"));
+            testCase.verifyError(@() app.savePdf(target), "phasecont:app:noPdf");
+            app.setSource("\documentclass{article}");
+            r = app.compile();
+            testCase.assertTrue(r.Ok, r.Log);
+            app.savePdf(target);
+            testCase.verifySubstring(testCase.statusOf(app), "kept.pdf");
+            delete(app);
+            testCase.verifyTrue(isfile(target));
+        end
     end
 end

@@ -25,7 +25,8 @@ classdef LatexStudio < handle
     % MATLAB window; Timeout sets a limit in seconds. The right side shows the result of the last compile. The Errors tab lists each TeX error with its line,
     % and selecting one shows the lines of the document around it. The Log
     % tab holds the TeX log. Open PDF hands the file to the system viewer;
-    % there is no preview inside the window.
+    % there is no preview inside the window. The build folder goes when the
+    % window closes, so Save PDF keeps a copy of the PDF where you say.
     %
     % Methods
     %   newDocument, setSource, setDigits, openFile, saveFile, insertFigure,
@@ -418,6 +419,21 @@ classdef LatexStudio < handle
     end
 
     methods (Hidden)
+        function savePdf(app, file)
+            % SAVEPDF(APP, FILE) copies the PDF of the last Compile to
+            % FILE, the button Save PDF.
+            pdf = app.Result.Pdf;
+            if pdf == ""
+                error("phasecont:app:noPdf", ...
+                    "There is no PDF. Click Compile and fix the errors first.");
+            end
+            [ok, why] = copyfile(pdf, file, "f");
+            if ~ok
+                error("phasecont:app:saveFailed", "Cannot write %s: %s", file, why);
+            end
+            app.setStatus("Saved PDF " + file);
+        end
+
         function showExport(app, text, file)
             % SHOWEXPORT(APP, TEXT, FILE) puts the exported document TEXT,
             % just written to FILE, into the editor. FILE becomes the File
@@ -705,9 +721,9 @@ classdef LatexStudio < handle
             root.RowHeight = {32, 28, "1x", 170, 36};
             ui = struct();
 
-            bar = uigridlayout(root, [1 11]);
+            bar = uigridlayout(root, [1 12]);
             bar.Padding = [0 0 0 0];
-            bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80};
+            bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80, 76};
             bar.Layout.Row = 1;
             uibutton(bar, Text = "New", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.newDocument()));
@@ -727,6 +743,8 @@ classdef LatexStudio < handle
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.compile()));
             uibutton(bar, Text = "Open PDF", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.openPdf()));
+            uibutton(bar, Text = "Save PDF", Tooltip = "Keep a copy of the compiled PDF", ...
+                ButtonPushedFcn = @(~, ~) app.onSavePdf());
 
             % The branches of the diagram in the Run panel of the window.
             bar2 = uigridlayout(root, [1 6]);
@@ -818,6 +836,23 @@ classdef LatexStudio < handle
                 file = string(fullfile(d, f));
             end
             app.guard(@() app.saveFile(file));
+        end
+
+        function onSavePdf(app)
+            if app.Result.Pdf == ""
+                app.guard(@() app.savePdf(""));    % says that there is no PDF
+                return
+            end
+            name = "document";
+            if app.File ~= ""
+                [~, name] = fileparts(app.File);
+            end
+            [f, d] = uiputfile({'*.pdf', 'PDF (*.pdf)'}, 'Save PDF', char(name + ".pdf"));
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            app.guard(@() app.savePdf(string(fullfile(d, f))));
         end
 
         function onInsert(app, what)
