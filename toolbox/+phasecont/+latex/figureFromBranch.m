@@ -8,8 +8,9 @@ function fig = figureFromBranch(br, options)
 %   maximum and the minimum of Var over each orbit. A curve (Type "LP",
 %   "H", "LPC", "PD", "NS" or "HOM", and "LP", "PD" or "NS" of a map) is
 %   one series in the plane of its two free parameters and takes no Var.
-%   Stable runs are solid and unstable runs dashed, and each special point
-%   is a mark with its label.
+%   Stable runs are solid and unstable runs dashed, and they meet at the
+%   special point where the stability changes, as in plot(BR). Each special
+%   point is a mark with its label.
 %
 %   Options
 %     Var    name or index of the state variable, default the first
@@ -80,30 +81,33 @@ cols = [];
 if isCycle
     cols = vi + n * (0:br.NTST * br.NCOL);
 end
+% Where each special point is drawn, on an LC branch at the max (py) and at
+% the min (low).
+sp = br.Specials;
+labels = strings(numel(sp), 1);
+px = zeros(numel(sp), 1);
+py = px;
+low = px;
+for k = 1:numel(sp)
+    labels(k) = sp(k).Label;
+    px(k) = sp(k).P(br.FreeIndex);
+    if isCycle
+        py(k) = max(sp(k).U(cols));
+        low(k) = min(sp(k).U(cols));
+    else
+        py(k) = sp(k).U(vi);
+    end
+end
 series = emptySeries();
 if ~isempty(br.Alpha)
     if isCycle
         ymax = max(br.U(:, cols), [], 2);
         ymin = min(br.U(:, cols), [], 2);
-        series = [stabilityRuns(br.Alpha, ymax, br.Stable, color); ...
-            stabilityRuns(br.Alpha, ymin, br.Stable, color)];
+        series = [stabilityRuns(br.Alpha, ymax, br.Stable, color, sp, px, py); ...
+            stabilityRuns(br.Alpha, ymin, br.Stable, color, sp, px, low)];
         ylabel = "max, min " + ylabel;
     else
-        series = stabilityRuns(br.Alpha, br.U(:, vi), br.Stable, color);
-    end
-end
-
-labels = strings(numel(br.Specials), 1);
-px = zeros(numel(br.Specials), 1);
-py = px;
-for k = 1:numel(br.Specials)
-    sp = br.Specials(k);
-    labels(k) = sp.Label;
-    px(k) = sp.P(br.FreeIndex);
-    if isCycle
-        py(k) = max(sp.U(cols));
-    else
-        py(k) = sp.U(vi);
+        series = stabilityRuns(br.Alpha, br.U(:, vi), br.Stable, color, sp, px, py);
     end
 end
 marks = markList(labels, px, py);
@@ -123,21 +127,16 @@ else
 end
 end
 
-function series = stabilityRuns(x, y, stable, color)
-% One series per run of equal stability. Neighbouring runs share their
-% boundary point, so the drawn line has no gap, as in Branch.plot.
+function series = stabilityRuns(x, y, stable, color, sp, mx, my)
+% One series per run of equal stability, with the vertices of Branch.plot.
 npts = numel(x);
 if npts == 1
     series = oneSeries(x, y, classOf(stable(1)), color);
     return
 end
-change = find(diff(stable) ~= 0);
-first = [1; change + 1];
-last = [change; npts];
 series = emptySeries();
-for r = 1:numel(first)
-    rows = first(r):min(last(r) + 1, npts);
-    series = [series; oneSeries(x(rows), y(rows), classOf(stable(first(r))), color)]; %#ok<AGROW>
+for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
+    series = [series; oneSeries(piece.X, piece.Y, classOf(piece.Stable), color)]; %#ok<AGROW>
 end
 end
 

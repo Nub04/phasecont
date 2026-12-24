@@ -227,10 +227,11 @@ classdef Branch < handle
             % PLOT(BR, Var = "x") picks the variable by name or index,
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
-            % unstable runs dashed (Tag "pc-unstable"). Special points get a
-            % marker (Tag "pc-special") and a text label (Tag "pc-label"); a
-            % label that would lie on an earlier one goes to another side of its
-            % point.
+            % unstable runs dashed (Tag "pc-unstable"). Where solid turns
+            % dashed, the located special point is a vertex of both lines, so
+            % the solid part ends at the H, LP, BP or PD mark. Special points get a marker (Tag
+            % "pc-special") and a text label (Tag "pc-label"); a label that
+            % would lie on an earlier one goes to another side of its point.
             % A curve (Type "LP", "H", "LPC", "PD", "NS" or "HOM") is one solid line
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
@@ -241,7 +242,8 @@ classdef Branch < handle
             % in pixels is drawn through the rows that keep it within half
             % a pixel of every row, again after each zoom, pan or resize.
             % Each line's UserData.PhaseContRows holds the indices into the
-            % rows of Alpha of its drawn rows (SPEC 8af-3).
+            % rows of Alpha of its drawn rows, NaN for a special point between
+            % two rows (SPEC 8af-3).
             % Without Parent the plot uses newplot, so hold on is respected.
             % H holds the lines, markers and texts as a column vector.
             arguments
@@ -437,31 +439,36 @@ classdef Branch < handle
             alpha = br.Alpha;
             color = nextColor(ax);
             ylab = br.variableName(vi);
+            % Where each special point is drawn, on an LC branch at the max
+            % (py) and at the min (low).
+            sp = br.Specials;
+            px = zeros(numel(sp), 1);
+            py = px;
+            low = px;
             if br.Type == "LC"
                 % The variable at every base point of each orbit.
                 cols = vi + br.stateCount() * (0:br.NTST*br.NCOL);
+            end
+            for k = 1:numel(sp)
+                px(k) = sp(k).P(br.FreeIndex);
+                if br.Type == "LC"
+                    py(k) = max(sp(k).U(cols));
+                    low(k) = min(sp(k).U(cols));
+                else
+                    py(k) = sp(k).U(vi);
+                end
+            end
+            if br.Type == "LC"
                 y = max(br.U(:, cols), [], 2);
                 ymin = min(br.U(:, cols), [], 2);
-                h = [stabilityRuns(ax, alpha, y, br.Stable, color);
-                    stabilityRuns(ax, alpha, ymin, br.Stable, color)];
+                h = [stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
+                    stabilityRuns(ax, alpha, ymin, br.Stable, color, sp, px, low)];
                 ylab = "max, min " + ylab;
             else
                 y = br.U(:, vi);
-                h = stabilityRuns(ax, alpha, y, br.Stable, color);
+                h = stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
             end
-
-            px = zeros(numel(br.Specials), 1);
-            py = px;
-            for k = 1:numel(br.Specials)
-                sp = br.Specials(k);
-                px(k) = sp.P(br.FreeIndex);
-                if br.Type == "LC"
-                    py(k) = max(sp.U(cols));
-                else
-                    py(k) = sp.U(vi);
-                end
-            end
-            h = [h; specialMarks(ax, br.Specials, px, py)];
+            h = [h; specialMarks(ax, sp, px, py)];
             xlabel(ax, br.Free);
             ylabel(ax, ylab);
         end
@@ -592,9 +599,10 @@ for k = 1:numel(labels)
 end
 end
 
-function h = stabilityRuns(ax, x, y, stable, color)
+function h = stabilityRuns(ax, x, y, stable, color, sp, mx, my)
 % Stable runs solid (Tag "pc-stable"), unstable runs dashed ("pc-unstable").
-% Neighbouring runs share their boundary point. One point is a marker.
+% They meet at the special point where the stability changes, drawn at
+% (mx, my), and else share a row. One point is a marker.
 h = gobjects(0, 1);
 npts = numel(x);
 if npts == 1
@@ -607,21 +615,17 @@ if npts == 1
     h(end).UserData = struct("PhaseContRows", 1);
     return
 end
-change = find(diff(stable) ~= 0);
-first = [1; change + 1];
-last = [change; npts];
-for r = 1:numel(first)
-    rows = first(r):min(last(r) + 1, npts);
-    if stable(first(r))
+for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
+    if piece.Stable
         style = "-";
         tag = "pc-stable";
     else
         style = "--";
         tag = "pc-unstable";
     end
-    h(end+1, 1) = line(ax, x(rows), y(rows), Color = color, ...
+    h(end+1, 1) = line(ax, piece.X, piece.Y, Color = color, ...
         LineStyle = style, Tag = tag); %#ok<AGROW>
-    phasecont.internal.drawThin(h(end), x(rows), y(rows), rows);
+    phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
 end
 

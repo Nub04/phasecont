@@ -116,8 +116,9 @@ classdef PlotTest < matlab.unittest.TestCase
         end
 
         function verifyRunsCover(testCase, ax, alpha, y)
-            % Every vertex of the stability lines is a row (alpha, y) and
-            % every row is on some line. Runs share their end points.
+            % Every vertex of the stability lines is a row (alpha, y) or the
+            % mark of a special point, where solid turns dashed, and
+            % every row is on some line. Runs meet at a mark or share a row.
             ln = [findobj(ax, "Tag", "pc-stable"); findobj(ax, "Tag", "pc-unstable")];
             testCase.assertNotEmpty(ln);
             pts = zeros(0, 2);
@@ -125,7 +126,11 @@ classdef PlotTest < matlab.unittest.TestCase
                 pts = [pts; ln(k).XData(:) ln(k).YData(:)]; %#ok<AGROW>
             end
             rows = [alpha(:) y(:)];
-            testCase.verifyTrue(all(ismember(pts, rows, "rows")));
+            marks = zeros(0, 2);
+            for m = findobj(ax, "Tag", "pc-special").'
+                marks(end+1, :) = [m.XData m.YData]; %#ok<AGROW>
+            end
+            testCase.verifyTrue(all(ismember(pts, [rows; marks], "rows")));
             testCase.verifyTrue(all(ismember(rows, pts, "rows")));
         end
     end
@@ -155,9 +160,13 @@ classdef PlotTest < matlab.unittest.TestCase
                     for j = 1:numel(ln.XData)
                         hit = find(br.Alpha == ln.XData(j) ...
                             & br.U(:, 1) == ln.YData(j));
-                        testCase.assertNotEmpty(hit);
-                        % The last point of a run is shared with the next run.
-                        if j < numel(ln.XData)
+                        % Where solid turns dashed, a vertex may be the
+                        % located special point between two rows.
+                        mark = arrayfun(@(s) s.P(br.FreeIndex) == ln.XData(j) ...
+                            && s.U(1) == ln.YData(j), br.Specials);
+                        testCase.assertTrue(~isempty(hit) || any(mark));
+                        % The last point of a run can be shared with the next.
+                        if j < numel(ln.XData) && ~isempty(hit)
                             testCase.verifyTrue(any(br.Stable(hit) == want));
                         end
                         covered(hit) = true;

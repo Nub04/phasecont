@@ -51,6 +51,60 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function theSolidLineEndsAtTheHopfMark(testCase)
+            br = testCase.hopfBranch();
+            h = br.points("H");
+            testCase.assertNumElements(h, 1);
+            mu = h.P(br.FreeIndex);
+            testCase.verifyEqual(mu, 0, AbsTol = 1e-8);
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            [st, un] = testCase.runs(ax);
+            testCase.assertNumElements(st, 1);
+            testCase.assertNumElements(un, 1);
+            testCase.verifyEqual(max(st.XData), mu);
+            testCase.verifyEqual(min(un.XData), mu);
+            % The vertex at the mark is not a row of the branch.
+            testCase.verifyEqual(numel(st.UserData.PhaseContRows), numel(st.XData));
+            testCase.verifyEqual(st.UserData.PhaseContRows(end), NaN);
+            testCase.verifyEqual(un.UserData.PhaseContRows(1), NaN);
+        end
+
+        function theSolidLineEndsAtTheFoldMarkFromBothSides(testCase)
+            for x0 = [-1 1]
+                br = testCase.foldBranch(x0, 1);
+                lp = br.points("LP");
+                testCase.assertNumElements(lp, 1);
+                ax = testCase.newAxes();
+                plot(br, Parent = ax);
+                [st, un] = testCase.runs(ax);
+                % x = -sqrt(-a) is stable and x = sqrt(-a) is not.
+                testCase.verifyEqual(max([st.YData]), lp.U(1));
+                testCase.verifyEqual(min([un.YData]), lp.U(1));
+            end
+        end
+
+        function theLatexFigureEndsTheSolidSeriesAtTheMark(testCase)
+            br = testCase.hopfBranch();
+            mu = br.points("H").P(br.FreeIndex);
+            fig = phasecont.latex.figureFromBranch(br);
+            st = fig.Series(string({fig.Series.Class}) == "stable");
+            un = fig.Series(string({fig.Series.Class}) == "unstable");
+            testCase.verifyEqual(max(vertcat(st.X)), mu);
+            testCase.verifyEqual(min(vertcat(un.X)), mu);
+        end
+
+        function aMarkOnARowEndsTheRunThere(testCase)
+            % The special point is row 2, the last stable row by rounding:
+            % the solid part ends there and no vertex is doubled.
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 1, ...
+                "Alpha", (0:3).', "U", (1:4).', "Stable", [true; true; false; false], ...
+                "Specials", phasecont.Point(U = 2, P = 1, Label = "LP", Index = 2)));
+            fig = phasecont.latex.figureFromBranch(br);
+            testCase.verifyEqual(fig.Series(1).X, [0; 1]);
+            testCase.verifyEqual(fig.Series(2).X, [1; 2; 3]);
+        end
+
         function aCurveNamesItsTypeWithTheRightArticle(testCase)
             types = ["LPC" "NS" "LP" "H" "HOM" "PD"];
             articles = ["An" "An" "An" "An" "An" "A"];
