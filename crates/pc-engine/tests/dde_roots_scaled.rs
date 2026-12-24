@@ -85,3 +85,11 @@ fn states_of_very_different_size_keep_the_unstable_pair() {
         assert_eq!(unstable(&got), 2, "K {k:e}");
     }
 }
+
+#[test]
+fn matrices_that_are_zero_have_the_root_zero() {
+    let got = run(&dde(1, &[0.0], &[(1.0, &[0.0])]), 20, -1.0);
+    same(&got, 1.0, &[(0.0, 0.0)], 0.0, "one state");
+    let got = run(&dde(2, &[0.0; 4], &[(1.0, &[0.0; 4])]), 20, -1.0);
+    same(&got, 1.0, &[(0.0, 0.0), (0.0, 0.0)], 0.0, "two states");
+}

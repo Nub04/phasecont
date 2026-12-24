@@ -388,7 +388,13 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         }
     }
     let (dl, _) = delta(p, lam);
-    let rho = norm2(&mat_vec(&dl, &v, d)) / (norm2(&v) * scale(p, norms, lam));
+    let top = norm2(&mat_vec(&dl, &v, d));
+    // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
+    let rho = if top == 0.0 {
+        0.0
+    } else {
+        top / (norm2(&v) * scale(p, norms, lam))
+    };
     Some((lam, rho, settled))
 }
 
@@ -486,6 +492,20 @@ fn frobenius_norms(p: &LinearDde) -> (f64, Vec<f64>) {
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
     let order = validate(p, o)?;
+    let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
+    if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
+        // det Delta = lambda^d.
+        let root = CharRoot {
+            re: 0.0,
+            im: 0.0,
+            residual: 0.0,
+        };
+        return Ok(RootSet {
+            n: o.n,
+            roots: vec![root; if o.re_min <= 0.0 { p.dim } else { 0 }],
+            unrefined: Vec::new(),
+        });
+    }
     // The roots of D^-1 A D are those of A.
     let scaled = scaled_copy(p, BADLY_SCALED);
     let p = scaled.as_ref().map_or(p, |(p, _)| p);
