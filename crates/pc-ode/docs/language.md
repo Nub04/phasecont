@@ -157,7 +157,7 @@ These rules fix what the parser does where the manual is silent. Each rule says 
   - An unknown character gets only the lexer's diagnostic. The parser skips it without a second report (PhaseCont choice).
 - Active comments: a line that starts with `"` is an XPPAUT active comment (manual). Such lines load and change nothing (measured: probe `active-comment`). PhaseCont keeps them as raw text, with an unsupported warning.
 - Array blocks.
-  - `%[i1..i2]` opens a block and `%` closes it (manual). Each must be alone on its line, and a comment after them is an error (PhaseCont choice).
+  - `%[i1..i2]` opens a block and `%` closes it (manual). Each must be alone on its line. A comment after them is dropped with warning ODE0085, as XPPAUT 8.5.2 drops it (measured 2026-12-24).
   - A nested block, an unclosed block and a `%` that closes nothing are errors. The bounds are read as integers, and a negative bound is reported later, by the array pass (PhaseCont choice).
   - A malformed `%[` line is one error. A stray character on it (`%@`) is reported by the lexer only, and a block that is never closed is reported once. It still opens a block, so its `%` closes it without a second error and the lines in between stay inside it. The AST keeps such a block as `BadBlock`, which the array pass neither expands nor checks (PhaseCont choice).
 - Includes.
