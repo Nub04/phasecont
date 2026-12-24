@@ -41,7 +41,8 @@ fn run(s: f64, h0: Option<f64>) -> Result<usize, EngineError> {
     .map(|b| b.points.len())
 }
 
-const HINT: &str = "set H0 to about 0.01 of the size of the states, or rescale the model";
+const HINT: &str =
+    "if the states are far from 1 in size, set H0 to about 0.01 of their size or rescale the model";
 
 #[test]
 fn large_states_name_h0_and_rescaling() {

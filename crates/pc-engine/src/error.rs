@@ -10,7 +10,7 @@ pub(crate) const NESTING_LIMIT: &str = "levels the fallback evaluator follows";
 
 /// What to try when the first orbit of a cycle branch from a Hopf point is not found.
 pub(crate) const TRY_H0: &str =
-    "set H0 to about 0.01 of the size of the states, or rescale the model";
+    "if the states are far from 1 in size, set H0 to about 0.01 of their size or rescale the model";
 
 /// The residual of the `NewtonFailed` of that first orbit: a NaN whose payload tells it
 /// from a residual that is just not available, so that the text can say what to try.
