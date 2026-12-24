@@ -11,7 +11,7 @@
 # the package and uploads it as a workflow artifact, but creates no release.
 #
 # Jobs:
-#   gate                         for a v* tag: the tag matches buildfile.m, the
+#   gate                         for a v* tag: the tag matches buildfile.m and Cargo.toml, the
 #                                CHANGELOG has its released section and ci.yml passed
 #                                for the commit; the builds wait for it
 #   lib-win, lib-linux, lib-mac  build the pckern library of each platform;
@@ -65,6 +65,11 @@ jobs:
           echo "buildfile version: $version, tag: $GITHUB_REF_NAME"
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match buildfile.m version $version"
+            exit 1
+          fi
+          engine=$(sed -n '/^\[workspace.package\]/,/^\[profile/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [[ "$engine" != "$version" ]]; then
+            echo "::error::Cargo.toml has version $engine, buildfile.m has $version"
             exit 1
           fi
           scripts/release-notes "$version" > /dev/null
