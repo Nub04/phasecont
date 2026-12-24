@@ -201,12 +201,13 @@ classdef StudioScript
 
         function L = modelLines(m)
             val = @phasecont.app.StudioScript.value;
-            src = splitlines(string(m.Source));
+            % Only a line end splits the source: another control character stays.
+            src = split(replace(string(m.Source), char([13 10]), newline), newline);
             L = strings(0, 1);
             L(end+1, 1) = "% The model, from its source text.";
             L(end+1, 1) = "src = [";
             for k = 1:numel(src)
-                L(end+1, 1) = "    " + val(src(k)) + ";"; %#ok<AGROW>
+                L(end+1, 1) = "    " + phasecont.app.StudioScript.sourceText(src(k)) + ";"; %#ok<AGROW>
             end
             L(end+1, 1) = "];";
             ev = string(m.Evaluator);
@@ -350,6 +351,22 @@ classdef StudioScript
                 end
                 L(end+1, 1) = "hold off"; %#ok<AGROW>
             end
+        end
+
+        function s = sourceText(line)
+            % The MATLAB text of a line of the source: a control character
+            % (a tab) is written as char(k) between the quoted pieces.
+            chars = char(line);
+            at = [0 find(chars < 32) numel(chars) + 1];
+            s = strings(1, 0);
+            for k = 1:numel(at) - 1
+                if k > 1
+                    s(end+1) = "char(" + double(chars(at(k))) + ")"; %#ok<AGROW>
+                end
+                piece = string(chars(at(k)+1:at(k+1)-1));
+                s(end+1) = phasecont.app.StudioScript.value(piece); %#ok<AGROW>
+            end
+            s = join(s, " + ");
         end
 
         function s = startText(start, branches, emitted)
