@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::ast::{Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
+use crate::ast::{BinaryOp, Expr, Ident, MarkovLine, Model, StmtKind, UnaryOp, Unsupported};
 use crate::builtins::{Status, builtin};
 use crate::diag::{Code, Diagnostic, MAX_DIAGNOSTICS, Sink, with_summary};
 use crate::parser::expr::{PORTABILITY, QUOTE_MAX, clip};
@@ -1052,7 +1052,13 @@ impl<'a> Checker<'a> {
                 self.walk(else_, owner);
             }
             Expr::Call { name, args, span } => {
-                self.call(name, args.len(), *span, owner);
+                // `x(t-tau)` is how a textbook writes a delayed value.
+                let earlier = matches!(
+                    args.as_slice(),
+                    [Expr::Binary { op: BinaryOp::Sub, lhs, .. }]
+                        if matches!(&**lhs, Expr::Name(n) if n.key() == "t")
+                );
+                self.call(name, args.len(), earlier, *span, owner);
                 for a in args {
                     self.walk(a, owner);
                 }
@@ -1245,7 +1251,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A call `name(...)` with `nargs` arguments.
-    fn call(&mut self, name: &Ident, nargs: usize, span: Span, owner: Owner<'a>) {
+    fn call(&mut self, name: &Ident, nargs: usize, earlier: bool, span: Span, owner: Owner<'a>) {
         if name.index.is_some() {
             return;
         }
@@ -1338,6 +1344,12 @@ impl<'a> Checker<'a> {
             SymbolKind::Table => self.arity(name, 1, nargs, span, notes),
             _ => {
                 let message = format!("`{}` is {}, not a function", name.text, noun(kind));
+                let mut notes = notes;
+                // A note, not the message: the toolbox's editor reads the message.
+                if earlier && matches!(kind, SymbolKind::State(StateKind::Ode)) {
+                    let note = format!("for a delayed value write `delay({},tau)`", name.text);
+                    notes.insert(0, (name.span, note));
+                }
                 self.report(NOT_CALLABLE, name.span, message, notes);
             }
         }

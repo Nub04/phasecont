@@ -1614,3 +1614,22 @@ fn a_ring_of_functions_names_at_most_max_cycle_names() {
     );
     assert_eq!(d[0].notes.len(), MAX_CYCLE_NAMES);
 }
+
+#[test]
+fn a_state_read_at_an_earlier_time_has_a_note_that_names_the_delay_term() {
+    let note = "for a delayed value write `delay(x,tau)`";
+    let d = one("x'=-x(t-1)\n");
+    assert_eq!(d.code, NOT_CALLABLE);
+    // The editor of the toolbox reads this message, so the advice is a note.
+    assert_eq!(d.message, "`x` is a state, not a function");
+    assert_eq!(d.notes[0].1, note);
+    // A product, a map and a parameter are not a delayed value.
+    for src in ["x'=x(1-x)\n", "x(t+1)=x(t-1)\n", "par a=1\nx'=a(t-1)\n"] {
+        let d = one(src);
+        assert!(
+            !d.notes.iter().any(|n| n.1.contains("delay(")),
+            "{src}: {:?}",
+            d.notes
+        );
+    }
+}
