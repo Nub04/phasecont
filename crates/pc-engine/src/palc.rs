@@ -74,10 +74,11 @@ pub(crate) fn correct(
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
     let mut dx = vec![0.0; n];
-    // The rounding floor needs the rows of the Jacobian, so it is for dense problems only.
+    // The rounding floor of a dense problem comes from the rows of its Jacobian; any other
+    // problem answers for itself.
     let dense = p.jacobian_len() == (n - 1) * n;
-    // Whether the last step was at the floor, and the first iterate that was at it in both
-    // the step and the residual.
+    // Whether the last step was at the floor, and the first iterate that was at it: in both
+    // the step and the residual for a dense problem, in the step for any other.
     let mut small = false;
     let mut floor_at = None;
     for it in 1..=opts.max_newton {
@@ -93,7 +94,7 @@ pub(crate) fn correct(
                 e => Corrected::Stop(classify(e)),
             };
         }
-        if small && floor_at.is_none() && residual_at_floor(&f, &jac, &x, opts.tol_f) {
+        if dense && small && floor_at.is_none() && residual_at_floor(&f, &jac, &x, opts.tol_f) {
             floor_at = Some(it - 1);
         }
         for i in 0..n - 1 {
@@ -122,7 +123,14 @@ pub(crate) fn correct(
         for i in 0..n {
             x[i] += dx[i];
         }
-        small = dense && step_at_floor(&dx, &x, opts.tol_x);
+        small = if dense {
+            step_at_floor(&dx, &x, opts.tol_x)
+        } else {
+            p.floor_step(&x, &dx, opts.tol_x)
+        };
+        if !dense && small && floor_at.is_none() {
+            floor_at = Some(it);
+        }
         if norm_inf(&dx) <= opts.tol_x {
             match p.residual(&x, &mut f) {
                 Ok(()) if norm_inf(&f) <= opts.tol_f => return Corrected::Done { x, iters: it },
@@ -137,12 +145,18 @@ pub(crate) fn correct(
     // iteration count is that of the first iterate that was there, which keeps the step
     // control of a run that converges.
     if small {
-        match p.residual(&x, &mut f) {
-            Ok(()) if residual_at_floor(&f, &jac, &x, opts.tol_f) => {
+        let at_floor = if dense {
+            p.residual(&x, &mut f)
+                .map(|()| residual_at_floor(&f, &jac, &x, opts.tol_f))
+        } else {
+            p.floor_residual(&x, opts.tol_f)
+        };
+        match at_floor {
+            Ok(true) => {
                 let iters = floor_at.unwrap_or(opts.max_newton);
                 return Corrected::Done { x, iters };
             }
-            Ok(()) => {}
+            Ok(false) => {}
             Err(EngineError::NotFinite(_)) => return Corrected::Failed,
             Err(e) => return Corrected::Stop(classify(e)),
         }

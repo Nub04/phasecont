@@ -133,11 +133,13 @@ fn a_large_hopf_curve_that_stops_names_the_tolerances() {
 }
 
 /// So does a branch of cycles. The equations do not use `big`: it lifts the largest value past
-/// the threshold, since a Hopf start at states that large fails before the first point.
+/// the threshold, since a Hopf start at states that large fails before the first point. The
+/// right-hand side is NaN beyond b = 2.0001, which stops the branch there.
 #[test]
 fn a_large_cycle_branch_that_stops_names_the_tolerances() {
     let s = 1e4;
-    let mut m = model(&brusselator(s, ", big=1e7"));
+    let src = brusselator(s, ", big=1e7").replace("x'=a-", "x'=1e-30*sqrt(2.0001-b)+a-");
+    let mut m = model(&src);
     let start = CycleStart::Hopf(HopfStart {
         free: 1,
         params: vec![s, 2.0, 1e7],

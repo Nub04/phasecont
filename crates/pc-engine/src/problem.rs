@@ -136,6 +136,21 @@ pub trait Problem {
         false
     }
 
+    /// Whether the update `dx` that gave `x` is at the rounding floor of this problem. The
+    /// corrector asks it of its iterates and accepts the last one, after all of them missed
+    /// the absolute tolerances, when this and `floor_residual` hold. The default has no
+    /// floor.
+    #[doc(hidden)]
+    fn floor_step(&self, _x: &[f64], _dx: &[f64], _tol_x: f64) -> bool {
+        false
+    }
+
+    /// Whether the residual at x is at the rounding floor. See `floor_step`.
+    #[doc(hidden)]
+    fn floor_residual(&mut self, _x: &[f64], _tol_f: f64) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+
     /// Called with each accepted point that the next step starts from: the first point,
     /// and each later point once the specials of the step that reached it are located.
     /// The default does nothing. An implementation that evaluates the model returns the

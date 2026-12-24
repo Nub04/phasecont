@@ -196,6 +196,19 @@ pub(super) const LPC_FLOOR: f64 = 1e-6;
 /// and 3e6 eps |x_i|; this is 2^24, about 1.7e7.
 const NEWTON_FLOOR: f64 = (1_u32 << 24) as f64;
 
+/// c of the rounding floor of the corrector of a cycle branch, as `NEWTON_FLOOR`. On the
+/// Lorenz cycles next to the Hopf point the updates stop shrinking at up to 2e5 eps |x_i|
+/// on meshes of 160 to 600 intervals. At 2^24 a Brusselator start with a first step of
+/// 1e-7, below that noise, is accepted and gives a false LPC label. This is 2^18, about
+/// 2.6e5; at a tenth of it the Lorenz start fails on some of these meshes.
+const CORRECTOR_FLOOR: f64 = (1_u32 << 18) as f64;
+
+/// Whether `d` is at most `tol`, or at the rounding floor `c` eps of values of the size
+/// `size`.
+fn at_floor(d: f64, tol: f64, c: f64, size: f64) -> bool {
+    d.abs() <= tol.max(c * f64::EPSILON * size.abs())
+}
+
 /// `PointEvals::have` bit: F is stored for every collocation point.
 const HAVE_F: u8 = 1;
 /// `PointEvals::have` bit: F_u and F_p are stored for every collocation point.
@@ -1005,15 +1018,20 @@ impl<'a> CycleProblem<'a> {
         dx: &[f64],
         opts: &Options,
     ) -> Result<bool, EngineError> {
-        let floor = NEWTON_FLOOR * f64::EPSILON;
-        let small = |d: f64, tol: f64, size: f64| d.abs() <= tol.max(floor * size.abs());
-        if !dx.iter().zip(x).all(|(d, v)| small(*d, opts.tol_x, *v)) {
-            return Ok(false);
-        }
+        Ok(dx
+            .iter()
+            .zip(x)
+            .all(|(d, v)| at_floor(*d, opts.tol_x, NEWTON_FLOOR, *v))
+            && self.residual_floor(x, opts.tol_f, NEWTON_FLOOR)?)
+    }
+
+    /// Whether every row of the residual at x is at most `tol_f` or at the rounding floor
+    /// `c` eps of the size of its terms.
+    fn residual_floor(&mut self, x: &[f64], tol_f: f64, c: f64) -> Result<bool, EngineError> {
         let mut f = vec![0.0; self.dim() - 1];
         self.residual(x, &mut f)?;
         let size = self.row_scale(x)?;
-        Ok(f.iter().zip(&size).all(|(r, s)| small(*r, opts.tol_f, *s)))
+        Ok(f.iter().zip(&size).all(|(r, s)| at_floor(*r, tol_f, c, *s)))
     }
 
     /// Replaces the mesh, with `uref` on the new mesh as the reference of the phase
@@ -1141,6 +1159,17 @@ impl Problem for CycleProblem<'_> {
 
     fn ep_tests(&self) -> bool {
         false
+    }
+
+    /// Componentwise, so it is the same for the scaled unknowns of `Scaled`.
+    fn floor_step(&self, x: &[f64], dx: &[f64], tol_x: f64) -> bool {
+        dx.iter()
+            .zip(x)
+            .all(|(d, v)| at_floor(*d, tol_x, CORRECTOR_FLOOR, *v))
+    }
+
+    fn floor_residual(&mut self, x: &[f64], tol_f: f64) -> Result<bool, EngineError> {
+        self.residual_floor(x, tol_f, CORRECTOR_FLOOR)
     }
 
     fn codim2_labels(&self) -> &'static [&'static str] {
