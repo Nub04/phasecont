@@ -50,11 +50,11 @@ classdef Studio < handle
     % and the 240 pixel column, the column gives way while they are open.
     % The cases of the case bar belong to the window: a new model keeps them.
     %
-    % Theme. "light" and "dark" set the figure Theme. "auto" sets the theme
-    % the figure had when Studio opened, which is the one MATLAB picked
-    % from its own appearance setting. MATLAB has no value that follows the
-    % setting afterwards, so a change of that setting while Studio is open
-    % needs a new choice here.
+    % Theme. "light" and "dark" set the figure Theme. "auto" gives the
+    % figure back to MATLAB (ThemeMode "auto"), so it follows the
+    % appearance setting also when that changes while Studio is open. A
+    % hidden window, and a release without ThemeMode, take the theme the
+    % figure had when Studio opened.
     %
     % Properties (read only)
     %   Figure        the uifigure
@@ -68,7 +68,8 @@ classdef Studio < handle
     %   LayoutMode    "wide" or "narrow"
     %   SelectedPoint the equilibrium picked in the Points list, or empty
     %
-    % Window size. In a window narrower than about 1450 pixels the right
+    % Window size. A new window is 1400 by 850 pixels, smaller where the
+    % screen has no room for it with its title bar. In a window narrower than about 1450 pixels the right
     % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
     % next to Workspace, so the plane keeps most of the width; LayoutMode is
     % "wide" or "narrow". applyLayout sets the columns from the window size
@@ -152,17 +153,29 @@ classdef Studio < handle
         % What the panels dropped with the old model (a sentence for the
         % status line that follows the new model), or "".
         DropNote (1,1) string = ""
-        % True while the question about unsaved branches is open.
+        % True while a question about unsaved branches or text is open.
         Asking (1,1) logical = false
+        % True while an export leaves the text of the LaTeX tab as it is.
+        KeepTab (1,1) logical = false
     end
 
     methods
-        function app = Studio(options)
+        function app = Studio(given, options)
+            % Studio takes no argument by its place. GIVEN is here so that
+            % Studio(m) gets an answer that names Model =, as PhasePlane(m)
+            % takes its model so.
+            arguments (Repeating)
+                given
+            end
             arguments
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
                 options.Theme (1,1) string {mustBeMember(options.Theme, ["auto" "light" "dark"])} = "auto"
                 options.Live string {mustBeMember(options.Live, ["Model" "Plane" "LaTeX"])} = ["Model" "Plane" "LaTeX"]
                 options.Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+            end
+            if ~isempty(given)
+                error("phasecont:app:badSource", ...
+                    "Give the model by its name: phasecont.app.Studio(Model = m).");
             end
             app.Live = reshape(options.Live, 1, []);
             app.buildUi(options.Visible);
@@ -175,6 +188,14 @@ classdef Studio < handle
                     phasecont.app.LatexStudio(Studio = app);
                 end
                 app.setStatus("Studio is open.");
+                if ismember("Model", app.Live)
+                    why = phasecont.internal.engineProblem();
+                    if why ~= ""
+                        % Said at once, before anything is typed.
+                        app.setStatus("No model can be built, since PhaseCont cannot load " ...
+                            + "its compiled library. Install the toolbox again. " + why);
+                    end
+                end
                 if ~isempty(options.Model)
                     app.openModel(options.Model);
                 end
@@ -207,8 +228,9 @@ classdef Studio < handle
         function pp = openModel(app, m)
             % PP = openModel(app, M) makes M the model of the window and
             % opens the phase plane on it. The plane that was open is closed.
-            % A model the plane cannot show (one state, say) raises the
-            % error of phasecont.app.PhasePlane, and the plane stays empty.
+            % A model the plane cannot show (a delay model with one variable,
+            % say) raises the error of phasecont.app.PhasePlane; then a plane
+            % that was open stays, with its model and the diagram.
             arguments
                 app
                 m (1,1) phasecont.Model
@@ -277,12 +299,20 @@ classdef Studio < handle
             release = onCleanup(@() app.releaseBusy("replay"));
             app.setStatus("Replaying " + file + " ...");
             drawnow;
+            res = struct([]);
+            if ~isvalid(app)
+                return
+            end
             res = phasecont.session.replay(file);
             clear release
+            if ~isvalid(app)
+                % The window was closed while the runs went.
+                return
+            end
             nPass = nnz([res.Pass]);
             nSame = nnz([res.Identical]);
             app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
-                numel(res), nPass, nSame));
+                numel(res), nPass, nSame) + failedRuns(res));
         end
 
         function txt = scriptText(app)
@@ -321,7 +351,7 @@ classdef Studio < handle
             % y axis of the diagram, which must be a variable. A branch
             % without special points has no table. The file is written last,
             % so an error leaves no file. The text also goes into the LaTeX
-            % tab when it is open.
+            % tab when it is open, and Save in that tab then writes FILE.
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
@@ -371,6 +401,7 @@ classdef Studio < handle
             if options.Model
                 lines = phasecont.app.LatexStudio.withBlock(lines, ...
                     phasecont.app.LatexStudio.modelBlock(app.Model));
+                lines = phasecont.app.LatexStudio.declareLetters(lines, app.Model.Source);
             end
             txt = join(string(lines(:)), newline);
             fid = fopen(file, "w", "n", "UTF-8");
@@ -380,8 +411,8 @@ classdef Studio < handle
             closer = onCleanup(@() fclose(fid));
             fprintf(fid, "%s", char(txt));
             clear closer
-            if ~isempty(app.Latex) && isvalid(app.Latex)
-                app.Latex.setSource(txt);
+            if ~isempty(app.Latex) && isvalid(app.Latex) && ~app.KeepTab
+                app.Latex.showExport(txt, file);
             end
             app.setStatus("Exported " + file + ".");
         end
@@ -391,7 +422,7 @@ classdef Studio < handle
             % button: the picked branch of the diagram (the last one when none
             % is picked) and the model, with the Digits field of the LaTeX
             % tab, which has no default. Without a branch only the model is
-            % written.
+            % written. The status line names the branch of the figure.
             arguments
                 app (1,1) phasecont.app.Studio
                 file (1,1) string
@@ -405,12 +436,16 @@ classdef Studio < handle
                 end
             end
             d = NaN;
-            if ~isempty(app.Latex) && isvalid(app.Latex)
-                d = app.Latex.Digits;
+            if k > 0 && ~isempty(app.Latex) && isvalid(app.Latex)
+                d = app.Latex.digitsValue();
             end
             txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 app.setStatus(app.Status + " The phase plane is not in the file.");
+            end
+            if k > 0
+                app.setStatus(app.Status + sprintf(" The figure is branch %d of %d of the diagram.", ...
+                    k, numel(app.Runner.Branches)));
             end
         end
 
@@ -475,6 +510,10 @@ classdef Studio < handle
             ui.Main.ColumnWidth = {left, "1x", right};
             h = pos(4);
             ui.SideCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
+            app.fitParameters();
+            % In a narrow and low window the run tabs stand beside the
+            % diagram, so that the diagram keeps its height.
+            app.fitRightColumn(mode == "narrow" && h < 800, w);
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
             % The open settings take the place of the column beside the plane
@@ -580,10 +619,12 @@ classdef Studio < handle
                 mode (1,1) string {mustBeMember(mode, ["auto" "light" "dark"])}
             end
             app.requireWindow();
-            if mode == "auto"
-                app.Figure.Theme = app.AutoTheme;
-            else
+            if mode ~= "auto"
                 app.Figure.Theme = mode;
+            elseif isprop(app.Figure, "ThemeMode") && logical(app.Figure.Visible)
+                app.Figure.ThemeMode = "auto";
+            else
+                app.Figure.Theme = app.AutoTheme;
             end
             app.Theme = mode;
             app.Ui.ThemeBox.Value = char(upper(extractBefore(mode, 2)) + extractAfter(mode, 1));
@@ -687,21 +728,47 @@ classdef Studio < handle
             if isempty(r) || ~isvalid(r) || ~r.unsaved() || ~logical(app.Figure.Visible)
                 return
             end
-            if app.Asking
-                tf = false;
+            tf = app.askDiscard("Unsaved branches", message);
+        end
+
+        function tf = mayDiscardText(app, message)
+            % TF = mayDiscardText(app, MESSAGE) is true when nothing is lost:
+            % the LaTeX tab holds no text that is not saved, or the window is
+            % hidden, or the user says so to MESSAGE.
+            tf = true;
+            la = app.Latex;
+            if isempty(la) || ~isvalid(la) || ~la.unsaved() || ~logical(app.Figure.Visible)
                 return
             end
-            app.Asking = true;
-            done = onCleanup(@() app.answered());
-            if ~isempty(app.Confirm)
-                tf = app.Confirm(app.Figure, message);
-            elseif ~batchStartupOptionUsed
-                % Nobody can answer in a batch run.
-                choice = uiconfirm(app.Figure, message, "Unsaved branches", ...
-                    Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
-                    CancelOption = "Cancel", Icon = "warning");
-                tf = strcmp(choice, "Discard");
+            tf = app.askDiscard("Unsaved text", message);
+        end
+
+        function exportAsked(app, file)
+            % exportAsked(app, FILE) is exportLatexTo for the Export LaTeX
+            % button: it asks before the export takes the place of unsaved
+            % text in the LaTeX tab. On Cancel the file is written and the
+            % tab keeps its text.
+            keep = ~app.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                + "Put the exported file into the tab and discard that text?");
+            if ~isvalid(app)
+                return
             end
+            app.KeepTab = keep;
+            done = onCleanup(@() app.showTabAgain());
+            app.exportLatexTo(file);
+            if keep
+                app.setStatus(app.Status + " The LaTeX tab keeps its text.");
+            end
+        end
+
+        function comeToFront(app)
+            % Show the window before it asks something: it may lie behind
+            % the MATLAB desktop or be minimized, and then a close of
+            % MATLAB seems to hang.
+            if string(app.Figure.WindowState) == "minimized"
+                app.Figure.WindowState = "normal";
+            end
+            figure(app.Figure);
         end
 
         function openAsked(app, file)
@@ -793,7 +860,7 @@ classdef Studio < handle
                     app.Editor = [];
                     for t = ["Equations" "Table" "Source"]
                         delete(app.Ui.ModelTabHosts.(t).Children);
-                        app.note(app.Ui.ModelTabHosts.(t), "The " + lower(t) + " editor of the model goes here.");
+                        app.note(app.Ui.ModelTabHosts.(t), app.modelNote(t));
                     end
                     app.Ui.ModelGrid.RowHeight = {"1x", 0, 0, 0};
                 case "Plane"
@@ -818,7 +885,7 @@ classdef Studio < handle
                     end
                     app.Latex = [];
                     delete(app.Panels.LaTeX.Children);
-                    app.note(app.Panels.LaTeX, "The LaTeX studio goes here.");
+                    app.note(app.Panels.LaTeX, app.latexNote());
             end
         end
 
@@ -851,6 +918,7 @@ classdef Studio < handle
                 app.CaseBar.setBase(valuesOf(m.Parameters, m.ParameterValues));
                 app.fitCases();
             end
+            app.fitParameters();
         end
 
         function setSettingsOpen(app, tf)
@@ -959,7 +1027,7 @@ classdef Studio < handle
                     h = 59 + 23 * rows;
                 end
             end
-            app.Ui.LeftCol.RowHeight = {"1x", 150, h};
+            app.Ui.LeftCol.RowHeight = {"1x", app.parameterRoom(), h};
         end
 
         function w = sideWidth(app)
@@ -983,8 +1051,11 @@ classdef Studio < handle
             if ~isnumeric(g.RowHeight{1})
                 return
             end
+            % The rows other than that of the axes are given in pixels.
+            rows = g.RowHeight([1, 3:end]);
             want = [gp(3) - g.Padding(1) - g.Padding(3), ...
-                gp(4) - g.Padding(2) - g.Padding(4) - g.RowSpacing - g.RowHeight{1}];
+                gp(4) - g.Padding(2) - g.Padding(4) ...
+                - (numel(g.RowHeight) - 1) * g.RowSpacing - sum([rows{:}])];
             have = ax.Position(3:4);
             tf = all(want < 2 | abs(have - want) <= 2);
         end
@@ -1053,8 +1124,20 @@ classdef Studio < handle
             if ~isempty(ft) && isvalid(ft) && ~isempty(ft.Result)
                 gone(end+1, 1) = "the fit overlay";
             end
+            said = strings(1, 0);
             if ~isempty(gone)
-                app.DropNote = "Removed " + strjoin(gone, " and ") + " of the old model.";
+                said = "Removed " + strjoin(gone, " and ") + " of the old model.";
+            end
+            if ~isempty(r) && isvalid(r) && ~isempty(r.Branches)
+                n = numel(r.Branches);
+                noun = "1 diagram branch";
+                if n > 1
+                    noun = n + " diagram branches";
+                end
+                said(end+1) = "Removed " + noun + " of the old model.";
+            end
+            if ~isempty(said)
+                app.DropNote = strjoin(said, " ");
             end
             app.Ensembler = [];
             app.Fitter = [];
@@ -1153,11 +1236,12 @@ classdef Studio < handle
         function host = runHost(app)
             % The containers the Run panel builds into.
             app.requireWindow();
+            ax = app.diagramAxes();
             ui = app.Ui;
             host = struct(Tab = app.Panels.Run, Panel = app.Panels.Diagram, ...
-                Axes = ui.DiagramAxes, VarBox = ui.DiagramVar, ...
+                Axes = ax, VarBox = ui.DiagramVar, ...
                 ClearButton = ui.DiagramClear, Hint = ui.DiagramHint, ...
-                ViewBox = ui.DiagramView);
+                ViewBox = ui.DiagramView, Key = ui.DiagramKey, Grid = ui.DiagramGrid);
         end
 
         function runnerGone(app)
@@ -1169,7 +1253,7 @@ classdef Studio < handle
             app.setBusy(false);
             delete(app.Panels.Run.Children);
             app.note(app.Panels.Run, "Start, cancel and watch a continuation run.");
-            ax = app.Ui.DiagramAxes;
+            ax = app.diagramAxes();
             cla(ax);
             xlabel(ax, "parameter");
             ylabel(ax, "state");
@@ -1178,6 +1262,10 @@ classdef Studio < handle
             app.Ui.DiagramVar.Enable = "off";
             app.Ui.DiagramClear.Enable = "off";
             app.Ui.DiagramHint.Text = '';
+            app.Ui.DiagramHint.Tooltip = '';
+            app.Ui.DiagramKey.Text = '';
+            app.Ui.DiagramKey.Visible = "off";
+            app.Ui.DiagramGrid.RowHeight{3} = 0;
             app.Ui.DiagramView.Items = {'Branches'};
             app.Ui.DiagramView.ItemsData = {'branches'};
             app.Ui.DiagramView.Value = 'branches';
@@ -1203,8 +1291,12 @@ classdef Studio < handle
                 who (1,1) string = ""
             end
             if app.BusyOwner ~= "" && app.BusyOwner ~= who
+                article = "A";
+                if app.BusyOwner == "ensemble"
+                    article = "An";
+                end
                 error("phasecont:app:busy", ...
-                    "A %s is going. Cancel it or wait for it to end.", app.BusyOwner);
+                    "%s %s is going. Cancel it or wait for it to end.", article, app.BusyOwner);
             end
         end
 
@@ -1230,7 +1322,8 @@ classdef Studio < handle
         function releaseBusy(app, owner)
             % Give the Busy flag back. Nothing happens when OWNER does not
             % hold it, so one panel cannot release another's flag.
-            if app.BusyOwner ~= owner
+            if ~isvalid(app) || app.BusyOwner ~= owner
+                % A window that is gone has nothing to give back.
                 return
             end
             app.BusyOwner = "";
@@ -1246,14 +1339,38 @@ classdef Studio < handle
         end
     end
 
+    methods (Static, Hidden)
+        function position = openingPosition(screen)
+            % Where a window opens on a screen of the size SCREEN (the
+            % ScreenSize of groot): 1400 by 850 at (60, 60), lower and
+            % smaller where the screen has no room for it with the title
+            % bar above and the task bar below.
+            edge = 10;
+            taskBar = 48;
+            titleBar = 40;
+            w = max(400, min(1400, screen(3) - 2 * edge));
+            h = max(300, min(850, screen(4) - taskBar - titleBar));
+            x = min(60, max(edge, screen(3) - w - edge));
+            y = min(60, max(taskBar, screen(4) - h - titleBar));
+            position = [x y w h];
+        end
+    end
+
     methods (Access = private)
         function [pp, removed] = replacePlane(app, m)
             % Delete the plane, make M the model of the window and open the
             % plane on it. REMOVED is the number of runs of the user that
-            % went with the old plane. A model the plane cannot show raises,
-            % after the status says how many runs were removed.
+            % went with the old plane. A model the plane cannot show raises;
+            % with a plane open, before anything is removed.
             removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
+                % The plane and the diagram that stand must not go for a
+                % model that is then refused. The plane refuses only a delay
+                % model with one variable and a map that uses t: ask it
+                % first, in a hidden window of its own.
+                if isscalar(m.Variables) && (m.IsDelay || (m.IsMap && ~m.Autonomous))
+                    delete(phasecont.app.PhasePlane(m, Visible = "off"));
+                end
                 removed = app.Plane.userRunCount();
                 delete(app.Plane);
             end
@@ -1283,7 +1400,7 @@ classdef Studio < handle
                     && ~isa(h(k), "matlab.ui.control.Label");
             end
             h = [h(keep); app.Ui.OpenSession; app.Ui.SaveSession; ...
-                app.Ui.Replay; app.Ui.ExportLatex];
+                app.Ui.Replay; app.Ui.ExportLatex; app.Ui.CopyScript];
             h = h(:);
             vals = strings(numel(h), 1);
             for k = 1:numel(h)
@@ -1351,7 +1468,7 @@ classdef Studio < handle
             try
                 app.copyScript();
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
@@ -1364,6 +1481,14 @@ classdef Studio < handle
             try
                 app.replaySession(fullfile(d, f));
             catch err
+                app.sayError(err);
+            end
+        end
+
+        function sayError(app, err)
+            % The message of a failed button in the status line, unless the
+            % window was closed while it worked.
+            if isvalid(app)
                 app.setStatus(string(err.message));
             end
         end
@@ -1383,9 +1508,9 @@ classdef Studio < handle
                 return
             end
             try
-                app.exportLatexTo(fullfile(d, f));
+                app.exportAsked(fullfile(d, f));
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
@@ -1398,7 +1523,7 @@ classdef Studio < handle
             try
                 app.saveSession(fullfile(d, f));
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
@@ -1407,6 +1532,10 @@ classdef Studio < handle
             try
                 if ~app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                         + "Close the window and discard them?")
+                    return
+                end
+                if isvalid(app) && ~app.mayDiscardText("The LaTeX tab holds text that is " ...
+                        + "not saved. Close the window and discard it?")
                     return
                 end
             catch err
@@ -1420,9 +1549,92 @@ classdef Studio < handle
             end
         end
 
+        function tf = askDiscard(app, title, message)
+            % The question Discard / Cancel with MESSAGE; false while another
+            % question is open. Nobody can answer in a batch run.
+            if app.Asking
+                tf = false;
+                return
+            end
+            app.Asking = true;
+            done = onCleanup(@() app.answered());
+            tf = true;
+            if ~isempty(app.Confirm)
+                tf = app.Confirm(app.Figure, message);
+            elseif ~batchStartupOptionUsed
+                app.comeToFront();
+                choice = uiconfirm(app.Figure, message, title, ...
+                    Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
+                    CancelOption = "Cancel", Icon = "warning");
+                tf = strcmp(choice, "Discard");
+            end
+        end
+
         function answered(app)
             if isvalid(app)
                 app.Asking = false;
+            end
+        end
+
+        function showTabAgain(app)
+            if isvalid(app)
+                app.KeepTab = false;
+            end
+        end
+
+        function h = parameterRoom(app)
+            % Pixel height of the Parameters box: a row for each parameter of
+            % the model in the plane, at least 150 and at most 0.35 of the
+            % window, so that the model above keeps its lines.
+            h = 150;
+            if ~isempty(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
+                % The title, the paddings and the header take 61 px.
+                h = max(150, min(61 + 23 * numel(app.Model.Parameters), ...
+                    round(0.35 * app.Figure.Position(4))));
+            end
+        end
+
+        function fitParameters(app)
+            if isfield(app.Ui, "LeftCol")
+                app.Ui.LeftCol.RowHeight{2} = app.parameterRoom();
+            end
+        end
+
+        function fitRightColumn(app, beside, wide)
+            % The diagram stands above the run tabs, or with BESIDE left of
+            % them; WIDE is the width of their tab then.
+            col = app.Ui.RightCol;
+            tabs = app.Ui.RunTabs;
+            % Under 340 pixels the menus of the Run tab cut their words.
+            beside = beside && wide >= 580;
+            if beside
+                tabs.Layout.Row = 1;
+                tabs.Layout.Column = 2;
+                col.RowHeight = {"1x"};
+                % The Ensemble tab needs about 420 pixels for its menus;
+                % the diagram keeps 400 before the tabs get more than 340.
+                col.ColumnWidth = {"1x", min(420, max(340, wide - 400))};
+                col.ColumnSpacing = 6;
+            else
+                tabs.Layout.Column = 1;
+                tabs.Layout.Row = 2;
+                col.ColumnWidth = {"1x"};
+                col.RowHeight = {"1x", 250};
+            end
+            % The tool row above a diagram beside the tabs can be narrow. Its
+            % full form needs 376 pixels for a whole hint, the form without
+            % "y axis" needs 304; with less the hint is left out.
+            tools = app.Ui.DiagramVar.Parent;
+            room = Inf;
+            if beside
+                room = wide - col.ColumnWidth{2} - col.ColumnSpacing;
+            end
+            if room < 304
+                tools.ColumnWidth = {0, 0, 0, 72, 92, 52, 0};
+            elseif room < 376
+                tools.ColumnWidth = {0, 0, 0, 72, 92, 52, "1x"};
+            else
+                tools.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};
             end
         end
 
@@ -1433,8 +1645,12 @@ classdef Studio < handle
         end
 
         function buildUi(app, visible)
+            position = [60 60 1400 850];
+            if visible == "on"
+                position = phasecont.app.Studio.openingPosition(get(groot, "ScreenSize"));
+            end
             fig = uifigure(Visible = visible, Name = "PhaseCont Studio", ...
-                Position = [60 60 1400 850], Tag = "pc-studio");
+                Position = position, Tag = "pc-studio");
             fig.CloseRequestFcn = @(~, ~) app.onClose();
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
@@ -1458,7 +1674,7 @@ classdef Studio < handle
             app.Ui.ViewTabs = views;
             app.Ui.WorkTab = work;
             app.Panels.LaTeX = latex;
-            app.note(latex, "The LaTeX studio goes here.");
+            app.note(latex, app.latexNote());
             % The right column moves into this tab when the window is narrow.
             diag = uitab(views, Title = "Diagram and runs", Tag = "pc-view-diagram");
             app.Ui.DiagTab = diag;
@@ -1492,6 +1708,9 @@ classdef Studio < handle
                 "Run the runs of a session file again and compare" "Export the diagram as LaTeX" ...
                 "Copy MATLAB code that repeats the plane runs and the branches of the diagram"];
             names = ["Open" "Save session" "Replay" "Export LaTeX" "Copy as script"];
+            if ~app.planeAutoOpens()
+                tips(1) = "This window cannot open a file. Type phasecont.app.Studio for one that can.";
+            end
             for k = 1:5
                 b = uibutton(bar, Text = names(k), Enable = "off", Tooltip = char(tips(k)));
                 b.Layout.Column = k;
@@ -1543,7 +1762,7 @@ classdef Studio < handle
             host = struct();
             for name = ["Equations" "Table" "Source"]
                 tab = uitab(tabs, Title = char(name));
-                app.note(tab, "The " + lower(name) + " editor of the model goes here.");
+                app.note(tab, app.modelNote(name));
                 host.(name) = tab;
             end
             app.Ui.ModelTabs = tabs;
@@ -1741,17 +1960,21 @@ classdef Studio < handle
             col.RowSpacing = 6;
             dia = uipanel(col, Title = "Diagram", Tag = "pc-panel-Diagram");
             dia.Layout.Row = 1;
-            g = uigridlayout(dia, [2 1]);
+            % Rows: the tools, the axes and the key of the line styles, which
+            % the Run panel shows when the diagram has branches.
+            g = uigridlayout(dia, [3 1]);
             g.Padding = [4 4 4 4];
             g.RowSpacing = 4;
-            g.RowHeight = {24, "1x"};
+            g.RowHeight = {24, "1x", 0};
             % The row above the axes: the variable on the y axis, Clear and
             % a hint. The Run panel fills them in when it is built.
             tb = uigridlayout(g, [1 7]);
             tb.Layout.Row = 1;
             tb.Padding = [0 0 0 0];
             tb.ColumnSpacing = 6;
-            tb.ColumnWidth = {0, 0, "fit", 96, 112, 56, "1x"};
+            % The last column holds the hint; at its narrowest in the wide
+            % layout it still shows "Click a point".
+            tb.ColumnWidth = {0, 0, "fit", 88, 104, 56, "1x"};
             % Two empty columns first: the older tests find the plane controls by
             % (row, column) over the whole window.
             yl = uilabel(tb, Text = "y axis", HorizontalAlignment = "right");
@@ -1769,8 +1992,20 @@ classdef Studio < handle
             app.Ui.DiagramView.Layout.Column = 5;
             app.Ui.DiagramClear.Layout.Column = 6;
             app.Ui.DiagramHint.Layout.Column = 7;
+            app.Ui.DiagramGrid = g;
             app.Ui.DiagramAxes = app.emptyAxes(g, "parameter", "state", "Bifurcation diagram");
             app.Ui.DiagramAxes.Layout.Row = 2;
+            % The key sits in a grid of its own behind three empty columns:
+            % the older tests find a label of the plane controls by (row,
+            % column) over the whole window.
+            kg = uigridlayout(g, [1 4]);
+            kg.Layout.Row = 3;
+            kg.Padding = [0 0 0 0];
+            kg.ColumnSpacing = 0;
+            kg.ColumnWidth = {0, 0, 0, "1x"};
+            app.Ui.DiagramKey = uilabel(kg, Text = '', Tag = "pc-diagram-key", ...
+                HorizontalAlignment = "center", Visible = "off");
+            app.Ui.DiagramKey.Layout.Column = 4;
             app.Panels.Diagram = dia;
             tabs = uitabgroup(col, Tag = "pc-run-tabs");
             tabs.Layout.Row = 2;
@@ -1784,6 +2019,38 @@ classdef Studio < handle
                 app.Panels.(name) = tab;
             end
             app.Ui.RunTabs = tabs;
+        end
+
+        function ax = diagramAxes(app)
+            % The axes of the diagram, made again when they were deleted
+            % (only the Command Window can do that).
+            if ~isgraphics(app.Ui.DiagramAxes)
+                app.Ui.DiagramAxes = app.emptyAxes(app.Ui.DiagramGrid, "parameter", ...
+                    "state", "Bifurcation diagram");
+                app.Ui.DiagramAxes.Layout.Row = 2;
+            end
+            ax = app.Ui.DiagramAxes;
+        end
+
+        function text = modelNote(app, tab)
+            % The text of the Model tab TAB while it has no editor. A window
+            % that is opened without the editor says how to get one.
+            if ismember("Model", app.Live)
+                text = "The " + lower(tab) + " editor of the model goes here.";
+            else
+                text = "This window has no equations editor. " ...
+                    + "Type phasecont.app.Studio for a window with one.";
+            end
+        end
+
+        function text = latexNote(app)
+            % The same for the LaTeX tab.
+            if ismember("LaTeX", app.Live)
+                text = "The LaTeX studio goes here.";
+            else
+                text = "This window has no LaTeX editor. " ...
+                    + "Type phasecont.app.Studio for a window with one.";
+            end
         end
 
         function p = titledPanel(app, parent, row, title, text)
@@ -1823,6 +2090,40 @@ classdef Studio < handle
             end
         end
     end
+end
+
+function text = failedRuns(res)
+% Which runs of a replay did not pass, and why: " Failed: run 2 (EP), it
+% stops for another reason.", or "". RES is what replay returns.
+text = "";
+failed = find(~[res.Pass]);
+if isempty(failed)
+    return
+end
+parts = strings(1, 0);
+for k = failed(1:min(3, end))
+    r = res(k);
+    name = string(r.Type);
+    if name == ""
+        name = string(r.Kind);
+    end
+    if isempty(r.Rows.Stored)
+        why = "it could not be run again (see the Command Window)";
+    elseif ~isequal(r.Rows.Stored, r.Rows.New)
+        why = "it has another number of points";
+    elseif ~r.LabelsMatch
+        why = "its special points differ";
+    elseif ~r.StopMatch
+        why = "it stops for another reason";
+    else
+        why = sprintf("its numbers differ by %.2g", r.MaxRelDiff);
+    end
+    parts(end+1) = sprintf("run %d (%s), %s", k, name, why); %#ok<AGROW>
+end
+if numel(failed) > numel(parts)
+    parts(end+1) = sprintf("%d more", numel(failed) - numel(parts));
+end
+text = " Failed: " + strjoin(parts, "; ") + ".";
 end
 
 function v = valuesOf(names, values)

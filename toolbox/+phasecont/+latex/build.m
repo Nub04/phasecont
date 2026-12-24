@@ -28,7 +28,8 @@ function result = build(tex, options)
 %   there is none), Folder (the build folder, which is not deleted), Log
 %   (the TeX log, or the program output when there is no log), Errors (a
 %   struct array with File, Line and Message from the -file-line-error
-%   lines of the log), Command (the command that ran) and TimedOut (true
+%   lines of the log; a file that TeX did not find takes the place of the
+%   message "Emergency stop."), Command (the command that ran) and TimedOut (true
 %   when the time limit stopped latexmk; Ok is false and Pdf is "" then).
 %
 %   The document name is fixed, so no text of TEX reaches the command line.
@@ -108,11 +109,16 @@ function errors = parseErrors(log)
 % File, Line and Message of every "./main.tex:12: message" line.
 tokens = regexp(log, "(?m)^(?:\./)?([^\s:]+\.tex):(\d+): (.*?)\r?$", "tokens");
 errors = repmat(struct("File", "", "Line", 0, "Message", ""), 0, 1);
+% A missing \input file has no file:line prefix, only this line.
+lost = regexp(log, "(?m)^! LaTeX Error: (File .*? not found\.)\r?$", "tokens");
 for k = 1:numel(tokens)
     t = tokens{k};
     message = strtrim(t(3));
     if startsWith(message, "==>")
         continue    % TeX's closing "Fatal error occurred" line repeats the error
+    end
+    if message == "Emergency stop." && ~isempty(lost)
+        message = lost{end}(1);
     end
     errors(end+1, 1) = struct("File", t(1), "Line", str2double(t(2)), ... %#ok<AGROW>
         "Message", message);

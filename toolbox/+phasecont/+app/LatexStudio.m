@@ -25,7 +25,8 @@ classdef LatexStudio < handle
     % MATLAB window; Timeout sets a limit in seconds. The right side shows the result of the last compile. The Errors tab lists each TeX error with its line,
     % and selecting one shows the lines of the document around it. The Log
     % tab holds the TeX log. Open PDF hands the file to the system viewer;
-    % there is no preview inside the window.
+    % there is no preview inside the window. The build folder goes when the
+    % window closes, so Save PDF keeps a copy of the PDF where you say.
     %
     % Methods
     %   newDocument, setSource, setDigits, openFile, saveFile, insertFigure,
@@ -33,6 +34,12 @@ classdef LatexStudio < handle
     %
     % Properties (read only)
     %   Source, Digits, Result, File, Status, Figure
+    %
+    % File is the file that Save writes: the one that Open or Save last
+    % used, or the one that an export of the window put into the editor.
+    % The line under the status names it. The buttons New and Open and the
+    % closing of the window ask before text that is not saved goes; the
+    % methods do not ask.
     %
     % Result is the struct of phasecont.latex.build (Ok, Pdf, Folder, Log,
     % Errors, Command, TimedOut) for the last Compile. Digits is NaN while
@@ -50,7 +57,7 @@ classdef LatexStudio < handle
         Result (1,1) struct = struct("Ok", false, "Pdf", "", "Folder", "", ...
             "Log", "", "Errors", repmat(struct("File", "", "Line", 0, ...
             "Message", ""), 0, 1), "Command", "", "TimedOut", false)
-        % The file that Open or Save last used, or "".
+        % The file that Open, Save or an export last used, or "".
         File (1,1) string = ""
         Status (1,1) string = ""
     end
@@ -74,9 +81,19 @@ classdef LatexStudio < handle
         % The build folders that Compile got back from latex.build in this
         % session and has not removed yet.
         Made (1,:) string = string.empty(1, 0)
+        % The text that was last read, saved or started, and whether a key
+        % was typed since then (the Value of a text area changes only when
+        % it loses the focus).
+        Saved (1,1) string = ""
+        Typed (1,1) logical = false
     end
 
     methods
+        function set.File(app, file)
+            app.File = file;
+            app.showFile();
+        end
+
         function f = get.Figure(app)
             if isempty(app.Studio) || ~isvalid(app.Studio)
                 f = [];
@@ -139,7 +156,11 @@ classdef LatexStudio < handle
         end
 
         function d = get.Digits(app)
-            d = str2double(strtrim(string(app.Ui.Digits.Value)));
+            text = strtrim(string(app.Ui.Digits.Value));
+            d = str2double(text);
+            if contains(text, ",")
+                d = NaN;    % str2double reads 1,5 as 15
+            end
         end
 
         function newDocument(app)
@@ -150,6 +171,7 @@ classdef LatexStudio < handle
             end
             app.Ui.Src.Value = textLines(templateText());
             app.File = "";
+            app.keepSaved();
             app.setStatus("New document.");
         end
 
@@ -190,6 +212,7 @@ classdef LatexStudio < handle
             text = phasecont.internal.readText(file, KeepBom=true);
             app.Ui.Src.Value = textLines(text);
             app.File = file;
+            app.keepSaved();
             app.setStatus("Opened " + file);
         end
 
@@ -207,6 +230,7 @@ classdef LatexStudio < handle
             fprintf(fid, "%s", char(app.Source));
             clear closer
             app.File = file;
+            app.keepSaved();
             app.setStatus("Saved " + file);
         end
 
@@ -278,7 +302,14 @@ classdef LatexStudio < handle
                 m (1,1) phasecont.Model
             end
             app.insertText(phasecont.app.LatexStudio.modelBlock(m));
-            app.setStatus("Inserted the model source.");
+            said = "Inserted the model source.";
+            codes = lettersToDeclare(m.Source);
+            if ~isempty(codes)
+                letters = arrayfun(@letterOf, codes(1:min(end, 8)));
+                said = said + " pdflatex may not print " + join(letters, " ") ...
+                    + ": replace these in the model, or declare them before \begin{document}.";
+            end
+            app.setStatus(said);
         end
 
         function refreshDiagram(app)
@@ -328,8 +359,32 @@ classdef LatexStudio < handle
             if app.Executable ~= ""
                 args = [args, {"Executable", app.Executable}];
             end
-            r = phasecont.latex.build(tex, args{:});
+            try
+                r = phasecont.latex.build(tex, args{:});
+            catch err
+                if err.identifier ~= "phasecont:latex:engineNotFound"
+                    rethrow(err);
+                end
+                % The text of the script function names an argument that
+                % the window does not have.
+                what = "Cannot run latexmk. Install TeX Live or MiKTeX, or start";
+                if app.Executable ~= ""
+                    what = "Cannot run """ + app.Executable + """. Start";
+                end
+                error("phasecont:latex:engineNotFound", "%s", what ...
+                    + " phasecont.app.LatexStudio(Executable = ""path of latexmk""). " ...
+                    + "Save still writes the .tex file.");
+            end
             clear idle
+            if ~isvalid(app)
+                % The window was closed while latexmk ran: there is nothing
+                % to show the result in, and its folder goes with it.
+                if phasecont.app.LatexStudio.mayRemove(string(r.Folder))
+                    [~, ~] = rmdir(r.Folder, "s");
+                end
+                result = r;
+                return
+            end
             app.Made = [app.Made, string(r.Folder)];
             if r.Ok
                 % The new PDF replaces the old one in the window, so the
@@ -407,6 +462,75 @@ classdef LatexStudio < handle
         end
     end
 
+    methods (Hidden)
+        function d = digitsValue(app)
+            % The Digits field as a number. An empty field gives NaN, which
+            % the render call turns into phasecont:latex:missingDigits.
+            text = strtrim(string(app.Ui.Digits.Value));
+            if text == ""
+                d = NaN;
+                return
+            end
+            d = app.Digits;
+            if isnan(d)
+                error("phasecont:latex:badDigits", ...
+                    "Digits must be a whole number from 1 to 17, not ""%s"".", text);
+            end
+        end
+
+        function savePdf(app, file)
+            % SAVEPDF(APP, FILE) copies the PDF of the last Compile to
+            % FILE, the button Save PDF.
+            pdf = app.Result.Pdf;
+            if pdf == ""
+                error("phasecont:app:noPdf", ...
+                    "There is no PDF. Click Compile and fix the errors first.");
+            end
+            [ok, why] = copyfile(pdf, file, "f");
+            if ~ok
+                error("phasecont:app:saveFailed", "Cannot write %s: %s", file, why);
+            end
+            app.setStatus("Saved PDF " + file);
+        end
+
+        function showExport(app, text, file)
+            % SHOWEXPORT(APP, TEXT, FILE) puts the exported document TEXT,
+            % just written to FILE, into the editor. FILE becomes the File
+            % of the tab, so Save never writes the export over another
+            % document.
+            app.setSource(text);
+            d = dir(file);
+            if isscalar(d)
+                file = string(fullfile(d.folder, d.name));
+            end
+            app.File = file;
+            app.keepSaved();
+        end
+
+        function tf = unsaved(app)
+            % True when the editor holds text that is not saved.
+            tf = app.Typed || app.Source ~= app.Saved;
+        end
+
+        function newAsked(app)
+            % The button New: newDocument, after a question when unsaved
+            % text would go.
+            if app.Studio.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                    + "Start a new document and discard it?") && isvalid(app)
+                app.newDocument();
+            end
+        end
+
+        function openAsked(app, file)
+            % The button Open: openFile, after a question when unsaved text
+            % would go.
+            if app.Studio.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                    + "Open the file and discard it?") && isvalid(app)
+                app.openFile(file);
+            end
+        end
+    end
+
     methods (Static, Hidden)
         function lines = template()
             % The lines of the new document: an article that loads pgfplots
@@ -440,6 +564,38 @@ classdef LatexStudio < handle
             end
             tex = "\noindent\textbf{Model source}" + newline + "\begin{verbatim}" ...
                 + newline + src + "\end{verbatim}";
+        end
+
+        function lines = declareLetters(lines, src)
+            % LINES with a declaration before \begin{document} for every
+            % character of the model source SRC that pdflatex may not print
+            % in a verbatim block. A source of plain letters changes
+            % nothing. A character without a name here prints as "?" where
+            % LaTeX has no definition of its own.
+            codes = lettersToDeclare(src);
+            if isempty(codes)
+                return
+            end
+            [known, names] = letterNames();
+            add = "% Characters of the model source that pdflatex does not print by itself.";
+            guarded = strings(0, 1);
+            for code = codes
+                hex = string(sprintf("%04X", code));
+                k = find(known == code, 1);
+                if isempty(k)
+                    guarded(end+1, 1) = "\expandafter\ifx\csname u8:\detokenize{" ...
+                        + letterOf(code) + "}\endcsname\relax\DeclareUnicodeCharacter{" ...
+                        + hex + "}{?}\fi"; %#ok<AGROW>
+                else
+                    add(end+1, 1) = "\DeclareUnicodeCharacter{" + hex + "}{" + names(k) + "}"; %#ok<AGROW>
+                end
+            end
+            if ~isempty(guarded)
+                add = [add; "\makeatletter"; guarded; "\makeatother"];
+            end
+            lines = string(lines(:));
+            at = find(startsWith(strtrim(lines), "\begin{document}"), 1);
+            lines = [lines(1:at-1); add; lines(at:end)];
         end
 
         function var = varFor(st, br, override)
@@ -494,6 +650,28 @@ classdef LatexStudio < handle
     end
 
     methods (Access = private)
+        function keepSaved(app)
+            app.Saved = app.Source;
+            app.Typed = false;
+        end
+
+        function markTyped(app)
+            app.Typed = true;
+        end
+
+        function showFile(app)
+            % The line that names the file that Save writes.
+            if ~isfield(app.Ui, "FileLabel") || ~isvalid(app.Ui.FileLabel)
+                return
+            end
+            text = "Save asks for a file name.";
+            if app.File ~= ""
+                text = "Save writes " + app.File;
+            end
+            app.Ui.FileLabel.Text = char(text);
+            app.Ui.FileLabel.Tooltip = char(text);
+        end
+
         function removeMade(app, keep)
             % Remove the folders of earlier compiles, all but KEEP. A folder
             % that cannot be removed (a viewer holds its PDF) stays in the
@@ -510,21 +688,6 @@ classdef LatexStudio < handle
                 end
             end
             app.Made = left;
-        end
-
-        function d = digitsValue(app)
-            % The Digits field as a number. An empty field gives NaN, which
-            % the render call turns into phasecont:latex:missingDigits.
-            text = strtrim(string(app.Ui.Digits.Value));
-            if text == ""
-                d = NaN;
-                return
-            end
-            d = str2double(text);
-            if isnan(d)
-                error("phasecont:latex:badDigits", ...
-                    "Digits must be a whole number from 1 to 17, not ""%s"".", text);
-            end
         end
 
         function insertText(app, tex)
@@ -564,7 +727,8 @@ classdef LatexStudio < handle
                     "Compile stopped after %g s. Raise Timeout, or look for a loop in the document.", ...
                     app.Timeout));
             elseif n > 0
-                app.setStatus(sprintf("Compile failed with %d error(s).", n));
+                app.setStatus(sprintf("Compile failed with %d error(s).", n) ...
+                    + missingFileNote(r.Errors(1).Message));
             else
                 app.setStatus("Compile failed. The Log tab has the output.");
             end
@@ -591,7 +755,7 @@ classdef LatexStudio < handle
         end
 
         function setBusy(app, busy)
-            if isfield(app.Ui, "Compile") && isvalid(app.Ui.Compile)
+            if isvalid(app) && isfield(app.Ui, "Compile") && isvalid(app.Ui.Compile)
                 if busy
                     app.Ui.Compile.Enable = "off";
                 else
@@ -634,7 +798,10 @@ classdef LatexStudio < handle
             try
                 action();
             catch err
-                app.report(err);
+                % A window that was closed meanwhile has no line for it.
+                if isvalid(app)
+                    app.report(err);
+                end
             end
         end
 
@@ -643,16 +810,17 @@ classdef LatexStudio < handle
         function buildUi(app)
             % Build the studio into the LaTeX tab of the Studio window.
             host = app.Studio.claim("LaTeX", app);
-            root = uigridlayout(host.Tab, [5 1]);
-            root.RowHeight = {32, 28, "1x", 170, 36};
+            root = uigridlayout(host.Tab, [6 1]);
+            root.RowHeight = {32, 28, "1x", 170, 36, 18};
+            root.RowSpacing = 6;
             ui = struct();
 
-            bar = uigridlayout(root, [1 11]);
+            bar = uigridlayout(root, [1 12]);
             bar.Padding = [0 0 0 0];
-            bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80};
+            bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80, 76};
             bar.Layout.Row = 1;
             uibutton(bar, Text = "New", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.newDocument()));
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.newAsked()));
             uibutton(bar, Text = "Open", ButtonPushedFcn = @(~, ~) app.onOpen());
             uibutton(bar, Text = "Save", ButtonPushedFcn = @(~, ~) app.onSave());
             uilabel(bar, Text = "Digits", HorizontalAlignment = "right");
@@ -669,6 +837,8 @@ classdef LatexStudio < handle
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.compile()));
             uibutton(bar, Text = "Open PDF", ...
                 ButtonPushedFcn = @(~, ~) app.guard(@() app.openPdf()));
+            uibutton(bar, Text = "Save PDF", Tooltip = "Keep a copy of the compiled PDF", ...
+                ButtonPushedFcn = @(~, ~) app.onSavePdf());
 
             % The branches of the diagram in the Run panel of the window.
             bar2 = uigridlayout(root, [1 6]);
@@ -691,7 +861,8 @@ classdef LatexStudio < handle
             body.Padding = [0 0 0 0];
             body.ColumnWidth = {"3x", "2x"};
             body.Layout.Row = 3;
-            ui.Src = uitextarea(body, FontName = "monospaced");
+            ui.Src = uitextarea(body, FontName = "monospaced", ...
+                ValueChangingFcn = @(~, ~) app.markTyped());
             ui.Src.Layout.Column = 1;
 
             side = uigridlayout(body, [4 1]);
@@ -716,8 +887,11 @@ classdef LatexStudio < handle
             ui.StatusLabel = uilabel(root, Text = "", WordWrap = "on", ...
                 VerticalAlignment = "top", FontWeight = "bold");
             ui.StatusLabel.Layout.Row = 5;
+            ui.FileLabel = uilabel(root, Text = "", Tag = "pc-latex-file");
+            ui.FileLabel.Layout.Row = 6;
 
             app.Ui = ui;
+            app.showFile();
         end
 
         function dropStudio(app)
@@ -745,7 +919,7 @@ classdef LatexStudio < handle
             if isequal(f, 0)
                 return
             end
-            app.guard(@() app.openFile(string(fullfile(d, f))));
+            app.guard(@() app.openAsked(string(fullfile(d, f))));
         end
 
         function onSave(app)
@@ -760,6 +934,23 @@ classdef LatexStudio < handle
                 file = string(fullfile(d, f));
             end
             app.guard(@() app.saveFile(file));
+        end
+
+        function onSavePdf(app)
+            if app.Result.Pdf == ""
+                app.guard(@() app.savePdf(""));    % says that there is no PDF
+                return
+            end
+            name = "document";
+            if app.File ~= ""
+                [~, name] = fileparts(app.File);
+            end
+            [f, d] = uiputfile({'*.pdf', 'PDF (*.pdf)'}, 'Save PDF', char(name + ".pdf"));
+            figure(app.Figure);
+            if isequal(f, 0)
+                return
+            end
+            app.guard(@() app.savePdf(string(fullfile(d, f))));
         end
 
         function onInsert(app, what)
@@ -846,6 +1037,65 @@ if isempty(text)
 end
 lines = splitlines(join(text, newline));
 c = cellstr(lines);
+end
+
+function codes = lettersToDeclare(src)
+% The code points of SRC that pdflatex may not print: the ones named in
+% letterNames, C1 controls, and everything past Latin Extended-A except the
+% quotes, dashes and signs that LaTeX knows.
+c = double(char(src));
+high = find(c >= 55296 & c <= 56319);
+high = high(high < numel(c));
+for k = fliplr(high(:).')
+    c(k) = 65536 + (c(k) - 55296) * 1024 + (c(k+1) - 56320);
+    c(k+1) = [];
+end
+c = unique(c(c > 127));
+plain = [8211 8212 8216 8217 8218 8220 8221 8222 8224 8225 8226 8230 8364 8482];
+codes = c(ismember(c, letterNames()) | (c >= 128 & c <= 159) | (c >= 384 & ~ismember(c, plain)));
+codes = codes(:).';
+end
+
+function s = letterOf(code)
+% The character of a code point, as a string.
+if code > 65535
+    code = code - 65536;
+    s = string(char([55296 + floor(code / 1024), 56320 + mod(code, 1024)]));
+else
+    s = string(char(code));
+end
+end
+
+function [codes, names] = letterNames()
+% Greek letters, common signs and small digits, with what pdflatex prints.
+greek = ["\alpha" "\beta" "\gamma" "\delta" "\varepsilon" "\zeta" "\eta" "\theta" ...
+    "\iota" "\kappa" "\lambda" "\mu" "\nu" "\xi" "o" "\pi" "\rho" "\varsigma" ...
+    "\sigma" "\tau" "\upsilon" "\varphi" "\chi" "\psi" "\omega"];
+capital = ["A" "B" "\Gamma" "\Delta" "E" "Z" "H" "\Theta" "I" "K" "\Lambda" "M" "N" ...
+    "\Xi" "O" "\Pi" "P" "\Sigma" "T" "\Upsilon" "\Phi" "X" "\Psi" "\Omega"];
+signs = {8722 "-"; 8776 "\approx"; 8800 "\neq"; 8804 "\leq"; 8805 "\geq"; ...
+    8594 "\rightarrow"; 8592 "\leftarrow"; 8596 "\leftrightarrow"; 8658 "\Rightarrow"; ...
+    8734 "\infty"; 8706 "\partial"; 8711 "\nabla"; 8721 "\sum"; 8747 "\int"; ...
+    8730 "\surd"; 8733 "\propto"; 8801 "\equiv"; 8712 "\in"; 8901 "\cdot"; ...
+    8242 "{}^{\prime}"; 8764 "\sim"; 977 "\vartheta"; 981 "\phi"; 1013 "\epsilon"};
+codes = [945:969, 913:929, 931:937, cell2mat(signs(:, 1)).', 8320:8329, 8304, 8308:8313];
+math = [greek, capital, [signs{:, 2}], "{}_{" + (0:9) + "}", "{}^{" + [0 4:9] + "}"];
+names = "\ensuremath{" + math + "}";
+end
+
+function s = missingFileNote(message)
+% What to do when TeX did not find a file, or "".
+s = "";
+name = regexp(string(message), "File `(.*?)' not found", "tokens", "once");
+if isempty(name)
+    return
+end
+if endsWith(name, [".sty" ".cls"])
+    s = " TeX has no " + name + ". Install that package, then click Compile.";
+else
+    s = " " + name + " was not found: Compile reads only the text in this tab. " ...
+        + "Save the document and run latexmk yourself in its folder.";
+end
 end
 
 function s = timedOutNote(timedOut, seconds)
