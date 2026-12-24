@@ -185,5 +185,26 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             drawnow;
             testCase.verifyGreaterThan(ax.YLim(2), top + 0.01 * top);
         end
+
+        function theNullclinesComeBackAfterThe3DView(testCase)
+            [st, p] = testCase.open(testCase.Three);
+            testCase.toggle(st, "pc-btn-nullclines", true);
+            count = @() numel(findobj(p.Axes, "Tag", "pc-nullcline"));
+            testCase.assertEqual(count(), 2);
+            testCase.choose(st, "3D");
+            testCase.assertEqual(count(), 0);
+            testCase.choose(st, "2D");
+            testCase.verifyEqual(count(), 2, "after the 3D tab");
+            z = testCase.one(st, "pc-z-axis");
+            z.Value = 'z';
+            z.ValueChangedFcn(z, struct());
+            z.Value = '(none)';
+            z.ValueChangedFcn(z, struct());
+            testCase.verifyEqual(count(), 2, "after the z list");
+            % A script's setZAxis leaves them off, as before.
+            p.setZAxis("z");
+            p.setZAxis("(none)");
+            testCase.verifyEqual(count(), 0);
+        end
     end
 end

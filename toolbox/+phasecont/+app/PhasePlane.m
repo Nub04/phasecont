@@ -441,6 +441,8 @@ classdef PhasePlane < handle
         % window.
         DroppedBit = uint8(16)
         WidenedBit = uint8(32)
+        % Bit of Marks: the nullclines were on when the user went to the 3D view.
+        Nulls3DBit = uint8(64)
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -1947,9 +1949,10 @@ classdef PhasePlane < handle
                 return
             end
             if ~want3
-                app.guard(@() app.setZAxis(app.NoZ));
+                app.guard(@() app.userZAxis(app.NoZ));
                 return
             end
+            app.rememberNullclines();
             others = setdiff(1:numel(app.Model.Variables), [app.XIndex app.YIndex], "stable");
             if isempty(others)
                 app.selectPlaneTab(true);
@@ -1962,6 +1965,28 @@ classdef PhasePlane < handle
                 return
             end
             app.guard(@() app.firstThreeD(app.Model.Variables(others(1))));
+        end
+
+        function rememberNullclines(app)
+            % The user leaves the 2D view, which switches the nullclines off.
+            app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            if app.NullclinesOn
+                app.Marks = bitor(app.Marks, app.Nulls3DBit);
+            end
+        end
+
+        function userZAxis(app, name)
+            % The z axis as the user chose it: the nullclines that the 3D
+            % view switched off come back with the 2D view. The method
+            % setZAxis of a script leaves them off.
+            if app.ZIndex == 0 && name ~= app.NoZ
+                app.rememberNullclines();
+            elseif app.ZIndex > 0 && name == app.NoZ ...
+                    && bitand(app.Marks, app.Nulls3DBit) ~= 0
+                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+                app.NullclinesOn = true;
+            end
+            app.setZAxis(name);
         end
 
         function comeBack3D(app, last)
@@ -5518,7 +5543,8 @@ classdef PhasePlane < handle
             end
             % A toggle that this model could not have is on for the next,
             % as it is in the opening picture.
-            bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, app.WidenedBit)));
+            bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, ...
+                bitor(app.WidenedBit, app.Nulls3DBit))));
             s.Opened = app.Opened.Window;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
@@ -5620,7 +5646,7 @@ classdef PhasePlane < handle
                 && ~app.oneAxis() && app.ZIndex == 0;
             app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable() ...
                 && ~m.IsDelay;
-            app.Marks = bitand(s.Bits, bitor(app.PendingBit, app.DroppedBit));
+            app.Marks = bitand(s.Bits, bitor(app.PendingBit, bitor(app.DroppedBit, app.Nulls3DBit)));
             % Reset goes on to give the window the user saw at the opening.
             % After new start values that is decided below, from the run.
             widened = bitand(s.Bits, app.WidenedBit) ~= 0 && sameAxes && same(["xlo" "xhi" "ylo" "yhi"]);
@@ -6560,7 +6586,7 @@ classdef PhasePlane < handle
         end
 
         function onZAxis(app)
-            app.guard(@() app.setZAxis(string(app.Ui.ZDrop.Value)));
+            app.guard(@() app.userZAxis(string(app.Ui.ZDrop.Value)));
         end
 
         function onZWindowChanged(app)
