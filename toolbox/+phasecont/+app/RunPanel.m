@@ -937,24 +937,24 @@ classdef RunPanel < handle
             % follow(OBJ, PT, NAME, [LO HI]) runs the equilibrium branch
             % from the Point PT in the parameter NAME between the bounds,
             % with Direction +1 and then -1 (the button Diagram of a slider
-            % row). The fields of the Run tab show what runs; the other
-            % options are emptied, so they take their defaults. cancel ends
+            % row). The Run tab shows the type and the free parameter of
+            % what runs. From, To, Direction and Steps keep what they held:
+            % the button passes its own bounds and direction to its two
+            % runs, and a number typed in Steps holds for both. Switch and
+            % More are emptied, so they take their defaults. cancel ends
             % both runs.
             obj.requireIdle();
             obj.setSeed(pt);
             obj.setType("EP");
             obj.setFree(name);
-            obj.setDirection(1);
-            obj.setBounds(bounds);
-            obj.setSteps([]);
             obj.setSwitch("");
             obj.setMore("");
             obj.Earlier = "";
             % Before start: a short run can end inside it, when the timer
             % gets its first tick there.
-            obj.Queue = -1;
+            obj.Queue = [-1; bounds(:)];
             try
-                obj.start();
+                obj.startWith(1, bounds);
             catch err
                 obj.Queue = [];
                 rethrow(err);
@@ -1851,10 +1851,20 @@ classdef RunPanel < handle
             if ~isempty(next) && state ~= "cancelled"
                 % The other direction. A failure here reaches failRun
                 % through the tick.
-                obj.setDirection(next);
                 obj.Earlier = text;
-                obj.start();
+                obj.startWith(next(1), next(2:3));
             end
+        end
+
+        function startWith(obj, direction, bounds)
+            % One run of the button Diagram. Its direction and bounds are
+            % in the boxes only while start reads them.
+            boxes = [obj.Ui.From, obj.Ui.To, obj.Ui.Direction];
+            kept = {boxes.Value};
+            back = onCleanup(@() putBack(boxes, kept));
+            obj.setDirection(direction);
+            obj.setBounds(bounds);
+            obj.start();
         end
 
         function failRun(obj, err)
@@ -2622,6 +2632,15 @@ classdef RunPanel < handle
             [y, ~] = obj.reduce(br, sp.U(:).');
         end
     end
+end
+
+function putBack(boxes, values)
+% The values that the boxes held before a run of the button Diagram.
+for k = 1:numel(boxes)
+    if isvalid(boxes(k))
+        boxes(k).Value = values{k};
+    end
+end
 end
 
 function h = stabilityRuns(ax, x, y, stable, color)
