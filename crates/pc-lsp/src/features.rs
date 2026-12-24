@@ -267,8 +267,15 @@ pub fn completion(a: &Analysis, file: FileId, pos: Position) -> Vec<CompletionIt
     let offset = LineIndex::new(text).offset(pos);
     let word_start = word_at(text, offset).map_or(offset, |(s, _)| s);
     let line_start = text[..word_start].rfind(['\n', '\r']).map_or(0, |i| i + 1);
-    if text[line_start..word_start].trim_start().starts_with('@') {
-        return option_items();
+    let head = text[line_start..word_start].trim_start();
+    if head.starts_with('@') {
+        // After `=`, up to the next blank or comma, a value goes, and no option name does.
+        let value = head.rsplit_once('=').is_some_and(|(_, after)| {
+            !after
+                .trim_start()
+                .contains(|c: char| c == ',' || c.is_ascii_whitespace())
+        });
+        return if value { Vec::new() } else { option_items() };
     }
     let mut items: Vec<CompletionItem> = BUILTINS
         .iter()
