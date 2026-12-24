@@ -61,6 +61,7 @@ pub use dde::{
     coefficient_warning as dde_coefficient_warning, continue_cycle as dde_continue_cycle,
     continue_cycle_adapt as dde_continue_cycle_adapt, continue_cycle_bpc as dde_continue_cycle_bpc,
     continue_cycle_floquet as dde_continue_cycle_floquet,
+    continue_cycle_from_hopf as dde_continue_cycle_from_hopf,
     continue_cycle_switch as dde_continue_cycle_switch,
     continue_equilibrium as dde_continue_equilibrium, continue_hopf as dde_continue_hopf,
     continue_hopf_with as dde_continue_hopf_with,

@@ -23,13 +23,13 @@ use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh, nontrivial, pair_product,
-    passed_through_zero, phase_row, shifted_product, try_zeros, zero_amplitude_warning,
+    passed_through_zero, phase_row, shifted_product, switched, try_zeros, zero_amplitude_warning,
 };
 use crate::ep::rounding_warning;
 use crate::error::EngineError;
 use crate::lost::{self, Spectrum};
 use crate::model::DdeModel;
-use crate::palc::{Corrected, check_step_options, correct, run_branch};
+use crate::palc::{Corrected, check_step_options, correct, run_branch, tangent_or_kernel};
 use crate::problem::{Problem, dense_bordered_lu};
 use pc_ir::{DelayTime, EntryKind};
 use std::f64::consts::PI;
@@ -981,6 +981,7 @@ pub fn continue_cycle_floquet(
         floquet,
         adapt: None,
         bpc: false,
+        from_hopf: false,
     };
     continue_cycle_on(model, setup, start, opts, &keys, cancel)
 }
@@ -1005,6 +1006,7 @@ pub fn continue_cycle_adapt(
         floquet,
         adapt: Some(adapt),
         bpc: false,
+        from_hopf: false,
     };
     continue_cycle_on(model, setup, start, opts, &keys, cancel)
 }
@@ -1030,6 +1032,32 @@ pub fn continue_cycle_bpc(
         floquet,
         adapt,
         bpc: true,
+        from_hopf: false,
+    };
+    continue_cycle_on(model, setup, start, opts, &keys, cancel)
+}
+
+/// The run from a Hopf point: `start` is the orbit that [`hopf_cycle`] found, with
+/// `setup.params[setup.free]` at its parameter value. It is [`continue_cycle_floquet`], with
+/// `adapt` [`continue_cycle_adapt`] and with `bpc` [`continue_cycle_bpc`], except that the
+/// branch leaves the Hopf point with growing amplitude: `opts.direction` is ignored, with a
+/// warning when it is negative, as for a cycle of an ODE (SPEC section 8n).
+#[allow(clippy::too_many_arguments)]
+pub fn continue_cycle_from_hopf(
+    model: &mut DdeModel,
+    setup: &DdeCycleSetup,
+    start: &DdeCycleStart,
+    opts: &Options,
+    floquet: Option<&DdeFloquetOptions>,
+    adapt: Option<&DdeMeshAdapt>,
+    bpc: bool,
+    cancel: &AtomicBool,
+) -> Result<DdeCycleBranch, EngineError> {
+    let keys = RunKeys {
+        floquet,
+        adapt,
+        bpc,
+        from_hopf: true,
     };
     continue_cycle_on(model, setup, start, opts, &keys, cancel)
 }
@@ -1040,6 +1068,8 @@ struct RunKeys<'a> {
     adapt: Option<&'a DdeMeshAdapt>,
     /// Whether the run labels branch points of cycles (SPEC section 8q).
     bpc: bool,
+    /// Whether the start is the orbit next to a Hopf point.
+    from_hopf: bool,
 }
 
 /// The checks that precede every run, in their order: the cancel flag, the setup, the
@@ -1181,6 +1211,7 @@ fn continue_cycle_on(
         floquet,
         adapt,
         bpc,
+        from_hopf,
     } = *keys;
     let (n, dim) = check_run_head(model, setup, start, opts, cancel)?;
     check_run_tail(model, setup, n, floquet, adapt)?;
@@ -1195,11 +1226,49 @@ fn continue_cycle_on(
     let mut x0 = first.profile;
     x0.push(first.period);
     x0.push(first.alpha);
-    let mut branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    let (mut opts, mut early, mut tangent) = (opts, Vec::new(), None);
+    if from_hopf {
+        let what = "a Hopf point; the branch leaves it with growing amplitude";
+        opts = switched(&opts, what, &mut early);
+        (opts.direction, tangent) = growing(&mut p, &x0)?;
+    }
+    let mut branch = run_branch(
+        &mut p,
+        &x0,
+        tangent.as_deref(),
+        &opts,
+        false,
+        cancel,
+        &mut |_| {},
+    )?;
+    early.append(&mut branch.warnings);
+    branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
+}
+
+/// The direction for `run_branch` with which its first tangent at `x0`, an orbit next to a
+/// Hopf point, has a growing amplitude. The alpha component of that tangent is nearly zero
+/// there, so its sign, which `direction` sets, says nothing about the amplitude. Where the
+/// component is exactly zero no direction can turn the tangent round, and the tangent itself
+/// is returned.
+fn growing(p: &mut DdeCycleProblem, x0: &[f64]) -> Result<(f64, Option<Vec<f64>>), EngineError> {
+    let dim = p.dim;
+    let mut border = vec![0.0; dim];
+    border[dim - 1] = 1.0;
+    let (v, _) = tangent_or_kernel(p, x0, &border)?;
+    // The change of the amplitude along v, and the sign that run_branch would give v.
+    let grows = p.product(&v, x0) >= 0.0;
+    let slope = v[dim - 1];
+    Ok(if slope != 0.0 {
+        (if grows == (slope > 0.0) { 1.0 } else { -1.0 }, None)
+    } else if grows {
+        (1.0, None)
+    } else {
+        (1.0, Some(v.iter().map(|c| -c).collect()))
+    })
 }
 
 /// The other branch at a `BPC`, ready for [`continue_cycle_switch`] (SPEC section 8r).

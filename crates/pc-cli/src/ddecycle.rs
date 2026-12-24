@@ -22,8 +22,9 @@ use pc_engine::{
     DdeCycle, DdeCycleBranch, DdeCyclePoint, DdeCycleSetup, DdeCycleStart, DdeFloquet,
     DdeFloquetOptions, DdeHopfCycle, DdeMeshAdapt, DdeModel, EngineError, Evaluator, Options,
     StopReason, build_dde, dde_check_cycle_floquet, dde_continue_cycle_adapt,
-    dde_continue_cycle_bpc, dde_continue_cycle_floquet, dde_continue_cycle_switch,
-    dde_correct_cycle, dde_floquet_multipliers, dde_hopf_cycle, dde_switch_cycle_bpc,
+    dde_continue_cycle_bpc, dde_continue_cycle_floquet, dde_continue_cycle_from_hopf,
+    dde_continue_cycle_switch, dde_correct_cycle, dde_floquet_multipliers, dde_hopf_cycle,
+    dde_switch_cycle_bpc,
 };
 use pckern::json::problem::{parse_options, with_name_kind};
 use serde_json::{Value, json};
@@ -243,7 +244,12 @@ fn run_branch(
     if let Some(switch) = &problem.switch {
         return run_switch(model, &setup, &orbit, problem, switch, cancel, shown);
     }
-    let run = if problem.bpc {
+    let from_hopf = matches!(problem.start, Start::Hopf { .. });
+    let run = if from_hopf {
+        let adapt = problem.adapt.as_ref();
+        let (opts, bpc) = (&problem.opts, problem.bpc);
+        dde_continue_cycle_from_hopf(model, &setup, &orbit, opts, floquet, adapt, bpc, cancel)
+    } else if problem.bpc {
         let adapt = problem.adapt.as_ref();
         dde_continue_cycle_bpc(model, &setup, &orbit, &problem.opts, floquet, adapt, cancel)
     } else {
@@ -297,8 +303,13 @@ fn run_switch(
     cancel: &AtomicBool,
     shown: &str,
 ) -> ExitCode {
-    let first = match dde_continue_cycle_bpc(model, setup, orbit, &problem.opts, None, None, cancel)
-    {
+    let opts = &problem.opts;
+    let run = if matches!(problem.start, Start::Hopf { .. }) {
+        dde_continue_cycle_from_hopf(model, setup, orbit, opts, None, None, true, cancel)
+    } else {
+        dde_continue_cycle_bpc(model, setup, orbit, opts, None, None, cancel)
+    };
+    let first = match run {
         Ok(b) => b,
         Err(e) => return engine_error(&e, shown),
     };

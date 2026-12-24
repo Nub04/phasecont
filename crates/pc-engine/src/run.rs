@@ -22,8 +22,7 @@ use crate::dde::{
     DdeBranch, DdeCycleBranch, DdeCycleSetup, DdeCycleStart, DdeFloquetOptions, DdeHopfBranch,
     DdeHopfCycle, DdeMeshAdapt, HopfExtras, HopfSetup, RootOptions,
     check_cycle_floquet as dde_check_cycle_floquet,
-    continue_cycle_adapt as dde_continue_cycle_adapt, continue_cycle_bpc as dde_continue_cycle_bpc,
-    continue_cycle_floquet as dde_continue_cycle_floquet,
+    continue_cycle_from_hopf as dde_continue_cycle_from_hopf,
     continue_cycle_switch as dde_continue_cycle_switch,
     continue_equilibrium as dde_continue_equilibrium, continue_hopf_with as dde_continue_hopf_with,
     hopf_cycle as dde_hopf_cycle, switch_cycle_bpc as dde_switch_cycle_bpc,
@@ -833,12 +832,8 @@ fn body_dde_cycle(shared: &Shared, spec: RunSpec) -> RunState {
             floquet.as_ref(),
             &shared.cancel,
         );
-        match (adapt.as_ref(), bpc || switching) {
-            (Some(a), true) => dde_continue_cycle_bpc(m, s, &start, o, fl, Some(a), cancel),
-            (Some(a), false) => dde_continue_cycle_adapt(m, s, &start, o, fl, a, cancel),
-            (None, true) => dde_continue_cycle_bpc(m, s, &start, o, fl, None, cancel),
-            (None, false) => dde_continue_cycle_floquet(m, s, &start, o, fl, cancel),
-        }
+        let (adapt, bpc) = (adapt.as_ref(), bpc || switching);
+        dde_continue_cycle_from_hopf(m, s, &start, o, fl, adapt, bpc, cancel)
     })();
     let first = match run {
         Ok(b) => {

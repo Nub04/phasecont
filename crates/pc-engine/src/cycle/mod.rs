@@ -24,8 +24,8 @@ pub(crate) use codim2::{
     pair_factors, pair_product, pair_product_scaled, remove_nearest, rest_product,
     rest_product_scaled, shifted_product, shifted_product_scaled, split_factors, times_two_500,
 };
-pub(crate) use continuation::zero_amplitude_warning;
 pub use continuation::{CycleStart, HopfStart, PdStart, continue_cycle};
+pub(crate) use continuation::{switched, zero_amplitude_warning};
 pub use curve::CycleCurveStart;
 pub use hom::{HOM_CURVE_LABELS, HomProblem, HomStart, HomStartKind, continue_hom_curve};
 pub use hom_adjoint::{
