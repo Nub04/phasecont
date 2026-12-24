@@ -44,6 +44,10 @@ const BRK: &str = "$brk";
 pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
+/// Most vector elements one import builds, counted over every vector value that an expression
+/// gives and every copy of the variables. Measured at the bound (2026-12-24, release build): a
+/// peak of 0.6 GB when the vectors are freed again, and of 2.2 GB when all of them are kept.
+pub const MAX_BUILT_ELEMS: u64 = 1 << 24;
 /// Most elements a join of vectors may have.
 pub const MAX_JOINED_ELEMS: usize = 1 << 20;
 
@@ -478,6 +482,8 @@ pub struct Interp<'a> {
     used: HashSet<String>,
     idents: HashSet<String>,
     steps: u64,
+    /// Vector elements built so far (`MAX_BUILT_ELEMS`).
+    built: u64,
     state_arg: String,
     pub max_state: usize,
     entry: Option<FRef>,
@@ -562,6 +568,7 @@ impl<'a> Interp<'a> {
             used: HashSet::new(),
             idents: HashSet::new(),
             steps: 0,
+            built: 0,
             state_arg: String::new(),
             max_state: 0,
             entry: None,
@@ -736,6 +743,32 @@ impl<'a> Interp<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Counts `n` more vector elements, and refuses past `MAX_BUILT_ELEMS`: without a bound a
+    /// few lines of work on long vectors take all the memory and end the process.
+    fn count_built(&mut self, f: &Frame, at: usize, n: usize) -> Result<()> {
+        self.built = self.built.saturating_add(n as u64);
+        if self.built > MAX_BUILT_ELEMS {
+            return Err(self.e(
+                f,
+                at,
+                Kind::TooLarge,
+                format!(
+                    "the function builds more than {MAX_BUILT_ELEMS} vector elements over all \
+                     its statements; use shorter vectors or fewer operations on whole vectors"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// [`Interp::count_built`] for a copy of the variables `env`.
+    fn count_copy(&mut self, f: &Frame, at: usize, env: &HashMap<String, V>) -> Result<()> {
+        let n = env
+            .values()
+            .map(|v| if let V::Vec(e, _) = v { e.len() } else { 0 });
+        self.count_built(f, at, n.sum())
     }
 
     /// Takes the name of a parameter, a state or a captured value. A reserved name is written
@@ -1763,6 +1796,9 @@ impl<'a> Interp<'a> {
         self.enter(f, ex.at)?;
         let r = self.eval_in(f, ex);
         self.budget -= 1;
+        if let Ok(V::Vec(e, _)) = &r {
+            self.count_built(f, ex.at, e.len())?;
+        }
         r
     }
 
@@ -1820,12 +1856,15 @@ impl<'a> Interp<'a> {
                 let mut outs = self.index_or_call(f, ex, base, args, 1)?;
                 Ok(outs.remove(0))
             }
-            Ek::Anon(a) => Ok(V::Clo(Rc::new(Closure {
-                target: Target::Anon(a.clone()),
-                env: f.env.clone(),
-                src: f.src,
-                caps: f.caps.clone(),
-            }))),
+            Ek::Anon(a) => {
+                self.count_copy(f, ex.at, &f.env)?;
+                Ok(V::Clo(Rc::new(Closure {
+                    target: Target::Anon(a.clone()),
+                    env: f.env.clone(),
+                    src: f.src,
+                    caps: f.caps.clone(),
+                })))
+            }
             Ek::FuncRef(n) => self.func_value(f, ex.at, n),
         }
     }
@@ -2531,6 +2570,7 @@ impl<'a> Interp<'a> {
             ));
         }
         self.tick(f, ex.at)?;
+        self.count_copy(f, ex.at, &c.env)?;
         let mut env = c.env.clone();
         let mut vals = vals;
         let src = match &c.target {
@@ -3322,6 +3362,7 @@ impl<'a> Interp<'a> {
         if f.dyn_depth >= MAX_DYN_NEST {
             return Err(self.e(f, st.at, Kind::TooLarge, format!("`if` statements with a run-time condition are nested more than {MAX_DYN_NEST} levels deep")));
         }
+        self.count_copy(f, st.at, &f.env)?;
         let before = f.env.clone();
         let saved_ret = f.ret.take();
         f.dyn_depth += 1;
@@ -3911,6 +3952,9 @@ impl<'a> Interp<'a> {
         body: &[St],
     ) -> Result<Flow> {
         let snap = self.snapshot(f, body);
+        if snap.is_some() {
+            self.count_copy(f, st.at, &f.env)?;
+        }
         // The values of the loop are read once, before the first trip.
         let mut parts: Option<[Sc; 3]> = None;
         let values: Vec<Sc> = if let Ek::Range(a, s, b) = &range.k {
@@ -4023,6 +4067,9 @@ impl<'a> Interp<'a> {
 
     fn exec_while(&mut self, f: &mut Frame, st: &St, cond: &Ex, body: &[St]) -> Result<Flow> {
         let snap = self.snapshot(f, body);
+        if snap.is_some() {
+            self.count_copy(f, st.at, &f.env)?;
+        }
         let depth0 = f.loops.len();
         f.loops.push(f.dyn_depth);
         let mut trips = 0usize;
@@ -4550,6 +4597,7 @@ impl<'a> Interp<'a> {
             lg,
             un: false,
         };
+        self.count_copy(f, at, &f.env)?;
         let mut env = f.env.clone();
         let mut outs: Vec<String> = Vec::with_capacity(carry.len() + 1);
         for c in carry {

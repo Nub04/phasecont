@@ -53,6 +53,26 @@ fn a_join_up_to_the_cap_still_loads() {
     assert_eq!(import(&t, 2).unwrap_err().kind, Kind::TooLarge);
 }
 
+#[test]
+fn work_on_long_vectors_has_a_bound_over_the_whole_import() {
+    // 2^19 elements. A line below copies them once, so 32 lines pass the bound.
+    let long = "a = 1;\nfor i = 1:19\n a = [a; a];\nend\n";
+    let copies = two(&format!("{long}{}dx = x;", "b = a;\n".repeat(32)));
+    // An `if` on the state copies the variables too, although no line of it reads `a`.
+    let ifs = two(&format!(
+        "{long}{}dx = x;",
+        "c = 0;\nif x(1) > 0\n c = 1;\nend\n".repeat(32)
+    ));
+    for t in [copies, ifs] {
+        let e = import(&t, 2).unwrap_err();
+        assert_eq!(e.kind, Kind::TooLarge, "{e}");
+        assert!(
+            e.message.contains("16777216 vector elements") && e.message.contains("shorter"),
+            "{e}"
+        );
+    }
+}
+
 // ---- zeros(size(x)) ---------------------------------------------------------------------------
 
 #[test]
