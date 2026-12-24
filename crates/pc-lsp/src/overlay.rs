@@ -17,7 +17,7 @@ use pc_ode::{FileId, SourceLoader};
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Open buffers and the workspace folders. Paths are in the text form that
-/// [`crate::uri::path_from_uri`] gives, and compared after [`normalize`].
+/// [`crate::uri::path_from_uri`] gives, and compared after [`normalize_path`].
 #[derive(Debug, Clone, Default)]
 pub struct Overlay {
     buffers: HashMap<String, String>,
@@ -31,23 +31,23 @@ impl Overlay {
 
     /// Replaces the workspace folders.
     pub fn set_roots(&mut self, roots: impl IntoIterator<Item = String>) {
-        self.roots = roots.into_iter().map(|r| normalize(&r)).collect();
+        self.roots = roots.into_iter().map(|r| normalize_path(&r)).collect();
     }
 
     /// Sets the text of an open buffer.
     pub fn set_buffer(&mut self, path: &str, text: String) {
-        self.buffers.insert(normalize(path), text);
+        self.buffers.insert(normalize_path(path), text);
     }
 
     pub fn remove_buffer(&mut self, path: &str) {
-        self.buffers.remove(&normalize(path));
+        self.buffers.remove(&normalize_path(path));
     }
 
     /// A loader for a document in `top_dir` (the document's own folder).
     pub fn loader<'a>(&'a self, top_dir: Option<&str>) -> OverlayLoader<'a> {
         OverlayLoader {
             overlay: self,
-            top_dir: top_dir.map(normalize),
+            top_dir: top_dir.map(normalize_path),
             asked: Vec::new(),
         }
     }
@@ -106,7 +106,9 @@ impl SourceLoader for OverlayLoader<'_> {
         } else {
             format!("{from_dir}/{path}")
         };
-        let name = normalize(&joined);
+        // The include text has no `\` left. The folder of the including
+        // file is a path, which may hold one in a name.
+        let name = normalize_path(&joined);
         self.asked.push(name.clone());
         if !self.allowed(&name) {
             return Err(format!(
@@ -146,13 +148,31 @@ impl SourceLoader for OverlayLoader<'_> {
     }
 }
 
-/// `path` with `.` removed, `dir/..` folded as text and separators turned
-/// into `/`. The text is the key for buffers and the display name of files.
+/// `path` with `.` removed, `dir/..` folded as text and every `\` read as a
+/// separator and turned into `/`: for the text of an include.
 pub fn normalize(path: &str) -> String {
-    let path = path.replace('\\', "/");
+    fold(&path.replace('\\', "/")).replace('\\', "/")
+}
+
+/// [`normalize`] for a path that came from a URI or is the name of a folder,
+/// where `\` separates names only on Windows. Elsewhere it is an ordinary
+/// character of a name. The text is the key for buffers and the display name
+/// of files.
+pub fn normalize_path(path: &str) -> String {
+    normalize_for(path, cfg!(windows))
+}
+
+/// [`normalize_path`] for the system that `windows` names, so that a test sees
+/// both forms.
+fn normalize_for(path: &str, windows: bool) -> String {
+    if windows { normalize(path) } else { fold(path) }
+}
+
+/// `path` with `.` removed and `dir/..` folded as text.
+fn fold(path: &str) -> String {
     let mut out = PathBuf::new();
     let mut depth = 0usize;
-    for part in Path::new(&path).components() {
+    for part in Path::new(path).components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -168,7 +188,7 @@ pub fn normalize(path: &str) -> String {
             other => out.push(other.as_os_str()),
         }
     }
-    out.display().to_string().replace('\\', "/")
+    out.display().to_string()
 }
 
 /// True when `path` is `root` or lies below it. Both are normalized.
@@ -188,5 +208,7 @@ fn is_drive(path: &str) -> bool {
     b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
+#[cfg(test)]
+mod path_tests;
 #[cfg(test)]
 mod tests;
