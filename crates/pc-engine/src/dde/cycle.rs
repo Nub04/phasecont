@@ -34,6 +34,7 @@ use crate::model::DdeModel;
 use crate::palc::{Corrected, check_step_options, correct, run_branch, tangent_or_kernel};
 use crate::problem::{Problem, dense_bordered_lu};
 use pc_ir::{DelayTime, EntryKind};
+use pc_linalg::Lu;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -215,6 +216,9 @@ struct DdeCycleProblem<'a> {
     never: AtomicBool,
     /// The largest history reach of a monodromy matrix of the run (`history_warning`).
     reach: f64,
+    /// For each state, the power of two below its largest value on the orbit of the last
+    /// Jacobian; `bordered_solve` measures the states in it where the matrix is singular.
+    units: Vec<f64>,
     /// The `ntst + 1` mesh points, `0 = s_0 < ... < s_N = 1` (SPEC section 8p).
     mesh: Vec<f64>,
     /// True while the mesh is the uniform `j / N`. `fill` and the monodromy then take the
@@ -252,6 +256,54 @@ pub(super) fn locate(mesh: &[f64], sp: f64) -> (usize, f64) {
 }
 
 impl<'a> DdeCycleProblem<'a> {
+    fn note_units(&mut self, x: &[f64]) {
+        let n = self.n;
+        let states = x.len().saturating_sub(2);
+        for (c, unit) in self.units.iter_mut().enumerate() {
+            let top = x[..states]
+                .iter()
+                .skip(c)
+                .step_by(n)
+                .fold(0.0_f64, |m, v| m.max(v.abs()));
+            // The bits of the exponent alone: the power of two at or below `top`.
+            let power = f64::from_bits(top.to_bits() & 0x7ff0_0000_0000_0000);
+            *unit = if power.is_normal() { power } else { 1.0 };
+        }
+    }
+
+    /// Solves the bordered system with each state, and each equation in the units of a
+    /// state, measured in `units`; `sol` holds the right side and takes the solution. The
+    /// factors are those of the scaled matrix, whose determinant has the same sign. `None`
+    /// when every unit is 1 or the scaled matrix is singular too.
+    fn solve_in_units(&self, jac: &[f64], border: &[f64], sol: &mut [f64]) -> Option<Lu> {
+        let (n, dim) = (self.n, self.dim);
+        if self.units.iter().all(|&u| u == 1.0) {
+            return None;
+        }
+        let (rows, states) = (dim - 1, dim - 2);
+        // The last equation before the border is the phase condition, a sum over all states.
+        let phase = self.units.iter().fold(0.0_f64, |m, v| m.max(*v));
+        let row = |i: usize| match i {
+            i if i < states => self.units[i % n],
+            i if i < rows => phase,
+            _ => 1.0,
+        };
+        let col = |j: usize| if j < states { self.units[j % n] } else { 1.0 };
+        let lu = Lu::from_fn(dim, |i, j| {
+            let v = if i < rows {
+                jac[rows * j + i]
+            } else {
+                border[j]
+            };
+            v / row(i) * col(j)
+        })
+        .ok()?;
+        sol.iter_mut().enumerate().for_each(|(i, v)| *v /= row(i));
+        lu.solve(sol).ok()?;
+        sol.iter_mut().enumerate().for_each(|(j, v)| *v *= col(j));
+        Some(lu)
+    }
+
     /// The setup and the orbit that the unknowns `x` stand for.
     fn orbit_at(&self, x: &[f64]) -> Result<(DdeCycleSetup, DdeCycleStart), EngineError> {
         if x.len() != self.dim {
@@ -295,6 +347,7 @@ impl<'a> DdeCycleProblem<'a> {
             floquet: None,
             never: AtomicBool::new(false),
             reach: 0.0,
+            units: vec![1.0; n],
             mesh: (0..=s.ntst).map(|j| j as f64 / s.ntst as f64).collect(),
             uniform: true,
             adapt_every: None,
@@ -536,6 +589,7 @@ impl Problem for DdeCycleProblem<'_> {
     }
 
     fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        self.note_units(x);
         self.fill(x, None, Some(out))
     }
 
@@ -593,9 +647,16 @@ impl Problem for DdeCycleProblem<'_> {
                 "bordered_solve: wrong lengths".into(),
             ));
         }
-        let lu = dense_bordered_lu(n, jac, border)?;
         sol.copy_from_slice(rhs);
-        lu.solve(sol)?;
+        let lu = match dense_bordered_lu(n, jac, border) {
+            Ok(lu) => {
+                lu.solve(sol)?;
+                lu
+            }
+            // The pivot test can fail only because the states are in small or large units.
+            Err(e @ EngineError::Singular(_)) => self.solve_in_units(jac, border, sol).ok_or(e)?,
+            Err(e) => return Err(e),
+        };
         Ok(if self.bpc {
             lu.det().signum() * lu.min_pivot()
         } else {
