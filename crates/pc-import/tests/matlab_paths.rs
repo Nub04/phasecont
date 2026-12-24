@@ -822,3 +822,44 @@ fn p55_a_row_and_a_column_on_two_ways() {
         &[(&[-2.0, 3.0], &[3.0, 2.0]), (&[2.0, -3.0], &[7.0, 8.0])],
     );
 }
+
+#[test]
+fn p56_a_wrong_length_that_a_way_always_has_is_refused() {
+    // With `x(2) <= 0` the function always sets three elements for two states. The way that has
+    // only one of its ways set must not replace it.
+    let t = two(
+        "if x(2) > 0\n if x(1) > 0\n  dx = [1; 2];\n end\n return\nend\ndx = [1; 2; 3];",
+        "",
+    );
+    refused(&t, 2, &["differ in size or kind"]);
+    // The same when the long value is that of the early `return`.
+    let t = two(
+        "if x(1) > 0\n dx = [1; 2; 3];\n return\nend\nif x(2) > 0\n dx = [x(2); -x(1)];\nend",
+        "",
+    );
+    refused(&t, 2, &["differ in size or kind"]);
+    // And when only one of two wrong values can be unset.
+    let t = two(
+        "if x(1) > 0\n if x(2) > 0\n  dx(1) = 7;\n end\n return\nend\nif x(1) < -1\n dx = 5;\n \
+         return\nend\ndx = [x(2); -x(1)];",
+        "",
+    );
+    refused(&t, 2, &["differ in size or kind"]);
+}
+
+#[test]
+fn p57_a_wrong_length_behind_an_if_that_can_leave_it_unset_still_loads() {
+    // With `x(2) <= 0` MATLAB stops or gives a wrong number of elements, so the early `return`
+    // holds every result. The function loaded with that text before and keeps it.
+    let t = two(
+        "if x(2) > 0\n dx = [x(2); -x(1)];\n return\nend\nif x(1) > 0\n if x(1) > 1\n  dx(1) = 7;\n \
+         end\nelse\n dx = [1; 2; 3];\nend",
+        "",
+    );
+    right(
+        &t,
+        &[(&[-2.0, 3.0], &[3.0, 2.0]), (&[2.0, 5.0], &[5.0, -2.0])],
+    );
+    let imp = import(&t, 2).unwrap();
+    assert!(imp.ode.contains("x1'=x2\nx2'=(-x1)\n"), "{}", imp.ode);
+}

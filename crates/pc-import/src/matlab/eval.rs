@@ -256,6 +256,8 @@ struct Part {
     depth: u32,
     /// Elements of the longest value in the tree.
     width: usize,
+    /// The variable has this value outright: no `if` that sets it on one side only hides it.
+    plain: bool,
 }
 
 #[derive(Debug)]
@@ -267,6 +269,10 @@ enum PNode {
 
 impl Part {
     fn is(v: V) -> Rc<Part> {
+        Part::leaf(v, true)
+    }
+
+    fn leaf(v: V, plain: bool) -> Rc<Part> {
         let width = match &v {
             V::Vec(e, _) => e.len(),
             _ => 1,
@@ -275,11 +281,13 @@ impl Part {
             node: PNode::Is(v),
             depth: 1,
             width,
+            plain,
         })
     }
 
-    /// `None` when the tree would be too large to build.
-    fn sel(c: &Expr, a: &Rc<Part>, b: &Rc<Part>) -> Option<Rc<Part>> {
+    /// `None` when the tree would be too large to build. `merged` for the two sides of an `if`,
+    /// one of which can be without a value.
+    fn sel(c: &Expr, a: &Rc<Part>, b: &Rc<Part>, merged: bool) -> Option<Rc<Part>> {
         if Rc::ptr_eq(a, b) {
             return Some(a.clone());
         }
@@ -292,6 +300,7 @@ impl Part {
             node: PNode::Sel(c.clone(), a.clone(), b.clone()),
             depth,
             width,
+            plain: !merged && (a.plain || b.plain),
         }))
     }
 }
@@ -3511,7 +3520,7 @@ impl<'a> Interp<'a> {
                     (PNode::Is(p), PNode::Is(q)) if *fx && *fy => {
                         Some(Part::is(self.select_value(f, at, c, p, q)?))
                     }
-                    _ => Part::sel(c, x, y),
+                    _ => Part::sel(c, x, y, false),
                 };
                 let dead = dx.as_ref().or(dy.as_ref()).cloned();
                 match part {
@@ -3611,13 +3620,18 @@ impl<'a> Interp<'a> {
         let mut x = self.materialize(f, at, name, a, len, other, memo)?;
         let mut y = self.materialize(f, at, name, b, len, other, memo)?;
         if let Some(n) = len
-            && let (Some(p), Some(q)) = (elements(&x, n), elements(&y, n))
+            && let (Some(k), Some(m)) = (elements(&x, n), elements(&y, n))
         {
-            if p != q {
-                *other = true;
-                let v = if q == n { y } else { x };
-                memo.insert(key, v.clone());
-                return Ok(v);
+            if k != m {
+                // A wrong length that the variable has outright is not dropped: the select below
+                // refuses it.
+                let wrong = if m == n { a } else { b };
+                if !(p.plain && wrong.plain) {
+                    *other = true;
+                    let v = if m == n { y } else { x };
+                    memo.insert(key, v.clone());
+                    return Ok(v);
+                }
             }
             // A row and a column hold the same equations.
             for v in [&mut x, &mut y] {
@@ -3754,7 +3768,7 @@ impl<'a> Interp<'a> {
                         (V::Poison(d), Some((x, y))) => V::Poison(Rc::new(Dead {
                             name: n.clone(),
                             why: lost.unwrap_or_else(|| d.why.clone()),
-                            part: x.zip(y).and_then(|(x, y)| Part::sel(c, &x, &y)),
+                            part: x.zip(y).and_then(|(x, y)| Part::sel(c, &x, &y, true)),
                         })),
                         (m, _) => m,
                     }
@@ -3765,7 +3779,11 @@ impl<'a> Interp<'a> {
                         line: pos.0,
                         col: pos.1,
                     },
-                    part: if keep { part_of(&a) } else { None },
+                    part: match a {
+                        _ if !keep => None,
+                        V::Poison(d) => d.part.clone(),
+                        v => Some(Part::leaf(v, false)),
+                    },
                 })),
                 (None, None) => continue,
             };
