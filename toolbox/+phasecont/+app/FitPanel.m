@@ -238,6 +238,24 @@ classdef FitPanel < handle
         end
     end
 
+    methods (Hidden)
+        function useEstimates(obj)
+            % useEstimates(obj) sets the parameters of the plane to the
+            % estimates. The table and the fitted curve stay.
+            r = obj.Result;
+            if isempty(r)
+                return
+            end
+            plane = obj.Studio.Plane;
+            obj.Flags = bitor(obj.Flags, obj.ApplyingBit);
+            done = onCleanup(@() obj.applied());
+            plane.editParameters(reshape(r.Fit, 1, []), r.Estimate);
+            clear done
+            obj.draw();
+            obj.setStatus(obj.Studio.Status + " The estimates are now the parameters; the table and the curve stay.");
+        end
+    end
+
     methods (Static, Hidden)
         function Q = parseStarts(text)
             % The matrix of a Starts field: numbers separated by spaces or
@@ -542,6 +560,7 @@ classdef FitPanel < handle
         end
 
         function fillTable(obj)
+            obj.Ui.Apply.Enable = matlab.lang.OnOffSwitchState(~isempty(obj.Result));
             r = obj.Result;
             if isempty(r)
                 obj.Ui.Table.Data = cell(0, 2);
@@ -666,7 +685,12 @@ classdef FitPanel < handle
                 Tooltip = "Remove the fit overlay from the plane", ...
                 ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearOverlay()));
             ui.Clear.Layout.Row = 3;
-            ui.Clear.Layout.Column = [3 4];
+            ui.Clear.Layout.Column = 3;
+            ui.Apply = uibutton(g, Text = "Use estimates", Tag = "pc-fit-apply", Enable = "off", ...
+                Tooltip = "Set the parameters of the plane to the estimates", ...
+                ButtonPushedFcn = @(~, ~) obj.guard(@() obj.useEstimates()));
+            ui.Apply.Layout.Row = 3;
+            ui.Apply.Layout.Column = 4;
             ui.Table = uitable(root, Data = cell(0, 2), ColumnName = {'Parameter', 'Estimate'}, ...
                 ColumnWidth = {120, 'auto'}, RowName = {}, Tag = "pc-fit-table", ...
                 ColumnEditable = false);
