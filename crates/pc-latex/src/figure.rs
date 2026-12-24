@@ -1,7 +1,7 @@
 //! A pgfplots `axis` with one line per series and one mark per special point.
 
 use crate::error::{ErrorKind, LatexError};
-use crate::escape::escape;
+use crate::escape::label;
 use crate::input::{
     Object, as_object, number, number_array, reject_unknown, take_array, take_digits,
     take_opt_string, take_string,
@@ -87,10 +87,10 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
         ));
     }
     body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n");
-    body.push_str(&format!("  xlabel={{{}}},\n", escape(&xlabel)));
-    body.push_str(&format!("  ylabel={{{}}},\n", escape(&ylabel)));
+    body.push_str(&format!("  xlabel={{{}}},\n", label(&xlabel)));
+    body.push_str(&format!("  ylabel={{{}}},\n", label(&ylabel)));
     if let Some(t) = &title {
-        body.push_str(&format!("  title={{{}}},\n", escape(t)));
+        body.push_str(&format!("  title={{{}}},\n", label(t)));
     }
     body.push_str("]\n");
 
@@ -122,7 +122,7 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             body.push_str("};\n");
         }
         if let Some(name) = &s.name {
-            body.push_str(&format!("\\addlegendentry{{{}}}\n", escape(name)));
+            body.push_str(&format!("\\addlegendentry{{{}}}\n", label(name)));
         }
     }
     for m in &marks {
@@ -132,7 +132,7 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
         ));
         body.push_str(&format!(
             "\\node[above right] at (axis cs:{x},{y}) {{{}}};\n",
-            escape(&m.label)
+            label(&m.label)
         ));
     }
     body.push_str("\\end{axis}\n\\end{tikzpicture}\n");

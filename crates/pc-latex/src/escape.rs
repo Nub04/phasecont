@@ -28,6 +28,76 @@ pub fn escape(s: &str) -> String {
     out
 }
 
+/// The text of a label, title or table cell: [`escape`], then each Greek letter as its
+/// math command. pdflatex stops at a bare Greek letter and lualatex leaves it out of
+/// the PDF with the default fonts. Other letters outside Latin pass through.
+pub(crate) fn label(s: &str) -> String {
+    let escaped = escape(s);
+    if !escaped.chars().any(|c| greek(c).is_some()) {
+        return escaped;
+    }
+    let mut out = String::with_capacity(escaped.len() * 4);
+    for c in escaped.chars() {
+        match greek(c) {
+            Some(g) if g.len() == 1 => out.push_str(g),
+            Some(g) => {
+                out.push_str("\\ensuremath{\\");
+                out.push_str(g);
+                out.push('}');
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// The math command of a Greek letter, or the Latin letter that looks the same, which
+/// LaTeX has no command for.
+fn greek(c: char) -> Option<&'static str> {
+    const SMALL: [&str; 25] = [
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "varepsilon",
+        "zeta",
+        "eta",
+        "theta",
+        "iota",
+        "kappa",
+        "lambda",
+        "mu",
+        "nu",
+        "xi",
+        "o",
+        "pi",
+        "rho",
+        "varsigma",
+        "sigma",
+        "tau",
+        "upsilon",
+        "varphi",
+        "chi",
+        "psi",
+        "omega",
+    ];
+    // U+0391 to U+03A9; U+03A2 is not assigned.
+    const CAPITAL: [&str; 25] = [
+        "A", "B", "Gamma", "Delta", "E", "Z", "H", "Theta", "I", "K", "Lambda", "M", "N", "Xi",
+        "O", "Pi", "P", "", "Sigma", "T", "Upsilon", "Phi", "X", "Psi", "Omega",
+    ];
+    match c {
+        '\u{3b1}'..='\u{3c9}' => Some(SMALL[c as usize - 0x3b1]),
+        '\u{391}'..='\u{3a9}' if c != '\u{3a2}' => Some(CAPITAL[c as usize - 0x391]),
+        '\u{3d1}' => Some("vartheta"),
+        '\u{3d5}' => Some("phi"),
+        '\u{3d6}' => Some("varpi"),
+        '\u{3f1}' => Some("varrho"),
+        '\u{3f5}' => Some("epsilon"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
