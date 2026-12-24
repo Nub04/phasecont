@@ -449,12 +449,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(75),
         Severity::Warning,
-        "text after a backslash is dropped, as in XPPAUT",
+        "text after a backslash is dropped, as in XPPAUT 8.5.2",
     ),
     (
         Code(76),
         Severity::Warning,
-        "a backslash in a comment joins the next line to the comment, as in XPPAUT",
+        "a backslash in a comment joins the next line to the comment, as in XPPAUT 8.5.2",
     ),
     // `only` lists (`check.rs`).
     (
@@ -484,7 +484,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(82),
         Severity::Warning,
-        "a line or option that XPPAUT does not read and PhaseCont does",
+        "a line or option that XPPAUT 8.5.2 does not read and PhaseCont does",
     ),
     // Lexer.
     (
@@ -496,7 +496,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(84),
         Severity::Warning,
-        "a power after a comparison that XPPAUT reads another way",
+        "a power after a comparison that XPPAUT 8.5.2 reads another way",
     ),
     // Statement parser.
     (

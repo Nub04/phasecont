@@ -1408,7 +1408,7 @@ impl StmtParser<'_> {
         if !silent {
             let what = field.map_or_else(|| "the value".to_string(), |f| format!("the {f}"));
             let message = format!(
-                "`{}` is not a number literal; XPPAUT reads only a leading number here, so \
+                "`{}` is not a number literal; XPPAUT 8.5.2 reads only a leading number here, so \
                  write {what} as a number such as `1.5` or `-2`",
                 self.quote(span)
             );
@@ -1790,7 +1790,7 @@ impl StmtParser<'_> {
             self.skip_to_comment();
             let span = self.span(first, self.prev_end(first));
             let message = format!(
-                "XPPAUT ignores `{}` after the number of states; delete it",
+                "XPPAUT 8.5.2 ignores `{}` after the number of states; delete it",
                 self.quote(span)
             );
             let fix = FixIt {
@@ -1957,7 +1957,7 @@ impl StmtParser<'_> {
             }
             if !is_known_option(name.key()) {
                 let message = format!(
-                    "unknown option `{}`; XPPAUT ignores it",
+                    "unknown option `{}`; XPPAUT 8.5.2 ignores it",
                     self.quote(name.span)
                 );
                 self.report(UNKNOWN_OPTION, name.span, message, None);

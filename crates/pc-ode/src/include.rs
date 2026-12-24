@@ -993,7 +993,7 @@ impl Resolver<'_> {
             return None;
         }
         let message = format!(
-            "XPPAUT does not load a file name in quotes; remove the quotes, as in \
+            "XPPAUT 8.5.2 does not load a file name in quotes; remove the quotes, as in \
              `#include {}`",
             show(inner)
         );
