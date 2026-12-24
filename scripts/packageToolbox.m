@@ -8,7 +8,8 @@ function outputFile = packageToolbox(opts)
 % Every input is required. buildfile.m calls this from the package task, and
 % tests/PackageTest.m calls it with temporary folders.
 %
-%   Root          repo root (holds toolbox/, LICENSE, THIRD_PARTY_NOTICES.md)
+%   Root          repo root (holds toolbox/, LICENSE, THIRD_PARTY_NOTICES.md
+%                 and, when present, CHANGELOG.md, which goes along)
 %   StageFolder   folder to build the package tree in; deleted first. It must
 %                 be an absolute path directly inside a folder named "package".
 %   OutputFile    the .mltbx to write
@@ -188,6 +189,9 @@ for p = 1:numel(platforms)
 end
 copyfile(fullfile(opts.Root, "LICENSE"), stage);
 copyfile(fullfile(opts.Root, "THIRD_PARTY_NOTICES.md"), stage);
+if isfile(fullfile(opts.Root, "CHANGELOG.md"))
+    copyfile(fullfile(opts.Root, "CHANGELOG.md"), stage);
+end
 copyfile(opts.LicensesFile, fullfile(stage, "THIRD_PARTY_LICENSES.txt"));
 
 o = matlab.addons.toolbox.ToolboxOptions(stage, opts.Identifier);
