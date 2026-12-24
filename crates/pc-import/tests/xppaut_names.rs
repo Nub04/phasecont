@@ -17,7 +17,7 @@ fn with_parameter(name: &str) -> pc_import::Imported {
 #[test]
 fn a_name_xppaut_reserves_is_kept_and_reported() {
     for name in [
-        "sum", "SUM", "of", "besseli", "ishift", "arg10", "Arg15", "arg19", "arg20",
+        "sum", "SUM", "of", "besseli", "ishift", "end", "arg10", "Arg15", "arg19", "arg20",
     ] {
         let imp = with_parameter(name);
         assert!(imp.ode.contains(&format!("par {name}=1")), "{}", imp.ode);

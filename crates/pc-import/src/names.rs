@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use crate::error::{ImportError, Kind, Result};
 
 /// True for a lower-case `key` that PhaseCont reads as a name and XPPAUT 8.5.2 refuses as a
-/// duplicate (measured 2026-12-24): `sum`, `of`, `besseli`, `ishift` and `arg10` to `arg20`.
+/// duplicate (measured 2026-12-24): `sum`, `of`, `besseli`, `ishift`, `end` and `arg10` to `arg20`.
 /// The importer keeps these names, so that scripts can still set them, and warns.
 fn xppaut_keeps(key: &str) -> bool {
-    matches!(key, "sum" | "of" | "besseli" | "ishift")
+    matches!(key, "sum" | "of" | "besseli" | "ishift" | "end")
         || key
             .strip_prefix("arg")
             .is_some_and(|r| r.len() == 2 && r.parse::<u8>().is_ok_and(|n| (10..=20).contains(&n)))
