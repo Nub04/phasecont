@@ -24,7 +24,7 @@ function result = pgfplots(fig, options)
 %   between X and Y raises phasecont:latex:nonFinite, emptySeries or
 %   lengthMismatch, and the message names the series and index.
 arguments
-    fig (1,1) struct
+    fig (1,1)
     options.Digits (1,1) double = NaN
     options.Data (1,1) string {mustBeMember(options.Data, ["inline" "external"])} = "inline"
     options.Basename (1,1) string = "figure"
@@ -32,6 +32,13 @@ arguments
     options.Standalone (1,1) logical = false
 end
 
+if isa(fig, "phasecont.Branch")
+    error("phasecont:latex:badInput", "FIG is a Branch, not a figure " + ...
+        "struct. Pass phasecont.latex.figureFromBranch(br).");
+elseif ~isstruct(fig)
+    error("phasecont:latex:badInput", "FIG must be a figure struct, such " + ...
+        "as the one phasecont.latex.figureFromBranch(br) returns.");
+end
 opts = struct("Digits", options.Digits, "Standalone", options.Standalone, ...
     "Data", options.Data, "Basename", options.Basename);
 json = phasecont.internal.latexJson("pgfplots", fig, opts);

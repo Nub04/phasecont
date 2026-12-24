@@ -184,7 +184,7 @@ lp = br.points("LP");                              % the fold at a = 0, x = 0
 lp.Data.coefficient                                % the normal form coefficient, 1
 ```
 
-`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options. Two of its warnings are about the start: the point given as a Hopf point for cycles of an ODE model is not one (`phasecont:continuation:notHopf`), or the start lies outside `Bounds` and the branch has one point (`phasecont:continuation:startOutsideBounds`).
+`continuation` blocks while it runs and polls the engine, first after 1 ms and then at growing intervals up to 50 ms. Ctrl+C cancels the run and frees it. It returns a `phasecont.Branch` that holds copies of the data, so it stays valid after the model is deleted. `Type` selects the problem: `"EP"` (the default), `"LC"` from a Hopf point, and `"LP"`, `"H"`, `"LPC"`, `"PD"`, `"NS"` or `"HOM"` with two free parameters. `help phasecont.continuation` lists the options. Two of its warnings are about the start: the point given as a Hopf point for cycles of an ODE model is not one (`phasecont:continuation:notHopf`), or the start lies outside `Bounds` and the branch has one point (`phasecont:continuation:startOutsideBounds`). A third, `phasecont:continuation:checkBranch`, says that a branch stopped with `StepTooSmall`, `Singular` or an error, or that `br.Warnings` holds a finding to read.
 
 To run independent curves at the same time, pass each one as a cell of `continuation` arguments. Each job runs on its own engine thread, and the results come back in input order with the same bits as the calls in turn:
 
@@ -195,7 +195,7 @@ brs = phasecont.continuationBatch({
 plot(brs{1}); hold on; plot(brs{2})
 ```
 
-A batch gives each of those two warnings once, after all its runs, and says how many runs have it and names them.
+A batch gives each of those three warnings once, after all its runs, and says how many runs have it and names them.
 
 `MaxConcurrent` caps the live runs and defaults to `maxNumCompThreads`. The ensemble and the cycle solver share one pool of worker threads, one per logical CPU. To use fewer, set `RAYON_NUM_THREADS` before you start MATLAB.
 
@@ -504,7 +504,7 @@ fig = phasecont.latex.figureFromBranch(br, Var = "x", Title = "Equilibria");
 r = phasecont.latex.pgfplots(fig, Digits = 6, Folder = "paper");
 ```
 
-`r.Tex` holds the text and `paper/figure.tex` holds the same text, ready for `\input{figure}`. Stable runs are solid, unstable runs are dashed and each special point has a mark and a label. The points are written into the `.tex` file. Pass `Data = "external"` to write one `.dat` table per series next to it instead. Edit the fields of `fig` (`XLabel`, `YLabel`, `Title`) before you render to rename the axes.
+`r.Tex` holds the text and `paper/figure.tex` holds the same text, ready for `\input{figure}`. Stable runs are solid, unstable runs are dashed, the cycles of a delay model are dotted and each special point has a mark and a label. The points are written into the `.tex` file. Pass `Data = "external"` to write one `.dat` table per series next to it instead. Edit the fields of `fig` (`XLabel`, `YLabel`, `Title`) before you render to rename the axes.
 
 The special points of a branch come out as a table the same way:
 

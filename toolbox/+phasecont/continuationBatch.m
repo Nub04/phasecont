@@ -19,8 +19,9 @@ function brs = continuationBatch(jobs, options)
 %   message. Ctrl+C cancels every live run. Plot cannot be used in a batch;
 %   plot each branch after the batch returns.
 %
-%   The warnings phasecont:continuation:notHopf and
-%   phasecont:continuation:startOutsideBounds (see phasecont.continuation)
+%   The warnings phasecont:continuation:notHopf,
+%   phasecont:continuation:startOutsideBounds and
+%   phasecont:continuation:checkBranch (see phasecont.continuation)
 %   come once each, after all runs have ended. The text says how many runs
 %   have the warning, names the first eight and describes the first.
 %
@@ -72,6 +73,7 @@ for k = 1:nj
 end
 phasecont.internal.warnStart(cellfun(@(b) b(1:min(end, 1)), brs, UniformOutput = false), ...
     cellfun(@(j) j.Bounds, prepared, UniformOutput = false), true);
+phasecont.internal.warnEnd(brs, true);
 
     function runFailed(k, err)
         try

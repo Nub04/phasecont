@@ -14,9 +14,21 @@ function r = replay(file, options)
 %                  the new value and b the stored one
 %     LabelsMatch  the special points have the same labels and indices
 %     StopMatch    every branch stopped for the same reason
+%     Comparison   "values" when every number is compared, "orbits" when
+%                  that failed and a run of cycles or HOM orbits was
+%                  compared without its phase
 %     Pass         the shapes, the NaN and Inf positions, the point counts,
 %                  the labels and the stop reasons agree and MaxRelDiff is
-%                  at most Tol
+%                  at most Tol, or the comparison without phase passes
+%
+%   Another platform or engine can give the orbits of a cycle or HOM run
+%   with another phase and mesh. When such a run fails on values only, each
+%   of its points is compared by its parameters and period within
+%   max(Tol, 1e-3), by its multipliers within max(Tol, 1e-2) and by the
+%   distance between the two orbits, their means and root mean squares within
+%   max(Tol, 1e-3). A value below 1 is compared at the size of the stored
+%   values, not as if it were of size 1. Step lengths,
+%   iteration counts and test values do not count then.
 %
 %   R = phasecont.session.replay(FILE, Tol = 1e-8, Evaluator = "jit")
 %   sets the tolerance (default 1e-8) and builds the model with another
@@ -42,7 +54,7 @@ S = phasecont.internal.sessionCodec.readFile(file);
 m = phasecont.internal.sessionCodec.buildModel(S, options.Evaluator);
 empty = struct("Kind", "", "Type", "", "Rows", struct("Stored", [], "New", []), ...
     "Identical", false, "MaxRelDiff", Inf, "LabelsMatch", false, ...
-    "StopMatch", false, "Pass", false);
+    "StopMatch", false, "Comparison", "", "Pass", false);
 r = repmat(empty, 1, numel(S.Records));
 for k = 1:numel(S.Records)
     rec = S.Records{k};
@@ -74,9 +86,18 @@ c = phasecont.internal.sessionCodec.compareRun(rec, out.Points, ...
 one = struct("Kind", rec.Kind, "Type", rec.Type, ...
     "Rows", struct("Stored", c.Stored, "New", c.New), ...
     "Identical", c.Same && c.Identical, "MaxRelDiff", c.MaxRelDiff, ...
-    "LabelsMatch", c.Labels, "StopMatch", c.Stops, ...
+    "LabelsMatch", c.Labels, "StopMatch", c.Stops, "Comparison", "values", ...
     "Pass", c.Same && c.Structure && c.Labels && c.Stops ...
         && c.MaxRelDiff <= tol);
+if ~one.Pass && c.Same && c.Structure && c.Labels && c.Stops
+    % Only values differ: a run of cycles is compared without its phase.
+    [applies, ok] = phasecont.internal.replayOrbits(rec, out.Points, ...
+        out.Specials, tol);
+    if applies
+        one.Comparison = "orbits";
+        one.Pass = ok;
+    end
+end
 end
 
 function one = replayEquilibrium(m, rec)
@@ -88,5 +109,5 @@ cmp = phasecont.internal.sessionCodec.compareArrays(fresh, stored);
 one = struct("Kind", "equilibrium", "Type", "", ...
     "Rows", struct("Stored", 1, "New", 1), ...
     "Identical", cmp.Same && cmp.Identical, "MaxRelDiff", cmp.MaxRelDiff, ...
-    "LabelsMatch", true, "StopMatch", true, "Pass", cmp.Same);
+    "LabelsMatch", true, "StopMatch", true, "Comparison", "values", "Pass", cmp.Same);
 end

@@ -27,6 +27,9 @@ function br = continuation(m, start, options)
 %   holds [a b] at each point and the codim-2 points (CP, BT, ZH for "LP";
 %   GH, BT, ZH, HH for "H") are in C.Specials. Detect, Switch and Var apply
 %   to equilibrium runs only.
+%   On a Hopf curve of an ODE the "BT" column of C.Codim2 is kappa, the
+%   square of the frequency: past a BT point it is below 0, and there the
+%   curve follows neutral saddles, not Hopf points.
 %
 %   LC = phasecont.continuation(M, START, Type = "LC", Free = "r", NTST = 40,
 %   NCOL = 4) follows the limit cycles that start at START, either a Hopf
@@ -205,7 +208,8 @@ function br = continuation(m, start, options)
 %                larger value of the second name in Free. A cycle branch of
 %                an ODE from an H or PD point goes one way only, and -1
 %                gets a warning there.
-%     Bounds     [lo hi], finite, the run stops outside them; on a curve
+%     Bounds     [lo hi], the run stops outside them; one side may be -Inf
+%                or Inf, which leaves it open; on a curve
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
 %     TolX TolF  Newton tolerances on the step and the residual
@@ -272,11 +276,15 @@ function br = continuation(m, start, options)
 %   from a Hopf point or a PD point leaves that point one way only:
 %   Direction is ignored there, and BR.Warnings says so when it is -1.
 %
+%   START may be a point or branch of M, or of a model with the same text
+%   and parameter names, as one that was built or loaded again. A
+%   Trajectory must be of M itself. Type may be written in lower case.
+%
 %   If START is a special point (any label except "EP"), the run does not
 %   report that point again at its first step.
 %
-%   Two warnings say that a run is likely not the one you meant. The Branch is
-%   the same with and without them, and phasecont.Run raises neither.
+%   Three warnings say that a run is likely not the one you meant. The Branch is
+%   the same with and without them, and phasecont.Run raises none of them.
 %     phasecont:continuation:notHopf
 %                A cycle run of an ODE model from a Hopf point starts where
 %                the closest pair of eigenvalues has a real part larger in
@@ -289,6 +297,11 @@ function br = continuation(m, start, options)
 %                orbit), so the branch has one point and BR.Stop is "Bounds".
 %                A START inside Bounds or on a bound is not reported, also
 %                when its run has one point.
+%     phasecont:continuation:checkBranch
+%                A branch stopped with StepTooSmall, Singular or an error,
+%                or BR.Warnings holds a finding of the engine. It comes once
+%                per call and names the first such branch. A run that ends
+%                on MaxSteps or Bounds with no finding stays quiet.
 %
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
@@ -301,6 +314,7 @@ arguments
     options.NCOL = []
     options.Index = []
     options.MaxSteps = []
+    options.MaxStep = []   % refused with a hint
     options.Direction = []
     options.Bounds = []
     options.H0 = []
@@ -343,7 +357,12 @@ if ~isempty(m.Only)
         "The only list of the model applies to simulate; continuation ignores it.");
 end
 
-type = string(options.Type);
+if ~isempty(options.MaxStep)
+    error("phasecont:model:badOption", ...
+        "MaxStep is not an option of continuation. Hmax is the largest " + ...
+        "step length and MaxSteps the number of steps.");
+end
+type = upper(string(options.Type));
 if ~isscalar(type) || ~ismember(type, ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
     error("phasecont:model:badOption", ...
         "Type must be ""EP"", ""LP"", ""H"", ""LC"", ""LPC"", ""PD"", ""NS"" or ""HOM"".");
@@ -538,6 +557,13 @@ if isCurve
     end
 elseif ~isscalar(free) || ~any(m.Parameters == free)
     requireParameters(m);
+    if numel(free) > 1
+        error("phasecont:model:unknownParameter", ...
+            "Type ""%s"" takes one parameter in Free, got %d. For a " + ...
+            "curve in two parameters give a curve Type such as ""LP"" or " + ...
+            """H"" (on a map ""LP"", ""PD"" or ""NS"") and a special " + ...
+            "point to start from.", type, numel(free));
+    end
     error("phasecont:model:unknownParameter", ...
         "Free must be one of: %s.", strjoin(m.Parameters, ", "));
 end
@@ -602,12 +628,18 @@ if ~isempty(options.Direction)
 end
 if ~isempty(options.Bounds)
     b = options.Bounds;
-    if ~(isnumeric(b) && isreal(b) && numel(b) == 2 && all(isfinite(b)) ...
+    if ~(isnumeric(b) && isreal(b) && numel(b) == 2 && ~any(isnan(b)) ...
             && b(1) < b(2))
         error("phasecont:model:badOption", ...
-            "Bounds must be [lo hi] with finite values and lo < hi.");
+            "Bounds must be [lo hi] with lo < hi. One side may be -Inf or " + ...
+            "Inf, which leaves that side open.");
     end
-    parts(end+1) = """bounds"":[" + num2json(b(1)) + "," + num2json(b(2)) + "]";
+    b = double(b);
+    if any(isfinite(b))
+        % The engine takes two numbers; 1e308 stands for an open side.
+        b = max(min(b, 1e308), -1e308);
+        parts(end+1) = """bounds"":[" + num2json(b(1)) + "," + num2json(b(2)) + "]";
+    end
 end
 if type == "EP" && isDelay
     if isa(options.Detect, "missing")
@@ -737,21 +769,10 @@ if ~isCurve && (options.Plot || ~isempty(options.Var))
     varIdx = phasecont.internal.variableIndex(options.Var, numel(m.Variables), ...
         m.Variables);
 end
+% The axes are taken when the first point is drawn, so a run that fails at
+% its start leaves the current plot as it was.
 ax = [];
 liveIndex = 1;
-if options.Plot
-    ax = newplot;
-    % The live lines use up colors of the color order, so the index is put
-    % back before the styled plot, which then starts with the same color.
-    liveIndex = ax.ColorOrderIndex;
-    if isCurve
-        xlabel(ax, free(1));
-        ylabel(ax, free(2));
-    else
-        xlabel(ax, free);
-        ylabel(ax, m.Variables(varIdx));
-    end
-end
 
 n = numel(m.Variables);
 % Live plot rows: a curve draws a2 against a1, which sits after the n states,
@@ -772,6 +793,10 @@ elseif isCurve
 elseif isCycle
     yrow = 1 + varIdx + n*(0:grid(1)*grid(2));
 end
+% What finish reads of the model: phasecont.Run lets the caller delete the
+% model while the run goes.
+facts = struct("Model", m, "SourceSha256", m.SourceSha256, "IsDelay", isDelay, ...
+    "IsMap", isMap, "Parameters", m.Parameters);
 lines = gobjects(1, 0);
 if prepareOnly
     br = struct("Model", m, "Problem", problem, "U0", u0, "P", p, ...
@@ -791,12 +816,41 @@ br = finish(out);
 % Here and not in finish: continuationBatch warns once for all its jobs, and
 % phasecont.Run leaves the warnings on the Branch.
 phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
+phasecont.internal.warnEnd({br}, false);
 
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected
         % period says which period the start used.
+        if hasSwitch && contains(err.message, "not a BP")
+            error(err.identifier, "%s\nSwitch = ""%s"" does not name a " + ...
+                "branch point (BP). Branch switching starts at a BP, " + ...
+                "for example Switch = ""BP1"".", err.message, sw);
+        end
+        if isCycle && from == "hopf" && err.identifier == "phasecont:engine:numeric" ...
+                && contains(err.message, "bordered matrix")
+            error(err.identifier, "%s\n%s", err.message, hopfStartHint(start, free));
+        end
+        if isDelayCycle && err.identifier == "phasecont:engine:numeric" ...
+                && contains(err.message, "Newton failed")
+            error(err.identifier, "%s\nThe first cycle at the Hopf point " + ...
+                "did not converge: try a smaller Eps.", err.message);
+        end
+        % The engine refuses a start by its residual, not by its label.
+        if isCurve && isa(start, "phasecont.Point") && isscalar(start) ...
+                && start.Label ~= type && err.identifier == "phasecont:engine:badProblem" ...
+                && contains(err.message, "the start")
+            error(err.identifier, "%s\nSTART is %s point; a Type = ""%s"" " + ...
+                "curve starts near %s point, for example br.points(""%s"").", ...
+                err.message, withArticle(start.Label), type, withArticle(type), type);
+        end
         if isempty(detected) || ~startsWith(err.identifier, "phasecont:engine:")
             rethrow(err);
+        end
+        if detected.AtRest
+            error(err.identifier, "%s\nThe orbit ends at rest at an " + ...
+                "equilibrium and holds no cycle, so the detected period " + ...
+                "T = %.6g is not one. Start from an orbit that " + ...
+                "oscillates, or from a Hopf point.", err.message, detected.Period);
         end
         error(err.identifier, "%s\nThe start used the detected period T = %.6g. " + ...
             "Pass Period to give the period, or simulate longer so the orbit " + ...
@@ -811,7 +865,7 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
         res = phasecont.Branch.empty(1, 0);
         record = phasecont.internal.RunRecord(struct( ...
             "Kind", "continuation", "Problem", problem, "U0", u0(:), "P", p(:), ...
-            "ModelSha", m.SourceSha256, "Type", type, "Free", free, ...
+            "ModelSha", facts.SourceSha256, "Type", type, "Free", free, ...
             "Grid", reshape(grid, 1, []), "N", n, "Json", out.Json, ...
             "Points", {out.Points}, "Specials", {out.Specials}, ...
             "Stride", out.Stride));
@@ -821,10 +875,13 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
                 % The default leaves out GH and l1 (SPEC 8s), so say so.
                 status = addWarning(status, lyapunovNotice());
             end
-            one = phasecont.internal.rows2branch(m, free, p, n, out.Points{b}, ...
+            one = phasecont.internal.rows2branch(facts, free, p, n, out.Points{b}, ...
                 out.Specials{b}, status, type, grid);
             one.attachRecord(record, b);
             res(1, b) = one;
+        end
+        if options.Plot && isempty(ax)
+            startPlot();
         end
         if options.Plot && isgraphics(ax)
             % Replace the live lines with the styled plot. A closed figure
@@ -842,9 +899,29 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
         end
     end
 
+    function startPlot()
+        ax = newplot;
+        % The live lines use up colors of the color order, so the index is put
+        % back before the styled plot, which then starts with the same color.
+        liveIndex = ax.ColorOrderIndex;
+        if isCurve
+            xlabel(ax, free(1));
+            ylabel(ax, free(2));
+        else
+            xlabel(ax, free);
+            ylabel(ax, m.Variables(varIdx));
+        end
+    end
+
     function drawLive(pts, ~)
         % Draws the rows copied so far, one line per branch. The run goes on
         % when the figure has been closed.
+        if isempty(ax)
+            if all(cellfun(@(q) size(q, 2), pts) == 0)
+                return
+            end
+            startPlot();
+        end
         if ~isgraphics(ax)
             return
         end
@@ -1034,13 +1111,15 @@ if isa(start, "phasecont.Point")
     if ~isscalar(start)
         startCountError(start);
     end
-    if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start point belongs to a different model.");
+    if otherModelObject(start.Model, m)
+        otherModel("point", otherPoint());
     end
     u0 = start.U;
     p = start.P;
     special = start.Label ~= "EP";
+    if numel(u0) ~= n && isstruct(start.Data) && isfield(start.Data, "period")
+        cyclePointError(start.Label);
+    end
     if numel(u0) ~= n || numel(p) ~= np
         error("phasecont:model:badStart", ...
             "The start point needs %d states and %d parameters.", n, np);
@@ -1050,6 +1129,9 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
     if numel(start) ~= n
         error("phasecont:model:badStart", ...
             "The start vector needs %d states, got %d.", n, numel(start));
+    end
+    if ~all(isfinite(start))
+        error("phasecont:engine:numeric", "The start vector must be finite.");
     end
     u0 = double(start(:));
     special = false;
@@ -1072,6 +1154,67 @@ if isempty(m.Parameters)
         "Write the value to vary as a parameter: a line par a=1 in an " + ...
         ".ode file, or Params = struct(a = 1) in Model.fromEquations.");
 end
+end
+
+function words = withArticle(label)
+% "an LPC", "an NS", "a PD": the label with the article as it is read aloud.
+words = "a " + label;
+if any(extractBefore(label + " ", 2) == ["A" "E" "F" "H" "L" "M" "N" "R" "S"])
+    words = "an " + label;
+end
+end
+
+function text = capitalized(text)
+text = upper(extractBefore(text, 2)) + extractAfter(text, 1);
+end
+
+function hint = hopfStartHint(start, free)
+% What to do when the first cycle at START has a singular matrix.
+if isa(start, "phasecont.Point") && isscalar(start) && start.Label == "H"
+    hint = "START is a Hopf point, and Free = """ + free(1) + """ may not " + ...
+        "move it: take a parameter that does, such as the one of its branch.";
+else
+    hint = "A cycle run starts from a Hopf point: take START from " + ...
+        "br.points(""H"") of a branch in Free = """ + free(1) + """.";
+end
+end
+
+function cyclePointError(label)
+% The error of a point of a cycle branch given where a state is needed.
+advice = "Only LPC, PD and NS points of it start a curve, and a PD " + ...
+    "point starts a branch of orbits with Type = ""LC"".";
+if any(label == ["LPC" "PD" "NS"])
+    advice = "Pass Type = """ + label + """ for the curve of these points.";
+end
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "The start point is %s point of a cycle branch: its U holds a " + ...
+    "whole orbit, not a state. %s", withArticle(label), advice);
+end
+
+function tf = otherModelObject(a, m)
+% True when A, the model of a start point or branch, does not go with M: a
+% deleted model, another model text or other parameter names. A model built
+% or loaded again from the same text goes with M.
+tf = ~isempty(a) && a ~= m && ~(isvalid(a) && a.SourceSha256 == m.SourceSha256 ...
+    && isequal(a.Parameters, m.Parameters));
+end
+
+function otherModel(what, advice)
+% The error of a start WHAT that belongs to another model, with what to
+% pass instead.
+why = "Its model has another text or other parameter names, or was deleted.";
+if what == "trajectory"
+    why = "A model that was built or loaded again is a new object, also " ...
+        + "from the same text.";
+end
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "The start %s belongs to a different model. %s Pass %s", ...
+    what, why, advice);
+end
+
+function advice = otherPoint()
+advice = "br.Model of the point's branch (or p.Model) as the model, or " + ...
+    "start from the state p.U with Params = p.P.";
 end
 
 function startCountError(start)
@@ -1123,9 +1266,8 @@ if isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
             "An LC run starts from a Hopf point or a PD point, not from ""%s"".", ...
             start.Label);
     end
-    if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start point belongs to a different model.");
+    if otherModelObject(start.Model, m)
+        otherModel("point", otherPoint());
     end
     if numel(start.P) ~= numel(m.Parameters)
         error("phasecont:model:badStart", ...
@@ -1144,15 +1286,22 @@ end
 function [u0, p, mesh, grid] = curveCycleStart(m, start, params, type)
 % Start values of an LPC, PD or NS curve: a special point with the label
 % TYPE on an LC branch, whose Data holds the period, the mesh, NTST and NCOL.
+if isa(start, "phasecont.Point") && ~isscalar(start)
+    startCountError(start);
+end
 if ~(isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
         && all(isfield(start.Data, ["period" "mesh" "ntst" "ncol"])) ...
         && start.Label == type)
-    error("phasecont:model:badStart", ...
-        "A %s curve starts from a %s point of an LC branch.", type, type);
+    given = "";
+    if isa(start, "phasecont.Point") && start.Label ~= type
+        given = ", not from " + withArticle(start.Label) + " point";
+    end
+    phasecont.internal.displayError("phasecont:model:badStart", ...
+        "%s curve starts from %s point of an LC branch%s.", ...
+        capitalized(withArticle(type)), withArticle(type), given);
 end
-if ~isempty(start.Model) && start.Model ~= m
-    error("phasecont:model:badStart", ...
-        "The start point belongs to a different model.");
+if otherModelObject(start.Model, m)
+    otherModel("point", otherPoint());
 end
 if numel(start.P) ~= numel(m.Parameters)
     error("phasecont:model:badStart", ...
@@ -1173,9 +1322,8 @@ if isa(start, "phasecont.Branch")
         error("phasecont:model:badStart", ...
             "A HOM curve starts from one LC Branch or from a struct with fields t, x and p.");
     end
-    if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start branch belongs to a different model.");
+    if otherModelObject(start.Model, m)
+        otherModel("branch", "br.Model of the branch as the model.");
     end
     i = options.Index;
     npts = numel(start.Period);
@@ -1253,8 +1401,7 @@ if isa(start, "phasecont.Trajectory")
         error("phasecont:model:badStart", "An LC run starts from one Trajectory.");
     end
     if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start trajectory belongs to a different model.");
+        otherModel("trajectory", "tr.Model of the trajectory as the model.");
     end
     if start.Map
         error("phasecont:model:badStart", ...
@@ -1307,6 +1454,7 @@ if isempty(period)
     [i, tc, detected] = lastReturn(m, t, x, p0);
     period = detected.Period;
     D = detected.Size;
+    detected.AtRest = atRest(t, x, period, D);
     if ~isempty(detected.Shorter)
         % A later return was rejected as too far, so the detected T may be
         % a multiple of the period. One orbit cannot tell which, so the run
@@ -1384,6 +1532,25 @@ rows = out.Points{1};
 n = numel(m.Variables);
 t = rows(1, :).';
 x = rows(2:n+1, :).';
+end
+
+function tf = atRest(t, x, period, D)
+% True when the orbit over its last PERIOD hardly moves: it has come to rest
+% at an equilibrium and holds no cycle. D is the size of the orbit. Either
+% the last period spans almost nothing, or it spans little and half as much
+% as the period before it or less (a damped spiral). Used for a message only.
+tf = false;
+last = x(t >= t(end) - period, :);
+if size(last, 1) < 3
+    return
+end
+span = norm(max(last, [], 1) - min(last, [], 1));
+tf = span <= 1e-6*D;
+if ~tf && span <= 1e-2*D
+    before = x(t >= t(end) - 2*period & t < t(end) - period, :);
+    tf = size(before, 1) >= 3 ...
+        && norm(max(before, [], 1) - min(before, [], 1)) >= 2*span;
+end
 end
 
 function [ic, tc, r] = lastReturn(m, t, x, p)
@@ -1516,7 +1683,15 @@ if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) ...
         "%s must be a positive finite number.", name);
 end
 if isCount && value ~= round(value)
-    error("phasecont:model:badOption", "%s must be an integer.", name);
+    hint = "";
+    if name == "MaxSteps"
+        hint = " MaxSteps is the number of steps; Hmax is the longest step.";
+    end
+    error("phasecont:model:badOption", "%s must be an integer.%s", name, hint);
+end
+% The engine counts in 64 bits.
+if isCount && value >= 2^64
+    error("phasecont:model:badOption", "%s must be at most 1.8e19.", name);
 end
 s = """" + key + """:" + phasecont.internal.num2json(double(value));
 end

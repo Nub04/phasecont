@@ -75,6 +75,21 @@ classdef Session
                 file (1,1) string
                 options.Compress (1,1) logical = true
             end
+            obj.saveWithApp(file, struct(), Compress = options.Compress);
+        end
+    end
+
+    methods (Hidden)
+        function saveWithApp(obj, file, app, options)
+            % SAVEWITHAPP(S, FILE, APP) is save with the object "app" of the
+            % phase-plane app (its settings) in the same write, so FILE
+            % never holds the new session without them.
+            arguments
+                obj (1,1) phasecont.Session
+                file (1,1) string
+                app (1,1) struct
+                options.Compress (1,1) logical = true
+            end
             m = obj.Model;
             records = {};
             items = zeros(numel(obj.Items), 2);
@@ -102,16 +117,15 @@ classdef Session
                 "Matlab", extractAfter(string(matlabRelease.Release), 1));
             model = struct("Name", name, "Source", m.Source, ...
                 "Sha256", m.SourceSha256, "Evaluator", m.Evaluator);
-            phasecont.internal.sessionCodec.writeFile(file, header, model, ...
-                records, items, options.Compress);
             % The source has no init line for a state without an initial
             % value (model editor), so the file names those states. A file
-            % with every value given is written as before.
+            % with every value given has no "app" unless APP has fields.
             open = m.Variables(isnan(m.Init));
-            if ~isempty(open)
-                phasecont.internal.sessionCodec.appendApp(file, ...
-                    struct("missing_init", {cellstr(open)}));
+            if ~isempty(open) && ~isfield(app, "missing_init")
+                app.missing_init = cellstr(open);
             end
+            phasecont.internal.sessionCodec.writeFile(file, header, model, ...
+                records, items, options.Compress, app);
         end
     end
 

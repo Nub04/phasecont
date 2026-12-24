@@ -122,7 +122,8 @@ classdef Run < handle
                 varargin
             end
             names = string(varargin(1:2:end));
-            if any(strcmpi(names, "Plot"))
+            % The options of continuation take any beginning of a name.
+            if any(ismember(lower(names), ["pl" "plo" "plot"]))
                 error("phasecont:run:badOption", ...
                     "Plot cannot be used with phasecont.Run. Plot the Branch " + ...
                     "that result returns.");
@@ -313,7 +314,7 @@ classdef Run < handle
                         "A curve is drawn in its parameter plane and takes no Var.");
                 end
             elseif ~isNorm
-                lay.Var = phasecont.internal.variableIndex(var, lay.N, r.Model.Variables);
+                lay.Var = phasecont.internal.variableIndex(var, lay.N, lay.Names);
             end
             for b = 1:numel(pts)
                 P = pts{b};
@@ -492,6 +493,8 @@ prob = jsondecode(job.Problem);
 type = string(prob.type);
 n = numel(job.Model.Variables);
 lay = struct("XRow", 1, "Var", 1, "N", n, "Curve", false, "Cycle", false, "Base", 0);
+% curve reads the names after the caller may have deleted the model.
+lay.Names = job.Model.Variables;
 isCurve = any(type == ["LP" "H" "LPC" "PD" "NS" "HOM"]);
 if isfield(prob, "ntst") && isfield(prob, "ncol")
     grid = [prob.ntst prob.ncol];

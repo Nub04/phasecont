@@ -79,6 +79,9 @@ classdef Branch < handle
     %                ["LPPD" "LPNS" "CP" "R1"] for "LP" of a map, ["LPPD"
     %                "PDNS" "GPD" "R2"] for "PD" of a map and ["R1" "R2" "R3"
     %                "R4" "LPNS" "PDNS" "NSNS" "CH"] for "NS" of a map
+    %                On an ODE "H" curve the "BT" column is kappa, the square
+    %                of the frequency; where it is below 0 the point is a
+    %                neutral saddle, not a Hopf point.
     %   Period       period of the orbit at each point, N-by-1 (cycles
     %                only); for "HOM", the fixed truncation time T
     %   X0           the saddle at each point, N-by-n ("HOM" only)
@@ -224,18 +227,27 @@ classdef Branch < handle
             % PLOT(BR, Var = "x") picks the variable by name or index,
             % PLOT(BR, Parent = AX) draws into AX without resetting it. BR may
             % be a 1-by-K array. Stable runs are solid (Tag "pc-stable"),
-            % unstable runs dashed (Tag "pc-unstable"). Special points get a
-            % marker (Tag "pc-special") and a text label (Tag "pc-label").
+            % unstable runs dashed (Tag "pc-unstable"). The cycles of a delay
+            % model are dotted (Tag "pc-unstable"), since their stability is
+            % not computed. Where solid turns dashed, the located special
+            % point is a vertex of both lines, so the solid part ends at the
+            % H, LP, BP or PD mark. Special points get a marker (Tag
+            % "pc-special") and a text label (Tag "pc-label"); a label that
+            % would lie on an earlier one goes to another side of its point.
             % A curve (Type "LP", "H", "LPC", "PD", "NS" or "HOM") is one solid line
             % (Tag "pc-curve") in the plane of its two free parameters and
             % takes no Var. An LC branch draws the
             % max and the min of Var over each orbit, both styled by
-            % stability, with its special points at the max.
+            % stability, with its special points at the max. A branch of a
+            % map's fixed points of F^K draws all K points of each cycle,
+            % with its special points marked on the first. legend gives one
+            % entry per branch.
             % On 2-D axes a line with more rows than 4 times the axes width
             % in pixels is drawn through the rows that keep it within half
             % a pixel of every row, again after each zoom, pan or resize.
             % Each line's UserData.PhaseContRows holds the indices into the
-            % rows of Alpha of its drawn rows (SPEC 8af-3).
+            % rows of Alpha of its drawn rows, NaN for a special point between
+            % two rows (SPEC 8af-3).
             % Without Parent the plot uses newplot, so hold on is respected.
             % H holds the lines, markers and texts as a column vector.
             arguments
@@ -253,8 +265,11 @@ classdef Branch < handle
                 ax = options.Parent;
             end
             for k = 1:numel(br)
-                h = [h; br(k).drawOne(ax, options.Var)]; %#ok<AGROW>
+                one = br(k).drawOne(ax, options.Var);
+                oneLegendEntry(one);
+                h = [h; one]; %#ok<AGROW>
             end
+            placeLabels(ax);
             if nargout == 0
                 clear h
             end
@@ -394,7 +409,7 @@ classdef Branch < handle
             px = px(keep);
             py = py(keep);
 
-            [curves, range] = phasecont.internal.tdCurves([T; px], [D; py], isMap);
+            curves = phasecont.internal.tdCurves([T; px], [D; py], isMap);
             h = gobjects(0, 1);
             for c = curves
                 h(end+1, 1) = line(ax, c.X, c.Y, Color = c.Color, ...
@@ -403,8 +418,8 @@ classdef Branch < handle
             color = nextColor(ax);
             h(end+1, 1) = line(ax, T, D, Color = color, LineStyle = "-", ...
                 Marker = ".", MarkerSize = 8, Tag = "pc-td-path");
-            h = [h; specialMarks(ax, sp, px, py, ...
-                0.015 * (range(2) - range(1)), 0.015 * (range(4) - range(3)))];
+            h = [h; specialMarks(ax, sp, px, py)];
+            placeLabels(ax);
             xlabel(ax, "T (trace)");
             ylabel(ax, "D (determinant)");
             if nargout == 0
@@ -428,34 +443,44 @@ classdef Branch < handle
             alpha = br.Alpha;
             color = nextColor(ax);
             ylab = br.variableName(vi);
+            % Where each special point is drawn, on an LC branch at the max
+            % (py) and at the min (low).
+            sp = br.Specials;
+            px = zeros(numel(sp), 1);
+            py = px;
+            low = px;
             if br.Type == "LC"
                 % The variable at every base point of each orbit.
                 cols = vi + br.stateCount() * (0:br.NTST*br.NCOL);
-                y = max(br.U(:, cols), [], 2);
-                ymin = min(br.U(:, cols), [], 2);
-                h = [stabilityRuns(ax, alpha, y, br.Stable, color);
-                    stabilityRuns(ax, alpha, ymin, br.Stable, color)];
-                yall = [y; ymin];
-                ylab = "max, min " + ylab;
-            else
-                y = br.U(:, vi);
-                h = stabilityRuns(ax, alpha, y, br.Stable, color);
-                yall = y;
             end
-
-            px = zeros(numel(br.Specials), 1);
-            py = px;
-            for k = 1:numel(br.Specials)
-                sp = br.Specials(k);
-                px(k) = sp.P(br.FreeIndex);
+            for k = 1:numel(sp)
+                px(k) = sp(k).P(br.FreeIndex);
                 if br.Type == "LC"
-                    py(k) = max(sp.U(cols));
+                    py(k) = max(sp(k).U(cols));
+                    low(k) = min(sp(k).U(cols));
                 else
-                    py(k) = sp.U(vi);
+                    py(k) = sp(k).U(vi);
                 end
             end
-            h = [h; specialMarks(ax, br.Specials, px, py, ...
-                0.015 * (max(alpha) - min(alpha)), 0.015 * (max(yall) - min(yall)))];
+            if br.Type == "LC"
+                y = max(br.U(:, cols), [], 2);
+                ymin = min(br.U(:, cols), [], 2);
+                h = [stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
+                    stabilityRuns(ax, alpha, ymin, br.Stable, color, sp, px, low)];
+                ylab = "max, min " + ylab;
+                if size(br.Tests, 2) == 0 && numel(alpha) > 1
+                    % A delay model: the stability is not computed.
+                    set(h, "LineStyle", ":");
+                end
+            else
+                y = br.U(:, vi);
+                h = stabilityRuns(ax, alpha, y, br.Stable, color, sp, px, py);
+                for other = phasecont.internal.mapImages(br)
+                    h = [h; stabilityRuns(ax, alpha, other.U(:, vi), br.Stable, ...
+                        color, sp, px, other.Special(:, vi))]; %#ok<AGROW>
+                end
+            end
+            h = [h; specialMarks(ax, sp, px, py)];
             xlabel(ax, br.Free);
             ylabel(ax, ylab);
         end
@@ -464,7 +489,8 @@ classdef Branch < handle
             % Draw a curve in the (a1, a2) plane with its special points.
             if ~isempty(var)
                 error("phasecont:model:badOption", ...
-                    "A %s curve is plotted in its parameter plane and takes no Var.", ...
+                    "%s %s curve is plotted in its parameter plane and takes no Var.", ...
+                    phasecont.internal.curveArticle(br.Type), ...
                     br.Type);
             end
             h = gobjects(0, 1);
@@ -488,8 +514,7 @@ classdef Branch < handle
                 px(k) = br.Specials(k).P(br.FreeIndex(1));
                 py(k) = br.Specials(k).P(br.FreeIndex(2));
             end
-            h = [h; specialMarks(ax, br.Specials, px, py, ...
-                0.015 * (max(x) - min(x)), 0.015 * (max(y) - min(y)))];
+            h = [h; specialMarks(ax, br.Specials, px, py)];
             xlabel(ax, br.Free(1));
             ylabel(ax, br.Free(2));
         end
@@ -545,9 +570,64 @@ color = order(mod(idx - 1, size(order, 1)) + 1, :);
 ax.ColorOrderIndex = mod(idx, size(order, 1)) + 1;
 end
 
-function h = stabilityRuns(ax, x, y, stable, color)
+function oneLegendEntry(h)
+% Only one line of a branch is listed by legend: its longest run, so that a
+% short run at the start does not decide the line style. The handles stay
+% visible to findobj.
+isLine = arrayfun(@(o) isa(o, "matlab.graphics.primitive.Line"), h);
+lines = h(isLine);
+rows = zeros(numel(lines), 1);
+for k = 1:numel(lines)
+    if any(lines(k).Tag == ["pc-stable" "pc-unstable"])
+        rows(k) = numel(lines(k).XData);
+    end
+end
+[~, best] = max(rows);
+for k = [1:best-1, best+1:numel(lines)]
+    lines(k).Annotation.LegendInformation.IconDisplayStyle = "off";
+end
+end
+
+function placeLabels(ax)
+% A label that would lie on an earlier one goes to another side of its
+% point, and then higher up. One label stays one text at its point. The
+% box of a text holds blank space around its letters, so boxes that
+% touch by 2 pixels are apart; only a higher label leaves its mark on zoom.
+labels = flipud(findobj(ax, "Tag", "pc-label"));
+if numel(labels) < 2
+    return   % nothing to move, and the pixel units cost a layout
+end
+placed = zeros(0, 4);
+sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
+ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
+up = [0 0 0 0 1:8];
+for k = 1:numel(labels)
+    t = labels(k);
+    t.Units = "pixels";
+    at = t.Position;
+    if all(isfinite(at))
+        for c = 1:numel(up)
+            t.HorizontalAlignment = sides(c);
+            t.VerticalAlignment = ends(c);
+            t.Position = at + [0, up(c) * t.Extent(4), 0];
+            box = t.Extent;
+            if isempty(placed) || all(box(1) + box(3) <= placed(:, 1) + 2 ...
+                    | box(1) >= placed(:, 1) + placed(:, 3) - 2 ...
+                    | box(2) + box(4) <= placed(:, 2) + 2 ...
+                    | box(2) >= placed(:, 2) + placed(:, 4) - 2)
+                break
+            end
+        end
+        placed(end+1, :) = box; %#ok<AGROW>
+    end
+    t.Units = "data";
+end
+end
+
+function h = stabilityRuns(ax, x, y, stable, color, sp, mx, my)
 % Stable runs solid (Tag "pc-stable"), unstable runs dashed ("pc-unstable").
-% Neighbouring runs share their boundary point. One point is a marker.
+% They meet at the special point where the stability changes, drawn at
+% (mx, my), and else share a row. One point is a marker.
 h = gobjects(0, 1);
 npts = numel(x);
 if npts == 1
@@ -560,28 +640,26 @@ if npts == 1
     h(end).UserData = struct("PhaseContRows", 1);
     return
 end
-change = find(diff(stable) ~= 0);
-first = [1; change + 1];
-last = [change; npts];
-for r = 1:numel(first)
-    rows = first(r):min(last(r) + 1, npts);
-    if stable(first(r))
+for piece = phasecont.internal.stabilityPieces(x, y, stable, sp, mx, my).'
+    if piece.Stable
         style = "-";
         tag = "pc-stable";
     else
         style = "--";
         tag = "pc-unstable";
     end
-    h(end+1, 1) = line(ax, x(rows), y(rows), Color = color, ...
+    h(end+1, 1) = line(ax, piece.X, piece.Y, Color = color, ...
         LineStyle = style, Tag = tag); %#ok<AGROW>
-    phasecont.internal.drawThin(h(end), x(rows), y(rows), rows);
+    phasecont.internal.drawThin(h(end), piece.X, piece.Y, piece.Rows);
 end
 end
 
-function h = specialMarks(ax, specials, px, py, dx, dy)
+function h = specialMarks(ax, specials, px, py)
 % A marker (Tag "pc-special") and a text label ("pc-label") per special point.
 % The marker takes the axes foreground for its edge and the axes background
 % for its face, so it shows on light and dark axes.
+% The label is anchored at its marker, its lower left corner at the point, so
+% it stays there on zoom, and it is clipped with the marker.
 h = gobjects(0, 1);
 edge = ax.XColor;
 face = ax.Color;
@@ -592,8 +670,8 @@ for k = 1:numel(specials)
     h(end+1, 1) = line(ax, px(k), py(k), LineStyle = "none", ...
         Marker = "o", MarkerSize = 7, MarkerEdgeColor = edge, ...
         MarkerFaceColor = face, Tag = "pc-special"); %#ok<AGROW>
-    h(end+1, 1) = text(ax, px(k) + dx, py(k) + dy, specials(k).Label, ...
+    h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
-        Tag = "pc-label"); %#ok<AGROW>
+        Clipping = "on", Tag = "pc-label"); %#ok<AGROW>
 end
 end

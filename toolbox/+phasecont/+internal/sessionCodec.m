@@ -148,15 +148,18 @@ classdef sessionCodec
             s.specials = sp;
         end
 
-        function writeFile(file, header, model, records, items, compress)
+        function writeFile(file, header, model, records, items, compress, app)
             % Write a session file.
             %   header   struct: Created, EngineName, EngineVersion, Platform, Matlab
             %   model    struct: Name, Source, Sha256, Evaluator
             %   records  cell of RunRecord
             %   items    k-by-2 [run branch], counted from 1; an equilibrium has branch 0
             %   compress true writes xor1 blocks where they are shorter
+            %   app      the object "app" of the file, see appendApp; none
+            %            when it has no field
             % The file is version 2 when some block is xor1 and version 1
-            % otherwise, so a reader of version 1 still reads it.
+            % otherwise, so a reader of version 1 still reads it. FILE is
+            % replaced only when the whole text is written, see replaceFile.
             arguments
                 file
                 header
@@ -164,6 +167,7 @@ classdef sessionCodec
                 records
                 items
                 compress (1,1) logical = false
+                app (1,1) struct = struct()
             end
             runs = cell(1, numel(records));
             any_coded = false;
@@ -188,15 +192,76 @@ classdef sessionCodec
                 "model", struct("name", model.Name, "source", model.Source, ...
                     "sha256", model.Sha256, "evaluator", model.Evaluator), ...
                 "runs", {runs}, "items", {list});
-            text = string(jsonencode(s, PrettyPrint = true)) + newline;
-            bytes = unicode2native(char(text), "UTF-8");
-            fid = fopen(file, "w");
-            if fid < 0
-                phasecont.internal.displayError("phasecont:session:badFile", ...
-                    "Cannot open ""%s"" for writing.", file);
+            text = [jsonencode(s, PrettyPrint = true), newline];
+            if ~isempty(fieldnames(app))
+                text = phasecont.internal.sessionCodec.withApp(text, app);
             end
-            closer = onCleanup(@() fclose(fid));
-            fwrite(fid, bytes, "uint8");
+            phasecont.internal.sessionCodec.replaceFile(file, ...
+                unicode2native(char(text), "UTF-8"));
+        end
+
+        function replaceFile(file, bytes, writer)
+            % Make BYTES the content of FILE. The bytes go to a new file in
+            % the same folder, which takes the name of FILE only when all of
+            % them are on disk, so a failed write leaves FILE as it was. A
+            % link stays a link: the file it points to is replaced. WRITER
+            % is fwrite; a test passes another. Every error is
+            % phasecont:session:badFile with the reason.
+            arguments
+                file (1,1) string
+                bytes uint8
+                writer (1,1) function_handle = @fwrite
+            end
+            import phasecont.internal.sessionCodec
+            if isfolder(file)
+                sessionCodec.cannotWrite(file, "it is a folder");
+            end
+            target = file;
+            if isSymbolicLink(file) && usejava("jvm")
+                % dir gives the absolute folder; Java does not follow cd.
+                d = dir(file);
+                if isscalar(d)
+                    link = java.io.File(fullfile(d.folder, d.name));
+                    target = string(link.getCanonicalPath());
+                end
+            end
+            if isfile(target)
+                % A file that cannot be opened for writing is not replaced.
+                [fid, why] = fopen(target, "a");
+                if fid < 0
+                    sessionCodec.cannotWrite(file, why);
+                end
+                fclose(fid);
+            end
+            [~, part] = fileparts(tempname);
+            part = fullfile(fileparts(target), part + ".tmp");
+            [fid, why] = fopen(part, "w");
+            if fid < 0
+                sessionCodec.cannotWrite(file, why);
+            end
+            try
+                count = writer(fid, bytes, "uint8");
+                closed = fclose(fid);
+                fid = -1;
+                made = dir(part);
+                if count ~= numel(bytes) || closed ~= 0 ...
+                        || ~isscalar(made) || made.bytes ~= numel(bytes)
+                    sessionCodec.cannotWrite(file, ...
+                        "not all bytes could be written; is the disk full?");
+                end
+                [moved, why] = movefile(part, target);
+                if ~moved
+                    sessionCodec.cannotWrite(file, why);
+                end
+            catch err
+                if fid > 0
+                    fclose(fid);
+                end
+                if isfile(part)
+                    delete(part);
+                end
+                rethrow(err)
+            end
         end
 
         function S = readFile(file)
@@ -205,12 +270,19 @@ classdef sessionCodec
             % (Name, Source, Sha256, Evaluator), Records (cell of RunRecord)
             % and Items (k-by-2). Every error is phasecont:session:badFile.
             file = string(file);
+            if isfolder(file)
+                phasecont.internal.displayError("phasecont:session:badFile", ...
+                    "Cannot read ""%s"": it is a folder.", file);
+            end
             if ~isfile(file)
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": no such file.", file);
             end
             try
-                fid = fopen(file, "r");
+                [fid, why] = fopen(file, "r");
+                if fid < 0
+                    error("phasecont:session:badFile", "%s", why);
+                end
                 closer = onCleanup(@() fclose(fid));
                 bytes = fread(fid, Inf, "*uint8").';
                 clear closer
@@ -225,6 +297,7 @@ classdef sessionCodec
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": the file is not valid UTF-8.", file);
             end
+            text = phasecont.internal.sessionCodec.noBom(text);
             phasecont.internal.sessionCodec.checkJsonText(text, "A session file");
             try
                 v = jsondecode(text);
@@ -250,10 +323,11 @@ classdef sessionCodec
             end
             bytes = fread(fid, Inf, "*uint8").';
             fclose(fid);
-            text = native2unicode(bytes, "UTF-8");
+            text = phasecont.internal.sessionCodec.noBom(native2unicode(bytes, "UTF-8"));
             % Take out an "app" that is there (the last member, as written
-            % below) and keep its fields that APP does not name. A JSON
-            % string holds no raw newline, so the match is not inside one.
+            % by withApp) and keep its fields that APP does not name. A
+            % JSON string holds no raw newline, so the match is not inside
+            % one.
             old = phasecont.internal.sessionCodec.readApp(file);
             at = strfind(text, [',', newline, '    "app": ']);
             if ~isempty(old) && ~isempty(at)
@@ -264,13 +338,9 @@ classdef sessionCodec
                     end
                 end
             end
-            at = find(text == '}', 1, "last");
-            head = deblank(text(1:at-1));
-            block = string(jsonencode(app, PrettyPrint = true));
-            text = [head, ',', newline, '    "app": ', char(block), newline, '}', newline];
-            fid = fopen(file, "w");
-            closer = onCleanup(@() fclose(fid));
-            fwrite(fid, unicode2native(text, "UTF-8"), "uint8");
+            text = phasecont.internal.sessionCodec.withApp(text, app);
+            phasecont.internal.sessionCodec.replaceFile(file, ...
+                unicode2native(text, "UTF-8"));
         end
 
         function app = readApp(file)
@@ -285,7 +355,8 @@ classdef sessionCodec
             bytes = fread(fid, Inf, "*uint8").';
             fclose(fid);
             try
-                v = jsondecode(native2unicode(bytes, "UTF-8"));
+                v = jsondecode(phasecont.internal.sessionCodec.noBom( ...
+                    native2unicode(bytes, "UTF-8")));
             catch
                 app = [];
                 return
@@ -294,6 +365,13 @@ classdef sessionCodec
                 app = v.app;
             else
                 app = [];
+            end
+        end
+
+        function text = noBom(text)
+            % TEXT without the byte order mark that some editors write.
+            if ~isempty(text) && text(1) == char(65279)
+                text = text(2:end);
             end
         end
 
@@ -674,6 +752,21 @@ classdef sessionCodec
     methods (Static, Access = private)
         function fail(fmt, varargin)
             phasecont.internal.displayError("phasecont:session:badFile", fmt, varargin{:});
+        end
+
+        function cannotWrite(file, why)
+            phasecont.internal.sessionCodec.fail( ...
+                "Cannot write ""%s"": %s. An earlier file of that name is unchanged.", ...
+                file, regexprep(string(why), "[.\s]+$", ""));
+        end
+
+        function text = withApp(text, app)
+            % TEXT, a session file, with the object APP as its last member.
+            text = char(text);
+            at = find(text == '}', 1, "last");
+            head = deblank(text(1:at-1));
+            block = jsonencode(app, PrettyPrint = true);
+            text = [head, ',', newline, '    "app": ', block, newline, '}', newline];
         end
 
         function tf = isText(v)

@@ -34,6 +34,10 @@ end
 if isa(source, "phasecont.Branch")
     spec = phasecont.internal.latexTable(source);
 elseif isstruct(source)
+    if isfield(source, "Series") && ~all(isfield(source, ["Columns" "Rows"]))
+        error("phasecont:latex:badInput", "The source is a figure struct. " + ...
+            "Pass the Branch itself: specialTable(br, Digits = 6).");
+    end
     spec = source;
 else
     error("phasecont:latex:badInput", ...

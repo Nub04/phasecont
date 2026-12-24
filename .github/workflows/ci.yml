@@ -581,8 +581,16 @@ jobs:
           # On macOS, a missing Metal device fails the Metal cases of
           # EnsembleTest instead of filtering them.
           PC_REQUIRE_GPU: ${{ runner.os == 'macOS' && runner.arch == 'ARM64' && 'metal' || '' }}
+          # SessionFormatTest writes the Rust session fixture again with the
+          # MATLAB writer. The step below reads that file with the Rust reader.
+          PC_REENCODED_SESSION: ${{ runner.os == 'Linux' && format('{0}/reencoded.pcsession.json', runner.temp) || '' }}
         with:
           tasks: cargo mex test package
+      - name: Read the session file that MATLAB wrote with the Rust reader
+        if: runner.os == 'Linux'
+        env:
+          PC_REENCODED_SESSION: ${{ runner.temp }}/reencoded.pcsession.json
+        run: cargo test --locked -p pc-cli --test session_ml -- --ignored the_matlab_writer_matches_the_fixture
       - name: List the symbols that the AOT libraries export
         if: failure() && runner.os != 'Windows'
         shell: bash

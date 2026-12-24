@@ -1,7 +1,7 @@
 //! A booktabs `tabular` of special points: label, type, then one column per coordinate.
 
 use crate::error::{ErrorKind, LatexError};
-use crate::escape::escape;
+use crate::escape::label;
 use crate::input::{
     Object, as_object, number_array, reject_unknown, take_array, take_digits, take_string,
 };
@@ -36,7 +36,7 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
         "r".repeat(columns.len())
     ));
     let mut header = vec!["Label".to_string(), "Type".to_string()];
-    header.extend(columns.iter().map(|c| escape(c)));
+    header.extend(columns.iter().map(|c| label(c)));
     body.push_str(&format!("{} \\\\\n\\midrule\n", header.join(" & ")));
 
     for (i, row) in rows.iter().enumerate() {
@@ -64,13 +64,13 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
                 ),
             ));
         }
-        let mut first = escape(&label);
+        let mut first = self::label(&label);
         // The row before ends with `\\`, which would read a `*` that follows it, spaces or
         // not, as its own.
         if first.trim_start().starts_with('*') {
             first.insert_str(0, "{}");
         }
-        let mut cells = vec![first, escape(&kind)];
+        let mut cells = vec![first, self::label(&kind)];
         cells.extend(values.iter().map(|v| format_tex_math(*v, digits)));
         body.push_str(&format!("{} \\\\\n", cells.join(" & ")));
     }
