@@ -2979,12 +2979,13 @@ classdef PhasePlane < handle
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
                 anchor = [c{:}];
-                [spot, side] = app.labelSpot(anchor);
+                word = "  " + app.autoLabelOf(pt);
+                [spot, side, stand] = app.labelSpot(anchor, word);
                 spot = num2cell(spot);
-                text(ax, spot{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
+                text(ax, spot{:}, word, Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
-                    HorizontalAlignment = side, VerticalAlignment = "bottom", ...
+                    HorizontalAlignment = side, VerticalAlignment = stand, ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
@@ -3955,11 +3956,13 @@ classdef PhasePlane < handle
                     Tag = "pc-auto-equilibrium", PickableParts = "none");
                 label = strtrim(regexprep(s.Type, " \(.*\)$", ""));
                 anchor = [c{:}];
-                spot = num2cell(app.labelSpot(anchor));
-                text(ax, spot{:}, "  " + label, Color = fg, ...
+                word = "  " + label;
+                [spot, side, stand] = app.labelSpot(anchor, word);
+                spot = num2cell(spot);
+                text(ax, spot{:}, word, Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
-                    HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    HorizontalAlignment = side, VerticalAlignment = stand, ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
@@ -6635,16 +6638,18 @@ classdef PhasePlane < handle
             end
         end
 
-        function [pos, side] = labelSpot(app, anchor)
-            % Where the type label of the point ANCHOR (1-by-2 or 1-by-3, in
-            % the coordinates of the axes) is put: LabelOffset pixels right
-            % of and above it in a 2D view, so that the label is clear of
-            % the selection ring and of a start dot at the same point; in a
-            % 3D view a fraction of the z range up. SIDE is the horizontal
-            % alignment. On the phase line a point close to the right edge
-            % has its label on the left, since the axes clip the text.
+        function [pos, side, stand] = labelSpot(app, anchor, word)
+            % Where the type label WORD of the point ANCHOR (1-by-2 or
+            % 1-by-3, in the coordinates of the axes) is put: LabelOffset
+            % pixels right of and above it in a 2D view, so that the label is
+            % clear of the selection ring and of a start dot at the same
+            % point; in a 3D view a fraction of the z range up. The axes clip
+            % their text, so near the right edge the label is left of the
+            % point and near the top edge under it. SIDE and STAND are the
+            % alignments.
             ax = app.Axes;
             side = "left";
+            stand = "bottom";
             if numel(anchor) == 3
                 pos = anchor + [0 0 app.LabelOffset3D * diff(ax.ZLim)];
                 return
@@ -6654,10 +6659,16 @@ classdef PhasePlane < handle
                 ip(3:4) = [400 400];
             end
             shift = app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
-            % 80 pixels hold the longest type word of one variable.
-            if app.View == "line" && (ax.XLim(2) - anchor(1)) / diff(ax.XLim) * ip(3) < 80
+            % The pixels from the point to the right edge and to the top. The
+            % box of the word has a margin of 5 pixels.
+            room = ([ax.XLim(2) ax.YLim(2)] - anchor) ./ [diff(ax.XLim) diff(ax.YLim)] .* ip(3:4);
+            if room(1) < app.LabelOffset + app.CharPixels * strlength(word) + 4 + 5
                 side = "right";
                 shift(1) = -shift(1);
+            end
+            if room(2) < app.LabelOffset + app.LabelPixels
+                stand = "top";
+                shift(2) = -shift(2);
             end
             pos = anchor + shift;
         end
@@ -6671,7 +6682,7 @@ classdef PhasePlane < handle
             end
             for h = findobj(ax, "Tag", "pc-auto-label").'
                 if numel(h.UserData) >= 2
-                    [h.Position, h.HorizontalAlignment] = app.labelSpot(h.UserData);
+                    [h.Position, h.HorizontalAlignment, h.VerticalAlignment] = app.labelSpot(h.UserData, h.String);
                 end
             end
             for h = findobj(ax, "Tag", "pc-point-name").'
@@ -6752,7 +6763,8 @@ classdef PhasePlane < handle
         function [pos, side, stand] = nameSpot(app, anchor)
             % Where the name of the point ANCHOR is put: left of and below
             % it, opposite the type label, and on the other side of the point
-            % where the left or the lower edge of the axes is too close. In a
+            % where the left or the lower edge of the axes is too close. Where
+            % the type label has gone there too, the name goes past it. In a
             % 3D view a fraction of the z range down.
             ax = app.Axes;
             side = "right";
@@ -6781,10 +6793,26 @@ classdef PhasePlane < handle
                 stand = "bottom";
             end
             pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
+            word = "";
+            for t = findobj(ax, "Tag", "pc-auto-label").'
+                if isequal(t.UserData, anchor)
+                    word = string(t.String);
+                end
+            end
+            [~, typeSide, typeStand] = app.labelSpot(anchor, word);
+            % The type label is right of its point for "left" and over it
+            % for "bottom".
+            if (side == "left") ~= (typeSide == "left") || (stand == "bottom") ~= (typeStand == "bottom")
+                return
+            end
             if side == "left" && stand == "bottom"
                 % In the lower left corner the type label is beside this
                 % spot: the name starts over the point, not right of it.
                 pos(1) = anchor(1);
+            else
+                % Past the type label: over it or under it.
+                pos(2) = anchor(2) + (2 * (stand == "bottom") - 1) ...
+                    * (app.LabelOffset + app.LabelPixels) * diff(ax.YLim) / ip(4);
             end
         end
 

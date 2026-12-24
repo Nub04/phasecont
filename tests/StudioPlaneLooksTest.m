@@ -137,6 +137,37 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             r = getpixelposition(h, true);
         end
 
+        function verifyWordsInside(testCase, p, what)
+            % Every type label and point name lies inside the axes, and the
+            % two of one point do not cross.
+            ax = p.Axes;
+            slack = 0.004 * [diff(ax.XLim), diff(ax.YLim)];
+            words = [findobj(ax, "Tag", "pc-auto-label"); findobj(ax, "Tag", "pc-point-name")];
+            testCase.assertNotEmpty(words, what);
+            for t = words.'
+                e = t.Extent;
+                said = sprintf("%s: ""%s"" at [%.3g %.3g %.3g %.3g]", what, t.String, e(1:4));
+                testCase.verifyGreaterThanOrEqual(e(1), ax.XLim(1) - slack(1), said);
+                testCase.verifyLessThanOrEqual(e(1) + e(3), ax.XLim(2) + slack(1), said);
+                testCase.verifyGreaterThanOrEqual(e(2), ax.YLim(1) - slack(2), said);
+                testCase.verifyLessThanOrEqual(e(2) + e(4), ax.YLim(2) + slack(2), said);
+            end
+            for t = findobj(ax, "Tag", "pc-auto-label").'
+                for n = findobj(ax, "Tag", "pc-point-name").'
+                    if isequal(t.UserData, n.UserData)
+                        a = t.Extent;
+                        b = n.Extent;
+                        % The word starts after two spaces, about 1 % of this axes.
+                        a(1) = a(1) + 0.01 * diff(ax.XLim);
+                        a(3) = a(3) - 0.01 * diff(ax.XLim);
+                        testCase.verifyFalse(a(1) < b(1) + b(3) && b(1) < a(1) + a(3) ...
+                            && a(2) < b(2) + b(4) && b(2) < a(2) + a(4), what + ": " + n.String ...
+                            + " crosses " + t.String);
+                    end
+                end
+            end
+        end
+
         function n = overlaps(~, labels)
             % Pairs of visible texts whose boxes cross.
             labels = labels(arrayfun(@(t) logical(t.Visible), labels));
@@ -490,6 +521,30 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             drawnow;
             testCase.verifyEqual(testCase.overlaps([names; words]), 0);
             testCase.verifyTrue(any(arrayfun(@(t) logical(t.Visible), names)));
+        end
+
+        function noTypeLabelOrPointNameReachesOutsideTheAxes(testCase)
+            [st, p] = testCase.open("par k=3, d=0.4" + newline + "x'=x*(1-x/k)-x*y/(1+x)" + newline ...
+                + "y'=-d*y+x*y/(1+x)" + newline + "init x=1,y=1" + newline + "done" + newline);
+            testCase.resize(st, 1100, 700);
+            % (0, 0), (3, 0) and (2/3, 35/27), each near an edge or a corner.
+            windows = [-0.5 3.05 -0.5 2; -0.5 4 -0.5 1.31; -0.5 3.02 -2 0.02; -0.5 3.02 -0.02 2; ...
+                -0.02 4 -2 0.02; -0.02 4 -0.02 2; -0.5 0.68 -0.5 1.31];
+            for k = 1:size(windows, 1)
+                p.setWindow(windows(k, :));
+                drawnow;
+                testCase.verifyWordsInside(p, mat2str(windows(k, :)));
+            end
+            % After a zoom with the wheel.
+            p.setWindow([-1 4 -1 2]);
+            p.zoomAt(-3, [3 0]);
+            t0 = tic;
+            while p.Window(1) == -1 && toc(t0) < 30
+                pause(0.05);
+            end
+            testCase.assertNotEqual(p.Window(1), -1);
+            drawnow;
+            testCase.verifyWordsInside(p, "zoomed");
         end
     end
 end
