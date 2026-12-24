@@ -75,11 +75,11 @@ classdef Model < handle
     end
 
     properties (Hidden, SetAccess = private)
-        % Only is the only list of the file (SPEC section 2): the names of
-        % the Output columns of a simulation, in order; empty without one.
+        % Only is the only list of the file: the names of the Output
+        % columns of a simulation, in order; empty without one.
         Only (1,:) string = strings(1,0)
         % AuxNames lists the aux quantities in the order of the aux
-        % columns of a run (SPEC section 10).
+        % columns of a run.
         AuxNames (1,:) string = strings(1,0)
     end
 

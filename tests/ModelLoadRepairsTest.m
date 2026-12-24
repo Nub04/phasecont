@@ -333,6 +333,17 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(out, "ok");
         end
 
+        function theHelpTextsNameNoSpecSection(testCase)
+            for name = ["phasecont.Model" "phasecont.scanModel" ...
+                    "phasecont.app.ModelEditor" "phasecont.Model.fromFile" ...
+                    "phasecont.app.ModelEditor.check" "phasecont.Model.Only" ...
+                    "phasecont.Model.AuxNames"]
+                text = string(help(name));
+                testCase.verifyNotEmpty(strtrim(text), name);
+                testCase.verifyFalse(contains(text, "SPEC"), name);
+            end
+        end
+
     end
 end
 
