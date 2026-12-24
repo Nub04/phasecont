@@ -114,7 +114,7 @@ arguments
     m (1,1) phasecont.Model
     x0
     p
-    tspan
+    tspan = []
     options.Backend (1,1) string = "auto"
     options.Device = []
     options.Precision (1,1) string = ""

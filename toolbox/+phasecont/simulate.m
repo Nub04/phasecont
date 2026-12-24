@@ -73,7 +73,7 @@ function tr = simulate(m, x0, tspan, options)
 arguments
     m (1,1) phasecont.Model
     x0
-    tspan
+    tspan = []
     options.Params = []
     options.RelTol = []
     options.AbsTol = []
