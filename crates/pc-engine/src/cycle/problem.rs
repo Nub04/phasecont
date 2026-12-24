@@ -166,9 +166,9 @@ pub struct CycleProblem<'a> {
     last: Vec<f64>,
     /// The (alpha, T) bits of the points whose multipliers `GATE` replaced or left out.
     pub(super) gated: std::collections::HashSet<(u64, u64)>,
-    /// Set by `crossing_ok` for `noise_bracket`: both ends of the step have an LPC test of
-    /// at most `LPC_FLOOR`.
-    flat: std::cell::Cell<bool>,
+    /// Set by `crossing_ok` for `noise_bracket`: the larger of the LPC tests at the two ends
+    /// of the step.
+    lpc_size: std::cell::Cell<f64>,
 }
 
 /// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
@@ -189,6 +189,22 @@ pub(super) const MULTIPLIER_TOL: f64 = 0.1;
 /// it this small at a true fold too, so such a step is dropped only when its multipliers
 /// show no fold either.
 pub(super) const LPC_FLOOR: f64 = 1e-6;
+
+/// As `LPC_FLOOR` for a step with a multiplier at rounding level of 1 at both ends, where
+/// the multipliers cannot tell a fold. Next to a Hopf point the test takes both signs up to
+/// 5e-5 (the Selkov model on 10 intervals).
+const LPC_FLOOR_AT_ONE: f64 = 1e-3;
+
+/// 2^-26, the square root of the rounding. Two multipliers at 1, as at a fold of cycles
+/// and next to a Hopf point, are not known better, so a multiplier this close to 1 has no
+/// side. Next to the Hopf points of the Selkov model they are off 1 by up to 5e-10.
+const UNIT_ROUNDING: f64 = 1.0 / (1_u32 << 26) as f64;
+
+/// Whether the real part `m` of a multiplier lies above 1, `None` when it is 1 to
+/// rounding.
+pub(super) fn side_of_one(m: f64) -> Option<bool> {
+    ((m - 1.0).abs() > UNIT_ROUNDING).then_some(m > 1.0)
+}
 
 /// c of the rounding floor of `periodic_orbit`: an update up to c eps |x_i| and a residual
 /// up to c eps sum_j |J_ij x_j| count as zero. On Lorenz cycles next to the Hopf point on
@@ -442,7 +458,7 @@ impl<'a> CycleProblem<'a> {
             modes: 0,
             last: Vec::new(),
             gated: std::collections::HashSet::new(),
-            flat: std::cell::Cell::new(false),
+            lpc_size: std::cell::Cell::new(0.0),
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -1210,23 +1226,39 @@ impl Problem for CycleProblem<'_> {
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         // `noise_bracket`, asked next about the same step, decides.
         if i == 0 {
-            self.flat.set(a.abs().max(b.abs()) <= LPC_FLOOR);
+            self.lpc_size.set(a.abs().max(b.abs()));
         }
         true
     }
 
     /// At a fold of cycles one real multiplier passes 1, so their number above 1 changes
-    /// by one. A step with a flat LPC test and no such change, or without multipliers, is
-    /// rounding noise.
+    /// by one. A step without such a change is rounding noise when its LPC test is flat, or
+    /// when it is small and a multiplier at both ends is 1 to rounding. So is a flat step
+    /// without multipliers.
     fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
-        let odd_above_one = |eigs: &[(f64, f64)]| {
-            nontrivial(eigs)
-                .iter()
-                .fold(false, |odd, m| odd ^ (m.1 == 0.0 && m.0 > 1.0))
+        // Whether a multiplier is 1 to rounding (a double one can split into a complex
+        // pair), and whether an odd number of real ones is above 1.
+        const AT_ONE: u8 = 1;
+        const ODD: u8 = 2;
+        let sides = |eigs: &[(f64, f64)]| {
+            nontrivial(eigs).iter().fold(0_u8, |bits, m| {
+                if (m.0 - 1.0).hypot(m.1) <= UNIT_ROUNDING {
+                    bits | AT_ONE
+                } else {
+                    bits ^ (ODD * u8::from(m.1 == 0.0 && m.0 > 1.0))
+                }
+            })
         };
-        i == 0
-            && self.flat.get()
-            && (a.is_empty() || b.is_empty() || odd_above_one(a) == odd_above_one(b))
+        if i != 0 {
+            return false;
+        }
+        let size = self.lpc_size.get();
+        if a.is_empty() || b.is_empty() {
+            return size <= LPC_FLOOR;
+        }
+        let (a, b) = (sides(a), sides(b));
+        (a ^ b) & ODD == 0
+            && (size <= LPC_FLOOR || (a & b & AT_ONE != 0 && size <= LPC_FLOOR_AT_ONE))
     }
 
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
