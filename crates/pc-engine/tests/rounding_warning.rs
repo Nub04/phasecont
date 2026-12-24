@@ -133,7 +133,8 @@ fn a_large_hopf_curve_that_stops_names_the_tolerances() {
     assert!(names_tolerances(&b), "{:?}", b.warnings);
 }
 
-/// So does a branch of cycles; its period does not count as a state.
+/// So does a branch of cycles. The equations do not use `big`: it lifts the largest value past
+/// the threshold, since a Hopf start at states that large fails before the first point.
 #[test]
 fn a_large_cycle_branch_that_stops_names_the_tolerances() {
     let s = 1e4;
