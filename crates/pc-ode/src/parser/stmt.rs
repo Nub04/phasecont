@@ -1985,24 +1985,25 @@ impl StmtParser<'_> {
     }
 
     /// True when the current token starts an entry that XPPAUT reads and this
-    /// reader does not, so it is not dropped. XPPAUT cuts the line at blanks
-    /// and commas, takes a key that starts with an option's name as that
-    /// option, and reads what follows the first `=`: `total:=2` sets `total`.
-    /// It reads `name[1]` as `name1`.
+    /// reader does not, so it is not dropped: `total:=2` sets `total` there.
+    /// XPPAUT reads `name[1]` as `name1`.
     fn refused_option(&self) -> bool {
-        let Some(key) = self.key_at(0) else {
-            return false;
-        };
-        if self.at_option() {
-            return false;
-        }
-        let rest = &self.text[self.span_at(0).start()..];
-        let word = rest.split([' ', '\t', ',', '\n', '\r']).next();
-        *self.kind(1) == TokenKind::LBracket
-            || is_known_option(&key)
-                && word
-                    .and_then(|w| w.split_once('='))
-                    .is_some_and(|(_, value)| !value.is_empty())
+        matches!(self.kind(0), TokenKind::Name)
+            && !self.at_option()
+            && (*self.kind(1) == TokenKind::LBracket || self.sets_option(0))
+    }
+
+    /// True when the word at token `k` sets an option in XPPAUT 8.5.2, which
+    /// cuts an `@` line at blanks and commas and not at tabs: a key that
+    /// starts with an option's name is that option, and what follows the
+    /// first `=` is its value.
+    fn sets_option(&self, k: usize) -> bool {
+        let rest = &self.text[self.span_at(k).start()..];
+        let word = rest.split([' ', ',', '\n', '\r']).next();
+        self.key_at(k).is_some_and(|key| is_known_option(&key))
+            && word
+                .and_then(|w| w.split_once('='))
+                .is_some_and(|(_, value)| !value.is_empty())
     }
 
     /// ODE0020 for a [`refused_option`](Self::refused_option), and skips to
@@ -2010,11 +2011,18 @@ impl StmtParser<'_> {
     fn refuse_option(&mut self) {
         // The lexer has reported a stray character.
         if *self.kind(1) != TokenKind::Unknown {
-            let message = format!(
-                "expected `=` after option `{}`, found {}",
-                self.quote(self.span_at(0)),
-                self.describe(1)
-            );
+            let name = self.quote(self.span_at(0));
+            let message = if *self.kind(1) == TokenKind::Eq {
+                format!(
+                    "XPPAUT 8.5.2 reads a value for `{name}` here that PhaseCont cannot; write \
+                     it as `{name}=value` with no tab"
+                )
+            } else {
+                format!(
+                    "expected `=` after option `{name}`, found {}",
+                    self.describe(1)
+                )
+            };
             self.report(MALFORMED_STATEMENT, self.point_at(1), message, None);
         }
         let mut end = self.span_at(0).end();
@@ -2038,7 +2046,8 @@ impl StmtParser<'_> {
         named(0)
             && !ends_line(self.kind(2))
             && *self.kind(2) != TokenKind::Comma
-            && !(named(2) && self.text.as_bytes()[..self.span_at(2).start()].ends_with(b" "))
+            && !(self.text.as_bytes()[..self.span_at(2).start()].ends_with(b" ")
+                && (named(2) || self.sets_option(2)))
     }
 
     /// Drops the text of an `@` line from the current token to the next

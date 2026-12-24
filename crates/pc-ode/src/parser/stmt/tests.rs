@@ -2089,3 +2089,50 @@ fn a_name_with_no_value_does_not_take_the_next_option() {
         assert!(!codes(text).contains(&DROPPED_ENTRY), "{text:?}");
     }
 }
+
+#[test]
+fn a_word_with_a_tab_that_xppaut_reads_is_not_dropped() {
+    // XPPAUT 8.5.2 cuts an `@` line at blanks and commas, not at tabs, so
+    // each of these words sets an option there (measured 2026-12-24).
+    for text in [
+        "@ total\tdt=.5",
+        "@ dt+\t.5=junk",
+        "@ total\t2=:dt",
+        "@ dt=\t,total=2",
+        "@ dt= total!=2",
+        "@ total= dt:=.5",
+    ] {
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().any(|d| d.severity == Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+    // Words that set nothing there are dropped as before.
+    for text in [
+        "@ total\t2",
+        "@ total\t",
+        "@ nosuch\ttotal",
+        "@ tota\tdt=.5",
+    ] {
+        let codes = codes(text);
+        assert!(codes.contains(&DROPPED_ENTRY), "{text:?}: {codes:?}");
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().all(|d| d.severity != Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_option_with_an_equals_says_what_to_write() {
+    let d = parse_all("@ dt=\t,total=2").1;
+    let message = &d
+        .iter()
+        .find(|d| d.code == MALFORMED_STATEMENT)
+        .expect("refused")
+        .message;
+    assert!(message.contains("`dt=value`"), "{message}");
+    assert!(!message.contains("expected `=`"), "{message}");
+}
