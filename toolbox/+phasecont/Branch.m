@@ -524,6 +524,16 @@ classdef Branch < handle
             if ~br.hasModel()
                 n = br.stateCount();
                 names = strings(0, 1);
+                if ~(isempty(var) || (isnumeric(var) && isscalar(var) ...
+                        && any(var == 1:n)))
+                    if n == 0
+                        error("phasecont:model:unknownVariable", ...
+                            "There is no variable to choose: the result holds no model and no points.");
+                    end
+                    error("phasecont:model:unknownVariable", ...
+                        "The model was deleted, so the names of its variables are not known. " ...
+                        + "Give Var as a number from 1 to %d.", n);
+                end
             else
                 names = br.Model.Variables;
                 n = numel(names);
