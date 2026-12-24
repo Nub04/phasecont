@@ -171,8 +171,9 @@ pub fn continue_cycle(
         e => e,
     };
     let mut early = Vec::new();
+    let mut onset = None;
     let (mut p, x0, tangent, run_opts) =
-        first_orbit(model, start, opts, cancel, &mut early).map_err(advise)?;
+        first_orbit(model, start, opts, cancel, &mut early, &mut onset).map_err(advise)?;
     p.inner.adapt_every = opts.mesh_adapt;
     p.inner.set_modes(ENDS_AT_ZERO | GATE);
     let (k, s) = (p.k, p.s);
@@ -213,13 +214,18 @@ pub fn continue_cycle(
     }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
+    if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
+        branch
+            .warnings
+            .extend(onset_warning(model, h, opts, cancel, first));
+    }
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, params, &[free], &[0], opts);
     Ok(branch)
 }
 
 /// The problem of a cycle run, its first orbit, the tangent there when the start gives one,
-/// and the options of the run.
+/// and the options of the run. A start from a Hopf point fills `onset`.
 #[allow(clippy::type_complexity)]
 fn first_orbit<'a>(
     model: &'a mut dyn ModelEval,
@@ -227,6 +233,7 @@ fn first_orbit<'a>(
     opts: &Options,
     cancel: &AtomicBool,
     early: &mut Vec<String>,
+    onset: &mut Option<Onset>,
 ) -> Result<
     (
         Scaled<CycleProblem<'a>>,
@@ -247,7 +254,8 @@ fn first_orbit<'a>(
             (p, x0, None, opts.clone())
         }
         CycleStart::Hopf(h) => {
-            let (p, x0, t0) = hopf_start(model, h, opts, cancel, early)?;
+            let ((p, x0, t0), first) = hopf_start(model, h, opts, cancel, early)?;
+            *onset = Some(first);
             let what = "a Hopf point; the branch leaves it with growing amplitude";
             (p, x0, Some(t0), switched(opts, what, early))
         }
@@ -363,7 +371,7 @@ fn hopf_start<'a>(
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
-) -> Result<Start<CycleProblem<'a>>, EngineError> {
+) -> Result<(Start<CycleProblem<'a>>, Onset), EngineError> {
     let n = model.n();
     let len = check_dims(model, h.free, &h.params, h.ntst, h.ncol)?;
     if h.u0.len() != n {
@@ -438,10 +446,140 @@ fn hopf_start<'a>(
     x0.push(period);
     x0.push(h.params[h.free]);
     p.scale(&mut x0);
-    branch_off(p, &x0, &dir, opts, cancel, |q, eps| {
+    let (p, x, t) = branch_off(p, &x0, &dir, opts, cancel, |q, eps| {
         q.set_reference(&guess(eps)?);
         Ok(())
-    })
+    })?;
+    let last = x.len() - 1;
+    let eps = (dir.iter().zip(&x).zip(&x0))
+        .map(|((d, a), b)| d * (a - b))
+        .sum();
+    let along: f64 = dir.iter().zip(&t).map(|(d, v)| d * v).sum();
+    let onset = Onset {
+        eps,
+        shift: x[last] - x0[last],
+        slope: t[last] / along,
+    };
+    Ok(((p, x, t), onset))
+}
+
+/// Where the first orbit off a Hopf point lies on its branch.
+#[derive(Clone, Copy)]
+struct Onset {
+    /// Its amplitude: the component along the unit Hopf eigenvector, in scaled unknowns.
+    eps: f64,
+    /// Its alpha minus the alpha of the Hopf point.
+    shift: f64,
+    /// d alpha / d eps there.
+    slope: f64,
+}
+
+impl Onset {
+    /// How far the orbit is from the law alpha = alpha_H + c eps^2 of the small cycles, which
+    /// makes eps slope / 2 the shift: the difference of the two as a part of the larger one.
+    /// With the next term, d eps^4, it is 1/2 or more once the branch has turned. Shifts up to
+    /// `noise` say nothing and count as 0.
+    fn off_law(&self, noise: f64) -> f64 {
+        let law = 0.5 * self.eps * self.slope;
+        let size = self.shift.abs().max(law.abs());
+        if size > noise {
+            (self.shift - law).abs() / size
+        } else {
+            0.0
+        }
+    }
+}
+
+/// [`Onset::off_law`] above which the branch may have turned before the first orbit. The
+/// smaller orbits that are then solved decide.
+const MAY_TURN: f64 = 0.4;
+
+/// [`Onset::off_law`] up to which no turn lies between the Hopf point and the orbit.
+const ON_LAW: f64 = 0.1;
+
+/// Most smaller orbits that are solved to see what lies before the first one.
+const PROBES: usize = 10;
+
+/// Says what the branch leaves out before its first orbit. That orbit has the amplitude
+/// `Options::h0` in the units of the states, so for a model in small units it can lie beyond
+/// a fold of the branch, or outside the bounds while the Hopf point lies inside.
+///
+/// Smaller orbits are solved only when the first one gives a reason. The run is over then, so
+/// no number of it depends on them.
+fn onset_warning(
+    model: &mut dyn ModelEval,
+    h: &HopfStart,
+    opts: &Options,
+    cancel: &AtomicBool,
+    first: Onset,
+) -> Option<String> {
+    let at = h.params[h.free];
+    let (lo, hi) = opts.bounds;
+    let room = |o: Onset| if o.shift < 0.0 { at - lo } else { hi - at };
+    let outside = |o: Onset| o.shift.abs() > room(o);
+    // A Hopf point on or outside a bound leaves no room that another H0 could use.
+    if !(lo..=hi).contains(&at) || room(first) <= 0.0 {
+        return None;
+    }
+    let noise = 1e3 * opts.tol_x * (1.0 + at.abs());
+    let lost = outside(first);
+    if !lost && first.off_law(noise) <= MAY_TURN {
+        return None;
+    }
+    let mut turned = false;
+    let mut advice = "give a smaller H0".to_string();
+    let mut o = first;
+    for _ in 0..PROBES {
+        // The law puts an orbit outside the bounds at a quarter of the room.
+        let part = if outside(o) {
+            0.25 * room(o) / o.shift.abs()
+        } else {
+            0.0
+        };
+        let cut = if part > 0.0 {
+            part.sqrt().min(0.5)
+        } else {
+            0.5
+        };
+        let probe = Options {
+            h0: cut * o.eps,
+            ..opts.clone()
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match hopf_start(model, h, &probe, cancel, &mut Vec::new()) {
+            Ok((_, smaller)) => o = smaller,
+            Err(_) => break,
+        }
+        turned |= o.slope * first.slope < 0.0 && (o.eps * o.slope).abs() > noise;
+        if !outside(o) && o.off_law(noise) <= ON_LAW {
+            advice += &format!(", such as {}", one_digit(o.eps));
+            break;
+        }
+    }
+    // Four digits: the projection that gives the amplitude rounds in the last ones.
+    let h0: f64 = format!("{:.3e}", first.eps).parse().unwrap_or(first.eps);
+    if lost {
+        Some(format!(
+            "the first cycle has the amplitude H0 = {h0:e} and lies outside Bounds, although \
+             the Hopf point lies inside: {advice}"
+        ))
+    } else if turned {
+        Some(format!(
+            "the branch turns between the Hopf point and the first cycle, whose amplitude is \
+             H0 = {h0:e}, so the LPC there is missing: {advice}"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The positive number `v` cut to one digit, such as 3e-4.
+fn one_digit(v: f64) -> String {
+    let text = format!("{v:e}");
+    let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    format!("{}e{exponent}", &digits[..1])
 }
 
 /// The first orbit on the period-doubled branch and the tangent there, in scaled unknowns.

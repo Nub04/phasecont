@@ -215,7 +215,9 @@ function br = continuation(m, start, options)
 %     Bounds     [lo hi], the run stops outside them; one side may be -Inf
 %                or Inf, which leaves it open; on a curve
 %                they bound the second free parameter
-%     H0 Hmin Hmax   first, smallest and largest step length
+%     H0 Hmin Hmax   first, smallest and largest step length; H0 is also
+%                the size of the first cycle of a run from an H point of an
+%                ODE, in the units of the states
 %     TolX TolF  Newton tolerances on the step and the residual
 %     MaxNewton  most Newton iterations per step; the first point of an
 %                equilibrium run takes up to 50 unless MaxNewton is given
