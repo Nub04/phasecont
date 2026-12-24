@@ -709,10 +709,10 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             names = findobj(p.Axes, "Tag", "pc-point-name");
             at = arrayfun(@(h) isequal(h.UserData, [0 0]), names);
             testCase.assertEqual(nnz(at), 1);
-            name = names(at).Extent;
+            name = extentOf(names(at));
             labels = findobj(p.Axes, "Tag", "pc-auto-label");
             at = arrayfun(@(h) isequal(h.UserData, [0 0]), labels);
-            type = labels(at).Extent;
+            type = extentOf(labels(at));
             % The type label starts with two spaces, about 1 % of this axes.
             start = type(1) + 0.01 * diff(p.Axes.XLim);
             apart = name(1) + name(3) <= start || name(2) >= type(2) + type(4) ...
@@ -753,6 +753,18 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.verifyEqual(limits(), [0 2]);
         end
     end
+end
+
+function e = extentOf(h)
+% The extent of a text. A hidden uiaxes measures its texts late and gives
+% [0 0 1 1] until then.
+start = tic;
+e = h.Extent;
+while isequal(e, [0 0 1 1]) && toc(start) < 30
+    pause(0.1);
+    drawnow;
+    e = h.Extent;
+end
 end
 
 function tf = isDescendant(obj, ancestor)
