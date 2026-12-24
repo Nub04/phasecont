@@ -447,10 +447,23 @@ impl<'a> HomProblem<'a> {
         Ok(a)
     }
 
-    /// The bases L_s and L_u at x, rotated against the reference bases.
+    /// The bases L_s and L_u at x, rotated against the reference bases. They span the
+    /// invariant subspaces of the n_s eigenvalues of A with the smallest real parts and of
+    /// the rest, also past a point where one of them has changed sign, where ZES or ZEU is
+    /// located.
     fn bases(&mut self, x: &[f64]) -> Result<BasisPair, EngineError> {
         let (n, ns) = (self.n, self.ns);
-        let a = self.saddle_jacobian(x)?;
+        let mut a = self.saddle_jacobian(x)?;
+        if let Ok(lam) = eigenvalues(&a, n)
+            && lam.iter().filter(|l| l.0 < 0.0).count() != ns
+        {
+            let lam = ascending(&lam);
+            let (below, above) = (lam[ns - 1].0, lam[ns].0);
+            if below < above {
+                let shift = 0.5 * (below + above);
+                a.iter_mut().step_by(n + 1).for_each(|d| *d -= shift);
+            }
+        }
         Ok(self.tracker.bases(BasisOf::Transpose, &a, n, ns)?)
     }
 

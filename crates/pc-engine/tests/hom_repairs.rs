@@ -1,15 +1,22 @@
-//! A homoclinic run whose start mesh does not resolve its orbit.
+//! Homoclinic runs: a start mesh that does not resolve the orbit, and an eigenvalue of the
+//! saddle that passes zero.
 
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
 mod common;
 
-use common::load_in;
+use common::{load_in, plane_orbit};
 use pc_engine::{
-    Branch, Evaluator, HomStart, HomStartKind, ModelEval, Options, build, continue_hom_curve,
+    Branch, Evaluator, HomStart, HomStartKind, ModelEval, Options, StopReason, build,
+    continue_hom_curve,
 };
 use std::sync::atomic::AtomicBool;
+
+fn model_of(dir: &str, name: &str) -> Box<dyn ModelEval> {
+    let (model, info) = load_in(dir, name);
+    build(&model, &info, Evaluator::Jit).unwrap()
+}
 
 fn model(name: &str) -> Box<dyn ModelEval> {
     let (model, info) = load_in("tests/models-cycles", name);
@@ -73,6 +80,52 @@ fn a_hom_start_adapts_its_mesh_to_the_orbit() {
         assert!(
             checked >= 2,
             "T = {period}: {checked} points near the start"
+        );
+    }
+}
+fn labels(b: &Branch, label: &str) -> Vec<f64> {
+    b.specials
+        .iter()
+        .filter(|s| s.label == label)
+        .map(|s| s.point.alpha)
+        .collect()
+}
+
+/// Sandstede's loop in the plane z = 0 while the eigenvalue c of the z direction passes 0:
+/// ZES from below and ZEU from above are reported, then the run ends with the counts.
+#[test]
+fn a_hom_run_labels_a_zero_eigenvalue_of_the_saddle() {
+    for (c0, direction, label) in [(-0.5, 1.0, "ZES"), (0.5, -1.0, "ZEU")] {
+        let mut m = model_of("tests/models", "sandstede");
+        let start = HomStart {
+            kind: HomStartKind::Orbit,
+            free: [4, 2],
+            params: vec![-0.25, 1.0, c0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            orbit: plane_orbit(-0.25, 1.0, 20.0, 60, 4, 1),
+            period: 20.0,
+            mesh: None,
+            ntst: 60,
+            ncol: 4,
+            inclination_flips: false,
+        };
+        let opts = Options {
+            direction,
+            max_newton: 15,
+            hmax: 0.05,
+            bounds: (-0.6, 0.6),
+            ..Options::default()
+        };
+        let b = hom_run(m.as_mut(), start, &opts);
+        let at = labels(&b, label);
+        assert!(
+            at.len() == 1 && at[0].abs() < 1e-6,
+            "{label}: {at:?}, stop {:?}",
+            b.stop
+        );
+        assert!(
+            matches!(&b.stop, StopReason::Error(e) if e.to_string().contains("the saddle changed")),
+            "{:?}",
+            b.stop
         );
     }
 }
