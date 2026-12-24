@@ -108,10 +108,23 @@ pub enum HopfZero {
     NoPair,
 }
 
+/// Scaled sums up to this count as a tie for the smallest one, and among them a conjugate
+/// pair off the real axis is the critical pair.
+const TIE: f64 = 1e-8;
+
+/// Whether `a` and `b` are a conjugate pair off the real axis.
+pub(crate) fn conjugate_pair(a: (f64, f64), b: (f64, f64)) -> bool {
+    let tol = 1e-8 * 1.0_f64.max(a.0.hypot(a.1));
+    (a.0 - b.0).abs() <= tol && (a.1 + b.1).abs() <= tol && a.1.abs() > tol
+}
+
 /// The pair (i, j) of eigenvalues with the smallest `|l_i + l_j| / max(1, |l_i| + |l_j|)`,
-/// the pair `psi_H` is closest to zero for. `None` for fewer than two eigenvalues.
+/// the pair `psi_H` is closest to zero for. Where sums of several pairs are at most `TIE`, a
+/// conjugate pair off the real axis goes first, the smallest such one. `None` for fewer than
+/// two eigenvalues.
 pub(crate) fn critical_pair(eigs: &[(f64, f64)]) -> Option<(usize, usize)> {
     let mut best: Option<(f64, usize, usize)> = None;
+    let mut hopf: Option<(f64, usize, usize)> = None;
     for i in 0..eigs.len() {
         for j in i + 1..eigs.len() {
             let (a, b) = (eigs[i], eigs[j]);
@@ -119,9 +132,12 @@ pub(crate) fn critical_pair(eigs: &[(f64, f64)]) -> Option<(usize, usize)> {
             if best.is_none_or(|(m, _, _)| s < m) {
                 best = Some((s, i, j));
             }
+            if s <= TIE && hopf.is_none_or(|(m, _, _)| s < m) && conjugate_pair(a, b) {
+                hopf = Some((s, i, j));
+            }
         }
     }
-    best.map(|(_, i, j)| (i, j))
+    hopf.or(best).map(|(_, i, j)| (i, j))
 }
 
 /// Decides what a zero of `psi_H` at a point with these eigenvalues is. Takes the
@@ -132,9 +148,7 @@ pub fn classify_h_zero(eigs: &[(f64, f64)]) -> HopfZero {
     let Some((i, j)) = critical_pair(eigs) else {
         return HopfZero::NoPair;
     };
-    let (a, b) = (eigs[i], eigs[j]);
-    let tol = 1e-8 * 1.0_f64.max(a.0.hypot(a.1));
-    if (a.0 - b.0).abs() <= tol && (a.1 + b.1).abs() <= tol && a.1.abs() > tol {
+    if conjugate_pair(eigs[i], eigs[j]) {
         HopfZero::Hopf
     } else {
         HopfZero::NeutralSaddle
