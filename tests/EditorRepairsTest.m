@@ -85,7 +85,8 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 ["dx/dt = ay", "dy/dt = -x"], "a = 1", "write a*y"
                 "x' = ay", "a = 1" , "`ay` is not declared"
                 "x' = x^2 - ax", "a = 1", "write a*x"
-                "x' = heaviside(x - 1) - x", "", "If you mean a product, write heaviside*(...)."
+                "x' = ramp(x - 1) - x", "", "If you mean a product, write ramp*(...)."
+                "x' = heaviside(x - 1) - x", "", "the step function is `heav`"
                 "x' = sech(x - 1)", "", "If you mean a product, write sech*(...)."
                 "x' = e^(-x)", "", "exp("
                 "x' = e^x", "", "exp("
@@ -131,7 +132,7 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 "d2x/dt2 = -x", "", "two equations: x' = v and v' = ..."
                 ["x' = -x"; "x = 1"], "", "x(0) = 1"
                 ["x' = -a*x"; "with a = 1"], "", "Parameters box"
-                "x' = arctan(x)", "", "atan("
+                "x' = arctan(x)", "", "the inverse tangent is `atan`"
                 "x' = arcsin(x)", "", "asin("
                 "x' = arccos(x)", "", "acos("
                 });
