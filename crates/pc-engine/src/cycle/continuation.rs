@@ -658,20 +658,7 @@ pub(crate) fn floquet_warning_for(branch: &mut Branch, trivial: usize, jumps: u8
         let why = if jumps != 0 {
             jump_reason(jumps)
         } else {
-            let (lo, hi) = branch
-                .points
-                .iter()
-                .filter_map(|p| p.u.last())
-                .fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
-                    (lo.min(t), hi.max(t))
-                });
-            let grew = if period && hi >= 4.0 * lo {
-                "; the period grew fourfold or more along the branch, as near a homoclinic \
-                 orbit, where a finer mesh may not help"
-            } else {
-                ""
-            };
-            format!("the mesh is too coarse, increase NTST or NCOL{grew}")
+            mesh_reason(branch, period)
         };
         branch.warnings.push(format!(
             "{count} of {total} points have no {what} within {TRIVIAL_TOL:e} of 1 (largest \
@@ -688,6 +675,25 @@ fn jump_reason(jumps: u8) -> String {
          NCOL",
         jumps::names(jumps)
     )
+}
+
+/// Why the multipliers of a smooth model may be wrong on `branch`, and what helps. `period`
+/// says that the last value of a point is the period of its orbit.
+fn mesh_reason(branch: &Branch, period: bool) -> String {
+    let (lo, hi) = branch
+        .points
+        .iter()
+        .filter_map(|p| p.u.last())
+        .fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
+            (lo.min(t), hi.max(t))
+        });
+    let grew = if period && hi >= 4.0 * lo {
+        "; the period grew fourfold or more along the branch, as near a homoclinic orbit, where a \
+         finer mesh may not help"
+    } else {
+        ""
+    };
+    format!("the mesh is too coarse, increase NTST or NCOL{grew}")
 }
 
 /// [`floquet_warning_for`] without jumps and without periods.
@@ -735,11 +741,12 @@ fn gate_warnings(branch: &mut Branch, gated: &HashSet<(u64, u64)>, planar: bool,
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
              multipliers (no trivial Floquet multiplier within {MULTIPLIER_TOL} of 1)"
         );
-        branch.warnings.push(if jumps == 0 {
-            format!("{head}, as near a homoclinic orbit or on a mesh that is too coarse; {what}")
+        let why = if jumps == 0 {
+            mesh_reason(branch, true)
         } else {
-            format!("{head}; {what}; {}", jump_reason(jumps))
-        });
+            jump_reason(jumps)
+        };
+        branch.warnings.push(format!("{head}; {what}; {why}"));
     }
     if !planar {
         return;
