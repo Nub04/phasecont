@@ -198,11 +198,12 @@ classdef SliderStrip < handle
                     r = [v / 100, 2 * v];
                 end
             elseif startsWith(code, "p:")
-                % A parameter keeps its sign: from 0 to twice the value.
+                % From 0 to twice a positive value. A negative one goes past
+                % 0, where a normal form bifurcates.
                 if v > 0
                     r = [0, 2 * v];
                 elseif v < 0
-                    r = [2 * v, 0];
+                    r = [2 * v, -v];
                 else
                     r = [-1 1];
                 end

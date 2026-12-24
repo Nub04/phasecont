@@ -150,5 +150,14 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(step, 20 / 2000 * 1.5);
         end
 
+        % ---- the range of a slider of a negative parameter ----
+
+        function theSliderOfANegativeParameterReachesPastZero(testCase)
+            [~, st] = testCase.shown("par a=-3" + newline + "x'=a*x" + newline + "y'=-y" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, -6);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 3);
+        end
+
     end
 end
