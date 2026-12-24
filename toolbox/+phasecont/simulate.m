@@ -28,6 +28,9 @@ function tr = simulate(m, x0, tspan, options)
 %     Thin      tolerance tol with 0 < tol < 1 that keeps fewer rows;
 %               empty keeps every row (default). See below.
 %
+%   MaxStep is not an option: Hmax is the largest step length, MaxSteps the
+%   number of steps.
+%
 %   TR = phasecont.simulate(M, X0, [0 500], Thin = 1e-3) keeps a row only
 %   when the rows around it cannot stand in for it: a row is dropped when
 %   linear interpolation in t between the kept rows on each side gives
@@ -77,8 +80,15 @@ arguments
     options.MaxSteps = []
     options.Hmax = []
     options.Thin = []
+    options.MaxStep = []
 end
 import phasecont.internal.num2json
+
+% Declared so that MaxStep is not read as a shortened MaxSteps.
+if ~isempty(options.MaxStep)
+    error("phasecont:model:badOption", ...
+        "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
+end
 
 if m.IsMap
     % SPEC 8u: TSPAN first, then the options that do not apply to a map.

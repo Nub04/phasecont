@@ -66,7 +66,7 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 stepped over, as in phasecont.simulate
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
-%                 Status "maxSteps"
+%                 Status "maxSteps". MaxStep is not an option
 %     Bounds      positive; a trajectory stops with Status "bounds" when a
 %                 state passes this size in absolute value. Inf turns the test
 %                 off (default)
@@ -126,11 +126,22 @@ arguments
     options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
+    options.MaxStep = []
 end
 import phasecont.internal.num2json
 
 n = numel(m.Variables);
 np = numel(m.Parameters);
+
+if ~isempty(options.MaxStep)
+    error("phasecont:ensemble:badOption", ...
+        "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
+end
+if isempty(tspan)
+    error("phasecont:ensemble:badOption", ...
+        "TSPAN is missing: ensemble(M, X0, P, TSPAN, ...) takes the parameters " ...
+        + "before the time span. Give [] for P to keep the values of the model.");
+end
 
 % Required choices first, so a missing one is reported before anything else.
 precision = lower(options.Precision);
