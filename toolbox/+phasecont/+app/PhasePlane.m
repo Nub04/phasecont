@@ -75,8 +75,8 @@ classdef PhasePlane < handle
     % up to twice the start window, and equilibria of a box ten times as
     % wide when the window stays at most five times as long. A run settles
     % when its extent is at most twice the extent without its last quarter
-    % of the time. An axis on which everything lies inside a tenth of it
-    % narrows to that. Reset gives this window.
+    % of the time. An axis on which everything, zero counted, lies inside a
+    % tenth of it narrows to that. Reset gives this window.
     % An edit of initial values only makes the opening run again from the
     % new values; Reset then gives this window only while it holds the new
     % start. The first click on the 3D tab fits the z range in the same way.
@@ -458,7 +458,8 @@ classdef PhasePlane < handle
         % The opening window holds equilibria of the wider search when it is
         % then at most this many times as long.
         EquilibriumReach = 5
-        % An axis on which everything lies inside this part of it narrows.
+        % An axis on which everything, zero counted, lies inside this part of
+        % it narrows.
         NarrowFraction = 0.1
         % Starts per axis of the button Fill.
         FillStarts = 4
@@ -3023,12 +3024,13 @@ classdef PhasePlane < handle
                         Tag = "pc-auto-equilibrium", PickableParts = "none");
                 end
                 anchor = [c{:}];
-                [spot, side] = app.labelSpot(anchor);
+                word = "  " + app.autoLabelOf(pt);
+                [spot, side, stand] = app.labelSpot(anchor, word);
                 spot = num2cell(spot);
-                text(ax, spot{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
+                text(ax, spot{:}, word, Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
-                    HorizontalAlignment = side, VerticalAlignment = "bottom", ...
+                    HorizontalAlignment = side, VerticalAlignment = stand, ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
@@ -3083,7 +3085,11 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", pt.U(:).'), ", ");
+            % As in the list, a coordinate at rounding level of the window
+            % shows as 0.
+            u = pt.U(:).';
+            u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
         end
 
         function drawSelection(app)
@@ -3999,11 +4005,13 @@ classdef PhasePlane < handle
                     Tag = "pc-auto-equilibrium", PickableParts = "none");
                 label = strtrim(regexprep(s.Type, " \(.*\)$", ""));
                 anchor = [c{:}];
-                spot = num2cell(app.labelSpot(anchor));
-                text(ax, spot{:}, "  " + label, Color = fg, ...
+                word = "  " + label;
+                [spot, side, stand] = app.labelSpot(anchor, word);
+                spot = num2cell(spot);
+                text(ax, spot{:}, word, Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
-                    HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
+                    HorizontalAlignment = side, VerticalAlignment = stand, ...
                     Clipping = "on", Tag = "pc-auto-label", PickableParts = "none", ...
                     HitTest = "off");
             end
@@ -5659,8 +5667,8 @@ classdef PhasePlane < handle
             % most RunReach times as long. Equilibria of a box WideFactor
             % times as wide are held too when the window then is at most
             % EquilibriumReach times as long. An axis on which everything
-            % lies inside NarrowFraction of it narrows to that. A window that
-            % the model sets stays.
+            % lies inside NarrowFraction of it, zero counted, narrows to that.
+            % A window that the model sets stays.
             o = app.Model.Options;
             none = strings(0, 1);
             if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, "xlo", "xhi", none)) ...
@@ -6208,13 +6216,19 @@ classdef PhasePlane < handle
                 end
             end
             text = "";
+            one = "equilibrium";
+            many = "equilibria";
+            if app.Model.IsMap
+                one = "fixed point";
+                many = "fixed points";
+            end
             if isempty(pt) && numel(found) > 1
-                text = sprintf("There is no equilibrium in the window, and the box ten times as large holds %d equilibria. Widen the window, pick one in the Points list, then press Diagram.", numel(found));
+                text = sprintf("There is no %s in the window, and the box ten times as large holds %d %s. Widen the window, pick one in the Points list, then press Diagram.", one, numel(found), many);
             elseif isempty(pt) && isempty(app.AutoEquilibria)
-                text = "There is no equilibrium in the window to start the diagram from. " ...
+                text = "There is no " + one + " in the window to start the diagram from. " ...
                     + "Press Fit or widen the window, then press Diagram.";
             elseif isempty(pt)
-                text = "Pick the equilibrium to start from in the Points list, then press Diagram.";
+                text = "Pick the " + one + " to start from in the Points list, then press Diagram.";
             elseif value < bounds(1) || value > bounds(2)
                 text = sprintf("%s = %.6g is outside the range from %.6g to %.6g. Widen the range, then press Diagram.", ...
                     name, value, bounds);
@@ -6681,16 +6695,18 @@ classdef PhasePlane < handle
             end
         end
 
-        function [pos, side] = labelSpot(app, anchor)
-            % Where the type label of the point ANCHOR (1-by-2 or 1-by-3, in
-            % the coordinates of the axes) is put: LabelOffset pixels right
-            % of and above it in a 2D view, so that the label is clear of
-            % the selection ring and of a start dot at the same point; in a
-            % 3D view a fraction of the z range up. SIDE is the horizontal
-            % alignment. On the phase line a point close to the right edge
-            % has its label on the left, since the axes clip the text.
+        function [pos, side, stand] = labelSpot(app, anchor, word)
+            % Where the type label WORD of the point ANCHOR (1-by-2 or
+            % 1-by-3, in the coordinates of the axes) is put: LabelOffset
+            % pixels right of and above it in a 2D view, so that the label is
+            % clear of the selection ring and of a start dot at the same
+            % point; in a 3D view a fraction of the z range up. The axes clip
+            % their text, so near the right edge the label is left of the
+            % point and near the top edge under it. SIDE and STAND are the
+            % alignments.
             ax = app.Axes;
             side = "left";
+            stand = "bottom";
             if numel(anchor) == 3
                 pos = anchor + [0 0 app.LabelOffset3D * diff(ax.ZLim)];
                 return
@@ -6700,10 +6716,16 @@ classdef PhasePlane < handle
                 ip(3:4) = [400 400];
             end
             shift = app.LabelOffset * [diff(ax.XLim) diff(ax.YLim)] ./ ip(3:4);
-            % 80 pixels hold the longest type word of one variable.
-            if app.View == "line" && (ax.XLim(2) - anchor(1)) / diff(ax.XLim) * ip(3) < 80
+            % The pixels from the point to the right edge and to the top. The
+            % box of the word has a margin of 5 pixels.
+            room = ([ax.XLim(2) ax.YLim(2)] - anchor) ./ [diff(ax.XLim) diff(ax.YLim)] .* ip(3:4);
+            if room(1) < app.LabelOffset + app.CharPixels * strlength(word) + 4 + 5
                 side = "right";
                 shift(1) = -shift(1);
+            end
+            if room(2) < app.LabelOffset + app.LabelPixels
+                stand = "top";
+                shift(2) = -shift(2);
             end
             pos = anchor + shift;
         end
@@ -6717,7 +6739,7 @@ classdef PhasePlane < handle
             end
             for h = findobj(ax, "Tag", "pc-auto-label").'
                 if numel(h.UserData) >= 2
-                    [h.Position, h.HorizontalAlignment] = app.labelSpot(h.UserData);
+                    [h.Position, h.HorizontalAlignment, h.VerticalAlignment] = app.labelSpot(h.UserData, h.String);
                 end
             end
             for h = findobj(ax, "Tag", "pc-point-name").'
@@ -6798,7 +6820,8 @@ classdef PhasePlane < handle
         function [pos, side, stand] = nameSpot(app, anchor)
             % Where the name of the point ANCHOR is put: left of and below
             % it, opposite the type label, and on the other side of the point
-            % where the left or the lower edge of the axes is too close. In a
+            % where the left or the lower edge of the axes is too close. Where
+            % the type label has gone there too, the name goes past it. In a
             % 3D view a fraction of the z range down.
             ax = app.Axes;
             side = "right";
@@ -6827,10 +6850,26 @@ classdef PhasePlane < handle
                 stand = "bottom";
             end
             pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
+            word = "";
+            for t = findobj(ax, "Tag", "pc-auto-label").'
+                if isequal(t.UserData, anchor)
+                    word = string(t.String);
+                end
+            end
+            [~, typeSide, typeStand] = app.labelSpot(anchor, word);
+            % The type label is right of its point for "left" and over it
+            % for "bottom".
+            if (side == "left") ~= (typeSide == "left") || (stand == "bottom") ~= (typeStand == "bottom")
+                return
+            end
             if side == "left" && stand == "bottom"
                 % In the lower left corner the type label is beside this
                 % spot: the name starts over the point, not right of it.
                 pos(1) = anchor(1);
+            else
+                % Past the type label: over it or under it.
+                pos(2) = anchor(2) + (2 * (stand == "bottom") - 1) ...
+                    * (app.LabelOffset + app.LabelPixels) * diff(ax.YLim) / ip(4);
             end
         end
 
@@ -7962,17 +8001,20 @@ function r = openingRange(w, held, loose, reach, narrow)
 % The range of one axis of the opening window and of the first 3D view. W =
 % [lo hi] is the range as it is, HELD the values that count in full and LOOSE
 % those of runs that have not settled, which make the range at most REACH
-% times as long. When all of them lie inside the part NARROW of W, the range
-% is theirs.
+% times as long. When all of them and zero lie inside the part NARROW of W,
+% the range is theirs and zero.
+% Zero counts, so that a run at rest away from zero is not taken for a
+% small state.
 r = w;
 all_ = [held; loose];
 if isempty(all_)
     return
 end
 side = diff(w);
-spread = max(all_) - min(all_);
-if spread <= narrow * side && spread > 1e-9 * max(1, max(abs(all_)))
-    r = paddedRange(all_);
+v = [all_; 0];
+spread = max(v) - min(v);
+if spread <= narrow * side && spread > 1e-9 * max(1, max(abs(v)))
+    r = paddedRange(v);
     return
 end
 limit = mean(w) + reach * side / 2 * [-1 1];
