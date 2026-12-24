@@ -75,3 +75,13 @@ fn a_nearly_isochronous_fold_keeps_its_coefficient() {
         assert!(((b - exact) / exact).abs() < 1e-6, "t = {t}: {b} {exact}");
     }
 }
+
+/// Nearer to a family with one period the adjoint is less accurate, but the coefficient
+/// still has its leading digits and is kept.
+#[test]
+fn a_fold_very_near_one_period_keeps_its_leading_digits() {
+    let t = 2e-12;
+    let b = fold(&run(t)).expect("a coefficient");
+    let exact = -(1.3 + t / 2.0) / t;
+    assert!(((b - exact) / exact).abs() < 0.1, "{b} {exact}");
+}

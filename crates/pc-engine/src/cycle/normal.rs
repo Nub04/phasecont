@@ -549,8 +549,10 @@ fn matvec(a: &[f64], n: usize, x: &[f64]) -> Vec<f64> {
 
 /// The largest cosine between the adjoint phi* and F = u0' at which the coefficient of a
 /// fold of cycles is computed. It is 0 at a fold, at most 3e-6 on the located folds of the
-/// tests and near 1 on a fold of a family with one period.
-const NOT_A_FOLD: f64 = 1e-2;
+/// tests and near 1 on a fold of a family with one period. Close to such a family it grows
+/// with the error of the adjoint: up to 0.23 the coefficient was off by at most a few per
+/// cent, and every meaningless one had 0.98 or more.
+const NOT_A_FOLD: f64 = 0.5;
 
 /// `b` of a fold of cycles, from BLSK eq. 60 (SPEC §8a): with F = u0', phi1 the periodic
 /// solution of phi1' - A phi1 = -F with int <phi1, F> = 0, and phi* the periodic solution
