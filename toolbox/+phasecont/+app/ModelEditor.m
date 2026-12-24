@@ -1119,8 +1119,35 @@ end
 second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
 state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
 undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
+twice = regexp(d.Message, '^`(\w+)` is declared twice; it is already a state$', "tokens", "once");
+derivative = regexp(line, '^\s*d\^?2([A-Za-z_]\w*)\s*/\s*dt\^?2', "tokens", "once");
 constant = regexp(d.Message, '^`(\w+)` is a parameter, not a function$', "tokens", "once");
 called = regexp(d.Message, '^function `(\w+)` is not declared$', "tokens", "once");
+if ~isempty(called) && any(called{1} == ["arctan" "arcsin" "arccos"])
+    hint = "Write a" + extractAfter(string(called{1}), "arc") + "(...).";
+    return
+end
+if ~isempty(derivative)
+    hint = "Write a second derivative as two equations: " + derivative{1} ...
+        + "' = v and v' = ...";
+    return
+end
+if contains(d.Message, "`|`")
+    hint = "For an absolute value write abs(x).";
+    return
+end
+if ~isempty(regexp(line, '^\s*with\s+[A-Za-z_]\w*\s*=', "once"))
+    hint = "Write the value in the Parameters box, without the word with.";
+    return
+end
+if ~isempty(twice)
+    value = regexp(line, "^\s*" + twice{1} + "\s*=\s*([-+]?[\d.]+([eE][-+]?\d+)?)\s*;?\s*$", ...
+        "tokens", "once");
+    if ~isempty(value)
+        hint = "For an initial value write " + twice{1} + "(0) = " + value{1} + ".";
+        return
+    end
+end
 if ~isempty(state) || ~isempty(constant) || ~isempty(called)
     hint = productHint(line, [state constant called], isempty(called));
     if hint ~= ""

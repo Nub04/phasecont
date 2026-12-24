@@ -120,6 +120,19 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             end
         end
 
+        function otherSpellingsSayWhatToTypeInstead(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {
+                "x' = |x|", "", "abs("
+                "d2x/dt2 = -x", "", "two equations: x' = v and v' = ..."
+                ["x' = -x"; "x = 1"], "", "x(0) = 1"
+                ["x' = -a*x"; "with a = 1"], "", "Parameters box"
+                "x' = arctan(x)", "", "atan("
+                "x' = arcsin(x)", "", "asin("
+                "x' = arccos(x)", "", "acos("
+                });
+        end
+
     end
 
     methods
