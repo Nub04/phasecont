@@ -900,29 +900,53 @@ fn trailing_text() {
 }
 
 #[test]
-fn trailing_comment_is_an_error_but_the_statement_stays() {
+fn a_comment_after_a_statement_is_dropped_with_a_warning_that_keeps_its_text() {
     let text = "x'=1 # c";
-    check_one(text, TRAILING_COMMENT, (5, 8), Some(((4, 8), "")));
+    check_one(text, DROPPED_COMMENT, (5, 8), Some(((4, 8), "")));
+    assert_eq!(one(text).severity, Severity::Warning);
+    assert!(one(text).message.contains("`# c`"), "{}", one(text).message);
     let s = &parse_all(text).0.statements[0];
     assert!(matches!(s.kind, StmtKind::Ode { .. }));
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
+    // XPPAUT 8.5.2 reads each of these as if the comment were not there.
     for text in [
         "init x=1 # c",
         "aux e=x # c",
         "f(u)=u # c",
         "x(0)=1 # c",
+        "w=2 # c",
+        "!b=2*a # c",
+        "x(t+1)=x/2 # c",
         "wiener w # c",
         "set s {a=1} # c",
         "global 1 x {x=0} # c",
+        "table h % 2 0 1 t # c",
+        "init x[1..2]=1 # c",
+        "x[1..2]'=-x[j] # c",
     ] {
-        assert_eq!(codes(text), vec![TRAILING_COMMENT], "{text:?}");
+        assert_eq!(codes(text), vec![DROPPED_COMMENT], "{text:?}");
+        let with = kinds(text);
+        let without = kinds(text.split(" #").next().unwrap());
+        assert_eq!(with, without, "{text:?}");
     }
     check_one(
         "%[1..2] # c\n%",
-        TRAILING_COMMENT,
+        DROPPED_COMMENT,
         (8, 11),
         Some(((7, 11), "")),
     );
+}
+
+#[test]
+fn a_comment_on_an_array_line_of_initial_values_is_an_error() {
+    // XPPAUT 8.5.2 reads each initial value of such a line as 0.
+    for text in ["x[1..2](0)=1 # c", "x[1..2](0)=[j]#", "x[1..1](0)=1 # c"] {
+        let d = one(text);
+        assert_eq!(d.code, TRAILING_COMMENT, "{text:?}");
+        assert_eq!(d.severity, Severity::Error, "{text:?}");
+        assert!(d.message.contains("XPPAUT 8.5.2"), "{}", d.message);
+        assert!(d.message.contains("as 0"), "{}", d.message);
+    }
 }
 
 #[test]
@@ -1111,7 +1135,7 @@ w=2
             BAD_VALUE,
             BAD_BLOCK,
             MARKOV_ROWS,
-            TRAILING_COMMENT,
+            DROPPED_COMMENT,
         ]
     );
     let kinds = kinds(text);
@@ -1411,14 +1435,14 @@ fn missing_at_line_end_is_zero_width() {
 #[test]
 fn trailing_comments_on_done_and_markov() {
     let text = "done # c";
-    check_one(text, TRAILING_COMMENT, (5, 8), Some(((4, 8), "")));
+    check_one(text, DROPPED_COMMENT, (5, 8), Some(((4, 8), "")));
     let s = &parse_all(text).0.statements[0];
     assert_eq!(s.kind, StmtKind::Done);
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
     // Text after `done` is still ignored.
     assert!(codes("done x # c").is_empty());
     let text = "markov z 1\n{1} # c";
-    check_one(text, TRAILING_COMMENT, (15, 18), Some(((14, 18), "")));
+    check_one(text, DROPPED_COMMENT, (15, 18), Some(((14, 18), "")));
     let StmtKind::Markov { lines, .. } = &kinds(text)[0] else {
         panic!();
     };
@@ -1428,7 +1452,7 @@ fn trailing_comments_on_done_and_markov() {
     assert_eq!(r.comment.as_ref().unwrap().text, "# c");
     assert_eq!(parse_all(text).0.statements[0].span, sp(0, 18));
     let text = "markov z 1 # c\n{1}";
-    check_one(text, TRAILING_COMMENT, (11, 14), Some(((10, 14), "")));
+    check_one(text, DROPPED_COMMENT, (11, 14), Some(((10, 14), "")));
     let s = &parse_all(text).0.statements[0];
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
     assert_eq!(s.span, sp(0, 18));
@@ -1516,7 +1540,7 @@ fn message_text_per_code() {
         ),
         ("par", MALFORMED_STATEMENT, "needs at least one entry"),
         ("x'=1)", TRAILING_TEXT, "after the statement"),
-        ("x'=1 # c", TRAILING_COMMENT, "on a line of its own"),
+        ("x'=1 # c", DROPPED_COMMENT, "on a line of its own"),
         ("par a=x", BAD_VALUE, "is not a number literal"),
         ("@ nosuch=1", UNKNOWN_OPTION, "unknown option `nosuch`"),
         ("@ dt =1", SPACED_OPTION, "blanks around `=`"),

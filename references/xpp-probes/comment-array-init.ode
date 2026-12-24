@@ -1,0 +1,9 @@
+# comment-array-init: Is a trailing comment after the initial values of an array line accepted? Measured on XPPAUT 8.5.2.
+# xpp: 0
+# pc: ODE0022
+# states: 2
+# ruling: XPPAUT reads each initial value of such a line as 0. PhaseCont refuses the line instead of reading 3 (language.md, Lines).
+x[1..2]'=0
+x[1..2](0)=3 # c
+aux v=x1
+@ total=0,dt=1

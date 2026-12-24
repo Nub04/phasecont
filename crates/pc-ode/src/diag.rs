@@ -498,6 +498,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a power after a comparison that XPPAUT reads another way",
     ),
+    // Statement parser.
+    (
+        Code(85),
+        Severity::Warning,
+        "a comment after a statement, dropped as XPPAUT 8.5.2 drops it",
+    ),
 ];
 
 #[cfg(test)]

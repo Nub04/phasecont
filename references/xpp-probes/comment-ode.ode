@@ -1,6 +1,6 @@
-# comment-ode: Is a trailing comment after an ODE accepted?
-# xpp: error
-# pc: ODE0022
+# comment-ode: Is a trailing comment after an ODE accepted? Measured on XPPAUT 8.5.2.
+# xpp: 3
+# pc: ODE0085
 x'=0 # c
 x(0)=3
 aux v=x

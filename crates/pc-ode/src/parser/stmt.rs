@@ -37,8 +37,12 @@ pub const UNRECOGNIZED_STATEMENT: Code = Code(19);
 pub const MALFORMED_STATEMENT: Code = Code(20);
 /// Tokens left over after a complete statement.
 pub const TRAILING_TEXT: Code = Code(21);
-/// A `#` comment after a statement other than `par`, `number` and `@`.
+/// A `#` comment that XPPAUT 8.5.2 does not drop: after an `#include` name,
+/// or after the initial values of an array line.
 pub const TRAILING_COMMENT: Code = Code(22);
+/// A `#` comment after a statement that XPPAUT 8.5.2 and this reader drop
+/// (`x'=1 # note`), with the text kept on the statement.
+pub const DROPPED_COMMENT: Code = Code(85);
 /// A list value or `x(0)` value that is not a number literal.
 pub const BAD_VALUE: Code = Code(23);
 /// An `@` option name that XPPAUT does not document.
@@ -667,15 +671,7 @@ impl<'a> StmtParser<'a> {
         if *self.kind(0) == TokenKind::Comment {
             let span = self.span_at(0);
             if !comment_ok {
-                let before = self.prev_end(start);
-                let message = "XPPAUT rejects a comment after this statement; put the comment \
-                               on a line of its own"
-                    .to_string();
-                let fix = FixIt {
-                    span: self.span(before, span.end()),
-                    replacement: String::new(),
-                };
-                self.report(TRAILING_COMMENT, span, message, Some(fix));
+                self.trailing_comment(start, span, &kind);
             }
             comment = Some(Comment {
                 text: self.src(span).to_string(),
@@ -692,6 +688,46 @@ impl<'a> StmtParser<'a> {
             array_index: None,
             array_template: None,
         }
+    }
+
+    /// The diagnostic of a comment at `span`, after the statement `kind`
+    /// that began at byte `start`. XPPAUT 8.5.2 drops such a comment and so
+    /// does this reader, except after the initial values of an array line,
+    /// which 8.5.2 then reads as 0 (measured 2026-12-24).
+    fn trailing_comment(&mut self, start: usize, span: Span, kind: &StmtKind) {
+        let range = match kind {
+            StmtKind::InitValue { name, .. } => {
+                matches!(name.index.as_deref(), Some(Index::Range { .. }))
+            }
+            _ => false,
+        };
+        if !range {
+            self.dropped_comment(self.prev_end(start), span);
+            return;
+        }
+        let message = "XPPAUT 8.5.2 reads each initial value of this array line as 0 when a \
+                       comment follows it; put the comment on a line of its own"
+            .to_string();
+        let fix = FixIt {
+            span: self.span(self.prev_end(start), span.end()),
+            replacement: String::new(),
+        };
+        self.report(TRAILING_COMMENT, span, message, Some(fix));
+    }
+
+    /// [`DROPPED_COMMENT`] for the comment at `span`. The fix-it deletes it
+    /// and the text from byte `from` before it.
+    fn dropped_comment(&mut self, from: usize, span: Span) {
+        let message = format!(
+            "XPPAUT 8.5.2 drops the comment `{}` and so does PhaseCont; to run the file in \
+             older XPPAUT, put it on a line of its own",
+            self.quote(span)
+        );
+        let fix = FixIt {
+            span: self.span(from, span.end()),
+            replacement: String::new(),
+        };
+        self.report(DROPPED_COMMENT, span, message, Some(fix));
     }
 
     /// Keeps the rest of the line, from the current token, as an
@@ -948,19 +984,12 @@ impl StmtParser<'_> {
         span
     }
 
-    /// The end of a block line: a trailing comment is an error.
+    /// The end of a block line: a trailing comment is dropped, as XPPAUT
+    /// 8.5.2 drops it.
     fn block_tail(&mut self, start: usize) {
         if *self.kind(0) == TokenKind::Comment {
             let span = self.span_at(0);
-            let before = self.prev_end(start);
-            let message = "a comment cannot follow an array block line; put the comment on a \
-                           line of its own"
-                .to_string();
-            let fix = FixIt {
-                span: self.span(before, span.end()),
-                replacement: String::new(),
-            };
-            self.report(TRAILING_COMMENT, span, message, Some(fix));
+            self.dropped_comment(self.prev_end(start), span);
         }
         self.skip_line();
     }
@@ -1109,14 +1138,7 @@ impl StmtParser<'_> {
                     // R12 m: a comment after `done` is reported like any
                     // other trailing comment; the rest of the file is not.
                     let at = self.span_at(1);
-                    let message = "XPPAUT rejects a comment after this statement; put the \
-                                   comment on a line of its own"
-                        .to_string();
-                    let fix = FixIt {
-                        span: self.span(word.end(), at.end()),
-                        replacement: String::new(),
-                    };
-                    self.report(TRAILING_COMMENT, at, message, Some(fix));
+                    self.dropped_comment(word.end(), at);
                     comment = Some(Comment {
                         text: self.src(at).to_string(),
                         span: at,
@@ -1220,8 +1242,8 @@ impl StmtParser<'_> {
         let path_span = self.span(offset, offset + path.len());
         let comment = hash.map(|h| {
             let at = self.span(rest_start + h, span.end());
-            let message = "XPPAUT does not load the file when a comment follows the name; put \
-                           the comment on a line of its own"
+            let message = "XPPAUT 8.5.2 does not load the file when a comment follows the name; \
+                           put the comment on a line of its own"
                 .to_string();
             let fix = FixIt {
                 span: self.span(path_span.end(), at.end()),
