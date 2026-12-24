@@ -462,3 +462,46 @@ fn a_delay_in_a_map_names_the_lag_variable() {
         assert!(!d.message.contains("continuation"), "{}", d.message);
     }
 }
+
+/// An entry with a tab or a blank next to `=` and `@` or a tab before it is one thing to
+/// repair: PhaseCont does not apply it, and XPPAUT 8.5.2 does not either (measured
+/// 2026-12-24).
+#[test]
+fn a_spaced_option_that_xppaut_drops_gets_one_warning() {
+    for (line, whole) in [
+        ("@\ttotal\t=\t5", "@ total=5"),
+        ("@total\t=\t5", "@ total=5"),
+        ("@\ttotal\t=5", "@ total=5"),
+        ("@\ttotal = 5", "@ total=5"),
+        ("@total = 5", "@ total=5"),
+        ("@ dt=.5\ttotal\t=\t5", "@ dt=.5 total=5"),
+    ] {
+        let src = format!("x'=-x\n{line}\ndone\n");
+        let (model, all) = loaded(&src);
+        without(&src, XPPAUT_DROPS);
+        assert_eq!(all.len(), 1, "{line:?}: {all:#?}");
+        let d = &all[0];
+        assert_eq!(d.code, Code(25), "{line:?}");
+        assert!(!d.message.contains("can still read it"), "{}", d.message);
+        assert!(
+            d.message.contains("`total=5` with a blank before it"),
+            "{}",
+            d.message
+        );
+        // The entry is kept and marked, as before, so no option is applied that was not.
+        assert!(format!("{model:?}").contains("spaced: true"), "{line:?}");
+        let new = fixed(&src, d);
+        assert_eq!(new, format!("x'=-x\n{whole}\ndone\n"), "{line:?}");
+        silent(&new);
+    }
+    // With a blank before the name, XPPAUT reads the entry with tabs, and the words stay.
+    let d = one("x'=-x\n@ total\t=\t5\ndone\n", Code(25));
+    assert!(d.message.contains("can still read it"), "{}", d.message);
+    // Without anything next to `=`, the other warning says what it said.
+    let d = one("x'=-x\n@\ttotal=5\ndone\n", XPPAUT_DROPS);
+    assert!(
+        d.message.contains("a tab is right before it"),
+        "{}",
+        d.message
+    );
+}

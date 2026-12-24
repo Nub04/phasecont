@@ -1956,12 +1956,29 @@ impl StmtParser<'_> {
             // (measured).
             let blank = |s: usize, e: usize| self.src(self.span(s, e)).contains([' ', '\t']);
             let spaced = blank(name.span.end(), eq.start()) || blank(eq.end(), value_span.start());
+            // XPPAUT also ignores an option that `@` or a tab is right before, so a spaced
+            // one there has both faults and gets one warning, not ODE0082 too.
+            let before = self.text.as_bytes()[..name.span.start()].last().copied();
+            let glued = !indented && matches!(before, Some(b'@' | b'\t'));
             if spaced {
                 let gap = self.span(name.span.end(), value_span.start());
                 let (name_text, value_text) = (clip(&name.text), clip(&value));
                 // XPPAUT 8.5.2 cuts the line at blanks and not at tabs, so with
                 // tabs alone it reads the whole entry as one word (measured).
-                let message = if self.src(gap).contains(' ') {
+                let blanks = self.src(gap).contains(' ');
+                let message = if glued {
+                    let what = if before == Some(b'@') { "`@`" } else { "a tab" };
+                    let next = if blanks {
+                        "blanks around `=`"
+                    } else {
+                        "a tab next to `=`"
+                    };
+                    format!(
+                        "XPPAUT 8.5.2 and PhaseCont both ignore option `{name_text}`, which has \
+                         {what} right before it and {next}; write `{name_text}={value_text}` with \
+                         a blank before it"
+                    )
+                } else if blanks {
                     format!(
                         "XPPAUT 8.5.2 ignores option `{name_text}` because of the blanks around \
                          `=`; write `{name_text}={value_text}`"
@@ -1972,9 +1989,18 @@ impl StmtParser<'_> {
                          and XPPAUT 8.5.2 can still read it; write `{name_text}={value_text}`"
                     )
                 };
-                let fix = FixIt {
-                    span: gap,
-                    replacement: "=".to_string(),
+                let fix = if glued {
+                    // The fix writes the blank before the name as well, over a tab there.
+                    let from = name.span.start() - usize::from(before == Some(b'\t'));
+                    FixIt {
+                        span: self.span(from, value_span.start()),
+                        replacement: format!(" {}=", self.src(name.span)),
+                    }
+                } else {
+                    FixIt {
+                        span: gap,
+                        replacement: "=".to_string(),
+                    }
                 };
                 self.report(SPACED_OPTION, gap, message, Some(fix));
             }
@@ -1985,7 +2011,7 @@ impl StmtParser<'_> {
                 );
                 self.report(UNKNOWN_OPTION, name.span, message, None);
             }
-            if !indented {
+            if !indented && !(spaced && glued) {
                 self.dropped_option(&name, &value);
             }
             let span = name.span.to(value_span);
