@@ -7,6 +7,7 @@
 
 use crate::curve2::{Model2, dot, norm};
 use crate::error::EngineError;
+use crate::tests_fn::{Pair, leave_out, sitting_pairs};
 use pc_linalg::{Lu, null_left, null_right};
 
 /// Normalization recorded with the cusp coefficient.
@@ -140,6 +141,29 @@ pub(crate) fn bt_coefficients(m: &mut Model2, u: &[f64]) -> Result<(f64, f64), E
     Ok(if a0 < 0.0 { (-a0, -b0) } else { (a0, b0) })
 }
 
+/// The pairs `+l, -l` of real eigenvalues that sum to zero up to rounding, the nearest to
+/// zero first. Such a pair at both ends of a step is zero for every parameter value, as the
+/// eigenvalues of a saddle that no other equation reads, and a product of pair sums is taken
+/// without it. Complex pairs stay: the zero-Hopf and double-Hopf points are told apart by
+/// them.
+pub(crate) fn real_zero_sums(eigs: &[(f64, f64)]) -> Vec<Pair> {
+    let real: Vec<(f64, f64)> = eigs.iter().copied().filter(|e| e.1 == 0.0).collect();
+    let mut pairs = sitting_pairs(&real, &real);
+    pairs.sort_by(|a, b| (a[0].0 + a[1].0).abs().total_cmp(&(b[0].0 + b[1].0).abs()));
+    pairs
+}
+
+/// The eigenvalues without the members of the pairs of `real_zero_sums`, so that such a
+/// pair is not taken for the critical pair.
+pub(crate) fn without_real_zero_sums(eigs: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let out = leave_out(eigs, &real_zero_sums(eigs));
+    eigs.iter()
+        .enumerate()
+        .filter(|&(k, _)| !out.iter().any(|&(i, j)| i == k || j == k))
+        .map(|(_, &e)| e)
+        .collect()
+}
+
 /// The eigenvalues without the one of smallest modulus: the zero eigenvalue of a point on an
 /// LP curve.
 pub(crate) fn without_zero(eigs: &[(f64, f64)]) -> Vec<(f64, f64)> {
@@ -157,7 +181,8 @@ pub(crate) fn without_zero(eigs: &[(f64, f64)]) -> Vec<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::without_zero;
+    use super::{without_real_zero_sums, without_zero};
+    use crate::tests_fn::critical_pair;
     use crate::{HopfZero, classify_h_zero};
 
     #[test]
@@ -178,5 +203,17 @@ mod tests {
         // Real eigenvalues +-2 beside the zero make psi_h vanish without a Hopf pair.
         let ns = [(0.0, 0.0), (2.0, 0.0), (-2.0, 0.0), (-3.0, 0.0)];
         assert_eq!(classify_h_zero(&without_zero(&ns)), HopfZero::NeutralSaddle);
+    }
+
+    // The pair +1, -1 sums to zero exactly, the pair on the axis only to 2e-6: the critical
+    // pair of a ZH point is still the complex one.
+    #[test]
+    fn a_real_pair_that_sums_to_zero_is_not_the_critical_pair() {
+        let e = [(1.0, 0.0), (-1.0, 0.0), (1e-6, 2.0), (1e-6, -2.0)];
+        assert_eq!(critical_pair(&e), Some((0, 1)));
+        let rest = without_real_zero_sums(&e);
+        assert_eq!(rest, vec![(1e-6, 2.0), (1e-6, -2.0)]);
+        assert_eq!(classify_h_zero(&rest), HopfZero::Hopf);
+        assert_eq!(critical_pair(&rest), Some((0, 1)));
     }
 }

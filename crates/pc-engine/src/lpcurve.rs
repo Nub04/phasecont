@@ -21,7 +21,8 @@
 
 use crate::branch::{Branch, Options, Point};
 use crate::codim2::{
-    BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, without_zero,
+    BT_NORMALIZATION, CUSP_NORMALIZATION, bt_coefficients, cusp_coefficient, real_zero_sums,
+    without_real_zero_sums, without_zero,
 };
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
 use crate::ep::rounding_warning;
@@ -30,7 +31,9 @@ use crate::model::ModelEval;
 use crate::normal::{note_zero_hopf, store_zero_hopf, zero_hopf_at};
 use crate::palc::run_branch;
 use crate::problem::Problem;
-use crate::tests_fn::{HopfZero, classify_h_zero, critical_pair, psi_h};
+use crate::tests_fn::{
+    HopfZero, classify_h_zero, classify_h_zero_without, critical_pair, psi_h, psi_h_without,
+};
 use pc_linalg::{Lu, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -103,7 +106,7 @@ impl<'a> LpCurveProblem<'a> {
                     }
                 }
                 "ZH" => {
-                    let rest = without_zero(&sp.point.eigenvalues);
+                    let rest = without_real_zero_sums(&without_zero(&sp.point.eigenvalues));
                     if classify_h_zero(&rest) == HopfZero::Hopf
                         && let Some((i, _)) = critical_pair(&rest)
                     {
@@ -257,6 +260,35 @@ impl Problem for LpCurveProblem<'_> {
         } else {
             LP_CURVE_LABELS.get(i).copied()
         }
+    }
+
+    fn sitting_factors(&self, i: usize, eigs: &[(f64, f64)]) -> usize {
+        if i != 2 {
+            return 0;
+        }
+        real_zero_sums(&without_zero(eigs)).len()
+    }
+
+    fn codim2_without(&self, _i: usize, eigs: &[(f64, f64)], m: usize) -> (f64, f64) {
+        let rest = without_zero(eigs);
+        let mut sitting = real_zero_sums(&rest);
+        sitting.truncate(m);
+        psi_h_without(&rest, &sitting)
+    }
+
+    fn codim2_label_without(
+        &self,
+        i: usize,
+        eigs: &[(f64, f64)],
+        m: usize,
+    ) -> Option<&'static str> {
+        if i != 2 || m == 0 {
+            return self.codim2_label(i, eigs);
+        }
+        let rest = without_zero(eigs);
+        let mut sitting = real_zero_sums(&rest);
+        sitting.truncate(m);
+        (classify_h_zero_without(&rest, &sitting) == HopfZero::Hopf).then_some("ZH")
     }
 }
 
