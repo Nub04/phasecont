@@ -5874,7 +5874,7 @@ classdef PhasePlane < handle
                 end
                 if ran
                     app.setStatus("The model is updated. " + app.Status);
-                else
+                elseif ~contains(app.Status, why)
                     app.setStatus(strip(app.Status + " " + why));
                 end
             end

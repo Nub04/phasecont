@@ -160,5 +160,17 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
             text = string(help("phasecont.continuation"));
             testCase.verifySubstring(text, "equilibrium run takes up to 50 unless MaxNewton is given");
         end
+
+        function aMissingStartValueIsSaidOnce(testCase)
+            st = testCase.studio();
+            e = st.Editor;
+            e.setEquations(["x' = y"; "y' = -x"; "z' = -z"]);
+            e.setInitial("x=1, y=0");
+            testCase.assertTrue(e.check());
+            e.setEquations(["x' = y"; "y' = -2*x"; "z' = -z"]);
+            testCase.assertTrue(e.check());
+            said = st.Plane.Status;
+            testCase.verifyEqual(count(said, "Enter an initial value for z first."), 1, said);
+        end
     end
 end
