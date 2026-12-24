@@ -1,7 +1,8 @@
 classdef IntegrationItemsTest < matlab.unittest.TestCase
     % Small repairs of release 1.1.1: an @ option that starts with total,
     % the notes of a diagnostic of the engine, a session with no run, a help
-    % text of continuation and a sentence that the status line said twice.
+    % text of continuation, a sentence that the status line said twice and
+    % the line style of the cycles of a delay model.
     % The windows are hidden.
 
     properties (Constant)
@@ -39,6 +40,21 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
         function app = editor(testCase)
             app = phasecont.app.ModelEditor(Visible = "off");
             testCase.addTeardown(@() delete(app));
+        end
+
+        function type(~, st, tag, value)
+            box = findobj(st.Figure, "Tag", tag);
+            old = box.Value;
+            box.Value = value;
+            if ~isempty(box.ValueChangedFcn)
+                box.ValueChangedFcn(box, struct("Value", value, "PreviousValue", old));
+            end
+        end
+
+        function start(testCase, st)
+            button = findobj(st.Figure, "Tag", "pc-run-start");
+            button.ButtonPushedFcn(button, struct());
+            testCase.assertTrue(st.Runner.waitRun(120), st.Status);
         end
 
         function message = refusal(testCase, text)
@@ -152,6 +168,34 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
             st.replaySession(file);
             testCase.verifyEqual(st.Status, ...
                 "The session holds no run, so nothing was replayed.");
+        end
+
+        % ---- the diagram of a delay model ----
+
+        function cyclesOfADelayModelAreDottedInTheDiagram(testCase)
+            % Their stability is not computed, so they are not drawn dashed.
+            st = testCase.studio(Model = testCase.model( ...
+                "par r=1" + newline + "x'=r*x*(1-delay(x,1))" + newline + "done" + newline));
+            st.show("Run");
+            testCase.type(st, "pc-run-from", '0.5');
+            testCase.type(st, "pc-run-to", '2.5');
+            testCase.type(st, "pc-run-rootsn", '20');
+            testCase.type(st, "pc-run-remin", '-2');
+            testCase.type(st, "pc-run-state", '0.8');
+            testCase.start(st);
+            dashed = findobj(st.Figure, "Tag", "pc-diagram-unstable");
+            testCase.assertNumElements(dashed, 1);
+            st.Runner.pickSpecial(1, 1);
+            st.Runner.setType("LC");
+            st.Runner.setMesh(20, 4);
+            st.Runner.setSteps(3);
+            st.Runner.setMore("Eps = 0.05");
+            testCase.start(st);
+            testCase.assertNumElements(st.Runner.Branches, 2);
+            ln = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            styles = sort(string({ln.LineStyle}));
+            % The equilibria stay solid and dashed, the two cycle lines are dotted.
+            testCase.verifyEqual(styles, ["-" "--" ":" ":"]);
         end
 
         % ---- help and status ----
