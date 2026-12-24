@@ -1,5 +1,8 @@
 use super::*;
 
+// `fold` reads names as this system does, so on Windows the form of the other
+// systems cannot be asked for.
+#[cfg(not(windows))]
 #[test]
 fn a_backslash_of_a_name_is_kept_off_windows() {
     assert_eq!(
@@ -15,6 +18,7 @@ fn a_backslash_separates_names_in_a_windows_path() {
     assert_eq!(normalize_for(r"C:/w/sub\..\..\m.ode", true), "C:/m.ode");
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_folder_with_a_backslash_in_its_name_is_not_a_wider_root() {
     let name = normalize_for(r"/w/a\..\..", false);

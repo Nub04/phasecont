@@ -44,7 +44,8 @@ fn a_path_longer_than_the_system_opens_is_refused_by_its_length() {
 #[test]
 fn a_path_under_the_limit_is_read_as_before() {
     let dir = folder("under");
-    let long = format!("{}ok.inc", "./".repeat(1_500));
+    // Under 1024 bytes with the temporary folder, the most macOS opens.
+    let long = format!("{}ok.inc", "./".repeat(300));
     for confine in [false, true] {
         let (mut loader, id, name) = loader_for(&dir.join("top.ode"), confine);
         let (_, text) = loader.load(id, &name, &long).unwrap();
@@ -53,13 +54,14 @@ fn a_path_under_the_limit_is_read_as_before() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Each link puts another 4 KB of names behind the next link, so the path
-/// grows with every link that is followed.
+/// Each link puts another 1000 bytes of names behind the next link, so the
+/// path grows with every link that is followed. A link of macOS holds at most
+/// 1023 bytes.
 #[cfg(unix)]
 #[test]
 fn a_chain_of_links_that_grows_the_path_is_refused_by_its_length() {
     let dir = folder("chain");
-    let tail = "/a".repeat(2_000);
+    let tail = "/a".repeat(500);
     for i in 0..40 {
         std::os::unix::fs::symlink(format!("l{}{tail}", i + 1), dir.join(format!("l{i}"))).unwrap();
     }
