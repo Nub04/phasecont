@@ -186,6 +186,15 @@ fn load_file_in(
             return Err(ExitCode::from(1));
         }
     }
+    // The `model` key is text from a file, and opening a named pipe would wait for a writer.
+    // A top file that the user names may be a pipe, such as /dev/stdin.
+    if check_top && std::fs::metadata(file).is_ok_and(|m| !m.is_file()) {
+        text::to_stderr(&format!(
+            "pc-cli: cannot read {}: not a regular file\n",
+            file.display()
+        ));
+        return Err(ExitCode::from(1));
+    }
     // One read path for the top file and its includes: strict UTF-8, so
     // invalid bytes are a read error, never replaced.
     let top = match loader.load_top(&mut map, file) {
