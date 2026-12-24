@@ -158,6 +158,8 @@ pub struct CycleProblem<'a> {
     adapted_here: bool,
     /// Whether the mesh monitor treats the orbit as periodic (false on a HOM curve).
     periodic: bool,
+    /// The largest `mean_free_product` of an accepted orbit with itself.
+    largest: f64,
     /// The bits `ENDS_AT_ZERO` and `GATE`, set by the run that wants them, and `CROSSED`,
     /// which the problem sets itself.
     modes: u8,
@@ -178,6 +180,9 @@ pub(super) const GATE: u8 = 2;
 /// `CycleProblem::modes`: a corrector was refused because its orbit had passed through
 /// zero amplitude, and no accepted orbit has grown since.
 pub(super) const CROSSED: u8 = 4;
+/// `CycleProblem::modes`: the amplitude of the last accepted orbit is less than half of the
+/// largest one accepted. A branch that has not shrunk did not reach zero.
+pub(super) const SHRUNK: u8 = 8;
 /// The multipliers of a point are used when one of them is within this of 1, the one
 /// multiplier whose value is known. A planar cycle needs it within `PLANAR_TOL`, and the
 /// other one this close, relative to max(1, D), to D, the determinant by Liouville's
@@ -486,6 +491,7 @@ impl<'a> CycleProblem<'a> {
             last: Vec::new(),
             gated: std::collections::HashSet::new(),
             lpc_size: std::cell::Cell::new(0.0),
+            largest: 0.0,
         };
         problem.set_reference(&setup.profile);
         Ok(problem)
@@ -1293,11 +1299,16 @@ impl Problem for CycleProblem<'_> {
     fn accept(&mut self, x: &[f64]) -> Result<(), EngineError> {
         let k = self.profile_len();
         self.set_reference(&x[..k]);
-        // A branch that moves away from zero again has not ended there.
-        if !self.last.is_empty()
-            && self.mean_free_product(x, x) > self.mean_free_product(&self.last, &self.last)
-        {
-            self.modes &= !CROSSED;
+        if self.modes & ENDS_AT_ZERO != 0 {
+            let size = self.mean_free_product(x, x);
+            // A branch that moves away from zero again has not ended there.
+            if !self.last.is_empty() && size > self.mean_free_product(&self.last, &self.last) {
+                self.modes &= !CROSSED;
+            }
+            self.largest = self.largest.max(size);
+            // Squares of amplitudes: a quarter is half the amplitude.
+            self.modes &= !SHRUNK;
+            self.modes |= SHRUNK * u8::from(size < 0.25 * self.largest);
         }
         self.keep_last(&x[..k]);
         Ok(())

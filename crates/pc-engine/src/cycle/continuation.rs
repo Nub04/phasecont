@@ -14,7 +14,7 @@ use super::mesh;
 use super::normal;
 use super::problem::{
     CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, MULTIPLIER_TOL, PLANAR_TOL,
-    check_dims, side_of_one, trivial_error, try_zeros,
+    SHRUNK, check_dims, side_of_one, trivial_error, try_zeros,
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
@@ -720,7 +720,7 @@ fn floquet_warning(branch: &mut Branch, trivial: usize) {
 /// The warning of a branch that ended because the next orbit would have had a negative
 /// amplitude, from the `modes` of its problem.
 pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
-    if modes & CROSSED != 0
+    if modes & (CROSSED | SHRUNK) == CROSSED | SHRUNK
         && matches!(branch.stop, StopReason::StepTooSmall | StopReason::Singular)
     {
         branch.warnings.push(
