@@ -262,6 +262,15 @@ classdef PanelRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(b.Enable), "off");
         end
 
+        function aLargeMaxStepsStillDrawsTheFit(testCase)
+            % The line of the fit takes more steps than the fit itself.
+            st = testCase.makeStudio(testCase.Sink);
+            st.Fitter.setOptions(testCase.Options + ", MaxSteps = 4294967295");
+            testCase.fitSink(st);
+            testCase.verifyEqual(st.Fitter.Result.Estimate, [0.5; 2], AbsTol = 1e-6);
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-fit-path"));
+        end
+
         function aDelayModelIsRefusedAtOnce(testCase)
             st = testCase.makeStudio(testCase.Delay);
             testCase.press(st, "pc-ens-start");

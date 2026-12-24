@@ -479,13 +479,15 @@ classdef FitPanel < handle
             e = phasecont.ensemble(m, x0(:), r.P, [t0; t(:)].', "Precision", "double", ...
                 "Backend", "cpu", opts{:});
             obj.Overlay = [e.X0, reshape(e.States, numel(m.Variables), [])];
+            % The data states stand in for the line until it is computed.
+            obj.Path = obj.Overlay;
             % The line between those states, at many more times. MaxSteps
             % counts the extra ones too.
             span = [t0; t(:)];
             T = unique([linspace(t0, span(end), obj.PathPoints).'; span]).';
             k = find(names == "MaxSteps", 1);
             if ~isempty(k)
-                opts = [opts, {"MaxSteps", vals{k} + numel(T)}];
+                opts = [opts, {"MaxSteps", min(vals{k} + numel(T), double(intmax("uint32")))}];
             end
             was = warning("off", "phasecont:ensemble:memberStopped");
             restore = onCleanup(@() warning(was));
