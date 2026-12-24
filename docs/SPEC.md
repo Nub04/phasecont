@@ -3148,7 +3148,7 @@ Public API: none. Rust only in this slice. C ABI: none.
 
 **Design.** A new module `crates/pc-ensemble/src/multi.rs` sits above `run_on`. It is generic over runners, the shape of `selftest::Runner`, so tests give it fake devices that delay, fail, panic or perturb a bit, and the engine needs no GPU to test it. The names below are internal and may change when the slice is built.
 
-- `Lane`: a `DeviceInfo`, a `prepare` function (creates the kept context and builds the kernel on a one-member slice, result discarded; for a job with `StackLayout::Auto` and a tape with calls, that probe builds only the member kernel; MG7 measures whether that matters) and a `run` function (a job slice and a cancel flag in, an `EnsembleResult` out).
+- `Lane`: a `DeviceInfo`, a `prepare` function (creates the kept context and builds the kernel on a one-member slice, result discarded; for a job with `StackLayout::Auto` and a tape with calls, that probe builds only the member kernel; MG7 measures whether that matters) and a `run` function (a job slice and a cancel flag in, an `EnsembleResult` out). In single precision the probe takes `t0` and the first sample time rounded to single, since the refusal of a time that moves by more than 1/1000 of the run is about the run of the job and not the shorter run of the probe.
 - `Schedule`: `Dynamic`, or `Static(shares)`.
 - `next_chunk(remaining, weights, lane, chunk_min)`: a pure function, the chunk size for the lane that asks.
 - `run_lanes(job, lanes, schedule, caller_cancel)` and `run_devices(devices, job, schedule, caller_cancel)` (lanes built from `run_on`). The result carries the merged `EnsembleResult`, `ran_on` (the lane index of every member, `u8`, 0-based in the engine) and, per lane, members, chunks and busy seconds.

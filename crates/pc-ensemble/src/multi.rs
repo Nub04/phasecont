@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use crate::device::{Backend, DeviceInfo};
 use crate::gpu::guard;
-use crate::job::{EnsembleError, EnsembleResult, Job, Label, Params, validate};
+use crate::job::{EnsembleError, EnsembleResult, Job, Label, Params, Precision, validate};
 use crate::run::run_on;
 
 /// The stack of a lane thread, the size of the ens worker's (8 MiB). The worker's own constant
@@ -740,6 +740,13 @@ fn probe_of<'j>(job: &Job<'j>, first: f64) -> Job<'j> {
     let mut one = slice(job, 0..1);
     one.output = crate::job::Output::Final;
     one.t1 = first;
+    // Single precision refuses a time that moves by a part of the run, and the probe is a
+    // much shorter run than the job. It takes the job's times as single numbers, which do not
+    // move.
+    if job.precision == Precision::Single {
+        one.t0 = f64::from(job.t0 as f32);
+        one.t1 = f64::from(first as f32);
+    }
     one.max_steps = 1;
     one
 }
