@@ -109,6 +109,16 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyLessThan(numel(labels), 30);
         end
 
+        function theEngineErrorEndsBeforeTheNextSentence(testCase)
+            st = testCase.open("x'=-x" + newline + "init x=1" + newline + "done" + newline);
+            st.Plane.runInitial();
+            testCase.assertNotEmpty(st.Plane.Items);
+            m = testCase.model("x'=-delay(x,1)" + newline + "init x=1" + newline + "done" + newline);
+            st.openEdited(m, false);
+            testCase.assertSubstring(st.Status, "this entry is for ODE models");
+            testCase.verifySubstring(st.Status, "this entry is for ODE models. ");
+        end
+
         function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
             st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
             testCase.assertEqual(shownTab(st), "Time");
