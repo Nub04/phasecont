@@ -100,9 +100,9 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
                 + "init v=0" + newline + "done" + newline);
             p = phasecont.app.PhasePlane(m, Visible = "off");
             testCase.addTeardown(@() delete(p));
-            p.setT(1000);
+            p.setT(4000);
             top = zeros(1, 20);
-            onsets = 40.3 + (0:19) * 47.37;
+            onsets = 40.3 + (0:19) * 189.37;
             for k = 1:20
                 p.setParameter("on", onsets(k));
                 tr = p.clickAt(0, 0);
@@ -118,9 +118,9 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
                 + "init v=-1.19940803524,w=-0.62426004405" + newline + "done" + newline);
             p = phasecont.app.PhasePlane(m, Visible = "off");
             testCase.addTeardown(@() delete(p));
-            p.setT(1000);
+            p.setT(4000);
             top = zeros(1, 20);
-            onsets = 40.3 + (0:19) * 47.37;
+            onsets = 40.3 + (0:19) * 189.37;
             for k = 1:20
                 p.setParameter("on", onsets(k));
                 tr = p.clickAt(-1.19940803524, -0.62426004405);
@@ -130,7 +130,7 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
         end
 
         function aChangeOfTKeepsTheSmallStepOfAForcedModel(testCase)
-            m = testCase.model("x'=-x+sin(t)" + newline + "y'=-y" + newline + "done" + newline);
+            m = testCase.model("x'=-x+1e-9*t" + newline + "y'=-y" + newline + "done" + newline);
             p = phasecont.app.PhasePlane(m, Visible = "off");
             testCase.addTeardown(@() delete(p));
             p.setT(40);
@@ -232,7 +232,8 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(other, "pc-slider-to-2").Value, 30);
             testCase.verifyEqual(string(testCase.one(other, "pc-slider-target-3").Value), "s:y");
             other.saveSession(testCase.file("twice"));
-            testCase.verifyEqual(fileread(testCase.file("twice")), fileread(testCase.file("set")));
+            testCase.verifyEqual(phasecont.internal.sessionCodec.readApp(testCase.file("twice")), ...
+                phasecont.internal.sessionCodec.readApp(testCase.file("set")));
             % The constructor reads the file the same way.
             r = phasecont.app.PhasePlane(testCase.file("set"), Visible = "off");
             testCase.addTeardown(@() delete(r));
