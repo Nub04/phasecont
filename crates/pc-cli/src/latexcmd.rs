@@ -14,11 +14,25 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// The exit code 2 with a message when `output` is the file `input`, also through a link or
-/// another spelling of the path. An output that does not exist yet is not the input.
+/// Whether the two paths name one file, by any spelling or link. A path that does not exist
+/// names no file.
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p| std::fs::metadata(p).map(|m| (m.dev(), m.ino())).ok();
+    id(a).is_some_and(|a| id(b) == Some(a))
+}
+
+/// As above, but a second hard link is not seen: the standard library gives no file index here.
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
+/// The exit code 2 with a message when `output` is the file `input`. An output that does not
+/// exist yet is not the input.
 pub(crate) fn refuse_overwrite(input: &Path, output: &Path) -> Option<ExitCode> {
-    let out = std::fs::canonicalize(output).ok()?;
-    if std::fs::canonicalize(input).ok()? != out {
+    if !same_file(input, output) {
         return None;
     }
     to_stderr(&format!(

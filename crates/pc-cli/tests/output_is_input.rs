@@ -81,3 +81,26 @@ fn a_link_to_the_input_is_the_input() {
         &["emit-c", "-o", "link.ode", "m.ode"],
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn another_name_of_the_input_is_the_input() {
+    let dir = scratch("hardlink");
+    let model = "x'=-x\ndone\n";
+    fs::write(dir.join("m.ode"), model).unwrap();
+    fs::hard_link(dir.join("m.ode"), dir.join("sub/other.ode")).unwrap();
+    refused(
+        &dir,
+        "m.ode",
+        model,
+        &["emit-c", "-o", "sub/other.ode", "m.ode"],
+    );
+    fs::write(dir.join("t.json"), TABLE).unwrap();
+    fs::hard_link(dir.join("t.json"), dir.join("t.tex")).unwrap();
+    refused(
+        &dir,
+        "t.json",
+        TABLE,
+        &["latex", "table", "-o", "t.tex", "t.json"],
+    );
+}
