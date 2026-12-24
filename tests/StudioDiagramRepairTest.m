@@ -175,5 +175,19 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyTrue(endsWith(st.Status, ...
                 "The start a = 1 lies outside From and To (2 to 3)."), st.Status);
         end
+        function aCycleThatLeavesTheRangeAtOnceSaysWhy(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.range(st, -2, 0);
+            testCase.diagram(st);
+            r = st.Runner;
+            [k, j] = testCase.newest(r, "H");
+            r.pickSpecial(k, j);
+            r.setType("LC");
+            r.setBounds([-2 0]);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertNumElements(r.Branches{end}.Alpha, 1, st.Status);
+            testCase.verifySubstring(st.Status, "leaves From and To (-2 to 0) at its start");
+        end
     end
 end

@@ -1951,7 +1951,35 @@ classdef RunPanel < handle
             for w = unique(warnings, "stable").'
                 text = text + " Warning: " + w + ".";
             end
+            why = strings(1, 0);
+            for k = 1:numel(br)
+                why(end+1) = obj.onePoint(br(k), call); %#ok<AGROW>
+            end
+            why = unique(why(why ~= ""), "stable");
+            if state ~= "cancelled" && ~isempty(why)
+                text = text + " " + strjoin(why, " ");
+            end
             obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
+        end
+
+        function text = onePoint(~, br, call)
+            % Why a run with From and To ended with one point, or "". On a
+            % curve they bound the second free parameter.
+            text = "";
+            at = find(strcmpi("Bounds", string(call(3:2:end))), 1);
+            if isempty(at) || br.Stop ~= "Bounds" || size(br.Alpha, 1) ~= 1
+                return
+            end
+            bounds = call{2 * at + 2};
+            start = br.P(br.FreeIndex(end));
+            slack = 1e-6 * (bounds(2) - bounds(1));
+            if start < bounds(1) - slack || start > bounds(2) + slack
+                text = sprintf("The start %s = %.6g lies outside From and To (%.6g to %.6g).", ...
+                    br.Free(end), start, bounds);
+            else
+                text = sprintf("The branch leaves From and To (%.6g to %.6g) at its start: " ...
+                    + "run it again with a wider range.", bounds);
+            end
         end
 
         % ---- drawing ----
