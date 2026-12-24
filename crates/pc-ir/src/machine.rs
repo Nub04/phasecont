@@ -37,6 +37,34 @@ pub const MAX_ACTIVE_CALLS: usize = 1_000_000;
 /// Calls between two reads of the cancel flag, a power of two.
 pub const CALLS_PER_CANCEL_POLL: u64 = 1 << 16;
 
+/// Calls of recursive functions that the one evaluation of a compile may make (SPEC section
+/// 8af-5): about 10 s of work. A run has no such limit.
+pub const COMPILE_CALL_BUDGET: u64 = 1 << 26;
+
+thread_local! {
+    /// The budget of the innermost [`with_call_budget`] of this thread: the calls it has
+    /// left and the calls it allows, [`NO_BUDGET`] allowed when none is set.
+    static BUDGET: Cell<(u64, u64)> = const { Cell::new((0, NO_BUDGET)) };
+}
+
+const NO_BUDGET: u64 = u64::MAX;
+
+/// Runs `f` with one budget of `calls` calls of recursive functions for the evaluations that
+/// this thread makes in it, on this machine and on the interpreter's: the evaluation that
+/// finds it used up ends with [`EvalError::Budget`]. The calls are counted in blocks of
+/// [`CALLS_PER_CANCEL_POLL`], so the last part of a block is not counted.
+pub fn with_call_budget<R>(calls: u64, f: impl FnOnce() -> R) -> R {
+    /// Puts the budget of the outer call back, also when `f` panics.
+    struct Restore((u64, u64));
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUDGET.with(|b| b.set(self.0));
+        }
+    }
+    let _restore = Restore(BUDGET.with(|b| b.replace((calls, calls))));
+    f()
+}
+
 thread_local! {
     /// The flag of the innermost [`with_cancel`] of this thread, or null.
     static CANCEL: Cell<*const AtomicBool> = const { Cell::new(std::ptr::null()) };
@@ -57,15 +85,41 @@ pub fn with_cancel<R>(flag: &AtomicBool, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Counts one call into `calls` and reports whether this is one where the cancel flag is
-/// read and found set.
+/// Counts one call of `func` into `calls`. Every [`CALLS_PER_CANCEL_POLL`] calls it ends the
+/// evaluation if the cancel flag is set or the call budget is used up.
 #[inline]
-pub(crate) fn poll_cancel(calls: &mut u64) -> bool {
+pub(crate) fn poll_calls(calls: &mut u64, func: &str) -> Result<(), EvalError> {
     *calls = calls.wrapping_add(1);
-    *calls & (CALLS_PER_CANCEL_POLL - 1) == 0 && cancel_is_set()
+    if *calls & (CALLS_PER_CANCEL_POLL - 1) != 0 {
+        return Ok(());
+    }
+    block_done(func)
 }
 
 #[cold]
+fn block_done(func: &str) -> Result<(), EvalError> {
+    if cancel_is_set() {
+        return Err(EvalError::Cancelled);
+    }
+    let over = BUDGET
+        .try_with(|b| {
+            let (left, cap) = b.get();
+            if cap == NO_BUDGET {
+                return None;
+            }
+            b.set((left.saturating_sub(CALLS_PER_CANCEL_POLL), cap));
+            (CALLS_PER_CANCEL_POLL > left).then_some(cap)
+        })
+        .unwrap_or(None);
+    match over {
+        Some(cap) => Err(EvalError::Budget {
+            func: func.to_string(),
+            cap,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn cancel_is_set() -> bool {
     CANCEL
         .try_with(|c| {
@@ -98,6 +152,9 @@ pub enum EvalError {
     Malformed(String),
     /// The flag of [`with_cancel`] was set.
     Cancelled,
+    /// The evaluations in [`with_call_budget`] made more than `cap` calls, the last of them
+    /// of `func`.
+    Budget { func: String, cap: u64 },
 }
 
 impl std::fmt::Display for EvalError {
@@ -110,6 +167,10 @@ impl std::fmt::Display for EvalError {
             EvalError::OutOfMemory => write!(f, "out of memory for the call frames"),
             EvalError::Malformed(m) => write!(f, "malformed call DAG: {m}"),
             EvalError::Cancelled => f.write_str("cancelled"),
+            EvalError::Budget { func, cap } => write!(
+                f,
+                "the recursive function {func} was called more than {cap} times"
+            ),
         }
     }
 }
@@ -726,9 +787,7 @@ impl<'a> Machine<'a> {
                 cap: self.cap,
             });
         }
-        if poll_cancel(&mut self.polled) {
-            return Err(EvalError::Cancelled);
-        }
+        poll_calls(&mut self.polled, &unit.name)?;
         let base = self.slots.len();
         self.slots.extend(unit.nlocal() as usize)?;
         grow(&mut self.frames, 1)?;

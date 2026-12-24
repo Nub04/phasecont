@@ -17,6 +17,7 @@ use pc_engine::{
 };
 use pc_ensemble::Precision;
 use pc_ensemble::job::{NATIVE_FRAME_LIMIT, NativeRhs};
+use pc_ir::machine::{COMPILE_CALL_BUDGET, with_call_budget};
 use pc_ir::{Entry, EntryKind, Interp, IrModel};
 use pc_jit::JitEntries;
 use pc_ode::ModelKind;
@@ -943,9 +944,13 @@ fn handle(
             // JIT could not compile an entry, or a recursive call failed in the call helper.
             p.push(0.0);
             let mut out = vec![0.0; built.n()];
-            if let Err(e @ pc_engine::EngineError::Model(_)) =
+            // A function that calls itself could keep this evaluation busy for hours, on the
+            // thread of the caller and with no cancel, so it has a budget of calls. Past it
+            // the error is a model error too (SPEC section 8af-5).
+            let warm = with_call_budget(COMPILE_CALL_BUDGET, || {
                 built.eval(&EntryKind::F, &ctx.warm_x, &p, &[], &mut out)
-            {
+            });
+            if let Err(e @ pc_engine::EngineError::Model(_)) = warm {
                 return Err(e.into());
             }
             *ev = Some(built);
