@@ -109,6 +109,20 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Slice(3), 0.5);
         end
 
+        function theDialogForAFunctionFileReadsArithmetic(testCase)
+            f = testCase.write("two_rhs.m", "function dydt = two_rhs(t, y, p)" + newline ...
+                + "dydt = zeros(2, 1);" + newline + "dydt(1) = -p(1)*y(1);" + newline ...
+                + "dydt(2) = y(1) - y(2);" + newline + "end" + newline);
+            st = testCase.window();
+            st.Editor.openMatlabFile(f, {'1/3, pi', 'x y', 'a = 2'});
+            testCase.assertNotEmpty(st.Editor.Model, st.Status);
+            testCase.verifyEqual(st.Editor.Model.Init(:), [1/3; pi]);
+            testCase.verifyError(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''}), ...
+                "phasecont:app:badAssignment");
+            testCase.verifySubstring(said(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''})), ...
+                """two""");
+        end
+
         function aSavedSessionHasTheBytesOfTheRunsAndTheSettings(testCase)
             st = testCase.open(testCase.Line2);
             st.Plane.setDirection("Backward");

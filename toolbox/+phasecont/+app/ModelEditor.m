@@ -1180,20 +1180,34 @@ classdef ModelEditor < handle
             end
             app.guard(@() app.openMatlabFile(file, answer));
         end
-    end
 
-    methods (Access = private)
         function openMatlabFile(app, file, answer)
-            init = str2double(splitWords(answer{1}));
-            if any(~isfinite(init))
-                error("phasecont:app:badAssignment", ...
-                    "Initial values must be finite numbers.");
+            % openMatlabFile(app, FILE, ANSWER) reads the MATLAB function
+            % FILE with the three answers of the dialog of openAsked.
+            % Each word is read as the value box of the editor reads it.
+            words = splitWords(answer{1});
+            init = zeros(numel(words), 1);
+            for k = 1:numel(words)
+                try
+                    [~, v] = phasecont.internal.readAssignments("v = " + words(k), ...
+                        "Initial values", false);
+                catch
+                    v = [];
+                end
+                if ~isscalar(v) || ~isfinite(v)
+                    phasecont.internal.displayError("phasecont:app:badAssignment", ...
+                        "Initial values: ""%s"" is not a finite number. Type numbers, " ...
+                        + "pi or arithmetic without blanks, such as 1/3.", words(k));
+                end
+                init(k) = v;
             end
             names = splitWords(answer{2});
             par = parseAssignments(string(answer{3}), "Parameters");
             app.openFile(file, Init = init, Params = par, StateNames = names);
         end
+    end
 
+    methods (Access = private)
         function onPhasePlane(app)
             if isempty(app.Model) && ~isempty(app.Diagnostics)
                 % Check has run and failed: keep saying so.
