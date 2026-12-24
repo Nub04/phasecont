@@ -20,6 +20,10 @@ classdef Session
     % phasecont.config("Codegen") names.
     % Use phasecont.session.replay to run every run again and compare.
     %
+    % A state of the model without an initial value (model editor) is named in
+    % the file and loads as NaN again. save writes a new file and renames it
+    % over the old one, so a failed write leaves an earlier file as it was.
+    %
     % Items that came from the same run, such as the branches of one
     % branch switch, are stored once. A Point that was taken from a Branch
     % has no run of its own and cannot be saved.
