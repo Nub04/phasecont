@@ -472,6 +472,32 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, [-1 1 -1 1]);
         end
 
+        function aRunAtRestAwayFromZeroKeepsTheDefaultWindow(testCase)
+            % Zero counts: a state near (-1.2, -0.62) is not a small one.
+            p = testCase.opened("v'=v-v^3/3-w" + newline + "w'=0.08*(v+0.7-0.8*w)" + newline ...
+                + "init v=-1.1994,w=-0.6243" + newline + "done" + newline);
+            testCase.verifyGreaterThanOrEqual(diff(p.Window(1:2)), 2);
+            testCase.verifyGreaterThanOrEqual(diff(p.Window(3:4)), 2);
+            r = testCase.runs(p);
+            testCase.verifyEqual(testCase.inside(p, r{1}, [1 2]), 1);
+            [p, st] = testCase.opened("par i0=0.2" + newline + "v'=v-v^3/3-w+i0" + newline ...
+                + "w'=0.08*(v+0.7-0.8*w)" + newline + "init v=-1,w=-0.5" + newline + "done" + newline);
+            testCase.verifyGreaterThanOrEqual(diff(p.Window(1:2)), 2);
+            testCase.push(st, "pc-slider-diagram-1");
+            r = st.Runner;
+            t0 = tic;
+            while r.Busy && toc(t0) < 90
+                pause(0.05);
+            end
+            testCase.verifyNotEmpty(r.Branches, p.Status);
+        end
+
+        function aStateAtRestNearZeroIsShownWithZero(testCase)
+            p = testCase.opened("x'=1e-3-x" + newline + "y'=1e-3-y" + newline ...
+                + "init x=1e-3,y=1e-3" + newline + "done" + newline);
+            testCase.verifyEqual(p.Window, [-5e-5 1.05e-3 -5e-5 1.05e-3], AbsTol = 1e-9);
+        end
+
         function theOpeningShowsEquilibriaJustOutside(testCase)
             p = testCase.opened("x'=4/(1+y^2)-x" + newline + "y'=4/(1+x^2)-y" + newline ...
                 + "init x=1,y=0.5" + newline + "done" + newline);

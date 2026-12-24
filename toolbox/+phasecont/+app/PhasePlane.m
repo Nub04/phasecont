@@ -73,8 +73,8 @@ classdef PhasePlane < handle
     % up to twice the start window, and equilibria of a box ten times as
     % wide when the window stays at most five times as long. A run settles
     % when its extent is at most twice the extent without its last quarter
-    % of the time. An axis on which everything lies inside a tenth of it
-    % narrows to that. Reset gives this window.
+    % of the time. An axis on which everything, zero counted, lies inside a
+    % tenth of it narrows to that. Reset gives this window.
     % An edit of initial values only makes the opening run again from the
     % new values; Reset then gives this window only while it holds the new
     % start. The first click on the 3D tab fits the z range in the same way.
@@ -446,7 +446,8 @@ classdef PhasePlane < handle
         % The opening window holds equilibria of the wider search when it is
         % then at most this many times as long.
         EquilibriumReach = 5
-        % An axis on which everything lies inside this part of it narrows.
+        % An axis on which everything, zero counted, lies inside this part of
+        % it narrows.
         NarrowFraction = 0.1
         % Starts per axis of the button Fill.
         FillStarts = 4
@@ -5622,8 +5623,8 @@ classdef PhasePlane < handle
             % most RunReach times as long. Equilibria of a box WideFactor
             % times as wide are held too when the window then is at most
             % EquilibriumReach times as long. An axis on which everything
-            % lies inside NarrowFraction of it narrows to that. A window that
-            % the model sets stays.
+            % lies inside NarrowFraction of it, zero counted, narrows to that.
+            % A window that the model sets stays.
             o = app.Model.Options;
             none = strings(0, 1);
             if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, "xlo", "xhi", none)) ...
@@ -7929,17 +7930,20 @@ function r = openingRange(w, held, loose, reach, narrow)
 % The range of one axis of the opening window and of the first 3D view. W =
 % [lo hi] is the range as it is, HELD the values that count in full and LOOSE
 % those of runs that have not settled, which make the range at most REACH
-% times as long. When all of them lie inside the part NARROW of W, the range
-% is theirs.
+% times as long. When all of them and zero lie inside the part NARROW of W,
+% the range is theirs and zero.
+% Zero counts, so that a run at rest away from zero is not taken for a
+% small state.
 r = w;
 all_ = [held; loose];
 if isempty(all_)
     return
 end
 side = diff(w);
-spread = max(all_) - min(all_);
-if spread <= narrow * side && spread > 1e-9 * max(1, max(abs(all_)))
-    r = paddedRange(all_);
+v = [all_; 0];
+spread = max(v) - min(v);
+if spread <= narrow * side && spread > 1e-9 * max(1, max(abs(v)))
+    r = paddedRange(v);
     return
 end
 limit = mean(w) + reach * side / 2 * [-1 1];
