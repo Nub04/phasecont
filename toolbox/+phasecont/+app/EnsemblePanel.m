@@ -657,16 +657,16 @@ classdef EnsemblePanel < handle
                 && size(obj.Result.States, 2) < 2;
         end
 
-        function tf = hiddenLine(obj)
-            % True for an ODE with one variable whose phase line is on a tab
-            % that does not show.
+        function tf = showLine(obj)
+            % True for an ODE with one variable. Its marks are on the phase
+            % line, so that tab is shown.
             tf = false;
             plane = obj.Studio.Plane;
             if numel(obj.Model.Variables) > 1 || obj.Model.IsMap || isempty(plane) || ~isvalid(plane)
                 return
             end
-            tab = ancestor(plane.Axes, "uitab");
-            tf = ~isempty(tab) && tab.Parent.SelectedTab ~= tab;
+            phasecont.internal.showPlaneTab(plane);
+            tf = true;
         end
 
         function showChanged(obj)
@@ -740,8 +740,8 @@ classdef EnsemblePanel < handle
             if obj.noPaths()
                 text = text + " " + obj.NoPaths;
             end
-            if obj.hiddenLine()
-                text = text + " The marks are on the phase line, in the 2D tab.";
+            if obj.showLine()
+                text = text + " The marks are on the phase line.";
             end
             obj.setStatus(text);
         end

@@ -546,17 +546,15 @@ classdef FitPanel < handle
         end
 
         function text = lineText(obj)
-            % Where the marks of a one-variable model are, when another tab
-            % of the plane shows.
+            % The marks of a one-variable model are on the phase line: that tab
+            % is shown, and the sentence says so.
             text = "";
             plane = obj.Studio.Plane;
             if numel(obj.Model.Variables) > 1 || isempty(plane) || ~isvalid(plane)
                 return
             end
-            tab = ancestor(plane.Axes, "uitab");
-            if ~isempty(tab) && tab.Parent.SelectedTab ~= tab
-                text = " The fitted values are on the phase line, in the 2D tab.";
-            end
+            phasecont.internal.showPlaneTab(plane);
+            text = " The fitted values are on the phase line.";
         end
 
         function fillTable(obj)

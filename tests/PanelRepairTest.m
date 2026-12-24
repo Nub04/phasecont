@@ -74,6 +74,20 @@ classdef PanelRepairTest < matlab.unittest.TestCase
             f.run();
         end
 
+        function tab = showTimeTab(testCase, st)
+            % The tab of the phase line, after the Time tab was chosen.
+            tab = ancestor(st.Plane.Axes, "uitab");
+            time = findobj(tab.Parent, "Type", "uitab", "Title", "Time");
+            tab.Parent.SelectedTab = time;
+            testCase.assertNotEqual(tab.Parent.SelectedTab, tab);
+        end
+
+        function verifyLineTab(testCase, st, tab)
+            % The phase line shows, and the line under the plot is its own.
+            testCase.verifyEqual(tab.Parent.SelectedTab, tab);
+            testCase.verifyEmpty(findobj(st.Figure, "Text", "Each variable against t."));
+        end
+
         function out = runScript(testCase, txt)
             old = get(groot, "defaultFigureVisible");
             set(groot, "defaultFigureVisible", "off");
@@ -183,9 +197,11 @@ classdef PanelRepairTest < matlab.unittest.TestCase
         function oneVariableSaysWhereItsMarksAre(testCase)
             st = testCase.makeStudio(testCase.Line);
             e = st.Ensembler;
+            tab = testCase.showTimeTab(st);
             testCase.runEnsemble(e);
+            testCase.verifyLineTab(st, tab);
             testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-end"));
-            testCase.verifySubstring(st.Status, "2D tab");
+            testCase.verifySubstring(st.Status, "on the phase line");
             t = findobj(st.Figure, "Tag", "pc-ens-table");
             testCase.verifyEqual(string(t.ColumnName).', ["Status" "Members" "Mean x"]);
             testCase.verifyEqual(size(e.Summary, 2), 3);
@@ -199,8 +215,10 @@ classdef PanelRepairTest < matlab.unittest.TestCase
             f.setData("pcPanelData");
             f.setFit("a");
             f.setObserve("x");
+            tab = testCase.showTimeTab(st);
             f.run();
-            testCase.verifySubstring(st.Status, "2D tab");
+            testCase.verifyLineTab(st, tab);
+            testCase.verifySubstring(st.Status, "on the phase line");
         end
 
         function theFittedCurveFollowsTheOrbit(testCase)
