@@ -7401,13 +7401,8 @@ classdef PhasePlane < handle
                     + " that Newton's method did not find again.";
             end
             if res.Failed > 0
-                why = res.Error;
-                if ~endsWith(why, ["." "!" "?"])
-                    % An engine message has no full stop.
-                    why = why + ".";
-                end
                 text = text + " Dropped " + counted(res.Failed, "trajectory", "trajectories") ...
-                    + ": " + why;
+                    + ": " + res.Error;
             end
             if res.Removed > 0
                 text = text + " A job started, so " + counted(res.Removed, "item", "items") ...
