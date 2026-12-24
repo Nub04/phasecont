@@ -24,6 +24,20 @@ classdef SimulateMaxStepsTest < matlab.unittest.TestCase
             testCase.verifySubstring(out, "Give a larger MaxSteps");
         end
 
+        function aGivenToleranceIsNamedToo(testCase)
+            % With tolerances of the user a larger MaxSteps may not be the
+            % answer: RelTol = 1e-30 takes all steps near t = 0.
+            m = testCase.rotation();
+            out = string(evalc("tr = phasecont.simulate(m, [1 0], [0 100], " ...
+                + "MaxSteps = 5, RelTol = 1e-9);"));
+            out = join(split(out), " ");   % the console wraps lines
+            testCase.verifySubstring(out, "Give a larger MaxSteps");
+            testCase.verifySubstring(out, "loosen the tolerances (RelTol = 1e-09, AbsTol = 1e-10)");
+            out = string(evalc( ...
+                "tr = phasecont.simulate(m, [1 0], [0 100], MaxSteps = 5);"));
+            testCase.verifyFalse(contains(out, "loosen"));
+        end
+
         function theDefaultLimitIsNamed(testCase)
             m = testCase.rotation();
             out = string(evalc("tr = phasecont.simulate(m, [1 0], [0 200], " ...

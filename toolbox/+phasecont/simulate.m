@@ -195,8 +195,20 @@ most = options.MaxSteps;
 if isempty(most)
     most = 100000;
 end
-text = sprintf(" The run took all its steps (MaxSteps = %d). Give a larger MaxSteps to go on.", ...
+text = sprintf(" The run took all its steps (MaxSteps = %d). Give a larger MaxSteps to go on", ...
     double(most));
+if ~isempty(options.RelTol) || ~isempty(options.AbsTol)
+    % Tolerances of the user can be what takes the steps.
+    tol = {options.RelTol, options.AbsTol};
+    if isempty(tol{1})
+        tol{1} = 1e-8;
+    end
+    if isempty(tol{2})
+        tol{2} = 1e-10;
+    end
+    text = text + sprintf(", or loosen the tolerances (RelTol = %g, AbsTol = %g)", tol{:});
+end
+text = text + ".";
 end
 
 function problem = ivpProblem(tspan, options, aux, thin, forced)
