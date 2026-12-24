@@ -387,6 +387,7 @@ classdef RunPanel < handle
         end
 
         function setFree(obj, name)
+            % setFree(obj, NAME) sets Free, the parameter a run changes.
             arguments
                 obj (1,1) phasecont.app.RunPanel
                 name (1,1) string
@@ -452,6 +453,7 @@ classdef RunPanel < handle
         end
 
         function setDirection(obj, d)
+            % setDirection(obj, D) sets Dir, +1 or -1: the first way of a run.
             arguments
                 obj (1,1) phasecont.app.RunPanel
                 d (1,1) double {mustBeMember(d, [-1 1])}
@@ -487,6 +489,7 @@ classdef RunPanel < handle
         end
 
         function setMesh(obj, ntst, ncol)
+            % setMesh(obj, NTST, NCOL) sets the mesh of a run of cycles.
             obj.requireIdle();
             obj.Ui.Ntst.Value = sprintf('%d', ntst);
             obj.Ui.Ncol.Value = sprintf('%d', ncol);

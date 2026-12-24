@@ -126,18 +126,22 @@ classdef FitPanel < handle
         end
 
         function setData(obj, text)
+            % setData(obj, TEXT) sets Data, a workspace variable or a file.
             obj.Ui.Data.Value = char(text);
         end
 
         function setFit(obj, text)
+            % setFit(obj, NAMES) sets Fit, the parameters to fit.
             obj.Ui.Fit.Value = char(strjoin(string(text), ", "));
         end
 
         function setObserve(obj, text)
+            % setObserve(obj, NAMES) sets Observe, the variables of the data.
             obj.Ui.Observe.Value = char(strjoin(string(text), ", "));
         end
 
         function setX0(obj, x)
+            % setX0(obj, X) sets X0, the start state, to the numbers X.
             text = "";
             if ~isempty(x)
                 text = strjoin(compose("%.17g", x(:).'), " ");
@@ -157,10 +161,12 @@ classdef FitPanel < handle
         end
 
         function setStarts(obj, text)
+            % setStarts(obj, TEXT) sets Starts, one column per start.
             obj.Ui.Starts.Value = char(text);
         end
 
         function setOptions(obj, text)
+            % setOptions(obj, TEXT) sets Options, further options of phasecont.fit.
             obj.Ui.Options.Value = char(text);
         end
 
@@ -191,6 +197,7 @@ classdef FitPanel < handle
         end
 
         function clearOverlay(obj)
+            % clearOverlay(obj) removes the fitted curve, the result and the table.
             obj.Result = [];
             obj.Overlay = zeros(0, 0);
             obj.Path = zeros(0, 0);
@@ -214,6 +221,7 @@ classdef FitPanel < handle
         end
 
         function refreshTheme(obj)
+            % refreshTheme(obj) draws the overlay again in the colors of the window.
             obj.draw();
         end
 

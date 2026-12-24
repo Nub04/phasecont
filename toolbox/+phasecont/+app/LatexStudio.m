@@ -29,8 +29,12 @@ classdef LatexStudio < handle
     % window closes, so Save PDF keeps a copy of the PDF where you say.
     %
     % Methods
-    %   newDocument, setSource, setDigits, openFile, saveFile, insertFigure,
-    %   insertTable, compile, selectError, openPdf, delete
+    %   newDocument, setSource, setDigits, openFile, saveFile, insertModel,
+    %   insertFigure, insertTable, insertDiagramFigure, insertDiagramTable,
+    %   compile, selectError, openPdf, delete
+    %
+    % Options of the command: Visible, Executable, Timeout, and Opener, a
+    % function handle that Open PDF calls with the path of the PDF.
     %
     % Properties (read only)
     %   Source, Digits, Result, File, Status, Figure

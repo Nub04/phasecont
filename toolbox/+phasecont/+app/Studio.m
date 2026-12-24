@@ -84,7 +84,8 @@ classdef Studio < handle
     % asked, and delete and the methods never ask.
     %
     % Methods: openModel, openSession, saveSession, show, setTheme,
-    % setStatus, applyLayout, delete. The window
+    % setStatus, applyLayout, scriptText, copyScript, exportLatex,
+    % replaySession, delete. The window
     % closes with the close button or delete(app); both free the figure and
     % every panel in it.
 
@@ -657,6 +658,7 @@ classdef Studio < handle
         end
 
         function setStatus(app, text)
+            % setStatus(app, TEXT) writes TEXT in the status line of the window.
             arguments
                 app
                 text (1,1) string

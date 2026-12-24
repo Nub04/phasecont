@@ -381,6 +381,27 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.assertNotEmpty(r.LiveRows);
             testCase.verifyLessThanOrEqual(max(r.LiveRows), 10000, mat2str(r.LiveRows));
         end
+
+        function everyPublicMethodOfTheWindowsHasHelp(testCase)
+            classes = "phasecont.app." + ["EnsemblePanel" "FitPanel" "RunPanel" "Studio"];
+            none = strings(1, 0);
+            for cls = classes
+                mc = meta.class.fromName(cls);
+                list = mc.MethodList;
+                for k = 1:numel(list)
+                    f = list(k);
+                    if f.DefiningClass ~= mc || ~isequal(f.Access, 'public') || f.Hidden ...
+                            || f.Static || f.Name == extractAfter(cls, "app.")
+                        continue
+                    end
+                    text = string(help(cls + "." + f.Name));
+                    if contains(text, "is a function") || strlength(strtrim(text)) == 0
+                        none(end+1) = extractAfter(cls, "app.") + "." + f.Name; %#ok<AGROW>
+                    end
+                end
+            end
+            testCase.verifyEmpty(none, strjoin(none, ", "));
+        end
     end
 
     methods

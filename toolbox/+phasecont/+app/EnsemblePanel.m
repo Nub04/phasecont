@@ -149,19 +149,23 @@ classdef EnsemblePanel < handle
         end
 
         function setGrid(obj, n)
+            % setGrid(obj, N) sets Grid, the members per plotted axis.
             obj.Ui.Grid.Value = char(string(n));
         end
 
         function setT(obj, t)
+            % setT(obj, T) sets T, the end time (the end iterate of a map).
             obj.Ui.T.Value = char(string(t));
             obj.typed("T");
         end
 
         function setSamples(obj, n)
+            % setSamples(obj, N) sets Samples, the number of output times after 0.
             obj.Ui.Samples.Value = char(string(n));
         end
 
         function setPrecision(obj, p)
+            % setPrecision(obj, P) sets Precision: "single", "double" or "".
             arguments
                 obj
                 p (1,1) string {mustBeMember(p, ["" "single" "double"])}
@@ -171,21 +175,25 @@ classdef EnsemblePanel < handle
         end
 
         function setDt(obj, v)
+            % setDt(obj, V) sets Dt, the fixed step size.
             obj.Ui.Dt.Value = char(string(v));
             obj.typed("Dt");
         end
 
         function setRtol(obj, v)
+            % setRtol(obj, V) sets Rtol, the relative error bound of a step.
             obj.Ui.Rtol.Value = char(string(v));
             obj.typed("Rtol");
         end
 
         function setAtol(obj, v)
+            % setAtol(obj, V) sets Atol, the absolute error bound of a step.
             obj.Ui.Atol.Value = char(string(v));
             obj.typed("Atol");
         end
 
         function setBackend(obj, b)
+            % setBackend(obj, B) sets Backend: auto, cpu, cuda, opencl or metal.
             arguments
                 obj
                 b (1,1) string {mustBeMember(b, ["auto" "cpu" "cuda" "opencl" "metal"])}
@@ -194,15 +202,18 @@ classdef EnsemblePanel < handle
         end
 
         function setDevice(obj, d)
+            % setDevice(obj, D) sets Device, the device number within the backend.
             obj.Ui.Device.Value = char(string(d));
         end
 
         function setMore(obj, text)
+            % setMore(obj, TEXT) sets More, the further Name = value options.
             obj.Ui.More.Value = char(text);
             obj.typed("More");
         end
 
         function setShow(obj, what)
+            % setShow(obj, WHAT) sets Show to "End states" or "Trajectories".
             arguments
                 obj
                 what (1,1) string {mustBeMember(what, ["End states" "Trajectories"])}
@@ -312,6 +323,7 @@ classdef EnsemblePanel < handle
         end
 
         function refreshTheme(obj)
+            % refreshTheme(obj) draws the marks again in the colors of the window.
             obj.draw();
         end
 
