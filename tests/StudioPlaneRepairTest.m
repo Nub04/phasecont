@@ -397,5 +397,13 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.toggle(st, "pc-btn-backward", false);
             testCase.verifyEqual(p.Status, "Direction: runs go forward in time.");
         end
+
+        function aMapRunThatBlowsUpSaysWhy(testCase)
+            [~, p] = testCase.open(testCase.Henon);
+            p.setT(100);
+            p.clickAt(3, 3);
+            testCase.verifySubstring(p.Status, "The values became infinite or NaN.");
+            testCase.verifyTrue(endsWith(p.Status, "(Error)."), p.Status);
+        end
     end
 end

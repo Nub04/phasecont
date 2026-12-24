@@ -2167,6 +2167,10 @@ classdef PhasePlane < handle
                 msg = sprintf("Iterated from (%.4g, %.4g) for %d steps.", x0(app.XIndex), x0(app.YIndex), N);
             end
             if tr.Stop ~= "End"
+                % The reason goes first: the sentence on the stop ends the line.
+                if tr.Stop == "Error"
+                    msg = msg + " The values became infinite or NaN.";
+                end
                 msg = msg + sprintf(" Stopped early at n = %d (%s).", tr.T(end), tr.Stop);
             end
             app.setStatus(msg);
