@@ -6651,8 +6651,18 @@ classdef PhasePlane < handle
         end
 
         function onAxesChanged(app)
-            app.guard(@() app.setAxes(string(app.Ui.XDrop.Value), ...
-                string(app.Ui.YDrop.Value)));
+            % A list that takes the variable of the other axis swaps the two.
+            x = string(app.Ui.XDrop.Value);
+            y = string(app.Ui.YDrop.Value);
+            if x == y
+                old = app.Model.Variables([app.XIndex app.YIndex]);
+                if x ~= old(1)
+                    y = old(1);
+                else
+                    x = old(2);
+                end
+            end
+            app.guard(@() app.setAxes(x, y));
         end
 
         function onTChanged(app, box)

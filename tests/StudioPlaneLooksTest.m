@@ -155,5 +155,19 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.covered(x, [s, 3 + 0 * s], 0.001), ...
                 mean(abs(s) <= 0.001), AbsTol = 0.01);
         end
+
+        function theAxesSwapFromTheLists(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            drop = findobj(st.Figure, "Type", "uidropdown", "-and", "Value", "x");
+            drop = drop(arrayfun(@(h) isequal(h.Items, {'x', 'y'}), drop));
+            testCase.assertNumElements(drop, 1);
+            drop.Value = 'y';
+            drop.ValueChangedFcn(drop, struct());
+            testCase.verifyEqual([p.XIndex p.YIndex], [2 1], p.Status);
+            drop.Value = 'x';
+            drop.ValueChangedFcn(drop, struct());
+            testCase.verifyEqual([p.XIndex p.YIndex], [1 2], p.Status);
+            testCase.verifyError(@() p.setAxes("x", "x"), "phasecont:app:sameAxes");
+        end
     end
 end
