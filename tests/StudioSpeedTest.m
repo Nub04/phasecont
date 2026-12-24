@@ -117,5 +117,13 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             testCase.verifyEqual(n, 1);
             testCase.verifyEqual(string(testCase.tagged(st, "pc-t-field").Value), "120");
         end
+
+        function eachPointIsClassifiedOnce(testCase)
+            [st, p] = testCase.open(phasecont.Model.fromSource(testCase.Grid));
+            n = testCase.calls(@() p.editParameter("a", 0.11), "Point.classify");
+            points = size(testCase.tagged(st, "pc-auto-table").Data, 1);
+            testCase.assertGreaterThan(points, 10);
+            testCase.verifyEqual(n, points);
+        end
     end
 end
