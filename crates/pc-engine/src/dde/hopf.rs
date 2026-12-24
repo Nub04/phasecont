@@ -307,6 +307,8 @@ struct HopfProblem<'a> {
     /// The linearization and the field of the last evaluation that succeeded, after the bits
     /// of what they depend on: the states and the two free parameters.
     last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
+    /// The size beside `|x_j|` in the difference step of each unknown; empty stands for 1.
+    steps: Vec<f64>,
 }
 
 /// The entries of a point `(x, a, b, a1, kappa)` with `n` states that are neither a state nor a
@@ -532,7 +534,10 @@ impl Problem for HopfProblem<'_> {
 
     fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
         let delays = self.delay_mask();
-        central_differences(self, x, out, delays)
+        let steps = std::mem::take(&mut self.steps);
+        let done = central_differences(self, x, out, delays, &steps);
+        self.steps = steps;
+        done
     }
 
     fn ep_tests(&self) -> bool {
@@ -566,8 +571,14 @@ impl Problem for HopfProblem<'_> {
     }
 }
 
-/// The smallest `kappa` at the start that is scaled.
+/// The smallest `kappa` at the start that is scaled; so is one at or below its inverse.
 const KAPPA_SCALE_MIN: f64 = 1024.0;
+
+/// Whether the frequency at the start is so large or so small that it can be scaled.
+fn off_scale(kappa: f64) -> bool {
+    kappa.is_finite()
+        && (kappa >= KAPPA_SCALE_MIN || (kappa > 0.0 && kappa <= 1.0 / KAPPA_SCALE_MIN))
+}
 
 /// The start Newton iteration takes a step or a residual of this many roundings as
 /// converged, after it has failed the tolerances.
@@ -577,9 +588,8 @@ const NOISE: f64 = 64.0;
 /// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
 /// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of
 /// `R(kappa) a - kappa S(kappa) b` are divided by `r` and the last row is `c.(b r) = 0`. For
-/// `S = 1`, which is
-/// every start with `kappa` below `KAPPA_SCALE_MIN`, every number is that of
-/// `HopfProblem`.
+/// `S = 1`, which is every start with `kappa` within `KAPPA_SCALE_MIN` of 1, every number is
+/// that of `HopfProblem`.
 struct ScaledHopf<'a, 'm> {
     inner: &'a mut HopfProblem<'m>,
     s: f64,
@@ -589,10 +599,10 @@ struct ScaledHopf<'a, 'm> {
 impl<'a, 'm> ScaledHopf<'a, 'm> {
     /// The scaling for the start value `kappa`.
     fn new(inner: &'a mut HopfProblem<'m>, kappa: f64) -> Self {
-        let (s, r) = if kappa >= KAPPA_SCALE_MIN && kappa.is_finite() {
+        let (s, r) = if off_scale(kappa) {
             // The exponent of kappa, and half of it.
-            let e = (kappa.to_bits() >> 52) - 1023;
-            let power = |e: u64| f64::from_bits((1023 + e) << 52);
+            let e = ((kappa.to_bits() >> 52) as i64 - 1023).max(-1022);
+            let power = |e: i64| f64::from_bits(((1023 + e) as u64) << 52);
             (power(e), power(e >> 1))
         } else {
             (1.0, 1.0)
@@ -647,7 +657,10 @@ impl Problem for ScaledHopf<'_, '_> {
             return self.inner.jacobian(x, out);
         }
         let delays = self.inner.delay_mask();
-        central_differences(self, x, out, delays)
+        let steps = std::mem::take(&mut self.inner.steps);
+        let done = central_differences(self, x, out, delays, &steps);
+        self.inner.steps = steps;
+        done
     }
 
     fn ep_tests(&self) -> bool {
@@ -666,6 +679,35 @@ impl Problem for ScaledHopf<'_, '_> {
     ) -> Result<Vec<f64>, EngineError> {
         let y = self.plain(x);
         self.inner.codim2_tests(&y, tangent, eigs)
+    }
+}
+
+/// The Jacobian of a problem with every row divided by its largest entry, for the start
+/// tangent: its null vector is that of the Jacobian itself.
+struct EvenRows<'a>(&'a mut dyn Problem);
+
+impl Problem for EvenRows<'_> {
+    fn dim(&self) -> usize {
+        self.0.dim()
+    }
+
+    fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        self.0.residual(x, out)
+    }
+
+    fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        self.0.jacobian(x, out)?;
+        let rows = self.0.dim() - 1;
+        for i in 0..rows {
+            let top = out[i..]
+                .iter()
+                .step_by(rows)
+                .fold(0.0_f64, |m, v| m.max(v.abs()));
+            if top > 0.0 && top.is_finite() {
+                out[i..].iter_mut().step_by(rows).for_each(|v| *v /= top);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -728,35 +770,103 @@ fn start_newton(
     }
 }
 
+/// The difference step of column `j` of `cols`, with `size` beside `|x_j|`.
+fn difference_step(x: f64, j: usize, cols: usize, delays: u8, size: f64) -> f64 {
+    let h = 1e-6 * (size + x.abs());
+    // A delay time must stay positive, so its step is also at most a hundredth of it.
+    let free = [cols - 3, cols - 1].iter().position(|&c| c == j);
+    if free.is_some_and(|k| delays >> k & 1 == 1) {
+        h.min(1e-2 * x.abs())
+    } else {
+        h
+    }
+}
+
+/// Column `j` of the Jacobian of `p` at `x` with the step `h`.
+fn difference(
+    p: &mut dyn Problem,
+    x: &[f64],
+    j: usize,
+    h: f64,
+    out: &mut [f64],
+) -> Result<(), EngineError> {
+    let mut xp = x.to_vec();
+    let mut fm = vec![0.0; out.len()];
+    xp[j] = x[j] + h;
+    p.residual(&xp, out)?;
+    xp[j] = x[j] - h;
+    p.residual(&xp, &mut fm)?;
+    for (v, m) in out.iter_mut().zip(&fm) {
+        *v = (*v - m) / (2.0 * h);
+    }
+    Ok(())
+}
+
 /// The Jacobian of `p` by central differences in every column, column-major.
 fn central_differences(
     p: &mut dyn Problem,
     x: &[f64],
     out: &mut [f64],
     delays: u8,
+    sizes: &[f64],
 ) -> Result<(), EngineError> {
     let cols = x.len();
     let rows = cols - 1;
-    let mut xp = x.to_vec();
-    let mut fp = vec![0.0; rows];
-    let mut fm = vec![0.0; rows];
     for j in 0..cols {
-        let mut h = 1e-6 * (1.0 + x[j].abs());
-        // A delay time must stay positive, so its step is also at most a hundredth of it.
-        let free = [cols - 3, cols - 1].iter().position(|&c| c == j);
-        if free.is_some_and(|k| delays >> k & 1 == 1) {
-            h = h.min(1e-2 * x[j].abs());
-        }
-        xp[j] = x[j] + h;
-        p.residual(&xp, &mut fp)?;
-        xp[j] = x[j] - h;
-        p.residual(&xp, &mut fm)?;
-        xp[j] = x[j];
-        for i in 0..rows {
-            out[i + rows * j] = (fp[i] - fm[i]) / (2.0 * h);
-        }
+        let size = sizes.get(j).copied().unwrap_or(1.0);
+        let h = difference_step(x[j], j, cols, delays, size);
+        difference(p, x, j, h, &mut out[rows * j..rows * (j + 1)])?;
     }
     Ok(())
+}
+
+/// A column whose two differences agree to this part of its size has its step.
+const STEP_AGREES: f64 = 1e-4;
+/// Differences this small against the whole column are rounding.
+const STEP_NOISE: f64 = 1e-8;
+/// The sizes that are tried for a difference step are 1, `STEP_SHRINK`, its square and so
+/// on, `STEP_TRIES` of them.
+const STEP_SHRINK: f64 = 1.0 / 1024.0;
+const STEP_TRIES: usize = 6;
+
+/// The size of each unknown for its difference step: 1, and smaller where the difference
+/// with that step is not the derivative, as for a state or a `kappa` far below 1. The
+/// derivative is taken as found when a step four times smaller gives it again; else the
+/// size with the closest two differences is used.
+fn step_sizes(p: &mut dyn Problem, x: &[f64], delays: u8) -> Vec<f64> {
+    let mut work = vec![0.0; 2 * (x.len() - 1)];
+    (0..x.len())
+        .map(|j| step_size(p, x, j, delays, &mut work))
+        .collect()
+}
+
+/// `step_sizes` for column `j`; `work` holds two columns.
+fn step_size(p: &mut dyn Problem, x: &[f64], j: usize, delays: u8, work: &mut [f64]) -> f64 {
+    let (full, quarter) = work.split_at_mut(x.len() - 1);
+    let (mut size, mut best) = (1.0, (f64::INFINITY, 1.0));
+    for _ in 0..STEP_TRIES {
+        let h = difference_step(x[j], j, x.len(), delays, size);
+        if difference(p, x, j, h, full).is_ok() && difference(p, x, j, 0.25 * h, quarter).is_ok() {
+            // Row by row: the rows of the system differ widely in size.
+            let noise = STEP_NOISE * norm(quarter);
+            let part = full.iter().zip(quarter.iter()).fold(0.0_f64, |m, (a, b)| {
+                let apart = (a - b).abs();
+                if apart <= noise {
+                    m
+                } else {
+                    m.max(apart / b.abs())
+                }
+            });
+            if part < best.0 {
+                best = (part, size);
+            }
+            if part <= STEP_AGREES {
+                break;
+            }
+        }
+        size *= STEP_SHRINK;
+    }
+    best.1
 }
 
 /// The codim-2 labels of a run, in the order of its tests.
@@ -961,36 +1071,68 @@ fn run_hopf(
         hh_unrefined: 0,
         hh_lost: 0,
         last: None,
+        steps: Vec::new(),
     };
-    // The system as it is first. Only when its start iteration fails for a large kappa is
-    // it run again with the frequency scaled, so a run that worked keeps its numbers.
+    // The system as it is first. Only when its start iteration fails is it run again, with
+    // a large or a small frequency scaled and then with difference steps that follow the
+    // size of the unknowns, so a run that worked keeps its numbers.
     let kappa = x[3 * n + 1];
     let large = kappa >= KAPPA_SCALE_MIN && kappa.is_finite();
     let start = x.clone();
+    // The difference step is absolute for a `kappa` below 1. For a slow oscillation with a
+    // long delay it turns `cos(omega tau)` too far, and the column of `kappa` is then no
+    // derivative: such a start is scaled from the first attempt.
+    let slow = kappa < 1.0 && off_scale(kappa) && {
+        let (delays, rows) = (prob.delay_mask(), 3 * n + 2);
+        step_size(&mut prob, &x, 3 * n + 1, delays, &mut vec![0.0; 2 * rows]) != 1.0
+    };
     let mut system = ScaledHopf {
         inner: &mut prob,
         s: 1.0,
         r: 1.0,
     };
+    if slow {
+        system = ScaledHopf::new(system.inner, kappa);
+        system.scale(&mut x);
+    }
     if let Err(unscaled) = start_newton(&mut system, &mut x, opts, !large, cancel) {
-        if !large || unscaled == EngineError::Cancelled || unscaled.is_call_limit() {
+        if unscaled == EngineError::Cancelled || unscaled.is_call_limit() {
             return Err(unscaled);
         }
-        system = ScaledHopf::new(system.inner, kappa);
-        x = start;
-        system.scale(&mut x);
         // The message of the first attempt: its residual is in the units of the model.
-        start_newton(&mut system, &mut x, opts, true, cancel).map_err(|e| {
+        let first = |e: EngineError| {
             if e == EngineError::Cancelled || e.is_call_limit() {
                 e
             } else {
-                unscaled
+                unscaled.clone()
             }
-        })?;
+        };
+        let scaled = !slow && off_scale(kappa) && {
+            system = ScaledHopf::new(system.inner, kappa);
+            x = start.clone();
+            system.scale(&mut x);
+            match start_newton(&mut system, &mut x, opts, true, cancel) {
+                Ok(()) => true,
+                Err(e) if e == EngineError::Cancelled || e.is_call_limit() => return Err(e),
+                Err(_) => false,
+            }
+        };
+        if !scaled {
+            // Once more with difference steps that follow the size of each unknown.
+            x = start.clone();
+            system.scale(&mut x);
+            let delays = system.inner.delay_mask();
+            system.inner.steps = step_sizes(&mut system, &x, delays);
+            start_newton(&mut system, &mut x, opts, true, cancel).map_err(first)?;
+        }
     }
     let plain = system.plain(&x).into_owned();
     check_hh_start(system.inner, &plain)?;
-    let mut tangent = start_tangent(&mut system, &x)?;
+    let mut tangent = match start_tangent(&mut system, &x) {
+        // Rows of very different size hide the rank; the tangent does not depend on them.
+        Err(EngineError::BadProblem(_)) => start_tangent(&mut EvenRows(&mut system), &x)?,
+        found => found?,
+    };
     let last = tangent[3 * n + 2];
     if last.abs() > 1e-8 && last < 0.0 {
         for t in tangent.iter_mut() {
@@ -1354,6 +1496,7 @@ mod tests {
             hh_unrefined: 0,
             hh_lost: 0,
             last: None,
+            steps: Vec::new(),
         };
         let x = [1.0, 1.0, 0.0, r, r * r, 1.0];
         let mut f = [0.0; 5];
