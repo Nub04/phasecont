@@ -281,6 +281,9 @@ warn = strings(0, 1);
 if isfield(branchStatus, "warnings") && ~isempty(branchStatus.warnings)
     warn = string(branchStatus.warnings);
     warn = warn(:);
+    if ~isCurve
+        warn = plainWarnings(warn, name);
+    end
 end
 
 % The iterate k of a map branch (SPEC 8y); a status without the key, as
@@ -673,6 +676,26 @@ if iscell(s)
     list = reshape(s, 1, []);
 else
     list = num2cell(reshape(s, 1, []));
+end
+end
+
+function warn = plainWarnings(warn, name)
+% The warning of a normal form coefficient that could not be computed calls
+% the free parameter "alpha", prints it with every digit and gives a failed
+% solve under two internal names. Say it in the words of the user.
+for k = 1:numel(warn)
+    tok = regexp(warn(k), ...
+        "^(.*) point at alpha = ([^:]+): (no normal form coefficient: )(.*)$", ...
+        "tokens", "once");
+    if isempty(tok)
+        continue
+    end
+    why = tok(4);
+    if startsWith(why, "singular matrix")
+        why = "a linear system it needs is singular";
+    end
+    warn(k) = sprintf("%s point at %s = %.6g: %s%s", ...
+        tok(1), name, str2double(tok(2)), tok(3), why);
 end
 end
 
