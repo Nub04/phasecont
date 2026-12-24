@@ -226,73 +226,7 @@ classdef ModelEditor < handle
             % failure Diagnostics lists the
             % problems and Model and Source keep their last good values. OK
             % tells which happened.
-            try
-                app.Typed.names = strings(0, 1);
-                app.Typed.values = zeros(0, 1);
-                app.Appended = [Inf 0 0];
-                m = app.build();
-            catch err
-                if ~startsWith(string(err.identifier), "phasecont:")
-                    rethrow(err);
-                end
-                [app.Diagnostics, hint] = app.addHint(app.nameBox(app.diagnose(err)));
-                app.showDiagnostics(hint);
-                n = numel(app.Diagnostics);
-                if isempty(app.Model)
-                    keep = "No model yet.";
-                else
-                    keep = "The last good model is kept.";
-                end
-                app.setStatus(sprintf("%d problem(s). %s", n, keep));
-                ok = false;
-                return
-            end
-            % A check of the .ode text starts a variable without an init
-            % line at 0: say so for one that had no value before.
-            zeroed = strings(1, 0);
-            if app.Tab == "Source" && ~isempty(app.Model)
-                zeroed = app.Model.Variables(isnan(app.Model.Init));
-                zeroed = zeroed(ismember(zeroed, m.Variables(~isnan(m.Init))));
-            end
-            before = app.Source;
-            app.Model = m;
-            app.Source = m.Source;
-            app.emptyOtherTabs(app.Tab, before);
-            if app.Tab ~= "Source"
-                % The Source tab follows the model, so a Check there keeps it.
-                app.setSource(m.Source);
-                [~, stem] = fileparts(m.File);
-                app.SourceName = stem + ".ode";
-            end
-            app.Diagnostics = warningsOf(m);
-            app.showDiagnostics();
-            status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
-                numel(m.Variables), join(m.Variables, ", "), ...
-                numel(m.Parameters)));
-            open = m.Variables(isnan(m.Init));
-            if ~isempty(open)
-                status = status + " No initial value yet for " + join(open, ", ") + ".";
-            end
-            if ~isempty(app.Diagnostics)
-                status = status + sprintf(" %d warning(s), see the list.", ...
-                    numel(app.Diagnostics));
-            end
-            if ~isempty(zeroed)
-                status = status + " " + join(zeroed, ", ") ...
-                    + " had no initial value and now start at 0.";
-            end
-            typed = app.Typed;
-            if app.Tab == "Equations" && ~isempty(typed.names)
-                status = status + " Initial values from the Equations box: " ...
-                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
-            end
-            if app.Tab == "Equations"
-                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
-            end
-            status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
-            app.setStatus(status);
-            app.shareModel(m);
-            ok = true;
+            ok = app.checkTab(false);
         end
 
         function openFile(app, file, options)
@@ -451,6 +385,97 @@ classdef ModelEditor < handle
     end
 
     methods (Access = private)
+        function ok = checkTab(app, byUser)
+            % check, and, when BYUSER, a question before the branches of a
+            % diagram that are in no saved session go with the old model.
+            try
+                app.Typed.names = strings(0, 1);
+                app.Typed.values = zeros(0, 1);
+                app.Appended = [Inf 0 0];
+                m = app.build();
+            catch err
+                if ~startsWith(string(err.identifier), "phasecont:")
+                    rethrow(err);
+                end
+                [app.Diagnostics, hint] = app.addHint(app.nameBox(app.diagnose(err)));
+                app.showDiagnostics(hint);
+                n = numel(app.Diagnostics);
+                if isempty(app.Model)
+                    keep = "No model yet.";
+                else
+                    keep = "The last good model is kept.";
+                end
+                app.setStatus(sprintf("%d problem(s). %s", n, keep));
+                ok = false;
+                return
+            end
+            shared = true;
+            if byUser && app.holdsUnsaved()
+                now = app.Studio.Model;
+                if now.Source == m.Source
+                    % The same text is the same model: nothing to replace.
+                    m = now;
+                    shared = false;
+                elseif ~app.mayReplace()
+                    app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
+                        "Message", "Not in use yet: the diagram holds unsaved " ...
+                        + "branches. Save the session, then press Check.", "Id", "");
+                    app.showDiagnostics();
+                    app.setStatus("The last good model is kept.");
+                    ok = false;
+                    return
+                end
+            end
+            % A check of the .ode text starts a variable without an init
+            % line at 0: say so for one that had no value before.
+            zeroed = strings(1, 0);
+            if app.Tab == "Source" && ~isempty(app.Model)
+                zeroed = app.Model.Variables(isnan(app.Model.Init));
+                zeroed = zeroed(ismember(zeroed, m.Variables(~isnan(m.Init))));
+            end
+            before = app.Source;
+            app.Model = m;
+            app.Source = m.Source;
+            app.emptyOtherTabs(app.Tab, before);
+            if app.Tab ~= "Source"
+                % The Source tab follows the model, so a Check there keeps it.
+                app.setSource(m.Source);
+                [~, stem] = fileparts(m.File);
+                app.SourceName = stem + ".ode";
+            end
+            app.Diagnostics = warningsOf(m);
+            app.showDiagnostics();
+            status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
+                numel(m.Variables), join(m.Variables, ", "), ...
+                numel(m.Parameters)));
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            if ~isempty(app.Diagnostics)
+                status = status + sprintf(" %d warning(s), see the list.", ...
+                    numel(app.Diagnostics));
+            end
+            if ~isempty(zeroed)
+                status = status + " " + join(zeroed, ", ") ...
+                    + " had no initial value and now start at 0.";
+            end
+            typed = app.Typed;
+            if app.Tab == "Equations" && ~isempty(typed.names)
+                status = status + " Initial values from the Equations box: " ...
+                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
+            end
+            if app.Tab == "Equations"
+                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+            end
+            status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
+            app.setStatus(status);
+            if shared
+                app.shareModel(m);
+            end
+            ok = true;
+        end
+
         function m = build(app)
             % The model of the tab that is showing. Each tab goes through
             % the public builders, so it gets their checks.
@@ -980,11 +1005,33 @@ classdef ModelEditor < handle
         end
 
         function onTextEdited(app)
-            app.guard(@() app.check());
+            app.guard(@() app.checkTab(true));
         end
 
         function onCheck(app)
-            app.guard(@() app.check());
+            app.guard(@() app.checkTab(true));
+        end
+
+        function tf = holdsUnsaved(app)
+            % True when the window shows a model whose diagram has branches
+            % that are in no saved session. A hidden window is never asked.
+            tf = false;
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st) || ~logical(st.Figure.Visible)
+                return
+            end
+            r = st.Runner;
+            tf = ~isempty(r) && isvalid(r) && r.unsaved() && ~isempty(st.Model);
+        end
+
+        function tf = mayReplace(app)
+            % False when the user keeps the unsaved branches.
+            tf = true;
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st)
+                tf = st.mayDiscard("The diagram has branches that are not in a saved " ...
+                    + "session. Use the changed model and discard them?");
+            end
         end
 
         function onSelect(app, key, ev)
@@ -1035,7 +1082,18 @@ classdef ModelEditor < handle
             if isequal(f, 0)
                 return
             end
-            file = string(fullfile(d, f));
+            app.openAsked(string(fullfile(d, f)));
+        end
+    end
+
+    methods (Hidden)
+        function openAsked(app, file)
+            % openAsked(app, FILE) is what the Open button does with the file
+            % that was chosen: it asks first when unsaved branches would go,
+            % then reads FILE.
+            if ~app.mayReplace() || ~isvalid(app)
+                return
+            end
             [~, ~, ext] = fileparts(file);
             if lower(string(ext)) ~= ".m"
                 app.guard(@() app.openFile(file));
@@ -1052,7 +1110,9 @@ classdef ModelEditor < handle
             end
             app.guard(@() app.openMatlabFile(file, answer));
         end
+    end
 
+    methods (Access = private)
         function openMatlabFile(app, file, answer)
             init = str2double(splitWords(answer{1}));
             if any(~isfinite(init))

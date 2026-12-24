@@ -269,6 +269,92 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 "x, y had no initial value and now start at 0.");
         end
 
+        function aChangedModelAsksBeforeUnsavedBranchesAreLost(testCase)
+            st = testCase.makeStudio([1100 700]);
+            ed = st.Editor;
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            ed.setEquations("x' = r*x - x^3");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            testCase.verifyNotEmpty(st.Runner.Branches);
+            testCase.assertTrue(st.Runner.unsaved());
+            old = st.Model;
+            source = ed.Source;
+            asked = containers.Map({'n', 'text'}, {0, ''});
+            st.Confirm = @(~, message) testCase.answer(asked, message, false);
+            st.Figure.Visible = "on";
+            % A script is never asked, and keeps what it did before.
+            testCase.typed(ed, "x' = r*x - x^5");
+            testCase.verifyEqual(asked('n'), 1);
+            testCase.verifyEqual(string(asked('text')), ...
+                "The diagram has branches that are not in a saved session. " ...
+                + "Use the changed model and discard them?");
+            testCase.verifySameHandle(st.Model, old);
+            testCase.verifySameHandle(ed.Model, old);
+            testCase.verifyEqual(ed.Source, source);
+            testCase.verifyNotEmpty(st.Runner.Branches);
+            box = findobj(ed.Figure, "Tag", "pc-editor-eq");
+            testCase.verifyEqual(string(box.Value{1}), "x' = r*x - x^5");
+            list = findobj(ed.Figure, "Type", "uilistbox");
+            testCase.verifyEqual(string(list.Items), ...
+                "Not in use yet: the diagram holds unsaved branches. " ...
+                + "Save the session, then press Check.");
+            testCase.press(ed, "Check");
+            testCase.verifyEqual(asked('n'), 2);
+            testCase.verifySameHandle(st.Model, old);
+            % A check that changes nothing asks nothing and loses nothing.
+            testCase.typed(ed, "x' = r*x - x^3");
+            testCase.verifyEqual(asked('n'), 2);
+            testCase.verifyEmpty(ed.Diagnostics);
+            testCase.verifyNotEmpty(st.Runner.Branches);
+            testCase.verifySameHandle(st.Model, old);
+            % The Open button asks before it reads the file into the tab.
+            folder = testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = fullfile(folder.Folder, "other.ode");
+            writelines(["y' = -y", "init y=1", "done"], file);
+            ed.openAsked(string(file));
+            testCase.verifyEqual(asked('n'), 3);
+            testCase.verifySameHandle(st.Model, old);
+            testCase.verifyEqual(ed.Source, source);
+            testCase.verifyNotEmpty(st.Runner.Branches);
+            % The user says yes.
+            st.Confirm = @(~, message) testCase.answer(asked, message, true);
+            testCase.typed(ed, "x' = r*x - x^5");
+            testCase.verifyEqual(asked('n'), 4);
+            testCase.verifyNotEqual(ed.Source, source);
+            testCase.verifyEmpty(st.Runner.Branches);
+        end
+
+        function aScriptIsNotAskedAndAHiddenWindowIsNot(testCase)
+            st = testCase.makeStudio([1100 700]);
+            ed = st.Editor;
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            ed.setEquations("x' = r*x - x^3");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            asked = containers.Map({'n', 'text'}, {0, ''});
+            st.Confirm = @(~, message) testCase.answer(asked, message, false);
+            % Hidden window, a box edit.
+            testCase.typed(ed, "x' = r*x - x^5");
+            testCase.verifyEqual(asked('n'), 0);
+            testCase.verifyEqual(string(st.Model.Variables), "x");
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st.Runner);
+            testCase.assertTrue(st.Runner.unsaved());
+            st.Figure.Visible = "on";
+            ed.setEquations("x' = r*x - x^7");
+            testCase.verifyTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(asked('n'), 0);
+        end
+
     end
 
     methods
