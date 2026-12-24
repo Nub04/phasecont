@@ -3339,7 +3339,7 @@ impl<'a> Interp<'a> {
             (false, false) => env_e,
         };
         // The returns of the arms join the returns before the `if`.
-        let new = self.combine_arm_returns(f, st.at, &ce, arm_t, arm_e)?;
+        let new = self.combine_arm_returns(f, st.at, &ce, arm_t, arm_e, (pos_l, pos_c))?;
         f.ret = self.chain_returns(f, st.at, saved_ret, new)?;
         Ok(if !t_falls && !e_falls {
             Flow::Return
@@ -3416,8 +3416,8 @@ impl<'a> Interp<'a> {
         c: &Expr,
         t: Option<Ret>,
         e: Option<Ret>,
+        pos: (u32, u32),
     ) -> Result<Option<Ret>> {
-        let pos = line_col(&self.srcs[f.src].text, at);
         Ok(match (t, e) {
             (None, None) => None,
             (Some(t), None) => {
