@@ -149,6 +149,19 @@ classdef StartMessageTest < matlab.unittest.TestCase
             testCase.verifyMessage(@() phasecont.continuation(m, h, Type = "LP", ...
                 Free = ["a" "b"]), "phasecont:engine:badProblem", "START is an H point");
         end
+        function aStartOfTheWrongLengthIsNamed(testCase)
+            m = testCase.model(testCase.Brus, Params = struct(a = 1, b = 1.5), ...
+                Init = struct(x = 1, y = 1.5));
+            testCase.verifyMessage(@() phasecont.equilibrium(m, [1 1 1]), ...
+                "phasecont:engine:badArg", "The start vector needs 2 states, got 3.");
+        end
+
+        function aStepCountThatIsNotWholeNamesHmax(testCase)
+            m = testCase.fold();
+            testCase.verifyMessage(@() phasecont.continuation(m, -1, "Free", "a", ...
+                MaxSteps = 0.5), "phasecont:model:badOption", ...
+                ["MaxSteps must be an integer" "Hmax"]);
+        end
         function aTooLargeEpsIsNamed(testCase)
             m = testCase.model("x' = r*x*(1-delay(x,tau))", ...
                 Params = struct(r = 1.3, tau = 1), Init = struct(x = 1));

@@ -44,5 +44,10 @@ classdef LatexMessageTest < matlab.unittest.TestCase
             testCase.verifySubstring(msg, "phasecont.latex.figureFromBranch(br)");
             testCase.badInput(@() phasecont.latex.pgfplots(3, Digits = 6));
         end
+        function specialTableOfAFigureSaysToPassTheBranch(testCase)
+            fig = phasecont.latex.figureFromBranch(testCase.branch());
+            msg = testCase.badInput(@() phasecont.latex.specialTable(fig, Digits = 6));
+            testCase.verifySubstring(msg, "specialTable(br, Digits = 6)");
+        end
     end
 end

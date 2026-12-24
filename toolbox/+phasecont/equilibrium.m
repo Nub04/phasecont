@@ -36,6 +36,11 @@ end
 if ~(isfinite(options.Tol) && options.Tol > 0)
     error("phasecont:model:badOption", "Tol must be a positive finite number.");
 end
+n = numel(m.Variables);
+if numel(x0) ~= n
+    error("phasecont:engine:badArg", "The start vector needs %d states, got %d.", ...
+        n, numel(x0));
+end
 if ~all(isfinite(x0))
     error("phasecont:engine:numeric", "The start vector must be finite.");
 end
