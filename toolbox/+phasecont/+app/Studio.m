@@ -902,15 +902,21 @@ classdef Studio < handle
 
         function note = loadCases(app, list)
             % Put the cases of a session file into the bar. NOTE says why
-            % they could not be read, or is "".
+            % they could not be read or how many were left out, or is "".
             note = "";
             if isempty(app.CaseBar) || ~isvalid(app.CaseBar)
                 return
             end
             try
-                app.CaseBar.setCases(list);
+                left = app.CaseBar.setCases(list);
                 app.casesChanged();
                 app.fitCases();
+                if left > 0
+                    note = sprintf("%d cases of the file were left out: the " + ...
+                        "bar holds at most %d. The file keeps them only if " + ...
+                        "it is not saved again.", left, ...
+                        phasecont.app.CaseBar.MaxCases);
+                end
             catch err
                 note = "The cases of the session were not read: " + string(err.message);
             end
