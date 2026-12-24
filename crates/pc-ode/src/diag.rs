@@ -263,7 +263,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     ),
     (Code(11), Severity::Error, "unary `+`"),
     (Code(12), Severity::Error, "blank inside a token"),
-    (Code(13), Severity::Warning, "XPPAUT 8.0 rejects this"),
+    (Code(13), Severity::Warning, "XPPAUT 8.5.2 rejects this"),
     (
         Code(14),
         Severity::Warning,
@@ -291,7 +291,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(25),
         Severity::Warning,
-        "XPPAUT 8.0 ignores an option with blanks around `=`",
+        "XPPAUT 8.5.2 ignores an option with blanks around `=`",
     ),
     (Code(26), Severity::Error, "malformed markov rows"),
     (Code(27), Severity::Error, "malformed array block"),
@@ -443,18 +443,18 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(74),
         Severity::Warning,
-        "`meth` option that makes XPPAUT 8.0 iterate an ODE file as a map",
+        "`meth` option that makes XPPAUT 8.5.2 iterate an ODE file as a map",
     ),
     // Lexer, backslash rules (`lexer.rs`).
     (
         Code(75),
         Severity::Warning,
-        "text after a backslash is dropped, as in XPPAUT",
+        "text after a backslash is dropped, as in XPPAUT 8.5.2",
     ),
     (
         Code(76),
         Severity::Warning,
-        "a backslash in a comment joins the next line to the comment, as in XPPAUT",
+        "a backslash in a comment joins the next line to the comment, as in XPPAUT 8.5.2",
     ),
     // `only` lists (`check.rs`).
     (
@@ -484,7 +484,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(82),
         Severity::Warning,
-        "a line or option that XPPAUT does not read and PhaseCont does",
+        "a line or option that XPPAUT 8.5.2 does not read and PhaseCont does",
     ),
     // Lexer.
     (
@@ -496,7 +496,18 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(84),
         Severity::Warning,
-        "a power after a comparison that XPPAUT reads another way",
+        "a power after a comparison that XPPAUT 8.5.2 reads another way",
+    ),
+    // Statement parser.
+    (
+        Code(85),
+        Severity::Warning,
+        "a comment after a statement, dropped as XPPAUT 8.5.2 drops it",
+    ),
+    (
+        Code(86),
+        Severity::Warning,
+        "an entry of an `@` line that is not an option, dropped",
     ),
 ];
 

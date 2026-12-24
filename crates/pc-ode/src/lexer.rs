@@ -551,11 +551,13 @@ impl Lexer<'_, '_> {
         let joins = term > 0 && eol + term < self.bytes.len();
         let message = if joins {
             format!(
-                "XPPAUT drops {what} after this backslash and joins the next line, \
+                "XPPAUT 8.5.2 drops {what} after this backslash and joins the next line, \
                  so the model does not contain it"
             )
         } else {
-            format!("XPPAUT drops {what} after this backslash, so the model does not contain it")
+            format!(
+                "XPPAUT 8.5.2 drops {what} after this backslash, so the model does not contain it"
+            )
         };
         let delete = QuickFix {
             title: "Delete the text after the backslash".to_string(),
@@ -749,7 +751,7 @@ impl Lexer<'_, '_> {
     ) {
         let line = self.text[next..next_end].trim_matches([' ', '\t']);
         let message = format!(
-            "XPPAUT reads the next line, `{}`, as part of this comment, \
+            "XPPAUT 8.5.2 reads the next line, `{}`, as part of this comment, \
              so the model does not contain it",
             clip(line)
         );

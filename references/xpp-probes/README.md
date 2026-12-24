@@ -59,10 +59,11 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `call-sin-0` | Is sin with no argument accepted? | `sin()` | error (no output) | ODE0048 error, wrong argument count | matches |
 | `case-keywords` | Is case ignored in keywords and names? | `PAR A=2`, `AUX V=a` | 2 | no diagnostic; computes 2 | matches |
 | `comment-at` | Is a trailing comment after an @ list accepted, and are its options applied? | `@ total=1,dt=.5 # c` | t@2=0.5 | no diagnostic; computes t@2=0.5 | matches |
-| `comment-fixed` | Is a trailing comment after a fixed quantity accepted? | `b=2 # c` | error (no output) | ODE0022 error, comment after this statement | matches |
-| `comment-init` | Is a trailing comment after an init list accepted? | `init x=3 # c` | error (no output) | ODE0022 error, comment after this statement | matches |
+| `comment-array-init` | Is a trailing comment after the initial values of an array line accepted? | `x[1..2](0)=3 # c` | 0 (8.5.2) | ODE0022 error, comment after these values | PhaseCont choice |
+| `comment-fixed` | Is a trailing comment after a fixed quantity accepted? | `b=2 # c` | 2 (8.5.2; 8.2.2 gave an error) | ODE0085 warning; computes 2 | matches |
+| `comment-init` | Is a trailing comment after an init list accepted? | `init x=3 # c` | 3 (8.5.2; 8.2.2 gave an error) | ODE0085 warning; computes 3 | matches |
 | `comment-number` | Is a trailing comment after a number list accepted? | `number z=2 # c` | 2 | no diagnostic; computes 2 | matches |
-| `comment-ode` | Is a trailing comment after an ODE accepted? | `x'=0 # c` | error (no output) | ODE0022 error, comment after this statement | matches |
+| `comment-ode` | Is a trailing comment after an ODE accepted? | `x'=0 # c` | 3 (8.5.2; 8.2.2 gave an error) | ODE0085 warning; computes 3 | matches |
 | `comment-par` | Is a trailing comment after a par list accepted? | `par a=2 # c` | 2 | no diagnostic; computes 2 | matches |
 | `const-e-name` | Is e an ordinary name (par e=2)? | `par e=2`, `aux v=e` | 2 | no diagnostic; computes 2 | matches |
 | `const-pi` | Is pi a constant? | `pi` | 3.1415927 | no diagnostic; computes 3.1415927 | matches |
@@ -300,21 +301,24 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `prec-pow-cmp` | Does ^ bind tighter than a comparison (2^3>9)? | `2^3>9` | 0 | no diagnostic; computes 0 | matches |
 | `prec-pow-left` | Is ^ left associative (2^3^2)? | `2^3^2` | 64 | ODE0014 warning, parsed as XPPAUT does; fix-it adds parentheses | PhaseCont choice |
 | `prec-starstar-left` | Is ** left associative (2**3**2)? | `2**3**2` | 64 | ODE0014 warning, parsed as XPPAUT does; fix-it adds parentheses | PhaseCont choice |
-| `prefix-add-neg` | Is prefix minus after + accepted (2+-1)? | `2+-1` | error (no output) | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | matches |
+| `prefix-add-neg` | Is prefix minus after + accepted (2+-1)? | `2+-1` | 1 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 1 | matches |
 | `prefix-and-not` | What does not after & compute (0&not 0)? | `0&not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-comma-neg` | Is prefix minus after a comma accepted (max(1,-3))? | `max(1,-3)` | 1 | no diagnostic; computes 1 | matches |
-| `prefix-double-neg` | Is a doubled prefix minus accepted (--2)? | `--2` | error (no output) | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | matches |
-| `prefix-mul-neg` | Is prefix minus after * accepted (2*-3)? | `2*-3` | error (no output) | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | matches |
+| `prefix-double-neg` | Is a doubled prefix minus accepted (--2)? | `--2` | 2 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 2 | matches |
+| `prefix-mul-neg` | Is prefix minus after * accepted (2*-3)? | `2*-3` | -6 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes -6 | matches |
 | `prefix-mul-not` | What does not after * compute (5*not 0)? | `5*not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
+| `prefix-mul-plus` | Is a unary plus after * accepted (2*+3)? | `2*+3` | 6 (8.5.2) | no diagnostic; computes 6 | matches |
 | `prefix-neg-not` | What does minus before not compute (-not 0)? | `-not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-not-cmp-and` | Is x>2&not x>4 accepted? | `x>2&not x>4` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-not-not` | What does a doubled not compute (not not 0)? | `not not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-not-start` | Is not at the start of a formula accepted (not 0)? | `not 0` | 1 | no diagnostic; computes 1 | matches |
 | `prefix-paren-neg` | Is prefix minus after ( accepted (2*(-3))? | `2*(-3)` | -6 | no diagnostic; computes -6 | matches |
 | `prefix-plus` | Is a unary plus accepted (+2)? | `+2` | error (no output) | ODE0011 error, unary `+` | matches |
-| `prefix-pow-neg` | Is prefix minus after ^ accepted (2^-1)? | `2^-1` | error (no output) | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | matches |
+| `prefix-pow-neg` | Is prefix minus after ^ accepted (2^-1)? | `2^-1` | 0.5 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 0.5 | matches |
 | `prefix-pow-not` | What does not after ^ compute (2^not 0)? | `2^not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
-| `prefix-sub-neg` | Is x - -1 accepted? | `x - -1` | error (no output) | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | matches |
+| `prefix-sign-compare` | Does a minus after ^ take the comparison that follows? | `2^-a<3` | 0.5 (8.5.2) | ODE0014 warning; computes 0.5 | matches |
+| `prefix-sign-power` | Does a minus after ^ take the power that follows? | `2^-a^3` | 0.00390625 (8.5.2) | ODE0014 warning; computes 0.00390625 | matches |
+| `prefix-sub-neg` | Is x - -1 accepted? | `x - -1` | 4 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 4 | matches |
 | `reserved-sin` | Can sin be declared as a parameter? | `par sin=2` | error (no output) | ODE0040 error, reserved name; ODE0049 error, function name without a call | matches |
 | `reserved-t` | Can t be declared as a state? | `t'=0` | error (no output) | ODE0040 error, reserved name | matches |
 | `sign-zero` | What is sign(0)? | `sign(0)` | 0 | no diagnostic; computes 0 | matches |

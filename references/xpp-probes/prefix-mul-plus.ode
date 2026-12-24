@@ -1,0 +1,8 @@
+# prefix-mul-plus: Is a unary plus after * accepted (2*+3)? Measured on XPPAUT 8.5.2.
+# xpp: 6
+# pc: ok
+x'=0
+x(0)=3
+par a=2
+aux v=2*+3
+@ total=0,dt=1

@@ -1,6 +1,6 @@
-# prefix-pow-neg: Is prefix minus after ^ accepted (2^-1)?
-# xpp: error
-# pc: ODE0010
+# prefix-pow-neg: Is prefix minus after ^ accepted (2^-1)? Measured on XPPAUT 8.5.2.
+# xpp: 0.5
+# pc: ok
 x'=0
 x(0)=3
 par a=2

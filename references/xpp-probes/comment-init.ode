@@ -1,6 +1,6 @@
-# comment-init: Is a trailing comment after an init list accepted?
-# xpp: error
-# pc: ODE0022
+# comment-init: Is a trailing comment after an init list accepted? Measured on XPPAUT 8.5.2.
+# xpp: 3
+# pc: ODE0085
 x'=0
 init x=3 # c
 aux v=x

@@ -1,6 +1,6 @@
-# prefix-sub-neg: Is x - -1 accepted?
-# xpp: error
-# pc: ODE0010
+# prefix-sub-neg: Is x - -1 accepted? Measured on XPPAUT 8.5.2.
+# xpp: 4
+# pc: ok
 x'=0
 x(0)=3
 par a=2

@@ -1,6 +1,6 @@
-# comment-fixed: Is a trailing comment after a fixed quantity accepted?
-# xpp: error
-# pc: ODE0022
+# comment-fixed: Is a trailing comment after a fixed quantity accepted? Measured on XPPAUT 8.5.2.
+# xpp: 2
+# pc: ODE0085
 x'=0
 x(0)=3
 b=2 # c

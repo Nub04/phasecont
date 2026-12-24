@@ -880,8 +880,8 @@ fn malformed_statements() {
     check_one("global 1 x {x=0", MALFORMED_STATEMENT, (11, 12), None);
     check_one("set s a=1", MALFORMED_STATEMENT, (6, 7), None);
     check_one("set s {a=1", MALFORMED_STATEMENT, (6, 7), None);
-    check_one("@", MALFORMED_STATEMENT, (1, 1), None);
-    check_one("@ dt", MALFORMED_STATEMENT, (4, 4), None);
+    check_one("@", DROPPED_ENTRY, (1, 1), None);
+    check_one("@ dt", DROPPED_ENTRY, (2, 4), None);
     check_one("#include", MALFORMED_STATEMENT, (0, 8), None);
     check_one("wiener", MALFORMED_STATEMENT, (6, 6), None);
     check_one("table f", MALFORMED_STATEMENT, (7, 7), None);
@@ -900,29 +900,53 @@ fn trailing_text() {
 }
 
 #[test]
-fn trailing_comment_is_an_error_but_the_statement_stays() {
+fn a_comment_after_a_statement_is_dropped_with_a_warning_that_keeps_its_text() {
     let text = "x'=1 # c";
-    check_one(text, TRAILING_COMMENT, (5, 8), Some(((4, 8), "")));
+    check_one(text, DROPPED_COMMENT, (5, 8), Some(((4, 8), "")));
+    assert_eq!(one(text).severity, Severity::Warning);
+    assert!(one(text).message.contains("`# c`"), "{}", one(text).message);
     let s = &parse_all(text).0.statements[0];
     assert!(matches!(s.kind, StmtKind::Ode { .. }));
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
+    // XPPAUT 8.5.2 reads each of these as if the comment were not there.
     for text in [
         "init x=1 # c",
         "aux e=x # c",
         "f(u)=u # c",
         "x(0)=1 # c",
+        "w=2 # c",
+        "!b=2*a # c",
+        "x(t+1)=x/2 # c",
         "wiener w # c",
         "set s {a=1} # c",
         "global 1 x {x=0} # c",
+        "table h % 2 0 1 t # c",
+        "init x[1..2]=1 # c",
+        "x[1..2]'=-x[j] # c",
     ] {
-        assert_eq!(codes(text), vec![TRAILING_COMMENT], "{text:?}");
+        assert_eq!(codes(text), vec![DROPPED_COMMENT], "{text:?}");
+        let with = kinds(text);
+        let without = kinds(text.split(" #").next().unwrap());
+        assert_eq!(with, without, "{text:?}");
     }
     check_one(
         "%[1..2] # c\n%",
-        TRAILING_COMMENT,
+        DROPPED_COMMENT,
         (8, 11),
         Some(((7, 11), "")),
     );
+}
+
+#[test]
+fn a_comment_on_an_array_line_of_initial_values_is_an_error() {
+    // XPPAUT 8.5.2 reads each initial value of such a line as 0.
+    for text in ["x[1..2](0)=1 # c", "x[1..2](0)=[j]#", "x[1..1](0)=1 # c"] {
+        let d = one(text);
+        assert_eq!(d.code, TRAILING_COMMENT, "{text:?}");
+        assert_eq!(d.severity, Severity::Error, "{text:?}");
+        assert!(d.message.contains("XPPAUT 8.5.2"), "{}", d.message);
+        assert!(d.message.contains("as 0"), "{}", d.message);
+    }
 }
 
 #[test]
@@ -1111,7 +1135,7 @@ w=2
             BAD_VALUE,
             BAD_BLOCK,
             MARKOV_ROWS,
-            TRAILING_COMMENT,
+            DROPPED_COMMENT,
         ]
     );
     let kinds = kinds(text);
@@ -1405,20 +1429,20 @@ fn missing_at_line_end_is_zero_width() {
     }
     check_one("markov z\r\n", MALFORMED_STATEMENT, (8, 8), None);
     check_one("aux x\n", MALFORMED_STATEMENT, (5, 5), None);
-    check_one("@ dt\r\n", MALFORMED_STATEMENT, (4, 4), None);
+    check_one("@ dt\r\n", DROPPED_ENTRY, (2, 4), None);
 }
 
 #[test]
 fn trailing_comments_on_done_and_markov() {
     let text = "done # c";
-    check_one(text, TRAILING_COMMENT, (5, 8), Some(((4, 8), "")));
+    check_one(text, DROPPED_COMMENT, (5, 8), Some(((4, 8), "")));
     let s = &parse_all(text).0.statements[0];
     assert_eq!(s.kind, StmtKind::Done);
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
     // Text after `done` is still ignored.
     assert!(codes("done x # c").is_empty());
     let text = "markov z 1\n{1} # c";
-    check_one(text, TRAILING_COMMENT, (15, 18), Some(((14, 18), "")));
+    check_one(text, DROPPED_COMMENT, (15, 18), Some(((14, 18), "")));
     let StmtKind::Markov { lines, .. } = &kinds(text)[0] else {
         panic!();
     };
@@ -1428,7 +1452,7 @@ fn trailing_comments_on_done_and_markov() {
     assert_eq!(r.comment.as_ref().unwrap().text, "# c");
     assert_eq!(parse_all(text).0.statements[0].span, sp(0, 18));
     let text = "markov z 1 # c\n{1}";
-    check_one(text, TRAILING_COMMENT, (11, 14), Some(((10, 14), "")));
+    check_one(text, DROPPED_COMMENT, (11, 14), Some(((10, 14), "")));
     let s = &parse_all(text).0.statements[0];
     assert_eq!(s.comment.as_ref().unwrap().text, "# c");
     assert_eq!(s.span, sp(0, 18));
@@ -1509,14 +1533,10 @@ fn coverage_gaps() {
 fn message_text_per_code() {
     let cases: [(&str, Code, &str); 20] = [
         ("2\n", OLD_STYLE_FILE, "old XPPAUT format"),
-        (
-            "+x=1",
-            UNRECOGNIZED_STATEMENT,
-            "is not a statement XPPAUT reads",
-        ),
+        ("+x=1", UNRECOGNIZED_STATEMENT, "PhaseCont cannot read"),
         ("par", MALFORMED_STATEMENT, "needs at least one entry"),
         ("x'=1)", TRAILING_TEXT, "after the statement"),
-        ("x'=1 # c", TRAILING_COMMENT, "on a line of its own"),
+        ("x'=1 # c", DROPPED_COMMENT, "on a line of its own"),
         ("par a=x", BAD_VALUE, "is not a number literal"),
         ("@ nosuch=1", UNKNOWN_OPTION, "unknown option `nosuch`"),
         ("@ dt =1", SPACED_OPTION, "blanks around `=`"),
@@ -1927,6 +1947,220 @@ fn many_unclosed_brackets_on_one_line_take_linear_time() {
             elapsed < std::time::Duration::from_secs(5),
             "{:?} took {elapsed:?}",
             &text[..24]
+        );
+    }
+}
+
+#[test]
+fn an_option_entry_that_cannot_be_read_is_dropped_and_the_others_stay() {
+    // XPPAUT 8.5.2 applies `dt=.5` and ignores the dropped text in each of
+    // these (measured 2026-12-24).
+    for (text, dropped) in [
+        ("@ total,dt=.5", "total"),
+        ("@ total 2 dt=.5", "total 2"),
+        ("@ total,2,dt=.5", "total,2"),
+        ("@ =2,dt=.5", "=2"),
+        ("@ total=,dt=.5", "total="),
+        ("@ total ,= 2 dt=.5", "total ,= 2"),
+        ("@ 2=3,dt=.5", "2=3"),
+        ("@ dt=.5 total", "total"),
+        ("@ dt=.5 {", "{"),
+        ("@ total:2,dt=.5", "total:2"),
+        ("@ \"x\" dt=.5", "\"x\""),
+    ] {
+        check_one(text, DROPPED_ENTRY, at(text, dropped), None);
+        let d = one(text);
+        assert_eq!(d.severity, Severity::Warning, "{text:?}");
+        assert!(d.message.contains(&format!("`{dropped}`")), "{}", d.message);
+        assert_eq!(
+            kinds(text),
+            vec![StmtKind::Options {
+                entries: vec![raw("dt", ".5")],
+            }],
+            "{text:?}"
+        );
+    }
+    // Every entry dropped, or none at all.
+    for text in ["@", "@ ,", "@ total 2"] {
+        assert_eq!(codes(text), vec![DROPPED_ENTRY], "{text:?}");
+        assert_eq!(kinds(text), vec![StmtKind::Options { entries: vec![] }]);
+    }
+    // A stray character outside ASCII keeps its own error, alone.
+    assert_eq!(codes("@ total\u{e9} dt=.5"), vec![STRAY_CHARACTER]);
+}
+
+#[test]
+fn an_option_right_after_the_at_sign_says_what_it_was_read_as() {
+    let d = one("@total=2");
+    assert_eq!(d.code, XPPAUT_DROPS);
+    assert!(d.message.contains("`total=2`"), "{}", d.message);
+}
+
+#[test]
+fn an_unreadable_line_says_what_to_write() {
+    let d = one("hello");
+    assert_eq!(d.code, UNRECOGNIZED_STATEMENT);
+    assert!(
+        d.message.starts_with("PhaseCont cannot read `hello`"),
+        "{}",
+        d.message
+    );
+    assert!(d.message.contains("`x'=...`"), "{}", d.message);
+    assert!(d.message.contains("`#`"), "{}", d.message);
+    assert!(!d.message.contains("XPPAUT"), "{}", d.message);
+}
+
+#[test]
+fn an_option_name_with_an_index_is_still_refused() {
+    // XPPAUT reads `total[1]` as `total1`, which sets `total`, so it is not
+    // dropped (probe idx-option-total).
+    check_one("@ total[1]=2,dt=1", MALFORMED_STATEMENT, (7, 8), None);
+}
+
+#[test]
+fn an_entry_that_xppaut_reads_and_phasecont_does_not_stays_an_error() {
+    // XPPAUT 8.5.2 takes a key that starts with `total` as `total`, whatever
+    // follows it: `total:=2` and `total!=2` set 2 and `total==2` sets 0
+    // (measured 2026-12-24). Dropping such an entry would change the run.
+    for (text, code) in [
+        ("@ total==2", MALFORMED_STATEMENT),
+        ("@ total!=2", MALFORMED_STATEMENT),
+        ("@ total<=2", MALFORMED_STATEMENT),
+        ("@ total(1)=2", MALFORMED_STATEMENT),
+        ("@ total:=2", STRAY_CHARACTER),
+        ("@ total\"=2", STRAY_CHARACTER),
+        ("@ junk total==2 dt=.5", MALFORMED_STATEMENT),
+    ] {
+        assert!(codes(text).contains(&code), "{text:?}: {:?}", codes(text));
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().any(|d| d.severity == Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+    assert_eq!(
+        codes("@ junk total==2 dt=.5"),
+        vec![DROPPED_ENTRY, MALFORMED_STATEMENT]
+    );
+    // An unknown key, and words that XPPAUT splits at the blank, are ignored
+    // there, so they are dropped.
+    for text in ["@ zz:=2", "@ total == 2", "@ \"total\"=2", "@ $total=2"] {
+        assert_eq!(codes(text), vec![DROPPED_ENTRY], "{text:?}");
+    }
+}
+
+#[test]
+fn the_entries_after_a_refused_one_are_read() {
+    assert_eq!(codes("@ total==2,dt=.5"), vec![MALFORMED_STATEMENT]);
+    assert_eq!(
+        kinds("@ total==2,dt=.5"),
+        vec![StmtKind::Options {
+            entries: vec![raw("dt", ".5")],
+        }]
+    );
+}
+
+#[test]
+fn a_name_with_no_value_does_not_take_the_next_option() {
+    // XPPAUT 8.5.2 cuts the line at blanks, so `total=` has no value there
+    // and `dt=.5` is read (measured 2026-12-24).
+    for (text, dropped) in [
+        ("@ total= dt=.5", "total="),
+        ("@ total = dt=.5", "total ="),
+        ("@ meth=  dt=.5", "meth="),
+    ] {
+        check_one(text, DROPPED_ENTRY, at(text, dropped), None);
+        assert_eq!(
+            kinds(text),
+            vec![StmtKind::Options {
+                entries: vec![raw("dt", ".5")],
+            }],
+            "{text:?}"
+        );
+    }
+    // With no blank before the value, XPPAUT reads it as the value, and a
+    // blank before the value alone is the spaced form.
+    for text in [
+        "@ total=dt=.5",
+        "@ total =dt=.5",
+        "@ total= 2",
+        "@ total= x",
+    ] {
+        assert!(!codes(text).contains(&DROPPED_ENTRY), "{text:?}");
+    }
+}
+
+#[test]
+fn a_word_with_a_tab_that_xppaut_reads_is_not_dropped() {
+    // XPPAUT 8.5.2 cuts an `@` line at blanks and commas, not at tabs, so
+    // each of these words sets an option there (measured 2026-12-24).
+    for text in [
+        "@ total\tdt=.5",
+        "@ dt+\t.5=junk",
+        "@ total\t2=:dt",
+        "@ dt=\t,total=2",
+        "@ dt= total!=2",
+        "@ total= dt:=.5",
+    ] {
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().any(|d| d.severity == Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+    // Words that set nothing there are dropped as before.
+    for text in [
+        "@ total\t2",
+        "@ total\t",
+        "@ nosuch\ttotal",
+        "@ tota\tdt=.5",
+    ] {
+        let codes = codes(text);
+        assert!(codes.contains(&DROPPED_ENTRY), "{text:?}: {codes:?}");
+        let d = parse_all(text).1;
+        assert!(
+            d.iter().all(|d| d.severity != Severity::Error),
+            "{text:?}: {d:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_option_with_an_equals_says_what_to_write() {
+    let d = parse_all("@ dt=\t,total=2").1;
+    let message = &d
+        .iter()
+        .find(|d| d.code == MALFORMED_STATEMENT)
+        .expect("refused")
+        .message;
+    assert!(message.contains("`dt=value`"), "{message}");
+    assert!(!message.contains("expected `=`"), "{message}");
+}
+
+#[test]
+fn a_tab_next_to_equals_is_not_said_to_be_ignored_by_xppaut() {
+    // XPPAUT 8.5.2 cuts an `@` line at blanks and commas, not at tabs, and
+    // applies `total=2` in each of these (measured 2026-12-24).
+    let message = |text: &str| {
+        parse_all(text)
+            .1
+            .iter()
+            .find(|d| d.code == SPACED_OPTION)
+            .map(|d| d.message.clone())
+            .unwrap_or_else(|| panic!("{text:?}: no ODE0025"))
+    };
+    for text in ["@ total\t=2", "@ total=\t2", "@ total\t=\t2"] {
+        assert_eq!(
+            message(text),
+            "PhaseCont ignores option `total` because of the tab next to `=`, and XPPAUT \
+             8.5.2 can still read it; write `total=2`",
+            "{text:?}"
+        );
+    }
+    for text in ["@ total =2", "@ total= 2", "@ total \t=2"] {
+        assert!(
+            message(text).starts_with("XPPAUT 8.5.2 ignores option `total`"),
+            "{text:?}"
         );
     }
 }
