@@ -1,6 +1,9 @@
 //! The kept CUDA kernels under several threads (GX-13): one compile per kernel text, a kept
-//! kernel does not wait for the compile of another, a cancel during a compile ends the run,
-//! and more models than are kept evict the oldest.
+//! kernel does not wait for the list while another kernel compiles, a cancel during a compile
+//! ends the run, and more models than are kept evict the oldest.
+//!
+//! The kept kernel is run while NVRTC works. While the driver loads the new module, a kept
+//! kernel still waits, inside the driver (SPEC.md, the kept kernels).
 
 mod common;
 
@@ -133,7 +136,7 @@ fn several_threads_share_the_kept_kernels() {
     // All six are still kept, so the solo runs compiled nothing.
     assert_eq!(kernel_compiles() - before, models.len());
 
-    // A compile of some seconds: a kept kernel runs meanwhile, a second thread with the same
+    // A compile of some seconds: a kept kernel runs while NVRTC works, a second thread with the same
     // model waits for that one compile, and a cancel set meanwhile ends both runs.
     let salt = SystemTime::now()
         .duration_since(UNIX_EPOCH)
