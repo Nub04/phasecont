@@ -348,6 +348,8 @@ classdef PhasePlane < handle
         Marks (1,1) uint8 = 0
         % What Reset goes back to, as the plane was when the model opened.
         Opened (1,1) struct = struct()
+        % The number of listed points before a drag of a parameter slider.
+        DragFrom = []
         % The widgets of the side column: a phasecont.app.TraceDetView and a
         % phasecont.app.OrbitPanel.
         TraceView = []
@@ -492,6 +494,7 @@ classdef PhasePlane < handle
                     "The state needs %d values, one per variable.", n);
             end
             app.requireStudioIdle();
+            app.DragFrom = [];
             app.Params(idx) = double(value(:));
             app.Slice = u;
             removed = app.dropRuns();
@@ -775,6 +778,7 @@ classdef PhasePlane < handle
             value = double(value);
             idx = app.parameterIndex(name);
             app.requireStudioIdle();
+            app.DragFrom = [];
             app.Params(idx) = value;
             app.Moved = [];
             removed = app.dropRuns();
@@ -1386,6 +1390,7 @@ classdef PhasePlane < handle
             n = numel(m.Variables);
             notes = strings(0, 1);
             o = m.Options;
+            app.DragFrom = [];
             app.Params = m.ParameterValues;
             app.MaxSteps = [];
             app.Coordinates = "euclidean";
@@ -5530,6 +5535,9 @@ classdef PhasePlane < handle
                 return
             end
             app.requireStudioIdle();
+            if isempty(app.DragFrom)
+                app.DragFrom = app.pointCount();
+            end
             app.Params(app.parameterIndex(name)) = value;
             app.Moved = [];
             app.showValues();
@@ -5727,6 +5735,13 @@ classdef PhasePlane < handle
                     && all(isfinite(values)))
                 error("phasecont:app:badValue", "Type a number for %s.", strjoin(names, ", "));
             end
+            % How many points there were before the edit, or before the drag
+            % that ends here.
+            before = app.DragFrom;
+            if isempty(before)
+                before = app.pointCount();
+            end
+            app.DragFrom = [];
             app.Params(idx) = double(values(:));
             app.Moved = [];
             app.refreshControls();
@@ -5734,13 +5749,37 @@ classdef PhasePlane < handle
             msg = strjoin(compose("%s = %.6g", names(:), double(values(:))), ", ") + ".";
             app.setStatus(msg + app.tellPanels("params"));
             app.updateEquilibria(false);
+            after = app.pointCount();
             app.checkOrbits(false);
             res = app.rerunItems(true);
             if res.Stale
                 return
             end
             app.redrawItems();
-            app.setStatus(app.Status + app.rerunText(res));
+            app.setStatus(app.Status + app.rerunText(res) + app.countText(before, after));
+        end
+
+        function n = pointCount(app)
+            % The number of rows of the Points list, or [] when no search of
+            % the values of now stands behind it.
+            n = [];
+            if app.EquilibriaOn && app.autoApplicable() && ~app.Model.IsDelay ...
+                    && app.missingText() == "" && ~contains(app.Status, "Equilibrium search failed")
+                n = numel(app.AutoEquilibria) + numel(app.AutoSingular);
+            end
+        end
+
+        function text = countText(app, before, after)
+            % What the status says when an edit changed the number of points.
+            text = "";
+            if isempty(before) || isempty(after) || before == after
+                return
+            end
+            what = "Equilibria";
+            if app.Model.IsMap
+                what = "Fixed points";
+            end
+            text = sprintf(" %s in the window: %d before, %d now.", what, before, after);
         end
 
         function out = rerunItems(app, withPoints, budget, len, from, restart)

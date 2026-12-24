@@ -427,5 +427,22 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             p.selectPoint(1);
             testCase.verifySubstring(p.Status, "Multipliers: ");
         end
+
+        function theStatusSaysWhenTheNumberOfEquilibriaChanges(testCase)
+            [st, p] = testCase.open("par a=0" + newline + "x'=x-x^3+a" + newline + "y'=-y" ...
+                + newline + "done" + newline);
+            p.setWindow([-2 2 -1 1]);
+            testCase.assertNumElements(p.AutoEquilibria, 3);
+            testCase.editParam(st, 1, 0.5);
+            testCase.verifyTrue(endsWith(p.Status, "Equilibria in the window: 3 before, 1 now."), p.Status);
+            testCase.editParam(st, 1, 0.6);
+            testCase.verifyFalse(contains(p.Status, "before"), p.Status);
+            % A drag says it when the slider is let go, not on the way.
+            p.dragParameter("a", 0.1, false);
+            testCase.verifyFalse(contains(p.Status, "before"), p.Status);
+            p.dragParameter("a", 0, false);
+            p.dragParameter("a", 0, true);
+            testCase.verifyTrue(endsWith(p.Status, "Equilibria in the window: 1 before, 3 now."), p.Status);
+        end
     end
 end
