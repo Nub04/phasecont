@@ -1283,6 +1283,23 @@ classdef PhasePlane < handle
             title(ax, src.Title.String);
             grid(ax, "on");
             hold(ax, "off");
+            % A legend is not a child of the axes, and the key of the window
+            % stays there: name the copied nullclines.
+            vars = app.Model.Variables([app.XIndex app.YIndex]);
+            lines = gobjects(1, 0);
+            names = strings(1, 0);
+            for k = find(app.drawnNullclines())
+                h = findobj(ax, "Tag", "pc-nullcline", "-and", "UserData", vars(k));
+                lines(end+1) = h(1); %#ok<AGROW>
+                if app.Model.IsMap
+                    names(end+1) = vars(k) + "(n+1) = " + vars(k); %#ok<AGROW>
+                else
+                    names(end+1) = vars(k) + "' = 0"; %#ok<AGROW>
+                end
+            end
+            if ~isempty(lines)
+                legend(ax, lines, names, AutoUpdate = "off", Interpreter = "none");
+            end
         end
 
         function refreshTheme(app)

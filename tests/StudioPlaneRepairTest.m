@@ -543,6 +543,20 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(p.Status, "theta' = 0"), p.Status);
         end
 
+        function aPopOutKeepsTheNullclineLegend(testCase)
+            [~, p] = testCase.open(testCase.Sinks);
+            f = p.popOut();
+            testCase.addTeardown(@() delete(f));
+            testCase.verifyEmpty(findall(f, "Type", "legend"));
+            p.showNullclines(true);
+            f = p.popOut();
+            testCase.addTeardown(@() delete(f));
+            lg = findall(f, "Type", "legend");
+            testCase.assertNumElements(lg, 1);
+            testCase.verifyEqual(string(lg.String), ["x' = 0" "y' = 0"]);
+            testCase.verifyEqual(string(lg.Interpreter), "none");
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
