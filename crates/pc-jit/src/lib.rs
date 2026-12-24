@@ -142,11 +142,26 @@ pub struct Dims {
 /// the call gives NaN and the first error waits for [`CompiledModel::call`], which returns it.
 /// A caller that runs the functions of the result directly must read that error itself, so
 /// only [`CompiledModel`] uses this. `dims` are the model's `n` and `n_p`.
+///
+/// Entries that lower more than [`lower::SINGLE_PASS_ABOVE`] nodes are compiled with the
+/// single pass register allocator, and with the backtracking one if that fails.
 pub(crate) fn compile_with_calls(
     entries: &[(EntryKind, &Entry)],
     dag: &Dag,
     dims: Dims,
 ) -> Result<JitEntries, JitError> {
+    let large = |(_, e): &(EntryKind, &Entry)| {
+        lower::lowers_more_than(dag, &e.outputs, lower::SINGLE_PASS_ABOVE)
+    };
+    if entries.iter().any(large) {
+        // The allocator is less used than the default one, so a panic of it is taken as a
+        // failure too. A failed compile leaves nothing behind.
+        let fast =
+            std::panic::catch_unwind(|| compile_alloc(entries, dag, Float::F64, Some(dims), true));
+        if let Ok(Ok(je)) = fast {
+            return Ok(je);
+        }
+    }
     compile_as(entries, dag, Float::F64, Some(dims))
 }
 
@@ -155,6 +170,17 @@ fn compile_as(
     dag: &Dag,
     float: Float,
     calls: Option<Dims>,
+) -> Result<JitEntries, JitError> {
+    compile_alloc(entries, dag, float, calls, false)
+}
+
+/// [`compile_as`] with the choice of the register allocator.
+fn compile_alloc(
+    entries: &[(EntryKind, &Entry)],
+    dag: &Dag,
+    float: Float,
+    calls: Option<Dims>,
+    single_pass: bool,
 ) -> Result<JitEntries, JitError> {
     let reaches_call = |e: &Entry| e.outputs.iter().any(|&o| dag.has_call(o));
     if calls.is_none() && entries.iter().any(|(_, e)| reaches_call(e)) {
@@ -165,7 +191,7 @@ fn compile_as(
     // The guard exists from here on; any `?` below drops it and frees the module.
     // The call helper is imported only when an entry reaches a call.
     let with_calls = calls.is_some() && entries.iter().any(|(_, e)| reaches_call(e));
-    let mut je = JitEntries::new(float, with_calls)?;
+    let mut je = JitEntries::new(float, with_calls, single_pass)?;
     #[cfg(test)]
     if module::FAIL_AFTER_NEW.with(|f| f.get()) {
         return Err(JitError::Cranelift("forced failure".into()));

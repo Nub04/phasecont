@@ -5,7 +5,7 @@ use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_codegen::settings::{self, Configurable};
 
 /// The host ISA with the flags from spike S2. Nothing here enables a fused multiply-add.
-pub(crate) fn host_isa() -> Result<OwnedTargetIsa, JitError> {
+pub(crate) fn host_isa(single_pass: bool) -> Result<OwnedTargetIsa, JitError> {
     let mut fb = settings::builder();
     let mut flags = vec![
         ("opt_level", "speed"),
@@ -24,6 +24,10 @@ pub(crate) fn host_isa() -> Result<OwnedTargetIsa, JitError> {
     if !cfg!(debug_assertions) {
         flags.push(("enable_verifier", "false"));
     }
+    // For a large function: see [`crate::lower::SINGLE_PASS_ABOVE`].
+    if single_pass {
+        flags.push(("regalloc_algorithm", "single_pass"));
+    }
     for (k, v) in flags {
         cl(k, fb.set(k, v))?;
     }
@@ -34,7 +38,7 @@ pub(crate) fn host_isa() -> Result<OwnedTargetIsa, JitError> {
 /// The target triple and the ISA flags that `host_isa` picks on this machine, one string.
 /// Code and frame sizes are only comparable between hosts with the same fingerprint.
 pub fn host_fingerprint() -> Result<String, JitError> {
-    let isa = host_isa()?;
+    let isa = host_isa(false)?;
     let mut s = isa.triple().to_string();
     for v in isa.isa_flags() {
         s.push(' ');

@@ -460,6 +460,20 @@ fn clear(b: &mut FunctionBuilder, ptr: Type, out: ir::Value, len: usize) {
     }
 }
 
+/// An entry that lowers more nodes than this is compiled with the single pass register
+/// allocator. The time of the backtracking one grows with the square of the number of values
+/// that are live at once: about 2 s at this size for the worst shapes measured (all states
+/// live, or a sum over all states), and tens of seconds at 40 000 nodes, where the single pass
+/// takes 0.1 s. Its code ran at most about a tenth slower above this size, and up to twice as
+/// slow in some smaller models, which therefore keep the backtracking one.
+pub(crate) const SINGLE_PASS_ABOVE: usize = 1 << 14;
+
+/// Whether [`build`] would lower more than `limit` nodes for `outputs`, branches included.
+pub(crate) fn lowers_more_than(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
+    let live = pc_ir::eval::live_set(dag, outputs);
+    live.iter().filter(|&&l| l).count() > limit || lowers_past(dag, outputs, limit)
+}
+
 /// Builds the body of one entry into `func`, whose signature is already set.
 pub(crate) fn build(
     func: &mut ir::Function,

@@ -198,8 +198,12 @@ pub(crate) fn symbols(float: Float) -> Vec<(&'static str, *const u8)> {
 }
 
 impl JitEntries {
-    pub(crate) fn new(float: Float, calls: bool) -> Result<JitEntries, JitError> {
-        let isa = flags::host_isa()?;
+    pub(crate) fn new(
+        float: Float,
+        calls: bool,
+        single_pass: bool,
+    ) -> Result<JitEntries, JitError> {
+        let isa = flags::host_isa(single_pass)?;
         let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
         for (name, ptr) in symbols(float) {
             jb.symbol(name, ptr);
