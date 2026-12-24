@@ -32,7 +32,7 @@ fn magnitudes(lin: &LinearDde) -> Vec<f64> {
 
 /// An upper bound of the spectral radius of the nonnegative `n`-by-`n` matrix `b`, by the
 /// Collatz-Wielandt quotient `max_i (B x)_i / x_i` of a positive vector `x`.
-fn radius(b: &[f64], n: usize) -> f64 {
+pub(super) fn radius(b: &[f64], n: usize) -> f64 {
     let mut x = vec![1.0_f64; n];
     let mut best = f64::INFINITY;
     for _ in 0..POWER_STEPS {

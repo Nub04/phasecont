@@ -17,7 +17,9 @@
 //! in all, so the solution set is a curve in `(u, T, alpha)`.
 
 use super::eq::{check_params, time_of};
-use super::floquet::{DdeFloquetOptions, check_floquet, monodromy_on, refine, summarize};
+use super::floquet::{
+    DdeFloquetOptions, check_floquet, history_warning, monodromy_noting, refine, summarize,
+};
 use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
@@ -211,6 +213,8 @@ struct DdeCycleProblem<'a> {
     /// Never set. `state_jacobian` has no cancel argument, so a run is cancelled between
     /// steps and not inside one monodromy matrix.
     never: AtomicBool,
+    /// The largest history reach of a monodromy matrix of the run (`history_warning`).
+    reach: f64,
     /// The `ntst + 1` mesh points, `0 = s_0 < ... < s_N = 1` (SPEC section 8p).
     mesh: Vec<f64>,
     /// True while the mesh is the uniform `j / N`. `fill` and the monodromy then take the
@@ -290,6 +294,7 @@ impl<'a> DdeCycleProblem<'a> {
             phase0,
             floquet: None,
             never: AtomicBool::new(false),
+            reach: 0.0,
             mesh: (0..=s.ntst).map(|j| j as f64 / s.ntst as f64).collect(),
             uniform: true,
             adapt_every: None,
@@ -549,7 +554,8 @@ impl Problem for DdeCycleProblem<'_> {
         };
         let (setup, start) = self.orbit_at(x)?;
         let mesh = (!self.uniform).then_some(self.mesh.as_slice());
-        let (phi, _) = monodromy_on(self.m, &setup, &start, &options, mesh, &self.never)?;
+        let (m, never, reach) = (&mut *self.m, &self.never, &mut self.reach);
+        let (phi, _) = monodromy_noting(m, &setup, &start, &options, mesh, never, reach)?;
         Ok(Some(phi))
     }
 
@@ -1175,6 +1181,17 @@ fn run_options(opts: &Options, bpc: bool) -> Options {
     opts
 }
 
+/// Adds the warning of a run whose history of the delay equation was too coarse.
+fn coarse_history_warning(
+    branch: &mut crate::branch::Branch,
+    reach: f64,
+    floquet: Option<&DdeFloquetOptions>,
+) {
+    if let Some(warning) = floquet.and_then(|f| history_warning(reach, f.nhist)) {
+        branch.warnings.push(warning);
+    }
+}
+
 /// Above this distance from 1 a point has no trivial multiplier to trust the others by.
 const DDE_TRIVIAL_TOL: f64 = 1e-6;
 
@@ -1287,6 +1304,7 @@ fn continue_cycle_on(
     early.append(&mut branch.warnings);
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
+    coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
@@ -1510,6 +1528,7 @@ pub fn continue_cycle_switch(
         &mut |_| {},
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
+    coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }

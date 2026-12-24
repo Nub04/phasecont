@@ -827,6 +827,8 @@ which gives n*(nhist+1) multipliers, and count of them are printed, largest modu
 conjugate pair. The multipliers of small modulus come from the discretization and mean
 nothing. trivial_error is the distance of the multiplier nearest to 1 from 1, which is the
 multiplier that every periodic orbit has, so it measures the discretization error.
+When the nhist+1 points are too few for the delay terms, \"warnings\" says so and names
+the nhist to compare with.
 The multipliers are taken at the corrected value of the free parameter.
 
 With branch set to true, the start is first corrected by Newton's method with free held at

@@ -344,7 +344,7 @@ fn run_switch(
     out(&text, 0)
 }
 
-/// Adds `multipliers` (`[re, im]` pairs) and `trivial_error` to the output object.
+/// Adds `multipliers` (`[re, im]` pairs), `trivial_error` and their warning to the output object.
 fn add_floquet(value: &mut Value, f: &DdeFloquet) {
     let pairs: Vec<Value> = f
         .multipliers
@@ -353,6 +353,9 @@ fn add_floquet(value: &mut Value, f: &DdeFloquet) {
         .collect();
     value["multipliers"] = Value::Array(pairs);
     value["trivial_error"] = json!(f.trivial_error);
+    if let Some(warning) = &f.warning {
+        value["warnings"] = json!([warning]);
+    }
 }
 
 /// The output object of SPEC section 8l.

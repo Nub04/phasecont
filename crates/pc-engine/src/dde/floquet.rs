@@ -17,6 +17,7 @@
 //! The formulation is my own derivation; it is checked against a numerical oracle and closed
 //! forms in the tests, not against a published formula.
 
+use super::balance::radius;
 use super::cycle::{DdeCycleSetup, DdeCycleStart, check_mesh, check_profile, check_setup, locate};
 use super::eq::time_of;
 use super::nodes::Nodes;
@@ -58,6 +59,95 @@ pub struct DdeFloquet {
     /// `min |mu - 1|` over all `n (nhist + 1)` multipliers. The multiplier 1 always exists
     /// for a periodic orbit, so this measures the discretization error.
     pub trivial_error: f64,
+    /// Set by [`floquet_multipliers`] when the history of `nhist + 1` points is too coarse
+    /// for the delay terms, so that the multipliers may be wrong (SPEC section 8m).
+    pub warning: Option<String>,
+}
+
+/// The warning of [`DdeFloquet::warning`] for the history reach `z`; `None` when the history
+/// of `nhist + 1` points can follow the oscillations that the delay terms allow.
+pub(super) fn history_warning(z: f64, nhist: usize) -> Option<String> {
+    (z > nhist as f64).then(|| {
+        format!(
+            "the delay terms are strong for NHist = {nhist}: the stored history is too \
+             coarse, so the multipliers may be wrong and false ones may appear, also above \
+             1; compare with an NHist of at least {:.0}",
+            z.ceil()
+        )
+    })
+}
+
+/// The largest magnitudes of `df/du` and of the columns `df/du(t - tau_k)` over the stage
+/// points of an orbit.
+struct Magnitudes {
+    now: Vec<f64>,
+    lag: Vec<f64>,
+}
+
+impl Magnitudes {
+    /// `rho(B) tau_max / 2`, with `B` the magnitudes of the delay terms and of the other
+    /// couplings between the states that take part in a delayed loop. A mode that grows or
+    /// holds turns at most `rho(B)` radians per unit of time, and `rho(B)` does not depend on
+    /// the units of the states.
+    fn reach(&self, states: &[usize], tau_max: f64, n: usize) -> f64 {
+        let mut b = vec![0.0; n * n];
+        for r in 0..n {
+            for c in 0..n {
+                if r != c {
+                    b[r * n + c] = self.now[r + n * c];
+                }
+            }
+        }
+        // The states whose equation has a delay term, by rows.
+        let mut fed = vec![false; n];
+        for (k, &s) in states.iter().enumerate() {
+            for r in 0..n {
+                let v = self.lag[r + n * k];
+                b[r * n + s] += v;
+                fed[r] |= v > 0.0 && n > 64;
+            }
+        }
+        if n <= 64 {
+            keep_delayed_loops(&mut b, states, &self.lag, n);
+        }
+        0.5 * tau_max * radius(&b, n)
+    }
+}
+
+/// Zeroes the entries of `b` (n by n, row-major, `n <= 64`) outside the strongly connected
+/// parts that hold a delay term: a loop without one does not use the history.
+fn keep_delayed_loops(b: &mut [f64], states: &[usize], lag: &[f64], n: usize) {
+    // Bit c of reach[r]: the equation of r depends on state c, over any chain.
+    let mut reach: Vec<u64> = (0..n)
+        .map(|r| (0..n).fold(0, |m, c| m | u64::from(b[r * n + c] > 0.0) << c))
+        .collect();
+    for k in 0..n {
+        let via = reach[k];
+        for row in &mut reach {
+            if *row >> k & 1 == 1 {
+                *row |= via;
+            }
+        }
+    }
+    // Bit c of part[r]: r and c depend on each other.
+    let part: Vec<u64> = (0..n)
+        .map(|r| (0..n).fold(0, |m, c| m | (reach[r] >> c & reach[c] >> r & 1) << c))
+        .collect();
+    let mut delayed = 0_u64;
+    for (k, &s) in states.iter().enumerate() {
+        for r in 0..n {
+            if lag[r + n * k] > 0.0 && part[r] >> s & 1 == 1 {
+                delayed |= part[r];
+            }
+        }
+    }
+    for r in 0..n {
+        for c in 0..n {
+            if (part[r] >> c & delayed >> r & 1) == 0 {
+                b[r * n + c] = 0.0;
+            }
+        }
+    }
 }
 
 /// The checks on `options` that do not need the orbit: the model has a delay, `nhist >= 1`,
@@ -106,6 +196,7 @@ pub(super) fn summarize(mut all: Vec<(f64, f64)>, count: usize) -> DdeFloquet {
         return DdeFloquet {
             multipliers: all,
             trivial_error: f64::NAN,
+            warning: None,
         };
     }
     let trivial_error = all
@@ -117,6 +208,7 @@ pub(super) fn summarize(mut all: Vec<(f64, f64)>, count: usize) -> DdeFloquet {
     DdeFloquet {
         multipliers: all,
         trivial_error,
+        warning: None,
     }
 }
 
@@ -130,14 +222,17 @@ pub fn floquet_multipliers(
     options: &DdeFloquetOptions,
     cancel: &AtomicBool,
 ) -> Result<DdeFloquet, EngineError> {
-    let (phi, d) = monodromy(model, setup, cycle, options, cancel)?;
+    let mut reach = 0.0;
+    let (phi, d) = monodromy_noting(model, setup, cycle, options, None, cancel, &mut reach)?;
     let mut all = eigenvalues(&phi, d)?;
     refine(model, setup, cycle, options, None, cancel, &mut all)?;
-    Ok(summarize(all, options.count))
+    let mut found = summarize(all, options.count);
+    found.warning = history_warning(reach, options.nhist);
+    Ok(found)
 }
 
-/// The matrix `Phi(T)` of the history ODE, column-major `d` by `d` with `d = n (nhist + 1)`,
-/// after all the checks of [`floquet_multipliers`].
+/// [`monodromy_on`] on the uniform mesh.
+#[cfg(test)]
 pub(super) fn monodromy(
     model: &mut DdeModel,
     setup: &DdeCycleSetup,
@@ -148,10 +243,8 @@ pub(super) fn monodromy(
     monodromy_on(model, setup, cycle, options, None, cancel)
 }
 
-/// [`monodromy`] on the mesh `mesh` (`ntst + 1` points from 0 to 1) of the profile, or on the
-/// uniform mesh for `None`. Interval `j` has the step `h_j = T (s_{j+1} - s_j)`, its stage
-/// points sit at `s_j + c_i (s_{j+1} - s_j)`, and the delayed points are found on the mesh
-/// (SPEC section 8p). `None` takes the formulas of the uniform mesh unchanged.
+/// [`monodromy_noting`] for a caller that has no use for the history reach.
+#[cfg(test)]
 pub(super) fn monodromy_on(
     model: &mut DdeModel,
     setup: &DdeCycleSetup,
@@ -160,14 +253,42 @@ pub(super) fn monodromy_on(
     mesh: Option<&[f64]>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<f64>, usize), EngineError> {
+    monodromy_noting(model, setup, cycle, options, mesh, cancel, &mut 0.0)
+}
+
+/// The matrix `Phi(T)` of the history ODE, column-major `d` by `d` with `d = n (nhist + 1)`,
+/// after all the checks of [`floquet_multipliers`]. `reach` is raised to the history reach of
+/// this orbit ([`history_warning`]). The orbit is on the mesh `mesh` (`ntst + 1` points from 0
+/// to 1), or on the uniform mesh for `None`. Interval `j` has the step
+/// `h_j = T (s_{j+1} - s_j)`, its stage points sit at `s_j + c_i (s_{j+1} - s_j)`, and the
+/// delayed points are found on the mesh (SPEC section 8p). `None` takes the formulas of the
+/// uniform mesh unchanged.
+pub(super) fn monodromy_noting(
+    model: &mut DdeModel,
+    setup: &DdeCycleSetup,
+    cycle: &DdeCycleStart,
+    options: &DdeFloquetOptions,
+    mesh: Option<&[f64]>,
+    cancel: &AtomicBool,
+    reach: &mut f64,
+) -> Result<(Vec<f64>, usize), EngineError> {
     let (orbit, d) = Orbit::new(model, setup, cycle, options, mesh)?;
     // Two stages more than the orbit has collocation points. The method damps an oscillating
     // multiplier a little, and with one stage more it moves an NS point visibly.
     let rk = Tableau::radau(&orbit.basis, setup.ncol + 2);
-    Ok((orbit.phi(model, &rk, cancel)?, d))
+    let n = orbit.n;
+    let mut mags = Magnitudes {
+        now: vec![0.0; n * n],
+        lag: vec![0.0; n * model.delays.len()],
+    };
+    let phi = orbit.phi(model, &rk, cancel, Some(&mut mags))?;
+    let states: Vec<usize> = model.delays.iter().map(|s| s.state).collect();
+    let tau_max = orbit.taus.iter().fold(0.0_f64, |a, v| a.max(*v));
+    *reach = reach.max(mags.reach(&states, tau_max, n));
+    Ok((phi, d))
 }
 
-/// Gives the multipliers `all` of the Radau matrix of [`monodromy_on`] the values of the
+/// Gives the multipliers `all` of the Radau matrix of [`monodromy_noting`] the values of the
 /// Gauss matrix at the same orbit where the two agree. Where the Gauss matrix or its
 /// eigenvalues cannot be computed, `all` stays as it is.
 ///
@@ -187,7 +308,7 @@ pub(super) fn refine(
 ) -> Result<(), EngineError> {
     let (orbit, d) = Orbit::new(model, setup, cycle, options, mesh)?;
     let rk = Tableau::gauss(&orbit.basis);
-    let phi = match orbit.phi(model, &rk, cancel) {
+    let phi = match orbit.phi(model, &rk, cancel, None) {
         Ok(phi) => phi,
         Err(EngineError::NotFinite(_) | EngineError::Singular(_)) => return Ok(()),
         Err(e) => return Err(e),
@@ -310,6 +431,7 @@ impl<'a> Orbit<'a> {
         model: &mut DdeModel,
         rk: &Tableau,
         cancel: &AtomicBool,
+        mut mags: Option<&mut Magnitudes>,
     ) -> Result<Vec<f64>, EngineError> {
         let Orbit {
             ref basis,
@@ -403,6 +525,14 @@ impl<'a> Orbit<'a> {
                 }
                 jac_now[i * n * n..(i + 1) * n * n].copy_from_slice(&ju);
                 jac_lag[i * n * n_s..(i + 1) * n * n_s].copy_from_slice(delayed);
+                if let Some(mags) = mags.as_deref_mut() {
+                    for (m, v) in mags.now.iter_mut().zip(&ju) {
+                        *m = m.max(v.abs());
+                    }
+                    for (m, v) in mags.lag.iter_mut().zip(delayed) {
+                        *m = m.max(v.abs());
+                    }
+                }
             }
             let hist = match history.take() {
                 Some(hist) if hist.step == h.to_bits() => history.insert(hist),
