@@ -102,8 +102,9 @@ pub(crate) fn missing_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Op
              ({listed} listed with a positive real part, {all} counted); raise n"
         ),
         DdeMissed::NotCounted => format!(
-            "the delay is long for n = {n}: the unstable roots could not be counted a second \
-             way, so some may be missing; compare with a larger n"
+            "the rates of the model times the longest delay are large for n = {n}, and the \
+             unstable roots could not be counted a second way, so some may be missing; \
+             check that a larger n lists the same ones (this warning can stay)"
         ),
     })
 }

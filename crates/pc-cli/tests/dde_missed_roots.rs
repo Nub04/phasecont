@@ -82,3 +82,25 @@ fn a_count_that_cannot_be_made_is_reported() {
     let warning = v["warnings"][0].as_str().unwrap_or_default();
     assert!(warning.contains("could not be counted"), "{v}");
 }
+
+// Here the delay is 1 and one rate is 1e5: the second count gives up at every degree, so the
+// warning names the product and does not promise that a larger n helps.
+#[test]
+fn a_fast_rate_is_not_called_a_long_delay() {
+    for n in [20, 200] {
+        let problem = format!(
+            r#"{{"dim":2,"a0":[-1e5,0,0,0],"delays":[{{"tau":1,"a":[0,0,0,-1.5]}}],"n":{n},"re_min":-3}}"#
+        );
+        let v = answer("dde-roots", &format!("fast-{n}.json"), &problem);
+        let warning = v["warnings"][0].as_str().unwrap_or_default();
+        assert_eq!(
+            warning,
+            format!(
+                "the rates of the model times the longest delay are large for n = {n}, and the \
+                 unstable roots could not be counted a second way, so some may be missing; \
+                 check that a larger n lists the same ones (this warning can stay)"
+            ),
+            "{v}"
+        );
+    }
+}

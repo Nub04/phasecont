@@ -676,8 +676,9 @@ pub fn continue_equilibrium(
     }
     if let Some(i) = unknown.first_uncounted {
         warnings.push(format!(
-            "the delay is long for n = {}: at {} points the unstable roots could not be counted \
-             a second way, so some may be missing (first: point {i}); compare with a larger n",
+            "the rates of the model times the longest delay are large for n = {}: at {} points \
+             the unstable roots could not be counted a second way, so some may be missing (first: \
+             point {i}); check that a larger n lists the same ones (this warning can stay)",
             ctx.roots.n, unknown.uncounted
         ));
     }
