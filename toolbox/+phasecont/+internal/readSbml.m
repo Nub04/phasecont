@@ -11,6 +11,11 @@ arguments
     file (1,1) string
 end
 
+% fopen also searches the MATLAB path for a relative name; a model file is
+% taken from the current folder only, as an .ode file is.
+if ~isfile(file)
+    phasecont.internal.displayError("phasecont:import:file", "Cannot find the file %s.", file);
+end
 fid = fopen(file, "r");
 if fid < 0
     phasecont.internal.displayError("phasecont:import:file", "Cannot open the file %s.", file);

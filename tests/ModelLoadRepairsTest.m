@@ -1,0 +1,155 @@
+classdef ModelLoadRepairsTest < matlab.unittest.TestCase
+    % Tests of what phasecont.Model, scanModel and the importers accept and
+    % say: paths, file encodings, argument checks, messages and help texts.
+    % Every test loads pckern.
+
+    properties
+        Dir
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (TestMethodSetup)
+        function makeFolder(testCase)
+            testCase.Dir = string(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder);
+        end
+    end
+
+    methods
+        function f = write(testCase, name, bytes)
+            % The file NAME in the folder of the test, holding BYTES or the
+            % UTF-8 bytes of a text.
+            if ~isa(bytes, "uint8")
+                bytes = unicode2native(char(join(string(bytes), newline)), "UTF-8");
+            end
+            f = fullfile(testCase.Dir, name);
+            fid = fopen(f, "w");
+            testCase.assertGreaterThan(fid, 0);
+            closer = onCleanup(@() fclose(fid));
+            fwrite(fid, bytes, "uint8");
+        end
+
+        function err = caught(testCase, fcn)
+            % The error that FCN raises.
+            err = MException.empty;
+            try
+                fcn();
+            catch err
+            end
+            testCase.assertNotEmpty(err, "no error was raised");
+        end
+
+        function says(testCase, fcn, id, parts)
+            % FCN raises ID and the message holds each of PARTS.
+            err = testCase.caught(fcn);
+            testCase.verifyEqual(string(err.identifier), string(id), err.message);
+            for part = reshape(string(parts), 1, [])
+                testCase.verifySubstring(err.message, part);
+            end
+        end
+    end
+
+    methods (Test)
+        function aRelativeSbmlNameIsNotTakenFromThePath(testCase)
+            away = fullfile(testCase.Dir, "onpath");
+            mkdir(away);
+            testCase.write(fullfile("onpath", "only_on_path.xml"), ...
+                "<?xml version=""1.0""?><sbml/>");
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(away));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
+            testCase.verifyError( ...
+                @() phasecont.Model.fromFile("only_on_path.xml"), ...
+                "phasecont:import:file");
+        end
+
+    end
+end
+
+function names = publicNames(toolbox)
+% Every public function and class of the package.
+root = fullfile(toolbox, "+phasecont");
+files = dir(fullfile(root, "**", "*.m"));
+names = strings(1, 0);
+for k = 1:numel(files)
+    rel = extractAfter(string(files(k).folder), strlength(root));
+    parts = split(strip(replace(rel, "\", "/"), "/"), "/");
+    parts = parts(parts ~= "");
+    % The parts of the Studio window are no functions of their own.
+    panels = ["CaseBar" "EnsemblePanel" "FitPanel" "OrbitPanel" "RunPanel" ...
+        "SliderStrip" "StudioScript" "TimeView" "TraceDetView"] + ".m";
+    if any(parts == "+internal") || string(files(k).name) == "Contents.m" ...
+            || any(string(files(k).name) == panels)
+        continue
+    end
+    [~, stem] = fileparts(files(k).name);
+    names(end+1) = strjoin(["phasecont"; erase(parts(:), "+"); string(stem)], "."); %#ok<AGROW>
+end
+end
+
+function map = optionNames(toolbox)
+% For each public function, the names that its arguments blocks declare as
+% options.NAME. A method that is hidden or private is left out, and so are
+% the helpers of a file.
+map = containers.Map("KeyType", "char", "ValueType", "any");
+for name = publicNames(toolbox)
+    path_ = split(name, ".");
+    folders = path_(2:end-1);
+    file = fullfile(toolbox, "+phasecont", ...
+        strjoin(["" ; "+" + folders(:); path_(end) + ".m"], filesep));
+    lines = splitlines(string(fileread(file)));
+    isClass = any(startsWith(strtrim(lines), "classdef"));
+    shown = true;
+    current = "";
+    count = 0;
+    for k = 1:numel(lines)
+        line = lines(k);
+        if ~isempty(regexp(line, "^\s*methods\b", "once"))
+            shown = isempty(regexp(line, "Hidden|private|protected", "once"));
+            continue
+        end
+        tok = regexp(line, "^\s*function\s+(?:[^=(]*=\s*)?([\w.]+)", "tokens", "once");
+        if ~isempty(tok)
+            count = count + 1;
+            current = "";
+            if isClass && shown && ~startsWith(line, "function") ...
+                    && ~contains(tok(1), ".")
+                current = name + "." + tok(1);
+                if tok(1) == path_(end)
+                    current = name;
+                end
+            elseif ~isClass && count == 1
+                current = name;
+            end
+            continue
+        end
+        tok = regexp(line, "^\s*options\.(\w+)(?!\w)(?!\s*=\s*options)", "tokens", "once");
+        % A declaration stands alone on its line; an assignment in a body
+        % is indented under a function and names a declared option.
+        if isempty(tok) || current == ""
+            continue
+        end
+        key = char(current);
+        if isKey(map, key)
+            list = map(key);
+        else
+            list = strings(1, 0);
+        end
+        % A name that the function refuses with a hint is not offered.
+        if tok(1) ~= "MaxStep" && ~any(list == tok(1))
+            map(key) = [list tok(1)];
+        end
+    end
+end
+end
