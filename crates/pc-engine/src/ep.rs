@@ -766,7 +766,8 @@ fn special_tangent(problem: &mut EpProblem<'_>, x: &[f64]) -> Result<Vec<f64>, E
         return Err(EngineError::BadProblem(
             "the start is a branch point, where the tangent is not unique; \
              start from a point of the branch before it, and use Switch there to follow \
-             the other branch as well"
+             the other branch as well; if that run finds no BP there, as where three or more \
+             branches cross, start on the other branch itself"
                 .into(),
         ));
     }
