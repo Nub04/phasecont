@@ -592,6 +592,9 @@ function placeLabels(ax)
 % A label that would lie on an earlier one goes to another side of its
 % point, and then higher up. One label stays one text at its point.
 labels = flipud(findobj(ax, "Tag", "pc-label"));
+if numel(labels) < 2
+    return   % nothing to move, and the pixel units cost a layout
+end
 placed = zeros(0, 4);
 sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
 ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
