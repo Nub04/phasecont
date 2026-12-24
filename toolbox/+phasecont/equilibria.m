@@ -89,6 +89,11 @@ if useWindow
 elseif ~isempty(options.Variables) || ~isempty(options.At) || ~isempty(options.Grid)
     error("phasecont:model:badOption", "Variables, At and Grid need Window.");
 end
+if ~useWindow && isequal(size(X0), [0 0])
+    error("phasecont:model:badOption", "Give start points X0, one row per " + ...
+        "variable (%d), or a box to take them from, such as " + ...
+        "Window = [xlo xhi ylo yhi].", n);
+end
 mt = options.MergeTol;
 if ~(isnumeric(mt) && isreal(mt) && isscalar(mt) && isfinite(mt) && mt > 0)
     error("phasecont:model:badOption", "MergeTol must be a positive finite number.");

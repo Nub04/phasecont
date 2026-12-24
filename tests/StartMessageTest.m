@@ -136,5 +136,10 @@ classdef StartMessageTest < matlab.unittest.TestCase
                     "phasecont:engine:numeric", "The start vector must be finite.");
             end
         end
+        function equilibriaWithoutStartsNamesWindow(testCase)
+            m = testCase.fold();
+            testCase.verifyMessage(@() phasecont.equilibria(m), ...
+                "phasecont:model:badOption", ["X0" "Window"]);
+        end
     end
 end
