@@ -1386,9 +1386,11 @@ end
 if ~declared && isempty(regexp(inside, '[-+*/^]', "once"))
     return
 end
-hint = "To multiply write " + name + "*(...).";
 if declared
-    hint = hint + " " + name + " alone is its value now.";
+    hint = "To multiply write " + name + "*(...). " + name + " alone is its value now.";
+else
+    % heaviside(x - 1) is a function that is not there, a(1 - x) a product.
+    hint = "If you mean a product, write " + name + "*(...).";
 end
 end
 

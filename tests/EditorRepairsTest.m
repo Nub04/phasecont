@@ -85,6 +85,8 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 ["dx/dt = ay", "dy/dt = -x"], "a = 1", "write a*y"
                 "x' = ay", "a = 1" , "`ay` is not declared"
                 "x' = x^2 - ax", "a = 1", "write a*x"
+                "x' = heaviside(x - 1) - x", "", "If you mean a product, write heaviside*(...)."
+                "x' = sech(x - 1)", "", "If you mean a product, write sech*(...)."
                 "x' = e^(-x)", "", "exp("
                 "x' = e^x", "", "exp("
                 "x' = mu x", "mu = 1", "write mu*x"
