@@ -175,6 +175,8 @@ classdef RunPanel < handle
         TickLog (1,:) double = double.empty(1, 0)
         % The session file the loaded branches came from, or "".
         SourceFile (1,1) string = ""
+        % How often the other points of a branch of F^K were computed.
+        ImagesComputed (1,1) double = 0
     end
 
     properties (Access = private)
@@ -186,6 +188,9 @@ classdef RunPanel < handle
         DiagramFree (1,1) string = ""
         Drawn struct = struct("Index", {}, "X", {}, "Y", {}, "Lo", {}, ...
             "SX", {}, "SY", {}, "SK", {})
+        % The other points of the cycles of each drawn branch of F^K, a
+        % struct with Branch and Points (of phasecont.internal.mapImages).
+        Images struct = struct("Branch", {}, "Points", {})
         % [x y] of the diagram point that is the seed, or empty.
         SeedAt (1,:) double = double.empty(1, 0)
         % The free parameter of the branch that SeedAt belongs to, or "".
@@ -759,6 +764,7 @@ classdef RunPanel < handle
                 list (1,:) cell
             end
             obj.requireIdle();
+            obj.Images = obj.Images([]);
             obj.Branches = list;
             obj.BranchCalls = repmat({cell(1, 0)}, 1, numel(list));
             obj.BranchRuns = zeros(1, numel(list));
@@ -805,6 +811,7 @@ classdef RunPanel < handle
             if obj.Busy
                 return
             end
+            obj.Images = obj.Images([]);
             obj.Branches = cell(1, 0);
             obj.BranchCalls = cell(1, 0);
             obj.BranchRuns = zeros(1, 0);
@@ -1675,6 +1682,7 @@ classdef RunPanel < handle
             gone = ismember(obj.BranchRuns, press.Old);
             n = nnz(gone);
             if ~cancelled && n > 0
+                obj.Images = obj.Images([]);
                 obj.Branches(gone) = [];
                 obj.BranchCalls(gone) = [];
                 obj.BranchRuns(gone) = [];
@@ -1750,6 +1758,22 @@ classdef RunPanel < handle
             obj.WarningFigure = [];
             if ~isempty(f) && isvalid(f)
                 delete(f);
+            end
+        end
+
+        function points = imagesOf(obj, br)
+            % mapImages of BR, computed once: it calls the model at every
+            % row, and the diagram is drawn again at every click.
+            for k = 1:numel(obj.Images)
+                if obj.Images(k).Branch == br
+                    points = obj.Images(k).Points;
+                    return
+                end
+            end
+            points = phasecont.internal.mapImages(br);
+            if ~isempty(points)
+                obj.ImagesComputed = obj.ImagesComputed + 1;
+                obj.Images(end+1) = struct("Branch", br, "Points", points);
             end
         end
 
@@ -2942,7 +2966,7 @@ classdef RunPanel < handle
             % A branch of fixed points of F^K of a map: the other points of
             % each cycle. A click there is a click on the stored row.
             none = zeros(0, 1);
-            for other = phasecont.internal.mapImages(br)
+            for other = obj.imagesOf(br)
                 [oh, ~] = obj.reduce(br, other.U);
                 [os, ~] = obj.reduce(br, other.Special);
                 stabilityRuns(ax, x, oh, stable, color, sp, px, os, false);

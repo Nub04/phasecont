@@ -322,6 +322,23 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
                 "the button runs with the default step");
         end
 
+        function theOtherPointsOfAMapCycleAreComputedOnce(testCase)
+            st = testCase.open(testCase.Logistic);
+            r = st.Runner;
+            r.setState(0.6);
+            r.setBounds([2.5 3.6]);
+            testCase.runNow(st);
+            [b, j] = testCase.special(r, "PD");
+            r.pickSpecial(b, j);
+            r.setType("EP");
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            % Each click draws the diagram again.
+            r.pickPoint(2, 2);
+            r.pickPoint(2, 3);
+            testCase.verifyEqual(r.ImagesComputed, 1);
+        end
+
         function warningsAreGroupedAndTheAdviceComesFirst(testCase)
             in = ["could not locate NS between points 1 and 2"
                 "could not refine H near point 3"
