@@ -41,6 +41,14 @@ classdef PlotLabelTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aLabelGoesWithItsMarker(testCase)
+            m = testCase.fold();
+            br = phasecont.continuation(m, -1, Free = "a", MaxSteps = 60, ...
+                Bounds = [-5 5]);
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            testCase.verifyLabelsAtMarks(ax);
+        end
         function aFailedLivePlotKeepsTheAxes(testCase)
             m = testCase.fold();
             ax = testCase.newAxes();

@@ -397,7 +397,7 @@ classdef Branch < handle
             px = px(keep);
             py = py(keep);
 
-            [curves, range] = phasecont.internal.tdCurves([T; px], [D; py], isMap);
+            curves = phasecont.internal.tdCurves([T; px], [D; py], isMap);
             h = gobjects(0, 1);
             for c = curves
                 h(end+1, 1) = line(ax, c.X, c.Y, Color = c.Color, ...
@@ -406,8 +406,7 @@ classdef Branch < handle
             color = nextColor(ax);
             h(end+1, 1) = line(ax, T, D, Color = color, LineStyle = "-", ...
                 Marker = ".", MarkerSize = 8, Tag = "pc-td-path");
-            h = [h; specialMarks(ax, sp, px, py, ...
-                0.015 * (range(2) - range(1)), 0.015 * (range(4) - range(3)))];
+            h = [h; specialMarks(ax, sp, px, py)];
             xlabel(ax, "T (trace)");
             ylabel(ax, "D (determinant)");
             if nargout == 0
@@ -438,12 +437,10 @@ classdef Branch < handle
                 ymin = min(br.U(:, cols), [], 2);
                 h = [stabilityRuns(ax, alpha, y, br.Stable, color);
                     stabilityRuns(ax, alpha, ymin, br.Stable, color)];
-                yall = [y; ymin];
                 ylab = "max, min " + ylab;
             else
                 y = br.U(:, vi);
                 h = stabilityRuns(ax, alpha, y, br.Stable, color);
-                yall = y;
             end
 
             px = zeros(numel(br.Specials), 1);
@@ -457,8 +454,7 @@ classdef Branch < handle
                     py(k) = sp.U(vi);
                 end
             end
-            h = [h; specialMarks(ax, br.Specials, px, py, ...
-                0.015 * (max(alpha) - min(alpha)), 0.015 * (max(yall) - min(yall)))];
+            h = [h; specialMarks(ax, br.Specials, px, py)];
             xlabel(ax, br.Free);
             ylabel(ax, ylab);
         end
@@ -491,8 +487,7 @@ classdef Branch < handle
                 px(k) = br.Specials(k).P(br.FreeIndex(1));
                 py(k) = br.Specials(k).P(br.FreeIndex(2));
             end
-            h = [h; specialMarks(ax, br.Specials, px, py, ...
-                0.015 * (max(x) - min(x)), 0.015 * (max(y) - min(y)))];
+            h = [h; specialMarks(ax, br.Specials, px, py)];
             xlabel(ax, br.Free(1));
             ylabel(ax, br.Free(2));
         end
@@ -581,10 +576,12 @@ for r = 1:numel(first)
 end
 end
 
-function h = specialMarks(ax, specials, px, py, dx, dy)
+function h = specialMarks(ax, specials, px, py)
 % A marker (Tag "pc-special") and a text label ("pc-label") per special point.
 % The marker takes the axes foreground for its edge and the axes background
 % for its face, so it shows on light and dark axes.
+% The label is anchored at its marker, its Margin in pixels sets it above and
+% to the right, and it is clipped with the marker.
 h = gobjects(0, 1);
 edge = ax.XColor;
 face = ax.Color;
@@ -595,8 +592,8 @@ for k = 1:numel(specials)
     h(end+1, 1) = line(ax, px(k), py(k), LineStyle = "none", ...
         Marker = "o", MarkerSize = 7, MarkerEdgeColor = edge, ...
         MarkerFaceColor = face, Tag = "pc-special"); %#ok<AGROW>
-    h(end+1, 1) = text(ax, px(k) + dx, py(k) + dy, specials(k).Label, ...
+    h(end+1, 1) = text(ax, px(k), py(k), specials(k).Label, ...
         HorizontalAlignment = "left", VerticalAlignment = "bottom", ...
-        Tag = "pc-label"); %#ok<AGROW>
+        Margin = 4, Clipping = "on", Tag = "pc-label"); %#ok<AGROW>
 end
 end
