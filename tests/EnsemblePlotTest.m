@@ -29,6 +29,7 @@ classdef EnsemblePlotTest < matlab.unittest.TestCase
                         "phasecont:ensemble:noPlot");
                     testCase.verifySubstring(string(err.message), "r.States");
                     testCase.verifySubstring(string(err.message), "r.Final");
+                    testCase.verifySubstring(string(err.message), "sample times");
                 end
             end
             % The line that the message gives draws one line per member.
