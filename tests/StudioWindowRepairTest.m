@@ -92,25 +92,33 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
         function theWindowComesToTheFrontForTheQuestion(testCase)
             st = phasecont.app.Studio();
             testCase.addTeardown(@() delete(st));
-            drawnow
-            st.Figure.WindowState = "minimized";
-            % The window system reports the state late: let it settle, as
-            % it has long before MATLAB is closed.
-            pause(2); drawnow
-            testCase.assertEqual(string(st.Figure.WindowState), "minimized");
+            % A new window comes to the front when it has loaded, and the
+            % window system reports a state late: let both settle, as they
+            % have long before MATLAB is closed.
             other = uifigure;
             testCase.addTeardown(@() delete(other));
+            drawnow; pause(2)
+            % A window that is still loading can undo this once.
+            t0 = tic;
+            while toc(t0) < 15
+                st.Figure.WindowState = "minimized";
+                pause(2); drawnow
+                if string(st.Figure.WindowState) == "minimized"
+                    break
+                end
+            end
+            testCase.assertEqual(string(st.Figure.WindowState), "minimized");
             figure(other);
             drawnow
             st.comeToFront();
+            all = allchild(groot);
+            testCase.verifyEqual(all(1), st.Figure);
             t0 = tic;
             while toc(t0) < 5 && string(st.Figure.WindowState) == "minimized"
                 pause(0.2); drawnow
             end
             pause(1); drawnow
             testCase.verifyNotEqual(string(st.Figure.WindowState), "minimized");
-            all = allchild(groot);
-            testCase.verifyEqual(all(1), st.Figure);
         end
         function anotherModelNamesTheBranchesThatWent(testCase)
             st = testCase.open(testCase.One);
