@@ -162,7 +162,7 @@ else
     method = chooseMethod(options);
 end
 
-[x0, members] = startStates(x0, n);
+[x0, members] = startStates(m, x0, n);
 [pm, shared] = parameterSets(m, p, members, np);
 
 spanOk = isnumeric(tspan) && isreal(tspan) && isvector(tspan) ...
@@ -497,18 +497,20 @@ if ~(isnumeric(v) && isreal(v) && isscalar(v) && isfinite(v) && v > 0)
 end
 end
 
-function [x0, members] = startStates(x0, n)
+function [x0, members] = startStates(m, x0, n)
 % The start states as an n-by-M matrix.
 if ~(isnumeric(x0) && isreal(x0) && ismatrix(x0) && ~isempty(x0))
     error("phasecont:model:badStart", ...
-        "X0 must be a nonempty real n-by-M matrix, one start state per column.");
+        "X0 must be a nonempty real n-by-M matrix, one start state per column, " ...
+        + "the rows in the order %s.", strjoin(m.Variables, ", "));
 end
 if size(x0, 1) ~= n
     if isvector(x0) && numel(x0) == n
         x0 = x0(:);
     else
         error("phasecont:model:badStart", ...
-            "X0 needs %d rows, one per state, but has %d.", n, size(x0, 1));
+            "X0 needs %d rows, one per state in the order %s, but has %d.", ...
+            n, strjoin(m.Variables, ", "), size(x0, 1));
     end
 end
 if ~all(isfinite(x0), "all")
@@ -523,6 +525,12 @@ function [pm, shared] = parameterSets(m, p, members, np)
 % np-by-1 and a set per member is np-by-M; the engine takes the shared form
 % as it is, so no copy per member is made.
 shared = true;
+if isstruct(p) && (~isscalar(p) || any(structfun(@(v) numel(v) ~= 1, p)))
+    error("phasecont:model:badParameter", ...
+        "A struct P holds one value per name, for all members. For a set per " ...
+        + "member, give P as a %d-by-M matrix, one column per member, the rows " ...
+        + "in the order %s.", np, strjoin(m.Parameters, ", "));
+end
 if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
     % A struct changes named values; [] keeps the values of the model.
     if isempty(p) && ~isstruct(p)
@@ -535,7 +543,8 @@ if isstruct(p) || (isnumeric(p) && isempty(p) && np > 0)
 end
 if ~(isnumeric(p) && isreal(p) && ismatrix(p) && all(isfinite(p), "all"))
     error("phasecont:model:badParameter", ...
-        "P must be a struct, [] or a finite real np-by-1 or np-by-M matrix.");
+        "P must be a struct, [] or a finite real np-by-1 or np-by-M matrix, " ...
+        + "one row per parameter in the order %s.", strjoin(m.Parameters, ", "));
 end
 if np == 0
     if ~isempty(p)

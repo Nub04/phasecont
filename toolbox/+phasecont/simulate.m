@@ -327,7 +327,8 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
     end
 else
     error("phasecont:model:badStart", ...
-        "X0 must be a phasecont.Point or a real state vector.");
+        "X0 must be a phasecont.Point or a real state vector, one number per variable in the order %s.", ...
+        strjoin(m.Variables, ", "));
 end
 end
 
