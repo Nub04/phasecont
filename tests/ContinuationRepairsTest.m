@@ -76,6 +76,24 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(msg, "br.Stop");
         end
 
+        function aBranchThatEndsInAnErrorSaysWhyOnce(testCase)
+            % The engine adds "the run stopped: <reason>" to Warnings. The
+            % reason stands in the sentence about the stop and is no finding.
+            reason = "NaN or infinity in f";
+            stopped = "the run stopped: " + reason;
+            say = @(w) testCase.runQuietly(@() warned(struct("Stop", "Error", "Warnings", {w})));
+            [~, id, msg] = say(stopped);
+            testCase.verifyEqual(id, testCase.Check);
+            testCase.verifyEqual(msg, "The branch stopped early (br.Stop = ""Error""): " ...
+                + reason + ". Look at its last points, or run again with a smaller Hmax.");
+            [~, ~, msg] = say(["the matrix is nearly singular"; stopped]);
+            testCase.verifyEqual(count(msg, reason), 1);
+            testCase.verifyTrue(endsWith(msg, "br.Warnings holds a finding to read " ...
+                + "before you use the points: the matrix is nearly singular"));
+            [~, ~, msg] = say(strings(0, 1));
+            testCase.verifyTrue(contains(msg, "an error ended it."));
+        end
+
         function engineWarningsWarnOncePerCall(testCase)
             [m, h] = testCase.hopf();
             opts = {"Type", "LC", "Free", "b", "NTST", 10, "NCOL", 4, ...
@@ -318,4 +336,8 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             end
         end
     end
+end
+
+function br = warned(br)
+phasecont.internal.warnEnd({br}, false);
 end

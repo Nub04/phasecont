@@ -6,7 +6,9 @@ function warnEnd(runs, inBatch)
 %   StepTooSmall, Singular or an error, or whose Warnings holds a finding of
 %   the engine. The start that is not a Hopf point has its own warning and
 %   the note about Lyapunov is no finding, so neither counts. With INBATCH
-%   true the text names the runs. The branches are not changed.
+%   true the text names the runs. The entry "the run stopped: <reason>", which
+%   the engine adds for Stop = "Error", gives the sentence about the stop its
+%   reason and is not counted as a finding. The branches are not changed.
 n = numel(runs);
 texts = strings(1, n);
 for j = 1:n
@@ -35,6 +37,7 @@ end
 function text = finding(branches)
 % The text about the first branch of a run that needs a look, or "".
 text = "";
+stopped = "the run stopped: ";
 for b = 1:numel(branches)
     br = branches(b);
     parts = strings(0, 1);
@@ -48,12 +51,16 @@ for b = 1:numel(branches)
                 + "a matrix became singular. Look at its last points, or " ...
                 + "start again from a point before them."; %#ok<AGROW>
         case "Error"
-            parts(end+1) = "The branch stopped early (br.Stop = ""Error""): an " ...
-                + "error ended it. Look at its last points, or run again " ...
-                + "with a smaller Hmax."; %#ok<AGROW>
+            why = br.Warnings(startsWith(br.Warnings, stopped));
+            if isempty(why)
+                why = stopped + "an error ended it";
+            end
+            parts(end+1) = "The branch stopped early (br.Stop = ""Error""): " ...
+                + extractAfter(why(1), stopped) + ". Look at its last points, " ...
+                + "or run again with a smaller Hmax."; %#ok<AGROW>
     end
     found = br.Warnings(~startsWith(br.Warnings, ...
-        ["the start is not a Hopf point to 1e-6" "Lyapunov is not set"]));
+        ["the start is not a Hopf point to 1e-6" "Lyapunov is not set" stopped]));
     if isscalar(found)
         parts(end+1) = "br.Warnings holds a finding to read before you use " ...
             + "the points: " + found; %#ok<AGROW>
