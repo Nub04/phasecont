@@ -1162,10 +1162,8 @@ classdef RunPanel < handle
             % X = parseState(TEXT) reads the numbers of "0.1 0.2", "[0.1, 0.2]"
             % or "0.1; 0.2" as a row vector. phasecont:app:badOption when the
             % text holds anything else.
-            clean = regexprep(char(text), '[\[\],;]', ' ');
-            x = sscanf(clean, '%f').';
-            if isempty(x) || ~isequal(numel(strsplit(strtrim(clean))), numel(x)) ...
-                    || any(~isfinite(x))
+            [x, isNumber] = readNumbers(text);
+            if isempty(x) || ~all(isNumber) || any(~isfinite(x))
                 error("phasecont:app:badOption", ...
                     "State must be numbers, like [0.1 0.2], not ""%s"".", string(text));
             end
@@ -1257,9 +1255,12 @@ classdef RunPanel < handle
                 name = strtrim(kv(1));
                 v = strtrim(kv(2));
                 if startsWith(v, "[") && endsWith(v, "]")
-                    nums = sscanf(regexprep(char(extractBetween(v, 2, strlength(v) - 1)), ...
-                        "[,;]", " "), "%f").';
-                    if isempty(nums)
+                    [nums, isNumber] = readNumbers(extractBetween(v, 2, strlength(v) - 1));
+                    if any(isNumber) && ~all(isNumber)
+                        error("phasecont:app:badOption", ...
+                            "More takes numbers or names between [ and ], not ""%s"".", v);
+                    end
+                    if isempty(nums) || ~any(isNumber)
                         v = extractBetween(v, 2, strlength(v) - 1);
                         v = strtrim(split(regexprep(v, "[,;]", " "), " ")).';
                         v = v(v ~= "");
@@ -2794,6 +2795,16 @@ for r = 1:numel(first)
     % data the clicks use stay complete.
     phasecont.internal.drawThin(h(end), x(rows), y(rows), rows(:));
 end
+end
+
+function [x, isNumber] = readNumbers(text)
+% The parts of TEXT between spaces, commas, semicolons and brackets, as
+% numbers. ISNUMBER marks the parts that are one whole real number: "1/2"
+% and "2*3" are none.
+parts = string(regexp(char(text), '[^\s\[\],;]+', 'match'));
+x = str2double(parts);
+isNumber = imag(x) == 0 & (~isnan(x) | lower(parts) == "nan");
+x = real(x);
 end
 
 function lim = padRange(lo, hi, below, above)
