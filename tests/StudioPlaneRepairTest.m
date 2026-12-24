@@ -298,6 +298,13 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 2);
         end
 
+        function theTooltipOfACaseSaysWhatARightClickDoes(testCase)
+            st = testCase.open(testCase.Decay);
+            testCase.push(st, "pc-case-add");
+            tip = strjoin(string(testCase.one(st, "pc-case").Tooltip), newline);
+            testCase.verifyTrue(endsWith(tip, "Right click: rename, replace, delete"), tip);
+        end
+
         function aMapWithoutNSaysToGiveNFirst(testCase)
             [st, p] = testCase.open(testCase.Henon);
             testCase.verifyTrue(startsWith(p.Status, "Give N, then click in the plot."), p.Status);
