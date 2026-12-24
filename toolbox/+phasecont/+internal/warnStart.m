@@ -79,6 +79,7 @@ text = "";
 if isempty(bounds) || br.Stop ~= "Bounds" || size(br.Alpha, 1) ~= 1
     return
 end
+bounds = double(bounds);   % beside int32 bounds the start would be rounded
 % A curve has its bounds on the second free parameter.
 value = br.Alpha(1, end);
 given = br.P(br.FreeIndex(end));

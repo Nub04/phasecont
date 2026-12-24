@@ -121,6 +121,15 @@ classdef ScriptWarningsTest < matlab.unittest.TestCase
                 "[2 3], so the branch has one point. Change Bounds or the start.");
         end
 
+        function integerBoundsDoNotRoundTheStart(testCase)
+            [m, eq] = testCase.brusselator();
+            lastwarn("");
+            [~] = evalc("phasecont.continuation(m, eq, Free = ""b"", Bounds = int32([2 3]));");
+            [msg, id] = lastwarn;
+            testCase.verifyEqual(string(id), testCase.Outside);
+            testCase.verifySubstring(msg, "b = 1.5, outside [2 3]");
+        end
+
         function aCurveNamesItsSecondParameter(testCase)
             [m, eq] = testCase.brusselator();
             ep = phasecont.continuation(m, eq, Free = "b", Bounds = [0.5 3]);
