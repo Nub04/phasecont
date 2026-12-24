@@ -222,6 +222,8 @@ struct Reaction {
     id: String,
     /// Species and signed stoichiometry: negative for reactants, positive for products.
     terms: Vec<(String, f64)>,
+    /// The species references that have an id, with their stoichiometry.
+    srefs: Vec<(String, f64)>,
     math: Expr,
     at: usize,
 }
@@ -845,12 +847,16 @@ impl<'s, 't> Reader<'s, 't> {
         }
 
         // Reactions become fixed quantities. Local parameters join the candidates.
+        let srefs: Vec<(String, f64)> = reactions
+            .iter()
+            .flat_map(|r| r.srefs.iter().cloned())
+            .collect();
         let mut reaction_fixed: Vec<(String, Expr)> = Vec::new();
         for r in reactions {
             reaction_fixed.push((r.id, r.math));
         }
         reaction_fixed.append(&mut fixed);
-        let fixed = reaction_fixed;
+        let mut fixed = reaction_fixed;
 
         // Which names do the expressions read?
         let mut referenced: HashSet<String> = HashSet::new();
@@ -864,6 +870,24 @@ impl<'s, 't> Reader<'s, 't> {
                 referenced.insert(v.to_string());
             });
         }
+        // In level 3 the id of a species reference in math is its stoichiometry, a constant here
+        // since rules, initial assignments and events that could change it are refused.
+        for (id, v) in srefs {
+            if !referenced.contains(&id) {
+                continue;
+            }
+            if !l3 {
+                return Err(ImportError::new(
+                    Kind::Undeclared,
+                    format!(
+                        "`{id}` is the id of a species reference, which has no value in the math \
+                         of an SBML level 2 file; write the stoichiometry as a number there"
+                    ),
+                ));
+            }
+            fixed.push((id, Expr::num(v)?));
+        }
+
         // The locals that some expression reads by name; the others are never named.
         let mut read: Vec<Option<&String>> = vec![None; locals.len()];
         for name in &referenced {
@@ -973,6 +997,7 @@ impl<'s, 't> Reader<'s, 't> {
             ));
         }
         let mut terms: Vec<(String, f64)> = Vec::new();
+        let mut srefs: Vec<(String, f64)> = Vec::new();
         for list in n.children().filter(X::is_element) {
             let sign = match local(list) {
                 "listOfReactants" => -1.0,
@@ -1013,6 +1038,9 @@ impl<'s, 't> Reader<'s, 't> {
                     }
                     None => 1.0,
                 };
+                if let Some(rid) = r.attribute("id") {
+                    srefs.push((rid.trim().to_string(), stoich));
+                }
                 terms.push((species, sign * stoich));
             }
         }
@@ -1101,6 +1129,7 @@ impl<'s, 't> Reader<'s, 't> {
         Ok(Reaction {
             id,
             terms,
+            srefs,
             math,
             at,
         })

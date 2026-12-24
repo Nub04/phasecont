@@ -44,8 +44,62 @@ const BRK: &str = "$brk";
 pub const MAX_LOOP_FUNCTIONS: usize = 64;
 /// Most `eval` and `exec` calls nested on the stack at once, over every construct together.
 pub const MAX_EVAL_DEPTH: u32 = 600;
+/// Most elements a join of vectors may have.
+pub const MAX_JOINED_ELEMS: usize = 1 << 20;
 
 // ---- values --------------------------------------------------------------------------------
+
+/// The captured parameters a value comes from: one bit per entry of `cparams`, none for a
+/// value that no captured parameter reaches.
+#[derive(Clone, Debug, Default)]
+pub struct Taint(Option<Rc<[u64]>>);
+
+impl Taint {
+    fn one(i: usize) -> Taint {
+        let mut words = vec![0u64; i / 64 + 1];
+        words[i / 64] = 1 << (i & 63);
+        Taint(Some(words.into()))
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The parameters of both values.
+    pub fn or(&self, other: &Taint) -> Taint {
+        let (Some(a), Some(b)) = (&self.0, &other.0) else {
+            return if self.is_none() {
+                other.clone()
+            } else {
+                self.clone()
+            };
+        };
+        let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+        if short.iter().zip(long.iter()).all(|(s, l)| s & !l == 0) {
+            return Taint(Some(long.clone()));
+        }
+        let mut words = long.to_vec();
+        words
+            .iter_mut()
+            .zip(short.iter())
+            .for_each(|(l, s)| *l |= s);
+        Taint(Some(words.into()))
+    }
+
+    /// The indices of the set bits, lowest first.
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .flat_map(|words| words.iter().enumerate())
+            .flat_map(|(k, &word)| {
+                std::iter::successors((word != 0).then_some(word), |w| {
+                    let rest = w & (w - 1);
+                    (rest != 0).then_some(rest)
+                })
+                .map(move |w| 64 * k + w.trailing_zeros() as usize)
+            })
+    }
+}
 
 /// A scalar: its expression, its value when known, and what is known about it.
 #[derive(Clone, Debug)]
@@ -53,9 +107,9 @@ pub struct Sc {
     pub e: Expr,
     /// The value, when it is known when the function is translated.
     pub k: Option<f64>,
-    /// The captured parameter the value comes from. A value with a taint is a constant only for
+    /// The captured parameters the value comes from. A value with a taint is a constant only for
     /// the structure of the code (loop bounds, indices); a condition on it stays a run-time `if`.
-    pub tn: Option<Rc<str>>,
+    pub tn: Taint,
     /// The result of a comparison or a logical operator.
     pub lg: bool,
     /// An element of `zeros(n,1)` that nothing assigned yet.
@@ -67,7 +121,7 @@ impl Sc {
         Ok(Sc {
             e: Expr::num(v)?,
             k: Some(v),
-            tn: None,
+            tn: Taint::default(),
             lg: false,
             un: false,
         })
@@ -83,7 +137,7 @@ impl Sc {
         Sc {
             e,
             k: None,
-            tn: None,
+            tn: Taint::default(),
             lg: false,
             un: false,
         }
@@ -96,9 +150,25 @@ impl Sc {
     }
 }
 
+/// Why a variable has no value on some way and, for an output, the value it has on the ways
+/// that set it.
 #[derive(Debug)]
+pub struct Dead {
+    name: String,
+    why: Why,
+    /// `None` when that value is not one the model can give (an element left unset, a loop
+    /// whose trip count is not known), and for every variable that is not an output.
+    part: Option<Rc<Part>>,
+}
+
+#[derive(Debug, Clone)]
 pub enum Why {
     OneBranch {
+        line: u32,
+        col: u32,
+    },
+    /// An element of a `zeros` vector is set in one branch only. MATLAB reads 0 on the other.
+    OneElement {
         line: u32,
         col: u32,
     },
@@ -121,6 +191,158 @@ pub enum Why {
     },
 }
 
+impl Why {
+    fn at(&self) -> Option<(u32, u32)> {
+        match *self {
+            Why::OneBranch { line, col }
+            | Why::OneElement { line, col }
+            | Why::DynLoop { line, col }
+            | Why::LoopVarFull { line, col }
+            | Why::LoopVarShape { line, col } => Some((line, col)),
+            Why::EmptyLoop => None,
+        }
+    }
+}
+
+/// Why `d` has no value, with what to write instead.
+fn why_text(d: &Dead) -> (Kind, String) {
+    let name = &d.name;
+    let msg = match &d.why {
+        Why::OneBranch { line, col } => format!(
+            "`{name}` is set in only one branch of the `if` at line {line}, column {col}; \
+             give it a value before the `if` or in every branch"
+        ),
+        Why::OneElement { line, col } => format!(
+            "an element of `{name}` is set in only one branch of the `if` at line {line}, column \
+             {col}; give every element a value before the `if` or in every branch"
+        ),
+        Why::EmptyLoop => format!("`{name}` is empty because the loop ran zero times"),
+        Why::DynLoop { line, col } => format!(
+            "`{name}` is first set inside the loop at line {line}, column {col}, whose trip \
+             count depends on the state, `t` or a parameter, and its value after that loop \
+             is not translated; give it a value before the loop to carry it out"
+        ),
+        Why::LoopVarShape { line, col } => format!(
+            "`{name}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
+             count depends on the state, `t` or a parameter; its body makes it a vector or \
+             a value that is not set, and its value after the loop is not translated"
+        ),
+        Why::LoopVarFull { line, col } => format!(
+            "`{name}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
+             count depends on the state, `t` or a parameter; its body assigns it, so its value \
+             after the loop is one more value to carry, and the loop already has 9 inputs, \
+             the most an `.ode` function takes; carry fewer values or do not read it after \
+             the loop"
+        ),
+    };
+    let kind = if matches!(d.why, Why::LoopVarFull { .. } | Why::LoopVarShape { .. }) {
+        Kind::Unsupported
+    } else {
+        Kind::Undeclared
+    };
+    (kind, msg)
+}
+
+/// Deepest tree of partial values, and the most elements such a tree may hold along one path.
+const MAX_PART_DEPTH: u32 = 1000;
+const MAX_PART_CELLS: usize = 1 << 20;
+
+/// The value of an output on the ways that set it. A `Sel` is made into an expression only at
+/// the end, and only for an output that is asked for, so keeping it makes no quantity, name,
+/// warning or error while the statements run.
+#[derive(Debug)]
+struct Part {
+    node: PNode,
+    depth: u32,
+    /// Elements of the longest value in the tree.
+    width: usize,
+    /// The variable has this value outright: no `if` that sets it on one side only hides it.
+    plain: bool,
+}
+
+#[derive(Debug)]
+enum PNode {
+    Is(V),
+    /// The first value where the condition holds, the second where it does not.
+    Sel(Expr, Rc<Part>, Rc<Part>),
+}
+
+impl Part {
+    fn is(v: V) -> Rc<Part> {
+        Part::leaf(v, true)
+    }
+
+    fn leaf(v: V, plain: bool) -> Rc<Part> {
+        let width = match &v {
+            V::Vec(e, _) => e.len(),
+            _ => 1,
+        };
+        Rc::new(Part {
+            node: PNode::Is(v),
+            depth: 1,
+            width,
+            plain,
+        })
+    }
+
+    /// `None` when the tree would be too large to build. `merged` for the two sides of an `if`,
+    /// one of which can be without a value.
+    fn sel(c: &Expr, a: &Rc<Part>, b: &Rc<Part>, merged: bool) -> Option<Rc<Part>> {
+        if Rc::ptr_eq(a, b) {
+            return Some(a.clone());
+        }
+        let depth = 1 + a.depth.max(b.depth);
+        let width = a.width.max(b.width);
+        if depth > MAX_PART_DEPTH || width.saturating_mul(depth as usize) > MAX_PART_CELLS {
+            return None;
+        }
+        Some(Rc::new(Part {
+            node: PNode::Sel(c.clone(), a.clone(), b.clone()),
+            depth,
+            width,
+            plain: !merged && (a.plain || b.plain),
+        }))
+    }
+}
+
+/// The value of `v` on the ways that set it, when the model can give it.
+fn part_of(v: &V) -> Option<Rc<Part>> {
+    match v {
+        V::Poison(d) => d.part.clone(),
+        v => Some(Part::is(v.clone())),
+    }
+}
+
+impl V {
+    /// A variable with no value, for the reason `why`.
+    fn poison(name: &str, why: Why) -> V {
+        V::Poison(Rc::new(Dead {
+            name: name.to_string(),
+            why,
+            part: None,
+        }))
+    }
+}
+
+/// What one output has at the end of the ways through a function.
+#[derive(Clone)]
+enum Out {
+    /// No way sets it: MATLAB stops there.
+    Unset,
+    /// Some way sets it to something the model cannot give.
+    Lost(Option<Rc<Dead>>),
+    Set {
+        part: Rc<Part>,
+        /// Some way has the variable set with nothing left out. Without one the function is
+        /// refused, as it was before partial values were kept.
+        full: bool,
+        /// The `if` that leaves a way on which it is not set.
+        gap: Option<(u32, u32)>,
+        /// Why the value is only partial.
+        dead: Option<Rc<Dead>>,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub struct Closure {
     target: Target,
@@ -134,6 +356,8 @@ enum Target {
     Anon(Rc<Anon>),
     /// `@name`: the call arguments go to the function of that name.
     Named(Rc<str>),
+    /// A captured handle to a built-in function, whatever the source defines under that name.
+    Builtin(Rc<str>),
 }
 
 #[derive(Clone, Debug)]
@@ -147,7 +371,7 @@ pub enum V {
     Param,
     Clo(Rc<Closure>),
     /// A variable that has no value on some path.
-    Poison(Rc<(String, Why)>),
+    Poison(Rc<Dead>),
 }
 
 /// The workspace variables a handle captured.
@@ -218,7 +442,9 @@ enum Flow {
 #[derive(Clone)]
 pub(super) struct Ret {
     flag: Expr,
-    outs: Vec<Option<V>>,
+    outs: Vec<Out>,
+    /// The `if` that holds the `return`, line and column.
+    at: (u32, u32),
 }
 
 pub(super) struct Frame {
@@ -263,6 +489,8 @@ pub struct Interp<'a> {
     slot_tried: bool,
     warned: HashSet<String>,
     pub structural: HashSet<String>,
+    /// Each warning about a loop written as `.ode` functions, with the names it lists.
+    pub loop_warnings: Vec<(String, String)>,
     read_caps: HashSet<String>,
     /// The next suffix to try for a base name, so `fresh` stays fast over a long loop.
     suffix: HashMap<String, usize>,
@@ -344,6 +572,7 @@ impl<'a> Interp<'a> {
             slot_tried: false,
             warned: HashSet::new(),
             structural: HashSet::new(),
+            loop_warnings: Vec::new(),
             read_caps: HashSet::new(),
             suffix: HashMap::new(),
             fdepth: HashMap::new(),
@@ -799,7 +1028,11 @@ impl<'a> Interp<'a> {
         Ok(Sc {
             e: Expr::var(pname.clone()),
             k: Some(v),
-            tn: Some(Rc::from(pname.as_str())),
+            tn: self
+                .cparams
+                .iter()
+                .position(|(n, _)| n == &pname)
+                .map_or_else(Taint::default, Taint::one),
             lg: logical,
             un: false,
         })
@@ -873,41 +1106,7 @@ impl<'a> Interp<'a> {
     fn read_name(&mut self, f: &mut Frame, at: usize, name: &str) -> Result<V> {
         if let Some(v) = f.env.get(name) {
             if let V::Poison(p) = v {
-                let msg = match &p.1 {
-                    Why::OneBranch { line, col } => format!(
-                        "`{}` is set in only one branch of the `if` at line {line}, column {col}; \
-                         give it a value before the `if` or in every branch",
-                        p.0
-                    ),
-                    Why::EmptyLoop => {
-                        format!("`{}` is empty because the loop ran zero times", p.0)
-                    }
-                    Why::DynLoop { line, col } => format!(
-                        "`{}` is first set inside the loop at line {line}, column {col}, whose trip \
-                         count depends on the state, `t` or a parameter, and its value after that loop \
-                         is not translated; give it a value before the loop to carry it out",
-                        p.0
-                    ),
-                    Why::LoopVarShape { line, col } => format!(
-                        "`{}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
-                         count depends on the state, `t` or a parameter; its body makes it a vector or \
-                         a value that is not set, and its value after the loop is not translated",
-                        p.0
-                    ),
-                    Why::LoopVarFull { line, col } => format!(
-                        "`{}` is the variable of the `for` loop at line {line}, column {col}, whose trip \
-                         count depends on the state, `t` or a parameter; its body assigns it, so its value \
-                         after the loop is one more value to carry, and the loop already has 9 inputs, \
-                         the most an `.ode` function takes; carry fewer values or do not read it after \
-                         the loop",
-                        p.0
-                    ),
-                };
-                let kind = if matches!(p.1, Why::LoopVarFull { .. } | Why::LoopVarShape { .. }) {
-                    Kind::Unsupported
-                } else {
-                    Kind::Undeclared
-                };
+                let (kind, msg) = why_text(p);
                 return Err(self.e(f, at, kind, msg));
             }
             return Ok(v.clone());
@@ -967,6 +1166,21 @@ impl<'a> Interp<'a> {
             }
         }
         None
+    }
+
+    /// The built-in function a chain of aliases ends at, when nothing supplied has its name. A
+    /// name that is a built-in itself keeps meaning that one.
+    fn builtin_alias(&self, name: &str) -> Option<Rc<str>> {
+        let mut cur = name;
+        for _ in 0..8 {
+            match self.sup.get(cur) {
+                Some(Supplied::Alias(t)) => cur = t,
+                Some(_) => return None,
+                None => break,
+            }
+        }
+        let other = cur != name && !is_known_builtin(name);
+        (other && is_known_builtin(cur)).then(|| Rc::from(cur))
     }
 
     fn supplied_value(&mut self, name: &str) -> Option<V> {
@@ -1035,6 +1249,13 @@ impl<'a> Interp<'a> {
     }
 
     /// A value that must be known when the function is translated.
+    /// The names of the captured parameters in `t`.
+    fn taint_names(&self, t: &Taint) -> Vec<String> {
+        t.indices()
+            .filter_map(|i| self.cparams.get(i).map(|(n, _)| n.clone()))
+            .collect()
+    }
+
     pub(super) fn structural(&mut self, f: &Frame, at: usize, s: &Sc, what: &str) -> Result<f64> {
         let Some(k) = s.k else {
             return Err(self.e(
@@ -1047,8 +1268,7 @@ impl<'a> Interp<'a> {
                 ),
             ));
         };
-        if let Some(p) = &s.tn {
-            let p = p.to_string();
+        for p in self.taint_names(&s.tn) {
             self.structural.insert(p.clone());
             self.warn(format!(
                 "`{p}` sets {what}: varying `{p}` does not change it, the value {} stays in the model",
@@ -1153,7 +1373,7 @@ impl<'a> Interp<'a> {
         Ok(Sc {
             e,
             k,
-            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            tn: a.tn.or(&b.tn),
             lg: is_cmp(op),
             un: false,
         })
@@ -1232,7 +1452,7 @@ impl<'a> Interp<'a> {
                 (Some(x), Some(y), Some(g)) if !x.is_nan() && !y.is_nan() => Some(g(x, y)),
                 _ => None,
             },
-            tn: a.tn.clone().or_else(|| b.tn.clone()),
+            tn: a.tn.or(&b.tn),
             lg: false,
             un: false,
         })
@@ -1614,7 +1834,13 @@ impl<'a> Interp<'a> {
         if let Some(v) = self.supplied_value(name) {
             return Ok(v);
         }
-        let known = self.find_func(f.src, name).is_some() || is_known_builtin(name);
+        let alias = self
+            .find_func(f.src, name)
+            .is_none()
+            .then(|| self.builtin_alias(name))
+            .flatten();
+        let known =
+            alias.is_some() || self.find_func(f.src, name).is_some() || is_known_builtin(name);
         if !known {
             return Err(self.e(
                 f,
@@ -1624,7 +1850,10 @@ impl<'a> Interp<'a> {
             ));
         }
         Ok(V::Clo(Rc::new(Closure {
-            target: Target::Named(name.into()),
+            target: match alias {
+                Some(t) => Target::Builtin(t),
+                None => Target::Named(name.into()),
+            },
             env: HashMap::new(),
             src: f.src,
             caps: f.caps.clone(),
@@ -1675,7 +1904,9 @@ impl<'a> Interp<'a> {
         let av = self.eval(f, a)?;
         let x = self.scalar_operand(f, a.at, av, op)?;
         let and = op == Bi::AndAnd;
-        if let (Some(k), None) = (x.k, &x.tn) {
+        if let Some(k) = x.k
+            && x.tn.is_none()
+        {
             if k.is_nan() {
                 return Err(self.e(
                     f,
@@ -1707,7 +1938,7 @@ impl<'a> Interp<'a> {
             Sc {
                 e: c,
                 k: None,
-                tn: x.tn.clone().or(y.tn.clone()),
+                tn: x.tn.or(&y.tn),
                 lg: true,
                 un: false,
             }
@@ -1856,6 +2087,24 @@ impl<'a> Interp<'a> {
         let mut nonscalar_rows = 0;
         let mut orient_row = horizontal;
         for (v, pos) in parts {
+            // Checked before the vector grows: one that doubles in a loop would otherwise take
+            // all the memory before any other limit is reached.
+            let more = match &v {
+                V::S(_) => 1,
+                V::Vec(e, _) => e.len(),
+                _ => 0,
+            };
+            if more > MAX_JOINED_ELEMS.saturating_sub(out.len()) {
+                return Err(self.e(
+                    f,
+                    pos,
+                    Kind::TooLarge,
+                    format!(
+                        "a vector of more than {MAX_JOINED_ELEMS} elements; join fewer or \
+                         shorter vectors"
+                    ),
+                ));
+            }
             match v {
                 V::Empty => {}
                 V::S(s) => {
@@ -1978,6 +2227,10 @@ impl<'a> Interp<'a> {
             }
             let vals = self.eval_args(f, args)?;
             return self.call_user(f, ex, name, fr, vals, nargout);
+        }
+        if let Some(target) = self.builtin_alias(name) {
+            let vals = self.eval_args(f, args)?;
+            return super::builtins::call(self, f, ex, &target, vals, nargout);
         }
         if is_known_builtin(name) {
             let vals = self.eval_args(f, args)?;
@@ -2290,7 +2543,7 @@ impl<'a> Interp<'a> {
                 c.src
             }
             // A named handle has no text of its own: errors belong to the call.
-            Target::Named(_) => f.src,
+            Target::Named(_) | Target::Builtin(_) => f.src,
         };
         let mut g = Frame {
             env,
@@ -2310,6 +2563,7 @@ impl<'a> Interp<'a> {
         match &c.target {
             Target::Anon(a) => Ok(vec![self.eval(&mut g, &a.body)?]),
             Target::Named(name) => self.call_named(&mut g, ex, c.src, name, vals),
+            Target::Builtin(name) => super::builtins::call(self, &mut g, ex, name, vals, 1),
         }
     }
 
@@ -2471,13 +2725,20 @@ impl<'a> Interp<'a> {
             depth: f.depth + 1,
         };
         self.exec_block(&mut g, &func.body)?;
-        let finals = self.final_outs(&mut g, func.at)?;
+        let label = &self.srcs[r.src].label;
+        let who = if label.is_empty() {
+            format!("`{name}`")
+        } else {
+            format!("`{name}` (`{label}`)")
+        };
+        let finals = self.final_outs(&mut g, func.at, nargout.max(1), Some(&who), None)?;
         let mut out = Vec::new();
         for (i, v) in finals.into_iter().enumerate().take(nargout.max(1)) {
             match v {
-                Some(v) => out.push(v),
-                None if nargout == 0 => out.push(V::Empty),
-                None => {
+                Ok(v) => out.push(v),
+                Err(_) if nargout == 0 => out.push(V::Empty),
+                Err(Some(d)) => return Err(self.e(f, ex.at, Kind::Mismatch, why_text(&d).1)),
+                Err(None) => {
                     return Err(self.e(
                         f,
                         ex.at,
@@ -2528,7 +2789,7 @@ impl<'a> Interp<'a> {
             ));
         }
         let mut args = Vec::with_capacity(vals.len());
-        let mut tn = None;
+        let mut tn = Taint::default();
         for v in vals {
             let s = match self.as_vec(f, ex.at, v)? {
                 V::S(s) if !s.un => s,
@@ -2543,7 +2804,7 @@ impl<'a> Interp<'a> {
                     ));
                 }
             };
-            tn = tn.or_else(|| s.tn.clone());
+            tn = tn.or(&s.tn);
             args.push(s.e);
         }
         let oname = self.emit_name(f, ex.at, name, r)?;
@@ -2616,14 +2877,21 @@ impl<'a> Interp<'a> {
                 depth: 0,
             };
             self.exec_block(&mut g, &func.body)?;
-            let finals = self.final_outs(&mut g, func.at)?;
-            let Some(Some(v)) = finals.into_iter().next() else {
-                return Err(self.err(
-                    r.src,
-                    func.at,
-                    Kind::Mismatch,
-                    format!("the output of `{}` is never set", func.name),
-                ));
+            let who = format!("`{}`", func.name);
+            let finals = self.final_outs(&mut g, func.at, 1, Some(&who), None)?;
+            let v = match finals.into_iter().next() {
+                Some(Ok(v)) => v,
+                Some(Err(Some(d))) => {
+                    return Err(self.err(r.src, func.at, Kind::Mismatch, why_text(&d).1));
+                }
+                _ => {
+                    return Err(self.err(
+                        r.src,
+                        func.at,
+                        Kind::Mismatch,
+                        format!("the output of `{}` is never set", func.name),
+                    ));
+                }
             };
             let sc = match v {
                 V::S(s) if !s.un => s,
@@ -2774,6 +3042,14 @@ impl<'a> Interp<'a> {
     }
 
     fn assign(&mut self, f: &mut Frame, st: &St, lhs: &[Lhs], rhs: &Ex) -> Result<()> {
+        if lhs.is_empty() {
+            return Err(self.e(
+                f,
+                st.at,
+                Kind::Syntax,
+                "`[]` cannot be the target of a value; name a variable",
+            ));
+        }
         if lhs.len() > 1 {
             let vals = self.eval_multi(f, rhs, lhs.len())?;
             for (l, v) in lhs.iter().zip(vals) {
@@ -2862,14 +3138,8 @@ impl<'a> Interp<'a> {
             Some(V::Poison(_)) | None => V::Empty,
             Some(v) => v.clone(),
         };
-        if matches!(cur, V::State | V::Param) {
-            return Err(self.e(
-                f,
-                at,
-                Kind::Unsupported,
-                format!("`{name}` is an argument vector; assign to a new variable"),
-            ));
-        }
+        // A copy of the state or parameter vector is an ordinary vector once it changes.
+        let cur = self.as_vec(f, at, cur)?;
         let (mut elems, row) = match cur {
             V::Empty => (Vec::new(), true),
             V::S(s) => (vec![s], true),
@@ -3009,7 +3279,7 @@ impl<'a> Interp<'a> {
             let Some(k) = c.k else {
                 break (c, body);
             };
-            let tainted = c.tn.is_some();
+            let tainted = !c.tn.is_none();
             let ctl = tainted
                 && (has_ctl(body)
                     || rest_arms.iter().any(|(_, b)| has_ctl(b))
@@ -3017,8 +3287,7 @@ impl<'a> Interp<'a> {
             if tainted && !ctl {
                 break (c, body);
             }
-            if let Some(p) = &c.tn {
-                let p = p.to_string();
+            for p in self.taint_names(&c.tn) {
                 self.structural.insert(p.clone());
                 self.warn(format!(
                     "the condition at line {} depends on the captured parameter `{p}`, and its \
@@ -3059,13 +3328,13 @@ impl<'a> Interp<'a> {
         let ft = self.exec_block(f, body);
         let (env_t, ret_t) = (std::mem::replace(&mut f.env, before), f.ret.take());
         let ft = ft?;
-        let arm_t = self.arm_return(f, &env_t, ft, ret_t)?;
+        let (pos_l, pos_c) = line_col(&self.srcs[f.src].text, st.at);
+        let arm_t = self.arm_return(f, &env_t, ft, ret_t, (pos_l, pos_c))?;
         let fe = run_else(self, f);
         let (env_e, ret_e) = (std::mem::take(&mut f.env), f.ret.take());
         f.dyn_depth -= 1;
         let fe = fe?;
-        let arm_e = self.arm_return(f, &env_e, fe, ret_e)?;
-        let (pos_l, pos_c) = line_col(&self.srcs[f.src].text, st.at);
+        let arm_e = self.arm_return(f, &env_e, fe, ret_e, (pos_l, pos_c))?;
         let ce = c.e.clone();
         let ret_t_flag = arm_t.as_ref().map(|r| r.flag.clone());
         let ret_e_flag = arm_e.as_ref().map(|r| r.flag.clone());
@@ -3079,7 +3348,7 @@ impl<'a> Interp<'a> {
             (false, false) => env_e,
         };
         // The returns of the arms join the returns before the `if`.
-        let new = self.combine_arm_returns(f, st.at, &ce, arm_t, arm_e)?;
+        let new = self.combine_arm_returns(f, st.at, &ce, arm_t, arm_e, (pos_l, pos_c))?;
         f.ret = self.chain_returns(f, st.at, saved_ret, new)?;
         Ok(if !t_falls && !e_falls {
             Flow::Return
@@ -3095,14 +3364,15 @@ impl<'a> Interp<'a> {
         env: &HashMap<String, V>,
         flow: Flow,
         ret: Option<Ret>,
+        pos: (u32, u32),
     ) -> Result<Option<Ret>> {
         if flow != Flow::Return {
             return Ok(ret);
         }
-        let outs = out_values(env, &f.outs);
         let now = Ret {
             flag: Expr::num(1.0)?,
-            outs,
+            outs: out_values(env, &f.outs),
+            at: pos,
         };
         Ok(Some(match ret {
             None => now,
@@ -3112,27 +3382,26 @@ impl<'a> Interp<'a> {
 
     /// `first` returns when its flag holds, else `second` is what the code returns.
     fn sequence_ret(&mut self, f: &Frame, at: usize, first: Ret, second: Ret) -> Result<Ret> {
-        let flag = if is_one(&first.flag) || is_one(&second.flag) {
-            if is_one(&first.flag) && is_one(&second.flag) {
-                first.flag.clone()
-            } else {
-                Expr::bin(Op::Or, first.flag.clone(), second.flag.clone())
-                    .map_err(|e| self.locate(f, at, e))?
-            }
+        let flag = if is_one(&first.flag) && is_one(&second.flag) {
+            first.flag.clone()
         } else {
             Expr::bin(Op::Or, first.flag.clone(), second.flag.clone())
                 .map_err(|e| self.locate(f, at, e))?
         };
         let mut outs = Vec::new();
         for (a, b) in first.outs.iter().zip(&second.outs) {
-            outs.push(match (a, b) {
-                (Some(a), Some(b)) => Some(self.select_value(f, at, &first.flag, a, b)?),
-                (Some(a), None) => Some(a.clone()),
-                (None, Some(b)) => Some(b.clone()),
-                (None, None) => None,
-            });
+            let pos = if matches!(a, Out::Unset) {
+                first.at
+            } else {
+                second.at
+            };
+            outs.push(self.combine(f, at, &first.flag, pos, a, b)?);
         }
-        Ok(Ret { flag, outs })
+        Ok(Ret {
+            flag,
+            outs,
+            at: first.at,
+        })
     }
 
     fn chain_returns(
@@ -3156,57 +3425,253 @@ impl<'a> Interp<'a> {
         c: &Expr,
         t: Option<Ret>,
         e: Option<Ret>,
+        pos: (u32, u32),
     ) -> Result<Option<Ret>> {
         Ok(match (t, e) {
             (None, None) => None,
             (Some(t), None) => {
                 let flag = Expr::bin(Op::And, c.clone(), t.flag.clone())
                     .map_err(|er| self.locate(f, at, er))?;
-                Some(Ret { flag, outs: t.outs })
+                Some(Ret {
+                    flag,
+                    outs: t.outs,
+                    at: pos,
+                })
             }
             (None, Some(e)) => {
                 let nc = Expr::logical_not(c.clone()).map_err(|er| self.locate(f, at, er))?;
                 let flag =
                     Expr::bin(Op::And, nc, e.flag.clone()).map_err(|er| self.locate(f, at, er))?;
-                Some(Ret { flag, outs: e.outs })
+                Some(Ret {
+                    flag,
+                    outs: e.outs,
+                    at: pos,
+                })
             }
             (Some(t), Some(e)) => {
                 let flag = Expr::cond(c.clone(), t.flag.clone(), e.flag.clone())
                     .map_err(|er| self.locate(f, at, er))?;
                 let mut outs = Vec::new();
                 for (a, b) in t.outs.iter().zip(&e.outs) {
-                    outs.push(match (a, b) {
-                        (Some(a), Some(b)) => Some(self.select_value(f, at, c, a, b)?),
-                        (Some(a), None) => Some(a.clone()),
-                        (None, Some(b)) => Some(b.clone()),
-                        (None, None) => None,
-                    });
+                    outs.push(self.combine(f, at, c, pos, a, b)?);
                 }
-                Some(Ret { flag, outs })
+                Some(Ret {
+                    flag,
+                    outs,
+                    at: pos,
+                })
             }
         })
     }
 
-    /// The final values of the output variables, with the pending returns applied.
-    fn final_outs(&mut self, f: &mut Frame, at: usize) -> Result<Vec<Option<V>>> {
-        let now = out_values(&f.env, &f.outs);
-        let Some(r) = f.ret.take() else {
-            return Ok(now);
-        };
-        let mut out = Vec::new();
-        for (a, b) in r.outs.iter().zip(&now) {
-            out.push(match (a, b) {
-                (Some(a), Some(b)) => Some(self.select_value(f, at, &r.flag, a, b)?),
-                (Some(a), None) => Some(a.clone()),
-                (None, b) => b.clone(),
+    /// One output where `c` holds (`a`) and where it does not (`b`). `pos` is the `if` behind a
+    /// way on which the output is not set.
+    fn combine(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        c: &Expr,
+        pos: (u32, u32),
+        a: &Out,
+        b: &Out,
+    ) -> Result<Out> {
+        Ok(match (a, b) {
+            (Out::Lost(d), _) | (_, Out::Lost(d)) => Out::Lost(d.clone()),
+            (Out::Unset, Out::Unset) => Out::Unset,
+            (
+                Out::Set {
+                    part,
+                    full,
+                    gap,
+                    dead,
+                },
+                Out::Unset,
+            )
+            | (
+                Out::Unset,
+                Out::Set {
+                    part,
+                    full,
+                    gap,
+                    dead,
+                },
+            ) => Out::Set {
+                part: part.clone(),
+                full: *full,
+                gap: gap.or(Some(pos)),
+                dead: dead.clone(),
+            },
+            (
+                Out::Set {
+                    part: x,
+                    full: fx,
+                    gap: gx,
+                    dead: dx,
+                },
+                Out::Set {
+                    part: y,
+                    full: fy,
+                    gap: gy,
+                    dead: dy,
+                },
+            ) => {
+                let part = match (&x.node, &y.node) {
+                    // Two plain values are selected at once, as before.
+                    (PNode::Is(p), PNode::Is(q)) if *fx && *fy => {
+                        Some(Part::is(self.select_value(f, at, c, p, q)?))
+                    }
+                    _ => Part::sel(c, x, y, false),
+                };
+                let dead = dx.as_ref().or(dy.as_ref()).cloned();
+                match part {
+                    Some(part) => Out::Set {
+                        part,
+                        full: *fx || *fy,
+                        gap: gx.or(*gy),
+                        dead,
+                    },
+                    None => Out::Lost(dead),
+                }
+            }
+        })
+    }
+
+    /// The final values of the first `wanted` output variables, with the pending returns applied.
+    /// An output the model cannot give is an error value, with the reason when there is one.
+    /// `who` names the function in the warning about a way that sets no value; the pass over
+    /// the body of a loop gives `None`.
+    fn final_outs(
+        &mut self,
+        f: &mut Frame,
+        at: usize,
+        wanted: usize,
+        who: Option<&str>,
+        states: Option<usize>,
+    ) -> Result<Vec<std::result::Result<V, Option<Rc<Dead>>>>> {
+        let mut outs = out_values(&f.env, &f.outs);
+        if let Some(r) = f.ret.take() {
+            for (now, early) in outs.iter_mut().zip(&r.outs) {
+                *now = self.combine(f, at, &r.flag, r.at, early, now)?;
+            }
+        }
+        let mut done = Vec::with_capacity(outs.len());
+        let mut memo = HashMap::new();
+        for (i, o) in outs.iter().enumerate() {
+            done.push(match o {
+                Out::Set {
+                    part,
+                    full: true,
+                    gap,
+                    ..
+                } if i < wanted => {
+                    let name = f.outs[i].clone();
+                    if let (Some(who), Some((line, col))) = (who, gap) {
+                        self.warn(format!(
+                            "the output `{name}` may be unset on some way through {who}: the `if` \
+                             at line {line}, column {col} can leave it without a value. MATLAB \
+                             stops with an error where that happens, and the model gives the value \
+                             of another way there; add an `else`, or give `{name}` a value before \
+                             the first `if`"
+                        ));
+                    }
+                    // Only the derivative has one length that MATLAB accepts.
+                    let len = states.filter(|_| i == 0);
+                    let mut other = false;
+                    let v = self.materialize(f, at, &name, part, len, &mut other, &mut memo)?;
+                    if let (true, Some(n)) = (other, len) {
+                        self.warn(format!(
+                            "the output `{name}` does not have {n} elements, one per state, on some \
+                             way through the function. MATLAB's solvers stop with an error where \
+                             that happens, and the model gives the value of another way there; give \
+                             `{name}` all its elements before the first `if`"
+                        ));
+                    }
+                    Ok(v)
+                }
+                Out::Set { dead, .. } | Out::Lost(dead) => Err(dead.clone()),
+                Out::Unset => Err(None),
             });
         }
-        Ok(out)
+        Ok(done)
+    }
+
+    /// Makes the expression of a partial value. With `len`, a way whose value does not have
+    /// that many elements is one on which MATLAB's solvers stop: the other side is taken and `other` is
+    /// set.
+    #[allow(clippy::too_many_arguments)]
+    fn materialize(
+        &mut self,
+        f: &Frame,
+        at: usize,
+        name: &str,
+        p: &Rc<Part>,
+        len: Option<usize>,
+        other: &mut bool,
+        memo: &mut HashMap<*const Part, V>,
+    ) -> Result<V> {
+        let (c, a, b) = match &p.node {
+            PNode::Is(v) => return Ok(v.clone()),
+            PNode::Sel(c, a, b) => (c, a, b),
+        };
+        let key = Rc::as_ptr(p);
+        if let Some(v) = memo.get(&key) {
+            return Ok(v.clone());
+        }
+        let mut x = self.materialize(f, at, name, a, len, other, memo)?;
+        let mut y = self.materialize(f, at, name, b, len, other, memo)?;
+        if let Some(n) = len
+            && let (Some(k), Some(m)) = (elements(&x, n), elements(&y, n))
+        {
+            if k != m {
+                // A wrong length that the variable has outright is not dropped: the select below
+                // refuses it.
+                let wrong = if m == n { a } else { b };
+                if !(p.plain && wrong.plain) {
+                    *other = true;
+                    let v = if m == n { y } else { x };
+                    memo.insert(key, v.clone());
+                    return Ok(v);
+                }
+            }
+            // A row and a column hold the same equations.
+            for v in [&mut x, &mut y] {
+                if let V::Vec(_, row) = v {
+                    *row = false;
+                }
+            }
+        }
+        let v = match self.select_value(f, at, c, &x, &y)? {
+            V::S(s) => V::S(self.shorten(f, at, name, s)?),
+            V::Vec(e, row) => {
+                let mut out = Vec::with_capacity(e.len());
+                for s in e {
+                    out.push(self.shorten(f, at, name, s)?);
+                }
+                V::Vec(out, row)
+            }
+            rest => rest,
+        };
+        memo.insert(key, v.clone());
+        Ok(v)
+    }
+
+    /// A long value becomes a quantity, so that what reads it stays short.
+    fn shorten(&mut self, f: &Frame, at: usize, name: &str, s: Sc) -> Result<Sc> {
+        if s.e.depth() > 24 || s.e.size() > 64 {
+            self.hoist(f, at, name, false, false, s)
+        } else {
+            Ok(s)
+        }
     }
 
     /// `(if(c)then(a)else(b))` on values, elementwise for vectors.
     fn select_value(&mut self, f: &Frame, at: usize, c: &Expr, a: &V, b: &V) -> Result<V> {
         match (a, b) {
+            (V::State | V::Param, _) | (_, V::State | V::Param) => {
+                let a = self.as_vec(f, at, a.clone())?;
+                let b = self.as_vec(f, at, b.clone())?;
+                self.select_value(f, at, c, &a, &b)
+            }
             (V::S(x), V::S(y)) => Ok(V::S(self.select_sc(f, at, "", c, x, y)?)),
             (V::Vec(x, rx), V::Vec(y, ry)) if x.len() == y.len() && rx == ry => {
                 let mut out = Vec::with_capacity(x.len());
@@ -3220,7 +3685,9 @@ impl<'a> Interp<'a> {
                 f,
                 at,
                 Kind::Mismatch,
-                "the outputs differ in size or kind between the paths of the function",
+                "the outputs differ in size or kind between the paths of the function; give the \
+                 output the same size and orientation on every way, for example with \
+                 `zeros(n,1)` before the first `if`",
             )),
         }
     }
@@ -3257,7 +3724,7 @@ impl<'a> Interp<'a> {
         let sc = Sc {
             e,
             k,
-            tn: x.tn.clone().or_else(|| y.tn.clone()),
+            tn: x.tn.or(&y.tn),
             lg: x.lg && y.lg,
             un: false,
         };
@@ -3284,15 +3751,40 @@ impl<'a> Interp<'a> {
         names.dedup();
         let mut out = HashMap::with_capacity(names.len());
         for n in names {
+            // Only an output keeps the value it has on the ways that set it.
+            let keep = f.outs.contains(&n);
             let merged = match (t.remove(&n), e.remove(&n)) {
-                (Some(a), Some(b)) => self.merge_value(f, at, &n, c, a, b, pos)?,
-                (Some(_), None) | (None, Some(_)) => V::Poison(Rc::new((
-                    n.clone(),
-                    Why::OneBranch {
+                (Some(a), Some(b)) => {
+                    let partial = keep && (matches!(a, V::Poison(_)) || matches!(b, V::Poison(_)));
+                    let parts = partial.then(|| (part_of(&a), part_of(&b)));
+                    // The reason reported is that of the side whose value cannot be given.
+                    let lost = match (&parts, &a, &b) {
+                        (Some((None, _)), V::Poison(d), _) | (Some((_, None)), _, V::Poison(d)) => {
+                            Some(d.why.clone())
+                        }
+                        _ => None,
+                    };
+                    match (self.merge_value(f, at, &n, c, a, b, pos)?, parts) {
+                        (V::Poison(d), Some((x, y))) => V::Poison(Rc::new(Dead {
+                            name: n.clone(),
+                            why: lost.unwrap_or_else(|| d.why.clone()),
+                            part: x.zip(y).and_then(|(x, y)| Part::sel(c, &x, &y, true)),
+                        })),
+                        (m, _) => m,
+                    }
+                }
+                (Some(a), None) | (None, Some(a)) => V::Poison(Rc::new(Dead {
+                    name: n.clone(),
+                    why: Why::OneBranch {
                         line: pos.0,
                         col: pos.1,
                     },
-                ))),
+                    part: match a {
+                        _ if !keep => None,
+                        V::Poison(d) => d.part.clone(),
+                        v => Some(Part::leaf(v, false)),
+                    },
+                })),
                 (None, None) => continue,
             };
             out.insert(n, merged);
@@ -3311,14 +3803,16 @@ impl<'a> Interp<'a> {
         b: V,
         pos: (u32, u32),
     ) -> Result<V> {
+        // A `zeros` element set on one side only.
         let poison = || {
-            V::Poison(Rc::new((
-                name.to_string(),
-                Why::OneBranch {
+            V::Poison(Rc::new(Dead {
+                name: name.to_string(),
+                why: Why::OneElement {
                     line: pos.0,
                     col: pos.1,
                 },
-            )))
+                part: None,
+            }))
         };
         match (a, b) {
             (V::Poison(p), _) | (_, V::Poison(p)) => Ok(V::Poison(p)),
@@ -3353,6 +3847,14 @@ impl<'a> Interp<'a> {
             (V::Empty, V::Empty) => Ok(V::Empty),
             (V::State, V::State) => Ok(V::State),
             (V::Param, V::Param) => Ok(V::Param),
+            // The argument vector on one side and computed elements on the other: element by
+            // element, like any two vectors.
+            (a @ (V::State | V::Param), b @ (V::S(_) | V::Vec(..) | V::State | V::Param))
+            | (a @ (V::S(_) | V::Vec(..)), b @ (V::State | V::Param)) => {
+                let a = self.as_vec(f, at, a)?;
+                let b = self.as_vec(f, at, b)?;
+                self.merge_value(f, at, name, c, a, b, pos)
+            }
             (V::Clo(x), V::Clo(y)) if Rc::ptr_eq(&x, &y) => Ok(V::Clo(x)),
             (V::Clo(_), _) | (_, V::Clo(_)) => Err(self.e(
                 f,
@@ -3513,10 +4015,8 @@ impl<'a> Interp<'a> {
         }
         f.loops.truncate(depth0);
         if !ran {
-            f.env.insert(
-                var.to_string(),
-                V::Poison(Rc::new((var.to_string(), Why::EmptyLoop))),
-            );
+            f.env
+                .insert(var.to_string(), V::poison(var, Why::EmptyLoop));
         }
         Ok(result)
     }
@@ -3589,7 +4089,8 @@ impl<'a> Interp<'a> {
             }
             Node::Call(n, args) => {
                 matches!(n.as_str(), "flr" | "ceil" | "sign")
-                    || (n == "abs" && args.len() == 1 && self.is_integral(&args[0]))
+                    || (matches!(n.as_str(), "abs" | "min" | "max")
+                        && args.iter().all(|a| self.is_integral(a)))
             }
             Node::UserCall(n, _, _) => matches!(n.as_str(), "pc_fix" | "pc_round" | "pc_rnd"),
             Node::If(_, a, b) => self.is_integral(a) && self.is_integral(b),
@@ -3948,16 +4449,18 @@ impl<'a> Interp<'a> {
                     globals: true,
                 });
             }
-            self.warn(format!(
+            let listed = names.join(", ");
+            let warning = format!(
                 "the {what} at line {line}, column {col} has a trip count that depends on the \
-                 state, `t` or a parameter, so it is written as the `.ode` functions {} (one for \
-                 each variable it changes; each runs the whole loop, so it costs one run per \
+                 state, `t` or a parameter, so it is written as the `.ode` functions {listed} (one \
+                 for each variable it changes; each runs the whole loop, so it costs one run per \
                  variable that is used afterwards). The model has no AOT C route, since that refuses \
                  recursion, and the GPU stack holds 4096 trips. A loop that does not end stops with \
                  an engine error after 1000000 trips, and a NaN in its condition or range is an \
-                 engine error where MATLAB raises its own",
-                names.join(", ")
-            ));
+                 engine error where MATLAB raises its own"
+            );
+            self.loop_warnings.push((warning.clone(), listed));
+            self.warn(warning);
             // After the loop each carried variable is the call, kept as a quantity so the loop
             // runs once however often the variable is read.
             let mut results: Vec<Sc> = Vec::with_capacity(nfuns);
@@ -3971,7 +4474,7 @@ impl<'a> Interp<'a> {
                 results.push(Sc {
                     e,
                     k: None,
-                    tn: None,
+                    tn: Taint::default(),
                     lg: i < nslots && (lgs >> i) & 1 != 0,
                     un: false,
                 });
@@ -3984,8 +4487,7 @@ impl<'a> Interp<'a> {
             for c in &carry {
                 if c.loop_var && pass.loop_var_bad {
                     let why = Why::LoopVarShape { line, col };
-                    f.env
-                        .insert(c.name.clone(), V::Poison(Rc::new((c.name.clone(), why))));
+                    f.env.insert(c.name.clone(), V::poison(&c.name, why));
                     continue;
                 }
                 let mut vals: Vec<Sc> = Vec::with_capacity(c.len);
@@ -4000,16 +4502,26 @@ impl<'a> Interp<'a> {
             }
         }
         // A variable first set in the loop, and the loop variable, have no value after it.
-        let poison = |n: &str| V::Poison(Rc::new((n.to_string(), Why::DynLoop { line, col })));
+        let poison = |n: &str| V::poison(n, Why::DynLoop { line, col });
         for n in &assigned {
-            if n != BRK && !f.env.contains_key(n) {
-                f.env.insert(n.clone(), poison(n));
+            if n == BRK {
+                continue;
+            }
+            match f.env.get(n) {
+                None => {
+                    f.env.insert(n.clone(), poison(n));
+                }
+                // The value it had on some ways before the loop is out of date after it.
+                Some(V::Poison(d)) if d.part.is_some() => {
+                    let v = V::poison(n, d.why.clone());
+                    f.env.insert(n.clone(), v);
+                }
+                Some(_) => {}
             }
         }
         if let Some(v) = loop_var {
             if let Some(why) = loop_var_why {
-                f.env
-                    .insert(v.clone(), V::Poison(Rc::new((v.clone(), why))));
+                f.env.insert(v.clone(), V::poison(v.as_str(), why));
             } else if !(counter_out && always != Some(false)) {
                 f.env.insert(v.clone(), poison(&v));
             }
@@ -4034,7 +4546,7 @@ impl<'a> Interp<'a> {
         let slot = |i: usize, lg: bool| Sc {
             e: Expr::var(formal(i + 1)),
             k: None,
-            tn: None,
+            tn: Taint::default(),
             lg,
             un: false,
         };
@@ -4097,15 +4609,16 @@ impl<'a> Interp<'a> {
             _ => return Err(self.e(f, at, Kind::Unsupported, "a loop without a range")),
         };
         self.exec_block(&mut g, body)?;
-        let mut finals = self.final_outs(&mut g, at)?;
-        let brk = match finals.pop().flatten() {
-            Some(V::S(s)) if s.k == Some(0.0) => None,
-            Some(V::S(s)) => Some(s.e),
+        let mut finals = self.final_outs(&mut g, at, usize::MAX, None, None)?;
+        let brk = match finals.pop() {
+            Some(Ok(V::S(s))) if s.k == Some(0.0) => None,
+            Some(Ok(V::S(s))) => Some(s.e),
             _ => None,
         };
         let mut next: Vec<Sc> = Vec::with_capacity(nslots);
         let mut loop_var_bad = false;
         for (c, v) in carry.iter().zip(finals) {
+            let v = v.ok();
             if c.loop_var {
                 match v {
                     Some(V::S(s)) if !s.un => next.push(s),
@@ -4202,6 +4715,12 @@ impl<'a> Interp<'a> {
             }
         }
         self.state_arg = y.clone();
+        // No other quantity takes a state's name, also before the state is first read.
+        if self.input.state_names.is_none() {
+            for i in 1..=self.input.init.len() {
+                self.claim(&format!("{y}{i}"));
+            }
+        }
         let mut env: HashMap<String, V> = HashMap::new();
         if let Some(t) = &params[0] {
             env.insert(t.clone(), V::S(Sc::sym(Expr::var(TIME))));
@@ -4250,19 +4769,23 @@ impl<'a> Interp<'a> {
                 ));
             }
             self.exec_block(&mut f, &fu.body)?;
-            let outs = self.final_outs(&mut f, fu.at)?;
-            match outs.into_iter().next().flatten() {
-                Some(v) => self.finish_vec(&f, fu.at, v).map_err(|e| {
+            let states = self.n_states();
+            let outs = self.final_outs(&mut f, fu.at, 1, Some("the function"), states)?;
+            match outs.into_iter().next() {
+                Some(Ok(v)) => self.finish_vec(&f, fu.at, v).map_err(|e| {
                     if e.kind == Kind::Mismatch && e.message.contains("never assigned") {
                         ImportError::new(
                             e.kind,
-                            e.message.replace("`$out`", &format!("`{}`", out_names[0])),
+                            e.message.replace("`$out", &format!("`{}", out_names[0])),
                         )
                     } else {
                         e
                     }
                 })?,
-                None => {
+                Some(Err(Some(d))) => {
+                    return Err(ImportError::new(Kind::Mismatch, why_text(&d).1));
+                }
+                _ => {
                     return Err(ImportError::new(
                         Kind::Mismatch,
                         format!("the function never assigns its output `{}`", out_names[0]),
@@ -4329,14 +4852,39 @@ impl<'a> Interp<'a> {
 
 // ---- helpers -------------------------------------------------------------------------------
 
-/// The values of the output variables in `env`; `None` for one that has no value.
-fn out_values(env: &HashMap<String, V>, outs: &[String]) -> Vec<Option<V>> {
+/// What each output variable has in `env`.
+fn out_values(env: &HashMap<String, V>, outs: &[String]) -> Vec<Out> {
     outs.iter()
         .map(|o| match env.get(o) {
-            Some(V::Poison(_)) | None => None,
-            Some(v) => Some(v.clone()),
+            None => Out::Unset,
+            Some(V::Poison(d)) => match &d.part {
+                Some(part) => Out::Set {
+                    part: part.clone(),
+                    full: false,
+                    gap: d.why.at(),
+                    dead: Some(d.clone()),
+                },
+                None => Out::Lost(Some(d.clone())),
+            },
+            Some(v) => Out::Set {
+                part: Part::is(v.clone()),
+                full: true,
+                gap: None,
+                dead: None,
+            },
         })
         .collect()
+}
+
+/// How many numbers `v` holds, for a model of `states` states.
+fn elements(v: &V, states: usize) -> Option<usize> {
+    match v {
+        V::S(_) => Some(1),
+        V::Vec(e, _) => Some(e.len()),
+        V::Empty => Some(0),
+        V::State => Some(states),
+        _ => None,
+    }
 }
 
 /// A vector value, with a one-element vector turned into a scalar.
