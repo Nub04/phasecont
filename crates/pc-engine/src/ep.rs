@@ -325,6 +325,10 @@ impl Problem for EpProblem<'_> {
         )
     }
 
+    fn checks_other_branch(&self) -> bool {
+        true
+    }
+
     fn branch_point_between(
         &mut self,
         from: &Point,
