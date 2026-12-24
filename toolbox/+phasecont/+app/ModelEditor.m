@@ -281,9 +281,10 @@ classdef ModelEditor < handle
                 app (1,1) phasecont.app.ModelEditor
                 file (1,1) string
                 options.Init = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...

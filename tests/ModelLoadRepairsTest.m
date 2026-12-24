@@ -118,6 +118,24 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:model:badOption", ["zz" "captured no variables"]);
         end
 
+        function aTableAsParamsOrInitNamesFromTable(testCase)
+            t = table("k", 1, VariableNames = ["Name" "Value"]);
+            calls = {
+                @() phasecont.Model.fromEquations("x' = -k*x", Params = t, Init = struct(x = 1))
+                @() phasecont.Model.fromEquations("x' = -x", Init = t)
+                @() phasecont.Model.fromFunction(@(t_, x, p) -x, Init = 1, Params = t)
+                };
+            for k = 1:numel(calls)
+                lastwarn("");
+                testCase.says(calls{k}, "phasecont:model:badValue", ...
+                    ["must be a struct" "fromTable"]);
+                testCase.verifyEmpty(lastwarn);
+            end
+            testCase.says(@() phasecont.Model.fromEquations("x' = -x", ...
+                Params = [1 2], Init = struct(x = 1)), ...
+                "phasecont:model:badValue", "Params");
+        end
+
     end
 end
 

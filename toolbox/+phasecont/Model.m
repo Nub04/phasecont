@@ -301,11 +301,13 @@ classdef Model < handle
             % complete .ode text.
             arguments
                 text string {mustBeNonmissing}
-                options.Params (1,1) struct = struct()
-                options.Init (1,1) struct = struct()
+                options.Params = struct()
+                options.Init = struct()
                 options.Name (1,1) string = "equations.ode"
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
+            options.Init = phasecont.internal.scalarStruct(options.Init, "Init");
             obj = phasecont.Model.equationsModel(text, options, true);
         end
 
@@ -387,13 +389,14 @@ classdef Model < handle
             arguments
                 h (1,1) function_handle
                 options.Init = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
                 options.Name (1,1) string = "function.ode"
                 options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
             options.Init = phasecont.internal.initVector(options.Init);
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             % Indexing drops a zero imaginary part, so test Init as given.
             if ~isreal(options.Init)
                 error("phasecont:model:badValue", ...
@@ -439,10 +442,11 @@ classdef Model < handle
             arguments
                 file (1,1) string
                 options.Init = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
