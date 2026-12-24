@@ -176,6 +176,8 @@ classdef RunPanel < handle
         % counts instead of looking for a live line.
         LiveDraws (1,1) double = 0
         LiveMost (1,1) double = 0
+        % The rows of the run that each live drawing put together.
+        LiveRows (1,:) double = double.empty(1, 0)
         % Timing of the timer ticks of the run that goes or went last: how
         % many ran, the longest in seconds, and the duration of each. A
         % tick that holds MATLAB for long delays a click on Cancel, so a
@@ -2501,6 +2503,7 @@ classdef RunPanel < handle
             obj.Live = gobjects(0, 1);
             obj.LiveDraws = 0;
             obj.LiveMost = 0;
+            obj.LiveRows = double.empty(1, 0);
             obj.TickCount = 0;
             obj.TickMost = 0;
             obj.TickLog = double.empty(1, 0);
@@ -2516,6 +2519,7 @@ classdef RunPanel < handle
             if isempty(run)
                 return
             end
+            before = run.assembledRows();
             ax = obj.axesHandle();
             curve = phasecont.app.RunPanel.isCurveType(obj.Type);
             if curve
@@ -2526,6 +2530,7 @@ classdef RunPanel < handle
                 c = run.liveCurve(obj.YAxis, @(n) phasecont.app.RunPanel.strideIndex(n, obj.LiveCap));
                 swap = false;
             end
+            obj.LiveRows(end+1) = run.assembledRows() - before;
             for b = 1:numel(c)
                 if b > numel(obj.Live) || ~isgraphics(obj.Live(b))
                     used = obj.branchColors();

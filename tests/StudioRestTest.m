@@ -203,6 +203,31 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st2, "pc-run-rootsn").Value), "20");
             testCase.verifyEqual(string(testCase.one(st2, "pc-run-remin").Value), "-1");
         end
+
+        function aTickOfALongRunCopiesOnlyWhatItDraws(testCase)
+            % StudioCancelLagTest bounds the time of a tick. This bounds its
+            % work: the rows of the run that a tick puts together for the
+            % drawing, however long the run is.
+            root = fileparts(fileparts(mfilename("fullpath")));
+            m = phasecont.Model.fromSource(string(fileread( ...
+                fullfile(root, "toolbox", "examples", "morris_lecar.ode"))));
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            drawnow;
+            st.Plane.setParameter("I", 0);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([-1e6 1e6]);
+            r.setMore("Hmax = 0.001, H0 = 0.001");
+            cap = 400000;
+            r.setSteps(cap);
+            r.start();
+            testCase.assertTrue(r.waitRun(300));
+            testCase.assertEqual(numel(r.Branches{end}.Alpha), cap + 1);
+            testCase.assertNotEmpty(r.LiveRows);
+            testCase.verifyLessThanOrEqual(max(r.LiveRows), 10000, mat2str(r.LiveRows));
+        end
     end
 
     methods

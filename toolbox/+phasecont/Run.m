@@ -309,6 +309,15 @@ classdef Run < handle
             % Studio uses it so that a tick does not copy the whole run.
             c = r.curveOf(var, idxFcn);
         end
+
+        function n = assembledRows(r)
+            % N = assembledRows(R) counts the rows that curve and liveCurve
+            % have put together while the run went.
+            n = 0;
+            if ~isempty(r.Rows)
+                n = r.Rows.Assembled;
+            end
+        end
     end
 
     methods (Access = private)

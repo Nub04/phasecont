@@ -20,6 +20,11 @@ classdef RunRows < handle
         Ends = cell(1, 0)
     end
 
+    properties (SetAccess = private)
+        % The rows that joined and sample have put together so far.
+        Assembled (1,1) double = 0
+    end
+
     properties (Constant)
         % Rows of one piece of a pull that has a time budget.
         Piece = 25000
@@ -102,6 +107,7 @@ classdef RunRows < handle
                         pts{b} = zeros(size(obj.Pts{b}, 1), 0);
                     end
                 end
+                obj.Assembled = obj.Assembled + size(pts{b}, 2);
             end
         end
 
@@ -128,6 +134,7 @@ classdef RunRows < handle
                     end
                 end
                 pts{b} = out;
+                obj.Assembled = obj.Assembled + numel(idx);
             end
         end
 
