@@ -202,6 +202,9 @@ classdef RunPanel < handle
         Queue = []
         Earlier (1,1) string = ""
         RunCount (1,1) double = 0
+        % The limits [XLim YLim] that the last drawing set, so that a zoom or
+        % pan of the user can be told from them.
+        Padded = []
     end
 
     properties (Constant, Hidden)
@@ -2144,9 +2147,13 @@ classdef RunPanel < handle
             end
         end
 
-        function drawAll(obj)
+        function drawAll(obj, kept)
             % Draw the diagram again: the branches of the diagram parameter,
-            % or the parameter plane of the view.
+            % or the parameter plane of the view. KEPT, when given and not
+            % empty, is the [XLim YLim] that stays.
+            if nargin < 2
+                kept = [];
+            end
             if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes)
                 return
             end
@@ -2155,7 +2162,7 @@ classdef RunPanel < handle
             obj.Drawn = obj.Drawn([]);
             ax.ColorOrderIndex = 1;
             if obj.View ~= "branches"
-                obj.drawPlane();
+                obj.drawPlane(kept);
                 obj.markNow();
                 return
             end
@@ -2175,6 +2182,7 @@ classdef RunPanel < handle
                     cellfun(@(b) isscalar(b.Free) && b.Free == obj.DiagramFree, obj.Branches))));
                 ylabel(ax, obj.yLabel(cyc), Interpreter = "none");
                 obj.padLimits();
+                obj.keepLimits(kept);
                 obj.placeLabels();
             else
                 ax.XLimMode = "auto";
@@ -2203,7 +2211,7 @@ classdef RunPanel < handle
             end
         end
 
-        function drawPlane(obj)
+        function drawPlane(obj, kept)
             % The parameter plane of the view "p|q": the curves whose free
             % parameters are p and q as lines, each special point (the
             % codim-2 labels of a curve, the LP, H, BP, ... of the branches
@@ -2266,6 +2274,7 @@ classdef RunPanel < handle
             obj.drawSeedMark();
             if drawn > 0
                 obj.padLimits();
+                obj.keepLimits(kept);
                 obj.placeLabels();
             else
                 ax.XLimMode = "auto";
@@ -2411,6 +2420,24 @@ classdef RunPanel < handle
             end
             ax.XLim = padRange(min(x), max(x), 0.04, 0.10);
             ax.YLim = padRange(min(y), max(y), 0.06, 0.14);
+            obj.Padded = [ax.XLim ax.YLim];
+        end
+
+        function kept = userLimits(obj)
+            % [XLim YLim] when the user has zoomed or moved the diagram since
+            % it was drawn, else [].
+            ax = obj.Ui.Axes;
+            kept = [];
+            if ~isempty(obj.Padded) && isgraphics(ax) && ~isequal([ax.XLim ax.YLim], obj.Padded)
+                kept = [ax.XLim ax.YLim];
+            end
+        end
+
+        function keepLimits(obj, kept)
+            if ~isempty(kept)
+                obj.Ui.Axes.XLim = kept(1:2);
+                obj.Ui.Axes.YLim = kept(3:4);
+            end
         end
 
         function drawBranch(obj, k)
@@ -2535,6 +2562,8 @@ classdef RunPanel < handle
             % what happened.
             br = obj.Branches{hit.Branch};
             plane = obj.Studio.Plane;
+            % A zoom of the diagram stays over a click.
+            zoomed = obj.userLimits();
             obj.PickedBranch = hit.Branch;
             n = numel(obj.Model.Variables);
             special = hit.Special > 0;
@@ -2686,7 +2715,7 @@ classdef RunPanel < handle
                 % The new start belongs to the values the plane has now.
                 obj.noteParams();
             end
-            obj.drawAll();
+            obj.drawAll(zoomed);
             obj.Studio.show("Run");
             obj.setStatus(msg);
         end
