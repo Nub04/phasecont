@@ -281,13 +281,19 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false, None)
 }
 
+/// Largest ratio of the last Newton step to the one before at which the degenerate accept
+/// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
+/// so the orders up to 10 pass. On a tail where the right-hand side only decays towards
+/// zero, as `exp(x)` does towards minus infinity, the steps keep nearly their length.
+const TAIL_RATIO: f64 = 0.9;
+
 /// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian is a
 /// degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`) in two cases. Newton reaches
 /// such a point only linearly, and the pivot ratio of the LU factorization falls below its
 /// threshold before `|dx| <= tol_x`. The point comes back as converged when `F` is exactly
 /// zero at it, or when at least two Newton steps have been taken, the last step lowered the
 /// largest `|F|`, that value is at most `tol_f`, and the largest `|dx|` of the last step is
-/// smaller than that of the step before it. Anything else at a singular Jacobian is
+/// at most `TAIL_RATIO` times that of the step before it. Anything else at a singular Jacobian is
 /// `Singular`: the pivot test is relative and `tol_f` is absolute, so a badly scaled
 /// Jacobian with a small `F` says nothing about an equilibrium, at the start or after one
 /// step (`x' = 1e-11 (1 - x) y`, `y' = -1e8 (y - 1)` from (0, 1e4)). No rule here proves
@@ -373,7 +379,7 @@ pub(crate) fn newton_equilibrium(
                         || (steps >= 2
                             && fmax <= opts.tol_f
                             && fmax < before
-                            && last_step < prev_step)) =>
+                            && last_step <= TAIL_RATIO * prev_step)) =>
             {
                 return finite_state(u);
             }
