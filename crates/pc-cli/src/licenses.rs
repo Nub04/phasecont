@@ -10,6 +10,21 @@ use serde_json::Value;
 /// Prefixes of the file names that count as license files, lower case.
 const PREFIXES: &[&str] = &["license", "licence", "copying", "notice"];
 
+/// Titles of licenses that are not on the list in `deny.toml`, lower case. `cargo deny`
+/// reads the `license` field of a crate and not its license files, so a crate that says
+/// MIT and holds a part under another license passes there.
+const UNLISTED: &[&str] = &[
+    "mozilla public license",
+    "general public license", // the GPL, the LGPL and the AGPL
+    "common development and distribution license",
+    "eclipse public license",
+    "european union public licence",
+];
+
+/// The license files with such a title that were accepted: crate and file name. Each has
+/// an entry with a link to its source in `THIRD_PARTY_NOTICES.md`.
+const ACCEPTED: &[(&str, &str)] = &[("faer", "COPYING.EIGEN.MPL2")];
+
 /// One crate of the closure.
 struct Krate {
     name: String,
@@ -26,14 +41,15 @@ struct Krate {
 ///
 /// Crates with several versions are ordered by name, then by version as plain
 /// text, so 0.10.0 sorts before 0.9.0. With `overrides`, a crate that ships no
-/// license file of its own takes the `LICENSE*`, `LICENCE*`, `COPYING*` and
-/// `NOTICE*` files and the `SOURCE` note from `overrides/<crate name>/`. The
-/// override applies to every version of that crate that ships no license
-/// file, and only for the versions listed in `overrides/<crate name>/VERSION`. A
+/// `LICENSE*` or `LICENCE*` file takes the `LICENSE*`, `LICENCE*`, `COPYING*` and
+/// `NOTICE*` files and the `SOURCE` note from `overrides/<crate name>/`, before
+/// the files it does ship. The override applies to every version of that crate that ships
+/// no such file, and only for the versions listed in `overrides/<crate name>/VERSION`. A
 /// missing, unreadable or empty `SOURCE` or `VERSION`, a version that `VERSION` does
 /// not list, a license file that is not UTF-8, and an `overrides` path that is
 /// not a folder are errors. Workspace crates add their `NOTICE*` files, which hold
-/// the notices of the code they port (see `THIRD_PARTY_NOTICES.md`).
+/// the notices of the code they port (see `THIRD_PARTY_NOTICES.md`). A license file with
+/// a title of `UNLISTED` that is not in `ACCEPTED` is an error.
 pub fn licenses(
     targets: &[String],
     package: &str,
@@ -95,8 +111,26 @@ fn run(
         }
         let mut note = String::new();
         let fallback = overrides.map(|o| o.join(&k.name)).filter(|d| d.is_dir());
-        if let (true, Some(dir)) = (files.is_empty(), fallback) {
-            files = license_files(&dir).map_err(|e| format!("{} override: {e}", k.name))?;
+        // `LICENSE*` or `LICENCE*`: a crate with only `COPYING*` files may still lack its own text.
+        let own = files.iter().any(|(name, _)| {
+            let lower = name.to_ascii_lowercase();
+            lower.starts_with("license") || lower.starts_with("licence")
+        });
+        if let (false, Some(dir)) = (own, fallback) {
+            let given = license_files(&dir).map_err(|e| format!("{} override: {e}", k.name))?;
+            let which = if files.is_empty() {
+                "license files".to_string()
+            } else if given.is_empty() {
+                return Err(format!(
+                    "{}: {} holds no license file",
+                    k.name,
+                    dir.display()
+                ));
+            } else {
+                let names: Vec<&str> = given.iter().map(|(name, _)| name.as_str()).collect();
+                names.join(", ")
+            };
+            files.splice(..0, given);
             let path = dir.join("SOURCE");
             let source = std::fs::read_to_string(&path)
                 .map_err(|e| format!("{}: cannot read {}: {e}", k.name, path.display()))?;
@@ -105,13 +139,23 @@ fn run(
             }
             check_pin(&k.name, &k.version, &dir)?;
             note = format!(
-                "(license files supplied by PhaseCont, taken from: {})\n",
+                "({which} supplied by PhaseCont, taken from: {})\n",
                 source.trim().replace("\r\n", "\n").replace('\n', "; ")
             );
         }
         if files.is_empty() {
             missing.push(format!("{} {}", k.name, k.version));
             continue;
+        }
+        for (file, body) in &files {
+            if let Some(title) = unlisted(&k.name, file, body) {
+                return Err(format!(
+                    "{} {}: {file} names the {title}, which deny.toml does not allow. Ask before \
+                     you use this crate. If it is accepted, add the file to ACCEPTED in \
+                     crates/pc-cli/src/licenses.rs and an entry to THIRD_PARTY_NOTICES.md",
+                    k.name, k.version
+                ));
+            }
         }
         text.push_str(&format!("== {} {} ({}) ==\n", k.name, k.version, k.license));
         text.push_str(&note);
@@ -127,6 +171,15 @@ fn run(
         return Err(format!("no license file in: {}", missing.join(", ")));
     }
     std::fs::write(out, text).map_err(|e| format!("cannot write {}: {e}", out.display()))
+}
+
+/// The title of `UNLISTED` that a license file names, unless the file was accepted.
+fn unlisted(krate: &str, file: &str, body: &str) -> Option<&'static str> {
+    if ACCEPTED.contains(&(krate, file)) {
+        return None;
+    }
+    let lower = body.to_ascii_lowercase();
+    UNLISTED.iter().copied().find(|t| lower.contains(t))
 }
 
 /// An override holds the license text of one release. `dir/VERSION` lists the crate

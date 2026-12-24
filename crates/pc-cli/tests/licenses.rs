@@ -140,6 +140,43 @@ fn a_crate_without_a_license_file_fails_and_is_named() {
     assert!(!out.exists(), "no output file on failure");
 }
 
+/// `cargo deny` reads only the `license` field, so a part under another license is found here.
+#[test]
+fn a_license_file_outside_the_list_fails_and_is_named() {
+    let root = scratch("unlisted");
+    lib_crate(&root, "mixed", Some("mit\n"), "");
+    let ws = fixture(&root, Some("mixed"));
+    write(
+        &root.join("mixed/COPYING.PART"),
+        "ported algorithms:\n- one\n\nMozilla Public License Version 2.0\n",
+    );
+    let o = run_plain(&root, &ws);
+    assert_eq!(code(&o), 1);
+    let err = stderr(&o);
+    assert!(
+        err.contains("mixed 1.2.3: COPYING.PART names the mozilla public license"),
+        "{err}"
+    );
+    assert!(!root.join("out.txt").exists(), "no output file on failure");
+}
+
+/// The one file of this kind that was accepted: the singular value decomposition in faer.
+#[test]
+fn the_accepted_file_of_faer_is_written() {
+    let root = scratch("accepted");
+    lib_crate(&root, "faer", Some("mit\n"), "");
+    let ws = fixture(&root, Some("faer"));
+    let mpl = "Mozilla Public License Version 2.0\n";
+    write(&root.join("faer/COPYING.EIGEN.MPL2"), mpl);
+    let o = run_plain(&root, &ws);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = fs::read_to_string(root.join("out.txt")).expect("output file");
+    assert!(
+        text.contains(&format!("--- COPYING.EIGEN.MPL2 ---\n{mpl}")),
+        "{text}"
+    );
+}
+
 #[test]
 fn unknown_package_is_an_error() {
     let root = scratch("nopkg");
@@ -232,6 +269,22 @@ fn own_license_files_win_over_an_override() {
     assert!(text.contains("with license\ntext\n"), "{text}");
     assert!(!text.contains("override text"), "{text}");
     assert!(!text.contains("supplied by PhaseCont"), "{text}");
+}
+
+/// faer ships `COPYING*` files for the parts it ports and not its own license text.
+#[test]
+fn an_override_adds_the_license_of_a_crate_that_ships_only_copying_files() {
+    let root = scratch("ov-copying");
+    let ws = fixture(&root, Some("nolic"));
+    write(&root.join("nolic/COPYING.PART"), "text of a part\n");
+    override_for(&root, "nolic", "override text\n");
+    let o = run_with_overrides(&root, &ws);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let text = fs::read_to_string(root.join("out.txt")).expect("output file");
+    let want = "== nolic 1.2.3 (MIT) ==\n\
+                (LICENSE supplied by PhaseCont, taken from: https://example.invalid/repo tag v9)\n\
+                --- LICENSE ---\noverride text\n\n--- COPYING.PART ---\ntext of a part\n\n";
+    assert!(text.contains(want), "{text}");
 }
 
 #[test]
