@@ -133,4 +133,15 @@ classdef EnsembleResult < handle
                 p, j.TSpan, args{:});
         end
     end
+
+    methods (Hidden)
+        function plot(varargin)
+            % There is no plot of an ensemble. MATLAB's own text about the
+            % class of the argument says nothing of what to plot.
+            error("phasecont:ensemble:noPlot", ...
+                "plot does not take an EnsembleResult. Plot the paths with " ...
+                + "plot(r.Times, reshape(r.States(1, :, :), numel(r.Times), [])), " ...
+                + "one line per member, or use the end states r.Final.");
+        end
+    end
 end
