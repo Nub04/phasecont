@@ -133,6 +133,13 @@ classdef RestWinTest < matlab.unittest.TestCase
                     testCase.verifyGreaterThanOrEqual(p(4), 96, ...
                         sprintf("%s at %d by %d", tag, sz));
                 end
+                % The States table, which the problem names, is in sight:
+                % inside the box of the Table tab, which scrolls.
+                t = testCase.one(st, "pc-editor-states");
+                p = settledPosition(t);
+                box = settledPosition(t.Parent);
+                testCase.verifyGreaterThanOrEqual(p(2), box(2) - 1, mat2str([p; box]));
+                testCase.verifyLessThanOrEqual(p(2) + p(4), box(2) + box(4) + 1, mat2str([p; box]));
                 % With the problem gone the tables share the tab again.
                 ed.setTable(Params = table("y", 1, VariableNames = ["Name" "Value"]));
                 testCase.verifyTrue(ed.check(), ed.Status);
