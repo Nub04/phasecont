@@ -47,6 +47,11 @@ classdef HelpLimitsTest < matlab.unittest.TestCase
                 "started to compile is finished first");
         end
 
+        function largeCycleRunsSayThatCancelTakesTime(testCase)
+            testCase.says("phasecont.continuation", ...
+                "limit cycle run of a model with hundreds of states");
+        end
+
         function theBoxSearchSaysThatItCanMissPoints(testCase)
             testCase.says("phasecont.equilibria", "can miss equilibria");
         end

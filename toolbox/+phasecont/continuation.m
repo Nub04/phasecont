@@ -137,7 +137,8 @@ function br = continuation(m, start, options)
 %   and "LC" is refused. The engine returns the points when the run ends, so a
 %   live Plot draws once and a cancelled run keeps nothing.
 %   The root search of one point is not interrupted, so at a large N, such as
-%   3000 for one state, Ctrl+C can take more than 10 s to act.
+%   3000 for one state, Ctrl+C can take more than 10 s to act. Cancelling a
+%   limit cycle run of a model with hundreds of states can take as long.
 %
 %   C = phasecont.continuation(M, START, Type = "H", Free = ["a" "b"], Omega =
 %   w) follows the curve of Hopf points of a delay model. START is an H point
