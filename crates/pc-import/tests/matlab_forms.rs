@@ -145,3 +145,22 @@ fn a_copy_of_the_state_vector_can_be_changed_by_index() {
     .unwrap();
     assert_eq!(load(&imp.ode).f(&[0.0, 0.0], &[5.0, 7.0], 0.0), [5.0, 10.0]);
 }
+
+// ---- local variables that are spelled like a generated state name -----------------------------
+
+#[test]
+fn a_local_variable_named_like_a_state_is_renamed() {
+    let t = two("x1 = x(2); x2 = x(1);\ndx = [x1; x2];");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [3.0, 2.0]);
+    let t = two("x1 = 0.5;\ndx = [x(1)*x1; x(2)];");
+    assert_eq!(rhs(&t, &[2.0, 3.0]), [1.0, 3.0]);
+    let t = "function dy = f(t,y)\ny1 = y(2); y2 = y(1);\ndy = [y1; y2];\nend\n";
+    assert_eq!(rhs(t, &[2.0, 3.0]), [3.0, 2.0]);
+    // the alias of its own state still writes nothing
+    let imp = ok(&two("x1 = x(1); x2 = x(2);\ndx = [x2; -x1];"), 2);
+    assert!(imp.ode.contains("x1'=x2\n"), "{}", imp.ode);
+    assert!(!imp.ode.contains("x1_2"), "{}", imp.ode);
+    // the count of equations is still checked against the states that are read
+    let e = import(&two("dx = [x(1); x(2)];"), 3).unwrap_err();
+    assert_eq!(e.kind, Kind::Mismatch, "{e}");
+}

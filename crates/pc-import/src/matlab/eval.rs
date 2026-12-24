@@ -4589,6 +4589,12 @@ impl<'a> Interp<'a> {
             }
         }
         self.state_arg = y.clone();
+        // No other quantity takes a state's name, also before the state is first read.
+        if self.input.state_names.is_none() {
+            for i in 1..=self.input.init.len() {
+                self.claim(&format!("{y}{i}"));
+            }
+        }
         let mut env: HashMap<String, V> = HashMap::new();
         if let Some(t) = &params[0] {
             env.insert(t.clone(), V::S(Sc::sym(Expr::var(TIME))));
