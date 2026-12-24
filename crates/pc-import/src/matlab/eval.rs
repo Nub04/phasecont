@@ -4758,7 +4758,7 @@ impl<'a> Interp<'a> {
                     if e.kind == Kind::Mismatch && e.message.contains("never assigned") {
                         ImportError::new(
                             e.kind,
-                            e.message.replace("`$out`", &format!("`{}`", out_names[0])),
+                            e.message.replace("`$out", &format!("`{}", out_names[0])),
                         )
                     } else {
                         e

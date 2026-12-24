@@ -415,3 +415,17 @@ fn a_species_reference_id_of_level_2_has_no_value_in_math() {
     assert_eq!(e.kind, Kind::Undeclared, "{e}");
     assert!(e.message.contains("species reference"), "{e}");
 }
+
+#[test]
+fn an_element_that_is_never_set_is_named_after_the_output() {
+    let e = import(
+        &two("v = zeros(3,1); v(1) = x(1); v(2) = x(2);\ndx = v;"),
+        2,
+    )
+    .unwrap_err();
+    assert!(e.message.contains("is never assigned"), "{e}");
+    let t = "function dy = f(t,y)\ndy = zeros(3,1);\ndy(1) = y(2);\ndy(2) = -y(1);\nend\n";
+    let e = import(t, 2).unwrap_err();
+    assert!(e.message.contains("`dy(3)` is never assigned"), "{e}");
+    assert!(!e.message.contains('$'), "{e}");
+}
