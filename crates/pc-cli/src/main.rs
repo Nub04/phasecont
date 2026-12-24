@@ -113,10 +113,10 @@ fn main() -> ExitCode {
 
 /// Writes `text` to stdout and returns `code`. A failed write exits 1 with a
 /// message on stderr.
-fn out(text: &str, code: u8) -> ExitCode {
+fn out(text: &(impl AsRef<[u8]> + ?Sized), code: u8) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
     match stdout
-        .write_all(text.as_bytes())
+        .write_all(text.as_ref())
         .and_then(|()| stdout.flush())
     {
         Ok(()) => ExitCode::from(code),

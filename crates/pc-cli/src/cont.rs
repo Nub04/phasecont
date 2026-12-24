@@ -184,7 +184,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         }
     };
     to_stderr_lines(&err);
-    out(&String::from_utf8_lossy(&text), code)
+    out(&text, code)
 }
 
 /// The first `n` rows of the flat branch `b` of an IVP or ITER run (SPEC 8af-1) as point
