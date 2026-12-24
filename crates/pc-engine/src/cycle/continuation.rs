@@ -18,7 +18,7 @@ use super::problem::{
 };
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::ep::rounding_warning;
-use crate::error::EngineError;
+use crate::error::{EngineError, NO_FIRST_ORBIT, TRY_H0};
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
@@ -155,9 +155,24 @@ pub fn continue_cycle(
     };
     let jumps = model.jumps(&[free]);
     let explain = |e| start_error(e, start, opts, jumps);
+    // Only a failure to find the first orbit is one that the first step can cure.
+    let advise = |e| match explain(e) {
+        EngineError::Singular(m) if jumps == 0 && matches!(start, CycleStart::Hopf(_)) => {
+            EngineError::Singular(format!("{m}; {TRY_H0}"))
+        }
+        EngineError::NewtonFailed { iters, residual }
+            if matches!(start, CycleStart::Hopf(_)) && residual.is_nan() =>
+        {
+            EngineError::NewtonFailed {
+                iters,
+                residual: NO_FIRST_ORBIT,
+            }
+        }
+        e => e,
+    };
     let mut early = Vec::new();
     let (mut p, x0, tangent, run_opts) =
-        first_orbit(model, start, opts, cancel, &mut early).map_err(explain)?;
+        first_orbit(model, start, opts, cancel, &mut early).map_err(advise)?;
     p.inner.adapt_every = opts.mesh_adapt;
     p.inner.set_modes(ENDS_AT_ZERO | GATE);
     let (k, s) = (p.k, p.s);
