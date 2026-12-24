@@ -513,8 +513,12 @@ fn thinned_ivp(
     let mut rows = Rows::new(stride);
     let on_row = &mut |alpha: f64, x: &[f64], aux: &[f64], _h: f64| rows.push(alpha, x, aux);
     let b = integrate_rows(model, ivp, opts, &shared.cancel, on_row).map(flat_branch);
-    rows.thin_cancel(tol, rule, &shared.cancel);
-    shared.lock().pending.push((idx, rows));
+    // The state turns Cancelled while the body runs only when the run is being dropped.
+    // Nothing can read its rows then, so they are not thinned.
+    if shared.lock().state != RunState::Cancelled {
+        rows.thin_cancel(tol, rule, &shared.cancel);
+        shared.lock().pending.push((idx, rows));
+    }
     b
 }
 
@@ -1385,6 +1389,13 @@ impl Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
+        // A dropped run is thrown away. The state says so before the cancel flag does.
+        {
+            let mut g = self.shared.lock();
+            if g.state == RunState::Running {
+                g.state = RunState::Cancelled;
+            }
+        }
         self.cancel();
         self.wait();
     }
@@ -2108,5 +2119,38 @@ mod tests {
         assert_eq!(rows, Some(0), "rows were visible while the run was running");
         assert_eq!(st.state, RunState::Done);
         assert!(st.points[0] >= 2, "points {:?}", st.points);
+    }
+
+    /// Freeing a running thinned run discards it, so its rows are not thinned first.
+    #[test]
+    fn a_dropped_run_skips_the_thinning() {
+        let (model, info) = test_model("lorenz.ode");
+        let kind = RunKind::Ivp {
+            tspan: [0.0, 2.0],
+            opts: IvpOptions::default(),
+            n_aux: 0,
+            thin: Some(1e-3),
+            thin_rule: ThinRule::default(),
+        };
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner {
+                branches: Vec::new(),
+                state: RunState::Running,
+                iterates: Vec::new(),
+                rows: Vec::new(),
+                pending: Vec::new(),
+            }),
+            cancel: AtomicBool::new(false),
+        });
+        drop(Run {
+            shared: Arc::clone(&shared),
+            handle: None,
+        });
+        assert_eq!(shared.lock().state, RunState::Cancelled);
+        let mut m = build_allowing_t(&model, &info, Evaluator::Jit).unwrap();
+        let setup = EpSetup::new(0, vec![10.0, 28.0, 8.0 / 3.0], vec![1.0, 1.0, 1.0]);
+        let opts = Options::default();
+        let _ = follow_at(&shared, m.as_mut(), false, 1, &kind, &setup, &opts, 0);
+        assert!(shared.lock().pending.is_empty());
     }
 }
