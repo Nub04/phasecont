@@ -6826,12 +6826,27 @@ classdef PhasePlane < handle
 
         function onWheel(app, ev)
             % One notch of the wheel: zoom when the pointer is over the plot.
-            if ~app.wheelZooms() || app.jobBusy() ...
-                    || ~isequal(ancestor(hittest(app.Figure), "axes"), app.Axes)
+            if ~app.wheelZooms() || app.jobBusy() || ~app.overPlot()
                 return
             end
             cp = app.Axes.CurrentPoint;
             app.zoomAt(ev.VerticalScrollCount, cp(1, 1:2));
+        end
+
+        function tf = overPlot(app)
+            % True when the pointer is in the box of the plane axes and the
+            % view that holds them shows. hittest names the figure here.
+            tf = false;
+            h = app.Axes.Parent;
+            while ~isa(h, "matlab.ui.Figure")
+                if isa(h, "matlab.ui.container.Tab") && h.Parent.SelectedTab ~= h
+                    return
+                end
+                h = h.Parent;
+            end
+            box = getpixelposition(app.Axes, true);
+            p = app.pointerPixel() - box(1:2);
+            tf = all(p >= 0 & p <= box(3:4));
         end
 
         function takeWheel(app)
