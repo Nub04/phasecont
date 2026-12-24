@@ -260,7 +260,8 @@ usage: pc-cli ensemble [--] <file.ode> <job.json>
        pc-cli ensemble --bench [--members N,N,...] [--case C,C,...]
 
 Runs many trajectories of one model and prints one JSON object. The job file
-needs every key below except `device` and `math`; nothing else is filled in.
+needs every key below except `device`, `math` and `stack`; nothing else is
+filled in.
 
   backend     cpu, cuda, opencl or metal
   device      index among the devices of the backend (default 0)
@@ -277,12 +278,16 @@ needs every key below except `device` and `math`; nothing else is filled in.
   math        optional, \"exact\" (the default) or \"fma\": fma lets NVRTC fuse
               multiplies and adds; cuda in double precision only, and the
               bits differ from an exact run
+  stack       optional, \"auto\" (the default), \"member\" or \"warp\": where a GPU
+              kernel with recursive calls keeps its stack; the bits are the same
 
 The result has members, n, times, status (one of ok, bounds, step_too_small,
 max_steps, nonfinite, recursion_depth per member), states[member][sample][state]
 (null for a value that is not finite), t_reached, accepted, rejected and a label
-with the backend, the device, the driver, the precision, single_precision and
-math. A result with single_precision true, or with math fma, is a screening
+with the backend, the device, the driver, the precision, single_precision,
+math, stack, stack_ran (the layout the kernel ran, \"mixed\" for both) and
+sorted (\"auto\" ran the members in another order). A result with
+single_precision true, or with math fma, is a screening
 result: run the member again in double precision with math exact before it
 feeds continuation, normal forms or Floquet multipliers.
 
