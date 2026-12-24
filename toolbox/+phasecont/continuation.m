@@ -1077,6 +1077,18 @@ if isempty(m.Parameters)
 end
 end
 
+function words = withArticle(label)
+% "an LPC", "an NS", "a PD": the label with the article as it is read aloud.
+words = "a " + label;
+if any(extractBefore(label + " ", 2) == ["A" "E" "F" "H" "L" "M" "N" "R" "S"])
+    words = "an " + label;
+end
+end
+
+function text = capitalized(text)
+text = upper(extractBefore(text, 2)) + extractAfter(text, 1);
+end
+
 function otherModel(what, advice)
 % The error of a start WHAT that belongs to another Model object, with what
 % to pass instead. A model built or loaded again is a new object.
@@ -1160,11 +1172,19 @@ end
 function [u0, p, mesh, grid] = curveCycleStart(m, start, params, type)
 % Start values of an LPC, PD or NS curve: a special point with the label
 % TYPE on an LC branch, whose Data holds the period, the mesh, NTST and NCOL.
+if isa(start, "phasecont.Point") && ~isscalar(start)
+    startCountError(start);
+end
 if ~(isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
         && all(isfield(start.Data, ["period" "mesh" "ntst" "ncol"])) ...
         && start.Label == type)
-    error("phasecont:model:badStart", ...
-        "A %s curve starts from a %s point of an LC branch.", type, type);
+    given = "";
+    if isa(start, "phasecont.Point") && start.Label ~= type
+        given = ", not from " + withArticle(start.Label) + " point";
+    end
+    phasecont.internal.displayError("phasecont:model:badStart", ...
+        "%s curve starts from %s point of an LC branch%s.", ...
+        capitalized(withArticle(type)), withArticle(type), given);
 end
 if ~isempty(start.Model) && start.Model ~= m
     otherModel("point", otherPoint());
