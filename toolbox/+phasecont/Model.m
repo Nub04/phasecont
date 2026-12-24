@@ -104,7 +104,7 @@ classdef Model < handle
                     "Reinstall the toolbox.", mexext);
             end
             if ismissing(options.Source)
-                full = phasecont.Model.fullPath(file);
+                full = phasecont.internal.absolutePath(file);
                 if ~isfile(full)
                     problem = "The model file """ + full + """ does not exist.";
                     if file == ""
@@ -830,21 +830,6 @@ classdef Model < handle
             phasecont.internal.displayWarning("phasecont:aot:load", ...
                 "AOT library could not be loaded, using the JIT: %s", ...
                 err.message);
-        end
-
-        function full = fullPath(file)
-            % Absolute path: keep an absolute name, resolve others against pwd.
-            f = char(file);
-            if ispc
-                isAbs = ~isempty(regexp(f, '^([A-Za-z]:[\\/]|\\\\)', 'once'));
-            else
-                isAbs = startsWith(f, "/");
-            end
-            if isAbs
-                full = string(file);
-            else
-                full = string(fullfile(pwd, f));
-            end
         end
 
         function names = toNames(v)

@@ -110,20 +110,8 @@ elseif strlength(source) == 0
         "Give a file name or Text = model text.");
 else
     name = source;
-    % Resolve the name as phasecont.Model does (its private static fullPath):
-    % an absolute name is kept, any other is taken against pwd, never
-    % against the MATLAB path.
-    f = char(source);
-    if ispc
-        isAbs = ~isempty(regexp(f, '^([A-Za-z]:[\\/]|\\\\)', 'once'));
-    else
-        isAbs = startsWith(f, "/");
-    end
-    if isAbs
-        full = source;
-    else
-        full = string(fullfile(pwd, f));
-    end
+    % The name is resolved as phasecont.Model resolves it.
+    full = phasecont.internal.absolutePath(source);
     if ~isfile(full)
         phasecont.internal.displayError("phasecont:scan:noFile", "Cannot read ""%s"": no such file.", ...
             source);

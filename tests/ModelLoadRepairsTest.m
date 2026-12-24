@@ -215,6 +215,25 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.SourceSha256, twin.SourceSha256);
         end
 
+        function aRootedPathWithoutADriveOpens(testCase)
+            testCase.assumeTrue(ispc, "drive letters exist on Windows only");
+            f = testCase.write("rooted.ode", ["x'=-x", "init x=1", "done", ""]);
+            testCase.assumeTrue(startsWith(extractAfter(f, 1), ":"), ...
+                "the temporary folder is not on a drive");
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.CurrentFolderFixture(testCase.Dir));
+            for rooted = [extractAfter(f, 2) replace(extractAfter(f, 2), "\", "/")]
+                m = phasecont.Model(rooted);
+                testCase.verifyEqual(m.Variables, "x");
+                testCase.verifyEqual(m.File, extractBefore(f, 3) + rooted);
+                delete(m);
+                R = phasecont.scanModel(rooted);
+                testCase.verifyEqual(R.Verdict, "ok");
+                m = phasecont.Model.fromFile(rooted);
+                delete(m);
+            end
+        end
+
     end
 end
 
