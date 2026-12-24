@@ -45,6 +45,45 @@ fn a_cuda_kernel_with_many_math_calls_makes_them_out_of_line() {
     }
 }
 
+/// `calls` calls of `f`, each with its number for `#`, summed in halves.
+fn sum_of(f: &str, calls: usize) -> String {
+    let mut t: Vec<String> = (1..=calls)
+        .map(|k| f.replace('#', &k.to_string()))
+        .collect();
+    while t.len() > 1 {
+        t = t.chunks(2).map(|c| format!("({})", c.join("+"))).collect();
+    }
+    t.remove(0)
+}
+
+/// In single precision a call out of line makes most functions 1.5 to 2.8 times slower per step
+/// on the device, so only the functions that gain by it (sin, cos, tan, mod) go out of line.
+#[test]
+fn a_single_precision_kernel_keeps_the_calls_that_are_faster_in_line() {
+    let sum = |f| sum_of(f, CUDA_FAR_CALLS);
+    for f in [
+        "exp(x*#e-3)",
+        "ln(x*x+#)",
+        "(x*x+#)^0.3",
+        "atan2(x+#,2)",
+        "tanh(x+#)",
+    ] {
+        let src = format!("x'={}\ndone\n", sum(f));
+        let single = text(&src, Scalar::F32, Dialect::Cuda);
+        assert!(!single.contains("noinline"), "{f}");
+        assert!(
+            text(&src, Scalar::F64, Dialect::Cuda).contains("noinline"),
+            "{f}"
+        );
+    }
+    // A model with both kinds moves only the ones that gain.
+    let src = format!("x'={}+{}\ndone\n", sum("sin(x+#)"), sum("exp(x*#e-3)"));
+    let single = text(&src, Scalar::F32, Dialect::Cuda);
+    assert_eq!(single.matches("__noinline__").count(), 1);
+    assert!(single.contains("pc_far_sin(") && !single.contains("pc_far_exp("));
+    assert!(text(&src, Scalar::F64, Dialect::Cuda).contains("pc_far_exp("));
+}
+
 #[test]
 fn small_cuda_kernels_keep_their_inline_calls() {
     let below = many_sines(CUDA_FAR_CALLS - 1);

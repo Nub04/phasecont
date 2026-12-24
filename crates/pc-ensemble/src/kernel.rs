@@ -159,7 +159,7 @@ pub fn kernel_source_far(
     let mut s = prelude(dialect, scalar)?;
     let pf = ProductForm::of(dialect);
     let far = |rhs: String| match dialect {
-        Dialect::Cuda => cuda_far_calls(rhs, far_at),
+        Dialect::Cuda => cuda_far_calls(rhs, far_at, scalar),
         _ => rhs,
     };
     let entry = match dialect {

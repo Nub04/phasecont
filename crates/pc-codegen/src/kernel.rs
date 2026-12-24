@@ -558,27 +558,33 @@ fn emit_powi(b: &mut String, i: u32, base0: &str, n: i32, pf: ProductForm) {
     }
 }
 
-/// From this many math calls in its right-hand side a CUDA kernel makes them out of line
+/// From this many math calls in its right-hand side a CUDA kernel makes calls out of line
 /// ([`cuda_far_calls`]).
 ///
-/// Measured on an RTX 5060 laptop GPU with NVRTC 13.5, compile and load for 64 members with
-/// the driver cache off, models of `sin`, `exp`, `pow` and `log` calls in double precision:
-/// inline 1.8 to 3.1 s at 50 calls, 2.5 to 5.4 s at 100 and 7 to 19 s at 200; out of line
-/// 0.3 s, 0.4 to 0.7 s and 0.9 to 1.3 s. A step takes about the same time or less out of line,
-/// except with `exp` alone, which is 8 to 11 percent slower.
+/// Measured on an RTX 5060 laptop GPU, models of 200 calls of one function on 4 states, driver
+/// cache off: compile and load take 6 to 68 s in line and 0.5 to 1.4 s out of line in double
+/// precision, 1.2 to 18.5 s and 0.3 to 1 s in single. A step costs at most about 8 percent more
+/// out of line in double precision. In single precision it costs 1.5 to 2.8 times as much for
+/// most functions, see [`FAR_SINGLE`].
 pub const CUDA_FAR_CALLS: usize = 100;
 
-/// The CUDA right-hand side `rhs` with its math calls out of line when it makes `at` of them or
-/// more, and `rhs` as it is otherwise.
+/// The functions of [`C_TABLE`] that also go out of line in single precision, bit `i` for
+/// `C_TABLE[i]`: `sin`, `cos`, `tan` and `fmod`, whose step is not slower out of line. The
+/// others stay in line, where their step is fast.
+const FAR_SINGLE: u16 = 0b100_0000_0000_0111;
+
+/// The CUDA right-hand side `rhs` with math calls out of line when it makes `at` of them or
+/// more, and `rhs` as it is otherwise. In double precision every function goes out of line, in
+/// single precision those of [`FAR_SINGLE`].
 ///
 /// NVRTC inlines every call of a math function, and the time NVRTC and the driver need grows
 /// much faster than the number of inlined bodies. Out of line, each name of [`C_TABLE`] that
-/// `rhs` uses is one `__noinline__` device function `pc_far_<name>` around `pc_<name>`, and
-/// the calls go there. The functions are the same, so the results of a kernel compiled with
+/// goes out of line is one `__noinline__` device function `pc_far_<name>` around `pc_<name>`,
+/// and the calls go there. The functions are the same, so the results of a kernel compiled with
 /// `--fmad=false` do not change. With `--fmad=true` they change in the last bit, so the FMA
 /// tier does not use this.
 /// `sqrt`, `fabs`, `floor` and `ceil` are single instructions and stay as they are.
-pub fn cuda_far_calls(rhs: String, at: usize) -> String {
+pub fn cuda_far_calls(rhs: String, at: usize, scalar: Scalar) -> String {
     let mut calls = 0;
     // Bit `i`: `rhs` calls `C_TABLE[i]`.
     let mut used = 0u16;
@@ -586,6 +592,9 @@ pub fn cuda_far_calls(rhs: String, at: usize) -> String {
         let n = rhs.matches(&format!("pc_{name}(")).count();
         calls += n;
         used |= u16::from(n > 0) << i;
+    }
+    if scalar == Scalar::F32 {
+        used &= FAR_SINGLE;
     }
     if calls < at || used == 0 {
         return rhs;
