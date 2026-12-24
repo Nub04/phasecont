@@ -54,8 +54,7 @@ classdef Studio < handle
     % figure back to MATLAB (ThemeMode "auto"), so it follows the
     % appearance setting also when that changes while Studio is open. A
     % hidden window, and a release without ThemeMode, take the theme the
-    % figure had when Studio opened, so a script gets the same colors on
-    % every desktop.
+    % figure had when Studio opened.
     %
     % Properties (read only)
     %   Figure        the uifigure
