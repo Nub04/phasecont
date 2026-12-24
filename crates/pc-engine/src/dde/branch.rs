@@ -8,7 +8,7 @@
 
 use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
-use super::roots::{CharRoot, RootOptions, RootSet, missed_unstable_roots};
+use super::roots::{CharRoot, Missed, RootOptions, RootSet, missed_unstable_roots};
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium};
 use crate::error::EngineError;
@@ -140,6 +140,23 @@ fn open(set: &RootSet) -> usize {
     set.unrefined.iter().filter(|r| r.0 > 0.0).count()
 }
 
+/// How sure the count of unstable roots at one state is.
+#[derive(Clone, Copy, PartialEq)]
+enum Count {
+    Sure,
+    /// The list has candidates of positive real part.
+    Open,
+    /// A second count finds `all` roots where the list has `listed`.
+    Missed {
+        all: usize,
+        listed: usize,
+    },
+    /// The second count was needed and could not be made; `open` as for `Open`.
+    NotCounted {
+        open: bool,
+    },
+}
+
 /// What the counts of the points of a branch say when they are not all known.
 #[derive(Default)]
 struct Unknown {
@@ -149,6 +166,9 @@ struct Unknown {
     /// Points with a candidate of positive real part: how many, and the first.
     open: usize,
     first_open: Option<usize>,
+    /// Points where the second count could not be made: how many, and the first.
+    uncounted: usize,
+    first_uncounted: Option<usize>,
 }
 
 /// The root with the smallest positive real part.
@@ -222,10 +242,31 @@ impl Ctx<'_> {
         }
     }
 
-    /// The count of point `i` and whether it is known. A second count of the roots
-    /// (`missed_unstable_roots`) replaces the count of a set that lost roots; else the
+    /// The number of unstable roots at `x = (u, alpha)`, whose roots are `set`. A second count
+    /// (`missed_unstable_roots`) replaces the number of a set that lost roots; else the
     /// candidates of positive real part are counted with the roots, so that a state that may be
     /// unstable is not reported as stable.
+    fn unstable_at(&mut self, x: &[f64], set: &RootSet) -> Result<(usize, Count), EngineError> {
+        let n = x.len() - 1;
+        let mut p = self.setup.params.clone();
+        p[self.setup.free] = x[n];
+        let lin = linearize(self.m, &x[..n], &p)?;
+        let second = missed_unstable_roots(&lin, self.roots, set);
+        if let Some(Missed::Count { all, listed }) = second {
+            return Ok((all, Count::Missed { all, listed }));
+        }
+        let candidates = open(set);
+        let how = match second {
+            Some(_) => Count::NotCounted {
+                open: candidates > 0,
+            },
+            None if candidates > 0 => Count::Open,
+            None => Count::Sure,
+        };
+        Ok((count(set) + candidates, how))
+    }
+
+    /// The count of point `i` and whether a crossing may be bracketed from it.
     fn point_count(
         &mut self,
         x: &[f64],
@@ -233,21 +274,28 @@ impl Ctx<'_> {
         i: usize,
         unknown: &mut Unknown,
     ) -> Result<(usize, bool), EngineError> {
-        let n = x.len() - 1;
-        let mut p = self.setup.params.clone();
-        p[self.setup.free] = x[n];
-        let lin = linearize(self.m, &x[..n], &p)?;
-        if let Some(all) = missed_unstable_roots(&lin, self.roots, set) {
-            unknown.missed += 1;
-            unknown.first_missed.get_or_insert((i, all, count(set)));
-            return Ok((all, false));
+        let (unstable, how) = self.unstable_at(x, set)?;
+        match how {
+            Count::Sure => {}
+            Count::Open => {
+                unknown.open += 1;
+                unknown.first_open.get_or_insert(i);
+            }
+            Count::Missed { all, listed } => {
+                unknown.missed += 1;
+                unknown.first_missed.get_or_insert((i, all, listed));
+            }
+            Count::NotCounted { open } => {
+                unknown.uncounted += 1;
+                unknown.first_uncounted.get_or_insert(i);
+                if open {
+                    unknown.open += 1;
+                    unknown.first_open.get_or_insert(i);
+                }
+            }
         }
-        let candidates = open(set);
-        if candidates > 0 {
-            unknown.open += 1;
-            unknown.first_open.get_or_insert(i);
-        }
-        Ok((count(set) + candidates, candidates == 0))
+        let known = matches!(how, Count::Sure | Count::NotCounted { open: false });
+        Ok((unstable, known))
     }
 
     fn check_cancel(&self) -> Result<(), EngineError> {
@@ -413,7 +461,11 @@ pub fn continue_equilibrium(
             let mut trial = |h: f64| -> Option<usize> {
                 let what = format!("a bisection trial in the step from point {k}");
                 let run = ctx.correct_at(xk, &v, h).and_then(|x| match x {
-                    Some(x) => ctx.roots_at(&x, &what).map(|s| Some(count(&s))),
+                    Some(x) => {
+                        let set = ctx.roots_at(&x, &what)?;
+                        ctx.unstable_at(&x, &set)
+                            .map(|(unstable, _)| Some(unstable))
+                    }
                     None => Ok(None),
                 });
                 match run {
@@ -467,10 +519,17 @@ pub fn continue_equilibrium(
                 continue;
             };
             let set = ctx.roots_at(&x_end, "a classification point")?;
-            if open(&set) > 0 {
+            let why = match ctx.unstable_at(&x_end, &set)?.1 {
+                Count::Open | Count::NotCounted { open: true } => {
+                    Some("a root with a positive real part did not converge")
+                }
+                Count::Missed { .. } => Some("the roots do not match a second count (raise n)"),
+                Count::Sure | Count::NotCounted { open: false } => None,
+            };
+            if let Some(why) = why {
                 warnings.push(format!(
-                    "a root with a positive real part did not converge at a crossing between \
-                     points {k} and {}, so no Hopf point is reported for it",
+                    "{why} at a crossing between points {k} and {}, so no Hopf point is \
+                     reported for it",
                     k + 1
                 ));
                 continue;
@@ -509,13 +568,28 @@ pub fn continue_equilibrium(
             ));
         }
     }
-    if let Some((i, all, found)) = unknown.first_missed {
+    if let Some((i, all, listed)) = unknown.first_missed {
+        let what = if all > listed {
+            format!(
+                "roots with a positive real part are missing (first: point {i}, {listed} of {all} found)"
+            )
+        } else {
+            format!(
+                "the roots do not match a second count (first: point {i}, {listed} listed, {all} counted)"
+            )
+        };
         warnings.push(format!(
-            "n = {} is too small for this delay: at {} points roots with a positive real part \
-             are missing (first: point {i}, {found} of {all} found). The count of unstable \
-             roots there is from a second count and no Hopf point is reported next to these \
+            "n = {} is too small for this delay: at {} points {what}. The count of unstable \
+             roots there is from the second count and no Hopf point is reported next to these \
              points; raise n",
             ctx.roots.n, unknown.missed
+        ));
+    }
+    if let Some(i) = unknown.first_uncounted {
+        warnings.push(format!(
+            "the delay is long for n = {}: at {} points the unstable roots could not be counted \
+             a second way, so some may be missing (first: point {i}); compare with a larger n",
+            ctx.roots.n, unknown.uncounted
         ));
     }
     if let Some(i) = unknown.first_open {

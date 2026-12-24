@@ -4,7 +4,9 @@
 // Test references may use the std functions; see clippy.toml.
 #![allow(clippy::disallowed_methods)]
 
-use pc_engine::{LinearDde, RootOptions, RootSet, characteristic_roots, dde_missed_unstable_roots};
+use pc_engine::{
+    DdeMissed, LinearDde, RootOptions, RootSet, characteristic_roots, dde_missed_unstable_roots,
+};
 
 fn dde(dim: usize, a0: &[f64], delays: &[(f64, &[f64])]) -> LinearDde {
     LinearDde {
@@ -190,7 +192,11 @@ fn a_degree_that_is_too_small_is_told_by_a_second_count() {
             let found = unstable(&set);
             assert!(count == 6 || found < count, "{found} of {count}");
             let seen = dde_missed_unstable_roots(&p, &o, &set);
-            assert_eq!(seen, (found != count).then_some(count), "{a_tau} {alpha:e}");
+            let want = DdeMissed::Count {
+                all: count,
+                listed: found,
+            };
+            assert_eq!(seen, (found != count).then_some(want), "{a_tau} {alpha:e}");
         }
     }
 }
@@ -203,7 +209,11 @@ fn the_second_count_says_nothing_when_the_roots_are_complete() {
     for n in [20, 30] {
         let o = RootOptions { n, re_min: -0.05 };
         let set = characteristic_roots(&p, &o).unwrap();
-        assert_eq!(dde_missed_unstable_roots(&p, &o, &set), Some(12), "n {n}");
+        let want = DdeMissed::Count {
+            all: 12,
+            listed: unstable(&set),
+        };
+        assert_eq!(dde_missed_unstable_roots(&p, &o, &set), Some(want), "n {n}");
     }
     for n in [60, 120] {
         let o = RootOptions { n, re_min: -0.05 };
@@ -222,4 +232,54 @@ fn the_second_count_says_nothing_when_the_roots_are_complete() {
         let seen = dde_missed_unstable_roots(&p, &o, &set);
         assert_eq!(seen, None, "a0 {a0} a1 {a1}: {} roots", unstable(&set));
     }
+}
+
+/// `d` copies of `x' = -x(t - tau)`: each has `2 K` unstable roots, `K` the number of
+/// `k >= 0` with `tau > pi/2 + 2 pi k`.
+fn copies(d: usize, tau: f64) -> LinearDde {
+    let mut a = vec![0.0; d * d];
+    (0..d).for_each(|i| a[i * d + i] = -1.0);
+    dde(d, &vec![0.0; d * d], &[(tau, &a)])
+}
+
+#[test]
+fn the_second_count_of_a_model_with_many_states_is_made() {
+    let o = RootOptions {
+        n: 2,
+        re_min: -0.001,
+    };
+    for (d, tau, each, must) in [
+        (8, 80.0, 26, true),
+        (12, 20.0, 6, true),
+        (48, 2.0, 2, true),
+        (24, 20.0, 6, false),
+        (48, 8.0, 4, false),
+        (64, 8.0, 4, false),
+    ] {
+        let p = copies(d, tau);
+        let set = characteristic_roots(&p, &o).unwrap();
+        let want = DdeMissed::Count {
+            all: d * each,
+            listed: unstable(&set),
+        };
+        // A large model may end without a count, which is told; a wrong number never.
+        let seen = dde_missed_unstable_roots(&p, &o, &set);
+        let gave_up = !must && seen == Some(DdeMissed::NotCounted);
+        assert!(gave_up || seen == Some(want), "d {d} tau {tau}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_count_that_cannot_be_made_is_told() {
+    // 31830 unstable roots are beyond what the count evaluates.
+    let p = dde(1, &[0.0], &[(1e5, &[-1.0])]);
+    let o = RootOptions {
+        n: 20,
+        re_min: -1e-6,
+    };
+    let set = characteristic_roots(&p, &o).unwrap();
+    assert_eq!(
+        dde_missed_unstable_roots(&p, &o, &set),
+        Some(DdeMissed::NotCounted)
+    );
 }

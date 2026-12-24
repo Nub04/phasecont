@@ -71,3 +71,14 @@ fn a_complete_root_set_has_no_warnings_key() {
         assert!(v.get("warnings").is_none(), "{command}: {v}");
     }
 }
+
+#[test]
+fn a_count_that_cannot_be_made_is_reported() {
+    let v = answer(
+        "dde-roots",
+        "long.json",
+        r#"{"dim":1,"a0":[0],"delays":[{"tau":1e5,"a":[-1]}],"n":20,"re_min":-1e-6}"#,
+    );
+    let warning = v["warnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("could not be counted"), "{v}");
+}

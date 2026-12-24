@@ -645,12 +645,21 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     })
 }
 
+/// What a second count of the roots with a positive real part adds to a root set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missed {
+    /// There are `all` such roots, and the set lists `listed` of them (both right of the
+    /// line of the count).
+    Count { all: usize, listed: usize },
+    /// The count was needed and could not be made.
+    NotCounted,
+}
+
 /// The number of roots with a positive real part, when it differs from what `set`, the
 /// result of [`characteristic_roots`] for `p` and `o`, lists (SPEC section 8c, "A second
-/// count"): the degree `n` is then too small, or a root was lost. `None` when the two agree,
-/// when `n` is large enough for the check to be left out, and when the count cannot be
-/// made.
-pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Option<usize> {
+/// count"): the degree `n` is then too small, or a root was lost. `None` when the two agree
+/// and when `n` is large enough for the check to be left out.
+pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> Option<Missed> {
     let scaled = scaled_copy(p, BADLY_SCALED);
     let p = scaled.as_ref().map_or(p, |(p, _)| p);
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
@@ -664,13 +673,19 @@ pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> O
     // The line of the count stands a little to the right of the axis, so that a root on the
     // axis, at a Hopf point or a fold, is not on it.
     let sigma = AXIS_OFFSET * tolerance_floor(&frobenius_norms(p));
-    let count = winding_count(p, sigma, bound, tau_max)?;
+    let Some(count) = winding_count(p, sigma, bound, tau_max) else {
+        return Some(Missed::NotCounted);
+    };
     let found = set.roots.iter().filter(|r| r.re > sigma).count();
-    (count != found).then_some(count)
+    (count != found).then_some(Missed::Count {
+        all: count,
+        listed: found,
+    })
 }
 
-/// `arg det Delta(lambda)` and the Frobenius norm of `Delta^-1 Delta'`, which is near the
-/// inverse of the distance to the nearest root. `None` when `Delta` cannot be factored.
+/// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
+/// is near the inverse of the distance to the nearest root, and of the absolute value of its
+/// trace, which is the rate at which the angle turns. `None` when `Delta` cannot be factored.
 fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
     let d = p.dim;
     let (mut a, mut b) = delta(p, lam);
@@ -703,6 +718,7 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
         }
     }
     let mut norm = 0.0;
+    let mut trace = C::new(0.0, 0.0);
     for k in (0..d).rev() {
         let pivot = a[k * d + k];
         let inv = pivot
@@ -716,9 +732,13 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64)> {
             let v = v * inv;
             b[k * d + c] = v;
             norm += v.re * v.re + v.im * v.im;
+            if c == k {
+                trace = trace + v;
+            }
         }
     }
-    norm.is_finite().then_some((wrap(arg), norm.sqrt()))
+    norm.is_finite()
+        .then_some((wrap(arg), norm.sqrt().max(trace.abs())))
 }
 
 /// The angle in `(-pi, pi]` that differs from `a` by a multiple of `2 pi`.
@@ -727,14 +747,52 @@ fn wrap(a: f64) -> f64 {
     a - turn * (a / turn).round()
 }
 
+/// `arg det(I - M/lambda)` with `M = lambda I - Delta(lambda)`, followed from infinity, for
+/// `|lambda| >= 2 bound`. `wrapped` is its value up to a multiple of `2 pi`. The eigenvalues
+/// of `M` are at most `bound` in size there, so the angle is `-sum_k Im tr((M/lambda)^k) / k`,
+/// and `K` terms with `2^K > d` leave an error below 1/2, which settles the multiple.
+fn tail_angle(p: &LinearDde, lambda: C, wrapped: f64) -> f64 {
+    let d = p.dim;
+    let inverse = lambda
+        .conj()
+        .scale(1.0 / (lambda.re * lambda.re + lambda.im * lambda.im));
+    let mut m = delta(p, lambda).0;
+    for (k, v) in m.iter_mut().enumerate() {
+        let diagonal = if k % (d + 1) == 0 {
+            lambda
+        } else {
+            C::new(0.0, 0.0)
+        };
+        *v = (diagonal - *v) * inverse;
+    }
+    let terms = usize::BITS - d.leading_zeros();
+    let mut power = m.clone();
+    let mut series = 0.0;
+    for k in 1..=terms {
+        series -= (0..d).map(|i| power[i * (d + 1)].im).sum::<f64>() / f64::from(k);
+        if k < terms {
+            let mut next = vec![C::new(0.0, 0.0); d * d];
+            for (row, out) in power.chunks(d).zip(next.chunks_mut(d)) {
+                for (a, right) in row.iter().zip(m.chunks(d)) {
+                    for (o, b) in out.iter_mut().zip(right) {
+                        *o = *o + *a * *b;
+                    }
+                }
+            }
+            power = next;
+        }
+    }
+    let turn = 2.0 * std::f64::consts::PI;
+    wrapped + turn * ((series - wrapped) / turn).round()
+}
+
 /// The zeros of `det Delta` with `Re lambda > sigma`, by the argument principle on the line
 /// `Re lambda = sigma`. With `N` that number and `phi` the change of `arg det Delta(sigma +
-/// i omega)` from `omega = 0` to infinity, `N = d/2 - phi/pi`. Above `omega = R = max(d, 2)
-/// bound` the determinant is `lambda^d det(I - M/lambda)` with the second factor's angle
-/// inside `(-pi, pi)`, which gives the rest of `phi` in closed form.
+/// i omega)` from `omega = 0` to infinity, `N = d/2 - phi/pi`. Above `omega = R = 2 bound`
+/// the determinant is `lambda^d det(I - M/lambda)`, and `tail_angle` gives the rest of `phi`.
 fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<usize> {
     let d = p.dim as f64;
-    let end = d.max(2.0) * bound + sigma;
+    let end = 2.0 * bound + sigma;
     if !(end.is_finite() && end > 0.0) {
         return None;
     }
@@ -743,7 +801,7 @@ fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<
     // A budget in flops, so that a large model or a very stiff one ends without a count.
     let mut budget = (COUNT_WORK / (p.dim as u64).pow(3)).clamp(1_000, COUNT_SAMPLES);
     let (mut at, mut omega) = (phase(p, C::new(sigma, 0.0))?, 0.0);
-    let mut step = longest.min(0.5 / at.1);
+    let mut step = longest.min(0.75 / at.1);
     let mut turned = 0.0;
     while omega < end {
         budget = budget.checked_sub(1)?;
@@ -761,11 +819,11 @@ fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<
         turned += change;
         omega += h;
         at = next;
-        step = longest.min(0.5 / at.1);
+        step = longest.min(0.75 / at.1);
     }
     let half = std::f64::consts::FRAC_PI_2;
     let angle = end.atan2(sigma);
-    let rest = wrap(at.0 - d * angle);
+    let rest = tail_angle(p, C::new(sigma, end), wrap(at.0 - d * angle));
     let phi = turned + d * (half - angle) - rest;
     let n = d / 2.0 - phi / std::f64::consts::PI;
     ((n - n.round()).abs() < 0.1 && n.round() >= 0.0).then(|| n.round() as usize)

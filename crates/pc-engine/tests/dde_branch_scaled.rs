@@ -146,3 +146,16 @@ fn too_small_a_degree_is_said_and_the_state_is_not_reported_stable() {
         );
     }
 }
+
+#[test]
+fn a_delay_too_long_to_count_is_said_on_a_branch() {
+    let src = "par a=1, tau=100000\nx'=-a*delay(x,tau)\ndone\n";
+    let b = run(src, &[1.0, 1e5], &[0.0], 20, (0.999, 1.001), 0.001);
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("could not be counted")),
+        "{:?}",
+        b.warnings
+    );
+}
