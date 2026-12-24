@@ -225,6 +225,25 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "outside the window: press Fit.");
         end
 
+        function theInitialValuesGiveRoomAfterAResize(testCase)
+            st = testCase.window();
+            st.Editor.setEquations(compose("x%d' = -x%d", (1:6).', (1:6).'));
+            st.Editor.setInitial(compose("x%d = 1", (1:6).'));
+            testCase.resize(st, 1400, 900);
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            st.Editor.setSource("@ nonsense=1" + newline + strjoin( ...
+                compose("x%d' = -x%d", (1:6).', (1:6).'), newline) + newline + "done");
+            st.Editor.selectTab("Source");
+            testCase.assertTrue(st.Editor.check(), st.Status);
+            testCase.assertNotEmpty(st.Editor.Diagnostics, "no warning to show");
+            left = st.Panels.Slice.Parent;
+            tall = left.RowHeight{3};
+            testCase.resize(st, 1400, 700);
+            testCase.verifyLessThan(left.RowHeight{3}, tall);
+            testCase.resize(st, 1400, 900);
+            testCase.verifyEqual(left.RowHeight{3}, tall);
+        end
+
         function aTickOfALongRunCopiesOnlyWhatItDraws(testCase)
             % StudioCancelLagTest bounds the time of a tick. This bounds its
             % work: the rows of the run that a tick puts together for the

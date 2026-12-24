@@ -526,6 +526,9 @@ classdef Studio < handle
             h = pos(4);
             ui.SideCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
             app.fitParameters();
+            % The room of the Initial values panel depends on the height.
+            list = findobj(app.Panels.Slice, "Type", "uitable");
+            app.setSliceRoom(~isscalar(list) || list.Visible == "on");
             % In a narrow and low window the run tabs stand beside the
             % diagram, so that the diagram keeps its height.
             app.fitRightColumn(mode == "narrow" && h < 800, w);
