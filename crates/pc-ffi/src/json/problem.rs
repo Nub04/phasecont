@@ -545,7 +545,7 @@ pub const MAX_ITERATE: u64 = 1_000_000;
 const MAP_START_REFUSAL: &str = "start: only an EP run of a map takes this key";
 
 /// The key `iterate` of `obj` (SPEC 8y): a whole number from 1 to [`MAX_ITERATE`], 1 when the
-/// key is missing. It is read like `ntst`.
+/// key is missing. Only an integer token is read, so `2.0` is refused.
 pub fn parse_iterate(obj: &Map<String, Value>) -> Result<usize, String> {
     match obj.get("iterate") {
         None => Ok(1),

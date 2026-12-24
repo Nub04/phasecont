@@ -305,8 +305,8 @@ typedef struct pc_api_v1_t {
   int32_t (*ens_copy)(uint64_t ens, uint32_t what, double *buf, size_t buf_len);
 
   /* Asks the worker to stop at its next check. Safe to call twice and after the
-   * run ended. A run cancelled before it ended then polls as cancelled; one
-   * that had ended polls as before. */
+   * run ended. A run that stops at such a check then polls as cancelled; one
+   * that had ended, or that ends before its next check, polls as it ended. */
   int32_t (*ens_cancel)(uint64_t ens);
 
   /* Renders a figure or table document (UTF-8 JSON, NUL-terminated) to LaTeX.

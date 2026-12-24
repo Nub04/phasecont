@@ -4,13 +4,19 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use common::{code, run, stderr, stdout};
 
 fn scratch() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("repeated_keys");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("decay.ode"), "par a=1\nx'=-a*x\ninit x=1\ndone\n").unwrap();
+    // Once: the tests run at the same time, and a second write would empty the model
+    // while another test reads it.
+    static MODEL: Once = Once::new();
+    MODEL.call_once(|| {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("decay.ode"), "par a=1\nx'=-a*x\ninit x=1\ndone\n").unwrap();
+    });
     dir
 }
 
@@ -88,4 +94,30 @@ fn a_key_is_not_repeated_by_a_string_or_another_object() {
     );
     assert_eq!(rc, 0, "{err}");
     assert!(warnings(&err).is_empty(), "{err}");
+}
+
+/// A file with very many repeated keys gets a few lines and a count, not one line per key.
+#[test]
+fn many_repeated_keys_are_counted_and_not_all_listed() {
+    let twice: String = (0..300)
+        .map(|i| format!("\"k{i}\":1,\"k{i}\":2,"))
+        .collect();
+    let (rc, _, err) = with(
+        "many.json",
+        &format!("{{{twice}\"type\":\"IVP\"}}"),
+        &["cont", "decay.ode", "many.json"],
+    );
+    assert_eq!(rc, 2, "{err}");
+    let lines: Vec<&str> = err
+        .lines()
+        .filter(|l| l.starts_with("pc-cli: warning: "))
+        .collect();
+    assert_eq!(lines.len(), 11, "{err}");
+    assert!(lines[0].contains("\"k0\""), "{err}");
+    assert!(lines[9].contains("\"k9\""), "{err}");
+    assert!(
+        lines[10]
+            .ends_with("290 more keys are given more than once; the last value of each is used"),
+        "{err}"
+    );
 }

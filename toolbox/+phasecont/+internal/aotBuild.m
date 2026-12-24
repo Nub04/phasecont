@@ -145,7 +145,9 @@ if isempty(candidate)
     error("phasecont:aot:compile", "Compiled library missing.");
 end
 % A library here does not match its record, so it is never loaded again.
-if isfile(lib) && ~(java.io.File(char(lib)).delete() && ~isfile(lib))
+% Java does not delete a read-only file on Windows, so it is made writable.
+damaged = java.io.File(char(lib));
+if isfile(lib) && ~(damaged.setWritable(true) && damaged.delete() && ~isfile(lib))
     error("phasecont:aot:compile", ...
         "The cached library %s is damaged and cannot be removed. Delete the folder %s.", ...
         lib, dest);
