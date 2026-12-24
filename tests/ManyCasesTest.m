@@ -74,6 +74,8 @@ classdef ManyCasesTest < matlab.unittest.TestCase
             testCase.verifySubstring(note, "not saved again");
             testCase.verifyNumElements(st.casesToSave(), 200);
             testCase.verifyEqual(st.loadCases(list(1:3)), "");
+            testCase.verifySubstring(st.loadCases(list(1:201)), ...
+                "1 case of the file was left out:");
         end
     end
 end
