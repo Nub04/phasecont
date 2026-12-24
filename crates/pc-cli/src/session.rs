@@ -723,7 +723,18 @@ impl Engine {
         count: usize,
         stride: usize,
     ) -> Result<Block, String> {
-        let mut buf = vec![f64::NAN; count * stride];
+        // The engine holds these rows already, so a second copy of them may not fit.
+        let mut buf = Vec::new();
+        count
+            .checked_mul(stride)
+            .filter(|&n| {
+                buf.try_reserve_exact(n)
+                    .map(|()| buf.resize(n, f64::NAN))
+                    .is_ok()
+            })
+            .ok_or_else(|| {
+                format!("not enough memory to compare {count} rows of {stride} numbers")
+            })?;
         let mut got = 0usize;
         let branch = u32::try_from(branch).map_err(|_| "too many branches".to_owned())?;
         let rc = unsafe {
