@@ -485,7 +485,12 @@ classdef EnsemblePanel < handle
             if isnan(s) || s == 0
                 tspan = [0 t1];
             else
-                tspan = linspace(0, t1, s + 1);
+                try
+                    tspan = linspace(0, t1, s + 1);
+                catch
+                    error("phasecont:app:badOption", ...
+                        "Samples = %g is too large for memory: type a smaller number.", s);
+                end
             end
             obj.requireInputs();
             args = {};
