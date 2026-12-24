@@ -289,6 +289,17 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(app.Status, "not valid UTF-8");
         end
 
+        function aFunctionWithoutParenthesesSaysToWriteThem(testCase)
+            testCase.write("ck_const.m", ["function v = ck_const", "v = 3;", "end", ""]);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(testCase.Dir));
+            testCase.says(@() phasecont.Model.fromFunction( ...
+                @(t, x, p) ck_const*x, Init = 1), "phasecont:import:undeclared", ...
+                "write ck_const()");
+            m = phasecont.Model.fromFunction(@(t, x, p) ck_const()*x, Init = 1);
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(m.rhs(2), 6);
+        end
+
     end
 end
 

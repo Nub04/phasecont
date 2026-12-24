@@ -41,6 +41,7 @@ if ~r.ok
     if where ~= ""
         msg = msg + " (" + where + ")";
     end
+    msg = msg + hintFor(format, string(e.kind), string(e.message));
     if ~isempty(skipped) && (string(e.kind) == "undeclared" ...
             || namesSkipped(string(e.message), skipped))
         msg = msg + "; these captured variables could not be translated " + ...
@@ -57,6 +58,34 @@ end
 for k = 1:numel(warnings)
     phasecont.internal.displayWarning("phasecont:import:warning", "%s", warnings(k));
 end
+end
+
+function hint = hintFor(format, kind, message)
+% What to do about a refusal of the MATLAB importer, or "".
+hint = "";
+if format ~= "matlab"
+    return
+end
+tok = regexp(message, '^`([A-Za-z]\w*)` is not', "tokens", "once");
+if kind == "undeclared" && ~isempty(tok) && isFunctionFile(tok(1))
+    % MATLAB calls a function without (); the importer reads name( only.
+    hint = "; to call your function write " + tok(1) + "()";
+end
+end
+
+function tf = isFunctionFile(name)
+% True when NAME is a function file of the user on the path.
+tf = false;
+if exist(name, "file") ~= 2
+    return
+end
+file = string(which(name));
+if ~endsWith(file, ".m") || startsWith(file, string(matlabroot))
+    return
+end
+lines = strtrim(splitlines(phasecont.internal.readText(file)));
+lines = lines(lines ~= "" & ~startsWith(lines, "%"));
+tf = ~isempty(lines) && startsWith(lines(1), "function");
 end
 
 function tf = namesSkipped(msg, skipped)
