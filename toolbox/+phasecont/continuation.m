@@ -793,6 +793,10 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
                 "branch point (BP). Branch switching starts at a BP, " + ...
                 "for example Switch = ""BP1"".", err.message, sw);
         end
+        if isCycle && from == "hopf" && err.identifier == "phasecont:engine:numeric" ...
+                && contains(err.message, "bordered matrix")
+            error(err.identifier, "%s\n%s", err.message, hopfStartHint(start, free));
+        end
         if isempty(detected) || ~startsWith(err.identifier, "phasecont:engine:")
             rethrow(err);
         end
@@ -1113,6 +1117,17 @@ end
 
 function text = capitalized(text)
 text = upper(extractBefore(text, 2)) + extractAfter(text, 1);
+end
+
+function hint = hopfStartHint(start, free)
+% What to do when the first cycle at START has a singular matrix.
+if isa(start, "phasecont.Point") && isscalar(start) && start.Label == "H"
+    hint = "START is a Hopf point, and Free = """ + free(1) + """ may not " + ...
+        "move it: take a parameter that does, such as the one of its branch.";
+else
+    hint = "A cycle run starts from a Hopf point: take START from " + ...
+        "br.points(""H"") of a branch in Free = """ + free(1) + """.";
+end
 end
 
 function cyclePointError(label)

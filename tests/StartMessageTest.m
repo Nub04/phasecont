@@ -115,5 +115,11 @@ classdef StartMessageTest < matlab.unittest.TestCase
                     name, 1e300), "phasecont:model:badOption", [name "at most"]);
             end
         end
+        function anLcStartFarFromHopfSaysSo(testCase)
+            [m, eq] = testCase.brus();
+            testCase.verifyMessage(@() phasecont.continuation(m, eq, Type = "LC", ...
+                Free = "b", NTST = 10, NCOL = 4), "phasecont:engine:numeric", ...
+                ["singular matrix" "br.points(""H"")"]);
+        end
     end
 end
