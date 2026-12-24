@@ -188,6 +188,18 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 "The Equations box gives an initial value for z, but the variables are x, y.");
         end
 
+        function openInPlaneKeepsTheCountOfProblems(testCase)
+            app = testCase.makeApp();
+            app.setEquations("x' = y +");
+            testCase.verifyFalse(app.check());
+            testCase.press(app, "Open in plane");
+            testCase.verifySubstring(app.Status, "1 problem(s). No model yet.");
+            fresh = testCase.makeApp();
+            testCase.press(fresh, "Open in plane");
+            testCase.verifyEqual(fresh.Status, ...
+                "There is no model yet. Click Check first.");
+        end
+
     end
 
     methods

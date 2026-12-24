@@ -1041,6 +1041,12 @@ classdef ModelEditor < handle
         end
 
         function onPhasePlane(app)
+            if isempty(app.Model) && ~isempty(app.Diagnostics)
+                % Check has run and failed: keep saying so.
+                app.setStatus(sprintf("%d problem(s). No model yet. Correct " ...
+                    + "them, then click Check.", numel(app.Diagnostics)));
+                return
+            end
             app.guard(@() app.openPhasePlane());
         end
 
