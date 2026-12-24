@@ -412,7 +412,13 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             want = [1 + (-2 - 1) * f, 1 + (2 - 1) * f, 0.5 + (-1 - 0.5) * f, 0.5 + (1 - 0.5) * f];
             testCase.verifyEqual([p.Axes.XLim p.Axes.YLim], want, AbsTol = 1e-12);
             testCase.verifyEqual(p.Window, [-2 2 -1 1], "the window waits for the wheel to rest");
-            pause(1);
+            % A hidden window may hold the timer back while it draws.
+            for k = 1:150
+                pause(0.2);
+                if ~isequal(p.Window, [-2 2 -1 1])
+                    break
+                end
+            end
             testCase.verifyEqual(p.Window, want, AbsTol = 1e-12);
             testCase.verifyEqual(p.SearchCount, searches + 1, "one search for both notches");
             % The Time tab keeps the zoom of MATLAB, which this callback
