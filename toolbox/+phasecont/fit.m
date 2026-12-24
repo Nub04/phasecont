@@ -74,6 +74,10 @@ function r = fit(m, x0, P, t, Y, options)
 %   phasecont:ensemble:memberStopped is off while the fit runs, and so is
 %   phasecont:ensemble:stepLimit. Ctrl+C
 %   cancels the run. A map (M.IsMap) is refused with phasecont:fit:mapModel.
+%   A model whose right-hand side uses a function from a "table" line, erf,
+%   erfc, lgamma or a Bessel function cannot be fitted, though simulate runs
+%   it: the fit runs phasecont.ensemble, which raises
+%   phasecont:engine:unsupportedModel. A delay model cannot be fitted either.
 %
 %   Parameters that act only together, such as a and b in x' = -(a+b)*x,
 %   are estimated, but their values are arbitrary: when the Jacobian, with
