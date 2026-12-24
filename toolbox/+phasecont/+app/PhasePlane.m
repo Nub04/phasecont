@@ -1325,7 +1325,11 @@ classdef PhasePlane < handle
                     HorizontalAlignment = src.YLabel.HorizontalAlignment, ...
                     VerticalAlignment = src.YLabel.VerticalAlignment);
             end
-            title(ax, src.Title.String);
+            if isempty(src.Title.String)
+                title(ax, cellstr(app.popTitle()), Interpreter = "none");
+            else
+                title(ax, src.Title.String);
+            end
             % The window switches the Cartesian grid off under a guide grid.
             ax.XGrid = src.XGrid;
             ax.YGrid = src.YGrid;
@@ -6434,6 +6438,31 @@ classdef PhasePlane < handle
     end
 
     methods (Hidden)
+
+        function lines = popTitle(app)
+            % The title of a pop-out: the model and its parameter values, so
+            % that two copies can be told apart.
+            lines = equationsOf(app.Model);
+            if lines == ""
+                [~, stem, ext] = fileparts(app.Model.File);
+                lines = "Model: " + stem + ext;
+            end
+            text = "";
+            for k = 1:numel(app.Params)
+                item = app.Model.Parameters(k) + " = " + sprintf("%g", app.Params(k));
+                if text == ""
+                    text = item;
+                elseif strlength(text) + strlength(item) > 78
+                    lines(end+1, 1) = text; %#ok<AGROW>
+                    text = item;
+                else
+                    text = text + ",  " + item;
+                end
+            end
+            if text ~= ""
+                lines(end+1, 1) = text;
+            end
+        end
 
         function [pos, side] = labelSpot(app, anchor)
             % Where the type label of the point ANCHOR (1-by-2 or 1-by-3, in

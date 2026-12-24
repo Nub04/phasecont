@@ -77,7 +77,9 @@ classdef TimeView < handle
             ax.YLim = src.YLim;
             xlabel(ax, src.XLabel.String, Interpreter = "none");
             ylabel(ax, src.YLabel.String, Interpreter = "none");
-            title(ax, src.Title.String);
+            stop = string(src.Title.String);
+            text = [obj.Plane.popTitle(); stop(stop ~= "")];
+            title(ax, cellstr(text), Interpreter = "none");
             grid(ax, "on");
             keys = flip(findobj(ax, "Tag", "pc-time-key"));
             if ~isempty(keys)

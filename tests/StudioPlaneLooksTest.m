@@ -230,5 +230,23 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(arrayfun(@(h) string(h.Marker), a)).', [">" ">"]);
             testCase.verifyEqual(sort(sign(arrayfun(@(h) h.XData, a))).', [-1 1]);
         end
+
+        function aPopOutSaysTheModelAndItsParameters(testCase)
+            [st, p] = testCase.open(testCase.Lorenz);
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            text = strjoin(string(findobj(fig, "Type", "axes").Title.String), " ");
+            testCase.verifySubstring(text, "r = 28");
+            testCase.verifySubstring(text, "x' = s*(y-x)");
+            testCase.choose(st, "Time");
+            before = findall(groot, "Tag", "pc-pop-out-figure");
+            b = testCase.one(st, "pc-pop-out-view");
+            b.ButtonPushedFcn(b, struct());
+            time = setdiff(findall(groot, "Tag", "pc-pop-out-figure"), before);
+            testCase.assertNumElements(time, 1);
+            testCase.addTeardown(@() delete(time));
+            text = strjoin(string(findobj(time, "Type", "axes").Title.String), " ");
+            testCase.verifySubstring(text, "r = 28");
+        end
     end
 end
