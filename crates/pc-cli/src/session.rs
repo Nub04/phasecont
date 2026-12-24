@@ -1106,7 +1106,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         }
     };
     report.seconds = t0.elapsed().as_secs_f64();
-    report.identical = acc.identical && structure;
+    report.identical = acc.identical && structure && labels && stops;
     report.max_rel_diff = acc.max_rel;
     report.rows_match = acc.shapes && structure;
     report.labels_match = labels;
