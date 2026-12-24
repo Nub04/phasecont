@@ -137,11 +137,12 @@ classdef StudioRunRepairTest < matlab.unittest.TestCase
                 testCase.startButton(st);
                 testCase.verifySubstring(st.Status, "Newton", st.Status);
                 testCase.verifyFalse(contains(st.Status, "closer to an equilibrium"), st.Status);
-                testCase.verifySubstring(st.Status, "(Engine:", st.Status);
                 if k == 1
+                    testCase.verifySubstring(st.Status, "(Engine:", st.Status);
                     testCase.verifySubstring(st.Status, "MaxNewton under More");
                 else
-                    testCase.verifySubstring(st.Status, "remove one state");
+                    % The engine names the causes, so the panel shows its text.
+                    testCase.verifySubstring(st.Status, "remove one variable", st.Status);
                 end
             end
         end

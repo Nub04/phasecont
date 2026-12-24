@@ -1218,7 +1218,9 @@ classdef RunPanel < handle
             end
             switch string(err.identifier)
                 case "phasecont:engine:numeric"
-                    if contains(said, "singular matrix")
+                    if contains(said, "likely causes") || contains(said, newline)
+                        % The engine or continuation names the cause itself.
+                    elseif contains(said, "singular matrix")
                         text = "Newton's method stopped at a singular matrix: the equilibrium is not " ...
                             + "isolated, or this is a branch point. Start a little away from it, or " ...
                             + "remove one state if a sum of states stays constant.";

@@ -225,6 +225,22 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "outside the window: press Fit.");
         end
 
+        function aFailureThatNamesItsCauseIsShownAsItIs(testCase)
+            say = @(text) phasecont.app.RunPanel.plainError( ...
+                MException("phasecont:engine:numeric", "%s", text), true);
+            for text = [ ...
+                    "singular matrix: the Jacobian is singular in the Newton iteration for " ...
+                        + "the first point; likely causes are a start on a fold"
+                    "singular matrix: the bordered matrix at the start" + newline ...
+                        + "START is a Hopf point, and Free = ""a"" may not move it."
+                    "Newton failed after 8 iterations, residual 1e0" + newline ...
+                        + "The first cycle at the Hopf point did not converge: try a smaller Eps."].'
+                testCase.verifyEqual(say(text), text);
+            end
+            testCase.verifySubstring(say("singular matrix: matrix is singular to working precision"), ...
+                "(Engine:");
+        end
+
         function awiderWindowStaysOnTheWorkspace(testCase)
             st = testCase.open(testCase.Hopf);
             testCase.resize(st, 900, 700);
