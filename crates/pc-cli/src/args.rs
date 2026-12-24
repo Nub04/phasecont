@@ -364,8 +364,8 @@ pub const CONT_HELP: &str = "\
 usage: pc-cli cont [--fallback] [--] <file.ode> <problem.json>
 
 Follows a branch of the model and prints the branches as JSON on stdout: for
-each branch its points, its special points and why it stopped. Stderr gets one
-line per special point.
+each branch its points, its special points, why it stopped and its warnings.
+Stderr gets one line per special point and one per warning.
 
 The problem file is a JSON object:
   type      \"EP\" equilibria, \"LP\" or \"H\" a curve of fold or Hopf points in

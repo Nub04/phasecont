@@ -131,6 +131,10 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         for s in &specials {
             let _ = writeln!(err, "{}", special_line(s));
         }
+        let warnings = run.warnings(b);
+        for w in &warnings {
+            let _ = writeln!(err, "branch {b} warning: {}", escaped(w));
+        }
         if let Some(StopReason::Error(e)) = &stop
             && *e != EngineError::Cancelled
         {
@@ -149,6 +153,8 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         let _ = serde_json::to_writer(&mut text, &specials_json);
         text.extend_from_slice(b",\"stop\":");
         let _ = serde_json::to_writer(&mut text, stop_text);
+        text.extend_from_slice(b",\"warnings\":");
+        let _ = serde_json::to_writer(&mut text, &warnings);
         text.push(b'}');
     }
     text.extend_from_slice(b"]}\n");
