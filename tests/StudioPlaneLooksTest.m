@@ -297,5 +297,20 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        function onlyAPlainLeftClickStartsARun(testCase)
+            [~, p] = testCase.open(testCase.Damped);
+            p.clear();
+            testCase.press(p, "open");
+            testCase.verifyEmpty(testCase.runs(p), "double click");
+            testCase.press(p, "alt");
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+            testCase.verifyEmpty(testCase.runs(p), "right click");
+            testCase.press(p, "extend");
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+            testCase.verifyEmpty(testCase.runs(p), "middle click");
+            testCase.press(p, "normal");
+            testCase.verifyNumElements(testCase.runs(p), 1);
+        end
     end
 end

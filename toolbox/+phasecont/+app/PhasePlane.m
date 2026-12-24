@@ -6629,6 +6629,11 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            % Only a plain left press starts a run: a double click sends a
+            % second press, and the other buttons start none.
+            if string(app.Figure.SelectionType) ~= "normal"
+                return
+            end
             cp = app.Axes.CurrentPoint;
             if app.ZIndex > 0
                 % A press in the 3D view may start a rotation. Remember the
