@@ -3330,7 +3330,7 @@ Built: only constants (`CHUNK_MIN`, the throughput smoothing, the lane stack siz
 Studio is one `uifigure` window that holds the model editor, the phase plane (2D and 3D), the diagram of branches, runs, ensembles, fits, sessions and LaTeX export. The plan is in the studio working folder (PLAN.md); this section records what is built.
 
 **M1: the shell and the Apps entry.**
-- `app = phasecont.app.Studio(Visible="on"|"off", Theme="auto"|"light"|"dark")` builds a programmatic `uifigure` named "PhaseCont Studio" (Tag `pc-studio`, 1400 by 850 pixels at first) with a toolbar, three columns and a status line.
+- `app = phasecont.app.Studio(Visible="on"|"off", Theme="auto"|"light"|"dark")` builds a programmatic `uifigure` named "PhaseCont Studio" (Tag `pc-studio`, 1400 by 850 pixels at first, smaller where a visible window has no room on the screen) with a toolbar, three columns and a status line.
   - Toolbar: the buttons Open, Save session, Replay and Export LaTeX (disabled until their milestone), the model name, and the theme list.
   - Left column: Model (tabs Equations, Table, Source), Parameters, Slice. Middle column: Plane (tabs 2D and 3D, each with a `uiaxes` until a model is set) and Points. Right column: Diagram (a `uiaxes`) and a tab group Run, Ensemble, Fit.
   - Every panel has a title and, in M1, a note that says what it will hold. `Studio.PanelNames` lists them and `app.Panels` has one container per name, each with a `Title`.

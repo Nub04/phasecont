@@ -58,5 +58,36 @@ classdef StudioWindowRepairTest < matlab.unittest.TestCase
             open = findobj(fig, "Tag", "pc-tool-open");
             testCase.verifySubstring(string(open.Tooltip), "phasecont.app.Studio");
         end
+        function theFirstWindowFitsTheScreen(testCase)
+            st = phasecont.app.Studio();
+            testCase.addTeardown(@() delete(st));
+            drawnow
+            screen = get(groot, "ScreenSize");
+            p = st.Figure.Position;
+            % The title bar takes about 31 pixels above the window.
+            testCase.verifyLessThanOrEqual(p(1) + p(3), screen(3), mat2str([p; screen]));
+            testCase.verifyLessThanOrEqual(p(2) + p(4) + 31, screen(4), mat2str([p; screen]));
+        end
+
+        function theSizeRuleKeepsALargeScreenAsItWas(testCase)
+            f = @phasecont.app.Studio.openingPosition;
+            testCase.verifyEqual(f([1 1 1920 1080]), [60 60 1400 850]);
+            testCase.verifyEqual(f([1 1 2560 1440]), [60 60 1400 850]);
+            for screen = {[1 1 1440 900], [1 1 1536 864], [1 1 1280 720]}
+                s = screen{1};
+                p = f(s);
+                testCase.verifyGreaterThanOrEqual(p(1), 1);
+                testCase.verifyGreaterThanOrEqual(p(2), 40);
+                testCase.verifyLessThanOrEqual(p(1) + p(3), s(3));
+                testCase.verifyLessThanOrEqual(p(2) + p(4) + 31, s(4));
+                testCase.verifyGreaterThanOrEqual(p(3), 0.9 * min(1400, s(3)));
+                testCase.verifyGreaterThanOrEqual(p(4), 0.8 * min(850, s(4)));
+            end
+        end
+
+        function aHiddenWindowKeepsItsSize(testCase)
+            st = testCase.open(testCase.One);
+            testCase.verifyEqual(st.Figure.Position(3:4), [1400 850]);
+        end
     end
 end

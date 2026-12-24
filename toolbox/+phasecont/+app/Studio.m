@@ -68,7 +68,8 @@ classdef Studio < handle
     %   LayoutMode    "wide" or "narrow"
     %   SelectedPoint the equilibrium picked in the Points list, or empty
     %
-    % Window size. In a window narrower than about 1450 pixels the right
+    % Window size. A new window is 1400 by 850 pixels, smaller where the
+    % screen has no room for it with its title bar. In a window narrower than about 1450 pixels the right
     % column (Diagram, Run, Ensemble, Fit) is a tab named "Diagram and runs"
     % next to Workspace, so the plane keeps most of the width; LayoutMode is
     % "wide" or "narrow". applyLayout sets the columns from the window size
@@ -1246,6 +1247,23 @@ classdef Studio < handle
         end
     end
 
+    methods (Static, Hidden)
+        function position = openingPosition(screen)
+            % Where a window opens on a screen of the size SCREEN (the
+            % ScreenSize of groot): 1400 by 850 at (60, 60), lower and
+            % smaller where the screen has no room for it with the title
+            % bar above and the task bar below.
+            edge = 10;
+            taskBar = 48;
+            titleBar = 40;
+            w = max(400, min(1400, screen(3) - 2 * edge));
+            h = max(300, min(850, screen(4) - taskBar - titleBar));
+            x = min(60, max(edge, screen(3) - w - edge));
+            y = min(60, max(taskBar, screen(4) - h - titleBar));
+            position = [x y w h];
+        end
+    end
+
     methods (Access = private)
         function [pp, removed] = replacePlane(app, m)
             % Delete the plane, make M the model of the window and open the
@@ -1433,8 +1451,12 @@ classdef Studio < handle
         end
 
         function buildUi(app, visible)
+            position = [60 60 1400 850];
+            if visible == "on"
+                position = phasecont.app.Studio.openingPosition(get(groot, "ScreenSize"));
+            end
             fig = uifigure(Visible = visible, Name = "PhaseCont Studio", ...
-                Position = [60 60 1400 850], Tag = "pc-studio");
+                Position = position, Tag = "pc-studio");
             fig.CloseRequestFcn = @(~, ~) app.onClose();
             fig.AutoResizeChildren = "off";
             fig.SizeChangedFcn = @(~, ~) app.applyLayout();
