@@ -1039,8 +1039,7 @@ if isa(start, "phasecont.Point")
         startCountError(start);
     end
     if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start point belongs to a different model.");
+        otherModel("point", otherPoint());
     end
     u0 = start.U;
     p = start.P;
@@ -1076,6 +1075,20 @@ if isempty(m.Parameters)
         "Write the value to vary as a parameter: a line par a=1 in an " + ...
         ".ode file, or Params = struct(a = 1) in Model.fromEquations.");
 end
+end
+
+function otherModel(what, advice)
+% The error of a start WHAT that belongs to another Model object, with what
+% to pass instead. A model built or loaded again is a new object.
+phasecont.internal.displayError("phasecont:model:badStart", ...
+    "The start %s belongs to a different model. A model that was built " + ...
+    "or loaded again is a new object, also from the same text. Pass %s", ...
+    what, advice);
+end
+
+function advice = otherPoint()
+advice = "br.Model of the point's branch (or p.Model) as the model, or " + ...
+    "start from the state p.U with Params = p.P.";
 end
 
 function startCountError(start)
@@ -1128,8 +1141,7 @@ if isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ...
             start.Label);
     end
     if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start point belongs to a different model.");
+        otherModel("point", otherPoint());
     end
     if numel(start.P) ~= numel(m.Parameters)
         error("phasecont:model:badStart", ...
@@ -1155,8 +1167,7 @@ if ~(isa(start, "phasecont.Point") && isscalar(start) && isstruct(start.Data) ..
         "A %s curve starts from a %s point of an LC branch.", type, type);
 end
 if ~isempty(start.Model) && start.Model ~= m
-    error("phasecont:model:badStart", ...
-        "The start point belongs to a different model.");
+    otherModel("point", otherPoint());
 end
 if numel(start.P) ~= numel(m.Parameters)
     error("phasecont:model:badStart", ...
@@ -1178,8 +1189,7 @@ if isa(start, "phasecont.Branch")
             "A HOM curve starts from one LC Branch or from a struct with fields t, x and p.");
     end
     if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start branch belongs to a different model.");
+        otherModel("branch", "br.Model of the branch as the model.");
     end
     i = options.Index;
     npts = numel(start.Period);
@@ -1257,8 +1267,7 @@ if isa(start, "phasecont.Trajectory")
         error("phasecont:model:badStart", "An LC run starts from one Trajectory.");
     end
     if ~isempty(start.Model) && start.Model ~= m
-        error("phasecont:model:badStart", ...
-            "The start trajectory belongs to a different model.");
+        otherModel("trajectory", "tr.Model of the trajectory as the model.");
     end
     if start.Map
         error("phasecont:model:badStart", ...

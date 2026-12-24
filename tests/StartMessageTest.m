@@ -52,5 +52,15 @@ classdef StartMessageTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aPointOfAnotherModelObjectSaysWhatToPass(testCase)
+            m = testCase.fold();
+            other = testCase.fold();
+            eq = phasecont.equilibrium(other, -1);
+            testCase.verifyMessage(@() phasecont.continuation(m, eq, Free = "a"), ...
+                "phasecont:model:badStart", ["br.Model" "p.U" "p.P"]);
+            tr = phasecont.simulate(other, -0.5, [0 1]);
+            testCase.verifyMessage(@() phasecont.continuation(m, tr, Type = "LC", ...
+                Free = "a", NTST = 10, NCOL = 4), "phasecont:model:badStart", "tr.Model");
+        end
     end
 end
