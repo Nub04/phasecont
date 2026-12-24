@@ -99,6 +99,8 @@ classdef ModelEditor < handle
         % The names in the Initial values box at the last build of the
         % Equations tab, for the hint on an undeclared name.
         InitNames (:,1) string = strings(0, 1)
+        % The names that the Initial values box itself holds.
+        BoxNames (:,1) string = strings(0, 1)
         % The initial values that the last build of the Equations tab took
         % from the equations: names, values and lines.
         % The first line that the Equations tab appends to the .ode text, and
@@ -224,52 +226,7 @@ classdef ModelEditor < handle
             % failure Diagnostics lists the
             % problems and Model and Source keep their last good values. OK
             % tells which happened.
-            try
-                app.Typed.names = strings(0, 1);
-                app.Typed.values = zeros(0, 1);
-                app.Appended = [Inf 0 0];
-                m = app.build();
-            catch err
-                if ~startsWith(string(err.identifier), "phasecont:")
-                    rethrow(err);
-                end
-                [app.Diagnostics, hint] = app.addHint(app.diagnose(err));
-                app.showDiagnostics(hint);
-                n = numel(app.Diagnostics);
-                if isempty(app.Model)
-                    keep = "No model yet.";
-                else
-                    keep = "The last good model is kept.";
-                end
-                app.setStatus(sprintf("%d problem(s). %s", n, keep));
-                ok = false;
-                return
-            end
-            before = app.Source;
-            app.Model = m;
-            app.Source = m.Source;
-            app.emptyOtherTabs(app.Tab, before);
-            app.Diagnostics = warningsOf(m);
-            app.showDiagnostics();
-            status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
-                numel(m.Variables), join(m.Variables, ", "), ...
-                numel(m.Parameters)));
-            open = m.Variables(isnan(m.Init));
-            if ~isempty(open)
-                status = status + " No initial value yet for " + join(open, ", ") + ".";
-            end
-            if ~isempty(app.Diagnostics)
-                status = status + sprintf(" %d warning(s), see the list.", ...
-                    numel(app.Diagnostics));
-            end
-            typed = app.Typed;
-            if app.Tab == "Equations" && ~isempty(typed.names)
-                status = status + " Initial values from the Equations box: " ...
-                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
-            end
-            app.setStatus(status);
-            app.shareModel(m);
-            ok = true;
+            ok = app.checkTab(false);
         end
 
         function openFile(app, file, options)
@@ -280,17 +237,20 @@ classdef ModelEditor < handle
             arguments
                 app (1,1) phasecont.app.ModelEditor
                 file (1,1) string
-                options.Init double = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Init = zeros(0, 1)
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
+            problem = "";
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                init = phasecont.internal.initVector(options.Init);
                 [text, opts, skipped] = phasecont.internal.importRequest(file, ...
-                    options.Init(:), options.Params, options.StateNames(:), "");
+                    init(:), options.Params, options.StateNames(:), "");
                 ode = phasecont.internal.importText("matlab", text, opts, skipped);
             elseif any(ext == [".ode" ".xml" ".sbml"])
                 if given
@@ -303,15 +263,17 @@ classdef ModelEditor < handle
                         error("phasecont:import:file", ...
                             "Cannot open the file %s.", file);
                     end
-                    ode = phasecont.internal.readText(file, KeepBom=true);
+                    [ode, problem] = phasecont.internal.readModel(file);
+                    if problem == "utf16"
+                        error("phasecont:engine:badArg", ...
+                            "%s is UTF-16 text. Save it as UTF-8 and open it again.", file);
+                    end
                 else
                     ode = phasecont.internal.importText("sbml", ...
                         phasecont.internal.readSbml(file));
                 end
             else
-                error("phasecont:model:badOption", ...
-                    "Cannot read a %s file. The extensions are .ode, .xml, " + ...
-                    ".sbml and .m.", ext);
+                phasecont.internal.refuseExtension(file, ext);
             end
             app.SourceName = string(stem) + ".ode";
             app.setSource(ode);
@@ -319,7 +281,10 @@ classdef ModelEditor < handle
             % Another file is another model: the plane does not keep what
             % it showed for the one before.
             app.Fresh = true;
-            app.check();
+            if app.check() && problem == "notUtf8"
+                app.setStatus(app.Status + " Warning: the file is not valid UTF-8; " ...
+                    + "the bytes that do not fit were replaced.");
+            end
         end
 
         function saveOde(app, file)
@@ -420,6 +385,97 @@ classdef ModelEditor < handle
     end
 
     methods (Access = private)
+        function ok = checkTab(app, byUser)
+            % check, and, when BYUSER, a question before the branches of a
+            % diagram that are in no saved session go with the old model.
+            try
+                app.Typed.names = strings(0, 1);
+                app.Typed.values = zeros(0, 1);
+                app.Appended = [Inf 0 0];
+                m = app.build();
+            catch err
+                if ~startsWith(string(err.identifier), "phasecont:")
+                    rethrow(err);
+                end
+                [app.Diagnostics, hint] = app.addHint(app.nameBox(app.diagnose(err)));
+                app.showDiagnostics(hint);
+                n = numel(app.Diagnostics);
+                if isempty(app.Model)
+                    keep = "No model yet.";
+                else
+                    keep = "The last good model is kept.";
+                end
+                app.setStatus(sprintf("%d problem(s). %s", n, keep));
+                ok = false;
+                return
+            end
+            shared = true;
+            if byUser && app.holdsUnsaved()
+                now = app.Studio.Model;
+                if now.Source == m.Source
+                    % The same text is the same model: nothing to replace.
+                    m = now;
+                    shared = false;
+                elseif ~app.mayReplace()
+                    app.Diagnostics = struct("Line", NaN, "Column", NaN, ...
+                        "Message", "Not in use yet: the diagram holds unsaved " ...
+                        + "branches. Save the session, then press Check.", "Id", "");
+                    app.showDiagnostics();
+                    app.setStatus("The last good model is kept.");
+                    ok = false;
+                    return
+                end
+            end
+            % A check of the .ode text starts a variable without an init
+            % line at 0: say so for one that had no value before.
+            zeroed = strings(1, 0);
+            if app.Tab == "Source" && ~isempty(app.Model)
+                zeroed = app.Model.Variables(isnan(app.Model.Init));
+                zeroed = zeroed(ismember(zeroed, m.Variables(~isnan(m.Init))));
+            end
+            before = app.Source;
+            app.Model = m;
+            app.Source = m.Source;
+            app.emptyOtherTabs(app.Tab, before);
+            if app.Tab ~= "Source"
+                % The Source tab follows the model, so a Check there keeps it.
+                app.setSource(m.Source);
+                [~, stem] = fileparts(m.File);
+                app.SourceName = stem + ".ode";
+            end
+            app.Diagnostics = warningsOf(m);
+            app.showDiagnostics();
+            status = string(sprintf("OK: %d variable(s) (%s), %d parameter(s).", ...
+                numel(m.Variables), join(m.Variables, ", "), ...
+                numel(m.Parameters)));
+            open = m.Variables(isnan(m.Init));
+            if ~isempty(open)
+                status = status + " No initial value yet for " + join(open, ", ") + ".";
+            end
+            if ~isempty(app.Diagnostics)
+                status = status + sprintf(" %d warning(s), see the list.", ...
+                    numel(app.Diagnostics));
+            end
+            if ~isempty(zeroed)
+                status = status + " " + join(zeroed, ", ") ...
+                    + " had no initial value and now start at 0.";
+            end
+            typed = app.Typed;
+            if app.Tab == "Equations" && ~isempty(typed.names)
+                status = status + " Initial values from the Equations box: " ...
+                    + strjoin(typed.names + " = " + compose("%g", typed.values), ", ") + ".";
+            end
+            if app.Tab == "Equations"
+                status = status + constantNote(app.lines(app.Ui.Eq), m.Variables);
+            end
+            status = status + caseNote(app.formulaNames(), [m.Variables m.Parameters]);
+            app.setStatus(status);
+            if shared
+                app.shareModel(m);
+            end
+            ok = true;
+        end
+
         function m = build(app)
             % The model of the tab that is showing. Each tab goes through
             % the public builders, so it gets their checks.
@@ -434,6 +490,7 @@ classdef ModelEditor < handle
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
                     [eq, typed] = liftInitialValues( ...
                         phasecont.internal.plainEquations(eq));
+                    app.BoxNames = string(fieldnames(ini));
                     ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
                     app.Appended = appendedLines(eq, par, ini);
@@ -474,6 +531,27 @@ classdef ModelEditor < handle
                     end
                     m = phasecont.Model.fromSource(text, Name = app.SourceName);
             end
+        end
+
+        function names = formulaNames(app)
+            % The names typed in the formulas of the tab that shows, as they
+            % are spelled, in the order they appear.
+            text = strings(0, 1);
+            if app.Tab == "Equations"
+                text = [app.lines(app.Ui.Eq); app.lines(app.Ui.Par)];
+                text = regexprep(text, '[%#].*$', '');
+            elseif app.Tab == "Table"
+                for key = ["States" "Params" "Aux"]
+                    data = app.Ui.(key).Data;
+                    for r = 1:size(data, 1)
+                        cells = data(r, 1:min(2, size(data, 2)));
+                        cells = cells(cellfun(@ischar, cells));
+                        text(end+1, 1) = strjoin(string(cells), " "); %#ok<AGROW>
+                    end
+                end
+            end
+            names = regexp(strjoin(text, newline), '(?<![A-Za-z0-9_.])[A-Za-z_]\w*', "match");
+            names = unique(reshape(string(names), 1, []), "stable");
         end
 
         function lines = lines(~, area)
@@ -517,6 +595,32 @@ classdef ModelEditor < handle
             end
         end
 
+        function d = nameBox(app, d)
+            % An initial value for no variable: name the box it stands in.
+            if app.Tab ~= "Equations"
+                return
+            end
+            for k = 1:numel(d)
+                tok = regexp(d(k).Message, ...
+                    '^No variable has the name (.*)\. The variables of the model are (.*)\.$', ...
+                    "tokens", "once");
+                if d(k).Id ~= "phasecont:model:unknownInit" || isempty(tok)
+                    continue
+                end
+                extra = split(string(tok{1}), ", ").';
+                inBox = extra(ismember(extra, app.BoxNames));
+                if ~isempty(inBox)
+                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
+                        + ", but the variables are " + string(tok{2}) ...
+                        + ". Change or empty that box.";
+                else
+                    d(k).Message = "The Equations box gives an initial value for " ...
+                        + strjoin(extra, ", ") + ", but the variables are " ...
+                        + string(tok{2}) + ". Change or delete that line.";
+                end
+            end
+        end
+
         function [d, hint] = addHint(app, d)
             % What to do about an undeclared name, put after the engine's
             % message. HINT is that text, or "". The .ode source tab has
@@ -530,7 +634,24 @@ classdef ModelEditor < handle
                     "tokens", "once");
                 other = "";
                 if app.Tab == "Equations"
-                    other = spellingHint(app.lines(app.Ui.Eq), d(k));
+                    % mu x: the engine says to delete the blank, which
+                    % makes one name of two.
+                    joined = regexp(d(k).Message, ...
+                        '^XPPAUT deletes this blank and joins `(\w+)` and `(\w+)` into one word', ...
+                        "tokens", "once");
+                    if ~isempty(joined) && ~twoEquations(app.lines(app.Ui.Eq), d(k))
+                        hint = blankHint(joined{1}, joined{2});
+                        d(k).Message = "A blank between `" + joined{1} + "` and `" ...
+                            + joined{2} + "` is no product. " + hint;
+                        continue
+                    end
+                    if ~isempty(joined)
+                        hint = "Put each equation on a line of its own.";
+                        d(k).Message = hint;
+                        continue
+                    end
+                    other = spellingHint(app.lines(app.Ui.Eq), d(k), ...
+                        app.lines(app.Ui.Par));
                 end
                 if other ~= ""
                     hint = other;
@@ -602,14 +723,14 @@ classdef ModelEditor < handle
             if ~keep
                 rows = {"fit"};
             end
-            ui.TableGrid.RowHeight(4) = rows;
+            ui.TableGrid.RowHeight(7) = rows;
         end
 
         function hideTableNote(app)
             % A row is there to type into or filled: the Table tab is not
             % empty any more.
             app.Ui.TableNote.Visible = "off";
-            app.Ui.TableGrid.RowHeight(4) = {0};
+            app.Ui.TableGrid.RowHeight(7) = {0};
         end
 
         function showDiagnostics(app, hint)
@@ -761,39 +882,49 @@ classdef ModelEditor < handle
                 ValueChangedFcn = @(~, ~) app.onTextEdited());
             place(ui.Ini, 4, 2);
 
-            t = uigridlayout(ui.Tabs.Table, [4 3]);
-            t.ColumnWidth = {"1.6x", "1x", "1x"};
-            t.RowHeight = {18, "1x", 24, 0};
-            t.RowSpacing = 2;
-            t.Padding = [4 4 4 4];
+            % The three tables one above the other: side by side, a narrow
+            % model column hides the value columns and cuts the buttons.
+            t = uigridlayout(ui.Tabs.Table, [7 1]);
+            t.ColumnWidth = {"1x"};
+            % No gaps: in the smallest window each table keeps its header
+            % and a row, also before a model is there.
+            t.RowHeight = {20, "1x", 20, "1x", 20, "1x", 0};
+            t.RowSpacing = 0;
+            t.Padding = [4 0 4 0];
+            % The widths are shares of the table, so a long right-hand side
+            % does not push a column out of sight.
             defs = {"States", "States", ...
-                    {'Name', 'Rhs', 'Init'}, {'char', 'char', 'numeric'}; ...
+                    {'Name', 'Rhs', 'Init'}, {'char', 'char', 'numeric'}, ...
+                    {'1x', '2x', '1x'}; ...
                 "Params", "Parameters", ...
-                    {'Name', 'Value'}, {'char', 'numeric'}; ...
+                    {'Name', 'Value'}, {'char', 'numeric'}, {'1x', '1x'}; ...
                 "Aux", "Aux", ...
-                    {'Name', 'Expr'}, {'char', 'char'}};
+                    {'Name', 'Expr'}, {'char', 'char'}, {'1x', '2x'}};
             for k = 1:3
                 key = defs{k, 1};
-                place(uilabel(t, Text = defs{k, 2}), 1, k);
-                ui.(key) = uitable(t, ColumnName = defs{k, 3}, ...
-                    ColumnFormat = defs{k, 4}, ...
-                    ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
-                    Data = cell(0, numel(defs{k, 3})), ...
-                    CellSelectionCallback = @(~, ev) app.onSelect(key, ev));
-                ui.(key).Tag = char("pc-editor-" + lower(key));
-                place(ui.(key), 2, k);
-                b = uigridlayout(t, [1 2]);
+                b = uigridlayout(t, [1 3]);
+                b.ColumnWidth = {"1x", 70, 80};
                 b.Padding = [0 0 0 0];
-                place(b, 3, k);
+                b.ColumnSpacing = 4;
+                place(b, 2*k - 1, 1);
+                uilabel(b, Text = defs{k, 2});
                 uibutton(b, Text = "Add row", ...
                     ButtonPushedFcn = @(~, ~) app.onAddRow(key));
                 uibutton(b, Text = "Delete row", ...
                     ButtonPushedFcn = @(~, ~) app.onDeleteRow(key));
+                ui.(key) = uitable(t, ColumnName = defs{k, 3}, ...
+                    ColumnFormat = defs{k, 4}, ColumnWidth = defs{k, 5}, ...
+                    ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
+                    Data = cell(0, numel(defs{k, 3})), ...
+                    CellSelectionCallback = @(~, ev) app.onSelect(key, ev), ...
+                    CellEditCallback = @(~, ~) app.onTableEdit());
+                ui.(key).Tag = char("pc-editor-" + lower(key));
+                place(ui.(key), 2*k, 1);
             end
 
             ui.TableNote = uilabel(t, Text = "", Tag = "pc-editor-table-note", ...
                 WordWrap = "on", Visible = "off");
-            place(ui.TableNote, 4, [1 3]);
+            place(ui.TableNote, 7, 1);
             ui.TableGrid = t;
 
             s = uigridlayout(ui.Tabs.Source, [1 1]);
@@ -888,11 +1019,33 @@ classdef ModelEditor < handle
         end
 
         function onTextEdited(app)
-            app.guard(@() app.check());
+            app.guard(@() app.checkTab(true));
         end
 
         function onCheck(app)
-            app.guard(@() app.check());
+            app.guard(@() app.checkTab(true));
+        end
+
+        function tf = holdsUnsaved(app)
+            % True when the window shows a model whose diagram has branches
+            % that are in no saved session. A hidden window is never asked.
+            tf = false;
+            st = app.Studio;
+            if isempty(st) || ~isvalid(st) || ~logical(st.Figure.Visible)
+                return
+            end
+            r = st.Runner;
+            tf = ~isempty(r) && isvalid(r) && r.unsaved() && ~isempty(st.Model);
+        end
+
+        function tf = mayReplace(app)
+            % False when the user keeps the unsaved branches.
+            tf = true;
+            st = app.Studio;
+            if ~isempty(st) && isvalid(st)
+                tf = st.mayDiscard("The diagram has branches that are not in a saved " ...
+                    + "session. Use the changed model and discard them?");
+            end
         end
 
         function onSelect(app, key, ev)
@@ -928,6 +1081,12 @@ classdef ModelEditor < handle
             data(rows, :) = [];
             app.Ui.(key).Data = data;
             app.Selected.(key) = [];
+            app.onTableEdit();
+        end
+
+        function onTableEdit(app)
+            % The tables apply on Check only; say so.
+            app.setStatus("Not applied yet: click Check.");
         end
 
         function onOpen(app)
@@ -937,7 +1096,18 @@ classdef ModelEditor < handle
             if isequal(f, 0)
                 return
             end
-            file = string(fullfile(d, f));
+            app.openAsked(string(fullfile(d, f)));
+        end
+    end
+
+    methods (Hidden)
+        function openAsked(app, file)
+            % openAsked(app, FILE) is what the Open button does with the file
+            % that was chosen: it asks first when unsaved branches would go,
+            % then reads FILE.
+            if ~app.mayReplace() || ~isvalid(app)
+                return
+            end
             [~, ~, ext] = fileparts(file);
             if lower(string(ext)) ~= ".m"
                 app.guard(@() app.openFile(file));
@@ -954,7 +1124,9 @@ classdef ModelEditor < handle
             end
             app.guard(@() app.openMatlabFile(file, answer));
         end
+    end
 
+    methods (Access = private)
         function openMatlabFile(app, file, answer)
             init = str2double(splitWords(answer{1}));
             if any(~isfinite(init))
@@ -967,6 +1139,12 @@ classdef ModelEditor < handle
         end
 
         function onPhasePlane(app)
+            if isempty(app.Model) && ~isempty(app.Diagnostics)
+                % Check has run and failed: keep saying so.
+                app.setStatus(sprintf("%d problem(s). No model yet. Correct " ...
+                    + "them, then click Check.", numel(app.Diagnostics)));
+                return
+            end
             app.guard(@() app.openPhasePlane());
         end
 
@@ -1088,7 +1266,7 @@ for k = 1:numel(typed.names)
 end
 end
 
-function hint = spellingHint(lines, d)
+function hint = spellingHint(lines, d, par)
 % What to type instead of a spelling that the .ode form does not have and that
 % has no single meaning, for the diagnostic D of the Equations tab; else "".
 hint = "";
@@ -1096,9 +1274,64 @@ line = "";
 if d.Line >= 1 && d.Line <= numel(lines)
     line = lines(d.Line);
 end
+if twoEquations(lines, d)
+    hint = "Put each equation on a line of its own.";
+    return
+end
 second = regexp(line, '^\s*([A-Za-z_]\w*)''''', "tokens", "once");
 state = regexp(d.Message, '^`(\w+)` is a state, not a function$', "tokens", "once");
 undeclared = regexp(d.Message, '^`(\w+)` is not declared$', "tokens", "once");
+twice = regexp(d.Message, '^`(\w+)` is declared twice; it is already a state$', "tokens", "once");
+declared = regexp(d.Message, '^`(\w+)` is declared twice', "tokens", "once");
+if ~isempty(declared)
+    names = regexp(strjoin(regexprep([lines; par], '[%#].*$', ''), newline), ...
+        "(?<![A-Za-z0-9_])" + declared{1} + "(?![A-Za-z0-9_])", "match", "ignorecase");
+    if numel(unique(string(names))) > 1
+        hint = "Names are not case sensitive: " ...
+            + strjoin(unique(string(names), "stable"), " and ") + " are one name.";
+        return
+    end
+end
+derivative = regexp(line, '^\s*d\^?2([A-Za-z_]\w*)\s*/\s*dt\^?2', "tokens", "once");
+constant = regexp(d.Message, '^`(\w+)` is a parameter, not a function$', "tokens", "once");
+called = regexp(d.Message, '^function `(\w+)` is not declared$', "tokens", "once");
+if ~isempty(called) && any(called{1} == ["arctan" "arcsin" "arccos"])
+    hint = "Write a" + extractAfter(string(called{1}), "arc") + "(...).";
+    return
+end
+if ~isempty(derivative)
+    hint = "Write a second derivative as two equations: " + derivative{1} ...
+        + "' = v and v' = ...";
+    return
+end
+if contains(d.Message, "`|`")
+    hint = "For an absolute value write abs(x).";
+    return
+end
+if ~isempty(regexp(line, '^\s*with\s+[A-Za-z_]\w*\s*=', "once"))
+    hint = "Write the value in the Parameters box, without the word with.";
+    return
+end
+if ~isempty(twice)
+    value = regexp(line, "^\s*" + twice{1} + "\s*=\s*([-+]?[\d.]+([eE][-+]?\d+)?)\s*;?\s*$", ...
+        "tokens", "once");
+    if ~isempty(value)
+        hint = "For an initial value write " + twice{1} + "(0) = " + value{1} + ".";
+        return
+    end
+end
+if ~isempty(state) || ~isempty(constant) || ~isempty(called)
+    hint = productHint(line, [state constant called], isempty(called));
+    if hint ~= ""
+        return
+    end
+end
+if ~isempty(undeclared)
+    hint = undeclaredHint(lines, line, string(undeclared(1)), par);
+    if hint ~= ""
+        return
+    end
+end
 if ~isempty(second)
     name = second(1);
     hint = "Write a second derivative as two equations: " + name ...
@@ -1113,9 +1346,11 @@ elseif ~isempty(state)
             + ", tau), with tau the delay.";
     end
 elseif ~isempty(undeclared) && any(~cellfun(@isempty, regexpi(cellstr(lines), ...
-        '^\s*' + string(undeclared(1)) + 'dot\s*=', "once")))
+        '^\s*' + string(undeclared(1)) + '_?dot\s*=', "once")))
     name = string(undeclared(1));
-    hint = "`" + name + "dot = ...` names a quantity of its own. For the " ...
+    word = regexpi(strjoin(lines, newline), ...
+        "(?<![A-Za-z0-9_])" + name + "_?dot(?=\s*=)", "match", "once");
+    hint = "`" + word + " = ...` names a quantity of its own. For the " ...
         + "derivative of " + name + " write " + name + "' = ... (or d" + name ...
         + "/dt = ...).";
 elseif contains(d.Message, "unexpected character")
@@ -1123,9 +1358,157 @@ elseif contains(d.Message, "unexpected character")
         hint = "Write a power with ^, such as x^2.";
     elseif contains(line, [string(char(8216)) string(char(8217)) string(char(8242))])
         hint = "Type the straight apostrophe ' for a derivative, such as x' = ...";
+    elseif contains(line, string(char((8208:8213).')))
+        hint = "That is a dash, not a minus: type a plain -.";
+    elseif contains(line, string(char([160 8192:8203 8239 65279].')))
+        hint = "An invisible or non-breaking space came with the paste: delete " ...
+            + "it and type a plain blank.";
+    elseif contains(line, string(char([8727 8901].')))
+        hint = "To multiply type * for times.";
+    elseif any(isstrprop(char(line), 'alpha') & char(line) > 127)
+        hint = "A name takes only a to z, digits and _: spell a Greek " ...
+            + "letter, as in alpha.";
     else
         hint = "Write the equation with plain characters: letters, digits, " ...
             + "+ - * / ^ and ( ).";
+    end
+end
+end
+
+function tf = twoEquations(lines, d)
+% True when the line of the diagnostic D holds two equations, x' = ... y' = ...
+tf = false;
+if d.Line >= 1 && d.Line <= numel(lines)
+    left = "([A-Za-z_]\w*'|d[A-Za-z_]\w*\s*/\s*dt)\s*=";
+    tf = ~isempty(regexp(regexprep(lines(d.Line), '#.*$', ''), ...
+        "^\s*" + left + ".*?[\s,;]" + left, "once"));
+end
+end
+
+function hint = blankHint(first, second)
+% What to do about the blank between the words FIRST and SECOND.
+if strcmpi(second, "if") || strcmpi(first, "if")
+    hint = "Write a condition as if(x>0)then(a)else(b).";
+elseif any(strcmpi(["then" "else" "and" "or" "not" "for" "when" "where" "with"], second))
+    hint = "Remove the word " + second + ".";
+else
+    hint = "To multiply write " + first + "*" + second + ".";
+end
+end
+
+function hint = productHint(line, name, declared)
+% r(1 - r^2) is meant as a product: what to write in place of NAME(...) on
+% LINE; "" when the argument is a time or a plain number, as in x(t - 1) and
+% x(1). A name that is not declared is a product only when the argument holds
+% an operator, as in a(1 - x).
+name = string(name);
+hint = "";
+[at, from] = regexp(line, "(?<![A-Za-z0-9_])" + name + "\s*\(", "start", "end", "once");
+if isempty(at)
+    return
+end
+text = char(line);
+depth = 1;
+last = from;
+while depth > 0 && last < numel(text)
+    last = last + 1;
+    depth = depth + (text(last) == '(') - (text(last) == ')');
+end
+inside = strtrim(string(text(from+1:last-1)));
+if ~isempty(regexp(inside, '^(t(\s*[-+].*)?|[-+]?[\d.]+([eE][-+]?\d+)?)$', "once"))
+    return
+end
+if ~declared && isempty(regexp(inside, '[-+*/^]', "once"))
+    return
+end
+if declared
+    hint = "To multiply write " + name + "*(...). " + name + " alone is its value now.";
+else
+    % heaviside(x - 1) is a function that is not there, a(1 - x) a product.
+    hint = "If you mean a product, write " + name + "*(...).";
+end
+end
+
+function hint = undeclaredHint(lines, line, name, par)
+% A hint for a name that is not declared because of how LINE is written; "".
+% PAR holds the lines of the Parameters box.
+hint = "";
+if name == "e" && ~isempty(regexp(line, '(?<![A-Za-z0-9_])e\s*(\^|\*\*)', "once"))
+    hint = "For e to a power write exp(...), such as exp(-x).";
+    return
+end
+if ~isempty(regexp(line, "[,;]\s*(d\s*)?" + name + "(\s*'|\s*/\s*dt)\s*=", "once"))
+    hint = "Put each equation on a line of its own.";
+    return
+end
+% rx with the parameter r and the variable x is meant as r*x.
+params = regexp(strjoin(regexprep(par, '[%#].*$', ''), newline), ...
+    '[A-Za-z_]\w*(?=\s*=)', "match");
+states = strings(1, 0);
+for k = 1:numel(lines)
+    % One line at a time, and no group inside a group, whose text regexp
+    % does not return.
+    tok = regexp(lines(k), "^\s*([A-Za-z_]\w*)'\s*=|^\s*d([A-Za-z_]\w*)\s*/\s*dt\s*=", ...
+        "tokens", "once");
+    states = [states reshape(string(tok), 1, [])]; %#ok<AGROW>
+end
+for k = 1:strlength(name) - 1
+    first = extractBefore(name, k + 1);
+    rest = extractAfter(name, k);
+    if any(strcmpi(params, first)) && any(strcmpi([states(:); params(:)], rest))
+        hint = "To multiply write " + first + "*" + rest + ".";
+        return
+    end
+end
+end
+
+function note = constantNote(lines, variables)
+% A line a = 1 on the Equations tab makes a fixed quantity, as in a .ode
+% file: no slider and no diagram. x0 = 1 is no initial value. Say both.
+note = "";
+fixed = strings(1, 0);
+% Without % comments and a ; at the end of a line, as the build reads them.
+lines = phasecont.internal.plainEquations(lines);
+code = regexprep(reshape(lines, 1, []), '#.*$', '');
+for line = reshape(string(lines), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, ...
+        '^\s*([A-Za-z_]\w*)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*;?\s*(?:#.*)?$', ...
+        "tokens", "once");
+    if isempty(tok)
+        continue
+    end
+    name = string(tok{1});
+    of = find(strcmpi(variables + "0", name), 1);
+    % x0 that another line reads is a constant of the model.
+    reads = nnz(~cellfun(@isempty, regexpi(cellstr(code), ...
+        "(?<![A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])", "once")));
+    if isempty(of) || reads > 1
+        fixed(end+1) = name; %#ok<AGROW>
+    else
+        note = note + " For an initial value of " + variables(of) + " write " ...
+            + variables(of) + "(0) = " + string(tok{2}) + ".";
+    end
+end
+if isscalar(fixed)
+    note = note + " " + fixed + " is a fixed constant; put it in Parameters to get a slider.";
+elseif ~isempty(fixed)
+    note = note + " " + strjoin(fixed, ", ") ...
+        + " are fixed constants; put them in Parameters to get sliders.";
+end
+end
+
+function note = caseNote(names, declared)
+% Names ignore case, so R in a formula is the variable r: say so when a name
+% of the model is spelled in two ways.
+note = "";
+for name = reshape(declared, 1, [])
+    spelled = names(strcmpi(names, name));
+    if numel(spelled) > 1
+        note = note + " " + strjoin(spelled, " and ") ...
+            + " are the same name (case is ignored).";
     end
 end
 end

@@ -33,7 +33,14 @@ at = find(isDone, 1);
 if isempty(at)
     at = numel(lines) + 1;
 end
-text = join([lines(1:at-1); par; ini; lines(at:end)], newline) + newline;
+whole = [lines(1:at-1); par; ini; lines(at:end)];
+if isempty(whole)
+    % join of an empty list is a missing value; an empty text reaches the
+    % engine, which says that the model has no equation.
+    text = string(newline);
+else
+    text = join(whole, newline) + newline;
+end
 end
 
 function out = declarations(keyword, s, label)

@@ -64,7 +64,7 @@ while ~isempty(queue)
             phasecont.internal.displayError("phasecont:import:tooLarge", ...
                 "The function files add up to more than 4 MiB.");
         end
-        body = string(fileread(file, "Encoding", "UTF-8"));
+        body = phasecont.internal.readText(file);
         if ~startsWith(strtrim(firstCodeLine(body)), "function")
             continue % a script
         end

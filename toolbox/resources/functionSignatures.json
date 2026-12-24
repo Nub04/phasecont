@@ -1,0 +1,326 @@
+{
+  "_schemaVersion": "1.0.0",
+  "phasecont.Branch.plot": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
+  "phasecont.Branch.classify": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "Tol", "kind": "namevalue"}
+  ]},
+  "phasecont.Branch.tdplot": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "Tol", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
+  "phasecont.closedOrbitChecks": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "Region", "kind": "namevalue"},
+    {"name": "Grid", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "Gradient", "kind": "namevalue"},
+    {"name": "Lyapunov", "kind": "namevalue"},
+    {"name": "Dulac", "kind": "namevalue"},
+    {"name": "Trapping", "kind": "namevalue"},
+    {"name": "Tol", "kind": "namevalue"}
+  ]},
+  "phasecont.cobweb": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x0", "kind": "required"},
+    {"name": "N", "kind": "required"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
+  "phasecont.continuationBatch": {"inputs": [
+    {"name": "jobs", "kind": "required"},
+    {"name": "MaxConcurrent", "kind": "namevalue"}
+  ]},
+  "phasecont.continuation": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "start", "kind": "required"},
+    {"name": "Type", "kind": "namevalue", "type": "choices={'EP','LP','H','LC','LPC','PD','NS','HOM'}"},
+    {"name": "Free", "kind": "namevalue", "type": "choices=cellstr(m.Parameters)"},
+    {"name": "NTST", "kind": "namevalue"},
+    {"name": "NCOL", "kind": "namevalue"},
+    {"name": "Index", "kind": "namevalue"},
+    {"name": "MaxSteps", "kind": "namevalue"},
+    {"name": "Direction", "kind": "namevalue", "type": "choices={1,-1}"},
+    {"name": "Bounds", "kind": "namevalue"},
+    {"name": "H0", "kind": "namevalue"},
+    {"name": "Hmin", "kind": "namevalue"},
+    {"name": "Hmax", "kind": "namevalue"},
+    {"name": "TolX", "kind": "namevalue"},
+    {"name": "TolF", "kind": "namevalue"},
+    {"name": "MaxNewton", "kind": "namevalue"},
+    {"name": "Detect", "kind": "namevalue"},
+    {"name": "Switch", "kind": "namevalue"},
+    {"name": "SwitchDirection", "kind": "namevalue"},
+    {"name": "Plot", "kind": "namevalue", "type": "logical"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "InclinationFlips", "kind": "namevalue"},
+    {"name": "MeshAdapt", "kind": "namevalue"},
+    {"name": "Period", "kind": "namevalue"},
+    {"name": "Roots", "kind": "namevalue"},
+    {"name": "Omega", "kind": "namevalue"},
+    {"name": "Lyapunov", "kind": "namevalue"},
+    {"name": "Coefficients", "kind": "namevalue"},
+    {"name": "Eps", "kind": "namevalue"},
+    {"name": "Floquet", "kind": "namevalue"},
+    {"name": "Iterate", "kind": "namevalue"}
+  ]},
+  "phasecont.ensemble": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x0", "kind": "required"},
+    {"name": "p", "kind": "required"},
+    {"name": "tspan", "kind": "required"},
+    {"name": "Backend", "kind": "namevalue", "type": "choices={'auto','cpu','cuda','opencl','metal'}"},
+    {"name": "Device", "kind": "namevalue"},
+    {"name": "Precision", "kind": "namevalue", "type": "choices={'double','single'}"},
+    {"name": "Dt", "kind": "namevalue"},
+    {"name": "Rtol", "kind": "namevalue"},
+    {"name": "Atol", "kind": "namevalue"},
+    {"name": "Hmax", "kind": "namevalue"},
+    {"name": "MaxSteps", "kind": "namevalue"},
+    {"name": "Bounds", "kind": "namevalue"},
+    {"name": "FastMath", "kind": "namevalue", "type": "logical"},
+    {"name": "StackLayout", "kind": "namevalue"}
+  ]},
+  "phasecont.equilibria": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "X0", "kind": "required"},
+    {"name": "Window", "kind": "namevalue"},
+    {"name": "Variables", "kind": "namevalue"},
+    {"name": "At", "kind": "namevalue"},
+    {"name": "Grid", "kind": "namevalue"},
+    {"name": "MergeTol", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "MaxIter", "kind": "namevalue"},
+    {"name": "Tol", "kind": "namevalue"},
+    {"name": "Iterate", "kind": "namevalue"}
+  ]},
+  "phasecont.equilibrium": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x0", "kind": "required"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "MaxIter", "kind": "namevalue"},
+    {"name": "Tol", "kind": "namevalue"},
+    {"name": "Iterate", "kind": "namevalue"}
+  ]},
+  "phasecont.fit": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x0", "kind": "required"},
+    {"name": "P", "kind": "required"},
+    {"name": "t", "kind": "required"},
+    {"name": "Y", "kind": "required"},
+    {"name": "Fit", "kind": "namevalue"},
+    {"name": "Observe", "kind": "namevalue"},
+    {"name": "T0", "kind": "namevalue"},
+    {"name": "Dt", "kind": "namevalue"},
+    {"name": "Rtol", "kind": "namevalue"},
+    {"name": "Atol", "kind": "namevalue"},
+    {"name": "FdStep", "kind": "namevalue"},
+    {"name": "FdScale", "kind": "namevalue"},
+    {"name": "Tau", "kind": "namevalue"},
+    {"name": "GradTol", "kind": "namevalue"},
+    {"name": "StepTol", "kind": "namevalue"},
+    {"name": "MaxIter", "kind": "namevalue"},
+    {"name": "MaxSteps", "kind": "namevalue"},
+    {"name": "Starts", "kind": "namevalue"}
+  ]},
+  "phasecont.gpuSelfTest": {"inputs": [
+    {"name": "Backend", "kind": "namevalue", "type": "choices={'auto','cpu','cuda','opencl','metal'}"},
+    {"name": "Device", "kind": "namevalue"},
+    {"name": "Precision", "kind": "namevalue", "type": "choices={'double','single'}"}
+  ]},
+  "phasecont.Model": {"inputs": [
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Model.fromSource": {"inputs": [
+    {"name": "text", "kind": "required"},
+    {"name": "Name", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Model.fromEquations": {"inputs": [
+    {"name": "text", "kind": "required"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "Init", "kind": "namevalue"},
+    {"name": "Name", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Model.fromTable": {"inputs": [
+    {"name": "States", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "Init", "kind": "namevalue"},
+    {"name": "Aux", "kind": "namevalue"},
+    {"name": "Name", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Model.fromFunction": {"inputs": [
+    {"name": "h", "kind": "required"},
+    {"name": "Init", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "StateNames", "kind": "namevalue"},
+    {"name": "Name", "kind": "namevalue"},
+    {"name": "CapturedAsParams", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Model.fromFile": {"inputs": [
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Init", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "StateNames", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.Point": {"inputs": [
+    {"name": "U", "kind": "namevalue"},
+    {"name": "P", "kind": "namevalue"},
+    {"name": "Eigenvalues", "kind": "namevalue"},
+    {"name": "Label", "kind": "namevalue"},
+    {"name": "Index", "kind": "namevalue"},
+    {"name": "Data", "kind": "namevalue", "type": "choices={'inline','external'}"},
+    {"name": "Model", "kind": "namevalue"},
+    {"name": "Iterate", "kind": "namevalue"}
+  ]},
+  "phasecont.Point.classify": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Point"},
+    {"name": "Tol", "kind": "namevalue"}
+  ]},
+  "phasecont.scanModel": {"inputs": [
+    {"name": "Text", "kind": "namevalue"}
+  ]},
+  "phasecont.Session.save": {"inputs": [
+    {"name": "obj", "kind": "required", "type": "phasecont.Session"},
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Compress", "kind": "namevalue", "type": "logical"}
+  ]},
+  "phasecont.Session.load": {"inputs": [
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.simulate": {"inputs": [
+    {"name": "m", "kind": "required", "type": "phasecont.Model"},
+    {"name": "x0", "kind": "required"},
+    {"name": "tspan", "kind": "required"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "RelTol", "kind": "namevalue"},
+    {"name": "AbsTol", "kind": "namevalue"},
+    {"name": "MaxSteps", "kind": "namevalue"},
+    {"name": "Hmax", "kind": "namevalue"},
+    {"name": "Thin", "kind": "namevalue"}
+  ]},
+  "phasecont.Trajectory.plot": {"inputs": [
+    {"name": "tr", "kind": "required", "type": "phasecont.Trajectory"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Parent", "kind": "namevalue"}
+  ]},
+  "phasecont.ee.inverse": {"inputs": [
+    {"name": "A", "kind": "required"},
+    {"name": "Method", "kind": "namevalue", "type": "choices={'adjugate','gaussjordan'}"},
+    {"name": "Tol", "kind": "namevalue"}
+  ]},
+  "phasecont.ee.jstr": {"inputs": [
+    {"name": "z", "kind": "required"},
+    {"name": "Digits", "kind": "namevalue"}
+  ]},
+  "phasecont.ee.solve": {"inputs": [
+    {"name": "A", "kind": "required"},
+    {"name": "b", "kind": "required"},
+    {"name": "Method", "kind": "namevalue", "type": "choices={'cramer','adjugate','inverse','gaussjordan'}"},
+    {"name": "Tol", "kind": "namevalue"}
+  ]},
+  "phasecont.latex.build": {"inputs": [
+    {"name": "tex", "kind": "required"},
+    {"name": "Files", "kind": "namevalue"},
+    {"name": "Engine", "kind": "namevalue", "type": "choices={'latexmk'}"},
+    {"name": "Executable", "kind": "namevalue"},
+    {"name": "Timeout", "kind": "namevalue"}
+  ]},
+  "phasecont.latex.figureFromBranch": {"inputs": [
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Color", "kind": "namevalue"},
+    {"name": "Title", "kind": "namevalue"}
+  ]},
+  "phasecont.latex.pgfplots": {"inputs": [
+    {"name": "fig", "kind": "required"},
+    {"name": "Digits", "kind": "namevalue"},
+    {"name": "Data", "kind": "namevalue", "type": "choices={'inline','external'}"},
+    {"name": "Basename", "kind": "namevalue"},
+    {"name": "Folder", "kind": "namevalue"},
+    {"name": "Standalone", "kind": "namevalue", "type": "logical"}
+  ]},
+  "phasecont.latex.specialTable": {"inputs": [
+    {"name": "source", "kind": "required"},
+    {"name": "Digits", "kind": "namevalue"},
+    {"name": "Basename", "kind": "namevalue"},
+    {"name": "Folder", "kind": "namevalue"},
+    {"name": "Standalone", "kind": "namevalue", "type": "logical"}
+  ]},
+  "phasecont.session.replay": {"inputs": [
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Tol", "kind": "namevalue"},
+    {"name": "Evaluator", "kind": "namevalue", "type": "choices={'jit','fallback','aot'}"}
+  ]},
+  "phasecont.app.Studio": {"inputs": [
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
+    {"name": "Theme", "kind": "namevalue", "type": "choices={'auto','light','dark'}"},
+    {"name": "Live", "kind": "namevalue", "type": "choices={'Model','Plane','LaTeX'}"},
+    {"name": "Model", "kind": "namevalue"}
+  ]},
+  "phasecont.app.Studio.exportLatex": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.Studio"},
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Branch", "kind": "namevalue"},
+    {"name": "Model", "kind": "namevalue"},
+    {"name": "Digits", "kind": "namevalue"},
+    {"name": "Var", "kind": "namevalue"}
+  ]},
+  "phasecont.app.PhasePlane": {"inputs": [
+    {"name": "source", "kind": "required"},
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
+    {"name": "Coordinates", "kind": "namevalue", "type": "choices={'euclidean','polar','cylindrical','spherical'}"},
+    {"name": "Convention", "kind": "namevalue", "type": "choices={'math','iso'}"},
+    {"name": "Grid", "kind": "namevalue", "type": "choices={'none','polar','cylindrical','spherical'}"}
+  ]},
+  "phasecont.app.ModelEditor": {"inputs": [
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"}
+  ]},
+  "phasecont.app.ModelEditor.setTable": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.ModelEditor"},
+    {"name": "States", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "Aux", "kind": "namevalue"}
+  ]},
+  "phasecont.app.ModelEditor.openFile": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.ModelEditor"},
+    {"name": "file", "kind": "required", "type": "file"},
+    {"name": "Init", "kind": "namevalue"},
+    {"name": "Params", "kind": "namevalue"},
+    {"name": "StateNames", "kind": "namevalue"}
+  ]},
+  "phasecont.app.ModelEditor.openPhasePlane": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.ModelEditor"},
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"}
+  ]},
+  "phasecont.app.LatexStudio": {"inputs": [
+    {"name": "Visible", "kind": "namevalue", "type": "choices={'on','off'}"},
+    {"name": "Executable", "kind": "namevalue"},
+    {"name": "Timeout", "kind": "namevalue"},
+    {"name": "Opener", "kind": "namevalue"}
+  ]},
+  "phasecont.app.LatexStudio.insertFigure": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.LatexStudio"},
+    {"name": "br", "kind": "required", "type": "phasecont.Branch"},
+    {"name": "Var", "kind": "namevalue"},
+    {"name": "Color", "kind": "namevalue"},
+    {"name": "Title", "kind": "namevalue"}
+  ]},
+  "phasecont.app.LatexStudio.insertDiagramFigure": {"inputs": [
+    {"name": "app", "kind": "required", "type": "phasecont.app.LatexStudio"},
+    {"name": "k", "kind": "required"},
+    {"name": "Var", "kind": "namevalue"}
+  ]}
+}

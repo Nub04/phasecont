@@ -124,6 +124,10 @@ if isempty(names)
     return
 end
 for k = 1:numel(names)
+    if ismissing(names(k))
+        error("phasecont:model:badName", ...
+            "%s: row %d has no name. Give it one or delete the row.", label, k);
+    end
     if isempty(regexp(names(k), '^[A-Za-z_][A-Za-z0-9_]*$', 'once'))
         error("phasecont:model:badName", ...
             "%s: ""%s"" is not a valid name; use letters, digits and " + ...

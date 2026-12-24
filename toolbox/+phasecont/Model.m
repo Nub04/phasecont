@@ -75,11 +75,11 @@ classdef Model < handle
     end
 
     properties (Hidden, SetAccess = private)
-        % Only is the only list of the file (SPEC section 2): the names of
-        % the Output columns of a simulation, in order; empty without one.
+        % Only is the only list of the file: the names of the Output
+        % columns of a simulation, in order; empty without one.
         Only (1,:) string = strings(1,0)
         % AuxNames lists the aux quantities in the order of the aux
-        % columns of a run (SPEC section 10).
+        % columns of a run.
         AuxNames (1,:) string = strings(1,0)
     end
 
@@ -103,13 +103,27 @@ classdef Model < handle
                     "The PhaseCont engine (pckern.%s) was not found. " + ...
                     "Reinstall the toolbox.", mexext);
             end
+            problem = "";
             if ismissing(options.Source)
-                full = phasecont.Model.fullPath(file);
+                full = phasecont.internal.absolutePath(file);
                 if ~isfile(full)
+                    problem = "The model file """ + full + """ does not exist.";
+                    if file == ""
+                        problem = "No file name was given. Give the name of an .ode file.";
+                    elseif isfolder(full)
+                        problem = """" + full + """ is a folder, not a model file. " + ...
+                            "Give the name of an .ode file in it.";
+                    end
                     phasecont.internal.displayError("phasecont:model:fileNotFound", "%s", ...
-                        "The model file """ + full + """ does not exist.");
+                        problem);
                 end
-                text = string(fileread(full, Encoding = "UTF-8"));
+                % fileread changes characters above U+FFFF, and with them
+                % the hash of the text.
+                [text, problem] = phasecont.internal.readModel(full);
+                if problem == "utf16"
+                    phasecont.internal.displayError("phasecont:engine:badArg", ...
+                        "%s is UTF-16 text. Save it as UTF-8 and load it again.", full);
+                end
             else
                 full = file;
                 text = options.Source;
@@ -122,7 +136,24 @@ classdef Model < handle
             else
                 obj.Evaluator = options.Evaluator;
             end
-            obj.build();
+            try
+                obj.build();
+            catch err
+                [~, ~, ext] = fileparts(full);
+                if ismissing(options.Source) && err.identifier == "phasecont:engine:model" ...
+                        && any(lower(ext) == [".m" ".xml" ".sbml"])
+                    % The constructor reads every file as .ode text.
+                    error(err.identifier, "%s", err.message + ...
+                        " Use phasecont.Model.fromFile for this file.");
+                end
+                rethrow(err);
+            end
+            if problem == "notUtf8"
+                phasecont.internal.displayWarning("phasecont:model:parseWarning", ...
+                    "%s is not valid UTF-8: the bytes that do not fit were " + ...
+                    "replaced, so the model text differs from the file. Save " + ...
+                    "the file as UTF-8.", full);
+            end
         end
 
         function f = rhs(obj, x, p, t)
@@ -301,11 +332,13 @@ classdef Model < handle
             % complete .ode text.
             arguments
                 text string {mustBeNonmissing}
-                options.Params (1,1) struct = struct()
-                options.Init (1,1) struct = struct()
+                options.Params = struct()
+                options.Init = struct()
                 options.Name (1,1) string = "equations.ode"
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
+            options.Init = phasecont.internal.scalarStruct(options.Init, "Init");
             obj = phasecont.Model.equationsModel(text, options, true);
         end
 
@@ -386,13 +419,15 @@ classdef Model < handle
             % phasecont:import:missingValue.
             arguments
                 h (1,1) function_handle
-                options.Init double = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Init = zeros(0, 1)
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
                 options.Name (1,1) string = "function.ode"
                 options.CapturedAsParams = false
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Init = phasecont.internal.initVector(options.Init);
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             % Indexing drops a zero imaginary part, so test Init as given.
             if ~isreal(options.Init)
                 error("phasecont:model:badValue", ...
@@ -437,16 +472,18 @@ classdef Model < handle
             % with another extension raises phasecont:model:badOption.
             arguments
                 file (1,1) string
-                options.Init double = zeros(0, 1)
-                options.Params (1,1) struct = struct()
+                options.Init = zeros(0, 1)
+                options.Params = struct()
                 options.StateNames string = strings(0, 1)
                 options.Evaluator (1,1) string {mustBeMember(options.Evaluator, ["" "jit" "fallback" "aot"])} = ""
             end
+            options.Params = phasecont.internal.scalarStruct(options.Params, "Params");
             [~, stem, ext] = fileparts(file);
             ext = lower(string(ext));
             given = ~isempty(options.Init) || ~isempty(fieldnames(options.Params)) ...
                 || ~isempty(options.StateNames);
             if ext == ".m"
+                options.Init = phasecont.internal.initVector(options.Init);
                 % Indexing drops a zero imaginary part, so test Init as given.
                 if ~isreal(options.Init)
                     error("phasecont:model:badValue", ...
@@ -469,9 +506,7 @@ classdef Model < handle
                 text = phasecont.internal.readSbml(file);
                 ode = phasecont.internal.importText("sbml", text);
             else
-                phasecont.internal.displayError("phasecont:model:badOption", ...
-                    "Cannot read a %s file. The extensions are .ode, .xml, " + ...
-                    ".sbml and .m.", ext);
+                phasecont.internal.refuseExtension(file, ext);
             end
             obj = phasecont.Model.fromSource(ode, Name = string(stem) + ".ode", ...
                 Evaluator = options.Evaluator);
@@ -634,6 +669,9 @@ classdef Model < handle
         function obj = equationsModel(text, options, needInit)
             % The body of fromEquations and fromEquationsOpen. NEEDINIT false
             % leaves the Init of a state without a value at NaN.
+            if isempty(text)
+                text = "";
+            end
             text = join(text(:), newline);
             lines = splitlines(text);
             if any(~cellfun(@isempty, regexp(cellstr(lines), ...
@@ -679,6 +717,10 @@ classdef Model < handle
                         "Init has names that are not states of the model: %s.", ...
                         join(extra, ", "));
                 end
+                if needInit
+                    % The editor places these lines itself.
+                    phasecont.Model.nameArgument(err, text, source);
+                end
                 rethrow(err);
             end
             if ~needInit
@@ -704,6 +746,49 @@ classdef Model < handle
                     join(extra, ", "));
             end
             obj.forgetInit(missing);
+        end
+
+        function nameArgument(err, text, source)
+            % An error on a par or init line that was added to TEXT is about
+            % Params or Init: raise it with the name of the argument in place
+            % of a line and column that the caller never wrote. Every other
+            % error is left to the caller.
+            if err.identifier ~= "phasecont:engine:model"
+                return
+            end
+            tok = regexp(char(err.message), '^.*?:(\d+):(\d+):\s*(.*)$', ...
+                "tokens", "once");
+            if isempty(tok)
+                return
+            end
+            lines = splitlines(source);
+            row = str2double(tok{1});
+            own = splitlines(text);
+            if own(end) == ""
+                own(end) = [];
+            end
+            done = find(~cellfun(@isempty, regexpi(cellstr(own), ...
+                '^\s*d(one)?\s*(#.*)?$', 'once')), 1);
+            if isempty(done)
+                done = numel(own) + 1;
+            end
+            if row < done || row > numel(lines)
+                return
+            end
+            line = char(lines(row));
+            box = "";
+            if startsWith(line, "par ")
+                box = "Params";
+            elseif startsWith(line, "init ")
+                box = "Init";
+            end
+            [at, names] = regexp(line, '[A-Za-z_]\w*(?==)', "start", "match");
+            if box == "" || isempty(at)
+                return
+            end
+            k = max(1, nnz(at <= str2double(tok{2})));
+            phasecont.internal.displayError("phasecont:engine:model", ...
+                "%s.%s: %s", box, names{k}, tok{3});
         end
 
         function unknownForEditor(extra, variables)
@@ -756,21 +841,6 @@ classdef Model < handle
             phasecont.internal.displayWarning("phasecont:aot:load", ...
                 "AOT library could not be loaded, using the JIT: %s", ...
                 err.message);
-        end
-
-        function full = fullPath(file)
-            % Absolute path: keep an absolute name, resolve others against pwd.
-            f = char(file);
-            if ispc
-                isAbs = ~isempty(regexp(f, '^([A-Za-z]:[\\/]|\\\\)', 'once'));
-            else
-                isAbs = startsWith(f, "/");
-            end
-            if isAbs
-                full = string(file);
-            else
-                full = string(fullfile(pwd, f));
-            end
         end
 
         function names = toNames(v)

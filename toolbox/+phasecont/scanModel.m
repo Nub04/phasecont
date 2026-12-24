@@ -12,9 +12,7 @@ function R = scanModel(source, options)
 %   limits (the engine call allocates the model, the scan reads the @
 %   options the engine recorded and the refusal the engine would give at
 %   compile, and frees the model at once). On a
-%   typical model it takes about as long as loading it: a median of 9.5
-%   ms, against 6.6 ms for phasecont.Model, over 104 typical models on the
-%   development machine.
+%   typical model it takes about as long as loading it.
 %
 %   R is a struct with the fields
 %     Source    the file name, or "text"
@@ -36,7 +34,10 @@ function R = scanModel(source, options)
 %                      anywhere but the first character) that is not on a
 %                      plain comment line. One finding: the count, the
 %                      distinct code points and the first line
-%     SCAN004 info     count of other non-ASCII characters
+%     SCAN004 info     count of other non-ASCII characters. For a file that
+%                      is not valid UTF-8 the row also says so: the bytes
+%                      that do not fit are replaced, the model loads and
+%                      phasecont.Model warns
 %     SCAN005 info     a line of more than 1000 characters
 %     SCAN006 warning  #include line; the MATLAB front end refuses includes
 %     SCAN007 warning  @ option dll_lib or dll_fun (recorded, not acted on),
@@ -52,7 +53,7 @@ function R = scanModel(source, options)
 %                      out of its list of 1000
 %     SCAN010 refused  the engine refused the model: a parse error, a limit
 %                      (lines, tokens, tables, table points, inlining work),
-%                      text over 16 MiB, text that is not UTF-8 or an internal
+%                      text over 16 MiB, a UTF-16 file or an internal
 %                      error. The row gives the first error, or the error of
 %                      the line or token limit when there is one
 %     SCAN011 warning  more than 1000 states
@@ -72,9 +73,7 @@ function R = scanModel(source, options)
 %   refusal for the model itself at compile (SCAN013). It says nothing about
 %   the evaluator: the fallback evaluator can still refuse a model whose
 %   expanded work is over its limit, which the JIT runs, and the scan says
-%   nothing about running the model. The limit values are not confirmed by
-%   the project owner, except the token limit (2000000 tokens, confirmed on
-%   2026-12-04) and the line limit (100000 lines, confirmed on 2026-12-05).
+%   nothing about running the model.
 %
 %   Errors. Only bad input throws: phasecont:scan:noFile for a file that does
 %   not exist, phasecont:scan:badInput for no input or for both a file and
@@ -82,10 +81,16 @@ function R = scanModel(source, options)
 %   session. A model the engine refuses is a finding, not an error.
 %
 %   Example
-%     R = phasecont.scanModel("lorenz.ode");
+%     R = phasecont.scanModel(Text = "x'=-x");
 %     R.Verdict
 %
 %   See also phasecont.Model.
+
+% Timing, over 104 typical models on the development machine: a median of
+% 9.5 ms, against 6.6 ms for phasecont.Model.
+% The limit values are not confirmed by the project owner, except the token
+% limit (2000000 tokens, confirmed on 2026-12-04) and the line limit (100000
+% lines, confirmed on 2026-12-05).
 
 arguments
     source (1,1) string = ""
@@ -98,6 +103,7 @@ limits = struct("Tables", 10000, "TablePoints", 4000000, ...
 note = "ok covers parse and lowering within the limits and the engine's " + ...
     "refusals of the model at compile (SCAN013), not the evaluator or running the model.";
 
+problem = "";
 if ~ismissing(options.Text)
     if strlength(source) > 0
         phasecont.internal.displayError("phasecont:scan:badInput", ...
@@ -110,20 +116,8 @@ elseif strlength(source) == 0
         "Give a file name or Text = model text.");
 else
     name = source;
-    % Resolve the name as phasecont.Model does (its private static fullPath):
-    % an absolute name is kept, any other is taken against pwd, never
-    % against the MATLAB path.
-    f = char(source);
-    if ispc
-        isAbs = ~isempty(regexp(f, '^([A-Za-z]:[\\/]|\\\\)', 'once'));
-    else
-        isAbs = startsWith(f, "/");
-    end
-    if isAbs
-        full = source;
-    else
-        full = string(fullfile(pwd, f));
-    end
+    % The name is resolved as phasecont.Model resolves it.
+    full = phasecont.internal.absolutePath(source);
     if ~isfile(full)
         phasecont.internal.displayError("phasecont:scan:noFile", "Cannot read ""%s"": no such file.", ...
             source);
@@ -132,7 +126,7 @@ else
         S = phasecont.internal.sessionCodec.readFile(full);
         text = string(S.Model.Source);
     else
-        text = string(fileread(full, Encoding = "UTF-8"));
+        [text, problem] = phasecont.internal.readModel(full);
     end
 end
 
@@ -250,7 +244,11 @@ nOther = nnz(c > 127 & bitand(flags, bitor(BIDI, ZERO)) == 0 & c ~= 65279 & ...
     ~(c >= 56320 & c <= 57343));
 flags = [];
 if nOther > 0
-    add("SCAN004", NaN, sprintf("%d other non-ASCII character(s).", nOther));
+    replaced = "";
+    if problem == "notUtf8"
+        replaced = " The file is not valid UTF-8: the bytes that do not fit were replaced.";
+    end
+    add("SCAN004", NaN, sprintf("%d other non-ASCII character(s).%s", nOther, replaced));
 end
 
 % SCAN005
@@ -456,7 +454,9 @@ if strlength(infoError) > 0
         infoError + "); an option in a statement joined over lines may be missing from this report.");
 end
 if id == 0
-    if ~isempty(firstError)
+    if problem == "utf16"
+        add("SCAN010", NaN, "the file is UTF-16 text; save it as UTF-8.");
+    elseif ~isempty(firstError)
         add("SCAN010", double(firstError.line), sprintf("%s (%s)", ...
             string(firstError.message), string(firstError.code)));
     else

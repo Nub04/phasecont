@@ -41,10 +41,17 @@ for k = 1:numel(lines)
                     && ~isempty(regexp(tok{at}, '^\.?\d', 'once'))
                 fail("a decimal takes a point, as in 1.5");
             end
+            if isstrprop(tok{at}(1), 'alpha')
+                fail("a name takes only a to z, digits and _: spell a " + ...
+                    "Greek letter, as in lambda");
+            end
             fail("a name is expected");
         end
         name = string(tok{at});
         at = at + 1;
+        if startsWith(name, "_")
+            fail("a name starts with a letter");
+        end
         if peek("(")
             if ~atZero
                 fail("name(0) is for initial values only");
@@ -175,6 +182,14 @@ end
         if first <= n
             rest = text(from(first):end);
             entry = strtrim(string(regexp(rest, '^[^,;]*', 'match', 'once')));
+        end
+        % A character that a paste brings along looks like the one to type.
+        if any(ismember(text, char(8208:8213)))
+            reason = "that is a dash: type a plain - for a minus";
+        elseif any(ismember(text, char([215 183 8727 8901])))
+            reason = "type * for times";
+        elseif any(ismember(text, char([160 8192:8203 8239 65279])))
+            reason = "an invisible space came with the paste: type a plain blank";
         end
         if strlength(entry) > 60
             entry = extractBefore(entry, 58) + "...";

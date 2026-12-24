@@ -180,6 +180,12 @@ switch string(info.type)
         end
     case {"simple", "classsimple", "scopedfunction"}
         file = string(info.file);
+        if file == "" && contains(func2str(h), ".")
+            phasecont.internal.displayError("phasecont:import:unsupported", ...
+                "%s cannot be read: Package functions and static methods are " + ...
+                "not translated. Copy the code into a plain .m function file " + ...
+                "or write an anonymous function.", func2str(h));
+        end
         if file == "" || ~endsWith(file, ".m", IgnoreCase = true) ...
                 || ~isfile(file)
             error("phasecont:import:unsupported", ...
@@ -189,6 +195,12 @@ switch string(info.type)
         end
         text = phasecont.internal.readText(file);
         folder = string(fileparts(file));
+        if string(info.type) == "scopedfunction" && ~startsWithFunction(text)
+            % The importer would read the statements of the script.
+            phasecont.internal.displayError("phasecont:import:unsupported", ...
+                "%s is a local function of a script, which cannot be read. " + ...
+                "Put it in its own .m file.", func2str(h));
+        end
         if string(info.type) == "scopedfunction"
             entry = string(extractAfter(string(info.function), ">"));
             if ismissing(entry) || entry == ""
@@ -199,6 +211,24 @@ switch string(info.type)
         error("phasecont:import:unsupported", ...
             "Nested functions cannot be translated. Put the function in " + ...
             "its own .m file or write an anonymous function.");
+end
+end
+
+function tf = startsWithFunction(text)
+% True when the first line of TEXT that is no comment starts with function
+% or classdef: a function or class file, and no script.
+lines = strtrim(splitlines(text));
+depth = 0;
+tf = false;
+for k = 1:numel(lines)
+    if lines(k) == "%{"
+        depth = depth + 1;
+    elseif lines(k) == "%}" && depth > 0
+        depth = depth - 1;
+    elseif depth == 0 && lines(k) ~= "" && ~startsWith(lines(k), "%")
+        tf = startsWith(lines(k), ["function" "classdef"]);
+        return
+    end
 end
 end
 
@@ -352,6 +382,11 @@ if isempty(opt)
     return
 end
 for k = 1:numel(opt)
+    if isempty(available)
+        phasecont.internal.displayError("phasecont:model:badOption", ...
+            "CapturedAsParams names %s, but the handle captured no variables. " + ...
+            "Leave CapturedAsParams out.", opt(k));
+    end
     if ~any(opt(k) == available)
         phasecont.internal.displayError("phasecont:model:badOption", ...
             "CapturedAsParams names %s, which the handle did not capture. " + ...
