@@ -209,6 +209,31 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.Alpha(hit.Index), br.Alpha(k));
         end
 
+        function bothPointsOfATwoCycleAreDrawn(testCase)
+            st = testCase.open(testCase.Logistic);
+            r = st.Runner;
+            r.setState(0.6);
+            r.setBounds([2.5 3.6]);
+            testCase.runNow(st);
+            [b, j] = testCase.special(r, "PD");
+            r.pickSpecial(b, j);
+            r.setType("EP");
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            br = r.Branches{2};
+            testCase.assertEqual(br.Iterate, 2);
+            lines = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+            x = [lines.XData];
+            y = [lines.YData];
+            at = abs(x - 3.6) < 1e-9;
+            testCase.assertTrue(any(at), "no point at r = 3.6");
+            testCase.verifyEqual(min(y(at)), (4.6 - sqrt(0.6 * 4.6)) / 7.2, AbsTol = 1e-3);
+            % A click on the lower arm is the stored row.
+            k = size(br.Alpha, 1);
+            hit = r.clickDiagram(br.Alpha(k), min(y(at)));
+            testCase.verifyEqual([hit.Branch hit.Index], [2 k]);
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)

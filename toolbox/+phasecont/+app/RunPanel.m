@@ -2677,6 +2677,16 @@ classdef RunPanel < handle
             entry = struct("Index", k, "X", x, "Y", hi, "Lo", lo, ...
                 "SX", px, "SY", py, "SK", (1:numel(sp)).');
             obj.Drawn(end+1) = entry;
+            % A branch of fixed points of F^K of a map: the other points of
+            % each cycle. A click there is a click on the stored row.
+            none = zeros(0, 1);
+            for other = phasecont.internal.mapImages(br)
+                [oh, ~] = obj.reduce(br, other.U);
+                [os, ~] = obj.reduce(br, other.Special);
+                stabilityRuns(ax, x, oh, stable, color, sp, px, os, false);
+                obj.Drawn(end+1) = struct("Index", k, "X", x, "Y", oh, ...
+                    "Lo", nan(size(oh)), "SX", none, "SY", none, "SK", none);
+            end
         end
 
         % ---- clicks ----
