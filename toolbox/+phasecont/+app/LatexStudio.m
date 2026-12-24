@@ -143,7 +143,11 @@ classdef LatexStudio < handle
         end
 
         function d = get.Digits(app)
-            d = str2double(strtrim(string(app.Ui.Digits.Value)));
+            text = strtrim(string(app.Ui.Digits.Value));
+            d = str2double(text);
+            if contains(text, ",")
+                d = NaN;    % str2double reads 1,5 as 15
+            end
         end
 
         function newDocument(app)
@@ -419,6 +423,21 @@ classdef LatexStudio < handle
     end
 
     methods (Hidden)
+        function d = digitsValue(app)
+            % The Digits field as a number. An empty field gives NaN, which
+            % the render call turns into phasecont:latex:missingDigits.
+            text = strtrim(string(app.Ui.Digits.Value));
+            if text == ""
+                d = NaN;
+                return
+            end
+            d = app.Digits;
+            if isnan(d)
+                error("phasecont:latex:badDigits", ...
+                    "Digits must be a whole number from 1 to 17, not ""%s"".", text);
+            end
+        end
+
         function savePdf(app, file)
             % SAVEPDF(APP, FILE) copies the PDF of the last Compile to
             % FILE, the button Save PDF.
@@ -583,21 +602,6 @@ classdef LatexStudio < handle
                 end
             end
             app.Made = left;
-        end
-
-        function d = digitsValue(app)
-            % The Digits field as a number. An empty field gives NaN, which
-            % the render call turns into phasecont:latex:missingDigits.
-            text = strtrim(string(app.Ui.Digits.Value));
-            if text == ""
-                d = NaN;
-                return
-            end
-            d = str2double(text);
-            if isnan(d)
-                error("phasecont:latex:badDigits", ...
-                    "Digits must be a whole number from 1 to 17, not ""%s"".", text);
-            end
         end
 
         function insertText(app, tex)

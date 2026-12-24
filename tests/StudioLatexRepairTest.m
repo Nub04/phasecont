@@ -190,5 +190,20 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             delete(app);
             testCase.verifyTrue(isfile(target));
         end
+        function aCommaInDigitsIsRefused(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            testCase.runEp(st, 1);
+            box = findobj(st.Panels.LaTeX, "Type", "uieditfield");
+            testCase.assertNumElements(box, 1);
+            box.Value = '1,5';
+            file = string(fullfile(testCase.Temp, "comma.tex"));
+            testCase.verifyError(@() st.exportLatexTo(file), "phasecont:latex:badDigits");
+            testCase.verifyFalse(isfile(file));
+            testCase.verifyError(@() st.Latex.insertDiagramFigure(1), "phasecont:latex:badDigits");
+            box.Value = '5';
+            st.exportLatexTo(file);
+            testCase.verifyTrue(isfile(file));
+        end
     end
 end

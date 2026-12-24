@@ -407,8 +407,8 @@ classdef Studio < handle
                 end
             end
             d = NaN;
-            if ~isempty(app.Latex) && isvalid(app.Latex)
-                d = app.Latex.Digits;
+            if k > 0 && ~isempty(app.Latex) && isvalid(app.Latex)
+                d = app.Latex.digitsValue();
             end
             txt = app.exportLatex(file, Branch = k, Model = ~isempty(app.Model), Digits = d);
             if ~isempty(app.Plane) && isvalid(app.Plane)
