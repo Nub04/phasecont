@@ -1080,6 +1080,9 @@ classdef Studio < handle
                 end
             end
             app.Ui.LeftCol.RowHeight = {"1x", app.parameterRoom(), h};
+            if ~isempty(app.Editor) && isvalid(app.Editor)
+                app.Editor.fitTables();
+            end
         end
 
         function w = sideWidth(app)

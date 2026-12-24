@@ -112,6 +112,35 @@ classdef RestWinTest < matlab.unittest.TestCase
                 "phasecont:session:noRuns");
         end
 
+        % ---- the tables of the model editor with a problem shown ----
+
+        function theTablesKeepThreeRowsBesideAProblem(testCase)
+            for sz = [1100 1400; 700 850]
+                st = phasecont.app.Studio(Visible = "off");
+                testCase.addTeardown(@() delete(st));
+                st.Figure.Position = [50 50 sz.'];
+                st.applyLayout();
+                ed = st.Editor;
+                ed.selectTab("Table");
+                ed.setTable(States = table("x", "-x + y", 0, ...
+                    VariableNames = ["Name" "Rhs" "Init"]), ...
+                    Params = table("a", 1, VariableNames = ["Name" "Value"]));
+                testCase.verifyFalse(ed.check());
+                for tag = ["pc-editor-states" "pc-editor-params" "pc-editor-aux"]
+                    t = testCase.one(st, tag);
+                    p = settledPosition(t);
+                    % A header and three rows.
+                    testCase.verifyGreaterThanOrEqual(p(4), 96, ...
+                        sprintf("%s at %d by %d", tag, sz));
+                end
+                % With the problem gone the tables share the tab again.
+                ed.setTable(Params = table("y", 1, VariableNames = ["Name" "Value"]));
+                testCase.verifyTrue(ed.check(), ed.Status);
+                g = testCase.one(st, "pc-editor-states").Parent;
+                testCase.verifyEqual(string(g.RowHeight([2 4 6])), ["1x" "1x" "1x"]);
+            end
+        end
+
     end
 end
 

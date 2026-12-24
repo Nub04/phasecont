@@ -360,6 +360,21 @@ classdef ModelEditor < handle
     end
 
     methods (Hidden)
+        function fitTables(app)
+            % With a problem listed, a low window leaves each table of the
+            % Table tab less than three rows: they keep that height then,
+            % and the tab scrolls. The window calls it when it is resized.
+            if ~isfield(app.Ui, "TableGrid")
+                return
+            end
+            rows = {"1x", "1x", "1x"};
+            if ~isempty(app.Diagnostics) && app.Figure.Position(4) < 1000
+                % A header and three rows.
+                rows = {102, 102, 102};
+            end
+            app.Ui.TableGrid.RowHeight([2 4 6]) = rows;
+        end
+
         function showModel(app, m)
             % showModel(app, M) shows the source of a model that did not come
             % from this editor (Studio opened it from a model, a file or a
@@ -844,6 +859,7 @@ classdef ModelEditor < handle
                 app.Ui.Problems.RowSpacing = 4 * ~whole;
                 app.Ui.Root.RowHeight{3} = "fit";
             end
+            app.fitTables();
         end
 
         function text = locate(app, d)
@@ -949,6 +965,7 @@ classdef ModelEditor < handle
             t.RowHeight = {20, "1x", 20, "1x", 20, "1x", 0};
             t.RowSpacing = 0;
             t.Padding = [4 0 4 0];
+            t.Scrollable = "on";
             % The widths are shares of the table, so a long right-hand side
             % does not push a column out of sight.
             defs = {"States", "States", ...
@@ -961,7 +978,7 @@ classdef ModelEditor < handle
             for k = 1:3
                 key = defs{k, 1};
                 b = uigridlayout(t, [1 3]);
-                b.ColumnWidth = {"1x", 70, 80};
+                b.ColumnWidth = {"1x", 62, 74};
                 b.Padding = [0 0 0 0];
                 b.ColumnSpacing = 4;
                 place(b, 2*k - 1, 1);
