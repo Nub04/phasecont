@@ -12,6 +12,7 @@ use super::roots::{CharRoot, RootOptions, RootSet};
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium};
 use crate::error::EngineError;
+use crate::lost::{self, Count, Spectrum};
 use crate::model::DdeModel;
 use crate::palc::{Corrected, correct, run_branch};
 use pc_ir::DelayTime;
@@ -132,6 +133,12 @@ fn bisect_crossings(
 /// Roots with `Re > 0`.
 fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
+}
+
+/// The roots on each side of the imaginary axis, and those too close to say.
+fn side_count(set: &RootSet) -> Option<Count> {
+    let roots: Vec<(f64, f64)> = set.roots.iter().map(|r| (r.re, r.im)).collect();
+    lost::count(Spectrum::Roots, &roots)
 }
 
 /// The root with the smallest positive real part.
@@ -300,11 +307,17 @@ pub fn continue_equilibrium(
         })
         .collect();
     let mut counts = Vec::with_capacity(states.len());
+    let mut sides = Vec::with_capacity(states.len());
     counts.push(count(&first));
+    sides.push(side_count(&first));
     for (i, x) in states.iter().enumerate().skip(1) {
         ctx.check_cancel()?;
-        counts.push(count(&ctx.roots_at(x, &format!("point {i}"))?));
+        let set = ctx.roots_at(x, &format!("point {i}"))?;
+        counts.push(count(&set));
+        sides.push(side_count(&set));
     }
+    // The steps that have a warning of their own about their crossings.
+    let mut told = Vec::new();
 
     // (step, distance from the start of the step, special)
     let mut found: Vec<(usize, f64, DdeSpecial)> = Vec::new();
@@ -346,6 +359,7 @@ pub fn continue_equilibrium(
         if n0 == n1 {
             continue;
         }
+        let warned = warnings.len();
         ctx.check_cancel()?;
         let (xk, xk1) = (&states[k], &states[k + 1]);
         let diff: Vec<f64> = xk1.iter().zip(xk).map(|(a, b)| a - b).collect();
@@ -447,6 +461,25 @@ pub fn continue_equilibrium(
                 k + 1
             ));
         }
+        if warnings.len() > warned {
+            told.push(k);
+        }
+    }
+    if opts.detect_lp && opts.detect_bp {
+        let sides: Vec<_> = branch
+            .points
+            .iter()
+            .zip(&sides)
+            .map(|(p, &c)| (p.alpha, c))
+            .collect();
+        let labels = found.iter().map(|(k, _, s)| (k + 1, s.label));
+        warnings.extend(lost::lost_points(
+            Spectrum::Roots,
+            &sides,
+            labels,
+            false,
+            &told,
+        ));
     }
     if ctx.unrefined > 0 {
         warnings.push(format!(

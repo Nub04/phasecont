@@ -14,6 +14,7 @@ use super::normal;
 use super::problem::{CycleProblem, CycleSetup, check_dims, try_zeros};
 use crate::branch::{Branch, Options, Point, StopReason};
 use crate::error::EngineError;
+use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::palc::{Corrected, correct, run_branch, tangent_or_kernel};
 use crate::problem::Problem;
@@ -196,7 +197,20 @@ pub fn continue_cycle(
         branch.end_with_error(e);
     }
     floquet_warning(&mut branch, 1);
+    lost_warnings(&mut branch);
     Ok(branch)
+}
+
+/// Adds the warnings of `lost::lost_points` to a cycle branch.
+fn lost_warnings(branch: &mut Branch) {
+    let points: Vec<_> = branch
+        .points
+        .iter()
+        .map(|p| (p.alpha, lost::count(Spectrum::Cycle, &p.eigenvalues)))
+        .collect();
+    let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let found = lost::lost_points(Spectrum::Cycle, &points, specials, false, &[]);
+    branch.warnings.extend(found);
 }
 
 /// Corrects a guessed orbit (scaled unknowns) at fixed alpha.

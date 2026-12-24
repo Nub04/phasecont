@@ -21,6 +21,7 @@ mod hopfcurve;
 mod iterate;
 mod ivp;
 mod locate;
+mod lost;
 mod lpcurve;
 mod mapcurve;
 mod mapfix;

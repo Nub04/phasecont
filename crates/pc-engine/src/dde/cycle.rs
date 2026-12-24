@@ -26,6 +26,7 @@ use crate::cycle::{
     try_zeros,
 };
 use crate::error::EngineError;
+use crate::lost::{self, Spectrum};
 use crate::model::DdeModel;
 use crate::palc::{Corrected, check_step_options, correct, run_branch};
 use crate::problem::{Problem, dense_bordered_lu};
@@ -1071,7 +1072,16 @@ fn run_options(opts: &Options, bpc: bool) -> Options {
 }
 
 /// Turns the points and specials of a finished run into a [`DdeCycleBranch`].
-fn cycle_branch(branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
+fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
+    // Without Floquet options a point has no multipliers, and no step is checked.
+    let sides: Vec<_> = branch
+        .points
+        .iter()
+        .map(|q| (q.alpha, lost::count(Spectrum::Cycle, &q.eigenvalues)))
+        .collect();
+    let labels = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let found = lost::lost_points(Spectrum::Cycle, &sides, labels, false, &[]);
+    branch.warnings.extend(found);
     let points = branch
         .points
         .iter()

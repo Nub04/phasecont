@@ -6,6 +6,7 @@ use crate::cycle::{
     shifted_product_scaled, split_factors,
 };
 use crate::error::EngineError;
+use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
 use crate::palc::run_branch;
@@ -438,7 +439,30 @@ pub fn continue_ep(
             branch.end_with_error(e);
         }
     }
+    lost_warnings(&mut branch, map, opts, setup.start_is_special);
     Ok(branch)
+}
+
+/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. A run
+/// that does not look for every kind of point is not checked.
+fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+    let third = if map {
+        opts.detect_pd && opts.detect_ns
+    } else {
+        opts.detect_h
+    };
+    if !(opts.detect_lp && opts.detect_bp && third) {
+        return;
+    }
+    let kind = if map { Spectrum::Map } else { Spectrum::Flow };
+    let points: Vec<_> = branch
+        .points
+        .iter()
+        .map(|p| (p.alpha, lost::count(kind, &p.eigenvalues)))
+        .collect();
+    let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let found = lost::lost_points(kind, &points, specials, skip_first, &[]);
+    branch.warnings.extend(found);
 }
 
 /// Relative size of the smallest singular value of `[F_u F_alpha]` below which the matrix
