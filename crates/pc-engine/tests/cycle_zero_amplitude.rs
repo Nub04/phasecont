@@ -9,7 +9,7 @@ mod common;
 use common::load_in;
 use pc_engine::{
     Branch, CycleCurveStart, CycleSetup, CycleStart, Evaluator, HopfStart, ModelEval, Options,
-    Point, StopReason, build, continue_cycle, continue_lpc_curve,
+    Point, StopReason, build, continue_cycle, continue_lpc_curve, continue_ns_curve,
 };
 use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
@@ -162,6 +162,52 @@ fn an_lpc_curve_ends_at_its_generalized_hopf_point() {
     }
     let last = b.points.last().unwrap();
     assert!(last.alpha.abs() < 0.02, "ends at a = {}", last.alpha);
+    assert!(
+        b.warnings.iter().any(|w| w.contains("zero amplitude")),
+        "{:?} {:?}",
+        b.warnings,
+        b.stop
+    );
+}
+
+#[test]
+fn an_ns_curve_ends_where_its_amplitude_reaches_zero() {
+    let mut m = model("ns_zero");
+    let r = 0.5_f64.sqrt();
+    let (ntst, ncol) = (20, 4);
+    let orbit: Vec<f64> = (0..=ntst * ncol)
+        .flat_map(|j| {
+            let a = 2.0 * PI * j as f64 / (ntst * ncol) as f64;
+            [r * a.cos(), r * a.sin(), 0.0, 0.0]
+        })
+        .collect();
+    let start = CycleCurveStart {
+        free: [0, 1],
+        params: vec![0.5, 0.5, 0.7],
+        orbit,
+        period: 2.0 * PI,
+        mesh: (0..=ntst).map(|j| j as f64 / ntst as f64).collect(),
+        ntst,
+        ncol,
+    };
+    let opts = Options {
+        direction: -1.0,
+        max_steps: 100,
+        bounds: (-1.0, 2.0),
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_ns_curve(m.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+    for w in b.points.windows(2) {
+        assert!(
+            w[1].alpha < w[0].alpha,
+            "nu rises again: {} {}",
+            w[0].alpha,
+            w[1].alpha
+        );
+    }
+    let last = b.points.last().unwrap();
+    assert!(last.alpha.abs() < 0.02, "ends at nu = {}", last.alpha);
     assert!(
         b.warnings.iter().any(|w| w.contains("zero amplitude")),
         "{:?} {:?}",
