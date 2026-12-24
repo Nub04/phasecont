@@ -2422,3 +2422,23 @@ fn a_comment_on_a_markov_header_stays_on_it() {
     let (again, _) = parse(&text, FileId(0));
     assert_eq!(first.strip_spans(), again.strip_spans());
 }
+
+#[test]
+fn a_spaced_option_whose_value_holds_an_equals_stays_one() {
+    // A blank after the `=` would turn the value into an option of its own.
+    for src in [
+        "@ dt =meth=rk4\n",
+        "@ total=2, dt =x=1, bell=0\n",
+        "@ dt = =\n",
+    ] {
+        let (first, diags) = parse(src, FileId(0));
+        assert!(
+            diags.iter().all(|d| d.severity == Severity::Warning),
+            "{diags:#?}"
+        );
+        let text = write(&first);
+        assert_eq!(text, src);
+        let (again, _) = parse(&text, FileId(0));
+        assert_eq!(first.strip_spans(), again.strip_spans());
+    }
+}

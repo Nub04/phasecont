@@ -199,9 +199,16 @@ fn stmt(out: &mut String, s: &Stmt) {
             let entries: Vec<String> = entries
                 .iter()
                 .map(|a| {
-                    // A spaced entry stays spaced, so XPPAUT 8.0 and the reader
-                    // still ignore it after a round trip.
-                    let eq = if a.spaced { " = " } else { "=" };
+                    // A spaced entry stays spaced, so XPPAUT and the reader
+                    // still ignore it after a round trip. A blank before a value
+                    // such as `meth=rk4` would make it an option of its own.
+                    let option = a.value.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && a.value.contains('=');
+                    let eq = match (a.spaced, option) {
+                        (false, _) => "=",
+                        (true, false) => " = ",
+                        (true, true) => " =",
+                    };
                     format!("{}{eq}{}", ident(&a.name), a.value)
                 })
                 .collect();
