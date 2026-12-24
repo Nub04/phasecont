@@ -2,8 +2,9 @@
 //! symbols, go to definition and code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
-//! A name is looked up in the declared symbols of the model first and then
-//! in the builtin table of `pc-ode`. A name that the model builds from an
+//! Inside a function definition a name that is one of its parameters stands
+//! for that parameter. Any other name is looked up in the declared symbols of
+//! the model first and then in the builtin table of `pc-ode`. A name that the model builds from an
 //! array template (`x1` from `x[1..3]`) is found, and its definition is the
 //! template line.
 
@@ -16,7 +17,7 @@ use lsp_types::{
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin};
 use pc_ode::options::{NAMES, NUMBERED};
-use pc_ode::{FileId, ModelKind, Span, StateKind, Symbol, SymbolKind};
+use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind};
 
 use crate::analysis::Analysis;
 use crate::convert::LineIndex;
@@ -57,6 +58,36 @@ fn word_in(a: &Analysis, file: FileId, pos: Position) -> Option<(&str, usize, us
 
 fn symbol_of<'a>(a: &'a Analysis, word: &str) -> Option<&'a Symbol> {
     a.loaded.info.symbol(&word.to_ascii_lowercase())
+}
+
+/// The function and the parameter that `word`, at byte `start` of `file`,
+/// stands for: the definition around it has a parameter of that name, or
+/// `word` is `argK` and it has `K` parameters. A parameter hides a global name
+/// of the same spelling inside the function body (language.md).
+fn argument_of<'a>(
+    a: &'a Analysis,
+    file: FileId,
+    word: &str,
+    start: usize,
+) -> Option<(&'a Ident, &'a Ident)> {
+    let key = word.to_ascii_lowercase();
+    let holds = |span: Span| span.file == file && (span.start()..span.end()).contains(&start);
+    a.loaded.expanded.statements.iter().find_map(|s| {
+        let StmtKind::Function { name, params, .. } = &s.kind else {
+            return None;
+        };
+        if !holds(s.span) || holds(name.span) {
+            return None;
+        }
+        let param = params
+            .iter()
+            .find(|p| p.key() == key)
+            .or_else(|| match key.as_bytes() {
+                [b'a', b'r', b'g', k @ b'1'..=b'9'] => params.get(usize::from(k - b'1')),
+                _ => None,
+            })?;
+        Some((name, param))
+    })
 }
 
 fn plural(n: usize) -> String {
@@ -142,7 +173,16 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
 pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
     let (text, start, end) = word_in(a, file, pos)?;
     let word = &text[start..end];
-    let value = if let Some(symbol) = symbol_of(a, word) {
+    let value = if let Some((function, param)) = argument_of(a, file, word, start) {
+        if param.key() == word.to_ascii_lowercase() {
+            format!("`{}`: argument of `{}`", param.text, function.text)
+        } else {
+            format!(
+                "`{word}`: argument of `{}`, declared as `{}`",
+                function.text, param.text
+            )
+        }
+    } else if let Some(symbol) = symbol_of(a, word) {
         format!("`{}`: {}", symbol.name.text, describe(a, symbol.kind))
     } else {
         let b = builtin(&word.to_ascii_lowercase())?;
@@ -239,9 +279,13 @@ pub fn definition(
     uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
 ) -> Option<Location> {
     let (text, start, end) = word_in(a, file, pos)?;
-    let symbol = symbol_of(a, &text[start..end])?;
-    let range = span_range(a, symbol.name.span)?;
-    let uri = uri_of(a.map.name(symbol.name.span.file))?;
+    let word = &text[start..end];
+    let target = match argument_of(a, file, word, start) {
+        Some((_, param)) => param.span,
+        None => symbol_of(a, word)?.name.span,
+    };
+    let range = span_range(a, target)?;
+    let uri = uri_of(a.map.name(target.file))?;
     Some(Location::new(uri, range))
 }
 
