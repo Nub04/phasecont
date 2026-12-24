@@ -1481,8 +1481,9 @@ impl<'a> Checker<'a> {
             match (user.kind, used.kind) {
                 (SymbolKind::Fixed, SymbolKind::Fixed) if used.stmt > user.stmt && !same_cycle => {
                     let message = format!(
-                        "fixed quantity `{}` is defined on a later line; XPPAUT 8.0 evaluates \
-                         fixed quantities in file order and reads it as 0 here",
+                        "fixed quantity `{}` is defined on a later line; XPPAUT 8.5.2 evaluates \
+                         fixed quantities in file order and reads here the value of the step before, \
+                         0 at the start",
                         used.name.text
                     );
                     let notes = self.declared_note(w);
@@ -1495,8 +1496,8 @@ impl<'a> Checker<'a> {
                     }
                     let message = format!(
                         "fixed quantity `{}`, which `{}` uses, is defined on a later line; \
-                         XPPAUT 8.0 evaluates fixed quantities in file order and reads it as 0 \
-                         here",
+                         XPPAUT 8.5.2 evaluates fixed quantities in file order and reads here the \
+                         value of the step before, 0 at the start",
                         self.symbols[x].name.text, used.name.text
                     );
                     let notes = self.declared_note(x);
@@ -1544,7 +1545,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let message = format!(
-                "`{}` is longer than {XPP_NAME_LEN} characters; XPPAUT 8.0 accepts the declaration \
+                "`{}` is longer than {XPP_NAME_LEN} characters; XPPAUT 8.5.2 accepts the declaration \
                  but stops with an error where the name is used in a formula",
                 id.text
             );

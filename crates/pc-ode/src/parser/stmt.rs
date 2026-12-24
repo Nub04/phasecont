@@ -1943,7 +1943,7 @@ impl StmtParser<'_> {
             if spaced {
                 let gap = self.span(name.span.end(), value_span.start());
                 let message = format!(
-                    "XPPAUT 8.0 ignores option `{}` because of the blanks around `=`; write \
+                    "XPPAUT 8.5.2 ignores option `{}` because of the blanks around `=`; write \
                      `{}={}`",
                     clip(&name.text),
                     clip(&name.text),
