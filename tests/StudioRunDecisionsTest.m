@@ -463,6 +463,19 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyNotEqual(st.Latex.Source, "my report");
         end
 
+        function theLatexTabNamesTheFileThatSaveWrites(testCase)
+            st = testCase.document("off");
+            label = testCase.one(st, "pc-latex-file");
+            testCase.verifyEqual(string(label.Text), "Save asks for a file name.");
+            file = string(tempname) + ".tex";
+            testCase.addTeardown(@() deleteIf(file));
+            st.Latex.saveFile(file);
+            testCase.verifyEqual(string(label.Text), "Save writes " + st.Latex.File);
+            testCase.verifyEqual(string(label.Tooltip), "Save writes " + st.Latex.File);
+            st.Latex.newDocument();
+            testCase.verifyEqual(string(label.Text), "Save asks for a file name.");
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)

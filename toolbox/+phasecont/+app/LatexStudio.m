@@ -89,6 +89,11 @@ classdef LatexStudio < handle
     end
 
     methods
+        function set.File(app, file)
+            app.File = file;
+            app.showFile();
+        end
+
         function f = get.Figure(app)
             if isempty(app.Studio) || ~isvalid(app.Studio)
                 f = [];
@@ -654,6 +659,19 @@ classdef LatexStudio < handle
             app.Typed = true;
         end
 
+        function showFile(app)
+            % The line that names the file that Save writes.
+            if ~isfield(app.Ui, "FileLabel") || ~isvalid(app.Ui.FileLabel)
+                return
+            end
+            text = "Save asks for a file name.";
+            if app.File ~= ""
+                text = "Save writes " + app.File;
+            end
+            app.Ui.FileLabel.Text = char(text);
+            app.Ui.FileLabel.Tooltip = char(text);
+        end
+
         function removeMade(app, keep)
             % Remove the folders of earlier compiles, all but KEEP. A folder
             % that cannot be removed (a viewer holds its PDF) stays in the
@@ -792,8 +810,9 @@ classdef LatexStudio < handle
         function buildUi(app)
             % Build the studio into the LaTeX tab of the Studio window.
             host = app.Studio.claim("LaTeX", app);
-            root = uigridlayout(host.Tab, [5 1]);
-            root.RowHeight = {32, 28, "1x", 170, 36};
+            root = uigridlayout(host.Tab, [6 1]);
+            root.RowHeight = {32, 28, "1x", 170, 36, 18};
+            root.RowSpacing = 6;
             ui = struct();
 
             bar = uigridlayout(root, [1 12]);
@@ -868,8 +887,11 @@ classdef LatexStudio < handle
             ui.StatusLabel = uilabel(root, Text = "", WordWrap = "on", ...
                 VerticalAlignment = "top", FontWeight = "bold");
             ui.StatusLabel.Layout.Row = 5;
+            ui.FileLabel = uilabel(root, Text = "", Tag = "pc-latex-file");
+            ui.FileLabel.Layout.Row = 6;
 
             app.Ui = ui;
+            app.showFile();
         end
 
         function dropStudio(app)
