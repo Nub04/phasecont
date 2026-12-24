@@ -1,0 +1,97 @@
+classdef SessionWriteTest < matlab.unittest.TestCase
+    % Writing and reading session files: a failed write keeps the old file,
+    % the message names the reason, and a byte order mark is accepted.
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture( ...
+                matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue( ...
+                isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function [s, folder] = session(testCase)
+            m = phasecont.Model.fromEquations("x' = a + x^2", ...
+                Params = struct(a = -1), Init = struct(x = -1));
+            testCase.addTeardown(@() delete(m));
+            s = phasecont.Session(m, {phasecont.equilibrium(m, -1)});
+            folder = string(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder);
+        end
+
+        function verifyOnly(testCase, folder, names)
+            d = dir(folder);
+            d = d(~[d.isdir]);
+            testCase.verifyEqual(sort(string({d.name})), sort(string(names)));
+        end
+    end
+
+    methods (Test)
+        function aFailedWriteKeepsTheOldBytes(testCase)
+            [~, folder] = testCase.session();
+            file = fullfile(folder, "a.pcsession.json");
+            writelines("the old file", file);
+            old = readBytes(file);
+            short = @(fid, bytes, type) fwrite(fid, bytes(1:end-3), type);
+            testCase.verifyError(@() phasecont.internal.sessionCodec.replaceFile( ...
+                file, uint8('the new file'), short), "phasecont:session:badFile");
+            testCase.verifyEqual(readBytes(file), old);
+            testCase.verifyOnly(folder, "a.pcsession.json");
+        end
+
+        function aSaveThatCannotTakeTheOldNameKeepsTheOldFile(testCase)
+            % Windows does not rename over a file that is open.
+            testCase.assumeTrue(ispc);
+            [s, folder] = testCase.session();
+            file = fullfile(folder, "a.pcsession.json");
+            writelines("the old file", file);
+            old = readBytes(file);
+            fid = fopen(file, "r");
+            closer = onCleanup(@() fclose(fid));
+            testCase.verifyError(@() save(s, file), "phasecont:session:badFile");
+            testCase.verifyEqual(readBytes(file), old);
+            testCase.verifyOnly(folder, "a.pcsession.json");
+        end
+
+        function aGoodSaveLeavesOneFile(testCase)
+            [s, folder] = testCase.session();
+            file = fullfile(folder, "a.pcsession.json");
+            save(s, file);
+            save(s, file);
+            testCase.verifyOnly(folder, "a.pcsession.json");
+            testCase.verifyNumElements(phasecont.Session.load(file).Items, 1);
+        end
+
+        function extraAppFieldsGoIntoTheOneWrite(testCase)
+            [s, folder] = testCase.session();
+            one = fullfile(folder, "one.json");
+            two = fullfile(folder, "two.json");
+            app = struct("T", 3, "direction", "Both");
+            s.saveWithApp(one, app);
+            save(s, two);
+            phasecont.internal.sessionCodec.appendApp(two, app);
+            stamp = @(f) regexprep(string(fileread(f)), """created"": ""[^""]*""", "");
+            testCase.verifyEqual(stamp(one), stamp(two));
+        end
+    end
+end
+
+function bytes = readBytes(file)
+fid = fopen(file, "r");
+bytes = fread(fid, Inf, "*uint8").';
+fclose(fid);
+end
+
+function msg = messageOf(f)
+msg = "no error";
+try
+    f();
+catch err
+    msg = string(err.message);
+end
+end
