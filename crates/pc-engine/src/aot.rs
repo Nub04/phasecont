@@ -23,6 +23,12 @@ enum RawFn {
     Dir(DirFn),
 }
 
+/// What the system loader said. `libloading` keeps it as the source of its error, and the
+/// error itself only names the call that failed.
+fn why(e: &libloading::Error) -> String {
+    std::error::Error::source(e).map_or_else(|| e.to_string(), ToString::to_string)
+}
+
 /// The symbol that the library exports for `kind`: `f`, `aux`, `jac_u`, `jac_p`, and `d_`
 /// followed by one letter per slot (`u`, `p`, `f` for `Full`) for a directional entry,
 /// for example `d_uu` or `d_fp`. The caller of `emit_c` names the entries with this.
@@ -117,14 +123,16 @@ impl AotEval {
             |what: String| EngineError::Model(format!("AOT library {}: {what}", path.display()));
         // SAFETY: loading runs the initializers of the file. The file is a library that
         // PhaseCont's C emitter wrote and the host compiled; its initializers are empty.
-        let lib = unsafe { Library::new(path) }.map_err(|e| bad(format!("cannot open: {e}")))?;
+        let lib =
+            unsafe { Library::new(path) }.map_err(|e| bad(format!("cannot open: {}", why(&e))))?;
         // SAFETY: `pc_aot_tag` is emitted as `unsigned long long pc_aot_tag(void)`, which
         // has the layout of `extern "C" fn() -> u64` on every supported target.
         let found = unsafe {
             let f: libloading::Symbol<unsafe extern "C" fn() -> u64> =
                 lib.get(b"pc_aot_tag\0").map_err(|e| {
                     bad(format!(
-                        "no pc_aot_tag, so it was not built from this model's C text: {e}"
+                        "no pc_aot_tag, so it was not built from this model's C text: {}",
+                        why(&e)
                     ))
                 })?;
             f()
@@ -141,13 +149,15 @@ impl AotEval {
             let shape: libloading::Symbol<unsafe extern "C" fn(i32) -> u64> =
                 lib.get(b"pc_aot_shape\0").map_err(|e| {
                     bad(format!(
-                        "no pc_aot_shape, so its sizes are unknown and it was not built from this model's C text: {e}"
+                        "no pc_aot_shape, so its sizes are unknown and it was not built from this model's C text: {}",
+                        why(&e)
                     ))
                 })?;
             let words: libloading::Symbol<unsafe extern "C" fn(i32) -> u64> =
                 lib.get(b"pc_aot_digest\0").map_err(|e| {
                     bad(format!(
-                        "no pc_aot_digest, so it was not built from this model's C text: {e}"
+                        "no pc_aot_digest, so it was not built from this model's C text: {}",
+                        why(&e)
                     ))
                 })?;
             (*shape, *words)
@@ -179,7 +189,7 @@ impl AotEval {
         unsafe {
             let init: libloading::Symbol<unsafe extern "C" fn(*const MathTable)> = lib
                 .get(b"pc_aot_init\0")
-                .map_err(|e| bad(format!("no pc_aot_init: {e}")))?;
+                .map_err(|e| bad(format!("no pc_aot_init: {}", why(&e))))?;
             // `MATH` is a static, so the pointer the library keeps stays valid.
             init(&MATH);
         }
@@ -210,7 +220,10 @@ impl AotEval {
         }
         let name = entry_symbol(kind);
         let missing = |e: libloading::Error| {
-            EngineError::Model(format!("AOT library has no entry {name} for {kind:?}: {e}"))
+            EngineError::Model(format!(
+                "AOT library has no entry {name} for {kind:?}: {}",
+                why(&e)
+            ))
         };
         let sym = format!("{name}\0");
         let f = if matches!(kind, EntryKind::Dir(_)) {
