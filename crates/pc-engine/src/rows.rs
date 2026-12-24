@@ -2,6 +2,7 @@
 //!
 //! Row j is `[alpha, x, aux]` at `data[j * stride..(j + 1) * stride]`. The buffer doubles when
 //! it is full, starting from one row, so it never holds more than twice the rows it has.
+//! A store that cannot grow says so, and keeps the rows it has.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,11 +23,19 @@ pub enum ThinRule {
     MiddleHalf,
 }
 
+/// What a run says when its store cannot grow.
+pub(crate) const NO_ROW_MEMORY: &str = "not enough memory to keep more rows; the rows up to \
+    here are kept, so ask for a shorter span or fewer steps";
+
 /// Rows of `stride` values each, stored end to end.
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
     data: Vec<f64>,
     stride: usize,
+    /// Most values the store may hold, 0 for no such limit: it tests a failed reservation
+    /// without using the memory.
+    #[cfg(test)]
+    limit: usize,
 }
 
 impl Rows {
@@ -36,6 +45,17 @@ impl Rows {
         Rows {
             data: Vec::new(),
             stride,
+            #[cfg(test)]
+            limit: 0,
+        }
+    }
+
+    /// A store that fails to grow past `rows` rows.
+    #[cfg(test)]
+    pub(crate) fn with_limit(stride: usize, rows: usize) -> Rows {
+        Rows {
+            limit: rows * stride,
+            ..Rows::new(stride)
         }
     }
 
@@ -48,21 +68,31 @@ impl Rows {
         self.data.len() / self.stride
     }
 
-    /// Appends the row `[alpha, x, aux]`, whose length must be the stride.
-    pub(crate) fn push(&mut self, alpha: f64, x: &[f64], aux: &[f64]) {
+    /// Appends the row `[alpha, x, aux]`, whose length must be the stride. False when there is
+    /// no memory for it; the store then holds the rows it had.
+    pub(crate) fn push(&mut self, alpha: f64, x: &[f64], aux: &[f64]) -> bool {
         debug_assert_eq!(1 + x.len() + aux.len(), self.stride);
         let len = self.data.len();
         if self.data.capacity() - len < self.stride {
-            // Double the rows the buffer holds, from one row; `reserve_exact` keeps the
-            // growth at that size instead of the allocator's own rounding up.
+            // Double the rows the buffer holds, from one row; `try_reserve_exact` keeps the
+            // growth at that size instead of the allocator's own rounding up. A failed growth
+            // is not retried smaller: that would fill the memory that the run still needs to
+            // report and hand out its rows.
             let rows = (self.data.capacity() / self.stride).max(1);
             let want = rows.saturating_mul(2).saturating_mul(self.stride);
             let target = want.max(len + self.stride);
-            self.data.reserve_exact(target - len);
+            #[cfg(test)]
+            if self.limit != 0 && target > self.limit {
+                return false;
+            }
+            if self.data.try_reserve_exact(target - len).is_err() {
+                return false;
+            }
         }
         self.data.push(alpha);
         self.data.extend_from_slice(x);
         self.data.extend_from_slice(aux);
+        true
     }
 
     /// Copies rows `start..start + count`, or as many of them as exist, into the front of
@@ -85,8 +115,15 @@ impl Rows {
     /// `cancel` is the run's cancel flag. If it is already set when the thinning starts, the
     /// thinning runs in full. If it is clear then and gets set during the thinning, the
     /// thinning stops and keeps every row of the segments it has not finished (see
-    /// `thin_mask_cancel_rule`).
+    /// `thin_mask_cancel_rule`). Without memory for the mask every row is kept.
     pub(crate) fn thin_cancel(&mut self, tol: f64, rule: ThinRule, cancel: &AtomicBool) -> usize {
+        // The mask of one byte a row is asked for first, since a store that filled the
+        // memory cannot take it. `black_box` keeps the reservation from being optimized out.
+        let mut mask: Vec<bool> = Vec::new();
+        if mask.try_reserve_exact(self.len()).is_err() {
+            return self.len();
+        }
+        drop(std::hint::black_box(mask));
         let keep = thin_mask_cancel_rule(&self.data, self.stride, tol, rule, cancel);
         self.compact(&keep)
     }
@@ -859,5 +896,21 @@ mod tests {
         assert_eq!(calls, 3, "no check after the cancel");
         assert!(scanned <= SCAN_CHUNK, "scanned {scanned}");
         assert!(keep.iter().all(|&k| k));
+    }
+
+    #[test]
+    fn a_store_that_cannot_grow_says_so_and_keeps_its_rows() {
+        let mut r = Rows::with_limit(3, 10);
+        let stored = (0..100)
+            .take_while(|&k| r.push(f64::from(k), &[1.0], &[2.0]))
+            .count();
+        // The buffer doubles from 1 row, and 16 rows are past the limit of 10.
+        assert_eq!((stored, r.len()), (8, 8));
+        assert!(!r.push(99.0, &[1.0], &[2.0]));
+        let mut out = [0.0; 24];
+        assert_eq!(r.copy(0, 8, &mut out), 8);
+        for (k, row) in (0..8).zip(out.as_chunks::<3>().0) {
+            assert_eq!(*row, [f64::from(k), 1.0, 2.0]);
+        }
     }
 }

@@ -14,7 +14,7 @@
 use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::entry::{EntryKind, Slot};
 use crate::lower::IrModel;
-use crate::machine::{EvalError, MAX_ACTIVE_CALLS};
+use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_cancel};
 use crate::math;
 use pc_ode::{BinaryOp, Expr, Ident, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
 use std::borrow::Cow;
@@ -77,6 +77,15 @@ pub trait Scalar:
     fn value(self) -> f64;
     /// True when the value and every tangent are exactly zero.
     fn is_zero(self) -> bool;
+    /// `self * p`, but `+0` in every part that a zero factor `self` multiplies, as
+    /// [`crate::dag::Op::ZMul`] and its derivative rule give it.
+    fn zmul(self, p: Self) -> Self {
+        if self.value() == 0.0 {
+            Self::from_f64(0.0)
+        } else {
+            self * p
+        }
+    }
     fn sin(self) -> Self;
     fn cos(self) -> Self;
     fn tan(self) -> Self;
@@ -362,6 +371,15 @@ impl<T: Scalar> Scalar for Dual<T> {
     fn from_f64(v: f64) -> Self {
         Self::flat(T::from_f64(v))
     }
+    fn zmul(self, p: Self) -> Self {
+        Dual {
+            re: self.re.zmul(p.re),
+            eps: Self::sum(
+                Self::term(self.eps, || p.re),
+                (!p.eps.is_zero()).then(|| self.re.zmul(p.eps)),
+            ),
+        }
+    }
     fn nan() -> Self {
         Dual {
             re: T::nan(),
@@ -467,7 +485,12 @@ impl<T: Scalar> Scalar for Dual<T> {
         Dual {
             re: r,
             eps: Self::sum(
-                Self::term(x.eps, || y.re * x.re.pow(y.re - Self::one())),
+                Self::term(x.eps, || {
+                    let p = x.re.pow(y.re - Self::one());
+                    let d = y.re * p;
+                    // The rule of `diff`: 0 * inf is 0 here, every other value is `d`.
+                    if d.value().is_nan() { y.re.zmul(p) } else { d }
+                }),
                 if r.value() == 0.0 {
                     None
                 } else {
@@ -1153,6 +1176,8 @@ struct Machine<'a, S: Scalar> {
     /// Frames of recursive functions open now.
     active: usize,
     cap: usize,
+    /// Calls of recursive functions made, which says when to read the cancel flag.
+    polled: u64,
 }
 
 impl<'a, S: Scalar> Machine<'a, S> {
@@ -1168,6 +1193,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
             visiting: HashSet::new(),
             active: 0,
             cap,
+            polled: 0,
         }
     }
 
@@ -1248,6 +1274,9 @@ impl<'a, S: Scalar> Machine<'a, S> {
                         });
                     }
                     self.active += 1;
+                    if poll_cancel(&mut self.polled) {
+                        return Err(EvalError::Cancelled);
+                    }
                 }
                 let base = self.vals.len().saturating_sub(def.params.len());
                 if def.recursive {

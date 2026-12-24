@@ -39,7 +39,7 @@ use crate::mapfix::MapAsRoot;
 use crate::mapiter::IteratedMap;
 use crate::model::{DdeModel, Evaluator, Lowered, ModelEval, build, build_allowing_t, build_dde};
 use crate::panic::{clear_last_panic, install_hook, mark_worker, payload_message, take_last_panic};
-use crate::rows::{Rows, ThinRule};
+use crate::rows::{NO_ROW_MEMORY, Rows, ThinRule};
 use crate::switch::{pd_start, special_index, switch_bp, switch_pd};
 use pc_ir::Interp;
 use pc_ode::{Model, ModelInfo};
@@ -461,7 +461,10 @@ fn follow(
     };
     // Keep the streamed points of a branch that failed and say that it did not finish.
     if let Err(e) = &b {
-        shared.lock().branches[idx].stop = StopReason::Error(e.clone());
+        shared.lock().branches[idx].stop = match e {
+            EngineError::Cancelled => StopReason::Cancelled,
+            other => StopReason::Error(other.clone()),
+        };
     }
     b
 }
@@ -473,7 +476,7 @@ fn flat_rows(
     shared: &Shared,
     idx: usize,
     stride: usize,
-) -> impl FnMut(f64, &[f64], &[f64], f64) + '_ {
+) -> impl FnMut(f64, &[f64], &[f64], f64) -> bool + '_ {
     {
         let mut g = shared.lock();
         if g.rows.len() <= idx {
@@ -482,9 +485,9 @@ fn flat_rows(
         g.rows[idx] = Some(Rows::new(stride));
     }
     move |alpha, x, aux, _h| {
-        if let Some(r) = shared.lock().rows[idx].as_mut() {
-            r.push(alpha, x, aux);
-        }
+        shared.lock().rows[idx]
+            .as_mut()
+            .is_none_or(|r| r.push(alpha, x, aux))
     }
 }
 
@@ -522,10 +525,16 @@ fn thinned_ivp(
     b
 }
 
-/// The branch a flat run returns: no points, since its rows stay in `Inner::rows`.
+/// The branch a flat run returns: no points, since its rows stay in `Inner::rows`. A run
+/// that filled the memory says so in a warning, which reaches the caller of the C interface.
 fn flat_branch(stop: StopReason) -> Branch {
+    let warnings = match &stop {
+        StopReason::Error(EngineError::BadProblem(m)) if m == NO_ROW_MEMORY => vec![m.clone()],
+        _ => Vec::new(),
+    };
     Branch {
         stop,
+        warnings,
         ..placeholder()
     }
 }
@@ -1127,7 +1136,10 @@ fn finish_stop(shared: &Shared, r: Result<&StopReason, EngineError>) -> RunState
 fn worker(shared: Arc<Shared>, run_body: impl FnOnce(&Shared) -> RunState) {
     mark_worker();
     clear_last_panic();
-    let state = match catch_unwind(AssertUnwindSafe(|| run_body(&shared))) {
+    // The evaluators of recursive functions read the cancel flag inside one evaluation.
+    let body =
+        AssertUnwindSafe(|| pc_ir::machine::with_cancel(&shared.cancel, || run_body(&shared)));
+    let state = match catch_unwind(body) {
         Ok(s) => s,
         Err(payload) => {
             let (message, location) = take_last_panic()

@@ -7,8 +7,9 @@
 
 use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
-use crate::ivp::{OnRow, row_point};
+use crate::ivp::{OnRow, no_row_memory, row_point};
 use crate::model::{ModelEval, aux_row};
+use crate::palc::classify;
 use pc_ir::EntryKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,6 +47,7 @@ pub fn iterate(
         let p = row_point(k, x, aux, h);
         on_point(&p);
         points.push(p);
+        true
     })?;
     Ok(Branch {
         points,
@@ -78,10 +80,12 @@ pub(crate) fn iterate_rows(
     if setup.n_aux > 0 {
         pbuf[n_p] = setup.n0 as f64;
         if let Err(e) = aux_row(model, &x, &pbuf, &mut aux) {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     }
-    on_row(setup.n0 as f64, &x, &aux, 0.0);
+    if !on_row(setup.n0 as f64, &x, &aux, 0.0) {
+        return Ok(no_row_memory());
+    }
     let mut k = setup.n0;
     let stop = loop {
         if k == setup.n1 {
@@ -92,17 +96,19 @@ pub(crate) fn iterate_rows(
         }
         pbuf[n_p] = k as f64;
         if let Err(e) = model.eval(&EntryKind::F, &x, &pbuf, &[], &mut next) {
-            break StopReason::Error(e);
+            break classify(e);
         }
         std::mem::swap(&mut x, &mut next);
         k += 1;
         if setup.n_aux > 0 {
             pbuf[n_p] = k as f64;
             if let Err(e) = aux_row(model, &x, &pbuf, &mut aux) {
-                break StopReason::Error(e);
+                break classify(e);
             }
         }
-        on_row(k as f64, &x, &aux, 1.0);
+        if !on_row(k as f64, &x, &aux, 1.0) {
+            break no_row_memory();
+        }
     };
     Ok(stop)
 }

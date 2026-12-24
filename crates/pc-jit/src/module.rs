@@ -20,6 +20,8 @@ thread_local! {
     pub(crate) static FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// When set, `compile` fails right after `JITModule::new`.
     pub(crate) static FAIL_AFTER_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Overrides [`crate::lower::SINGLE_PASS_MAX_FRAME`] on this thread.
+    pub(crate) static SINGLE_PASS_FRAME: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 thread_local! {
@@ -198,8 +200,12 @@ pub(crate) fn symbols(float: Float) -> Vec<(&'static str, *const u8)> {
 }
 
 impl JitEntries {
-    pub(crate) fn new(float: Float, calls: bool) -> Result<JitEntries, JitError> {
-        let isa = flags::host_isa()?;
+    pub(crate) fn new(
+        float: Float,
+        calls: bool,
+        single_pass: bool,
+    ) -> Result<JitEntries, JitError> {
+        let isa = flags::host_isa(single_pass)?;
         let mut jb = JITBuilder::with_isa(isa, default_libcall_names());
         for (name, ptr) in symbols(float) {
             jb.symbol(name, ptr);

@@ -169,6 +169,7 @@ impl From<EvalError> for EngineError {
                 "out of memory for the call frames of recursive functions".into(),
             ),
             EvalError::Malformed(m) => EngineError::Model(format!("malformed call DAG: {m}")),
+            EvalError::Cancelled => EngineError::Cancelled,
         }
     }
 }

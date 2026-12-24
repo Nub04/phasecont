@@ -14,6 +14,8 @@
 use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
 use crate::model::{ModelEval, aux_row};
+use crate::palc::classify;
+use crate::rows::NO_ROW_MEMORY;
 use pc_ir::EntryKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -169,22 +171,52 @@ fn step(
     Ok((sum / n as f64).sqrt())
 }
 
+/// The Euclidean norm of `term(0..n)` with every term divided by the largest one, for a sum
+/// of squares that overflows. An infinite term gives infinity.
+fn scaled_norm(n: usize, term: impl Fn(usize) -> f64) -> f64 {
+    let m = (0..n).fold(0.0, |m: f64, i| m.max(term(i).abs()));
+    if !m.is_finite() {
+        return m;
+    }
+    let sum = (0..n).fold(0.0, |sum, i| {
+        let w = term(i) / m;
+        sum + w * w
+    });
+    m * sum.sqrt()
+}
+
 /// The starting step of `dopri5` (`HINIT`), signed with the direction `posneg`. A probe that
 /// gives NaN or infinity is a trial evaluation like a stage of a step: it is repeated, first
 /// with the step cut to end at `tend` when it reaches past it, then a fifth as long each time
-/// until the step is too small.
+/// until the step is too small. The repeats read `cancel`.
 fn initial_step(
     f: &mut Rhs,
     (t, y, f0): (f64, &[f64], &[f64]),
     (rtol, atol, hmax): (f64, f64, f64),
     (posneg, tend): (f64, f64),
+    cancel: &AtomicBool,
 ) -> Result<f64, EngineError> {
     let n = y.len();
     let sk: Vec<f64> = y.iter().map(|v| atol + rtol * v.abs()).collect();
     let dnf: f64 = (0..n).map(|i| (f0[i] / sk[i]).powi(2)).sum();
     let dny: f64 = (0..n).map(|i| (y[i] / sk[i]).powi(2)).sum();
+    // A norm whose sum of squares overflows is taken again with `scaled_norm`, as in the
+    // ensemble; every other norm keeps its bits.
+    let big = dnf == f64::INFINITY;
+    let root_dnf = if big {
+        scaled_norm(n, |i| f0[i] / sk[i])
+    } else {
+        dnf.sqrt()
+    };
     let h = if dnf <= 1e-10 || dny <= 1e-10 {
         1e-6
+    } else if big {
+        let root_dny = if dny == f64::INFINITY {
+            scaled_norm(n, |i| y[i] / sk[i])
+        } else {
+            dny.sqrt()
+        };
+        root_dny / root_dnf * 0.01
     } else {
         (dny / dnf).sqrt() * 0.01
     };
@@ -196,14 +228,18 @@ fn initial_step(
         if !matches!(e, EngineError::NotFinite(_)) {
             return Err(e);
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
         // The model may be undefined past the end of the run.
         (h, at) = if h.abs() > (tend - t).abs() {
             (tend - t, tend)
         } else {
             (h * FAC1, t + h * FAC1)
         };
-        // Written as a positive test so that a NaN step size also ends the search.
-        let step_ok = 0.1 * h.abs() > t.abs() * UROUND;
+        // Written as a positive test so that a NaN step size also ends the search. An
+        // infinite step, from a span whose length overflows, never gets shorter.
+        let step_ok = h.is_finite() && 0.1 * h.abs() > t.abs() * UROUND;
         if !step_ok {
             return Err(e);
         }
@@ -211,12 +247,14 @@ fn initial_step(
             y1[i] = y[i] + h * f0[i];
         }
     }
-    let der2 = (0..n)
-        .map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2))
-        .sum::<f64>()
-        .sqrt()
-        / h.abs();
-    let der12 = der2.abs().max(dnf.sqrt());
+    let s2: f64 = (0..n).map(|i| ((f1[i] - f0[i]) / sk[i]).powi(2)).sum();
+    let root_s2 = if s2 == f64::INFINITY {
+        scaled_norm(n, |i| (f1[i] - f0[i]) / sk[i])
+    } else {
+        s2.sqrt()
+    };
+    let der2 = root_s2 / h.abs();
+    let der12 = der2.abs().max(root_dnf);
     let h1 = if der12 <= 1e-15 {
         (1e-6_f64).max(h.abs() * 1e-3)
     } else {
@@ -305,6 +343,7 @@ pub fn integrate(
         let p = row_point(t, x, aux, h);
         on_point(&p);
         points.push(p);
+        true
     })?;
     Ok(Branch {
         points,
@@ -316,8 +355,14 @@ pub fn integrate(
 
 /// The point of one row: `alpha` the time, `u` the state followed by the aux values.
 /// The callback a row core calls once a row: `(alpha, x, aux, h)`, with `alpha` the time or
-/// the iterate number and `h` the step that reached the row (0 at the start row).
-pub(crate) type OnRow<'a> = dyn FnMut(f64, &[f64], &[f64], f64) + 'a;
+/// the iterate number and `h` the step that reached the row (0 at the start row). False when
+/// the row could not be kept; the run then stops.
+pub(crate) type OnRow<'a> = dyn FnMut(f64, &[f64], &[f64], f64) -> bool + 'a;
+
+/// The stop of a run whose row could not be kept.
+pub(crate) fn no_row_memory() -> StopReason {
+    StopReason::Error(EngineError::BadProblem(NO_ROW_MEMORY.into()))
+}
 
 pub(crate) fn row_point(alpha: f64, x: &[f64], aux: &[f64], h: f64) -> Point {
     let mut u = Vec::with_capacity(x.len() + aux.len());
@@ -360,10 +405,12 @@ pub(crate) fn integrate_rows(
     if setup.n_aux > 0 {
         pbuf[n_p] = x;
         if let Err(e) = aux_row(model, &y, &pbuf, &mut aux) {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     }
-    on_row(x, &y, &aux, 0.0);
+    if !on_row(x, &y, &aux, 0.0) {
+        return Ok(no_row_memory());
+    }
     let mut k: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; n]);
     let mut ytmp = vec![0.0; n];
     let mut y1 = vec![0.0; n];
@@ -377,11 +424,12 @@ pub(crate) fn integrate_rows(
             (x, &y, &k[0]),
             (opts.rtol, opts.atol, opts.hmax),
             (posneg, xend),
+            cancel,
         )
     }) {
         Ok(h) => h,
         Err(e) => {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     };
 
@@ -406,6 +454,10 @@ pub(crate) fn integrate_rows(
         }
         if (x + 1.01 * h - xend) * posneg > 0.0 {
             h = xend - x;
+            // The length of the rest of the span overflows: no step covers it.
+            if !h.is_finite() {
+                break pending.map_or(StopReason::StepTooSmall, StopReason::Error);
+            }
             last = true;
         }
         let t_end = if last { xend } else { x + h };
@@ -420,7 +472,7 @@ pub(crate) fn integrate_rows(
                 last = false;
                 continue;
             }
-            Err(e) => break StopReason::Error(e),
+            Err(e) => break classify(e),
         };
         if err <= 1.0 {
             // err^expo1 for this step and err^BETA for the next one.
@@ -439,10 +491,12 @@ pub(crate) fn integrate_rows(
             if setup.n_aux > 0 {
                 pbuf[n_p] = x;
                 if let Err(e) = aux_row(model, &y, &pbuf, &mut aux) {
-                    break StopReason::Error(e);
+                    break classify(e);
                 }
             }
-            on_row(x, &y, &aux, h);
+            if !on_row(x, &y, &aux, h) {
+                break no_row_memory();
+            }
             if last {
                 break StopReason::End;
             }
@@ -549,5 +603,75 @@ mod tests {
         assert!((b - 1.0).abs() < 1e-15);
         let e: f64 = E.iter().sum();
         assert!(e.abs() < 1e-15, "b and bhat both sum to one, e sums to {e}");
+    }
+
+    /// y' = 1.
+    struct One;
+
+    impl ModelEval for One {
+        fn n(&self) -> usize {
+            1
+        }
+        fn n_p(&self) -> usize {
+            0
+        }
+        fn eval(
+            &mut self,
+            _kind: &EntryKind,
+            _x: &[f64],
+            _p: &[f64],
+            _v: &[f64],
+            out: &mut [f64],
+        ) -> Result<(), EngineError> {
+            out[0] = 1.0;
+            Ok(())
+        }
+    }
+
+    /// A row that cannot be kept ends an initial value run and an iteration with the memory
+    /// error, after the rows that were kept.
+    #[test]
+    fn a_row_that_cannot_be_kept_ends_the_run() {
+        let cancel = AtomicBool::new(false);
+        for room in [0, 5] {
+            let mut kept = 0;
+            let mut on_row = |_: f64, _: &[f64], _: &[f64], _: f64| {
+                let fits = kept < room;
+                kept += usize::from(fits);
+                fits
+            };
+            let setup = IvpSetup {
+                x0: vec![0.0],
+                params: Vec::new(),
+                t0: 0.0,
+                t1: 1e300,
+                n_aux: 0,
+            };
+            let stop = integrate_rows(
+                &mut One,
+                &setup,
+                &IvpOptions::default(),
+                &cancel,
+                &mut on_row,
+            );
+            assert_eq!(stop, Ok(no_row_memory()));
+            assert_eq!(kept, room);
+            let mut kept = 0;
+            let mut on_row = |_: f64, _: &[f64], _: &[f64], _: f64| {
+                let fits = kept < room;
+                kept += usize::from(fits);
+                fits
+            };
+            let setup = crate::iterate::IterSetup {
+                x0: vec![0.0],
+                params: Vec::new(),
+                n0: 0,
+                n1: 100,
+                n_aux: 0,
+            };
+            let stop = crate::iterate::iterate_rows(&mut One, &setup, &cancel, &mut on_row);
+            assert_eq!(stop, Ok(no_row_memory()));
+            assert_eq!(kept, room);
+        }
     }
 }

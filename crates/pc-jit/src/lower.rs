@@ -12,6 +12,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use pc_ir::SPARSE_ABOVE;
 use pc_ir::dag::{Cmp, Dag, Fn1, Fn2, NodeId, Op};
 use pc_ir::machine::EvalError;
 use pc_ir::math::table_ok;
@@ -346,6 +347,141 @@ fn need_val(vals: &[Option<ir::Value>], id: NodeId) -> Result<ir::Value, JitErro
     })
 }
 
+/// Most DAG nodes that the code of one entry with calls may hold. A node that only some
+/// paths need is lowered once in every arm that reads it, so chained `If`s can double the
+/// code at each level. Past this size [`crate::CompiledModel`] evaluates the entry on the
+/// DAG instead, which gives the same bits.
+///
+/// Compiling takes about 4 KB of memory a node: 1.4 GB at 393,000 nodes and 2.2 GB at
+/// 524,000, while 786,000 nodes do not fit in 4 GB of address space. The limit is the largest
+/// size measured to compile there.
+pub(crate) const MAX_LOWERED: usize = 1 << 19;
+
+/// Whether [`build`] would lower more than `limit` nodes for `outputs`. It walks as
+/// [`region`] does and stops as soon as the count passes the limit.
+pub(crate) fn lowers_past(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
+    let live = pc_ir::eval::live_set(dag, outputs);
+    let ops = || {
+        (0..dag.len())
+            .filter(|&i| live[i])
+            .map(|i| *dag.op(NodeId(i as u32)))
+    };
+    // Only an entry with calls branches, and without a branch each node is lowered once.
+    if !ops().any(|o| matches!(o, Op::Call(..))) || !ops().any(|o| matches!(o, Op::If(..))) {
+        return false;
+    }
+    let mut walk = Count {
+        dag,
+        shared: shared_by_arms(dag, &live),
+        done: vec![false; dag.len()],
+        scope: Vec::new(),
+        room: limit,
+    };
+    !walk.region(outputs.iter().map(|o| o.0).collect())
+}
+
+/// The state of the walk of [`lowers_past`].
+struct Count<'a> {
+    dag: &'a Dag,
+    shared: Vec<Vec<u32>>,
+    /// Lowered on the path to here.
+    done: Vec<bool>,
+    /// The nodes of `done` in the order they were added, so that an arm can forget its own.
+    scope: Vec<u32>,
+    /// How many more nodes may be lowered.
+    room: usize,
+}
+
+impl Count<'_> {
+    /// Counts what [`region`] lowers for the roots on `stack`; false when the room ran out.
+    fn region(&mut self, mut stack: Vec<u32>) -> bool {
+        let mut ifs = Vec::new();
+        while let Some(i) = stack.pop() {
+            if self.done.get(i as usize).is_none_or(|&d| d) {
+                continue;
+            }
+            let Some(room) = self.room.checked_sub(1) else {
+                return false;
+            };
+            self.room = room;
+            self.done[i as usize] = true;
+            self.scope.push(i);
+            if let Op::If(_, a, other) = *self.dag.op(NodeId(i)) {
+                ifs.push((a.0, other.0));
+            }
+            push_needed(self.dag, &self.shared, i, &mut stack);
+        }
+        // An arm reads only nodes before its `If`, and the ones of them that this region
+        // lowers are all lowered by then, so the order of the `If`s does not matter.
+        for (a, other) in ifs {
+            for arm in [a, other] {
+                let mark = self.scope.len();
+                if !self.region(vec![arm]) {
+                    return false;
+                }
+                for id in self.scope.drain(mark..) {
+                    self.done[id as usize] = false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Whether node `id` is the constant 0.0 or -0.0.
+fn is_zero_const(dag: &Dag, id: NodeId) -> bool {
+    (id.0 as usize) < dag.len() && matches!(*dag.op(id), Op::Const(bits) if bits << 1 == 0)
+}
+
+/// Writes +0.0 into `out[0..len]`, four values a turn and then the rest.
+fn clear(b: &mut FunctionBuilder, ptr: Type, out: ir::Value, len: usize) {
+    let zero = b.ins().f64const(0.0);
+    let turned = len / 4 * 4;
+    if turned > 0 {
+        let turns = b.create_block();
+        let done = b.create_block();
+        let at = b.append_block_param(turns, ptr);
+        let end = b.ins().iadd_imm_s(out, turned as i64 * 8);
+        b.ins().jump(turns, &[BlockArg::Value(out)]);
+        b.switch_to_block(turns);
+        for off in [0, 8, 16, 24] {
+            b.ins().store(MemFlagsData::trusted(), zero, at, off);
+        }
+        let next = b.ins().iadd_imm_s(at, 32);
+        let more = b.ins().icmp(IntCC::UnsignedLessThan, next, end);
+        b.ins()
+            .brif(more, turns, &[BlockArg::Value(next)], done, &[]);
+        b.seal_block(turns);
+        b.switch_to_block(done);
+        b.seal_block(done);
+    }
+    for k in turned..len {
+        store(b, Float::F64, zero, out, k);
+    }
+}
+
+/// An entry that lowers more nodes than this is compiled with the single pass register
+/// allocator. The time of the backtracking one grows with the square of the number of values
+/// that are live at once: about 2 s at this size for the worst shapes measured (all states
+/// live, or a sum over all states), and 17 s at 40 000 nodes, where the single pass takes
+/// 0.05 s. Above this size the single pass code ran between a fifth faster and a fifth slower,
+/// and in some smaller models up to 30 percent slower; those keep the backtracking one.
+pub(crate) const SINGLE_PASS_ABOVE: usize = 1 << 14;
+
+/// The single pass allocator gives a value its own stack slot, so a function with many short
+/// lived values takes a far larger stack frame than under the backtracking one (1.4 MB against
+/// 16 KB at 90 000 such nodes), up to 11 MB at the node limit. Above this frame the
+/// backtracking code is used instead. It leaves 2 MiB of the 8 MiB of stack that the threads of
+/// the engine and of the C interface have, and it is above the 4.7 MB of a chain of 16
+/// `else if` levels.
+pub(crate) const SINGLE_PASS_MAX_FRAME: u32 = 6 << 20;
+
+/// Whether [`build`] would lower more than `limit` nodes for `outputs`, branches included.
+pub(crate) fn lowers_more_than(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
+    let live = pc_ir::eval::live_set(dag, outputs);
+    live.iter().filter(|&&l| l).count() > limit || lowers_past(dag, outputs, limit)
+}
+
 /// Builds the body of one entry into `func`, whose signature is already set.
 pub(crate) fn build(
     func: &mut ir::Function,
@@ -415,7 +551,17 @@ pub(crate) fn build(
     }
 
     if let Some(out) = out {
+        // The Jacobian of a large sparse model is nearly all zeros. A store for each of them
+        // took gigabytes to compile, so `out` is cleared by a loop instead.
+        let sparse = c.derivative && fl == Float::F64 && c.outputs.len() > SPARSE_ABOVE;
+        if sparse {
+            clear(&mut b, c.ptr, out, c.outputs.len());
+        }
         for (k, o) in c.outputs.iter().enumerate() {
+            // A zero of either sign is stored as +0, which `out` already holds.
+            if sparse && is_zero_const(c.dag, *o) {
+                continue;
+            }
             let r = match vals.get(o.0 as usize).copied().flatten() {
                 Some(v) => v,
                 // An output id outside the DAG reads as NaN; an output of a node in the DAG
