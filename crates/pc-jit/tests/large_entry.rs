@@ -2,7 +2,7 @@
 //! the bits of the fallback interpreter.
 
 use pc_ir::{EntryKind, Fallback, IrModel, lower};
-use pc_jit::{CompiledModel, max_frame, set_max_frame};
+use pc_jit::CompiledModel;
 use pc_ode::{MapLoader, SourceMap, load};
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -57,23 +57,4 @@ fn a_large_model_with_calls_keeps_the_bits_of_the_fallback() {
     check(&mut cm, &fb, EntryKind::F, n);
     // JacP has 20 000 entries, so it is also cleared by the loop of a sparse entry.
     check(&mut cm, &fb, EntryKind::JacP, 2 * n);
-}
-
-#[test]
-fn a_model_with_short_lived_values_keeps_a_small_stack_frame() {
-    // 90 000 nodes of which few are live at once. The single pass register allocator gives
-    // each its own stack slot, 1.4 MB of stack that a thread may not have.
-    let mut src = String::new();
-    for i in 1..=1000 {
-        let mut e = format!("(x{i}+{i})");
-        for k in 0..90 {
-            e = format!("sin({e}+{k}.{i})");
-        }
-        let _ = writeln!(src, "x{i}'={e}");
-    }
-    src.push_str("done\n");
-    let (ir, fb) = model(&src);
-    set_max_frame(0);
-    check(&mut CompiledModel::new(ir), &fb, EntryKind::F, 1000);
-    assert!(max_frame() <= 1 << 20, "a frame of {} bytes", max_frame());
 }

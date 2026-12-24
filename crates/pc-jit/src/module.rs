@@ -20,6 +20,8 @@ thread_local! {
     pub(crate) static FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// When set, `compile` fails right after `JITModule::new`.
     pub(crate) static FAIL_AFTER_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Overrides [`crate::lower::SINGLE_PASS_MAX_FRAME`] on this thread.
+    pub(crate) static SINGLE_PASS_FRAME: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 thread_local! {

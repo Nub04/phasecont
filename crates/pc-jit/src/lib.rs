@@ -13,6 +13,8 @@ mod lower;
 mod module;
 
 #[cfg(test)]
+mod frame_tests;
+#[cfg(test)]
 mod tests;
 
 pub use compiled::{CompiledModel, EntryCache, EntryFn, MAX_CACHED};
@@ -135,6 +137,16 @@ pub struct Dims {
     pub n_p: usize,
 }
 
+/// [`lower::SINGLE_PASS_MAX_FRAME`], which a test can lower to reach the backtracking code
+/// with a model that compiles quickly.
+fn single_pass_max_frame() -> u32 {
+    #[cfg(test)]
+    if let Some(limit) = module::SINGLE_PASS_FRAME.with(std::cell::Cell::get) {
+        return limit;
+    }
+    lower::SINGLE_PASS_MAX_FRAME
+}
+
 /// [`compile`] for entries that may call recursive functions (SPEC 8af-5). A call becomes a
 /// call of a helper that runs the unit on the DAG evaluator, so the code carries a snapshot of
 /// `dag` that it owns, and an entry that reaches no call compiles to the same code as with
@@ -161,7 +173,7 @@ pub(crate) fn compile_with_calls(
         let fast =
             std::panic::catch_unwind(|| compile_alloc(entries, dag, Float::F64, Some(dims), true));
         if let Ok(Ok(je)) = fast
-            && je.frame() <= lower::SINGLE_PASS_MAX_FRAME
+            && je.frame() <= single_pass_max_frame()
         {
             return Ok(je);
         }

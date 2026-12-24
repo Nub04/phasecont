@@ -470,9 +470,11 @@ pub(crate) const SINGLE_PASS_ABOVE: usize = 1 << 14;
 
 /// The single pass allocator gives a value its own stack slot, so a function with many short
 /// lived values takes a far larger stack frame than under the backtracking one (1.4 MB against
-/// 16 KB at 90 000 such nodes). Above this frame the backtracking code is used instead. The
-/// threads of the engine and of the C interface have 8 MiB of stack.
-pub(crate) const SINGLE_PASS_MAX_FRAME: u32 = 1 << 20;
+/// 16 KB at 90 000 such nodes), up to 11 MB at the node limit. Above this frame the
+/// backtracking code is used instead. It leaves 2 MiB of the 8 MiB of stack that the threads of
+/// the engine and of the C interface have, and it is above the 4.7 MB of a chain of 16
+/// `else if` levels.
+pub(crate) const SINGLE_PASS_MAX_FRAME: u32 = 6 << 20;
 
 /// Whether [`build`] would lower more than `limit` nodes for `outputs`, branches included.
 pub(crate) fn lowers_more_than(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
