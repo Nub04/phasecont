@@ -66,7 +66,10 @@ function r = ensemble(m, x0, p, tspan, options)
 %                 stepped over, as in phasecont.simulate
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
-%                 Status "maxSteps". MaxStep is not an option
+%                 Status "maxSteps". With Dt the number of steps is known
+%                 before the run: when it is above 100000 and MaxSteps is not
+%                 given, the warning phasecont:ensemble:stepLimit names it.
+%                 MaxStep is not an option
 %     Bounds      positive; a trajectory stops with Status "bounds" when a
 %                 state passes this size in absolute value. Inf turns the test
 %                 off (default)
@@ -288,6 +291,9 @@ finish = @(ens, st) finishEnsemble(ens, st, m, x0, pm, tspan, method, ...
     options, maxSteps, math, stack, isMap, members, n);
 
 [ens, k] = startFrom(1, cands, start);
+if method == "rk4" && isempty(options.MaxSteps)
+    warnStepLimit(tspan, double(options.Dt), maxSteps);
+end
 if math == "fma"
     warning("phasecont:ensemble:fastMath", "%s", ...
         "FastMath is on: this run uses fused multiply-add on CUDA. Results are " ...
@@ -335,6 +341,27 @@ if st.state ~= "done"
 end
 
 r = finish(ens, st);
+end
+
+function warnStepLimit(tspan, dt, maxSteps)
+% The steps of fixed step RK4 are known before the run. The count is the one
+% of the engine (rk4_steps): each interval between two output times is cut
+% into the fewest equal steps that are not longer than Dt, and a span that is
+% a whole number of steps up to rounding gets that number.
+q = diff(tspan) / dt;
+slack = min(4 * eps * (max(abs(tspan([1 end]))) / dt + q), 1 / 1024);
+steps = sum(max(1, ceil(q - slack)));
+if steps <= maxSteps
+    return
+end
+way = "Give a larger Dt.";
+if steps <= double(intmax("uint32"))
+    way = "Give MaxSteps = " + sprintf("%d", steps) + " or a larger Dt.";
+end
+warning("phasecont:ensemble:stepLimit", ...
+    "Dt = %g needs %d steps for each member, more than the default MaxSteps = %d, " ...
+    + "so every member will stop with Status ""maxSteps"" before t = %.6g. %s", ...
+    dt, steps, maxSteps, tspan(end), way);
 end
 
 function tf = anotherDevice(err, k, cands)

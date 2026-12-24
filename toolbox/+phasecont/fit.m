@@ -71,7 +71,8 @@ function r = fit(m, x0, P, t, Y, options)
 %   MaxSteps when the member stopped at the step limit. A parameter whose
 %   Jacobian column is exactly zero raises phasecont:fit:unidentifiable; this
 %   is reliable with Dt and is not guaranteed with Rtol and Atol. The warning
-%   phasecont:ensemble:memberStopped is off while the fit runs. Ctrl+C
+%   phasecont:ensemble:memberStopped is off while the fit runs, and so is
+%   phasecont:ensemble:stepLimit. Ctrl+C
 %   cancels the run. A map (M.IsMap) is refused with phasecont:fit:mapModel.
 %
 %   Parameters that act only together, such as a and b in x' = -(a+b)*x,
@@ -243,6 +244,12 @@ warnId = "phasecont:ensemble:memberStopped";
 saved = warning("query", warnId);
 warning("off", warnId);
 restore = onCleanup(@() warning(saved)); %#ok<NASGU>
+% A start that needs more steps than MaxSteps allows is refused with its own
+% error, so the warning of ensemble about the count is off too.
+stepId = "phasecont:ensemble:stepLimit";
+savedSteps = warning("query", stepId);
+warning("off", stepId);
+restoreSteps = onCleanup(@() warning(savedSteps)); %#ok<NASGU>
 
 cfg = struct("tau", tau, "gradTol", gradTol, "stepTol", stepTol, ...
     "maxIter", maxIter, "nf", nf);
