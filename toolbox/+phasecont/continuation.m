@@ -802,6 +802,12 @@ phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
         if isempty(detected) || ~startsWith(err.identifier, "phasecont:engine:")
             rethrow(err);
         end
+        if detected.AtRest
+            error(err.identifier, "%s\nThe orbit ends at rest at an " + ...
+                "equilibrium and holds no cycle, so the detected period " + ...
+                "T = %.6g is not one. Start from an orbit that " + ...
+                "oscillates, or from a Hopf point.", err.message, detected.Period);
+        end
         error(err.identifier, "%s\nThe start used the detected period T = %.6g. " + ...
             "Pass Period to give the period, or simulate longer so the orbit " + ...
             "settles onto the cycle.", err.message, detected.Period);
@@ -1340,6 +1346,7 @@ if isempty(period)
     [i, tc, detected] = lastReturn(m, t, x, p0);
     period = detected.Period;
     D = detected.Size;
+    detected.AtRest = atRest(t, x, period, D);
     if ~isempty(detected.Shorter)
         % A later return was rejected as too far, so the detected T may be
         % a multiple of the period. One orbit cannot tell which, so the run
@@ -1417,6 +1424,25 @@ rows = out.Points{1};
 n = numel(m.Variables);
 t = rows(1, :).';
 x = rows(2:n+1, :).';
+end
+
+function tf = atRest(t, x, period, D)
+% True when the orbit over its last PERIOD hardly moves: it has come to rest
+% at an equilibrium and holds no cycle. D is the size of the orbit. Either
+% the last period spans almost nothing, or it spans little and half as much
+% as the period before it or less (a damped spiral). Used for a message only.
+tf = false;
+last = x(t >= t(end) - period, :);
+if size(last, 1) < 3
+    return
+end
+span = norm(max(last, [], 1) - min(last, [], 1));
+tf = span <= 1e-6*D;
+if ~tf && span <= 1e-2*D
+    before = x(t >= t(end) - 2*period & t < t(end) - period, :);
+    tf = size(before, 1) >= 3 ...
+        && norm(max(before, [], 1) - min(before, [], 1)) >= 2*span;
+end
 end
 
 function [ic, tc, r] = lastReturn(m, t, x, p)

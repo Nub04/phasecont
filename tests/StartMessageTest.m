@@ -77,5 +77,20 @@ classdef StartMessageTest < matlab.unittest.TestCase
             testCase.verifyMessage(@() run(p, "LPC"), "phasecont:model:badStart", ...
                 ["An LPC curve starts from an LPC point" "not from a PD point"]);
         end
+        function anOrbitAtRestSaysSo(testCase)
+            m = testCase.fold();
+            tr = phasecont.simulate(m, -0.5, [0 30]);
+            w = warning("off", "phasecont:continuation:detectedPeriod");
+            restore = onCleanup(@() warning(w));
+            testCase.verifyMessage(@() phasecont.continuation(m, tr, Type = "LC", ...
+                Free = "a", NTST = 20, NCOL = 4), "phasecont:engine:numeric", "at rest");
+            s = testCase.model(["x' = y" "y' = -x - a*y"], Params = struct(a = 0.5), ...
+                Init = struct(x = 1, y = 0));
+            for T = [30 100]
+                tr = phasecont.simulate(s, [1 0], [0 T]);
+                testCase.verifyMessage(@() phasecont.continuation(s, tr, Type = "LC", ...
+                    Free = "a", NTST = 20, NCOL = 4), "phasecont:engine:numeric", "at rest");
+            end
+        end
     end
 end
