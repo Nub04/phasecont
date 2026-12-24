@@ -33,7 +33,7 @@ pub use hom_adjoint::{
     inclination_flips, orient_adjoint, solve_adjoint,
 };
 pub use lpc::{LpcProblem, continue_lpc_curve};
-pub(crate) use mesh::{interpolate, new_mesh};
+pub(crate) use mesh::{interpolate, new_mesh_floored};
 pub use normal::{
     CycleBifurcation, CycleNormalForm, curve_point_normal_form, lc_point_normal_form,
 };

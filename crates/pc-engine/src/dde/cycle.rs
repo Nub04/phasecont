@@ -22,7 +22,7 @@ use super::lyap::pair;
 use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, cycle_branch_scaled, interpolate,
-    mean_free_product, nearest_pair_is_complex, new_mesh, nontrivial, pair_product,
+    mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
     passed_through_zero, phase_row, shifted_product, switched, try_zeros, zero_amplitude_warning,
 };
 use crate::ep::rounding_warning;
@@ -667,7 +667,7 @@ impl Problem for DdeCycleProblem<'_> {
         if x.len() < self.dim || v.len() < self.dim {
             return false;
         }
-        let Some(new) = new_mesh(&self.basis, self.n, &self.mesh, &x[..k], true) else {
+        let Some(new) = new_mesh_floored(&self.basis, self.n, &self.mesh, &x[..k]) else {
             return false;
         };
         let m = self.basis.m();

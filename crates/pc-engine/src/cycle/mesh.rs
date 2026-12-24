@@ -17,6 +17,10 @@ use crate::error::EngineError;
 /// AUTO's HMACH: when no m-th derivative is above it, the mesh stays as it is.
 const SMALL_DERIVATIVE: f64 = 1e-7;
 
+/// [`new_mesh_floored`] puts a floor under the monitor when the new mesh has an interval
+/// longer than this times `1 / N`.
+const LONG_INTERVAL: f64 = 3.0;
+
 /// The m-th derivative of the orbit on interval `j` into `out` (n values), from its base
 /// points in `u` (point-major).
 fn mth_derivative(
@@ -105,11 +109,49 @@ pub(crate) fn new_mesh(
     u: &[f64],
     periodic: bool,
 ) -> Option<Vec<f64>> {
-    let ntst = mesh.len() - 1;
-    if ntst < 2 {
+    if mesh.len() < 3 {
         return None;
     }
     let (eqf, deqf) = equidistribution(basis, n, mesh, u, periodic)?;
+    equidistribute(mesh, &eqf, &deqf)
+}
+
+/// [`new_mesh`] for a periodic orbit of a delay equation. The rows of such an orbit read it
+/// at the delayed points too, so an interval can matter where the orbit itself is flat, and
+/// the monitor, which reads only the orbit there, may give it no points. Where the mesh of
+/// [`new_mesh`] has an interval longer than [`LONG_INTERVAL`] / N, the mean value of the
+/// monitor is added to it everywhere, so no interval of the result is longer than 2 / N.
+pub(crate) fn new_mesh_floored(
+    basis: &CollocationBasis,
+    n: usize,
+    mesh: &[f64],
+    u: &[f64],
+) -> Option<Vec<f64>> {
+    if mesh.len() < 3 {
+        return None;
+    }
+    let ntst = mesh.len() - 1;
+    let (mut eqf, mut deqf) = equidistribution(basis, n, mesh, u, true)?;
+    let new = equidistribute(mesh, &eqf, &deqf)?;
+    let long = LONG_INTERVAL / ntst as f64;
+    if new.windows(2).all(|w| w[1] - w[0] <= long) {
+        return Some(new);
+    }
+    // The mesh runs from 0 to 1, so the total of the monitor is its mean value.
+    let floor = eqf[ntst];
+    for d in &mut deqf {
+        *d += floor;
+    }
+    for (e, s) in eqf.iter_mut().zip(mesh) {
+        *e += floor * (s - mesh[0]);
+    }
+    equidistribute(mesh, &eqf, &deqf)
+}
+
+/// The mesh with the same N on which the equidistribution function `eqf`, with the slopes
+/// `deqf`, takes the values i / N of its range (NEWMSH).
+fn equidistribute(mesh: &[f64], eqf: &[f64], deqf: &[f64]) -> Option<Vec<f64>> {
+    let ntst = mesh.len() - 1;
     let total = eqf[ntst];
     if !(total.is_finite() && total > 0.0) {
         return None;
@@ -282,6 +324,24 @@ mod tests {
         for j in 0..ntst - 1 {
             assert_eq!(deqf[j], deqf_p[j]);
         }
+    }
+
+    /// Where the monitor leaves a long flat stretch, the floor keeps every interval at most
+    /// 2 / N, and a mesh without a long interval stays that of [`new_mesh`].
+    #[test]
+    fn the_floor_acts_only_on_a_long_interval() {
+        let basis = CollocationBasis::new(4).unwrap();
+        let mesh = uniform(20);
+        let longest = |m: &[f64]| m.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max) * 20.0;
+        let u = sample(&basis, &mesh, |t| ((t - 0.5) / 0.02).tanh());
+        let plain = new_mesh(&basis, 1, &mesh, &u, true).unwrap();
+        let floored = new_mesh_floored(&basis, 1, &mesh, &u).unwrap();
+        assert!(longest(&plain) > LONG_INTERVAL, "{:?}", longest(&plain));
+        assert!(longest(&floored) <= 2.0 + 1e-12, "{:?}", longest(&floored));
+        let u = sample(&basis, &mesh, |t| (2.0 * std::f64::consts::PI * t).sin());
+        let plain = new_mesh(&basis, 1, &mesh, &u, true).unwrap();
+        assert!(longest(&plain) <= LONG_INTERVAL);
+        assert_eq!(new_mesh_floored(&basis, 1, &mesh, &u), Some(plain));
     }
 
     /// The periodic rule sees a jump across tau = 1 that an orbit with different ends does
