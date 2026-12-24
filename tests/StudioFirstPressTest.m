@@ -357,5 +357,84 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "no equilibrium in the window");
         end
 
+        % ---- the opening window ----
+
+        function aRunThatSettlesIsShownWhole(testCase)
+            p = testCase.opened("s'=-0.0005*s*i" + newline + "i'=0.0005*s*i-0.1*i" + newline ...
+                + "init s=999,i=1" + newline + "@ total=40" + newline + "done" + newline);
+            r = testCase.runs(p);
+            testCase.verifyGreaterThanOrEqual(testCase.inside(p, r{1}, [1 2]), 0.95);
+            p = testCase.opened("x'=0.5*x*(1-x/1000)" + newline + "init x=10" + newline + "done" + newline);
+            r = testCase.runs(p);
+            testCase.verifyEqual(testCase.inside(p, r{1}, 1), 1);
+            p = testCase.opened("x'=y" + newline + "y'=(1-x^2)*y-x" + newline ...
+                + "init x=0.1,y=0" + newline + "done" + newline);
+            r = testCase.runs(p);
+            testCase.verifyEqual(testCase.inside(p, r{1}, [1 2]), 1);
+            p = testCase.opened("x'=10*(y-x)" + newline + "y'=x*(28-z)-y" + newline ...
+                + "z'=x*y-8/3*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline);
+            r = testCase.runs(p);
+            testCase.verifyEqual(testCase.inside(p, r{1}, [1 2]), 1);
+        end
+
+        function aRunThatFliesOffDoesNotStretchTheWindow(testCase)
+            p = testCase.opened("x'=x" + newline + "y'=-y" + newline + "init x=1,y=1" + newline ...
+                + "done" + newline);
+            testCase.verifyLessThanOrEqual(diff(p.Window(1:2)), 5);
+            testCase.verifyNotEmpty(p.AutoEquilibria);
+            p.fitWindow();
+            testCase.verifyLessThanOrEqual(diff(p.Window(1:2)), 100);
+            p = testCase.opened("x'=0.5*x-2*y" + newline + "y'=2*x+0.5*y" + newline ...
+                + "init x=1,y=0" + newline + "done" + newline);
+            testCase.verifyLessThanOrEqual(diff(p.Window(1:2)), 4.5);
+            testCase.verifyLessThanOrEqual(diff(p.Window(3:4)), 4.5);
+        end
+
+        function theWindowNarrowsToSmallStates(testCase)
+            p = testCase.opened("x'=y" + newline + "y'=-x-0.3*y" + newline + "init x=1e-6,y=0" ...
+                + newline + "done" + newline);
+            testCase.verifyLessThan(diff(p.Window(1:2)), 1e-5);
+            testCase.verifyLessThan(diff(p.Window(3:4)), 1e-5);
+            r = testCase.runs(p);
+            testCase.verifyEqual(testCase.inside(p, r{1}, [1 2]), 1);
+        end
+
+        function aConstantRunKeepsTheDefaultWindow(testCase)
+            p = testCase.opened("x'=-x" + newline + "y'=-y" + newline + "init x=0,y=0" + newline ...
+                + "done" + newline);
+            testCase.verifyEqual(p.Window, [-1 1 -1 1]);
+        end
+
+        function theOpeningShowsEquilibriaJustOutside(testCase)
+            p = testCase.opened("x'=4/(1+y^2)-x" + newline + "y'=4/(1+x^2)-y" + newline ...
+                + "init x=1,y=0.5" + newline + "done" + newline);
+            testCase.verifyNumElements(p.AutoEquilibria, 3);
+        end
+
+        function aWindowOfTheModelStays(testCase)
+            p = testCase.opened("x'=4/(1+y^2)-x" + newline + "y'=4/(1+x^2)-y" + newline ...
+                + "init x=1,y=0.5" + newline + "@ xlo=0,xhi=2,ylo=0,yhi=2" + newline + "done" + newline);
+            testCase.verifyEqual(p.Window, [0 2 0 2]);
+        end
+
+        function theFirstThreeDViewHoldsTheRun(testCase)
+            text = "x'=10*(y-x)" + newline + "y'=x*(28-z)-y" + newline ...
+                + "z'=x*y-8/3*z" + newline + "init x=1,y=1,z=1" + newline + "done" + newline;
+            [p, st] = testCase.opened(text);
+            r = testCase.runs(p);
+            testCase.choose(st, "3D");
+            testCase.verifyGreaterThanOrEqual(p.ZWindow(2), max(r{1}.X(:, 3)));
+            testCase.verifyLessThanOrEqual(p.ZWindow(1), min(r{1}.X(:, 3)));
+            % A range that the user set comes back.
+            p.setZWindow([-5 60]);
+            testCase.choose(st, "2D");
+            testCase.choose(st, "3D");
+            testCase.verifyEqual(p.ZWindow, [-5 60]);
+            % A script keeps Init +/- max(1, |Init|).
+            q = testCase.opened(text);
+            q.setZAxis("z");
+            testCase.verifyEqual(q.ZWindow, [0 2]);
+        end
+
     end
 end

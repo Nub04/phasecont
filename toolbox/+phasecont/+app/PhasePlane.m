@@ -69,11 +69,15 @@ classdef PhasePlane < handle
     % then made with the button Run, or by Check once the value is in the
     % editor. The constructor, Studio.openModel and openSession draw no run.
     % When a model is typed or opened, and its file sets no window, the
-    % window is widened (never narrowed) to hold an equilibrium or the
-    % opening run that the window cuts, and the equilibria are searched once
-    % more. Reset gives this window. An edit of initial values only makes
-    % the opening run again from the new values; Reset then gives this
-    % window only while it holds the new start.
+    % window holds what counts: a run that settles in full, any other one
+    % up to twice the start window, and equilibria of a box ten times as
+    % wide when the window stays at most five times as long. A run settles
+    % when its extent is at most twice the extent without its last quarter
+    % of the time. An axis on which everything lies inside a tenth of it
+    % narrows to that. Reset gives this window.
+    % An edit of initial values only makes the opening run again from the
+    % new values; Reset then gives this window only while it holds the new
+    % start. The first click on the 3D tab fits the z range in the same way.
     %
     % A model edit that keeps the variables and the kind (ODE or map)
     % computes each run again from its own start point, over its own time
@@ -110,8 +114,9 @@ classdef PhasePlane < handle
     % popOut copies the plane.
     %
     % Fit. The button sets the window (and the z range) to the runs and
-    % equilibria on screen with a margin of 5%. A run that stopped early
-    % counts only until it leaves a box ten times the present window.
+    % equilibria on screen with a margin of 5%. A run that has not settled,
+    % or that stopped early, counts only until it leaves a box ten times the
+    % present window.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
@@ -413,6 +418,17 @@ classdef PhasePlane < handle
         % How many times as large as the window the box is that the opening
         % picture and Diagram search when the window does not do.
         WideFactor = 10
+        % A run settles when its extent is at most this many times the
+        % extent without its last quarter.
+        SettleFactor = 2
+        % A run that has not settled makes an axis of the opening picture at
+        % most this many times as long.
+        RunReach = 2
+        % The opening window holds equilibria of the wider search when it is
+        % then at most this many times as long.
+        EquilibriumReach = 5
+        % An axis on which everything lies inside this part of it narrows.
+        NarrowFraction = 0.1
         % Starts per axis of the button Fill.
         FillStarts = 4
         % Bits of Marks and of the toggles that an edit of the model keeps.
@@ -1945,7 +1961,7 @@ classdef PhasePlane < handle
                 app.guard(@() app.comeBack3D(last));
                 return
             end
-            app.guard(@() app.setZAxis(app.Model.Variables(others(1))));
+            app.guard(@() app.firstThreeD(app.Model.Variables(others(1))));
         end
 
         function comeBack3D(app, last)
@@ -2638,11 +2654,14 @@ classdef PhasePlane < handle
 
         % ---- automatic equilibria ----
 
-        function P = shownPoints(app, always)
+        function [P, loose] = shownPoints(app)
             % The runs, points and equilibria on screen as rows of the
-            % coordinates of the axes. A run counts only until it leaves a
-            % box ten times as wide as the present window: every run with
-            % ALWAYS, else one that stopped early.
+            % coordinates of the axes; LOOSE marks the rows of runs that
+            % have not settled. A run settles when it reached its end and on
+            % each axis its extent is at most SettleFactor times the extent
+            % without its last quarter (by time). Such a run counts in full.
+            % Any other one counts only until it leaves a box ten times as
+            % wide as the present window.
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
@@ -2650,8 +2669,9 @@ classdef PhasePlane < handle
             d = numel(idx);
             w = app.Window;
             center = [mean(w(1:2)) mean(w(3:4)) mean(app.ZWindow)];
-            reach = 5 * [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            sides = [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
             P = zeros(0, d);
+            loose = false(0, 1);
             states = cell(1, 0);
             for k = 1:numel(app.Items)
                 it = app.Items{k};
@@ -2660,11 +2680,13 @@ classdef PhasePlane < handle
                 elseif isa(it, "phasecont.Trajectory")
                     Q = app.toDisplay(it.X(:, idx));
                     Q = Q(:, 1:d);
-                    if always || it.Stop ~= "End"
-                        far = any(~(abs(Q - center(1:d)) <= reach(1:d)), 2);
+                    settled = it.Stop == "End" && settles(it.T, Q, sides(1:d), app.SettleFactor);
+                    if ~settled
+                        far = any(~(abs(Q - center(1:d)) <= 5 * sides(1:d)), 2);
                         Q = Q(1:find([far; true], 1) - 1, :);
                     end
                     P = [P; Q]; %#ok<AGROW>
+                    loose = [loose; repmat(~settled, size(Q, 1), 1)]; %#ok<AGROW>
                 end
             end
             for pt = app.AutoEquilibria
@@ -2677,7 +2699,58 @@ classdef PhasePlane < handle
             for s = app.AutoSingular
                 P = [P; s.Display(1:d)]; %#ok<AGROW>
             end
-            P = P(all(isfinite(P), 2), :);
+            loose(end+1:size(P, 1), 1) = false;
+            keep = all(isfinite(P), 2);
+            P = P(keep, :);
+            loose = loose(keep);
+        end
+
+        function w = openingWindow(app, P, loose)
+            % The window that holds the rows P by the rule of openingRange,
+            % one axis at a time. A phase line takes its y range from the
+            % graph; a cobweb has one variable on both axes.
+            w = app.Window;
+            for k = 1:size(P, 2)
+                side = 2 * k + [-1 0];
+                w(side) = openingRange(w(side), P(~loose, k), P(loose, k), ...
+                    app.RunReach, app.NarrowFraction);
+            end
+            if isequal(w, app.Window) || ~app.oneAxis()
+                return
+            end
+            narrowed = diff(w(1:2)) < diff(app.Window(1:2));
+            if app.View == "cobweb"
+                r = w(1:2);
+                if ~narrowed
+                    r = [min(r(1), app.Window(3)), max(r(2), app.Window(4))];
+                end
+                w = [r r];
+            else
+                r = app.lineRange(w(1:2));
+                if ~narrowed
+                    r = [min(w(3), r(1)), max(w(4), r(2))];
+                end
+                w(3:4) = r;
+            end
+        end
+
+        function firstThreeD(app, name)
+            % The first click on the 3D tab: the z range holds what counts,
+            % by the rule of the opening window. A script's setZAxis keeps
+            % the start value +/- max(1, |value|).
+            app.setZAxis(name);
+            if app.ZIndex == 0
+                return
+            end
+            [P, loose] = app.shownPoints();
+            if size(P, 2) < 3
+                return
+            end
+            r = openingRange(app.ZWindow, P(~loose, 3), P(loose, 3), ...
+                app.RunReach, app.NarrowFraction);
+            if ~isequal(r, app.ZWindow)
+                app.setZWindow(r);
+            end
         end
 
         function Q = axisRows(app, states)
@@ -5362,40 +5435,42 @@ classdef PhasePlane < handle
         end
 
         function fitOpening(app)
-            % At the end of the opening picture: when an equilibrium or the
-            % opening run is cut by the window or lies on its edge, widen
-            % the window to hold them with a margin of 5%, and search once
-            % more. A window that the model sets stays. A run counts only
-            % until it leaves a box ten times as wide as the window.
+            % At the end of the opening picture: the window holds what counts
+            % (shownPoints) with a margin of 5%, and the equilibria are
+            % searched once more. A run that has not settled makes an axis at
+            % most RunReach times as long. Equilibria of a box WideFactor
+            % times as wide are held too when the window then is at most
+            % EquilibriumReach times as long. An axis on which everything
+            % lies inside NarrowFraction of it narrows to that. A window that
+            % the model sets stays.
             o = app.Model.Options;
             none = strings(0, 1);
             if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, "xlo", "xhi", none)) ...
                     || ~isempty(rangeFrom(o, "ylo", "yhi", none))
                 return
             end
-            P = app.shownPoints(true);
-            if isempty(P)
-                return
+            [P, loose] = app.shownPoints();
+            w = [];
+            found = phasecont.Point.empty;
+            if app.EquilibriaOn
+                found = app.searchAround();
             end
-            w = app.Window;
-            for k = 1:size(P, 2)
-                side = 2 * k + [-1 0];
-                tol = 1e-6 * diff(w(side));
-                if min(P(:, k)) <= w(side(1)) + tol || max(P(:, k)) >= w(side(2)) - tol
-                    r = paddedRange(P(:, k));
-                    w(side) = [min(w(side(1)), r(1)), max(w(side(2)), r(2))];
+            if ~isempty(found)
+                E = app.axisRows(reshape([found.U], [], numel(found)).');
+                E = E(all(isfinite(E), 2), :);
+                % Only when the window that holds them stays near the start
+                % window.
+                alone = app.openingWindow(E, false(size(E, 1), 1));
+                limit = app.EquilibriumReach * [diff(app.Window(1:2)), diff(app.Window(3:4))];
+                if all([diff(alone(1:2)), diff(alone(3:4))] <= limit * (1 + 1e-9))
+                    w = app.openingWindow([P; E], [loose; false(size(E, 1), 1)]);
                 end
+            end
+            if isempty(w)
+                w = app.openingWindow(P, loose);
             end
             if isequal(w, app.Window)
                 return
-            end
-            if app.View == "cobweb"
-                % Both axes show the one variable.
-                w(3:4) = [min(w(1), w(3)), max(w(2), w(4))];
-                w(1:2) = w(3:4);
-            elseif app.View == "line"
-                r = app.lineRange(w(1:2));
-                w(3:4) = [min(w(3), r(1)), max(w(4), r(2))];
             end
             said = app.Status;
             app.setWindow(w);
@@ -6154,13 +6229,14 @@ classdef PhasePlane < handle
         function fitWindow(app)
             % fitWindow(APP) sets the window, and the z range in the 3D view,
             % to the runs and equilibria on screen with a margin of 5% (the
-            % button Fit). A run that stopped early counts only until it
-            % leaves a box ten times as wide as the present window.
+            % button Fit). A run that has not settled counts only until it
+            % leaves a box ten times as wide as the present window
+            % (shownPoints).
             if app.View == "delay"
                 app.setStatus(app.DelayViewText);
                 return
             end
-            P = app.shownPoints(false);
+            P = app.shownPoints();
             % The state that a diagram click marked, and its cycle. The
             % opening window does not count them (shownPoints).
             if ~isempty(app.Moved)
@@ -6168,7 +6244,11 @@ classdef PhasePlane < handle
                 P = [P; Q(all(isfinite(Q), 2), :)];
             end
             if isempty(P)
-                app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
+                if any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
+                    app.setStatus("No part of a run is near this window. Widen the window, then press Fit.");
+                else
+                    app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
+                end
                 return
             end
             switch app.View
@@ -7304,6 +7384,47 @@ if ~(isnumeric(v) && isreal(v) && isscalar(v))
     v = NaN;
 end
 v = double(v);
+end
+
+function tf = settles(t, Q, sides, factor)
+% True when on each axis the extent of the run Q, one row per time in T, is
+% at most FACTOR times its extent without the last quarter of the time. SIDES
+% are the lengths of the window: a run that moves less than 1e-9 of one is at
+% rest on that axis.
+first = abs(t - t(1)) <= 0.75 * abs(t(end) - t(1));
+full = max(Q, [], 1) - min(Q, [], 1);
+part = max(Q(first, :), [], 1) - min(Q(first, :), [], 1);
+tf = all(isfinite(Q), "all") && all(full <= max(factor * part, 1e-9 * sides));
+end
+
+function r = openingRange(w, held, loose, reach, narrow)
+% The range of one axis of the opening window and of the first 3D view. W =
+% [lo hi] is the range as it is, HELD the values that count in full and LOOSE
+% those of runs that have not settled, which make the range at most REACH
+% times as long. When all of them lie inside the part NARROW of W, the range
+% is theirs.
+r = w;
+all_ = [held; loose];
+if isempty(all_)
+    return
+end
+side = diff(w);
+spread = max(all_) - min(all_);
+if spread <= narrow * side && spread > 1e-9 * max(1, max(abs(all_)))
+    r = paddedRange(all_);
+    return
+end
+limit = mean(w) + reach * side / 2 * [-1 1];
+if ~isempty(held)
+    margin = 0.05 * (max([held; w(2)]) - min([held; w(1)]));
+    limit = [min(limit(1), min(held) - margin), max(limit(2), max(held) + margin)];
+end
+data = [held; min(max(loose, limit(1)), limit(2))];
+tol = 1e-6 * side;
+if min(data) <= w(1) + tol || max(data) >= w(2) - tol
+    p = paddedRange(data);
+    r = [min(w(1), max(p(1), limit(1))), max(w(2), min(p(2), limit(2)))];
+end
 end
 
 function r = paddedRange(v)
