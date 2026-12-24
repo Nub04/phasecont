@@ -1,7 +1,9 @@
 //! The interface between a continuation problem and the PALC loop.
 
+use crate::branch::{Options, Point};
 use crate::error::EngineError;
 use pc_linalg::Lu;
+use std::sync::atomic::AtomicBool;
 
 /// A continuation problem: `dim()` unknowns x and `dim() - 1` equations F(x) = 0, whose
 /// solution set is a curve.
@@ -108,6 +110,23 @@ pub trait Problem {
     /// other error itself.
     fn accept(&mut self, _x: &[f64]) -> Result<(), EngineError> {
         Ok(())
+    }
+
+    /// Whether a step on which `psi_BP` changes sign has gone from one branch to another,
+    /// so that the PALC loop takes a shorter step. `at` is the branch point located on the
+    /// step, or `None` when none could be located, which a branch point never gives rise to.
+    /// A located point is none when its defining system converges within `reach` of it to a
+    /// point that is no equilibrium. The default is false. An error is a cancel or a
+    /// recursion cap error.
+    #[doc(hidden)]
+    fn false_branch_point(
+        &mut self,
+        _at: Option<&Point>,
+        _reach: f64,
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
     }
 
     /// The mesh that the unknowns live on, stored with each point; empty for a problem

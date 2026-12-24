@@ -12,7 +12,7 @@ use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
 use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::refine_specials;
+use crate::refine::{broken_branch_point, refine_specials};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,6 +245,28 @@ impl Problem for EpProblem<'_> {
             1 => nearest_pair_is_complex(eigs).then_some("NS"),
             _ => None,
         }
+    }
+
+    fn false_branch_point(
+        &mut self,
+        at: Option<&Point>,
+        reach: f64,
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        let Some(at) = at else {
+            return Ok(true);
+        };
+        let n_p = self.model.n_p();
+        broken_branch_point(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            at,
+            reach,
+            opts,
+            cancel,
+        )
     }
 
     /// A PD or NS bracket of a map is noise when the same number of multipliers (pairs for

@@ -14,7 +14,7 @@
 //! The generic `Problem` trait has no `Dir` entries, so this module works on a
 //! `&mut dyn ModelEval` plus the parameter values and the index of the free parameter.
 
-use crate::branch::{Branch, Options, SpecialPoint, StopReason};
+use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::special_coefficient;
@@ -699,6 +699,42 @@ pub fn refine_special(
     }
 }
 
+/// How far the solution `r` of a defining system is from the located point `at`, in the
+/// inf-norm of (u, alpha).
+fn moved(r: &Refined, at: &Point) -> f64 {
+    r.u.iter()
+        .zip(&at.u)
+        .chain(std::iter::once((&r.alpha, &at.alpha)))
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
+}
+
+/// Whether the branch point located at `at` is none, by the test that takes a BP off the
+/// list after the run: the branch point system converges within `reach` to a point that is
+/// no equilibrium. A system that does not converge says nothing. Only a cancel or a
+/// recursion cap error is an `Err`.
+pub(crate) fn broken_branch_point(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    at: &Point,
+    reach: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let sp = SpecialPoint {
+        label: "BP".to_string(),
+        index: 0,
+        point: at.clone(),
+        extras: Extras::default(),
+    };
+    match solve_special(model, params, free, &sp, opts, cancel) {
+        Ok(Some((r, off))) => Ok(off.is_some() && moved(&r, at) <= reach),
+        Err(e @ EngineError::Cancelled) => Err(e),
+        Err(e) if e.is_call_limit() => Err(e),
+        _ => Ok(false),
+    }
+}
+
 /// A solution of the defining system of a special point. The second value is set when a
 /// branch point system converged to a point that is no equilibrium, and holds the largest
 /// |F| there.
@@ -829,11 +865,7 @@ fn refine_each(
                         .get(sp.index)
                         .map_or(0.0, |q| q.h)
                         .max(sp.point.h);
-                let moved =
-                    r.u.iter()
-                        .zip(&sp.point.u)
-                        .chain(std::iter::once((&r.alpha, &sp.point.alpha)))
-                        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+                let moved = moved(&r, &sp.point);
                 // A zero reach means a hand-made point without a step; nothing to compare.
                 if reach > 0.0 && (moved.is_nan() || moved > reach) {
                     let msg = format!("could not refine {} near point {}", sp.label, sp.index);
