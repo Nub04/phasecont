@@ -284,7 +284,7 @@ classdef Studio < handle
             nPass = nnz([res.Pass]);
             nSame = nnz([res.Identical]);
             app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
-                numel(res), nPass, nSame));
+                numel(res), nPass, nSame) + failedRuns(res));
         end
 
         function txt = scriptText(app)
@@ -1914,6 +1914,40 @@ classdef Studio < handle
             end
         end
     end
+end
+
+function text = failedRuns(res)
+% Which runs of a replay did not pass, and why: " Failed: run 2 (EP), it
+% stops for another reason.", or "". RES is what replay returns.
+text = "";
+failed = find(~[res.Pass]);
+if isempty(failed)
+    return
+end
+parts = strings(1, 0);
+for k = failed(1:min(3, end))
+    r = res(k);
+    name = string(r.Type);
+    if name == ""
+        name = string(r.Kind);
+    end
+    if isempty(r.Rows.Stored)
+        why = "it could not be run again (see the Command Window)";
+    elseif ~isequal(r.Rows.Stored, r.Rows.New)
+        why = "it has another number of points";
+    elseif ~r.LabelsMatch
+        why = "its special points differ";
+    elseif ~r.StopMatch
+        why = "it stops for another reason";
+    else
+        why = sprintf("its numbers differ by %.2g", r.MaxRelDiff);
+    end
+    parts(end+1) = sprintf("run %d (%s), %s", k, name, why); %#ok<AGROW>
+end
+if numel(failed) > numel(parts)
+    parts(end+1) = sprintf("%d more", numel(failed) - numel(parts));
+end
+text = " Failed: " + strjoin(parts, "; ") + ".";
 end
 
 function v = valuesOf(names, values)
