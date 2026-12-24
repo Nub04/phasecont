@@ -321,6 +321,18 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyFalse(isvalid(f));
         end
 
+        % ---- the layout ----
+
+        function theParametersBoxGrowsWithItsRows(testCase)
+            st = testCase.open(testCase.Eight);
+            testCase.resize(st, 1400, 850);
+            col = st.Panels.Parameters.Parent;
+            testCase.verifyGreaterThanOrEqual(col.RowHeight{2}, 59 + 23 * 8);
+            testCase.resize(st, 1100, 700);
+            testCase.verifyLessThanOrEqual(col.RowHeight{2}, round(0.35 * 700));
+            testCase.verifyGreaterThanOrEqual(col.RowHeight{2}, 150);
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)

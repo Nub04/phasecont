@@ -508,6 +508,7 @@ classdef Studio < handle
             ui.Main.ColumnWidth = {left, "1x", right};
             h = pos(4);
             ui.SideCol.RowHeight = {"1x", min(260, max(110, round(0.2 * h)))};
+            app.fitParameters();
             live = ~isempty(app.Plane) && isvalid(app.Plane);
             open = live && app.SettingsOpen;
             % The open settings take the place of the column beside the plane
@@ -897,6 +898,7 @@ classdef Studio < handle
                 app.CaseBar.setBase(valuesOf(m.Parameters, m.ParameterValues));
                 app.fitCases();
             end
+            app.fitParameters();
         end
 
         function setSettingsOpen(app, tf)
@@ -1005,7 +1007,7 @@ classdef Studio < handle
                     h = 59 + 23 * rows;
                 end
             end
-            app.Ui.LeftCol.RowHeight = {"1x", 150, h};
+            app.Ui.LeftCol.RowHeight = {"1x", app.parameterRoom(), h};
         end
 
         function w = sideWidth(app)
@@ -1529,6 +1531,24 @@ classdef Studio < handle
             end
         end
 
+
+        function h = parameterRoom(app)
+            % Pixel height of the Parameters box: a row for each parameter of
+            % the model in the plane, at least 150 and at most 0.35 of the
+            % window, so that the model above keeps its lines.
+            h = 150;
+            if ~isempty(app.Model) && ~isempty(app.Plane) && isvalid(app.Plane)
+                % The title, the paddings and the header take 61 px.
+                h = max(150, min(61 + 23 * numel(app.Model.Parameters), ...
+                    round(0.35 * app.Figure.Position(4))));
+            end
+        end
+
+        function fitParameters(app)
+            if isfield(app.Ui, "LeftCol")
+                app.Ui.LeftCol.RowHeight{2} = app.parameterRoom();
+            end
+        end
         function requireWindow(app)
             if isempty(app.Figure) || ~isvalid(app.Figure)
                 error("phasecont:app:closed", "The Studio window is closed.");
