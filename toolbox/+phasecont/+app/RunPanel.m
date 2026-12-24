@@ -2258,7 +2258,7 @@ classdef RunPanel < handle
             labels = flipud(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"));
             [sx, sy] = obj.pixelScale();
             curve = obj.curvePixels(sx, sy);
-            view = [obj.Ui.Axes.XLim * sx, obj.Ui.Axes.YLim * sy];
+            frame = [obj.Ui.Axes.XLim * sx, obj.Ui.Axes.YLim * sy];
             placed = zeros(0, 4);
             for k = 1:numel(labels)
                 t = labels(k);
@@ -2290,8 +2290,8 @@ classdef RunPanel < handle
                     end
                     crossed = nnz(curve(:, 1) > box(1) & curve(:, 1) < box(2) ...
                         & curve(:, 2) > box(3) & curve(:, 2) < box(4));
-                    inside = box(1) >= view(1) && box(2) <= view(2) ...
-                        && box(3) >= view(3) && box(4) <= view(4);
+                    inside = box(1) >= frame(1) && box(2) <= frame(2) ...
+                        && box(3) >= frame(3) && box(4) <= frame(4);
                     if isempty(pick) || (j <= 4 && inside && crossed < pick.Crossed)
                         pick = struct("C", c, "X", x0, "Y", y0, "Box", box, "Crossed", crossed);
                     end
