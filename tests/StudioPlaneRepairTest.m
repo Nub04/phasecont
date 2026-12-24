@@ -109,13 +109,18 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
 
         function f = windowBox(testCase, st, name, side)
             % The box "NAME from" (SIDE 1) or "to" (SIDE 2) under More.
-            label = findall(st.Figure, "Type", "uilabel", "Text", char(name + " from"));
-            testCase.assertNumElements(label, 1);
-            kids = label.Parent.Children;
-            row = kids(arrayfun(@(k) isa(k, "matlab.ui.container.GridLayout") ...
-                && isequal(k.Layout.Row, label.Layout.Row), kids));
-            testCase.assertNumElements(row, 1);
-            boxes = findall(row, "Type", "uinumericeditfield");
+            % The Closed orbits panel has labels with the same words; the
+            % plane's has its two boxes in a grid beside it.
+            boxes = gobjects(0, 1);
+            for label = findall(st.Figure, "Type", "uilabel", "Text", char(name + " from")).'
+                kids = label.Parent.Children;
+                row = kids(arrayfun(@(k) isa(k, "matlab.ui.container.GridLayout") ...
+                    && isequal(k.Layout.Row, label.Layout.Row), kids));
+                if isscalar(row)
+                    boxes = [boxes; findall(row, "Type", "uinumericeditfield")]; %#ok<AGROW>
+                end
+            end
+            testCase.assertNumElements(boxes, 2);
             columns = arrayfun(@(b) b.Layout.Column, boxes);
             [~, order] = sort(columns);
             f = boxes(order(side));
