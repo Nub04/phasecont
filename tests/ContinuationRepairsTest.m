@@ -134,5 +134,27 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             testCase.verifyEqual(br.Type, "EP");
         end
 
+        function maxStepIsRefusedWithAHint(testCase)
+            m = testCase.brus();
+            calls = {@() phasecont.continuation(m, [1 1.5], Free = "b", MaxStep = 10)
+                @() phasecont.continuation(m, [1 1.5], Free = "b", MaxStep = 0.05)
+                @() phasecont.continuationBatch({{m, [1 1.5], "Free", "b", "MaxStep", 1}})
+                @() phasecont.Run.continuation(m, [1 1.5], Free = "b", MaxStep = 1)};
+            for k = 1:numel(calls)
+                msg = "no error";
+                id = "";
+                try
+                    calls{k}();
+                catch err
+                    msg = string(err.message);
+                    id = string(err.identifier);
+                end
+                testCase.verifyEqual(id, "phasecont:model:badOption", msg);
+                testCase.verifySubstring(msg, "Hmax");
+                testCase.verifySubstring(msg, "MaxSteps");
+            end
+            br = phasecont.continuation(m, [1 1.5], Free = "b", MaxSteps = 3);
+            testCase.verifyEqual(br.Stop, "MaxSteps");
+        end
     end
 end
