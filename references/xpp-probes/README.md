@@ -102,7 +102,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `derived-state` | What does a derived parameter read from a state? | `!d=a*x` | 6 (the initial value of x) | ODE0053 error | PhaseCont choice |
 | `div-by-zero` | What is 1/0? | `1/0` | 4.4843049e14 | no diagnostic; IEEE division gives inf (`language.md`) | PhaseCont choice |
 | `div-zero-zero` | What is 0/0? | `0/0` | 0 | no diagnostic; IEEE division gives NaN (`language.md`) | PhaseCont choice |
-| `dy-block` | Does `dy[j]/dt` inside a `%[1..2]` block declare the derivatives of y1 and y2 (XPPAUT 8.2.2)? | `%[1..2]`, `dy[j]/dt=-y[j]`, `y[j](0)=1` | s@2=1 | ODE0019 error for the `dy[j]/dt` line, then ODE0044 and ODE0039 for `y1` and `y2` | PhaseCont choice |
+| `dy-block` | Does `dy[j]/dt` inside a `%[1..2]` block declare the derivatives of y1 and y2 (XPPAUT 8.2.2)? | `%[1..2]`, `dy[j]/dt=-y[j]`, `y[j](0)=1` | s@2=1 | no diagnostic; computes s@2=1 | matches |
 | `dy-range` | Does the range line `dy[1..2]/dt` declare the derivatives of y1 and y2 (XPPAUT 8.2.2)? | `dy[1..2]/dt=-y[j]`, `y1(0)=1`, `y2(0)=1` | s@2=1 | ODE0019 error for the `dy[1..2]/dt` line, then ODE0044 and ODE0039 for `y1` and `y2` | PhaseCont choice |
 | `eqspace-aux` | Are blanks around = accepted in aux? | `aux v = 2` | 2 | no diagnostic; computes 2 | matches |
 | `eqspace-dxdt` | Are blanks around = accepted in dx/dt=? | `dx/dt = 1` | v@2=14 | no diagnostic; computes v@2=14 | matches |
