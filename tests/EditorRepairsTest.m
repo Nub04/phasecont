@@ -172,6 +172,22 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
             testCase.verifySubstring(app.Status, "are the same name");
         end
 
+        function anInitialValueForNoVariableNamesItsBox(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["x' = y"; "y' = -x"]);
+            app.setInitial("v = 1, w = 0");
+            testCase.verifyFalse(app.check());
+            testCase.verifyEqual(app.Diagnostics(1).Id, "phasecont:model:unknownInit");
+            testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                "The Initial box names v, w, but the variables are x, y. " ...
+                + "Change or empty that box.");
+            app.setInitial("");
+            app.setEquations(["x' = y"; "y' = -x"; "x(0) = 1"; "z(0) = 2"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                "The Equations box gives an initial value for z, but the variables are x, y.");
+        end
+
     end
 
     methods

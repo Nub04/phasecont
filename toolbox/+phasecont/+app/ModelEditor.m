@@ -99,6 +99,8 @@ classdef ModelEditor < handle
         % The names in the Initial values box at the last build of the
         % Equations tab, for the hint on an undeclared name.
         InitNames (:,1) string = strings(0, 1)
+        % The names that the Initial values box itself holds.
+        BoxNames (:,1) string = strings(0, 1)
         % The initial values that the last build of the Equations tab took
         % from the equations: names, values and lines.
         % The first line that the Equations tab appends to the .ode text, and
@@ -233,7 +235,7 @@ classdef ModelEditor < handle
                 if ~startsWith(string(err.identifier), "phasecont:")
                     rethrow(err);
                 end
-                [app.Diagnostics, hint] = app.addHint(app.diagnose(err));
+                [app.Diagnostics, hint] = app.addHint(app.nameBox(app.diagnose(err)));
                 app.showDiagnostics(hint);
                 n = numel(app.Diagnostics);
                 if isempty(app.Model)
@@ -446,6 +448,7 @@ classdef ModelEditor < handle
                     ini = parseAssignments(app.lines(app.Ui.Ini), "Initial values");
                     [eq, typed] = liftInitialValues( ...
                         phasecont.internal.plainEquations(eq));
+                    app.BoxNames = string(fieldnames(ini));
                     ini = addInitialValues(ini, typed);
                     app.InitNames = string(fieldnames(ini));
                     app.Appended = appendedLines(eq, par, ini);
@@ -547,6 +550,32 @@ classdef ModelEditor < handle
                         "Message", string(tok{3}), "Id", id);
                 end
                 d(end+1, 1) = one; %#ok<AGROW>
+            end
+        end
+
+        function d = nameBox(app, d)
+            % An initial value for no variable: name the box it stands in.
+            if app.Tab ~= "Equations"
+                return
+            end
+            for k = 1:numel(d)
+                tok = regexp(d(k).Message, ...
+                    '^No variable has the name (.*)\. The variables of the model are (.*)\.$', ...
+                    "tokens", "once");
+                if d(k).Id ~= "phasecont:model:unknownInit" || isempty(tok)
+                    continue
+                end
+                extra = split(string(tok{1}), ", ").';
+                inBox = extra(ismember(extra, app.BoxNames));
+                if ~isempty(inBox)
+                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
+                        + ", but the variables are " + string(tok{2}) ...
+                        + ". Change or empty that box.";
+                else
+                    d(k).Message = "The Equations box gives an initial value for " ...
+                        + strjoin(extra, ", ") + ", but the variables are " ...
+                        + string(tok{2}) + ". Change or delete that line.";
+                end
             end
         end
 
