@@ -66,3 +66,32 @@ fn a_damaged_cycle_file_still_fails() {
         assert!(message.contains("without phase"), "{name}: {message}");
     }
 }
+
+#[test]
+fn a_run_passed_without_phase_says_so() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = fixture();
+    let out = run(
+        dir,
+        &[
+            "session",
+            "replay",
+            "--tol",
+            "1e-15",
+            file.to_str().unwrap(),
+        ],
+    );
+    let report: Value = serde_json::from_str(&stdout(&out))
+        .unwrap_or_else(|e| panic!("no JSON report: {e}: {}", stderr(&out)));
+    let run = &report["runs"][0];
+    assert_eq!(run["pass"], true, "{run}");
+    // Where the file comes from the platform that replays it, every value agrees.
+    if run["comparison"] == "orbits" {
+        let message = run["message"].as_str().unwrap();
+        assert!(!message.contains("exceeds tol"), "{message}");
+        assert!(
+            message.contains("passed on the comparison without phase"),
+            "{message}"
+        );
+    }
+}

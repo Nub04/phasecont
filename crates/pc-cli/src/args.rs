@@ -212,6 +212,13 @@ equal. \"identical\" in the report says whether every value has the same bits
 and the labels and stop reasons are equal. A run whose type, free, grid or n
 does not fit its stored problem and its model fails without being run.
 
+A run of cycles or of HOM orbits (LC, LPC, PD, NS, HOM) that differs in values
+only is compared again without its phase, since another platform can give its
+orbits with another phase and mesh: parameters and periods within 1e-3,
+multipliers within 1e-2 and the distance of the orbits as curves within 1e-3,
+or within --tol where that is larger. Step lengths, iteration counts, meshes and
+test values are left out. The report of such a run has \"comparison\": \"orbits\".
+
 options:
   --tol X     largest relative difference that passes, a finite number of at
               least 0 (default 1e-8)

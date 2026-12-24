@@ -1520,7 +1520,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
             acc.max_rel
         ));
     }
-    notes.extend(acc.notes);
+    notes.append(&mut acc.notes);
     report.message = notes.join("; ");
     report.pass = report.rows_match && labels && stops && within;
     if !report.pass
@@ -1536,7 +1536,16 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         report.comparison = "orbits";
         let differs = compare_orbits(&layout, &stored, &fresh, tol);
         report.pass = differs.is_empty();
-        if !differs.is_empty() {
+        if differs.is_empty() {
+            // The last note is the one on `tol` above, which does not fail this run.
+            notes.pop();
+            notes.push(format!(
+                "passed on the comparison without phase; the largest relative difference of \
+                 the values is {:.3e}, over tol {tol:.3e}",
+                acc.max_rel
+            ));
+            report.message = notes.join("; ");
+        } else {
             report.message = format!("{}; without phase {}", report.message, differs.join("; "));
         }
     }
