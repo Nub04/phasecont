@@ -813,6 +813,8 @@ classdef RunPanel < handle
             obj.drawAll();
             if isempty(list)
                 obj.setStatus("The diagram is empty.");
+            elseif isscalar(list)
+                obj.setStatus("Loaded 1 branch into the diagram.");
             else
                 obj.setStatus(sprintf("Loaded %d branches into the diagram.", numel(list)));
             end

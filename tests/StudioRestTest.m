@@ -225,6 +225,39 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "outside the window: press Fit.");
         end
 
+        function oneItemIsSaidInTheSingular(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.addTrajectory(0.5, 0.5);
+            n = numel(st.Plane.Items);
+            testCase.assumeEqual(n, 1);
+            file = testCase.temp("one.json");
+            st.Plane.saveSession(file);
+            testCase.verifySubstring(st.Status, "Saved 1 item to ");
+            st.Plane.setParameter("a", 0.5);
+            testCase.verifySubstring(st.Status, "Removed 1 trajectory or equilibrium ");
+            st.Plane.addTrajectory(0.5, 0.5);
+            st.Plane.clear();
+            testCase.verifySubstring(st.Status, "Cleared 1 item.");
+            st.openSession(file);
+            testCase.verifySubstring(st.Status, "Loaded 1 trajectory and 0 equilibria.");
+        end
+
+        function oneBranchIsSaidInTheSingular(testCase)
+            st = testCase.open(testCase.Hopf);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 1);
+            r.loadBranches(r.Branches);
+            testCase.verifySubstring(st.Status, "Loaded 1 branch into the diagram.");
+            file = testCase.temp("br.json");
+            st.Plane.saveSession(file);
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifySubstring(st2.Status, "1 branch is in the diagram.");
+        end
+
         function theWarningOfAGrownPeriodDoesNotStartWithTheMesh(testCase)
             w = "7 of 40 points have no trivial multiplier within 1e-2 of 1 (largest " ...
                 + "distance 3.000e-01); the mesh is too coarse, increase NTST or NCOL";

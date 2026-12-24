@@ -574,7 +574,8 @@ classdef PhasePlane < handle
             msg = strjoin(compose("%s = %.6g", name(:), double(value(:))), ", ") ...
                 + sprintf(", state %s.", app.stateText(u));
             if removed > 0
-                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
+                msg = msg + " Removed " + counted(removed, "trajectory or equilibrium", "trajectories and equilibria") ...
+                    + " computed with the old values.";
             end
             msg = msg + app.tellPanels("params");
             app.setStatus(msg + app.outsideNote());
@@ -862,7 +863,8 @@ classdef PhasePlane < handle
             app.redraw();
             msg = sprintf("%s = %.6g.", name, value);
             if removed > 0
-                msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
+                msg = msg + " Removed " + counted(removed, "trajectory or equilibrium", "trajectories and equilibria") ...
+                    + " computed with the old values.";
             end
             msg = msg + app.tellPanels("params");
             app.setStatus(msg);
@@ -1224,7 +1226,7 @@ classdef PhasePlane < handle
             app.Marks = bitand(app.Marks, bitcmp(bitor(app.PendingBit, app.DroppedBit)));
             app.redrawItems();
             note = app.tellPanels("clear");
-            app.setStatus(sprintf("Cleared %d items.", count) + note);
+            app.setStatus("Cleared " + counted(count, "item", "items") + "." + note);
         end
 
         function saveSession(app, file)
@@ -1267,7 +1269,7 @@ classdef PhasePlane < handle
                     && isvalid(app.Studio.Runner)
                 app.Studio.Runner.markSaved();
             end
-            app.setStatus(sprintf("Saved %d items to %s.", numel(items), file));
+            app.setStatus("Saved " + counted(numel(items), "item", "items") + " to " + file + ".");
         end
 
         function openSession(app, file)
@@ -2563,9 +2565,10 @@ classdef PhasePlane < handle
             nTr = sum(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items));
             nEq = sum(cellfun(@(c) isa(c, "phasecont.Point"), app.Items));
             nBr = numel(app.diagramBranches());
-            text = sprintf("Loaded %d trajectories and %d equilibria.", nTr, nEq);
+            text = "Loaded " + counted(nTr, "trajectory", "trajectories") + " and " ...
+                + counted(nEq, "equilibrium", "equilibria") + ".";
             if nBr > 0
-                text = text + sprintf(" %d branches are in the diagram.", nBr);
+                text = text + " " + counted(nBr, "branch is", "branches are") + " in the diagram.";
             end
         end
 
