@@ -136,6 +136,19 @@ classdef ModelLoadRepairsTest < matlab.unittest.TestCase
                 "phasecont:model:badValue", "Params");
         end
 
+        function aBlankNameCellNamesTheRow(testCase)
+            states = table(string(missing), "-x", 1, ...
+                VariableNames = ["Name" "Rhs" "Init"]);
+            testCase.says(@() phasecont.Model.fromTable(States = states), ...
+                "phasecont:model:badName", ["States" "row 1 has no name"]);
+            good = table("x", "-x", 1, VariableNames = ["Name" "Rhs" "Init"]);
+            par = table(["a"; string(missing)], [1; 2], ...
+                VariableNames = ["Name" "Value"]);
+            testCase.says(@() phasecont.Model.fromTable(States = good, ...
+                Params = par), "phasecont:model:badName", ...
+                ["Params" "row 2 has no name"]);
+        end
+
     end
 end
 
