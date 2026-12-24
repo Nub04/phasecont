@@ -15,7 +15,7 @@
 //! eq. (9).
 
 use crate::branch::{Branch, Extras, SpecialPoint};
-use crate::cycle::nearest_pair;
+use crate::cycle::{nearest_pair, remove_nearest};
 use crate::error::{EngineError, keep_call_limit, note_nesting};
 use crate::model::ModelEval;
 use pc_ir::complex::dir_complex;
@@ -984,6 +984,48 @@ pub(crate) struct MapNs {
     pub d_im: f64,
 }
 
+/// Largest `|mu_i mu_j - 1|` of a pair that counts as sitting on the unit circle, the value
+/// of `ep.rs` (SPEC section 8v).
+pub(crate) const SITTING_TOL: f64 = 1e-12;
+
+/// The multipliers of `mu` without the complex pairs that sit on the unit circle at both
+/// ends `before` and `after` of the step that found the NS point. Such a pair does not cross,
+/// and it can be nearer to the circle at the located point than the pair that does. All of
+/// `mu` when no complex pair would be left.
+fn without_sitting(
+    mu: &[(f64, f64)],
+    before: &[(f64, f64)],
+    after: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    let sits = |m: &&(f64, f64)| m.1 > 0.0 && (m.0 * m.0 + m.1 * m.1 - 1.0).abs() <= SITTING_TOL;
+    let mut later: Vec<(f64, f64)> = after.iter().filter(sits).copied().collect();
+    let mut rest = mu.to_vec();
+    for s in before.iter().filter(sits) {
+        if later.is_empty() {
+            break;
+        }
+        let dist = |t: &(f64, f64)| (t.0 - s.0).hypot(t.1 - s.1);
+        let at = nearest(&later, dist);
+        let t = later.swap_remove(at);
+        let mid = (0.5 * (s.0 + t.0), 0.5 * (s.1 + t.1));
+        remove_nearest(&mut rest, mid);
+        remove_nearest(&mut rest, (mid.0, -mid.1));
+    }
+    if rest.iter().any(|m| m.1 > 0.0) {
+        rest
+    } else {
+        mu.to_vec()
+    }
+}
+
+/// The index of the entry of `v` with the smallest `dist`, 0 for an empty `v`.
+fn nearest(v: &[(f64, f64)], dist: impl Fn(&(f64, f64)) -> f64) -> usize {
+    v.iter()
+        .enumerate()
+        .min_by(|a, b| dist(a.1).total_cmp(&dist(b.1)))
+        .map_or(0, |e| e.0)
+}
+
 /// Neimark-Sacker coefficients at an NS point of a map, with `at` on the residual
 /// `G = F - x`.
 ///
@@ -997,16 +1039,22 @@ pub(crate) struct MapNs {
 /// c1  = (1/2) <p, C(q,q,cq) + 2 B(q,h11) + B(cq,h20)>,   d = Re(e^{-i theta} c1)
 /// ```
 ///
-/// The critical pair is the pair of multipliers whose product is nearest to 1. The strong
+/// The critical pair is the pair of multipliers whose product is nearest to 1, of those that
+/// do not sit on the circle both `before` and `after` the step (see `without_sitting`). The strong
 /// resonances 1:1, 1:2 and 1:3 are errors. At 1:1 and 1:3 a solve above is singular: `I - A`
 /// at theta = 0, and `e^{2 i theta} I - A`, which has the eigenvalue `conj(mu)`, at
 /// theta = 2 pi / 3. At 1:2 no solve is singular; the pair is then a double multiplier -1,
 /// not a complex pair, and the guard refuses it.
-pub(crate) fn map_ns_at(at: &mut At) -> Result<MapNs, EngineError> {
+pub(crate) fn map_ns_at(
+    at: &mut At,
+    before: &[(f64, f64)],
+    after: &[(f64, f64)],
+) -> Result<MapNs, EngineError> {
     let n = at.n;
     let gx = at.jac_u()?;
     let a = map_jacobian(&gx, n);
     let mu = eigenvalues(&a, n)?;
+    let mu = without_sitting(&mu, before, after);
     let (i, j) = nearest_pair(&mu)
         .ok_or_else(|| EngineError::Singular("fewer than two multipliers".into()))?;
     let m = if mu[i].1 > 0.0 { mu[i] } else { mu[j] };
@@ -1088,7 +1136,16 @@ pub(crate) fn attach_map_coefficients(
                 let b = map_flip_at(&mut at)?;
                 Ok((b, None, MAP_PD_NORMALIZATION, Vec::new()))
             } else {
-                let ns = map_ns_at(&mut at)?;
+                let step = |k: usize| {
+                    let p = branch
+                        .points
+                        .get(k.min(branch.points.len().saturating_sub(1)));
+                    p.map_or(&[][..], |p| &p.eigenvalues[..])
+                };
+                // The ends of the step that found the point; for a point at the start of
+                // the run, the start and the point after it.
+                let before = step(sp.index.saturating_sub(1));
+                let ns = map_ns_at(&mut at, before, step(sp.index.max(1)))?;
                 let values = vec![("theta".to_string(), ns.theta)];
                 Ok((ns.d, Some(ns.d_im), H_NORMALIZATION, values))
             }

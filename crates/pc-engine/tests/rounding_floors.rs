@@ -6,8 +6,8 @@
 mod common;
 
 use pc_engine::{
-    Branch, CurveSetup, Evaluator, ModelEval, Options, SpecialPoint, build, continue_hopf_curve,
-    continue_lp_curve,
+    Branch, CurveSetup, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, SpecialPoint, build,
+    continue_ep, continue_hopf_curve, continue_lp_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -316,6 +316,98 @@ fn a_fold_curve_refuses_a_zero_hopf_coefficient_of_rounding_noise_too() {
             assert!(
                 w.iter().any(|w| w.contains("G200 or G011 is zero")),
                 "{what}: {w:?}"
+            );
+        }
+    }
+}
+
+/// The NS special of a map branch, with the delayed logistic pair (NS at `r = 2` with
+/// `theta = pi/3`) beside a block whose pair sits on the unit circle all the time.
+#[test]
+fn an_ns_coefficient_is_that_of_the_pair_that_crosses() {
+    let blocks = [
+        (
+            "(cos(2.3)*u-sin(2.3)*v)*(49*(1/49))",
+            "(sin(2.3)*u+cos(2.3)*v)*(49*(1/49))",
+        ),
+        (
+            "(cos(1)*u-sin(1)*v)*((0.1+0.2)/0.3)",
+            "(sin(1)*u+cos(1)*v)*((0.1+0.2)/0.3)",
+        ),
+        ("0.6*u-0.8*v", "0.8*u+0.6*v"),
+    ];
+    for ev in &BOTH {
+        for s in SIZES {
+            for (fu, fv) in blocks {
+                let what = format!("{ev:?} s = {s} u' = {fu}");
+                let src = format!(
+                    "par r=1.5, s=1\nx(t+1)=r*x*(1-y/s)\ny(t+1)=x\nu(t+1)={fu}\nv(t+1)={fv}\ndone\n"
+                );
+                let mut inner = model(&src, ev);
+                let mut g = MapAsRoot::new(inner.as_mut());
+                let third = s / 3.0;
+                let setup = EpSetup::new(0, vec![1.5, s], vec![third, third, 0.0, 0.0]);
+                let opts = options((1.2, 2.4), 0.05 * s.max(1.0), 2000);
+                let b = continue_ep(&mut g, &setup, &opts, &AtomicBool::new(false), &mut |_| {})
+                    .unwrap();
+                let ns: Vec<&SpecialPoint> =
+                    b.specials.iter().filter(|p| p.label == "NS").collect();
+                assert_eq!(
+                    ns.len(),
+                    1,
+                    "{what}: {:?} {:?} {} points {:?} {:?}",
+                    b.warnings,
+                    b.stop,
+                    b.points.len(),
+                    b.points.last().map(|p| (p.alpha, p.u.clone())),
+                    b.specials
+                        .iter()
+                        .map(|s| (s.label.clone(), s.point.alpha))
+                        .collect::<Vec<_>>()
+                );
+                let theta = ns[0]
+                    .extras
+                    .values
+                    .iter()
+                    .find(|v| v.0 == "theta")
+                    .map(|v| v.1)
+                    .expect("theta");
+                assert!(
+                    (theta - std::f64::consts::FRAC_PI_3).abs() < 1e-6,
+                    "{what}: theta = {theta}"
+                );
+                let d = ns[0].extras.coefficient.expect("d");
+                assert!((d * s * s + 1.0).abs() < 1e-5, "{what}: d = {d:e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ns_point_at_the_start_of_a_run_has_the_coefficient_of_its_own_pair() {
+    // The pair (1+a) e^(1.1 i) is on the circle at the start a = 0, beside 0.95 e^(1.6 i).
+    let src = include_str!("models/map_ns4.ode");
+    for ev in &BOTH {
+        for direction in [1.0, -1.0] {
+            let mut inner = model(src, ev);
+            let mut g = MapAsRoot::new(inner.as_mut());
+            let setup = EpSetup::new(0, vec![0.0, -0.4, 1.1, 0.95, 1.6, 0.9, 0.3], vec![0.0; 4]);
+            let opts = Options {
+                direction,
+                ..options((-2.0, 2.0), 0.2, 20)
+            };
+            let b =
+                continue_ep(&mut g, &setup, &opts, &AtomicBool::new(false), &mut |_| {}).unwrap();
+            let ns = b
+                .specials
+                .iter()
+                .find(|p| p.label == "NS" && p.index == 0)
+                .unwrap_or_else(|| panic!("{ev:?} {direction}: no NS at the start"));
+            let theta = ns.extras.values.iter().find(|v| v.0 == "theta");
+            assert!(
+                theta.is_some_and(|t| (t.1 - 1.1).abs() < 1e-9),
+                "{ev:?} {direction}: {theta:?}, {:?}",
+                ns.extras.coefficient
             );
         }
     }
