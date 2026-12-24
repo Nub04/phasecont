@@ -867,6 +867,9 @@ pub struct RunReport {
     pub labels_match: bool,
     /// The runs ended in the same state and for the same reason.
     pub stop_match: bool,
+    /// `"values"`, or `"orbits"` when a run of cycles failed on values only and was
+    /// compared again without its phase.
+    pub comparison: &'static str,
     pub seconds: f64,
     pub message: String,
 }
@@ -902,6 +905,7 @@ impl Report {
                 "rows_match": r.rows_match,
                 "labels_match": r.labels_match,
                 "stop_match": r.stop_match,
+                "comparison": r.comparison,
                 "seconds": r.seconds,
                 "message": r.message,
             })).collect::<Vec<_>>(),
@@ -1104,6 +1108,226 @@ fn misfit(rec: &RunRec, states: Option<u64>) -> Option<String> {
     })
 }
 
+// ---------------------------------------------------------------------------------------
+// Comparison without phase. Another platform or engine can give the orbits of a run of
+// cycles or HOM orbits with another phase and mesh, so a run that fails on values only is
+// compared again by parameters, periods, multipliers and the orbits as curves (as
+// phasecont.internal.replayOrbits does it).
+
+/// Limits of the comparison without phase: parameters and periods, multipliers, orbits.
+const ORBIT_LIMITS: [f64; 3] = [1e-3, 1e-2, 1e-3];
+
+/// The columns of a row of a cycle or HOM run.
+struct OrbitRow {
+    n: usize,
+    ncol: usize,
+    /// Length of the orbit, `n (ntst ncol + 1)`, stored from column 1.
+    states: usize,
+    /// Parameters, the saddle of a HOM curve and the period.
+    values: Vec<usize>,
+    /// First column of the real parts and number of multipliers (or saddle eigenvalues);
+    /// the imaginary parts follow the real parts.
+    multipliers: (usize, usize),
+}
+
+/// The layout of the rows of `rec`, or `None` when it is not a run of cycles.
+fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
+    let (ntst, ncol) = (*rec.grid.first()?, *rec.grid.get(1)?);
+    let n = rec.n;
+    let states = n * (ntst * ncol + 1);
+    let t = 1 + states;
+    let (values, multipliers) = if rec.grid.len() > 2 {
+        // A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, ...].
+        (vec![0, t], (t + 3, rec.grid[2]))
+    } else {
+        let (values, mesh) = match kind {
+            "LC" => (vec![0, t], t + 1),
+            "LPC" | "PD" => (vec![0, t, t + 1], t + 2),
+            "NS" => (vec![0, t, t + 1, t + 2], t + 3),
+            "HOM" => {
+                let mut v = vec![0, t];
+                v.extend(t + 1..t + n + 2);
+                (v, t + n + 2)
+            }
+            _ => return None,
+        };
+        (values, (mesh + ntst + 1, n))
+    };
+    matches!(kind, "LC" | "LPC" | "PD" | "NS" | "HOM").then_some(OrbitRow {
+        n,
+        ncol,
+        states,
+        values,
+        multipliers,
+    })
+}
+
+/// `|a - b| / max(1, |b|)`, 0 for the same value or two NaN.
+fn relative(a: f64, b: f64) -> f64 {
+    if a == b || (a.is_nan() && b.is_nan()) {
+        0.0
+    } else {
+        (a - b).abs() / b.abs().max(1.0)
+    }
+}
+
+/// The largest relative distance of the multipliers of one row from those of the other,
+/// each taken once. NaN entries (not computed) are left out.
+fn set_distance(a: &[f64], b: &[f64], first: usize, count: usize) -> f64 {
+    let pairs = |row: &[f64]| -> Vec<(f64, f64)> {
+        (first..first + count)
+            .map(|j| (row[j], row[j + count]))
+            .filter(|(re, im)| !re.is_nan() && !im.is_nan())
+            .collect()
+    };
+    let (mut left, right) = (pairs(a), pairs(b));
+    if left.len() != right.len() {
+        return f64::INFINITY;
+    }
+    let mut worst = 0.0f64;
+    for (re, im) in right {
+        let scale = re.hypot(im).max(1.0);
+        let near = left
+            .iter()
+            .map(|x| (x.0 - re).hypot(x.1 - im) / scale)
+            .enumerate()
+            .min_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((i, d)) = near {
+            worst = worst.max(d);
+            left.swap_remove(i);
+        }
+    }
+    worst
+}
+
+/// The collocation polynomials of an orbit, four points per mesh point, each state divided
+/// by `scale`.
+fn curve(u: &[f64], n: usize, ncol: usize, scale: &[f64]) -> Vec<f64> {
+    const SUB: usize = 4;
+    // Lagrange weights of the ncol + 1 points of an interval at SUB * ncol places.
+    let weights: Vec<f64> = (0..SUB * ncol)
+        .flat_map(|s| {
+            let t = s as f64 / SUB as f64;
+            (0..=ncol).map(move |k| {
+                (0..=ncol)
+                    .filter(|&j| j != k)
+                    .map(|j| (t - j as f64) / (k as f64 - j as f64))
+                    .product::<f64>()
+            })
+        })
+        .collect();
+    let ntst = (u.len() / n - 1) / ncol;
+    let mut out = Vec::with_capacity((ntst * ncol * SUB + 1) * n);
+    for i in 0..ntst {
+        for w in weights.chunks_exact(ncol + 1) {
+            for c in 0..n {
+                let v: f64 = w
+                    .iter()
+                    .enumerate()
+                    .map(|(k, w)| w * u[(i * ncol + k) * n + c])
+                    .sum();
+                out.push(v / scale[c]);
+            }
+        }
+    }
+    let last = &u[ntst * ncol * n..];
+    out.extend(last.iter().zip(scale).map(|(v, s)| v / s));
+    out
+}
+
+/// The square of the distance of `p` from the segment from `a` to `b`.
+fn to_segment(p: &[f64], a: &[f64], b: &[f64]) -> f64 {
+    let (mut ee, mut pe) = (0.0, 0.0);
+    for ((&p, &a), &b) in p.iter().zip(a).zip(b) {
+        ee += (b - a) * (b - a);
+        pe += (p - a) * (b - a);
+    }
+    let s = if ee > 0.0 {
+        (pe / ee).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    p.iter()
+        .zip(a)
+        .zip(b)
+        .map(|((&p, &a), &b)| {
+            let d = p - a - s * (b - a);
+            d * d
+        })
+        .sum()
+}
+
+/// The largest distance of a mesh point of the orbit `u` from the curve `line`. The search
+/// for a point starts at the segment of the point before and stops at one within `near`.
+fn to_curve(u: &[f64], line: &[f64], n: usize, scale: &[f64], near: f64) -> f64 {
+    let segments = line.len() / n - 1;
+    let (mut worst, mut at) = (0.0f64, 0);
+    let mut p = vec![0.0; n];
+    for node in u.chunks_exact(n) {
+        for ((p, v), s) in p.iter_mut().zip(node).zip(scale) {
+            *p = v / s;
+        }
+        let mut best = f64::INFINITY;
+        for step in 0..segments {
+            let k = (at + step) % segments;
+            let d = to_segment(&p, &line[k * n..k * n + n], &line[k * n + n..k * n + 2 * n]);
+            if d < best {
+                best = d;
+                if d <= near * near {
+                    at = k;
+                    break;
+                }
+            }
+        }
+        worst = worst.max(best);
+    }
+    worst.sqrt()
+}
+
+/// The largest distance between two orbits as curves, both ways, each state scaled by its
+/// largest size in `stored`.
+fn orbit_distance(new: &[f64], stored: &[f64], n: usize, ncol: usize, near: f64) -> f64 {
+    let scale: Vec<f64> = (0..n)
+        .map(|c| {
+            stored
+                .iter()
+                .skip(c)
+                .step_by(n)
+                .fold(1.0, |m, v| f64::max(m, v.abs()))
+        })
+        .collect();
+    let ahead = to_curve(new, &curve(stored, n, ncol, &scale), n, &scale, near);
+    let back = to_curve(stored, &curve(new, n, ncol, &scale), n, &scale, near);
+    ahead.max(back)
+}
+
+/// Compares the rows and specials of a rerun without their phase. The blocks have the same
+/// shapes. An empty result means that they agree within the limits.
+fn compare_orbits(layout: &OrbitRow, stored: &[&Block], new: &[&Block], tol: f64) -> Vec<String> {
+    let limits = ORBIT_LIMITS.map(|l| l.max(tol));
+    let mut worst = [0.0f64; 3];
+    for (s, n) in stored.iter().zip(new) {
+        let cols = s.cols.max(1);
+        for (y, x) in s.data.chunks_exact(cols).zip(n.data.chunks_exact(cols)) {
+            for &j in &layout.values {
+                worst[0] = worst[0].max(relative(x[j], y[j]));
+            }
+            let (first, count) = layout.multipliers;
+            worst[1] = worst[1].max(set_distance(x, y, first, count));
+            let (u, w) = (&x[1..=layout.states], &y[1..=layout.states]);
+            if u.iter().zip(w).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                let d = orbit_distance(u, w, layout.n, layout.ncol, 0.1 * limits[2]);
+                worst[2] = worst[2].max(d);
+            }
+        }
+    }
+    ["parameters and periods", "multipliers", "orbits"]
+        .iter()
+        .zip(worst.iter().zip(&limits))
+        .filter(|(_, (w, l))| *w > *l || w.is_nan())
+        .map(|(what, (w, l))| format!("the {what} differ by {w:.3e}, at most {l:.1e}"))
+        .collect()
+}
 fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> RunReport {
     let t0 = Instant::now();
     let mut report = RunReport {
@@ -1116,6 +1340,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         rows_match: false,
         labels_match: false,
         stop_match: false,
+        comparison: "values",
         seconds: 0.0,
         message: String::new(),
     };
@@ -1125,6 +1350,8 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
     }
     let mut acc = Acc::new();
     let mut notes = Vec::new();
+    // The rerun of a continuation, for the comparison without phase.
+    let mut rerun = None;
     let (labels, stops, structure) = if let Some(stored) = &rec.result {
         match model.equilibrium(&rec.problem, rec.u0.data(), rec.p.data()) {
             Ok(new) => {
@@ -1158,11 +1385,10 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
                 for (b, (s, n)) in rec.specials.iter().zip(&new.specials).enumerate() {
                     acc.add(&format!("specials[{}]", b + 1), s, n);
                 }
-                (
-                    c.labels,
-                    c.stops,
-                    c.structure && rec.rows.len() == new.rows.len(),
-                )
+                let kind = stored_status["kind"].as_str().unwrap_or("").to_owned();
+                let same_shapes = c.structure && rec.rows.len() == new.rows.len();
+                rerun = Some((kind, new));
+                (c.labels, c.stops, same_shapes)
             }
             Err(e) => {
                 report.message = format!("replay failed: {e}");
@@ -1187,6 +1413,23 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
     notes.extend(acc.notes);
     report.message = notes.join("; ");
     report.pass = report.rows_match && labels && stops && within;
+    if !report.pass
+        && report.rows_match
+        && labels
+        && stops
+        && acc.max_rel.is_finite()
+        && let Some((kind, new)) = &rerun
+        && let Some(layout) = orbit_row(kind, rec)
+    {
+        let stored: Vec<&Block> = rec.rows.iter().chain(&rec.specials).collect();
+        let fresh: Vec<&Block> = new.rows.iter().chain(&new.specials).collect();
+        report.comparison = "orbits";
+        let differs = compare_orbits(&layout, &stored, &fresh, tol);
+        report.pass = differs.is_empty();
+        if !differs.is_empty() {
+            report.message = format!("{}; without phase {}", report.message, differs.join("; "));
+        }
+    }
     report
 }
 
@@ -1613,6 +1856,47 @@ mod tests {
         let mut acc = Acc::new();
         acc.add("d", &Block::row(vec![0.0]), &Block::row(vec![-0.0]));
         assert!(!acc.identical && acc.max_rel == 0.0);
+    }
+
+    /// A row of a cycle run with 2 states on 10 intervals of 4: the unit circle started at
+    /// `phase`, with the multipliers `mu`.
+    fn cycle_row(phase: f64, mu: [f64; 2]) -> Vec<f64> {
+        let mut row = vec![0.5];
+        for k in 0..=40 {
+            let a = phase + std::f64::consts::TAU * f64::from(k) / 40.0;
+            row.extend([a.cos(), a.sin()]);
+        }
+        row.push(6.25);
+        row.extend((0..=10).map(|i| f64::from(i) / 10.0));
+        row.extend([mu[0], mu[1], 0.0, 0.0, 0.1, 0.2, 0.3, 0.01, 2.0]);
+        row
+    }
+
+    #[test]
+    fn another_phase_of_the_same_orbit_agrees() {
+        let layout = OrbitRow {
+            n: 2,
+            ncol: 4,
+            states: 82,
+            values: vec![0, 83],
+            multipliers: (95, 2),
+        };
+        let differs = |row: Vec<f64>| {
+            let stored = Block::new(1, 104, cycle_row(0.0, [1.0, 0.25]));
+            compare_orbits(&layout, &[&stored], &[&Block::new(1, 104, row)], 1e-8)
+        };
+        // Started elsewhere, the multipliers in the other order, other step and tests.
+        let mut other = cycle_row(0.4, [0.25, 1.0]);
+        other[101] = 7.0;
+        assert_eq!(differs(other), Vec::<String>::new());
+        let mut moved = cycle_row(0.4, [1.0, 0.25]);
+        moved[0] += 0.01;
+        assert!(differs(moved)[0].starts_with("the parameters and periods differ"));
+        let grown = differs(cycle_row(0.4, [1.0, 0.35]));
+        assert!(grown[0].starts_with("the multipliers differ"), "{grown:?}");
+        let mut bent = cycle_row(0.4, [1.0, 0.25]);
+        bent[1 + 2 * 7 + 1] *= 1.02; // y at the top of the circle, so off the curve
+        assert!(differs(bent)[0].starts_with("the orbits differ"));
     }
 
     #[test]

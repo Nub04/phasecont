@@ -158,6 +158,40 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
                 "phasecont:model:badStart");
         end
 
+        % ---- Replay without the phase of a cycle --------------------------
+
+        function aCycleOfAnotherPhaseReplaysAndADamagedOneDoesNot(testCase)
+            file = fullfile(fileparts(fileparts(mfilename("fullpath"))), "crates", ...
+                "pc-cli", "tests", "fixtures", "brus_lc_win64.pcsession.json");
+            r = phasecont.session.replay(file);
+            testCase.verifyTrue(r.Pass);
+            testCase.verifyEqual(r.Comparison, "values");
+            S = phasecont.internal.sessionCodec.readFile(file);
+            rec = S.Records{1};
+            n = rec.N;
+            ncol = rec.Grid(2);
+            u = 1 + (1:n*(rec.Grid(1)*ncol + 1));
+            other = rec.Points{1};
+            for k = 1:size(other, 2)
+                % The same orbits, each started one mesh interval later.
+                x = reshape(other(u, k), n, []);
+                other(u, k) = reshape(x(:, [ncol+1:end, 2:ncol+1]), [], 1);
+            end
+            [applies, ok, why] = phasecont.internal.replayOrbits(rec, {other}, ...
+                rec.Specials, 1e-8);
+            testCase.verifyTrue(applies);
+            testCase.verifyTrue(ok, why);
+            parts = {1, "parameters and periods"; u(2*40), "orbits"; ...
+                size(other, 1) - 6, "multipliers"};
+            for k = 1:size(parts, 1)
+                bad = other;
+                bad(parts{k, 1}, 30) = bad(parts{k, 1}, 30) + 1e-1;
+                [~, ok, why] = phasecont.internal.replayOrbits(rec, {bad}, ...
+                    rec.Specials, 1e-8);
+                testCase.verifyFalse(ok);
+                testCase.verifySubstring(why, parts{k, 2});
+            end
+        end
 
         % ---- Bounds, Type, MaxStep ----------------------------------------
 
