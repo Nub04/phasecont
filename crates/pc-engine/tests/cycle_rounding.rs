@@ -7,8 +7,8 @@ mod common;
 
 use common::load_in;
 use pc_engine::{
-    CollocationBasis, CycleSetup, CycleStart, Evaluator, HopfStart, ModelEval, Options, Point,
-    StopReason, build, continue_cycle, periodic_orbit,
+    CollocationBasis, CycleSetup, CycleStart, EngineError, Evaluator, HopfStart, ModelEval,
+    Options, Point, StopReason, build, continue_cycle, periodic_orbit,
 };
 use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
@@ -203,11 +203,13 @@ fn a_first_orbit_at_the_noise_level_gives_no_false_fold() {
         &AtomicBool::new(false),
         &mut |_| (),
     );
-    if let Ok(b) = run {
-        assert!(
+    match run {
+        Ok(b) => assert!(
             b.specials.iter().all(|s| s.label != "LPC"),
             "{:?}",
             b.points.len()
-        );
+        ),
+        // No iterate gets below the noise, so the start is refused.
+        Err(e) => assert!(matches!(e, EngineError::NewtonFailed { .. }), "{e}"),
     }
 }
