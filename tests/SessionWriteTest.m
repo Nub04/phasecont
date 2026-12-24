@@ -102,6 +102,24 @@ classdef SessionWriteTest < matlab.unittest.TestCase
             testCase.verifySubstring(messageOf(@() phasecont.Session.load(folder)), ...
                 "is a folder");
         end
+        function aByteOrderMarkIsAccepted(testCase)
+            [s, folder] = testCase.session();
+            file = fullfile(folder, "bom.pcsession.json");
+            s.saveWithApp(file, struct("T", 7));
+            fid = fopen(file, "r");
+            bytes = fread(fid, Inf, "*uint8").';
+            fclose(fid);
+            fid = fopen(file, "w");
+            fwrite(fid, [uint8([239 187 191]) bytes], "uint8");
+            fclose(fid);
+            testCase.verifyNumElements(phasecont.Session.load(file).Items, 1);
+            testCase.verifyEqual(phasecont.internal.sessionCodec.readApp(file).T, 7);
+            phasecont.internal.sessionCodec.appendApp(file, struct("direction", "Both"));
+            app = phasecont.internal.sessionCodec.readApp(file);
+            testCase.verifyEqual(app.T, 7);
+            testCase.verifyEqual(app.direction, 'Both');
+            testCase.verifyNumElements(phasecont.Session.load(file).Items, 1);
+        end
     end
 end
 

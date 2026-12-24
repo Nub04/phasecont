@@ -297,6 +297,7 @@ classdef sessionCodec
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "Cannot read ""%s"": the file is not valid UTF-8.", file);
             end
+            text = phasecont.internal.sessionCodec.noBom(text);
             phasecont.internal.sessionCodec.checkJsonText(text, "A session file");
             try
                 v = jsondecode(text);
@@ -322,7 +323,7 @@ classdef sessionCodec
             end
             bytes = fread(fid, Inf, "*uint8").';
             fclose(fid);
-            text = native2unicode(bytes, "UTF-8");
+            text = phasecont.internal.sessionCodec.noBom(native2unicode(bytes, "UTF-8"));
             % Take out an "app" that is there (the last member, as written
             % by withApp) and keep its fields that APP does not name. A
             % JSON string holds no raw newline, so the match is not inside
@@ -354,7 +355,8 @@ classdef sessionCodec
             bytes = fread(fid, Inf, "*uint8").';
             fclose(fid);
             try
-                v = jsondecode(native2unicode(bytes, "UTF-8"));
+                v = jsondecode(phasecont.internal.sessionCodec.noBom( ...
+                    native2unicode(bytes, "UTF-8")));
             catch
                 app = [];
                 return
@@ -363,6 +365,13 @@ classdef sessionCodec
                 app = v.app;
             else
                 app = [];
+            end
+        end
+
+        function text = noBom(text)
+            % TEXT without the byte order mark that some editors write.
+            if ~isempty(text) && text(1) == char(65279)
+                text = text(2:end);
             end
         end
 
