@@ -6,8 +6,9 @@ function drawThin(h, x, y, rows)
 %   Branch. It sets H.UserData.PhaseContRows to the indices of the drawn
 %   rows and, on 2-D linear or log axes, keeps one MarkedClean listener on
 %   the axes that draws only the rows the rule of SPEC 8af-3 keeps. The
-%   listener lives in the line's application data and so is deleted with
-%   the line. Every drawn vertex is an exact data row.
+%   listener is held by an object in the line's application data and so is
+%   deleted with the line. A figure saved with the line draws every row
+%   again after openfig: the CreateFcn of the line calls rethin.
 %
 %   Internal use.
 
@@ -31,7 +32,14 @@ catch
     rmappdata(h, "PhaseContFull");
     return
 end
-setappdata(h, "PhaseContListener", l);
+keeper = phasecont.internal.ThinKeeper;
+keeper.Listener = l;
+setappdata(h, "PhaseContListener", keeper);
+if isempty(h.CreateFcn)
+    % Without the toolbox a saved figure still opens with the rows it drew;
+    % MATLAB then warns that it does not know the class ThinKeeper.
+    h.CreateFcn = 'try, phasecont.internal.rethin(gcbo); catch, end';
+end
 end
 
 function refresh(h, ax)
