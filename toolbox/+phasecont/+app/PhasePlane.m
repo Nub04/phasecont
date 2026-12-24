@@ -7448,6 +7448,17 @@ classdef PhasePlane < handle
             if ischar(value) || isstring(value)
                 value = str2double(value);
             end
+            % A column of numbers reads "0,5" as 5 itself; EditData holds
+            % what was typed.
+            typed = ev.NewData;
+            if isprop(ev, "EditData") || isfield(ev, "EditData")
+                typed = ev.EditData;
+            end
+            if (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","))
+                app.guard(@() error("phasecont:app:badValue", ...
+                    "Type %s with a point for decimals, not a comma.", name));
+                return
+            end
             app.guard(@() app.takeSlice(name, value));
         end
 

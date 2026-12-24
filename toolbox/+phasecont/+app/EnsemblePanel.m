@@ -715,6 +715,11 @@ classdef EnsemblePanel < handle
                 v = NaN;
                 return
             end
+            % str2double reads "0,5" as 5.
+            if contains(text, ",")
+                error("phasecont:app:badOption", ...
+                    "%s takes a point for decimals, not a comma: ""%s"".", name, text);
+            end
             v = str2double(text);
             if isnan(v)
                 error("phasecont:app:badOption", "%s is not a number: ""%s"".", name, text);

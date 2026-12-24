@@ -69,6 +69,46 @@ classdef StudioRestTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        function aCommaInABoxOfTheRunTabIsRefused(testCase)
+            st = testCase.open(testCase.Hopf);
+            from = testCase.one(st, "pc-run-from");
+            to = testCase.one(st, "pc-run-to");
+            from.Value = '0,5';
+            to.Value = '2';
+            testCase.verifyError(@() st.Runner.options(), "phasecont:app:badOption");
+            testCase.verifySubstring(said(@() st.Runner.options()), "point for decimals");
+            from.Value = '';
+            to.Value = '';
+            testCase.one(st, "pc-run-steps").Value = '1,000';
+            testCase.verifyError(@() st.Runner.options(), "phasecont:app:badOption");
+        end
+
+        function aCommaInABoxOfTheEnsembleTabIsRefused(testCase)
+            st = testCase.open(testCase.Hopf);
+            testCase.one(st, "pc-ens-t").Value = '1,5';
+            testCase.verifyError(@() st.Ensembler.start(), "phasecont:app:badOption");
+            testCase.verifySubstring(said(@() st.Ensembler.start()), "point for decimals");
+            testCase.one(st, "pc-ens-t").Value = '1';
+            testCase.one(st, "pc-ens-grid").Value = '2,0';
+            testCase.verifyError(@() st.Ensembler.start(), "phasecont:app:badOption");
+            testCase.verifySubstring(said(@() st.Ensembler.start()), "point for decimals");
+        end
+
+        function aCommaInTheSliceTableIsRefused(testCase)
+            st = testCase.open(testCase.Three);
+            t = findobj(st.Panels.Slice, "Type", "uitable");
+            testCase.assertNumElements(t, 1);
+            edit = t.CellEditCallback;
+            % A column of numbers reads 0,5 as 5 and keeps what was typed.
+            edit(t, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
+            testCase.verifyEqual(st.Plane.Slice(3), 0);
+            testCase.verifySubstring(st.Status, "point for decimals");
+            edit(t, struct("Indices", [1 2], "NewData", '0,5', "EditData", '0,5'));
+            testCase.verifyEqual(st.Plane.Slice(3), 0);
+            edit(t, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
+            testCase.verifyEqual(st.Plane.Slice(3), 0.5);
+        end
+
         function aSavedSessionHasTheBytesOfTheRunsAndTheSettings(testCase)
             st = testCase.open(testCase.Line2);
             st.Plane.setDirection("Backward");

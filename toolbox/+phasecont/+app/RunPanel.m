@@ -1930,6 +1930,11 @@ classdef RunPanel < handle
         end
 
         function v = number(~, text, name)
+            % str2double reads "0,5" as 5.
+            if contains(string(text), ",")
+                error("phasecont:app:badOption", ...
+                    "%s takes a point for decimals, not a comma: ""%s"".", name, string(text));
+            end
             v = str2double(string(text));
             if ~isfinite(v)
                 error("phasecont:app:badOption", "%s must be a finite number, not ""%s"".", name, string(text));
