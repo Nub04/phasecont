@@ -465,5 +465,21 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             tbl.CellSelectionCallback(tbl, struct("Indices", [3 2]));
             testCase.verifyEqual(p.SelectedIndex, 3);
         end
+
+        function aStateMovedOutOfTheWindowIsSaidAndFitted(testCase)
+            [st, p] = testCase.open(testCase.Decay);
+            p.moveTo("a", 2, [0.5; 0.5]);
+            testCase.verifyFalse(contains(p.Status, "outside the window"), p.Status);
+            p.moveTo("a", 2, [50; 60]);
+            testCase.verifySubstring(p.Status, "The point is outside the window: press Fit.");
+            note = @() p.outsideNote();
+            testCase.push(st, "pc-fit-window");
+            testCase.verifyTrue(p.Window(1) < 50 && p.Window(2) > 50, mat2str(p.Window));
+            testCase.verifyTrue(p.Window(3) < 60 && p.Window(4) > 60, mat2str(p.Window));
+            % What RunPanel adds to its own status after a diagram click.
+            testCase.verifyEqual(note(), "");
+            p.setWindow([-1 1 -1 1]);
+            testCase.verifyEqual(note(), " The point is outside the window: press Fit.");
+        end
     end
 end

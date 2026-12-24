@@ -507,7 +507,7 @@ classdef PhasePlane < handle
                 msg = msg + sprintf(" Removed %d trajectories and equilibria computed with the old values.", removed);
             end
             msg = msg + app.tellPanels("params");
-            app.setStatus(msg);
+            app.setStatus(msg + app.outsideNote());
             app.updateEquilibria(false);
             app.checkOrbits(false);
         end
@@ -2570,6 +2570,17 @@ classdef PhasePlane < handle
                 P = [P; s.Display(1:d)]; %#ok<AGROW>
             end
             P = P(all(isfinite(P), 2), :);
+        end
+
+        function Q = axisRows(app, states)
+            % The states, one in a row, as rows of the coordinates of the
+            % axes: one column on a phase line or a cobweb.
+            idx = app.plottedIndices();
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            Q = app.toDisplay(states(:, idx));
+            Q = Q(:, 1:numel(idx));
         end
 
         function ok = autoApplicable(app)
@@ -4970,6 +4981,23 @@ classdef PhasePlane < handle
         % The calls below are for the controls of the window and the classes
         % of the app; scripts use the methods above.
 
+        function note = outsideNote(app)
+            % A sentence for the status when the window does not hold the
+            % state that moveTo marked, else "". RunPanel writes its own
+            % status after moveTo and adds it.
+            note = "";
+            if isempty(app.Moved)
+                return
+            end
+            Q = app.axisRows(app.Moved.U(:).');
+            d = numel(Q);
+            lo = [app.Window([1 3]) app.ZWindow(1)];
+            hi = [app.Window([2 4]) app.ZWindow(2)];
+            if any(Q < lo(1:d) | Q > hi(1:d))
+                note = " The point is outside the window: press Fit.";
+            end
+        end
+
         function x0 = startValues(app, need)
             % X0 = startValues(APP, NEED) is the start state, one value per
             % variable, NaN for one that is not given. NEED lists the
@@ -5892,6 +5920,12 @@ classdef PhasePlane < handle
             % button Fit). A run that stopped early counts only until it
             % leaves a box ten times as wide as the present window.
             P = app.shownPoints(false);
+            % The state that a diagram click marked, and its cycle. The
+            % opening window does not count them (shownPoints).
+            if ~isempty(app.Moved)
+                Q = app.axisRows([app.Moved.U(:).'; app.Moved.Orbit]);
+                P = [P; Q(all(isfinite(Q), 2), :)];
+            end
             if isempty(P)
                 app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
                 return
