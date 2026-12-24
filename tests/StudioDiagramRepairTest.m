@@ -142,5 +142,38 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(numel(br.Alpha), 10);
             testCase.verifyFalse(contains(st.Status, "direction is ignored"), st.Status);
         end
+        function theNewestBranchWinsAClickOnTheBranchPoint(testCase)
+            st = testCase.open(testCase.Pitchfork);
+            testCase.diagram(st);
+            r = st.Runner;
+            [k, j] = testCase.newest(r, "BP");
+            r.pickSpecial(k, j);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            testCase.verifySubstring(st.Status, "1 points, stop Bounds");
+            testCase.verifyTrue(endsWith(st.Status, ...
+                "The branch leaves From and To (-2 to 0) at its start: run it again with a wider range."), ...
+                st.Status);
+            testCase.range(st, -1, 1);
+            testCase.diagram(st);
+            made = numel(r.Branches);
+            r.clickDiagram(0, 0);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            new = r.Branches(made + 1:end);
+            testCase.verifyTrue(any(cellfun(@(b) max(abs(b.U(:))) > 0.1, new)), st.Status);
+        end
+
+        function aStartOutsideFromAndToIsSaid(testCase)
+            st = testCase.open(testCase.One);
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([2 3]);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            testCase.assertNumElements(r.Branches{end}.Alpha, 1, st.Status);
+            testCase.verifyTrue(endsWith(st.Status, ...
+                "The start a = 1 lies outside From and To (2 to 3)."), st.Status);
+        end
     end
 end

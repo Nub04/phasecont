@@ -2347,14 +2347,17 @@ classdef RunPanel < handle
 
         function hit = nearest(obj, x, y)
             % The special point within SpecialPixels of (x, y), else the
-            % point of a curve within NearPixels, else empty.
+            % point of a curve within NearPixels, else empty. Where two
+            % branches are as near, within a pixel, the newer one wins: a
+            % run with a wider range covers an older one.
             hit = [];
             [sx, sy] = obj.pixelScale();
             best = Inf;
-            for d = obj.Drawn
+            for d = fliplr(obj.Drawn)
                 for j = 1:numel(d.SX)
                     dist = hypot((d.SX(j) - x) * sx, (d.SY(j) - y) * sy);
-                    if dist <= obj.SpecialPixels && dist < best
+                    older = ~isempty(hit) && d.Index ~= hit.Branch;
+                    if dist <= obj.SpecialPixels && dist < best - older
                         best = dist;
                         sp = obj.Branches{d.Index}.Specials(d.SK(j));
                         % The index of the special point on the branch is
@@ -2373,7 +2376,7 @@ classdef RunPanel < handle
                 return
             end
             best = Inf;
-            for d = obj.Drawn
+            for d = fliplr(obj.Drawn)
                 if isempty(d.X)
                     continue
                 end
@@ -2385,7 +2388,8 @@ classdef RunPanel < handle
                     end
                     dist = hypot((d.X - x) * sx, (v - y) * sy);
                     [m, k] = min(dist);
-                    if m <= obj.NearPixels && m < best
+                    older = ~isempty(hit) && d.Index ~= hit.Branch;
+                    if m <= obj.NearPixels && m < best - older
                         best = m;
                         hit = struct("Branch", d.Index, "Index", k, "Special", 0, "Label", "");
                     end
