@@ -19,9 +19,13 @@
 //! With error bounds asked for, each value carries the running bound of
 //! [`crate::eval::eval_err`]. A call adds no rounding of its own: a formal takes the bound of
 //! its argument, and a call takes the bound of the body output.
+//!
+//! A recursion that branches can run for hours inside one evaluation. Under [`with_cancel`]
+//! the machine reads the cancel flag every [`CALLS_PER_CANCEL_POLL`] calls.
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::dag::{Dag, NodeId, Op};
 use crate::eval::{children, err_op, eval_op};
@@ -29,6 +33,49 @@ use crate::eval::{children, err_op, eval_op};
 /// Most call frames that may be active at once. Entering one more fails with
 /// [`EvalError::Depth`].
 pub const MAX_ACTIVE_CALLS: usize = 1_000_000;
+
+/// Calls between two reads of the cancel flag, a power of two.
+pub const CALLS_PER_CANCEL_POLL: u64 = 1 << 16;
+
+thread_local! {
+    /// The flag of the innermost [`with_cancel`] of this thread, or null.
+    static CANCEL: Cell<*const AtomicBool> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Runs `f` with `flag` as the cancel flag of the evaluations that this thread makes in it,
+/// on this machine and on the interpreter's: once `flag` is set, an evaluation that goes on
+/// calling recursive functions ends with [`EvalError::Cancelled`].
+pub fn with_cancel<R>(flag: &AtomicBool, f: impl FnOnce() -> R) -> R {
+    /// Puts the flag of the outer call back, also when `f` panics.
+    struct Restore(*const AtomicBool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CANCEL.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(CANCEL.with(|c| c.replace(flag)));
+    f()
+}
+
+/// Counts one call into `calls` and reports whether this is one where the cancel flag is
+/// read and found set.
+#[inline]
+pub(crate) fn poll_cancel(calls: &mut u64) -> bool {
+    *calls = calls.wrapping_add(1);
+    *calls & (CALLS_PER_CANCEL_POLL - 1) == 0 && cancel_is_set()
+}
+
+#[cold]
+fn cancel_is_set() -> bool {
+    CANCEL
+        .try_with(|c| {
+            let flag = c.get();
+            // SAFETY: a non-null pointer is the borrow that `with_cancel` holds while its `f`
+            // runs, and `Restore` puts the old value back before that borrow ends.
+            !flag.is_null() && unsafe { (*flag).load(Ordering::Relaxed) }
+        })
+        .unwrap_or(false)
+}
 
 /// What one evaluation did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,6 +96,8 @@ pub enum EvalError {
     /// The DAG breaks a rule of the call ops: a call of a unit without a body or with the
     /// wrong number of arguments, or a formal read outside a call.
     Malformed(String),
+    /// The flag of [`with_cancel`] was set.
+    Cancelled,
 }
 
 impl std::fmt::Display for EvalError {
@@ -60,6 +109,7 @@ impl std::fmt::Display for EvalError {
             ),
             EvalError::OutOfMemory => write!(f, "out of memory for the call frames"),
             EvalError::Malformed(m) => write!(f, "malformed call DAG: {m}"),
+            EvalError::Cancelled => f.write_str("cancelled"),
         }
     }
 }
@@ -334,6 +384,8 @@ struct Bufs {
     tasks: Vec<Task>,
     outs: HashMap<NodeId, Vec<(f64, f64)>>,
     scratch: Vec<(f64, f64)>,
+    /// Calls made on these buffers, which says when to read the cancel flag.
+    polled: u64,
 }
 
 impl Bufs {
@@ -347,6 +399,7 @@ impl Bufs {
             tasks: Vec::new(),
             outs: HashMap::new(),
             scratch: Vec::new(),
+            polled: 0,
         }
     }
 
@@ -379,6 +432,7 @@ struct Machine<'a> {
     outs: HashMap<NodeId, Vec<(f64, f64)>>,
     scratch: Vec<(f64, f64)>,
     stats: EvalStats,
+    polled: u64,
 }
 
 impl<'a> Machine<'a> {
@@ -406,6 +460,7 @@ impl<'a> Machine<'a> {
             outs: HashMap::new(),
             scratch: Vec::new(),
             stats: EvalStats::default(),
+            polled: 0,
         })
     }
 
@@ -434,6 +489,7 @@ impl<'a> Machine<'a> {
             outs: b.outs,
             scratch: b.scratch,
             stats: EvalStats::default(),
+            polled: b.polled,
         })
     }
 
@@ -452,6 +508,7 @@ impl<'a> Machine<'a> {
             tasks: self.tasks,
             outs: self.outs,
             scratch: self.scratch,
+            polled: self.polled,
         }
     }
 
@@ -668,6 +725,9 @@ impl<'a> Machine<'a> {
                 func: unit.name.clone(),
                 cap: self.cap,
             });
+        }
+        if poll_cancel(&mut self.polled) {
+            return Err(EvalError::Cancelled);
         }
         let base = self.slots.len();
         self.slots.extend(unit.nlocal() as usize)?;

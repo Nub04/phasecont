@@ -14,7 +14,7 @@
 use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::entry::{EntryKind, Slot};
 use crate::lower::IrModel;
-use crate::machine::{EvalError, MAX_ACTIVE_CALLS};
+use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_cancel};
 use crate::math;
 use pc_ode::{BinaryOp, Expr, Ident, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
 use std::borrow::Cow;
@@ -1176,6 +1176,8 @@ struct Machine<'a, S: Scalar> {
     /// Frames of recursive functions open now.
     active: usize,
     cap: usize,
+    /// Calls of recursive functions made, which says when to read the cancel flag.
+    polled: u64,
 }
 
 impl<'a, S: Scalar> Machine<'a, S> {
@@ -1191,6 +1193,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
             visiting: HashSet::new(),
             active: 0,
             cap,
+            polled: 0,
         }
     }
 
@@ -1271,6 +1274,9 @@ impl<'a, S: Scalar> Machine<'a, S> {
                         });
                     }
                     self.active += 1;
+                    if poll_cancel(&mut self.polled) {
+                        return Err(EvalError::Cancelled);
+                    }
                 }
                 let base = self.vals.len().saturating_sub(def.params.len());
                 if def.recursive {

@@ -366,7 +366,7 @@ pub(crate) fn integrate_rows(
     if setup.n_aux > 0 {
         pbuf[n_p] = x;
         if let Err(e) = aux_row(model, &y, &pbuf, &mut aux) {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     }
     on_row(x, &y, &aux, 0.0);
@@ -431,7 +431,7 @@ pub(crate) fn integrate_rows(
                 last = false;
                 continue;
             }
-            Err(e) => break StopReason::Error(e),
+            Err(e) => break classify(e),
         };
         if err <= 1.0 {
             // err^expo1 for this step and err^BETA for the next one.
@@ -450,7 +450,7 @@ pub(crate) fn integrate_rows(
             if setup.n_aux > 0 {
                 pbuf[n_p] = x;
                 if let Err(e) = aux_row(model, &y, &pbuf, &mut aux) {
-                    break StopReason::Error(e);
+                    break classify(e);
                 }
             }
             on_row(x, &y, &aux, h);

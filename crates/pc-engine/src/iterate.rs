@@ -9,6 +9,7 @@ use crate::branch::{Branch, Point, StopReason};
 use crate::error::EngineError;
 use crate::ivp::{OnRow, row_point};
 use crate::model::{ModelEval, aux_row};
+use crate::palc::classify;
 use pc_ir::EntryKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -78,7 +79,7 @@ pub(crate) fn iterate_rows(
     if setup.n_aux > 0 {
         pbuf[n_p] = setup.n0 as f64;
         if let Err(e) = aux_row(model, &x, &pbuf, &mut aux) {
-            return Ok(StopReason::Error(e));
+            return Ok(classify(e));
         }
     }
     on_row(setup.n0 as f64, &x, &aux, 0.0);
@@ -92,14 +93,14 @@ pub(crate) fn iterate_rows(
         }
         pbuf[n_p] = k as f64;
         if let Err(e) = model.eval(&EntryKind::F, &x, &pbuf, &[], &mut next) {
-            break StopReason::Error(e);
+            break classify(e);
         }
         std::mem::swap(&mut x, &mut next);
         k += 1;
         if setup.n_aux > 0 {
             pbuf[n_p] = k as f64;
             if let Err(e) = aux_row(model, &x, &pbuf, &mut aux) {
-                break StopReason::Error(e);
+                break classify(e);
             }
         }
         on_row(k as f64, &x, &aux, 1.0);

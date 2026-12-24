@@ -461,7 +461,10 @@ fn follow(
     };
     // Keep the streamed points of a branch that failed and say that it did not finish.
     if let Err(e) = &b {
-        shared.lock().branches[idx].stop = StopReason::Error(e.clone());
+        shared.lock().branches[idx].stop = match e {
+            EngineError::Cancelled => StopReason::Cancelled,
+            other => StopReason::Error(other.clone()),
+        };
     }
     b
 }
@@ -1123,7 +1126,10 @@ fn finish_stop(shared: &Shared, r: Result<&StopReason, EngineError>) -> RunState
 fn worker(shared: Arc<Shared>, run_body: impl FnOnce(&Shared) -> RunState) {
     mark_worker();
     clear_last_panic();
-    let state = match catch_unwind(AssertUnwindSafe(|| run_body(&shared))) {
+    // The evaluators of recursive functions read the cancel flag inside one evaluation.
+    let body =
+        AssertUnwindSafe(|| pc_ir::machine::with_cancel(&shared.cancel, || run_body(&shared)));
+    let state = match catch_unwind(body) {
         Ok(s) => s,
         Err(payload) => {
             let (message, location) = take_last_panic()
