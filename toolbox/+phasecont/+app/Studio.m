@@ -153,8 +153,10 @@ classdef Studio < handle
         % What the panels dropped with the old model (a sentence for the
         % status line that follows the new model), or "".
         DropNote (1,1) string = ""
-        % True while the question about unsaved branches is open.
+        % True while a question about unsaved branches or text is open.
         Asking (1,1) logical = false
+        % True while an export leaves the text of the LaTeX tab as it is.
+        KeepTab (1,1) logical = false
     end
 
     methods
@@ -409,7 +411,7 @@ classdef Studio < handle
             closer = onCleanup(@() fclose(fid));
             fprintf(fid, "%s", char(txt));
             clear closer
-            if ~isempty(app.Latex) && isvalid(app.Latex)
+            if ~isempty(app.Latex) && isvalid(app.Latex) && ~app.KeepTab
                 app.Latex.showExport(txt, file);
             end
             app.setStatus("Exported " + file + ".");
@@ -726,21 +728,36 @@ classdef Studio < handle
             if isempty(r) || ~isvalid(r) || ~r.unsaved() || ~logical(app.Figure.Visible)
                 return
             end
-            if app.Asking
-                tf = false;
+            tf = app.askDiscard("Unsaved branches", message);
+        end
+
+        function tf = mayDiscardText(app, message)
+            % TF = mayDiscardText(app, MESSAGE) is true when nothing is lost:
+            % the LaTeX tab holds no text that is not saved, or the window is
+            % hidden, or the user says so to MESSAGE.
+            tf = true;
+            la = app.Latex;
+            if isempty(la) || ~isvalid(la) || ~la.unsaved() || ~logical(app.Figure.Visible)
                 return
             end
-            app.Asking = true;
-            done = onCleanup(@() app.answered());
-            if ~isempty(app.Confirm)
-                tf = app.Confirm(app.Figure, message);
-            elseif ~batchStartupOptionUsed
-                % Nobody can answer in a batch run.
-                app.comeToFront();
-                choice = uiconfirm(app.Figure, message, "Unsaved branches", ...
-                    Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
-                    CancelOption = "Cancel", Icon = "warning");
-                tf = strcmp(choice, "Discard");
+            tf = app.askDiscard("Unsaved text", message);
+        end
+
+        function exportAsked(app, file)
+            % exportAsked(app, FILE) is exportLatexTo for the Export LaTeX
+            % button: it asks before the export takes the place of unsaved
+            % text in the LaTeX tab. On Cancel the file is written and the
+            % tab keeps its text.
+            keep = ~app.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                + "Put the exported file into the tab and discard that text?");
+            if ~isvalid(app)
+                return
+            end
+            app.KeepTab = keep;
+            done = onCleanup(@() app.showTabAgain());
+            app.exportLatexTo(file);
+            if keep
+                app.setStatus(app.Status + " The LaTeX tab keeps its text.");
             end
         end
 
@@ -1491,7 +1508,7 @@ classdef Studio < handle
                 return
             end
             try
-                app.exportLatexTo(fullfile(d, f));
+                app.exportAsked(fullfile(d, f));
             catch err
                 app.sayError(err);
             end
@@ -1517,6 +1534,10 @@ classdef Studio < handle
                         + "Close the window and discard them?")
                     return
                 end
+                if isvalid(app) && ~app.mayDiscardText("The LaTeX tab holds text that is " ...
+                        + "not saved. Close the window and discard it?")
+                    return
+                end
             catch err
                 if isvalid(app)
                     app.setStatus(string(err.message));
@@ -1528,12 +1549,38 @@ classdef Studio < handle
             end
         end
 
+        function tf = askDiscard(app, title, message)
+            % The question Discard / Cancel with MESSAGE; false while another
+            % question is open. Nobody can answer in a batch run.
+            if app.Asking
+                tf = false;
+                return
+            end
+            app.Asking = true;
+            done = onCleanup(@() app.answered());
+            tf = true;
+            if ~isempty(app.Confirm)
+                tf = app.Confirm(app.Figure, message);
+            elseif ~batchStartupOptionUsed
+                app.comeToFront();
+                choice = uiconfirm(app.Figure, message, title, ...
+                    Options = ["Discard" "Cancel"], DefaultOption = "Cancel", ...
+                    CancelOption = "Cancel", Icon = "warning");
+                tf = strcmp(choice, "Discard");
+            end
+        end
+
         function answered(app)
             if isvalid(app)
                 app.Asking = false;
             end
         end
 
+        function showTabAgain(app)
+            if isvalid(app)
+                app.KeepTab = false;
+            end
+        end
 
         function h = parameterRoom(app)
             % Pixel height of the Parameters box: a row for each parameter of

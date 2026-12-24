@@ -37,6 +37,9 @@ classdef LatexStudio < handle
     %
     % File is the file that Save writes: the one that Open or Save last
     % used, or the one that an export of the window put into the editor.
+    % The line under the status names it. The buttons New and Open and the
+    % closing of the window ask before text that is not saved goes; the
+    % methods do not ask.
     %
     % Result is the struct of phasecont.latex.build (Ok, Pdf, Folder, Log,
     % Errors, Command, TimedOut) for the last Compile. Digits is NaN while
@@ -78,6 +81,11 @@ classdef LatexStudio < handle
         % The build folders that Compile got back from latex.build in this
         % session and has not removed yet.
         Made (1,:) string = string.empty(1, 0)
+        % The text that was last read, saved or started, and whether a key
+        % was typed since then (the Value of a text area changes only when
+        % it loses the focus).
+        Saved (1,1) string = ""
+        Typed (1,1) logical = false
     end
 
     methods
@@ -158,6 +166,7 @@ classdef LatexStudio < handle
             end
             app.Ui.Src.Value = textLines(templateText());
             app.File = "";
+            app.keepSaved();
             app.setStatus("New document.");
         end
 
@@ -198,6 +207,7 @@ classdef LatexStudio < handle
             text = phasecont.internal.readText(file, KeepBom=true);
             app.Ui.Src.Value = textLines(text);
             app.File = file;
+            app.keepSaved();
             app.setStatus("Opened " + file);
         end
 
@@ -215,6 +225,7 @@ classdef LatexStudio < handle
             fprintf(fid, "%s", char(app.Source));
             clear closer
             app.File = file;
+            app.keepSaved();
             app.setStatus("Saved " + file);
         end
 
@@ -488,6 +499,30 @@ classdef LatexStudio < handle
                 file = string(fullfile(d.folder, d.name));
             end
             app.File = file;
+            app.keepSaved();
+        end
+
+        function tf = unsaved(app)
+            % True when the editor holds text that is not saved.
+            tf = app.Typed || app.Source ~= app.Saved;
+        end
+
+        function newAsked(app)
+            % The button New: newDocument, after a question when unsaved
+            % text would go.
+            if app.Studio.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                    + "Start a new document and discard it?") && isvalid(app)
+                app.newDocument();
+            end
+        end
+
+        function openAsked(app, file)
+            % The button Open: openFile, after a question when unsaved text
+            % would go.
+            if app.Studio.mayDiscardText("The LaTeX tab holds text that is not saved. " ...
+                    + "Open the file and discard it?") && isvalid(app)
+                app.openFile(file);
+            end
         end
     end
 
@@ -610,6 +645,15 @@ classdef LatexStudio < handle
     end
 
     methods (Access = private)
+        function keepSaved(app)
+            app.Saved = app.Source;
+            app.Typed = false;
+        end
+
+        function markTyped(app)
+            app.Typed = true;
+        end
+
         function removeMade(app, keep)
             % Remove the folders of earlier compiles, all but KEEP. A folder
             % that cannot be removed (a viewer holds its PDF) stays in the
@@ -757,7 +801,7 @@ classdef LatexStudio < handle
             bar.ColumnWidth = {56, 56, 56, 46, 48, "1x", 64, 100, 92, 72, 80, 76};
             bar.Layout.Row = 1;
             uibutton(bar, Text = "New", ...
-                ButtonPushedFcn = @(~, ~) app.guard(@() app.newDocument()));
+                ButtonPushedFcn = @(~, ~) app.guard(@() app.newAsked()));
             uibutton(bar, Text = "Open", ButtonPushedFcn = @(~, ~) app.onOpen());
             uibutton(bar, Text = "Save", ButtonPushedFcn = @(~, ~) app.onSave());
             uilabel(bar, Text = "Digits", HorizontalAlignment = "right");
@@ -798,7 +842,8 @@ classdef LatexStudio < handle
             body.Padding = [0 0 0 0];
             body.ColumnWidth = {"3x", "2x"};
             body.Layout.Row = 3;
-            ui.Src = uitextarea(body, FontName = "monospaced");
+            ui.Src = uitextarea(body, FontName = "monospaced", ...
+                ValueChangingFcn = @(~, ~) app.markTyped());
             ui.Src.Layout.Column = 1;
 
             side = uigridlayout(body, [4 1]);
@@ -852,7 +897,7 @@ classdef LatexStudio < handle
             if isequal(f, 0)
                 return
             end
-            app.guard(@() app.openFile(string(fullfile(d, f))));
+            app.guard(@() app.openAsked(string(fullfile(d, f))));
         end
 
         function onSave(app)

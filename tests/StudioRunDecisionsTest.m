@@ -418,6 +418,51 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             end
         end
 
+        function theLatexTabAsksOverUnsavedText(testCase)
+            st = testCase.document("on");
+            app = st.Latex;
+            other = string(tempname) + ".tex";
+            export = string(tempname) + ".tex";
+            testCase.addTeardown(@() deleteIf([other export]));
+            st.Confirm = @(~, ~) error("test:asked", "nothing to lose, but asked");
+            testCase.pressText(st, "New");
+            app.setSource("my report");
+            fid = fopen(other, "w");
+            fprintf(fid, "another document");
+            fclose(fid);
+            st.Confirm = @(~, ~) false;
+            testCase.pressText(st, "New");
+            testCase.verifyEqual(app.Source, "my report");
+            app.openAsked(other);
+            testCase.verifyEqual(app.Source, "my report");
+            st.exportAsked(export);
+            testCase.verifyEqual(app.Source, "my report");
+            testCase.verifyTrue(isfile(export));
+            testCase.verifySubstring(st.Status, "The LaTeX tab keeps its text.");
+            st.Figure.CloseRequestFcn(st.Figure, struct());
+            testCase.assertTrue(isvalid(st));
+            % The methods for scripts never ask.
+            app.openFile(other);
+            testCase.verifyEqual(app.Source, "another document");
+            st.Confirm = @(~, ~) error("test:asked", "saved text, but asked");
+            app.openAsked(other);
+            app.setSource("changed again");
+            st.Confirm = @(~, ~) true;
+            st.exportAsked(export);
+            testCase.verifySubstring(app.Source, "\begin{document}");
+            app.setSource("gone");
+            testCase.pressText(st, "New");
+            testCase.verifyNotEqual(app.Source, "gone");
+        end
+
+        function aHiddenLatexTabNeverAsks(testCase)
+            st = testCase.document("off");
+            st.Confirm = @(~, ~) error("test:asked", "a hidden window asked");
+            st.Latex.setSource("my report");
+            testCase.pressText(st, "New");
+            testCase.verifyNotEqual(st.Latex.Source, "my report");
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
