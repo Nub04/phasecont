@@ -1465,7 +1465,9 @@ function note = constantNote(lines, variables)
 % file: no slider and no diagram. x0 = 1 is no initial value. Say both.
 note = "";
 fixed = strings(1, 0);
-code = regexprep(reshape(string(lines), 1, []), '#.*$', '');
+% Without % comments and a ; at the end of a line, as the build reads them.
+lines = phasecont.internal.plainEquations(lines);
+code = regexprep(reshape(lines, 1, []), '#.*$', '');
 for line = reshape(string(lines), 1, [])
     if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
         break

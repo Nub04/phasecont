@@ -264,6 +264,21 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 });
         end
 
+        function aConstantBeforeAPercentCommentIsSaid(testCase)
+            app = testCase.makeApp();
+            app.setEquations(["x' = -x"; "x0 = 1 % start"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, ...
+                "For an initial value of x write x(0) = 1.");
+            app.setEquations(["a = 1; % rate"; "x' = -a*x"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, "a is a fixed constant");
+            % A name in a comment is not read by the model.
+            app.setEquations(["x' = -x % not x0"; "x0 = 1"]);
+            testCase.verifyTrue(app.check(), app.Status);
+            testCase.verifySubstring(app.Status, "write x(0) = 1.");
+        end
+
         function theSourceTabFollowsTheModel(testCase)
             st = testCase.makeStudio([1100 700]);
             ed = st.Editor;
