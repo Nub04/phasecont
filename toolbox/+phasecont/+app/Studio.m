@@ -279,8 +279,16 @@ classdef Studio < handle
             release = onCleanup(@() app.releaseBusy("replay"));
             app.setStatus("Replaying " + file + " ...");
             drawnow;
+            res = struct([]);
+            if ~isvalid(app)
+                return
+            end
             res = phasecont.session.replay(file);
             clear release
+            if ~isvalid(app)
+                % The window was closed while the runs went.
+                return
+            end
             nPass = nnz([res.Pass]);
             nSame = nnz([res.Identical]);
             app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
@@ -1267,7 +1275,8 @@ classdef Studio < handle
         function releaseBusy(app, owner)
             % Give the Busy flag back. Nothing happens when OWNER does not
             % hold it, so one panel cannot release another's flag.
-            if app.BusyOwner ~= owner
+            if ~isvalid(app) || app.BusyOwner ~= owner
+                % A window that is gone has nothing to give back.
                 return
             end
             app.BusyOwner = "";
@@ -1412,7 +1421,7 @@ classdef Studio < handle
             try
                 app.copyScript();
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
@@ -1425,6 +1434,14 @@ classdef Studio < handle
             try
                 app.replaySession(fullfile(d, f));
             catch err
+                app.sayError(err);
+            end
+        end
+
+        function sayError(app, err)
+            % The message of a failed button in the status line, unless the
+            % window was closed while it worked.
+            if isvalid(app)
                 app.setStatus(string(err.message));
             end
         end
@@ -1446,7 +1463,7 @@ classdef Studio < handle
             try
                 app.exportLatexTo(fullfile(d, f));
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
@@ -1459,7 +1476,7 @@ classdef Studio < handle
             try
                 app.saveSession(fullfile(d, f));
             catch err
-                app.setStatus(string(err.message));
+                app.sayError(err);
             end
         end
 
