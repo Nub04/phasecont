@@ -1113,7 +1113,7 @@ classdef RunPanel < handle
                 old = obj.LastPress.Runs;
             end
             obj.Pressing = struct("Free", name, "Runs", zeros(1, 0), "Old", old, ...
-                "Default", strtrim(string(obj.Ui.Steps.Value)) == "");
+                "Default", strtrim(string(obj.Ui.Steps.Value)) == "", "Halves", uint8(0));
             try
                 obj.startWith(1, bounds);
             catch err
@@ -1230,9 +1230,10 @@ classdef RunPanel < handle
                     if contains(said, "likely causes") || contains(said, newline)
                         % The engine or continuation names the cause itself.
                     elseif contains(said, "singular matrix")
-                        text = "Newton's method stopped at a singular matrix: the equilibrium is not " ...
-                            + "isolated, or this is a branch point. Start a little away from it, or " ...
-                            + "remove one state if a sum of states stays constant.";
+                        % The engine gave no cause, so none is named here.
+                        text = "No equilibrium was found from this start: Newton's method met a " ...
+                            + "singular matrix. Try another start, or remove one state if a sum " ...
+                            + "of states stays constant.";
                     elseif contains(said, "Newton failed")
                         text = "Newton's method did not converge from this start: there may be no " ...
                             + "equilibrium near it. Try another start.";
@@ -2263,6 +2264,10 @@ classdef RunPanel < handle
                 end
             end
             obj.PickedBranch = 0;
+            % The two halves of one press of the button Diagram: the first
+            % has the other direction still queued.
+            press = obj.Pressing;
+            first = ~isempty(press) && ~isempty(obj.Queue) && state ~= "cancelled";
             replaced = "";
             if ~isempty(obj.Pressing) && (isempty(obj.Queue) || state == "cancelled")
                 replaced = obj.endPress(state == "cancelled");
@@ -2283,7 +2288,11 @@ classdef RunPanel < handle
             obj.refreshViews();
             obj.refreshControls();
             obj.drawAll();
-            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + obj.summary(br, state, call));
+            said = obj.summary(br, state, call);
+            if ~isempty(press)
+                said = obj.halfToSay(said, br, call, press.Halves, first);
+            end
+            text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
             obj.Earlier = "";
             obj.Took = "";
@@ -2360,8 +2369,8 @@ classdef RunPanel < handle
             else
                 from = "the " + obj.Seed.Label + " point";
             end
-            text = sprintf("%s run in %s from %s: %d points. Cancel stops it.", ...
-                obj.Type, strjoin(obj.freeNames(), ", "), from, points);
+            text = sprintf("%s run in %s from %s: %s. Cancel stops it.", ...
+                obj.Type, strjoin(obj.freeNames(), ", "), from, countPoints(points));
             if ~isempty(obj.Pressing) && obj.Pressing.Default
                 text = text + sprintf(" Diagram takes up to %d steps each way.", obj.DiagramSteps);
             end
@@ -2402,11 +2411,11 @@ classdef RunPanel < handle
                             hint = "raise Steps and press Diagram again";
                         end
                     end
-                    parts(end+1) = sprintf("%s: %d points, %s, stopped after %d steps; %s", what, ...
-                        size(br(k).Alpha, 1), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
+                    parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
+                        countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
                 else
-                    parts(end+1) = sprintf("%s: %d points, stop %s, %s", what, ...
-                        size(br(k).Alpha, 1), br(k).Stop, spec); %#ok<AGROW>
+                    parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
+                        countPoints(size(br(k).Alpha, 1)), br(k).Stop, spec); %#ok<AGROW>
                     advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
                 end
                 warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
@@ -2439,6 +2448,30 @@ classdef RunPanel < handle
                 text = text + " " + strjoin(why, " ");
             end
             obj.Progress = sum(arrayfun(@(b) size(b.Alpha, 1), br));
+        end
+
+        function said = halfToSay(obj, said, br, call, halves, first)
+            % A press of the button Diagram that starts on From or To has
+            % one half that ends at once with one point. Where the other
+            % half drew a branch, the empty one is not spoken of. HALVES has
+            % bit 1 when the first half drew a branch and bit 2 when it
+            % ended at once; with FIRST they are noted for the second.
+            long = any(arrayfun(@(b) size(b.Alpha, 1) > 1, br));
+            empty = false;
+            names = string(call(3:2:end));
+            at = find(strcmpi("Bounds", names), 1);
+            if ~isempty(at) && isscalar(br) && br.Stop == "Bounds" && size(br.Alpha, 1) == 1
+                bounds = call{2 * at + 2};
+                slack = 1e-6 * (bounds(2) - bounds(1));
+                empty = any(abs(br.P(br.FreeIndex(end)) - bounds) <= slack);
+            end
+            if first
+                obj.Pressing.Halves = bitor(uint8(long), bitshift(uint8(empty), 1));
+            elseif long && bitand(halves, 2)
+                obj.Earlier = "";
+            elseif empty && bitand(halves, 1)
+                said = "";
+            end
         end
 
         function text = onePoint(obj, br, call)
@@ -3593,6 +3626,14 @@ function text = article(type)
 text = "A";
 if any(type == ["H" "LP" "LPC" "NS"])
     text = "An";
+end
+end
+
+function text = countPoints(n)
+% "1 point" or "N points".
+text = sprintf("%d points", n);
+if n == 1
+    text = "1 point";
 end
 end
 

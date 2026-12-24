@@ -50,6 +50,10 @@ classdef StudioScript
 
     methods (Static)
         function txt = text(st)
+            %TEXT The script behind Copy as script of a Studio window.
+            %   TXT = phasecont.app.StudioScript.text(ST) returns the MATLAB
+            %   code, one string with line breaks, that repeats the runs of
+            %   the plane and the diagram of the window ST.
             arguments
                 st (1,1) phasecont.app.Studio
             end

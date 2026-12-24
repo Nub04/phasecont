@@ -190,9 +190,14 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             marks = findobj(ax, "Tag", "pc-special");
             tx = findobj(ax, "Tag", "pc-label");
             testCase.assertNumElements(tx, 2);
+            drawnow
+            p = getpixelposition(ax);
             for k = 1:2
-                testCase.verifyEqual(tx(k).Position(1:2), ...
-                    [marks(k).XData marks(k).YData], AbsTol = 1e-9);
+                % A few pixels from the mark, not a part of the range.
+                off = (tx(k).Position(1:2) - [marks(k).XData marks(k).YData]) ...
+                    .* p(3:4) / 0.1;
+                testCase.verifyLessThanOrEqual(abs(off), [9 25], mat2str(off, 3));
+                testCase.verifyGreaterThanOrEqual(abs(off(1)), 3, mat2str(off, 3));
             end
         end
 

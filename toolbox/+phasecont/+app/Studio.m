@@ -140,6 +140,10 @@ classdef Studio < handle
         % Puts the text of Copy as script on the clipboard: a function
         % f(text). Tests set it, so that they leave the clipboard alone.
         ClipboardWriter = @(text) clipboard("copy", text)
+        % The file dialogs of the model editor and of the LaTeX tab, called
+        % as uigetfile and uiputfile are. Tests set them.
+        GetFile = @uigetfile
+        PutFile = @uiputfile
     end
 
     properties (Access = private, Transient)
@@ -318,8 +322,12 @@ classdef Studio < handle
             if ~isvalid(app)
                 return
             end
+            % A session without a run is said in the status line below, not
+            % a second time as a warning in the Command Window.
+            noRuns = warning("off", "phasecont:session:noRuns");
+            restore = onCleanup(@() warning(noRuns));
             res = phasecont.session.replay(file);
-            clear release
+            clear restore release
             if ~isvalid(app)
                 % The window was closed while the runs went.
                 return
@@ -1083,6 +1091,9 @@ classdef Studio < handle
                 end
             end
             app.Ui.LeftCol.RowHeight = {"1x", app.parameterRoom(), h};
+            if ~isempty(app.Editor) && isvalid(app.Editor)
+                app.Editor.fitTables();
+            end
         end
 
         function w = sideWidth(app)

@@ -9,7 +9,8 @@ function [pts, raw] = equilibria(m, X0, options)
 %   of phasecont.Point, one per group, in the order the groups were made.
 %   Each point is the one phasecont.equilibrium returns from the first
 %   start of its group. When no start converges, PTS is empty and no error
-%   is raised.
+%   is raised. A delay model (M.IsDelay is true) is refused with
+%   phasecont:engine:badArg.
 %   Newton's method does not converge from every start, so the search, here
 %   and with Window, can miss equilibria or find none where there is one. A
 %   smaller box or more starts (a finer Grid) helps.
