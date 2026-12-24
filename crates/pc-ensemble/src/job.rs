@@ -179,7 +179,8 @@ pub enum Output {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Method {
     /// Classical fourth order Runge-Kutta. `dt` is the largest step: the span between two
-    /// output times is cut into the fewest equal steps that are not longer than `dt`.
+    /// output times is cut into the fewest equal steps that are not longer than `dt`, where a
+    /// span that is a whole number of steps up to rounding gets that number.
     Rk4 { dt: f64 },
     /// Dormand-Prince 5(4) with the controller of `pc_engine::integrate`, one step size
     /// per member. `hmax` may be infinite.
@@ -187,6 +188,25 @@ pub enum Method {
     /// Iteration of a map, x(k+1) = F(x(k), p, t = k), one call of F per iterate (SPEC
     /// section 8aa). The times are whole numbers.
     Iter,
+}
+
+/// The most that [`rk4_steps`] takes away from `q` as rounding, in steps. It binds only where
+/// the times are so large against `dt` that rounding cannot be told from a part of a step.
+const RK4_SLACK_MOST: f64 = 1.0 / 1024.0;
+
+/// The number of fixed RK4 steps between the output times `a` and `b` of a job whose times
+/// are at most `s` in magnitude: the fewest equal steps that are not longer than `dt`, where
+/// a span that is a whole number of steps up to rounding gets that number. With
+/// `q = (b - a) / dt` it is `max(1, ceil(q - slack))`, `slack = 4 eps (s / dt + q)`, the
+/// slack held to [`RK4_SLACK_MOST`]. The times as the user wrote them are each off by up to
+/// half a unit in the last place of `s` once they are numbers, so `q` of a whole number of
+/// steps lands within `eps (s / dt + 2 q)` of it. A count that overflows stays infinite, and
+/// the step limit refuses it.
+pub(crate) fn rk4_steps(a: f64, b: f64, dt: f64, s: f64) -> f64 {
+    let q = (b - a) / dt;
+    // `min` also takes the finite side when `s / dt` or `q` overflowed.
+    let slack = (4.0 * f64::EPSILON * (s / dt + q)).min(RK4_SLACK_MOST);
+    (q - slack).ceil().max(1.0)
 }
 
 /// A native right-hand side of a model, compiled by the caller (pc-jit), for CPU runs. A run
@@ -581,7 +601,7 @@ pub fn validate(job: &Job) -> Result<Checked, EnsembleError> {
             };
             let mut a = job.t0;
             for &b in &times {
-                let m = ((b - a) / dt).ceil().max(1.0);
+                let m = rk4_steps(a, b, dt, job.t0.abs().max(job.t1.abs()));
                 if m > cap || m.is_nan() {
                     return bad(format!(
                         "dt {dt:e} needs {m:e} steps between {} and {}, over the step limit of {cap:e} per sample interval in {} precision",

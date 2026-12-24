@@ -19,7 +19,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use crate::job::{Checked, Job, Method, NativeRhs, Params, Status};
+use crate::job::{Checked, Job, Method, NativeRhs, Params, Status, rk4_steps};
 use crate::real::Real;
 use crate::tape::{CpuTape, Slab, Tape};
 
@@ -205,10 +205,11 @@ impl<'a, T: Real> Ctx<'a, T> {
         let co = Coef::new();
         let kind = match job.method {
             Method::Rk4 { dt } => {
+                let span_max = job.t0.abs().max(job.t1.abs());
                 let mut segs = Vec::with_capacity(times.len());
                 let (mut a64, mut a) = (job.t0, t0);
                 for (&b64, &b) in checked.times.iter().zip(&times) {
-                    let m = ((b64 - a64) / dt).ceil().max(1.0) as u64;
+                    let m = rk4_steps(a64, b64, dt, span_max) as u64;
                     let h = (b - a) / T::from_f64(m as f64);
                     let (half, h6) = (h * co.half, h / co.six);
                     segs.push(Seg {
