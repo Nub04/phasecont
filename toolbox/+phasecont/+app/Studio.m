@@ -176,6 +176,14 @@ classdef Studio < handle
                     phasecont.app.LatexStudio(Studio = app);
                 end
                 app.setStatus("Studio is open.");
+                if ismember("Model", app.Live)
+                    why = phasecont.internal.engineProblem();
+                    if why ~= ""
+                        % Said at once, before anything is typed.
+                        app.setStatus("No model can be built, since PhaseCont cannot load " ...
+                            + "its compiled library. Install the toolbox again. " + why);
+                    end
+                end
                 if ~isempty(options.Model)
                     app.openModel(options.Model);
                 end
