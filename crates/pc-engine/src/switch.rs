@@ -23,6 +23,9 @@ const SIGN_TOL: f64 = 1e-12;
 /// 2026-11-16 (SPEC Section 8y).
 const KERNEL_GAP: f64 = 1e3;
 
+/// `c_ij` and `phi` of the algebraic branching equation.
+type BranchingForm = ([[f64; 2]; 2], Vec<Vec<f64>>);
+
 /// Whether the two smallest singular values `sv` (in decreasing order) are apart by more
 /// than [`KERNEL_GAP`]. It closes the gap that the two threshold checks leave: values both
 /// above 1e-8 and at most 1e-6 times the scale pass them, though the kernel may be larger.
@@ -104,6 +107,21 @@ pub fn switch_bp(
         ));
     }
     ctx.set_alpha(alpha);
+    let (c, phi) = branching_form(&mut ctx, u)?;
+    let t = branching_root(&c, &phi, &sp.point.tangent, SIGN_TOL)?;
+    let mut next = setup.clone();
+    next.u0 = u.clone();
+    next.params[setup.free] = alpha;
+    next.tangent0 = Some(t);
+    next.start_is_special = true;
+    Ok(next)
+}
+
+/// The coefficients `c_ij` of the branching equation and the basis `phi` of the kernel of
+/// `F_x` at the point `u` of the branch point set in `ctx`. `BadProblem("BP is not simple")`
+/// when the kernel is not two-dimensional.
+fn branching_form(ctx: &mut Ctx<'_>, u: &[f64]) -> Result<BranchingForm, EngineError> {
+    let n = ctx.n;
     let fx = ctx.f_x(u)?;
     // Kernel of F_x must be exactly two-dimensional: the smallest singular value (the
     // n-th) must be about zero and, for n >= 2, the (n-1)-th clearly nonzero. The floor
@@ -125,13 +143,25 @@ pub fn switch_bp(
             c[j][i] = v;
         }
     }
-    let t = branching_root(&c, &phi, &sp.point.tangent, SIGN_TOL)?;
-    let mut next = setup.clone();
-    next.u0 = u.clone();
-    next.params[setup.free] = alpha;
-    next.tangent0 = Some(t);
-    next.start_is_special = true;
-    Ok(next)
+    Ok((c, phi))
+}
+
+/// The unit tangents at the branch point `(u, alpha)` of the branch that passes it along
+/// about `v` and of the other one, in this order.
+pub(crate) fn branch_tangents(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    u: &[f64],
+    alpha: f64,
+    v: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
+    let mut ctx = Ctx::new(model, params, free)?;
+    ctx.set_alpha(alpha);
+    let (c, phi) = branching_form(&mut ctx, u)?;
+    let other = branching_root(&c, &phi, v, SIGN_TOL)?;
+    let followed = branching_root(&c, &phi, &other, SIGN_TOL)?;
+    Ok((followed, other))
 }
 
 /// Setup for the branch of period-2k points that leaves the branch of period-k points of a
