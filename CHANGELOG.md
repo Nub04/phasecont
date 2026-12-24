@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.1.1 (2026-12-24)
+
+### Added
+
+- Studio. A model that you type, check or open starts on a picture: arrows, nullclines, the equilibria in the window named P1, P2 and so on, and one run from the initial values.
+- Studio controls. New buttons above the plot (among them Fill, Reset and Fit), a row under it with the initial values, Run and T, and a Max steps box behind More.
+- Studio sliders and cases. Sliders move a parameter, an initial value or T while the plot follows. The Diagram button on a parameter row follows an equilibrium over the range of the slider. "+ Case" stores the parameter values as a button.
+- Studio tabs. A Time tab (a one-variable ODE opens there and its 2D tab draws the phase line), a trace-determinant tab, a Closed orbits tab, and a diagram view for each free parameter. Delay models with one variable open too.
+- Session files also keep the view of the plane, the cases, the sliders, Max steps and the click mode. The LaTeX tab can save a PDF, and the Fit tab has a Use estimates button.
+- `phasecont.continuation` warns `phasecont:continuation:checkBranch` when a branch ends with a step that is too small, a singular matrix or an error, or has findings in `br.Warnings`; `phasecont:continuation:notHopf` when an LC run of an ODE starts at a point that is not a Hopf point; and `phasecont:continuation:startOutsideBounds` when the start lies outside `Bounds`. `continuationBatch` gives each once for all its runs.
+- `phasecont.fit` warns `phasecont:fit:notIdentifiable` when the data cannot tell parameters apart, and names them.
+- MATLAB completes the option names and choices of the public functions with Tab.
+- Model files. New warnings for lines that XPPAUT 8.5.2 does not read and PhaseCont does (ODE0082), for comments that hold a Unicode line separator (ODE0083), for a power after a comparison (ODE0084) and for a comment after a statement (ODE0085).
+
+### Changed
+
+- A change in Studio's parameter table, and a model edit that keeps the variables and the kind, compute the runs again instead of removing them.
+- Studio asks before closing the window or opening a session throws away branches that are in no saved session, and the editor asks before a changed model replaces them.
+- Studio runs an ODE that has no `@ total` with T = 20, marked "(default)". The `Theme` "auto" follows the MATLAB desktop.
+- The editor no longer needs initial values. It reads common spellings (`%` comments, `x'(t)`, `.^`, Unicode minus and powers), takes constant arithmetic such as `1/3` or `2*pi` in value boxes, takes `x(0) = 1` among the equations, and says what to type when it cannot read a line.
+- `phasecont.continuation` accepts a one-sided `Bounds`, a lower-case `Type`, and a start from a saved branch of a model with the same text and parameter names. `MaxStep` is refused with a hint: `Hmax` is the step length and `MaxSteps` the number of steps.
+- `phasecont.ensemble` with `Backend="auto"` skips a GPU that cannot compile the model, warns `phasecont:ensemble:gpuSkipped` and takes the next one.
+
+Results that can differ from 1.1.0, and why the new ones are right:
+
+- A model that uses `t` and has no `Hmax` now takes steps no longer than the time span divided by 2000 (`simulate`, DP5 ensembles, `fit` and the Studio plane). Before, a run could step over a short pulse and miss it. A given `Hmax` wins, and `Hmax=Inf` removes the cap.
+- RK4 ensembles take a whole number of steps between samples that are a whole number of `dt` apart. Before, rounding could cut them into an extra half step.
+- Ensemble members that start outside `Bounds` now stop at t0.
+- Hopf curves with a frequency of 32 or more place their points elsewhere on the same curve, and there `h0` and `hmax` count in the scaled frequency. At frequencies of about 1000 and more they can now be followed with the default tolerances and reach their bounds within the default number of steps.
+- Models with very different time scales or units: a matrix that looked singular is factored again with scaled rows and columns. This removes false or misplaced branch points and lets cycle branches leave a Hopf point.
+- Equilibrium and cycle branches reach their bounds where rounding noise stopped them before, and a step that would leave its branch is halved. Some runs take other points with the same special points.
+- The start of an equilibrium branch gets up to 50 Newton iterations unless `MaxNewton` is given.
+- Special points: LP, BP, H, PD and NS points are found when their test values are very small. A zero search that stalls is finished by bisection and warns when it stays wide. A BP label needs an equilibrium. Labels and coefficients that came from rounding noise (GH, ZH, CP, GPD, CH, homoclinic and map codim-2 points) are gone.
+- Maps: PD and NS points from a multiplier that stays on the circle are gone, and an NS point takes the angle and coefficient of the pair that crosses.
+- Cycles: the normal form coefficients at LPC, PD and NS points come from boundary value problems, so stiff cycles now give a value that converges with the mesh; other values differ in the last digits. Multipliers and LPC points that were rounding noise are gone. A cycle branch or curve ends where its amplitude reaches zero instead of running back. A homoclinic run first adapts the mesh to its start orbit, so it can place other points.
+- Delay models: the multipliers of delay cycles come from a new integration of the history (Radau IIA). Most are nearer the converged values, and those near 0 change altogether. On a very sharp orbit with a coarse mesh the trivial multiplier can be less accurate than before (logistic delay model at r = 3 with 40 intervals: 1.012); a finer mesh fixes it.
+- Delay models: a multiple characteristic root is listed as often as it occurs, so counts of unstable roots can go up, and a warning says when `N` is too small to see them all. Badly scaled states and large frequencies now give roots and coefficients where they failed. Runs with `MeshAdapt` take other step lengths, and a Hopf curve with a free delay below 1e-4 moves in its last digits.
+- The slope of `x^p` at `x = 0`, with `p` a parameter, is 0 instead of NaN.
+- A MATLAB function with `return` whose output is set only inside some `if` blocks now gives MATLAB's values, not the early return's value everywhere.
+- A run with an `AbsTol` below about 1e-154 from a state at 0 no longer ends at its start, which happened because a sum of squares in the starting step overflowed.
+
+Sessions saved by 1.1.0 and earlier open. Replay runs each stored run with the settings it was saved with, so the new step cap does not apply to them. A run that one of the changes above touches can give other numbers, and replay reports the difference. The three session files in the test set of 1.1.0 replay bit for bit. When a cycle or homoclinic run differs only in the phase and mesh of its orbits, as between machines, replay compares the orbits.
+
+### Fixed
+
+- Studio. The Run tab says why a run did not start or stopped early and what to change. A click on a diagram point sets every parameter of that point. A model that the plane cannot show keeps the plane and diagram. Changes made while a run computes no longer mix old and new results.
+- Branch plots and LaTeX figures. Each branch has one legend entry, labels of special points do not overlap, the solid part ends at the mark where stability changes, and the cycles of delay models are dotted because their stability is not computed. Underscores in names are drawn as typed, and Greek letter names become math symbols in LaTeX.
+- Model files. A comment after a statement loads with a warning, and a sign after an operator (`2*-3`) loads, both as XPPAUT 8.5.2 reads them. Files that are not UTF-8 give a message that names the first bad line, and characters above U+FFFF are kept. Errors for habits from other languages say what to write.
+- Import of MATLAB functions and SBML. `zeros(size(x))`, a captured function handle, `dx(1) = ...` after `dx = x`, names such as `x1` and SBML species reference ids are accepted. A function that keeps growing a vector is refused at 1048576 elements instead of ending MATLAB.
+- Sessions. A file that starts with a byte order mark loads, a file that cannot be read says why, and a save writes beside the old file and then renames.
+- Memory and time. Very large models and runs that no longer fit in memory give an error or run without compiling instead of ending MATLAB. Long recursive evaluations can be cancelled, and large models compile faster. A loaded `phasecont.Run` no longer frees the handle of another object.
+- Ensembles and GPU. Member and point counts too large for memory are refused. Single precision is refused when single cannot hold the times. A GPU kernel compiles without blocking other work.
+- Command line. `pc-cli` reports the warnings of each branch, reads JSON with a byte order mark, warns about a key given twice and refuses huge counts. `pc-cli session replay` says a session differs when labels or stop reasons differ, and fails on a session with no runs.
+- VS Code. Hover and go to definition work on function arguments and array names, the outline of a large file appears in under a second, errors from an included file go away when the file is fixed, and restarting the server no longer leaves extra servers running.
+- Security. A `.mat` file made by somebody else could run code when a saved PhaseCont model, run or window object in it was loaded, and could delete a file or a folder when that object was cleared. 1.1.1 refuses such objects.
+
 ## 1.1.0 (2026-12-21)
 
 ### Added
