@@ -224,6 +224,24 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
             testCase.verifyReplayOrbits(old, meshed, "orbits");
         end
 
+        function delayCyclesWithoutMultipliersAreComparedByTheirOrbits(testCase)
+            % Rows [alpha, u, T, h, iters, trivial_error] of a delay cycle of
+            % one state on 3 intervals of 2, stored without Floquet.
+            row = [0.5; cos(2*pi*(0:6)/6).'; 6.5; 0.01; 3; NaN];
+            rec = struct("Json", '{"kind":"LC","state":"done","branches":[]}', "Grid", [3 2], "N", 1, ...
+                "Points", {{row}}, "Specials", {{zeros(12, 0)}});
+            none = {zeros(12, 0)};
+            other = row;
+            other(11) = 7;                  % another number of iterations
+            [applies, ok, why] = phasecont.internal.replayOrbits(rec, {other}, none, 1e-8);
+            testCase.verifyTrue(applies);
+            testCase.verifyTrue(ok, why);
+            other(1) = 0.6;
+            [~, ok, why] = phasecont.internal.replayOrbits(rec, {other}, none, 1e-8);
+            testCase.verifyFalse(ok);
+            testCase.verifySubstring(why, "parameters and periods");
+        end
+
         % ---- Bounds, Type, MaxStep ----------------------------------------
 
         function oneSidedBoundsAreAccepted(testCase)

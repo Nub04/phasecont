@@ -33,9 +33,12 @@ ncol = rec.Grid(2);
 ns = n * (ntst*ncol + 1);
 % Mesh: the rows that hold the mesh, none for a uniform one.
 at = struct("Params", 1, "Period", ns + 2, "Re", [], "Im", [], "Mesh", []);
-if numel(rec.Grid) >= 3
-    % A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, ...].
-    count = rec.Grid(3);
+rows = cellfun(@(p) size(p, 1), rec.Points);
+if numel(rec.Grid) >= 3 || any(rows == ns + 5)
+    % A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, trivial_error,
+    % ...]. A run without Floquet stores no number of multipliers; its rows
+    % are the only ones this short.
+    count = sum(rec.Grid(3:min(3, end)));
     at.Re = ns + 4 + (1:count);
     at.Im = ns + 4 + count + (1:count);
     if numel(rec.Grid) == 4 && rec.Grid(4) == 1

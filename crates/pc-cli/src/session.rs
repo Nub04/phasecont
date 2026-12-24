@@ -1138,13 +1138,16 @@ fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
     let n = rec.n;
     let states = n * (ntst * ncol + 1);
     let t = 1 + states;
-    let (values, multipliers, mesh) = if rec.grid.len() > 2 {
-        // A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, ...].
+    // A delay cycle: [alpha, u, T, h, iters, mu_re, mu_im, trivial_error, ...]. A run without
+    // Floquet stores no number of multipliers; its rows are the only ones this short.
+    let short = rec.rows.first().is_some_and(|b| b.cols() == states + 5);
+    let (values, multipliers, mesh) = if rec.grid.len() > 2 || short {
         // An adapted mesh ends the row.
         let adapted = rec.grid.get(3) == Some(&1);
         let cols = rec.rows.first()?.cols();
         let mesh = adapted.then(|| cols - (ntst + 1));
-        (vec![0, t], (t + 3, rec.grid[2]), mesh)
+        let count = rec.grid.get(2).copied().unwrap_or(0);
+        (vec![0, t], (t + 3, count), mesh)
     } else {
         let (values, mesh) = match kind {
             "LC" => (vec![0, t], t + 1),
@@ -2065,6 +2068,31 @@ mod tests {
         let mut meshed = row(0.0);
         meshed[43 + 2] = 0.29;
         only(meshed);
+    }
+
+    #[test]
+    fn a_delay_cycle_without_multipliers_is_compared_by_its_orbit() {
+        // Rows [alpha, u, T, h, iters, trivial_error] of one state on 3 intervals of 2.
+        let row = |alpha: f64| {
+            let mut v = vec![alpha];
+            v.extend((0..7).map(|i| (std::f64::consts::TAU * f64::from(i) / 6.0).cos()));
+            v.extend([6.5, 0.01, 3.0, f64::NAN]);
+            v
+        };
+        let stored = Block::new(1, 12, row(0.5));
+        let rec = RunRec {
+            ty: "LC".into(),
+            n: 1,
+            grid: vec![3, 2],
+            rows: vec![Block::new(1, 12, row(0.5))],
+            ..sample_run(Kind::Continuation)
+        };
+        let layout = orbit_row("LC", &rec).expect("a cycle run");
+        assert_eq!(layout.multipliers.1, 0);
+        let differs =
+            |alpha| compare_orbits(&layout, &[&stored], &[&Block::new(1, 12, row(alpha))], 1e-8);
+        assert_eq!(differs(0.5), Vec::<String>::new());
+        assert!(differs(0.6)[0].starts_with("the parameters and periods differ"));
     }
 
     #[test]
