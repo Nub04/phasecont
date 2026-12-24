@@ -95,6 +95,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyEmpty(testCase.option(a, "MaxSteps"));
             % The two runs of the button are as before.
             testCase.verifyEqual(cellfun(@(c) testCase.option(c, "Direction"), r.BranchCalls), [1 -1]);
+            % The slider of mu = -0.5 runs from -1 to 0.5.
             testCase.verifyEqual(testCase.option(r.BranchCalls{2}, "Bounds"), [-1 0.5]);
         end
 
@@ -149,6 +150,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
         end
         function theNewestBranchWinsAClickOnTheBranchPoint(testCase)
             st = testCase.open(testCase.Pitchfork);
+            % The branch point stands at the end of the range here.
             testCase.range(st, -2, 0);
             testCase.diagram(st);
             r = st.Runner;
