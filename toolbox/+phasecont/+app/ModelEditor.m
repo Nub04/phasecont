@@ -1157,6 +1157,13 @@ elseif contains(d.Message, "unexpected character")
         hint = "Write a power with ^, such as x^2.";
     elseif contains(line, [string(char(8216)) string(char(8217)) string(char(8242))])
         hint = "Type the straight apostrophe ' for a derivative, such as x' = ...";
+    elseif contains(line, string(char((8208:8213).')))
+        hint = "That is a dash, not a minus: type a plain -.";
+    elseif contains(line, string(char([160 8192:8203 8239 65279].')))
+        hint = "An invisible or non-breaking space came with the paste: delete " ...
+            + "it and type a plain blank.";
+    elseif contains(line, string(char([8727 8901].')))
+        hint = "To multiply type * for times.";
     else
         hint = "Write the equation with plain characters: letters, digits, " ...
             + "+ - * / ^ and ( ).";

@@ -98,6 +98,28 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 });
         end
 
+        function aCharacterFromAPasteIsNamed(testCase)
+            app = testCase.makeApp();
+            testCase.hints(app, {
+                "x' = -x" + char(8211), "", "a dash, not a minus"
+                "x' = " + char(8212) + "x", "", "a dash, not a minus"
+                "x' =" + char(160) + "-x", "", "invisible"
+                "x' =" + char(8203) + " -x", "", "invisible"
+                "x' = -x" + char(8201), "", "invisible"
+                "x' = 2" + char(8727) + "x", "", "type * for times"
+                "x' = 2" + char(8901) + "x", "", "type * for times"
+                });
+            app.setEquations("x' = -a*x");
+            for pair = {char(8211), "type a plain - for a minus"; ...
+                    char(8727), "type * for times"; ...
+                    char(215), "type * for times"; ...
+                    char(160), "a plain blank"}.'
+                app.setParameters("a = 2" + pair{1} + "3");
+                testCase.verifyFalse(app.check(), pair{2});
+                testCase.verifySubstring(app.Diagnostics(1).Message, pair{2});
+            end
+        end
+
     end
 
     methods

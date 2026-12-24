@@ -179,6 +179,14 @@ end
             rest = text(from(first):end);
             entry = strtrim(string(regexp(rest, '^[^,;]*', 'match', 'once')));
         end
+        % A character that a paste brings along looks like the one to type.
+        if any(ismember(text, char(8208:8213)))
+            reason = "that is a dash: type a plain - for a minus";
+        elseif any(ismember(text, char([215 183 8727 8901])))
+            reason = "type * for times";
+        elseif any(ismember(text, char([160 8192:8203 8239 65279])))
+            reason = "an invisible space came with the paste: type a plain blank";
+        end
         if strlength(entry) > 60
             entry = extractBefore(entry, 58) + "...";
         end
