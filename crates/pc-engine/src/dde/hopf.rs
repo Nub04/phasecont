@@ -307,6 +307,13 @@ struct HopfProblem<'a> {
     last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
 }
 
+/// The difference step of a column of a delay time `tau > 0`, from the step `h` of any other
+/// column. It is `h` itself wherever `tau - h` stays positive, so that a curve that runs
+/// keeps every bit.
+fn delay_step(tau: f64, h: f64) -> f64 {
+    if h < tau { h } else { 0.5 * tau }
+}
+
 impl HopfProblem<'_> {
     /// The declared parameters with the two free values set.
     fn declared(&self, a1: f64, a2: f64) -> Vec<f64> {
@@ -535,9 +542,8 @@ impl Problem for HopfProblem<'_> {
         let mut fm = vec![0.0; rows];
         for j in 0..cols {
             let mut h = 1e-6 * (1.0 + x[j].abs());
-            // A delay time stays positive on both sides of the difference.
             if x[j] > 0.0 && self.is_delay_column(j) {
-                h = h.min(0.5 * x[j]);
+                h = delay_step(x[j], h);
             }
             xp[j] = x[j] + h;
             self.residual(&xp, &mut fp)?;
@@ -1026,6 +1032,20 @@ mod tests {
     use super::*;
     use crate::model::{Evaluator, build_dde};
     use pc_ode::{MapLoader, SourceMap, load};
+
+    /// A delay time above the common step keeps that step, so a curve that runs keeps its
+    /// bits; at or below it the step is half the delay, so both sides stay positive.
+    #[test]
+    fn the_delay_step_changes_only_where_the_delay_would_not_stay_positive() {
+        for tau in [1.0, 1e-3, 1.9e-6, 1.5e-6, 1.1e-6] {
+            let h = 1e-6 * (1.0 + tau);
+            assert_eq!(delay_step(tau, h).to_bits(), h.to_bits(), "tau = {tau}");
+        }
+        for tau in [1e-6, 3e-7, 1e-12] {
+            let h = 1e-6 * (1.0 + tau);
+            assert_eq!(delay_step(tau, h), 0.5 * tau, "tau = {tau}");
+        }
+    }
 
     fn model(src: &str) -> DdeModel {
         let mut map = SourceMap::new();
