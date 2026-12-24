@@ -405,5 +405,16 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "The values became infinite or NaN.");
             testCase.verifyTrue(endsWith(p.Status, "(Error)."), p.Status);
         end
+
+        function aRunThatNeverStartsIsNotCalledARun(testCase)
+            [~, p] = testCase.open("x'=sqrt(x)-y" + newline + "y'=log(x)+1-y" + newline + ...
+                "init x=1,y=0.5" + newline + "done" + newline);
+            p.setDirection("Both");
+            p.clickAt(-0.5, 0.5);
+            testCase.verifyTrue(startsWith(p.Status, "No run from (-0.5, 0.5)."), p.Status);
+            testCase.verifyEqual(count(p.Status, "(Error): the model could not be evaluated"), 1, p.Status);
+            p.clickAt(1, 0.5);
+            testCase.verifyTrue(startsWith(p.Status, "Integrated from (1, 0.5)"), p.Status);
+        end
     end
 end

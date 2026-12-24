@@ -2045,16 +2045,27 @@ classdef PhasePlane < handle
                 tr = tr([]);
                 return
             end
-            msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
+            % A run of one row took no step: the start itself failed.
+            none = all(arrayfun(@(r) isscalar(r.T), tr));
+            if none
+                msg = sprintf("No run from %s.", app.coordText(x0, "%.4g"));
+            else
+                msg = sprintf("Integrated from %s over |t| up to %.4g.", app.coordText(x0, "%.4g"), T);
+            end
+            stops = strings(1, 0);
             for k = 1:numel(tr)
                 app.Items{end+1} = tr(k);
                 app.drawItem(tr(k));
                 if tr(k).Stop ~= "End"
-                    msg = msg + " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
-                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k).Stop);
+                    stops(end+1) = " Stopped early at t = " + sprintf("%.4g", tr(k).T(end)) ...
+                        + " (" + tr(k).Stop + ")" + app.stopReason(tr(k).Stop); %#ok<AGROW>
                 end
             end
-            app.setStatus(msg);
+            if none
+                % Forward and backward fail alike at the start: say it once.
+                stops = unique(stops, "stable");
+            end
+            app.setStatus(msg + strjoin(stops, ""));
         end
 
         function n = stepLimit(app)
