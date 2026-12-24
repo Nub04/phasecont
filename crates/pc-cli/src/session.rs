@@ -1172,7 +1172,13 @@ fn orbit_row(kind: &str, rec: &RunRec) -> Option<OrbitRow> {
     })
 }
 
-/// `|a - b|` over the size of the stored value `b`, 0 for the same value or two NaN.
+/// A NaN as infinity: `f64::max` would pass over it.
+fn unequal(d: f64) -> f64 {
+    if d.is_nan() { f64::INFINITY } else { d }
+}
+
+/// `|a - b|` over the size of the stored value `b`, 0 for the same value or two NaN and
+/// infinite where one of them is not finite.
 /// Below 1 the size is that of `column`, the largest value of the same stored quantity, so
 /// that a small quantity is not compared as if it were of size 1. `floor` keeps the size
 /// away from the noise about zero; it is at most 1.
@@ -1180,7 +1186,7 @@ fn relative(a: f64, b: f64, column: f64, floor: f64) -> f64 {
     if a == b || (a.is_nan() && b.is_nan()) {
         0.0
     } else {
-        (a - b).abs() / b.abs().max(column.min(1.0)).max(floor)
+        unequal((a - b).abs() / b.abs().max(column.min(1.0)).max(floor))
     }
 }
 
@@ -1205,7 +1211,13 @@ fn set_distance(a: &[f64], b: &[f64], first: usize, count: usize, floor: f64) ->
         let scale = re.hypot(im).max(row.min(1.0)).max(floor);
         let near = left
             .iter()
-            .map(|x| (x.0 - re).hypot(x.1 - im) / scale)
+            .map(|x| {
+                if *x == (re, im) {
+                    0.0
+                } else {
+                    unequal((x.0 - re).hypot(x.1 - im) / scale)
+                }
+            })
             .enumerate()
             .min_by(|x, y| x.1.total_cmp(&y.1));
         if let Some((i, d)) = near {
@@ -1356,7 +1368,7 @@ fn orbit_difference(
     moments(&fresh, n, new_mesh)
         .iter()
         .zip(moments(&old, n, stored_mesh))
-        .fold(ahead.max(back), |m, (a, b)| m.max((a - b).abs()))
+        .fold(ahead.max(back), |m, (a, b)| m.max(unequal((a - b).abs())))
 }
 
 /// Compares the rows and specials of a rerun without their phase. The blocks have the same
@@ -2024,6 +2036,51 @@ mod tests {
         only(bent, "the orbits differ");
         // The eigenvalues of a saddle have the unit of 1 over time.
         only(small(0.4, [3e-4, -1e-4]), "the multipliers differ");
+    }
+
+    #[test]
+    fn a_value_that_is_not_finite_differs() {
+        // A damaged file: the largest difference must not pass over a NaN.
+        let layout = OrbitRow {
+            n: 2,
+            ncol: 4,
+            states: 82,
+            values: vec![0, 83],
+            multipliers: (95, 2),
+            mesh: Some(84),
+        };
+        let good = cycle_row(0.0, [1.0, 0.25]);
+        let parts = [
+            (0, "the parameters and periods differ"),
+            (83, "the parameters and periods differ"),
+            (1 + 2 * 7, "the orbits differ"),
+            (84 + 3, "the orbits differ"),
+            (95, "the multipliers differ"),
+        ];
+        for bad in [f64::NAN, f64::INFINITY] {
+            for (at, what) in parts {
+                let mut old = good.clone();
+                old[at] = bad;
+                for (stored, new) in [(&old, &good), (&good, &old)] {
+                    let said = compare_orbits(
+                        &layout,
+                        &[&Block::new(1, 104, stored.clone())],
+                        &[&Block::new(1, 104, new.clone())],
+                        1e-8,
+                    );
+                    assert!(
+                        said.iter().any(|s| s.starts_with(what)),
+                        "{bad} at {at}: {said:?}"
+                    );
+                }
+                let same = Block::new(1, 104, old);
+                assert_eq!(
+                    compare_orbits(&layout, &[&same], &[&same], 1e-8),
+                    Vec::<String>::new(),
+                    "{bad} at {at}"
+                );
+            }
+        }
     }
 
     #[test]
