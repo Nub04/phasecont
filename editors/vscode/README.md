@@ -15,7 +15,7 @@ To keep the server somewhere else, set `phasecont.server.path` to the absolute p
 
 ## What it does
 
-- Highlighting for the nine declaration words (first letter only, as XPPAUT reads them), the full-word keywords, `@` options, array blocks, `#include`, builtins, `pi`, `t` and `arg1` to `arg9`.
+- Highlighting for the ten declaration words (first letter only, as XPPAUT reads them), the full-word keywords, `@` options, array blocks, `#include`, builtins, `pi`, `t` and `arg1` to `arg9`.
 - Lines that the parser does not read are coloured as comments: everything after `done`, the line that a backslash in a comment takes with it, and text after a backslash.
 - Diagnostics from the PhaseCont parser, with the code (`ODE0001` and so on), related notes, and fix-its as code actions.
 - Hover for builtins and for declared names.
