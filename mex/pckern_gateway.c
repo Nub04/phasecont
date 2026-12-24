@@ -187,6 +187,7 @@ static void fail_win32(const char *what, DWORD err)
 {
     wchar_t sysw[1024];
     char sys[3 * 1024];
+    const char *insert;
     DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
                              err, 0, sysw, ARRAYSIZE(sysw), NULL);
     while (n > 0 && (sysw[n - 1] == L'\r' || sysw[n - 1] == L'\n' || sysw[n - 1] == L' '))
@@ -196,7 +197,11 @@ static void fail_win32(const char *what, DWORD err)
         to_utf8(sysw, sys, (int)sizeof sys);
     if (sys[0] == '\0')
         strcpy_s(sys, sizeof sys, "unknown error");
-    fail("phasecont:engine:load", "%s: %s (Windows error %lu)", what, sys, (unsigned long)err);
+    /* The inserts are not filled in. In these calls %1 is the library. */
+    insert = strstr(sys, "%1");
+    fail("phasecont:engine:load", "%s: %.*s%s%s (Windows error %lu). Reinstall the toolbox.",
+         what, insert ? (int)(insert - sys) : (int)strlen(sys), sys, insert ? "pckern.dll" : "",
+         insert ? insert + 2 : "", (unsigned long)err);
 }
 
 /* Loads pckern.dll from the folder of this MEX file. */
