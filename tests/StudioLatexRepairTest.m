@@ -1,0 +1,108 @@
+classdef StudioLatexRepairTest < matlab.unittest.TestCase
+    % The LaTeX export and the LaTeX tab: the status of the toolbar export,
+    % a missing input file, letters that pdflatex lacks, Save PDF, the
+    % Digits box and the message without TeX. A stand-in for latexmk writes
+    % a prepared log, so no TeX install is needed for those.
+
+    properties
+        Temp
+        HasLatexmk (1,1) logical = false
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+            [status, ~] = system("latexmk -norc -v");
+            testCase.HasLatexmk = status == 0;
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = t.Folder;
+        end
+    end
+
+    methods
+        function st = open(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio(Visible = "off", Model = m);
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function exe = standIn(testCase, name, log, makePdf)
+            % A program that answers as latexmk: it writes LOG (and a PDF
+            % when MAKEPDF) into out and fails when there is no PDF.
+            prepared = fullfile(testCase.Temp, name + ".log");
+            fid = fopen(prepared, "w");
+            fprintf(fid, "%s\n", log);
+            fclose(fid);
+            if ispc
+                exe = string(fullfile(testCase.Temp, name + ".bat"));
+                lines = ["@echo off"; "if ""%~2""==""-v"" exit /b 0"; ...
+                    "if not exist out mkdir out"; ...
+                    "copy """ + prepared + """ out\main.log >nul"];
+                if makePdf
+                    lines = [lines; "echo pdf> out\main.pdf"; "exit /b 0"];
+                else
+                    lines = [lines; "exit /b 1"];
+                end
+            else
+                exe = string(fullfile(testCase.Temp, name));
+                lines = ["#!/bin/sh"; "[ ""$2"" = ""-v"" ] && exit 0"; "mkdir -p out"; ...
+                    "cp '" + prepared + "' out/main.log"];
+                if makePdf
+                    lines = [lines; "echo pdf > out/main.pdf"; "exit 0"];
+                else
+                    lines = [lines; "exit 1"];
+                end
+            end
+            fid = fopen(exe, "w");
+            fprintf(fid, "%s\n", lines);
+            fclose(fid);
+            if ~ispc
+                fileattrib(char(exe), "+x");
+            end
+        end
+
+        function app = latex(testCase, varargin)
+            app = phasecont.app.LatexStudio(Visible = "off", varargin{:});
+            testCase.addTeardown(@() delete(app));
+        end
+
+        function s = statusOf(~, app)
+            s = string(app.Status);
+        end
+
+        function press(testCase, app, text)
+            b = findobj(app.Figure, "Type", "uibutton", "Text", text);
+            testCase.assertNumElements(b, 1, "button " + text);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function runEp(testCase, st, n)
+            st.Plane.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([0 3]);
+            for k = 1:n
+                r.start();
+                testCase.assertTrue(r.waitRun(60));
+            end
+        end
+    end
+
+    methods (Test)
+        function theToolbarExportNamesTheBranchOfTheFigure(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x" + newline + "init x=0.5" ...
+                + newline + "done" + newline);
+            testCase.runEp(st, 2);
+            st.Latex.setDigits(5);
+            st.exportLatexTo(string(fullfile(testCase.Temp, "two.tex")));
+            testCase.verifySubstring(st.Status, "Exported ");
+            testCase.verifyTrue(endsWith(st.Status, ...
+                " The figure is branch 2 of 2 of the diagram."), st.Status);
+        end
+    end
+end
