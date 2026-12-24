@@ -97,6 +97,21 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "30");
         end
 
+        % ---- a replay of a session without a run ----
+
+        function aReplayWithoutARunSaysItOnce(testCase)
+            st = testCase.open(testCase.Plane2);
+            file = testCase.temp("none.json");
+            st.saveSession(file);
+            res = testCase.verifyWarningFree(@() st.replaySession(file));
+            testCase.verifyEmpty(res);
+            testCase.verifyEqual(st.Status, ...
+                "The session holds no run, so nothing was replayed.");
+            % The function for scripts still warns.
+            testCase.verifyWarning(@() phasecont.session.replay(file), ...
+                "phasecont:session:noRuns");
+        end
+
     end
 end
 

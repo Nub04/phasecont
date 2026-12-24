@@ -318,8 +318,12 @@ classdef Studio < handle
             if ~isvalid(app)
                 return
             end
+            % A session without a run is said in the status line below, not
+            % a second time as a warning in the Command Window.
+            noRuns = warning("off", "phasecont:session:noRuns");
+            restore = onCleanup(@() warning(noRuns));
             res = phasecont.session.replay(file);
-            clear release
+            clear restore release
             if ~isvalid(app)
                 % The window was closed while the runs went.
                 return
