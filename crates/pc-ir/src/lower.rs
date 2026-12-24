@@ -899,9 +899,13 @@ impl Names for Env<'_> {
 /// `allow_delays` the delay calls are left to `delays::scan`.
 fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_delays: bool) {
     let mut sim_span = None;
+    let mut global_span = None;
     each_stmt(&model.statements, &mut |s| {
         match &s.kind {
-            StmtKind::Global { .. } | StmtKind::Markov { .. } | StmtKind::Wiener { .. } => {
+            StmtKind::Global { .. } => {
+                global_span.get_or_insert(s.span);
+            }
+            StmtKind::Markov { .. } | StmtKind::Wiener { .. } => {
                 sim_span.get_or_insert(s.span);
             }
             // A boundary condition, an `options` file line and a `hom_bcs` line add no term
@@ -941,8 +945,14 @@ fn prescan(model: &Model, info: &ModelInfo, errors: &mut Vec<IrError>, allow_del
     });
     let reported = errors.iter().any(|e| e.kind == IrErrorKind::SimulationOnly);
     if info.simulation_only && !reported {
-        let span = sim_span.unwrap_or(DUMMY_SPAN);
-        let msg = "the model is for simulation only";
+        let span = global_span.or(sim_span).unwrap_or(DUMMY_SPAN);
+        let msg = match global_span {
+            Some(_) => {
+                "the model is for simulation only; PhaseCont does not run global events yet \
+                 (XPPAUT does)"
+            }
+            None => "the model is for simulation only",
+        };
         errors.push(IrError::new(IrErrorKind::SimulationOnly, span, msg));
     }
 }
