@@ -298,7 +298,9 @@ pub fn kernel_in_doubt(
     p: &[f64],
     omega: f64,
 ) -> Result<bool, EngineError> {
-    let lin = linearize(m, x, p)?;
+    // A diagonal change of units keeps the dimension of the kernel and not the singular
+    // values, so they are judged in the balanced units, as l1 is computed.
+    let (lin, _) = balanced(linearize(m, x, p)?);
     let n = lin.dim;
     if n < 2 {
         return Ok(false);

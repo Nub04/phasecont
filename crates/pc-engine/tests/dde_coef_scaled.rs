@@ -6,7 +6,8 @@
 
 use pc_engine::{
     DdeHopfBranch, DdeHopfSetup, DdeModel, EngineError, Evaluator, Options, StopReason, build_dde,
-    dde_continue_hopf, dde_continue_hopf_with_lyapunov, dde_hopf_hopf, dde_lyapunov, dde_zero_hopf,
+    dde_continue_hopf, dde_continue_hopf_with_lyapunov, dde_hopf_hopf, dde_kernel_in_doubt,
+    dde_lyapunov, dde_zero_hopf,
 };
 use pc_ode::{MapLoader, SourceMap, load};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -304,4 +305,23 @@ fn a_curve_that_stops_at_a_large_state_says_why() {
         b.points.len(),
         b.warnings
     );
+}
+
+// A large coupling between two states makes `Delta(i omega)` nearly singular in the units
+// given, though the pair `i omega` is simple. A second equal unit makes it double, with and
+// without the coupling.
+#[test]
+fn a_large_coupling_does_not_make_the_pair_double() {
+    let w = FRAC_PI_2;
+    let par = "par a=1.5707963267948966\nx'=-a*delay(x,1)*(1+x)\n";
+    for k in [1.0, 1e8, 1e10] {
+        let one = format!("{par}y'=-y+{k}*z\nz'=-z\ndone\n");
+        let doubt = dde_kernel_in_doubt(&mut model(&one), &[0.0; 3], &[w], w);
+        assert!(matches!(doubt, Ok(false)), "k {k:e}: {doubt:?}");
+        let l = dde_lyapunov(&mut model(&one), &[0.0; 3], &[w], w).expect("l1");
+        assert!((l.l1 - L1_WRIGHT).abs() <= 1e-9, "k {k:e}: {}", l.l1);
+        let two = format!("{par}u'=-a*delay(u,1)*(1+u)\ny'=-y+{k}*x\ndone\n");
+        let doubt = dde_kernel_in_doubt(&mut model(&two), &[0.0; 3], &[w], w);
+        assert!(matches!(doubt, Ok(true)), "twins, k {k:e}: {doubt:?}");
+    }
 }
