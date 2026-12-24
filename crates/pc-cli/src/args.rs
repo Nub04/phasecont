@@ -10,6 +10,10 @@ use pc_ensemble::Precision;
 use pc_ensemble::device::Backend;
 use pckern::json::ensemble::precision_from_name;
 
+/// Most random points per entry of `check-derivs`, and most members of a size of
+/// `ensemble --bench`. Each is reserved in memory before the work starts.
+const MAX_POINTS: usize = 10_000_000;
+const MAX_BENCH_MEMBERS: usize = 100_000_000;
 /// Random points per entry when `--points` is not given.
 pub const DEFAULT_POINTS: usize = 20;
 /// Seed when `--seed` is not given.
@@ -294,7 +298,8 @@ them, in this order) are:
 
 options:
   --bench        time the engine instead of reading a job file
-  --members L    sizes for --bench, a comma-separated list of integers >= 1
+  --members L    sizes for --bench, a comma-separated list of integers from 1
+                 to 100000000
   --case L       cases for --bench, a comma-separated list of the names above
   --             the next argument is the file, even if it starts with `-`
   -h, --help     print this help
@@ -354,7 +359,7 @@ difference lines are printed as information and do not set the exit code,
 since a kink between the two sides of a difference makes them unreliable.
 
 options:
-  --points N  random points per entry, at least 1 (default 20)
+  --points N  random points per entry, 1 to 10000000 (default 20)
   --seed S    seed of the point generator, an unsigned integer (default 1)
   --          the next argument is the file, even if it starts with `-`
   -h, --help  print this help
@@ -1067,6 +1072,11 @@ fn split(rest: &[OsString], ok: Accepts) -> Result<Parts, UsageError> {
                 if n == 0 {
                     return Err(UsageError("--points must be at least 1".to_string()));
                 }
+                if n > MAX_POINTS {
+                    return Err(UsageError(format!(
+                        "--points takes at most {MAX_POINTS}, got {n}"
+                    )));
+                }
                 parts.points = Some(n);
             }
             Some("--seed") if ok.points_seed => {
@@ -1566,7 +1576,10 @@ fn case_list(text: &str) -> Result<Vec<String>, UsageError> {
 fn member_list(text: &str) -> Result<Vec<usize>, UsageError> {
     text.split(',')
         .map(|part| match part.parse::<usize>() {
-            Ok(n) if n >= 1 => Ok(n),
+            Ok(n) if (1..=MAX_BENCH_MEMBERS).contains(&n) => Ok(n),
+            Ok(n) if n > MAX_BENCH_MEMBERS => Err(UsageError(format!(
+                "--members takes sizes of at most {MAX_BENCH_MEMBERS}, got {n}"
+            ))),
             _ => Err(UsageError(format!(
                 "--members needs integers of at least 1 separated by commas, got {text}"
             ))),
