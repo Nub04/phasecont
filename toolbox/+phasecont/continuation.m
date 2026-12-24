@@ -199,7 +199,7 @@ function br = continuation(m, start, options)
 %     MaxSteps   most steps per branch
 %     Direction  1 or -1, which way the run leaves START; -1 is the other
 %                way. On an equilibrium branch, and on a cycle branch from
-%                a trajectory or of a delay model, 1 starts toward a larger
+%                a trajectory, 1 starts toward a larger
 %                Free. Where Free does not change at first (from an LP point,
 %                or on the branch that leaves a PD point of a map), 1 starts
 %                toward a larger value of the first state that moves. On an
@@ -210,12 +210,16 @@ function br = continuation(m, start, options)
 %                ODE and on the H curve of a delay model, 1 starts toward a
 %                larger value of the second name in Free. A cycle branch of
 %                an ODE from an H or PD point goes one way only, and -1
-%                gets a warning there.
+%                gets a warning there. A cycle branch of a delay model
+%                from a Hopf point also goes one way; -1 gets a warning
+%                there only when the branch leaves toward a larger Free.
 %     Bounds     [lo hi], the run stops outside them; one side may be -Inf
 %                or Inf, which leaves it open; on a curve
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
-%     TolX TolF  Newton tolerances on the step and the residual
+%     TolX TolF  Newton tolerances on the step and the residual. Where
+%                rounding error alone keeps a large state above them, a
+%                point is accepted within 16*eps times its size.
 %     MaxNewton  most Newton iterations per step; the first point of an
 %                equilibrium run takes up to 50 unless MaxNewton is given
 %     Detect     labels to detect, a subset of ["LP" "BP" "H"] (default all);
@@ -286,7 +290,8 @@ function br = continuation(m, start, options)
 %   Trajectory must be of M itself. Type may be written in lower case.
 %
 %   If START is a special point (any label except "EP"), the run does not
-%   report that point again at its first step.
+%   report that point again at its first step. A map run still tests PD and
+%   NS on that step, so a point close to a switch is reported.
 %
 %   Three warnings say that a run is likely not the one you meant. The Branch is
 %   the same with and without them, and phasecont.Run raises none of them.
