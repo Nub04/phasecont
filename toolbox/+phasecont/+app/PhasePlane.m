@@ -5298,6 +5298,7 @@ classdef PhasePlane < handle
             end
             s.Rows = app.Sliders.rows();
             s.Tab = string(app.Ui.Tabs.SelectedTab.Title);
+            s.TimeNames = app.Times.chosen();
             s.Orbits = [];
             if ~isempty(app.Orbits) && isvalid(app.Orbits)
                 s.Orbits = app.Orbits.state();
@@ -5386,6 +5387,8 @@ classdef PhasePlane < handle
             if ~isempty(s.View) && app.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
                 app.Axes.View = s.View;
             end
+            % The list of the Time tab, filled or not, takes the choice.
+            app.Times.choose(s.TimeNames);
             app.Sliders.setRows(s.Rows);
             if s.Tab == "Time"
                 app.Ui.Tabs.SelectedTab = app.Ui.TimeTab;

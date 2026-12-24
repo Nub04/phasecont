@@ -18,6 +18,9 @@ classdef TimeView < handle
         Ui (1,1) struct = struct()
         % The variables of the list, of the model they came from.
         Names (1,:) string = strings(1, 0)
+        % The variables to choose when the list is filled next, those that
+        % were chosen before an edit of the model.
+        Wanted (1,:) string = strings(1, 0)
     end
 
     methods (Hidden)
@@ -35,6 +38,21 @@ classdef TimeView < handle
             % when this is the first time. The tab has been selected.
             obj.build();
             obj.draw();
+        end
+
+        function names = chosen(obj)
+            % The variables that are chosen, or those still waiting to be.
+            names = obj.Wanted;
+            if isempty(names) && ~isempty(obj.Names) && isvalid(obj.Ui.List)
+                names = reshape(string(obj.Ui.List.Value), 1, []);
+            end
+        end
+
+        function choose(obj, names)
+            % Choose NAMES, as far as the model has them, when the list is
+            % filled next.
+            obj.Wanted = names;
+            obj.Names = strings(1, 0);
         end
 
         function fig = popOut(obj)
@@ -115,7 +133,12 @@ classdef TimeView < handle
             if ~isequal(obj.Names, vars)
                 obj.Names = vars;
                 list.Items = cellstr(vars);
-                list.Value = cellstr(vars(1:min(4, numel(vars))));
+                pick = vars(ismember(vars, obj.Wanted));
+                if isempty(pick)
+                    pick = vars(1:min(4, numel(vars)));
+                end
+                list.Value = cellstr(pick);
+                obj.Wanted = strings(1, 0);
             end
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));

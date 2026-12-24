@@ -583,6 +583,26 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             testCase.verifyLessThan(ax.YLim(2), 100);
         end
 
+        function theChosenVariablesOfTheTimeTabSurviveAnEdit(testCase)
+            text = "a'=-a" + newline + "b'=-b" + newline + "c'=-c" + newline + "d'=-d" + newline ...
+                + "e'=-e" + newline + "done" + newline;
+            st = testCase.open(text);
+            testCase.choose(st, "Time");
+            list = testCase.one(st, "pc-time-vars");
+            list.Value = {'c', 'e'};
+            list.ValueChangedFcn(list, struct());
+            st.openEdited(testCase.model(replace(text, "e'=-e", "e'=-2*e")), false);
+            list = testCase.one(st, "pc-time-vars");
+            testCase.verifyEqual(reshape(string(list.Value), 1, []), ["c" "e"]);
+            % Also when the tab was not shown between two edits.
+            testCase.choose(st, "2D");
+            st.openEdited(testCase.model(text), false);
+            st.openEdited(testCase.model(replace(text, "e'=-e", "e'=-3*e")), false);
+            testCase.choose(st, "Time");
+            list = testCase.one(st, "pc-time-vars");
+            testCase.verifyEqual(reshape(string(list.Value), 1, []), ["c" "e"]);
+        end
+
         function the3DRotationSurvivesAnEdit(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");
