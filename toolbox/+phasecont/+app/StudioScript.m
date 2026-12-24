@@ -25,6 +25,12 @@ classdef StudioScript
     % and points of the plane in one figure, and one figure for the branches
     % of each free parameter (or pair).
     %
+    % The runs take the Hmax, the tolerances and the step limit of the run in
+    % the window. The equilibria that the window marks by itself are plotted as
+    % numbers, the window limits are set on a 2D plot, and a map with one
+    % variable is drawn with phasecont.cobweb. The nullclines, the arrows, the
+    % ensemble and the fit are not in the script; it says so.
+    %
     % The script silences phasecont:simulate:stoppedEarly and
     % phasecont:simulate:ignoredOption around the trajectories, as the phase
     % plane does.
@@ -301,11 +307,21 @@ classdef StudioScript
                 elseif plane.ZIndex > 0
                     shown(3) = vars(plane.ZIndex);
                 end
+                [~, idx] = ismember(shown, vars);
+                cobweb = m.IsMap && numel(vars) == 1 && m.Autonomous;
                 L(end+1, 1) = "";
                 L(end+1, 1) = "% The runs and points of the plane.";
                 L(end+1, 1) = "figure;";
                 L(end+1, 1) = "hold on";
-                if nTr > 0
+                if nTr > 0 && cobweb
+                    L(end+1, 1) = "ws = [warning(""off"", ""phasecont:simulate:stoppedEarly""), ...";
+                    L(end+1, 1) = "    warning(""off"", ""phasecont:simulate:ignoredOption"")];";
+                    L(end+1, 1) = "for k = 1:numel(trajectories)";
+                    L(end+1, 1) = "    t = trajectories{k};";
+                    L(end+1, 1) = "    phasecont.cobweb(m, t.X0, t.TSpan(2) - t.TSpan(1), Params = t.P);";
+                    L(end+1, 1) = "end";
+                    L(end+1, 1) = "warning(ws);";
+                elseif nTr > 0
                     extra = "";
                     if numel(shown) > 1
                         extra = ", Var = " + val(shown);
@@ -315,10 +331,11 @@ classdef StudioScript
                     L(end+1, 1) = "end";
                 end
                 if nEq > 0
-                    [~, idx] = ismember(shown, vars);
                     at = "equilibria{k}.U(" + idx + ")";
                     L(end+1, 1) = "for k = 1:numel(equilibria)";
-                    if numel(shown) == 1
+                    if cobweb
+                        L(end+1, 1) = "    plot(" + at(1) + ", " + at(1) + ", ""o"");";
+                    elseif numel(shown) == 1
                         L(end+1, 1) = "    yline(" + at + ", "":"");";
                     elseif numel(shown) == 2
                         L(end+1, 1) = "    plot(" + at(1) + ", " + at(2) + ", ""o"");";
@@ -326,6 +343,10 @@ classdef StudioScript
                         L(end+1, 1) = "    plot3(" + join(at, ", ") + ", ""o"");";
                     end
                     L(end+1, 1) = "end";
+                end
+                if cobweb || (numel(shown) == 2 && numel(vars) > 1 && plane.Coordinates == "euclidean")
+                    L(end+1, 1) = "xlim(" + val(plane.Window(1:2)) + ");";
+                    L(end+1, 1) = "ylim(" + val(plane.Window(3:4)) + ");";
                 end
                 L(end+1, 1) = "hold off";
             end
