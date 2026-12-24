@@ -1482,8 +1482,8 @@ impl<'a> Checker<'a> {
                 (SymbolKind::Fixed, SymbolKind::Fixed) if used.stmt > user.stmt && !same_cycle => {
                     let message = format!(
                         "fixed quantity `{}` is defined on a later line; XPPAUT 8.5.2 evaluates \
-                         fixed quantities in file order and reads here the value of the step before, \
-                         0 at the start",
+                         fixed quantities in file order, so it reads here the value it \
+                         computed the last time, 0 the first time",
                         used.name.text
                     );
                     let notes = self.declared_note(w);
@@ -1496,8 +1496,8 @@ impl<'a> Checker<'a> {
                     }
                     let message = format!(
                         "fixed quantity `{}`, which `{}` uses, is defined on a later line; \
-                         XPPAUT 8.5.2 evaluates fixed quantities in file order and reads here the \
-                         value of the step before, 0 at the start",
+                         XPPAUT 8.5.2 evaluates fixed quantities in file order, so it reads here the \
+                         value it computed the last time, 0 the first time",
                         self.symbols[x].name.text, used.name.text
                     );
                     let notes = self.declared_note(x);

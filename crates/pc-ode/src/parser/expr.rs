@@ -880,7 +880,7 @@ impl Parser<'_, '_> {
             self.quote(self.span_at(k - 1)),
             self.quote(self.span_at(k))
         );
-        let message = format!("XPPAUT deletes this blank and reads `{joined}`; delete it");
+        let message = format!("XPPAUT 8.5.2 deletes this blank and reads `{joined}`; delete it");
         self.report(BLANK_IN_TOKEN, gap, message, Some(Self::delete_fix(gap)));
     }
 
