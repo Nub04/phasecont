@@ -1139,8 +1139,9 @@ fn refine_each(
                         let msg = if sp.label == "H" {
                             format!(
                                 "could not compute the first Lyapunov coefficient l1 of the H \
-                                 point near point {}: {e}",
-                                sp.index
+                                 point near point {}: {}",
+                                sp.index,
+                                crate::normal::why_no_coefficient(&e)
                             )
                         } else {
                             format!(

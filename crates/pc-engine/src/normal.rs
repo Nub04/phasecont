@@ -981,6 +981,16 @@ fn refuse_pole(
     }
 }
 
+/// The reason `e` in the warning of a coefficient that was not computed. A pole is named
+/// without the internal name of a failed solve, which the MATLAB side would take for one.
+pub(crate) fn why_no_coefficient(e: &EngineError) -> String {
+    let text = e.to_string();
+    match text.strip_prefix("singular matrix: ") {
+        Some(why) if why.ends_with("has a pole") => why.to_string(),
+        _ => text,
+    }
+}
+
 /// Distance from -1, and relative size of `p^T q`, below which two multipliers at -1 count as
 /// one Jordan block: such a pair splits by the square root of the rounding error. It is the
 /// distance of the strong resonances of an NS point.
@@ -1285,8 +1295,10 @@ pub(crate) fn attach_map_coefficients(
             }
             Err(e) if e.is_call_limit() => return Err(e),
             Err(e) => branch.warnings.push(format!(
-                "{} point at alpha = {}: no normal form coefficient: {e}",
-                sp.label, sp.point.alpha
+                "{} point at alpha = {}: no normal form coefficient: {}",
+                sp.label,
+                sp.point.alpha,
+                why_no_coefficient(&e)
             )),
         }
     }

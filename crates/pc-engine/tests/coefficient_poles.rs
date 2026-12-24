@@ -59,7 +59,10 @@ fn a_hopf_point_with_a_zero_eigenvalue_has_no_coefficient() {
             w.contains("the first Lyapunov coefficient l1 of the H point"),
             "{w}"
         );
-        assert!(w.contains("zero eigenvalue"), "{w}");
+        assert!(
+            w.contains("zero eigenvalue") && !w.contains("singular matrix"),
+            "{w}"
+        );
     }
 }
 
@@ -130,7 +133,8 @@ fn a_map_point_with_a_multiplier_one_names_it() {
             b.warnings
                 .iter()
                 .any(|w| w.starts_with(&format!("{label} point at alpha"))
-                    && w.contains("a multiplier 1 beside")),
+                    && w.contains("a multiplier 1 beside")
+                    && !w.contains("singular matrix")),
             "{:?}",
             b.warnings
         );
