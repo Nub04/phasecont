@@ -1860,8 +1860,8 @@ classdef RunPanel < handle
         function startWith(obj, direction, bounds)
             % One run of the button Diagram. Its direction and bounds are
             % in the boxes only while start reads them.
-            boxes = [obj.Ui.From, obj.Ui.To, obj.Ui.Direction];
-            kept = {boxes.Value};
+            boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction};
+            kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
             obj.setDirection(direction);
             obj.setBounds(bounds);
@@ -2735,8 +2735,9 @@ end
 function putBack(boxes, values)
 % The values that the boxes held before a run of the button Diagram.
 for k = 1:numel(boxes)
-    if isvalid(boxes(k))
-        boxes(k).Value = values{k};
+    box = boxes{k};
+    if isvalid(box)
+        box.Value = values{k};
     end
 end
 end
