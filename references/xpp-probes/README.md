@@ -88,7 +88,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `backslash-text` | What does XPPAUT 8.2.2 do with text after a backslash (`\5`)? | `x'=1+\5` then `2` | v@3=3 (continues, drops the `5`) | ODE0075 warning quoting `5`; computes v@3=3 | matches |
 | `backslash-text-comment` | What does XPPAUT 8.2.2 do with a comment after a backslash? | `x'=1+\ # five` then `2` | v@3=3 | ODE0075 warning that calls the text a comment; computes v@3=3 | matches |
 | `backslash-text-crlf` | Does a CRLF file behave like an LF file for text after a backslash? | the `backslash-text` file with CRLF line ends | v@3=3 | ODE0075 warning; computes v@3=3 | matches |
-| `backslash-trailing-comment-at` | What does a trailing `#` comment ending in a backslash do on an `@` line? | `@ total=1 # note \` then `,dt=0.5,meth=euler` | error | ODE0076 warning; the `@` line reads `@ total=1` | PhaseCont choice |
+| `backslash-trailing-comment-at` | What does a trailing `#` comment ending in a backslash do on an `@` line? | `@ total=1 # note \` then `,dt=0.5,meth=euler` | 3 rows: `dt=0.5` and `meth=euler` of the next line apply (8.5.2; 8.2.2 gave an error) | ODE0076 warning; the `@` line reads `@ total=1` | PhaseCont choice |
 | `backslash-trailing-comment-par` | What does a trailing `#` comment ending in a backslash do on a par line? | `par a=1 # note \` then `x'=a`, `x'=2` | v@3=2 (`x'=a` joins the par line) | ODE0076 warning; computes v@3=2 | matches |
 | `cont-aux` | Does a backslash continue an aux line? | `aux v=1+\` then `2` | 3 | no diagnostic; computes 3 | matches |
 | `cont-ode` | Does a backslash continue an ODE line (not line 1)? | `x'=0+\` then `0` | 13 | no diagnostic; computes 13 | matches |
