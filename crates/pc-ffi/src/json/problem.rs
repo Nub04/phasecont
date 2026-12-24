@@ -522,8 +522,16 @@ fn positive(v: &Value, path: &str) -> Result<f64, String> {
     }
 }
 
+/// A whole number of at least 1. `1e5` and `100000.0` are whole numbers too.
 fn count(v: &Value, path: &str) -> Result<usize, String> {
-    match v.as_u64().and_then(|n| usize::try_from(n).ok()) {
+    let whole = v.as_u64().or_else(|| {
+        // 2^64. Below it a whole f64 converts to u64 exactly.
+        let limit = 18_446_744_073_709_551_616.0;
+        v.as_f64()
+            .filter(|x| x.fract() == 0.0 && *x >= 0.0 && *x < limit)
+            .map(|x| x as u64)
+    });
+    match whole.and_then(|n| usize::try_from(n).ok()) {
         Some(n) if n >= 1 => Ok(n),
         _ => Err(format!("{path}: expected an integer of at least 1")),
     }

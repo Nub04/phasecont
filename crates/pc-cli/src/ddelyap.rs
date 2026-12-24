@@ -9,7 +9,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use pc_engine::{DdeLyapunov, DdeLyapunov2, Evaluator, build_dde, dde_lyapunov, dde_lyapunov2};
+use pc_engine::{
+    DdeLyapunov, DdeLyapunov2, Evaluator, build_dde, dde_kernel_in_doubt, dde_lyapunov,
+    dde_lyapunov2,
+};
 use serde_json::{Value, json};
 
 use crate::ddeeq::{BAD_PROBLEM, check_keys, engine_error, load_dde, number, required, to_stderr};
@@ -37,7 +40,7 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
         to_stderr(&format!("pc-cli: problem file {shown}: {msg}\n"));
         ExitCode::from(BAD_PROBLEM)
     };
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!("pc-cli: cannot read problem file {shown}: {e}\n"));
@@ -48,6 +51,7 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return bad(format!("invalid JSON: {e}")),
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let problem = match read_problem(&value) {
         Ok(p) => p,
         Err(msg) => return bad(msg),
@@ -59,6 +63,7 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
     // The declared parameters come first in `param_names`; the hidden slots follow.
     let n_user = ir.n_user_params;
     let mut params = ir.par_values[..n_user].to_vec();
+    crate::text::warn_same_parameter(&problem.params);
     for (name, value) in &problem.params {
         let key = name.to_lowercase();
         match ir.param_names[..n_user]
@@ -90,6 +95,17 @@ pub fn dde_lyap(problem_file: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return engine_error(&e, &shown.to_string()),
     };
+    // SPEC 8g refuses such a pair, but its test misses some, and then l1 is printed.
+    if matches!(
+        dde_kernel_in_doubt(&mut model, &problem.x0, &params, problem.omega),
+        Ok(true)
+    ) {
+        to_stderr(
+            "pc-cli: warning: the pair i omega occurs 2 or more times (Delta(i omega) vanishes \
+             in 2 or more directions), so l1 is not defined: the value printed depends on the \
+             order of the equations\n",
+        );
+    }
     let mut text = value.to_string();
     text.push('\n');
     out(&text, 0)

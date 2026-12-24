@@ -24,7 +24,7 @@ const BAD_PROBLEM: u8 = 2;
 
 /// `cont`: runs the problem and prints the result. See `CONT_HELP` for the exit codes.
 pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!(
@@ -44,6 +44,7 @@ pub fn cont(file: &Path, problem_file: &Path, fallback: bool) -> ExitCode {
             return ExitCode::from(BAD_PROBLEM);
         }
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let Prepared { loaded, ir } = match prepare(file) {
         Ok(p) => p,
         Err(code) => return code,
@@ -131,6 +132,10 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         for s in &specials {
             let _ = writeln!(err, "{}", special_line(s));
         }
+        let warnings = run.warnings(b);
+        for w in &warnings {
+            let _ = writeln!(err, "branch {b} warning: {}", escaped(w));
+        }
         if let Some(StopReason::Error(e)) = &stop
             && *e != EngineError::Cancelled
         {
@@ -149,6 +154,8 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         let _ = serde_json::to_writer(&mut text, &specials_json);
         text.extend_from_slice(b",\"stop\":");
         let _ = serde_json::to_writer(&mut text, stop_text);
+        text.extend_from_slice(b",\"warnings\":");
+        let _ = serde_json::to_writer(&mut text, &warnings);
         text.push(b'}');
     }
     text.extend_from_slice(b"]}\n");
@@ -177,7 +184,7 @@ fn report(run: &Run, state: &RunState) -> ExitCode {
         }
     };
     to_stderr_lines(&err);
-    out(&String::from_utf8_lossy(&text), code)
+    out(&text, code)
 }
 
 /// The first `n` rows of the flat branch `b` of an IVP or ITER run (SPEC 8af-1) as point

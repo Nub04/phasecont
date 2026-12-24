@@ -142,7 +142,7 @@ fn bad_job(path: &Path, why: &str) -> ExitCode {
 
 /// `ensemble`: runs the job and prints the result. See `ENSEMBLE_HELP` for the exit codes.
 pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
-    let text = match std::fs::read_to_string(job_path) {
+    let text = match crate::text::read_input(job_path) {
         Ok(t) => t,
         Err(e) => return bad_job(job_path, &format!("cannot read it: {e}")),
     };
@@ -150,6 +150,7 @@ pub fn ensemble(file: &Path, job_path: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return bad_job(job_path, &format!("invalid JSON: {e}")),
     };
+    crate::text::warn_repeated_keys(job_path, &text);
     let spec = match parse_job(&value) {
         Ok(s) => s,
         Err(why) => return bad_job(job_path, &why),

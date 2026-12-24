@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::pe;
+use crate::text::to_stderr;
 
 /// DLL names a shipped `pckern.dll` may import, compared without regard to
 /// case. This is what Rust std on `x86_64-pc-windows-gnu` imports today, plus
@@ -105,14 +106,14 @@ pub fn dll_imports(file: &Path) -> ExitCode {
     let bytes = match read_limited(file) {
         Ok(b) => b,
         Err(msg) => {
-            eprintln!("pc-cli: {msg}");
+            to_stderr(&format!("pc-cli: {msg}\n"));
             return ExitCode::from(1);
         }
     };
     let found = match pe::imports(&bytes) {
         Ok(found) => found,
         Err(e) => {
-            eprintln!("pc-cli: {shown}: {e}");
+            to_stderr(&format!("pc-cli: {shown}: {e}\n"));
             return ExitCode::from(1);
         }
     };
@@ -134,10 +135,10 @@ pub fn dll_imports(file: &Path) -> ExitCode {
     if outside.is_empty() {
         return crate::out(&text, 0);
     }
-    eprintln!(
-        "pc-cli: {shown} imports DLLs outside the allow-list: {}",
+    to_stderr(&format!(
+        "pc-cli: {shown} imports DLLs outside the allow-list: {}\n",
         outside.join(", ")
-    );
+    ));
     crate::out(&text, 1)
 }
 

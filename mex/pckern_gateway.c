@@ -490,11 +490,29 @@ static mxArray *utf8_to_char(const char *s)
     return a;
 }
 
+/* What the engine handed out and MATLAB does not hold yet. A failed mx allocation
+ * leaves the MEX call at once, so the next call frees what is still here. */
+static char *g_pending_str;
+static uint64_t g_pending_handle;
+
+static void release_pending(void)
+{
+    if (g_pending_str)
+        g_api->free_string(g_pending_str);
+    g_pending_str = NULL;
+    if (g_pending_handle)
+        (void)g_api->free_handle(g_pending_handle);
+    g_pending_handle = 0;
+}
+
 /* Copies a Rust string into a MATLAB char array and frees the Rust copy. */
 static mxArray *take_rust_string(char *s)
 {
-    mxArray *a = utf8_to_char(s ? s : "");
+    mxArray *a;
+    g_pending_str = s;
+    a = utf8_to_char(s ? s : "");
     g_api->free_string(s);
+    g_pending_str = NULL;
     return a;
 }
 
@@ -570,6 +588,8 @@ static void cmd_model_from_ode(int nlhs, mxArray *plhs[], int nrhs, const mxArra
         g_api->free_string(diag);
         check(rc);
     }
+    g_pending_str = diag;
+    g_pending_handle = rc == PC_OK ? m : 0;
     /* Read last_error before any other library call. A lowering failure
      * has no error entry in the diagnostics, only this text. */
     if (rc == PC_ERR_MODEL && nlhs > 2) {
@@ -584,11 +604,13 @@ static void cmd_model_from_ode(int nlhs, mxArray *plhs[], int nrhs, const mxArra
         plhs[1] = take_rust_string(diag);
     else
         g_api->free_string(diag);
+    g_pending_str = NULL; /* freed by both branches above */
     if (nlhs > 2) {
         plhs[2] = utf8_to_char(msg_copy ? msg_copy : "");
         if (msg_copy)
             mxFree(msg_copy);
     }
+    g_pending_handle = 0;
 }
 
 /* pckern("import", "sbml"|"matlab", text [, optionsJson]) -> resultJson.
@@ -972,6 +994,7 @@ static void cmd_model_jacobian_batch(int nlhs, mxArray *plhs[], int nrhs, const 
 
 static void cmd_run_start(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
+    mxArray *out;
     uint64_t m, run = 0;
     char *problem;
     const double *u0, *p;
@@ -983,10 +1006,13 @@ static void cmd_run_start(int nlhs, mxArray *plhs[], int nrhs, const mxArray *pr
     problem = get_text(prhs[2], "the problem");
     u0 = get_vec(prhs[3], "u0", &nu);
     p = get_vec(prhs[4], "p", &np);
+    /* Made first: an allocation that fails after the start would lose the run. */
+    out = uint64_scalar(0);
     rc = g_api->run_start(m, problem, u0, nu, p, np, &run);
     mxFree(problem);
     check(rc);
-    plhs[0] = uint64_scalar(run);
+    *mxGetUint64s(out) = run;
+    plhs[0] = out;
 }
 
 static void cmd_run_poll(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
@@ -1064,6 +1090,7 @@ static void cmd_ens_devices(int nlhs, mxArray *plhs[], int nrhs, const mxArray *
 
 static void cmd_ens_start(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 {
+    mxArray *out;
     uint64_t m, ens = 0;
     char *job;
     const double *x0, *p;
@@ -1075,10 +1102,12 @@ static void cmd_ens_start(int nlhs, mxArray *plhs[], int nrhs, const mxArray *pr
     job = get_text(prhs[2], "the ensemble job");
     x0 = get_vec(prhs[3], "x0", &nx);
     p = get_vec(prhs[4], "p", &np);
+    out = uint64_scalar(0); /* made first, as in run_start */
     rc = g_api->ens_start(m, job, x0, nx, p, np, &ens);
     mxFree(job);
     check(rc);
-    plhs[0] = uint64_scalar(ens);
+    *mxGetUint64s(out) = ens;
+    plhs[0] = out;
 }
 
 static void cmd_ens_poll(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
@@ -1264,6 +1293,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
         if (strcmp(cmd, k_cmds[k].name) == 0) {
             mxFree(cmd);
             load_api();
+            release_pending();
             k_cmds[k].fn(nlhs, plhs, nrhs, prhs);
             return;
         }

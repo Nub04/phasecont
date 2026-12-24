@@ -135,6 +135,14 @@ fn compile_options(opts: *const c_char) -> Result<CompileOptions> {
     }
     let lib = string_option(map, "aot_lib")?;
     out.emit_c = string_option(map, "emit_c")?.map(PathBuf::from);
+    // An empty name is the current folder of the process, which nobody chose.
+    if out
+        .emit_c
+        .as_ref()
+        .is_some_and(|d| d.as_os_str().is_empty())
+    {
+        return Err(bad_arg("emit_c: the folder name is empty"));
+    }
     out.evaluator = match string_option(map, "evaluator")? {
         None | Some("jit") => Some(Build::Jit),
         Some("fallback") => Some(Build::Fallback),
@@ -374,6 +382,10 @@ pub unsafe extern "C" fn run_start(
         let naux = problem.n_aux;
         let spec = problem.into_spec(h.source(), evaluator);
         let run = Run::start(spec);
+        // A worker that cannot be started is no fault of the problem text.
+        if let Some(why) = run.spawn_error() {
+            return Err(Error::Internal(why));
+        }
         *out_run = registry::insert(RunHandle {
             run,
             kind,
@@ -1004,22 +1016,26 @@ pub fn debug_model_panic(model: u64) -> i32 {
 /// # Safety
 /// `run` must be NULL or valid for one `u64` write.
 pub unsafe extern "C" fn debug_panic(where_: i32, run: *mut u64) -> i32 {
-    barrier(|| match where_ {
-        0 => panic!("debug panic"),
-        1 => {
-            let slot = unsafe { out_ptr(run, "debug_panic: run") }?;
+    barrier(|| {
+        if let Ok(slot) = unsafe { out_ptr(run, "debug_panic: run") } {
             *slot = 0;
-            *slot = registry::insert(RunHandle {
-                run: Run::start_panicking(),
-                kind: Kind::Ep,
-                n: 0,
-                naux: 0,
-            });
-            Ok(())
         }
-        other => Err(crate::error::bad_arg(format!(
-            "debug_panic: where must be 0 or 1, got {other}"
-        ))),
+        match where_ {
+            0 => panic!("debug panic"),
+            1 => {
+                let slot = unsafe { out_ptr(run, "debug_panic: run") }?;
+                *slot = registry::insert(RunHandle {
+                    run: Run::start_panicking(),
+                    kind: Kind::Ep,
+                    n: 0,
+                    naux: 0,
+                });
+                Ok(())
+            }
+            other => Err(crate::error::bad_arg(format!(
+                "debug_panic: where must be 0 or 1, got {other}"
+            ))),
+        }
     })
 }
 
@@ -1079,6 +1095,10 @@ pub unsafe extern "C" fn codec(
     used: *mut usize,
 ) -> i32 {
     barrier(|| {
+        // 0 before any check can fail, as for every out-pointer.
+        if let Ok(slot) = unsafe { out_ptr(used, "used") } {
+            *slot = 0;
+        }
         let n = rows
             .checked_mul(cols)
             .ok_or_else(|| bad_arg("codec: rows*cols overflows"))?;

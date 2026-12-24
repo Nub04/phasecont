@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use crate::text::to_stderr;
 use serde_json::Value;
 
 /// Prefixes of the file names that count as license files, lower case.
@@ -42,7 +43,7 @@ pub fn licenses(
     match run(targets, package, out, overrides) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
-            eprintln!("pc-cli: {msg}");
+            to_stderr(&format!("pc-cli: {msg}\n"));
             ExitCode::from(1)
         }
     }

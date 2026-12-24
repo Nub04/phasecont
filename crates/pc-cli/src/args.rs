@@ -10,6 +10,10 @@ use pc_ensemble::Precision;
 use pc_ensemble::device::Backend;
 use pckern::json::ensemble::precision_from_name;
 
+/// Most random points per entry of `check-derivs`, and most members of a size of
+/// `ensemble --bench`. Each is reserved in memory before the work starts.
+const MAX_POINTS: usize = 10_000_000;
+const MAX_BENCH_MEMBERS: usize = 100_000_000;
 /// Random points per entry when `--points` is not given.
 pub const DEFAULT_POINTS: usize = 20;
 /// Seed when `--seed` is not given.
@@ -204,7 +208,9 @@ new rows with the stored ones. Prints one JSON report on stdout.
 A run passes when the row counts, the special point labels and indexes and the
 stop reasons are equal and no value differs by more than the tolerance,
 |a - b| / max(1, |b|). NaNs must sit in the same places and infinities must be
-equal. \"identical\" in the report says whether every value has the same bits.
+equal. \"identical\" in the report says whether every value has the same bits
+and the labels and stop reasons are equal. A run whose type, free, grid or n
+does not fit its stored problem and its model fails without being run.
 
 options:
   --tol X     largest relative difference that passes, a finite number of at
@@ -213,9 +219,10 @@ options:
   --          the next argument is the file, even if it starts with `-`
   -h, --help  print this help
 
-exit codes: 0 every run passes, 1 a run does not match or cannot be rerun, 2
-usage error, a file that is not a version 1 session, or a model that does not
-load or does not match its stored hash
+exit codes: 0 the file holds a run and every run passes, 1 a run does not match
+or cannot be rerun, or the file holds none, 2 usage error, a file that is not a
+version 1 or 2 session, or a model that does not load or does not match its
+stored hash
 ";
 
 pub const GPU_HELP: &str = "\
@@ -253,7 +260,8 @@ usage: pc-cli ensemble [--] <file.ode> <job.json>
        pc-cli ensemble --bench [--members N,N,...] [--case C,C,...]
 
 Runs many trajectories of one model and prints one JSON object. The job file
-needs every key below except `device` and `math`; nothing else is filled in.
+needs every key below except `device`, `math` and `stack`; nothing else is
+filled in.
 
   backend     cpu, cuda, opencl or metal
   device      index among the devices of the backend (default 0)
@@ -270,12 +278,16 @@ needs every key below except `device` and `math`; nothing else is filled in.
   math        optional, \"exact\" (the default) or \"fma\": fma lets NVRTC fuse
               multiplies and adds; cuda in double precision only, and the
               bits differ from an exact run
+  stack       optional, \"auto\" (the default), \"member\" or \"warp\": where a GPU
+              kernel with recursive calls keeps its stack; the bits are the same
 
 The result has members, n, times, status (one of ok, bounds, step_too_small,
 max_steps, nonfinite, recursion_depth per member), states[member][sample][state]
 (null for a value that is not finite), t_reached, accepted, rejected and a label
-with the backend, the device, the driver, the precision, single_precision and
-math. A result with single_precision true, or with math fma, is a screening
+with the backend, the device, the driver, the precision, single_precision,
+math, stack, stack_ran (the layout the kernel ran, \"mixed\" for both) and
+sorted (\"auto\" ran the members in another order). A result with
+single_precision true, or with math fma, is a screening
 result: run the member again in double precision with math exact before it
 feeds continuation, normal forms or Floquet multipliers.
 
@@ -291,7 +303,8 @@ them, in this order) are:
 
 options:
   --bench        time the engine instead of reading a job file
-  --members L    sizes for --bench, a comma-separated list of integers >= 1
+  --members L    sizes for --bench, a comma-separated list of integers from 1
+                 to 100000000
   --case L       cases for --bench, a comma-separated list of the names above
   --             the next argument is the file, even if it starts with `-`
   -h, --help     print this help
@@ -351,7 +364,7 @@ difference lines are printed as information and do not set the exit code,
 since a kink between the two sides of a difference makes them unreliable.
 
 options:
-  --points N  random points per entry, at least 1 (default 20)
+  --points N  random points per entry, 1 to 10000000 (default 20)
   --seed S    seed of the point generator, an unsigned integer (default 1)
   --          the next argument is the file, even if it starts with `-`
   -h, --help  print this help
@@ -364,8 +377,8 @@ pub const CONT_HELP: &str = "\
 usage: pc-cli cont [--fallback] [--] <file.ode> <problem.json>
 
 Follows a branch of the model and prints the branches as JSON on stdout: for
-each branch its points, its special points and why it stopped. Stderr gets one
-line per special point.
+each branch its points, its special points, why it stopped and its warnings.
+Stderr gets one line per special point and one per warning.
 
 The problem file is a JSON object:
   type      \"EP\" equilibria, \"LP\" or \"H\" a curve of fold or Hopf points in
@@ -1064,6 +1077,11 @@ fn split(rest: &[OsString], ok: Accepts) -> Result<Parts, UsageError> {
                 if n == 0 {
                     return Err(UsageError("--points must be at least 1".to_string()));
                 }
+                if n > MAX_POINTS {
+                    return Err(UsageError(format!(
+                        "--points takes at most {MAX_POINTS}, got {n}"
+                    )));
+                }
                 parts.points = Some(n);
             }
             Some("--seed") if ok.points_seed => {
@@ -1563,7 +1581,10 @@ fn case_list(text: &str) -> Result<Vec<String>, UsageError> {
 fn member_list(text: &str) -> Result<Vec<usize>, UsageError> {
     text.split(',')
         .map(|part| match part.parse::<usize>() {
-            Ok(n) if n >= 1 => Ok(n),
+            Ok(n) if (1..=MAX_BENCH_MEMBERS).contains(&n) => Ok(n),
+            Ok(n) if n > MAX_BENCH_MEMBERS => Err(UsageError(format!(
+                "--members takes sizes of at most {MAX_BENCH_MEMBERS}, got {n}"
+            ))),
             _ => Err(UsageError(format!(
                 "--members needs integers of at least 1 separated by commas, got {text}"
             ))),

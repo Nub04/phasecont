@@ -234,6 +234,25 @@ pub(super) fn norm2(v: &[C]) -> f64 {
         .sqrt()
 }
 
+/// True when two singular values of `Delta(i omega)` vanish beside the size of the equation,
+/// so that the Hopf pair occurs twice and `l1` depends on the choice of the null vector.
+/// [`check_simple_kernel`] compares them with the largest singular value, which misses a
+/// `Delta(i omega)` that vanishes altogether, as for two identical units.
+pub fn kernel_in_doubt(
+    m: &mut DdeModel,
+    x: &[f64],
+    p: &[f64],
+    omega: f64,
+) -> Result<bool, EngineError> {
+    let lin = linearize(m, x, p)?;
+    let n = lin.dim;
+    if n < 2 {
+        return Ok(false);
+    }
+    let s = singular_values(&embed(&delta(&lin, omega, 0), n), 2 * n, 2 * n)?;
+    Ok(s[2 * n - 3] / (omega + matrix_size(&lin)) < RESONANCE_MIN)
+}
+
 /// `|A_0|_F + sum_j |A_j|_F`, the size of the linearization (SPEC section 8g).
 pub(super) fn matrix_size(lin: &LinearDde) -> f64 {
     frobenius_real(&lin.a0)

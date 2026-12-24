@@ -721,9 +721,10 @@ classdef Model < handle
         function [ok, aot] = compileAot(id)
             % Build and load the AOT library for model id. On any failure
             % warn and return ok = false; the caller then builds the JIT.
-            % A cache hit trusts the file, so a library that does not load
-            % may be a damaged one: its folder is removed and the library is
-            % built and loaded once more before the load failure is reported.
+            % aotBuild rebuilds a cached library that does not match its
+            % record. A library that still does not load has its folder
+            % removed and is built and loaded once more before the load
+            % failure is reported.
             ok = false;
             aot = phasecont.Model.emptyAotInfo();
             for attempt = 1:2

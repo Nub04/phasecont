@@ -34,7 +34,7 @@ pub fn dde_zh(problem_file: &Path) -> ExitCode {
         to_stderr(&format!("pc-cli: problem file {shown}: {msg}\n"));
         ExitCode::from(BAD_PROBLEM)
     };
-    let text = match std::fs::read_to_string(problem_file) {
+    let text = match crate::text::read_input(problem_file) {
         Ok(t) => t,
         Err(e) => {
             to_stderr(&format!("pc-cli: cannot read problem file {shown}: {e}\n"));
@@ -45,6 +45,7 @@ pub fn dde_zh(problem_file: &Path) -> ExitCode {
         Ok(v) => v,
         Err(e) => return bad(format!("invalid JSON: {e}")),
     };
+    crate::text::warn_repeated_keys(problem_file, &text);
     let problem = match read_problem(&value) {
         Ok(p) => p,
         Err(msg) => return bad(msg),
@@ -56,6 +57,7 @@ pub fn dde_zh(problem_file: &Path) -> ExitCode {
     // The declared parameters come first in `param_names`; the hidden slots follow.
     let n_user = ir.n_user_params;
     let mut params = ir.par_values[..n_user].to_vec();
+    crate::text::warn_same_parameter(&problem.params);
     for (name, value) in &problem.params {
         let key = name.to_lowercase();
         match ir.param_names[..n_user]

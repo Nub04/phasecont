@@ -89,10 +89,14 @@ extern "C" {
  * types. Missing values are NaN. Tangents stay inside the library.
  *
  * status_json (run_poll):
- *   {"state":"running"|"done"|"cancelled","n":3,"stride":15,
+ *   {"state":"running"|"done"|"cancelled","kind":"EP","codim2_labels":[...],
+ *    "n":3,"stride":15,
  *    "branches":[{"points":120,"stop":"MaxSteps"|null,"warnings":[...],
- *      "specials":[{"label":"H","index":57,"coefficient":0.1,"omega":9.6,
+ *      "specials":[{"label":"H","index":57,"coefficient":0.1,
+ *                   "coefficient2":null,"coefficients":{},"omega":9.6,
  *                   "normalization":"...","refined":true}]}]}
+ * A run on a mesh also has "ntst" and "ncol", and a branch of a map equilibrium
+ * or map curve run has "iterate", the k of F^k.
  * "specials" appear once the branch has stopped. "stop" is null for the last
  * branch while the run is running. Otherwise it is "MaxSteps", "Bounds",
  * "StepTooSmall", "Singular", "Cancelled" or "Error".
@@ -111,12 +115,13 @@ typedef struct pc_api_v1_t {
   /* Builds the evaluator. opts_json is NULL or an object with the keys
    * "evaluator" ("jit", "fallback", "aot" or "none"), "aot_lib" (needed by and
    * only valid with "aot") and "emit_c" (a folder for the model's C text); any
-   * other key is PC_ERR_BAD_ARG. NULL means "jit". "none" needs "emit_c": it
-   * writes the C file and builds no evaluator, and it leaves the evaluator of
-   * an already compiled handle as it is. "aot" loads a library built from the
-   * C text of this model and gives PC_ERR_MODEL when the library reports
-   * another pc_aot_tag, another pc_aot_digest or other pc_aot_shape sizes
-   * than the model has. Whatever the evaluator, a delay model that reads t
+   * other key is PC_ERR_BAD_ARG, and so is an empty "emit_c". NULL means "jit".
+   * "none" needs "emit_c": it writes the C file and builds no evaluator, and it
+   * leaves the evaluator of an already compiled handle as it is. "aot" loads a
+   * library built from the C text of this model and gives PC_ERR_MODEL when the
+   * library reports another pc_aot_tag, another pc_aot_digest or other
+   * pc_aot_shape sizes than the model has. Whatever the evaluator, a delay
+   * model that reads t
    * gives PC_ERR_NON_AUTONOMOUS, and a model with a formula table that reads
    * a parameter gives PC_ERR_BAD_PROBLEM (in that order); model_info reports
    * that refusal as compile_refusal before any compile. See docs/SPEC.md
@@ -129,13 +134,15 @@ typedef struct pc_api_v1_t {
   int32_t (*model_rhs)(uint64_t model, const double *x, size_t nx,
                        const double *p, size_t np, double *out, size_t nout);
 
-  /* Starts a continuation run on its own worker thread. Needs a compiled,
-   * autonomous model. np must equal the number of parameters. nu is n, except
-   * for a cycle run that starts from an orbit (LC) or from a point of an LC
+  /* Starts a continuation run on its own worker thread. Needs a compiled
+   * model. An initial value or iteration run (IVP, ITER) accepts a model that
+   * uses t; every other run needs an autonomous one. np must equal the number
+   * of parameters. nu is n, except for a cycle run that starts from an orbit
+   * (LC) or from a point of an LC
    * branch (an LC run from a PD point, or an LPC, PD or NS curve): there u0
    * holds the orbit and the period, n (N m + 1) + 1 values, with N and m of
    * the start orbit. The run keeps its own copy of the model. *run is 0 unless
-   * set. */
+   * set. A worker thread that cannot be started is PC_ERR_INTERNAL. */
   int32_t (*run_start)(uint64_t model, const char *problem_json,
                        const double *u0, size_t nu, const double *p, size_t np,
                        uint64_t *run);
@@ -169,11 +176,17 @@ typedef struct pc_api_v1_t {
   /* Writes the model description JSON (free it with free_string):
    *   {"n":3,"n_p":3,"variables":[...],"parameters":[...],"values":[...],
    *    "init":[...],"aux":[...],"autonomous":true,"evaluator":null,
-   *    "jit_max_frame":0}
+   *    "jit_max_frame":0,"delay":false,"map":false,"only":[...],
+   *    "source_sha256":"...","options":[{"name":"...","value":"..."}],
+   *    "aot_lib":null,"c_file":null,"recursive":[...],"compile_refusal":null}
    * n and n_p are the state and parameter counts. variables and parameters
    * are the names, values the parameter values from the file and init the
    * initial values from the file. aux lists the names of the auxiliary quantities and
-   * autonomous is false when the right-hand side uses t. evaluator is "jit",
+   * autonomous is false when the right-hand side uses t. delay and map say
+   * which kind of model it is, only and options are the only lines and the
+   * @ options of the file, source_sha256 is the digest of its text, recursive
+   * names the recursive functions it reaches, and aot_lib and c_file are the
+   * library and the C file of model_compile, or null. evaluator is "jit", "aot",
    * "fallback" or null before an evaluator is built (model_compile with
    * "evaluator":"none" builds none). jit_max_frame is the largest JIT stack
    * frame compiled so far (0 before the JIT is built). compile_refusal is
@@ -254,8 +267,11 @@ typedef struct pc_api_v1_t {
    *            for an ODE, {"type":"iter"} for a map,
    *    "output":"final" or {"samples":[t, ...]},
    *    "bounds":null or a positive number,"max_steps":100000,
-   *    "params":"shared"|"per_member"}
-   * Every key but "device" is required; nothing is filled in. x0 holds nx / n
+   *    "params":"shared"|"per_member",
+   *    "math":"exact"|"fma","stack":"member"|"warp"|"auto"}
+   * Every key but "device", "math" and "stack" is required. A missing "device"
+   * is 0, a missing "math" is "exact" and a missing "stack" is "auto"; nothing
+   * else is filled in. x0 holds nx / n
    * states per member, one member after the other, where n is the number of
    * states. params holds one set of the model's parameters, or one set per
    * member when "params" is "per_member". A job that is wrong in any way,
@@ -275,7 +291,9 @@ typedef struct pc_api_v1_t {
    *    "counts":{"ok":0,"bounds":0,"step_too_small":0,"max_steps":0,
    *              "nonfinite":0,"recursion_depth":0},
    *    "label":{"backend":"cpu","device":"...","driver":"...",
-   *             "precision":"double","single_precision":false}}
+   *             "precision":"double","single_precision":false,
+   *             "math":"exact","stack":"auto","stack_ran":"member",
+   *             "sorted":false}}
    * A run that failed returns its error code here and *status_json stays NULL:
    * PC_ERR_PANIC if the worker panicked, or a GPU code. Free the string with
    * free_string. */
@@ -287,7 +305,8 @@ typedef struct pc_api_v1_t {
   int32_t (*ens_copy)(uint64_t ens, uint32_t what, double *buf, size_t buf_len);
 
   /* Asks the worker to stop at its next check. Safe to call twice and after the
-   * run ended. The run then polls as cancelled. */
+   * run ended. A run cancelled before it ended then polls as cancelled; one
+   * that had ended polls as before. */
   int32_t (*ens_cancel)(uint64_t ens);
 
   /* Renders a figure or table document (UTF-8 JSON, NUL-terminated) to LaTeX.

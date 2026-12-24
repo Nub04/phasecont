@@ -104,8 +104,8 @@ fn main() -> ExitCode {
             fallback,
         }) => session_replay(&file, tol, fallback),
         Err(e) => {
-            eprintln!("pc-cli: {}", e.0);
-            eprintln!("{USAGE}");
+            text::to_stderr(&format!("pc-cli: {}\n", e.0));
+            text::to_stderr_lines(&format!("{USAGE}\n"));
             ExitCode::from(2)
         }
     }
@@ -113,10 +113,10 @@ fn main() -> ExitCode {
 
 /// Writes `text` to stdout and returns `code`. A failed write exits 1 with a
 /// message on stderr.
-fn out(text: &str, code: u8) -> ExitCode {
+fn out(text: &(impl AsRef<[u8]> + ?Sized), code: u8) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
     match stdout
-        .write_all(text.as_bytes())
+        .write_all(text.as_ref())
         .and_then(|()| stdout.flush())
     {
         Ok(()) => ExitCode::from(code),
@@ -128,7 +128,7 @@ fn out(text: &str, code: u8) -> ExitCode {
 }
 
 /// Replays a session file and prints the JSON report. Exit code 0 when every run passes, 1
-/// when one does not, 2 when the file is not a version 1 session or its model does not load
+/// when one does not, 2 when the file is not a version 1 or 2 session or its model does not load
 /// or does not match the stored hash.
 fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     let session = match Session::read(file) {
@@ -140,6 +140,9 @@ fn session_replay(file: &Path, tol: f64, fallback: bool) -> ExitCode {
     };
     match replay(&session, ReplayOptions { tol, fallback }) {
         Ok(report) => {
+            if report.runs.is_empty() {
+                text::to_stderr("pc-cli: the session holds no runs, so nothing was replayed\n");
+            }
             let mut text = serde_json::to_string_pretty(&report.to_json())
                 .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
             text.push('\n');
@@ -182,6 +185,15 @@ fn load_file_in(
             text::to_stderr(&format!("pc-cli: cannot read {e}\n"));
             return Err(ExitCode::from(1));
         }
+    }
+    // The `model` key is text from a file, and opening a named pipe would wait for a writer.
+    // A top file that the user names may be a pipe, such as /dev/stdin.
+    if check_top && std::fs::metadata(file).is_ok_and(|m| !m.is_file()) {
+        text::to_stderr(&format!(
+            "pc-cli: cannot read {}: not a regular file\n",
+            file.display()
+        ));
+        return Err(ExitCode::from(1));
     }
     // One read path for the top file and its includes: strict UTF-8, so
     // invalid bytes are a read error, never replaced.

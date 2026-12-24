@@ -12,6 +12,7 @@ use pckern::json::ensemble::devices_json;
 use serde_json::{Value, json};
 
 use crate::out;
+use crate::text::to_stderr;
 
 /// Exit code when the backend is not built in or has no such device.
 pub const NO_DEVICE: u8 = 3;
@@ -72,11 +73,11 @@ pub fn selftest(backend: Backend, device: usize, precision: Precision) -> ExitCo
     }) {
         Ok(report) => out(&to_text(&report_json(&report)), u8::from(!report.pass)),
         Err(SelfTestError::NoDevice(why)) => {
-            eprintln!("pc-cli: {why}");
+            to_stderr(&format!("pc-cli: {why}\n"));
             ExitCode::from(NO_DEVICE)
         }
         Err(e) => {
-            eprintln!("pc-cli: {e}");
+            to_stderr(&format!("pc-cli: {e}\n"));
             ExitCode::from(1)
         }
     }

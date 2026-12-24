@@ -546,7 +546,8 @@ impl Session {
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Self::parse(&text)
+        // Some editors write a byte order mark first.
+        Self::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
     }
 }
 
@@ -880,7 +881,8 @@ pub struct Report {
 
 impl Report {
     pub fn pass(&self) -> bool {
-        self.runs.iter().all(|r| r.pass)
+        // A file without runs replays nothing, so it is not a pass.
+        !self.runs.is_empty() && self.runs.iter().all(|r| r.pass)
     }
 
     pub fn to_json(&self) -> Value {
@@ -1042,6 +1044,66 @@ pub fn replay_problem(problem: &str) -> Cow<'_, str> {
     ))
 }
 
+/// What does not fit between a run record and what it is replayed with. The replay sends the
+/// stored problem text, the start and the parameters to the engine; `type`, `free`, `grid`
+/// and `n` are not sent, so a damaged one would pass unless it is checked here. A problem
+/// text that is not a JSON object is left to the engine.
+fn misfit(rec: &RunRec, states: Option<u64>) -> Option<String> {
+    if let Some(n) = states
+        && rec.n as u64 != n
+    {
+        return Some(format!("n is {} but the model has {n} states", rec.n));
+    }
+    let Ok(Value::Object(problem)) = serde_json::from_str::<Value>(&rec.problem) else {
+        return None;
+    };
+    // The options of an equilibrium solve have no type, free parameter or mesh.
+    let of_run = |key: &str| problem.get(key).filter(|_| rec.kind != Kind::Equilibrium);
+    let ty = of_run("type").and_then(Value::as_str).unwrap_or("");
+    if (rec.kind == Kind::Equilibrium || !ty.is_empty()) && rec.ty != ty {
+        return Some(format!(
+            "type is \"{}\" but the stored problem is of type \"{ty}\"",
+            rec.ty
+        ));
+    }
+    let free: Vec<&str> = match of_run("free") {
+        Some(Value::String(s)) => vec![s],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if rec.free != free {
+        return Some(format!(
+            "free is {:?} but the stored problem continues {free:?}",
+            rec.free
+        ));
+    }
+    let count = |key: &str| of_run(key).and_then(Value::as_f64);
+    // A delay cycle also stores the number of multipliers of a row and, after it, 1 when the
+    // rows end with the adapted mesh.
+    let delay_cycle = ty == "LC" && problem.contains_key("omega");
+    let fits = match (count("ntst"), count("ncol")) {
+        (Some(ntst), Some(ncol)) => {
+            let multipliers = problem
+                .get("floquet")
+                .and_then(|f| f["count"].as_f64())
+                .unwrap_or(0.0);
+            rec.grid.len() >= 2
+                && rec.grid.len() <= if delay_cycle { 4 } else { 2 }
+                && rec.grid[0] as f64 == ntst
+                && rec.grid[1] as f64 == ncol
+                && rec.grid.get(2).is_none_or(|&g| g as f64 == multipliers)
+                && rec.grid.get(3).is_none_or(|&g| g == 1)
+        }
+        _ => rec.grid.is_empty(),
+    };
+    (!fits).then(|| {
+        format!(
+            "grid is {:?}, which is not the mesh of the stored problem",
+            rec.grid
+        )
+    })
+}
+
 fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> RunReport {
     let t0 = Instant::now();
     let mut report = RunReport {
@@ -1057,6 +1119,10 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         seconds: 0.0,
         message: String::new(),
     };
+    if let Some(what) = misfit(rec, model.info()["n"].as_u64()) {
+        report.message = what;
+        return report;
+    }
     let mut acc = Acc::new();
     let mut notes = Vec::new();
     let (labels, stops, structure) = if let Some(stored) = &rec.result {
@@ -1106,7 +1172,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         }
     };
     report.seconds = t0.elapsed().as_secs_f64();
-    report.identical = acc.identical && structure;
+    report.identical = acc.identical && structure && labels && stops;
     report.max_rel_diff = acc.max_rel;
     report.rows_match = acc.shapes && structure;
     report.labels_match = labels;
