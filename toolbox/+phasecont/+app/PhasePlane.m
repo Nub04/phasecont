@@ -4065,7 +4065,11 @@ classdef PhasePlane < handle
                         rows{j, c} = Q(c);
                     end
                 end
-                type = "singular point: " + s.Type;
+                type = s.Type;
+                if ~contains(type, "not classified")
+                    % The type first: a narrow column cuts the end.
+                    type = type + " (singular point)";
+                end
                 if ~isempty(others)
                     u = app.startValues(others);
                     type = strjoin(app.Model.Variables(others) ...

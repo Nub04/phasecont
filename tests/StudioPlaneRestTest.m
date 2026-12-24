@@ -147,6 +147,27 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             end
         end
 
+        function theTypeOfAThreeVariableModelHasRoomInThePointsList(testCase)
+            lorenz = "x'=10*(y-x)" + newline + "y'=28*x-y-x*z" + newline + "z'=x*y-2.667*z" ...
+                + newline + "init x=1,y=1,z=20" + newline + "done" + newline;
+            st = testCase.open(lorenz);
+            testCase.verifyGreaterThanOrEqual(pointsColumn(st, [1400 800]), 400);
+            testCase.verifyEqual(pointsColumn(st, [1100 700]), 240);
+            two = testCase.open(testCase.Line2);
+            testCase.verifyEqual(pointsColumn(two, [1400 800]), 240);
+        end
+
+        function theRowOfASingularPointStartsWithItsType(testCase)
+            % r' = -r, theta' = 1 in polar coordinates.
+            st = testCase.open("x'=-x" + newline + "y'=1" + newline + "done" + newline);
+            st.Plane.setCoordinates("polar");
+            data = testCase.one(st, "pc-auto-table").Data;
+            testCase.assertSize(data, [1 3]);
+            type = string(data{1, 3});
+            testCase.verifyTrue(endsWith(type, " (singular point)"), type);
+            testCase.verifyFalse(startsWith(type, "singular"), type);
+        end
+
         function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
             st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
             testCase.assertEqual(shownTab(st), "Time");
@@ -172,6 +193,15 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(shownTab(st), "2D");
         end
     end
+end
+
+function w = pointsColumn(st, size_)
+% The width of the column beside the plane at a window of SIZE_ pixels.
+st.Figure.Position = [20 40 size_];
+st.applyLayout();
+drawnow;
+col = findobj(st.Figure, "Tag", "pc-side-tabs").Parent.Parent;
+w = col.ColumnWidth{2};
 end
 
 function t = shownTab(st)
