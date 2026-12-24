@@ -325,8 +325,10 @@ pub(crate) fn start_equilibrium(
     newton_equilibrium(model, setup, &opts, false, Some(cancel)).map_err(|e| match e {
         EngineError::Singular(_) => EngineError::Singular(
             "the Jacobian is singular in the Newton iteration for the first point; likely \
-             causes are a conserved quantity (use it to remove one variable), two equations \
-             that say the same, or a start on a fold or a branch point"
+             causes are a start value where the right-hand side does not change with a \
+             state (try another start), a conserved quantity (use it to remove one \
+             variable), two equations that say the same, or a start on a fold or a branch \
+             point"
                 .into(),
         ),
         e => e,

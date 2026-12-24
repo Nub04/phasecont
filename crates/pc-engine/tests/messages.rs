@@ -562,3 +562,16 @@ fn h0_and_hmin_are_written_with_an_exponent() {
         b.warnings
     );
 }
+
+/// `a - x^2` from `x = 0` has no conserved quantity and no fold at the start: the slope
+/// vanishes at the start value, and another start is the cure.
+#[test]
+fn a_start_with_no_slope_is_told_to_try_another_start() {
+    let t = text(ep(
+        "par a=1\nx'=a-x^2\ndone\n",
+        &[1.0],
+        &[0.0],
+        &Options::default(),
+    ));
+    assert!(t.contains("another start"), "{t}");
+}
