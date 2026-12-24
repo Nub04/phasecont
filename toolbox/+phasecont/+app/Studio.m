@@ -791,7 +791,14 @@ classdef Studio < handle
 
         function openAsked(app, file)
             % openAsked(app, FILE) is openSession for the Open buttons: it
-            % asks first when unsaved branches would go.
+            % asks first when unsaved branches would go. A file that is not
+            % a session is answered with the button that opens models.
+            [~, name, ext] = fileparts(file);
+            if startsOtherThanObject(file)
+                app.setStatus(name + ext + " is not a session file. Open takes " ...
+                    + "sessions; to open a model, use Open file.");
+                return
+            end
             if app.mayDiscard("The diagram has branches that are not in a saved session. " ...
                     + "Open the file and discard them?") && isvalid(app)
                 app.openSession(file);
@@ -2162,4 +2169,21 @@ for k = 1:numel(names)
         v.(names(k)) = values(k);
     end
 end
+end
+
+function tf = startsOtherThanObject(file)
+% True when the first character of FILE that is not blank is not "{", which
+% every session file starts with. False when the file cannot be read.
+tf = false;
+fid = fopen(file, "r");
+if fid < 0
+    return
+end
+bytes = fread(fid, 4096, "*uint8").';
+fclose(fid);
+if numel(bytes) >= 3 && isequal(bytes(1:3), uint8([239 187 191]))
+    bytes = bytes(4:end);
+end
+at = find(~ismember(bytes, uint8([9 10 13 32])), 1);
+tf = ~isempty(at) && bytes(at) ~= uint8('{');
 end

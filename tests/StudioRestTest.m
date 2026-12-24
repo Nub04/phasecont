@@ -204,6 +204,15 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st2, "pc-run-remin").Value), "-1");
         end
 
+        function aModelFileGivenToOpenSaysToUseOpenFile(testCase)
+            st = testCase.open(testCase.Hopf);
+            f = testCase.write("m.ode", "x'=-x" + newline + "done" + newline);
+            testCase.verifyWarningFree(@() st.openAsked(f));
+            testCase.verifySubstring(st.Status, "not a session");
+            testCase.verifySubstring(st.Status, "Open file");
+            testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+        end
+
         function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)
             st = testCase.open(testCase.Line2);
             r = st.Runner;
