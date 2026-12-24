@@ -244,6 +244,19 @@ fn opt(x: Option<f64>) -> Value {
     x.map_or(Value::Null, |v| json!(v))
 }
 
+/// Why a branch with stop "Error" stopped, as a warning: the stop name alone does not say
+/// it. None when a warning of the branch already holds the engine's message.
+fn stop_reason(stop: &StopReason, warnings: &[String]) -> Option<String> {
+    match stop {
+        StopReason::Error(e) if *e != EngineError::Cancelled => {
+            let e = e.to_string();
+            (!warnings.iter().any(|w| e.ends_with(w.as_str())))
+                .then(|| format!("the run stopped: {e}"))
+        }
+        _ => None,
+    }
+}
+
 /// The status JSON of SPEC section 10.
 pub(crate) fn poll_json(h: &RunHandle, st: &Status) -> Result<Value> {
     let state = state_name(&st.state)?;
@@ -282,6 +295,7 @@ pub(crate) fn poll_json(h: &RunHandle, st: &Status) -> Result<Value> {
                 })
                 .collect();
             let mut warnings = h.run.warnings(b);
+            warnings.extend(stop.as_ref().and_then(|s| stop_reason(s, &warnings)));
             if b == 0 {
                 warnings.extend_from_slice(&h.notes);
             }
@@ -633,6 +647,24 @@ mod tests {
         ];
         for (reason, name) in cases {
             assert_eq!(stop_name(&reason), name);
+        }
+    }
+
+    #[test]
+    fn a_reason_is_said_once_and_only_for_an_error() {
+        let nan = StopReason::Error(EngineError::NotFinite("f".into()));
+        let said = stop_reason(&nan, &[]).unwrap();
+        assert!(said.starts_with("the run stopped: "), "{said}");
+        // A run that filled the memory has the engine's message as its warning already.
+        let full = "the rows did not fit in the memory".to_string();
+        let stop = StopReason::Error(EngineError::BadProblem(full.clone()));
+        assert_eq!(stop_reason(&stop, &[full]), None);
+        for stop in [
+            StopReason::End,
+            StopReason::Error(EngineError::Cancelled),
+            StopReason::Singular,
+        ] {
+            assert_eq!(stop_reason(&stop, &[]), None);
         }
     }
 
