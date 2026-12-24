@@ -161,15 +161,38 @@ classdef PlotRepairsTest < matlab.unittest.TestCase
             drawnow
             tx = findobj(ax, "Tag", "pc-label");
             testCase.assertNumElements(tx, 3);
+            % The Margin draws different sides 8 pixels apart.
+            set(tx, "Units", "pixels");
             for i = 1:3
                 for j = i+1:3
                     a = tx(i).Extent;
                     b = tx(j).Extent;
-                    apart = a(1) + a(3) <= b(1) || b(1) + b(3) <= a(1) ...
-                        || a(2) + a(4) <= b(2) || b(2) + b(4) <= a(2);
+                    apart = a(1) + a(3) <= b(1) + 2 || b(1) + b(3) <= a(1) + 2 ...
+                        || a(2) + a(4) <= b(2) + 2 || b(2) + b(4) <= a(2) + 2;
                     testCase.verifyTrue(apart, "labels " + tx(i).String + ...
                         " and " + tx(j).String + " overlap");
                 end
+            end
+        end
+
+        function aLabelBesideAnotherStaysAtItsMarkUnderZoom(testCase)
+            % Two special points less than a pixel apart.
+            sp = [phasecont.Point(U = 1, P = 1, Label = "LP")
+                phasecont.Point(U = 1.001, P = 1.001, Label = "BP")];
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 1, ...
+                "Alpha", (0:3).', "U", (0:3).', "Stable", true(4, 1), ...
+                "Specials", sp));
+            ax = testCase.newAxes();
+            plot(br, Parent = ax);
+            drawnow
+            xlim(ax, [0.95 1.05]);
+            ylim(ax, [0.95 1.05]);
+            marks = findobj(ax, "Tag", "pc-special");
+            tx = findobj(ax, "Tag", "pc-label");
+            testCase.assertNumElements(tx, 2);
+            for k = 1:2
+                testCase.verifyEqual(tx(k).Position(1:2), ...
+                    [marks(k).XData marks(k).YData], AbsTol = 1e-9);
             end
         end
 

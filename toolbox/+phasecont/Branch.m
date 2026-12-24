@@ -590,7 +590,9 @@ end
 
 function placeLabels(ax)
 % A label that would lie on an earlier one goes to another side of its
-% point, and then higher up. One label stays one text at its point.
+% point, and then higher up. One label stays one text at its point. The
+% Margin draws labels of different sides 8 pixels apart, so boxes that
+% touch by 2 pixels are apart; only a higher label leaves its mark on zoom.
 labels = flipud(findobj(ax, "Tag", "pc-label"));
 if numel(labels) < 2
     return   % nothing to move, and the pixel units cost a layout
@@ -609,10 +611,10 @@ for k = 1:numel(labels)
             t.VerticalAlignment = ends(c);
             t.Position = at + [0, up(c) * t.Extent(4), 0];
             box = t.Extent;
-            if isempty(placed) || all(box(1) + box(3) <= placed(:, 1) ...
-                    | box(1) >= placed(:, 1) + placed(:, 3) ...
-                    | box(2) + box(4) <= placed(:, 2) ...
-                    | box(2) >= placed(:, 2) + placed(:, 4))
+            if isempty(placed) || all(box(1) + box(3) <= placed(:, 1) + 2 ...
+                    | box(1) >= placed(:, 1) + placed(:, 3) - 2 ...
+                    | box(2) + box(4) <= placed(:, 2) + 2 ...
+                    | box(2) >= placed(:, 2) + placed(:, 4) - 2)
                 break
             end
         end
