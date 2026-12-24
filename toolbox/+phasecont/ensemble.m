@@ -253,10 +253,8 @@ end
 if numel(tspan) == 2
     outputJson = """final""";
 else
-    samples = strings(1, numel(tspan) - 1);
-    for k = 2:numel(tspan)
-        samples(k - 1) = num2json(tspan(k));
-    end
+    % num2json is this format; compose writes them all in one call.
+    samples = compose("%.17g", tspan(2:end));
     outputJson = "{""samples"":[" + strjoin(samples, ",") + "]}";
 end
 boundsJson = "null";
