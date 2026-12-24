@@ -25,8 +25,8 @@ function br = continuation(m, start, options)
 %   point (or a state vector and Params that are one). Type = "H" does the
 %   same for Hopf points. Free names two different parameters [a b]; C.Alpha
 %   holds [a b] at each point and the codim-2 points (CP, BT, ZH for "LP";
-%   GH, BT, ZH, HH for "H") are in C.Specials. Detect, Switch and Var apply
-%   to equilibrium runs only.
+%   GH, BT, ZH, HH for "H") are in C.Specials. Detect, Switch and Var do not
+%   apply to a curve.
 %   On a Hopf curve of an ODE the "BT" column of C.Codim2 is kappa, the
 %   square of the frequency: past a BT point it is below 0, and there the
 %   curve follows neutral saddles, not Hopf points.
@@ -305,7 +305,8 @@ function br = continuation(m, start, options)
 %                per call and names the first such branch. A run that ends
 %                on MaxSteps or Bounds with no finding stays quiet.
 %
-%   The only line of a model file names the Output columns of simulate.
+%   A model file with an only line, such as only x,t,w, names the columns of
+%   TR.Output of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
 arguments
     m (1,1) phasecont.Model

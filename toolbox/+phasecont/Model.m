@@ -1,5 +1,6 @@
 classdef Model < handle
-    % An ODE model read from an XPP/XPPAUT .ode file.
+    % A model read from an XPP/XPPAUT .ode file: an ODE, a map or a model
+    % with delays.
     %
     %   m = phasecont.Model(file)
     %   m = phasecont.Model(file, Evaluator = "fallback")
