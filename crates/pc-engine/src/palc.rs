@@ -5,9 +5,9 @@
 //! `G(x) = (F(x), vᵀ(x - x_k) - h)`. The scheme follows Keller (1977) and Allgower and
 //! Georg (1990), Chapter 2; the step rules and tolerances are those of SPEC section 5.
 
-use crate::branch::{Branch, Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
-use crate::locate::detect_step;
+use crate::locate::detect_tests;
 use crate::problem::Problem;
 use crate::tests_fn;
 use pc_linalg::{null_right, singular_values};
@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// run goes through here, so this is the only place where errors become a `StopReason`.
 /// A singular bordered matrix at a branch point is not an error of the run: `correct` accepts
 /// a predictor that already solves the system, and `tangent_or_kernel` turns it into a zero
-/// of psi_BP. Other singular matrices reach here and stop the run.
+/// of psi_BP. A singular matrix at a trial iterate of a step halves the step, as a failed
+/// corrector does. Other singular matrices reach here and stop the run.
 pub(crate) fn classify(e: EngineError) -> StopReason {
     match e {
         EngineError::Singular(_) => StopReason::Singular,
@@ -73,6 +74,12 @@ pub(crate) fn correct(
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
     let mut dx = vec![0.0; n];
+    // The rounding floor needs the rows of the Jacobian, so it is for dense problems only.
+    let dense = p.jacobian_len() == (n - 1) * n;
+    // Whether the last step was at the floor, and the first iterate that was at it in both
+    // the step and the residual.
+    let mut small = false;
+    let mut floor_at = None;
     for it in 1..=opts.max_newton {
         if cancel.load(Ordering::Relaxed) {
             return Corrected::Stop(StopReason::Cancelled);
@@ -85,6 +92,9 @@ pub(crate) fn correct(
                 EngineError::NotFinite(_) => Corrected::Failed,
                 e => Corrected::Stop(classify(e)),
             };
+        }
+        if small && floor_at.is_none() && residual_at_floor(&f, &jac, &x, opts.tol_f) {
+            floor_at = Some(it - 1);
         }
         for i in 0..n - 1 {
             rhs[i] = -f[i];
@@ -112,6 +122,7 @@ pub(crate) fn correct(
         for i in 0..n {
             x[i] += dx[i];
         }
+        small = dense && step_at_floor(&dx, &x, opts.tol_x);
         if norm_inf(&dx) <= opts.tol_x {
             match p.residual(&x, &mut f) {
                 Ok(()) if norm_inf(&f) <= opts.tol_f => return Corrected::Done { x, iters: it },
@@ -121,7 +132,114 @@ pub(crate) fn correct(
             }
         }
     }
+    // Every iteration missed the test. At large states or parameters rounding error alone
+    // can do that, so the last iterate is accepted when it is at the rounding floor. The
+    // iteration count is that of the first iterate that was there, which keeps the step
+    // control of a run that converges.
+    if small {
+        match p.residual(&x, &mut f) {
+            Ok(()) if residual_at_floor(&f, &jac, &x, opts.tol_f) => {
+                let iters = floor_at.unwrap_or(opts.max_newton);
+                return Corrected::Done { x, iters };
+            }
+            Ok(()) => {}
+            Err(EngineError::NotFinite(_)) => return Corrected::Failed,
+            Err(e) => return Corrected::Stop(classify(e)),
+        }
+    }
     Corrected::Failed
+}
+
+/// The rounding floor in units of `f64::EPSILON` times the size of a value or of the terms
+/// of an equation (SPEC section 5).
+pub(crate) const FLOOR: f64 = 16.0 * f64::EPSILON;
+
+/// Whether every |dx_i| is at most `tol_x` or at the rounding floor of the unknowns, `FLOOR`
+/// times the largest |x_j|. The rounding error of one large unknown reaches the step of every
+/// unknown that is coupled to it, also of one that is zero, so the size is not that of x_i
+/// alone.
+pub(crate) fn step_at_floor(dx: &[f64], x: &[f64], tol_x: f64) -> bool {
+    let tol = tol_x.max(FLOOR * norm_inf(x));
+    dx.iter().all(|d| d.abs() <= tol)
+}
+
+/// Whether every |f_i| is at most `tol_f` or at the rounding floor of equation i, whose terms
+/// have the size sum_j |J_ij x_j|. `jac` is column-major with `f.len()` rows and `x.len()`
+/// columns.
+pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -> bool {
+    let n = f.len();
+    f.iter().enumerate().all(|(i, v)| {
+        v.abs() <= tol_f || {
+            let terms: f64 = jac
+                .iter()
+                .skip(i)
+                .step_by(n)
+                .zip(x)
+                .map(|(a, x)| (a * x).abs())
+                .sum();
+            v.abs() <= FLOOR * terms
+        }
+    })
+}
+
+/// How far x is moved, in units of what the corrector leaves open in it, to see whether the
+/// sign of `psi_BP` at a point says anything.
+const NOISE_REACH: f64 = 10.0;
+
+/// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
+/// least its own size when x moves by `NOISE_REACH` times what the corrector leaves open,
+/// which is the next Newton step from the point together with the rounding floor of each
+/// unknown. So it is where the Jacobian stays singular along the branch, and not near a
+/// branch point, where the determinant passes through zero along the branch alone. The
+/// measure is that of the point itself, so the units of the unknowns, the equations and the
+/// parameter do not enter it.
+pub(crate) fn det_is_noise(p: &mut dyn Problem, ends: [&Point; 2]) -> Result<bool, StopReason> {
+    for pt in ends {
+        let mut x: Vec<f64> = pt.u.clone();
+        x.push(pt.alpha);
+        let (here, step) = match newton_step(p, &x, &pt.tangent) {
+            Ok(r) => r,
+            // An exactly singular matrix has a determinant that says nothing.
+            Err(EngineError::Singular(_)) => continue,
+            Err(e) => return Err(classify(e)),
+        };
+        let moved: Vec<f64> = x
+            .iter()
+            .zip(&step)
+            .map(|(x, d)| x + NOISE_REACH * (d + FLOOR * x))
+            .collect();
+        let there = match tangent(p, &moved, &pt.tangent) {
+            Ok((_, det)) => det,
+            Err(EngineError::Singular(_)) => 0.0,
+            Err(e) => return Err(classify(e)),
+        };
+        // Not noise also where a determinant is not finite.
+        let noise = here.abs() <= (there - here).abs();
+        if !noise {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The determinant of the bordered matrix at `x` and the Newton step there that keeps to the
+/// plane across `border`.
+fn newton_step(
+    p: &mut dyn Problem,
+    x: &[f64],
+    border: &[f64],
+) -> Result<(f64, Vec<f64>), EngineError> {
+    let n = p.dim();
+    let mut f = vec![0.0; n - 1];
+    p.residual(x, &mut f)?;
+    pc_linalg::room(1, p.jacobian_len())?;
+    let mut jac = vec![0.0; p.jacobian_len()];
+    p.jacobian(x, &mut jac)?;
+    let mut rhs: Vec<f64> = f.iter().map(|f| -f).collect();
+    rhs.push(0.0);
+    let mut step = vec![0.0; n];
+    let det = p.bordered_solve(&jac, border, &rhs, &mut step)?;
+    Ok((det, step))
 }
 
 /// Unit tangent at `x` from the bordered system with the given border. Returns the
@@ -261,7 +379,8 @@ struct Landed {
 ///
 /// The best trial (smallest `|g|`) is kept. A trial with `|g| <= opts.tol_refine` ends the
 /// search. When no trial gets there, as when rounding noise in F holds alpha off the bound,
-/// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)`, and the caller warns. A
+/// the best one is still accepted when `|g| <= opts.tol_x (1 + |bound|)` or `|g|` is at the
+/// rounding floor of the unknowns, and the caller warns. A
 /// corrector failure inside the landing returns `NewtonFailed`; it does not shrink `s`.
 #[allow(clippy::too_many_arguments)]
 fn land_on_bound(
@@ -320,7 +439,16 @@ fn land_on_bound(
         }
     }
     match best {
-        Some(l) if g(&l.x).abs() <= opts.tol_refine.max(opts.tol_x * (1.0 + bound.abs())) => Ok(l),
+        // The last term is the rounding floor of alpha where states or parameters are large.
+        Some(l)
+            if g(&l.x).abs()
+                <= opts
+                    .tol_refine
+                    .max(opts.tol_x * (1.0 + bound.abs()))
+                    .max(FLOOR * norm_inf(&l.x)) =>
+        {
+            Ok(l)
+        }
         Some(l) => Err(StopReason::Error(EngineError::NewtonFailed {
             iters: opts.max_locate,
             residual: g(&l.x).abs(),
@@ -328,6 +456,80 @@ fn land_on_bound(
         None => Err(StopReason::Error(EngineError::BadProblem(
             "max_locate is zero".into(),
         ))),
+    }
+}
+
+/// How far the corrected point `x1` is from the predictor `x + h v`. It is orthogonal to
+/// the unit tangent `v`, since the corrector keeps `vᵀ(x1 - x) = h`.
+fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
+    x1.iter()
+        .zip(x.iter().zip(v))
+        .map(|(x1, (x, v))| {
+            let d = x1 - x - h * v;
+            d * d
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// Whether the sign change of `psi_BP` on the last step, between the last two of `points`,
+/// shows that the step went from one branch to another (`Problem::false_branch_point`):
+/// no branch point was located there, or the one in `found` is none.
+fn broken_step(
+    p: &mut dyn Problem,
+    points: &[Point],
+    found: &[SpecialPoint],
+    h: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, StopReason> {
+    let k = points.len() - 1;
+    let (a, b) = (
+        points[k - 1].tests[tests_fn::BP],
+        points[k].tests[tests_fn::BP],
+    );
+    let mut located = false;
+    for sp in found.iter().filter(|sp| sp.label == "BP") {
+        located = true;
+        let reach = 2.0 * h.max(sp.point.h);
+        if p.false_branch_point(Some(&sp.point), reach, opts, cancel)
+            .map_err(classify)?
+        {
+            return Ok(true);
+        }
+    }
+    if located || !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
+        return Ok(false);
+    }
+    if p.may_stay_singular() && det_is_noise(p, [&points[k - 1], &points[k]])? {
+        return Ok(false);
+    }
+    p.false_branch_point(None, 2.0 * h, opts, cancel)
+        .map_err(classify)
+}
+
+/// The tests to look at on the last step of `points`, test t in bit t: all of them, but on
+/// the first step of a run from a special point only those of `Problem::first_step_tests`.
+fn first_step_tests(p: &dyn Problem, start_is_special: bool, points: &[Point]) -> u64 {
+    if start_is_special && points.len() == 2 {
+        p.first_step_tests(&points[0].eigenvalues, &points[1].eigenvalues)
+    } else {
+        u64::MAX
+    }
+}
+
+/// Says that the step to point `k` was taken although it may have left the branch; the
+/// first three such steps of a run are named.
+fn warn_doubt(warnings: &mut Vec<String>, seen: &mut usize, k: usize, opts: &Options) {
+    *seen += 1;
+    if *seen <= 3 {
+        warnings.push(format!(
+            "the run may have changed branch near point {k}: no step down to Hmin = {:e} \
+             stayed close to the curve, so check the points there",
+            opts.hmin
+        ));
+    } else if *seen == 4 {
+        warnings.push("the run may have changed branch at further points".into());
     }
 }
 
@@ -454,6 +656,13 @@ pub(crate) fn run_branch(
             break 'run StopReason::Bounds;
         }
         let mut h = opts.h0.min(opts.hmax);
+        // Why the last attempt failed, where that is the reason if no shorter step is left.
+        let mut singular = false;
+        let mut landing = None;
+        // The tests for a step that left the branch are for equilibrium branches.
+        let guarded = p.ep_tests();
+        // Steps that were taken although they may have left the branch.
+        let mut doubted = 0;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
@@ -461,21 +670,48 @@ pub(crate) fn run_branch(
             if points.len() > opts.max_steps {
                 break 'run StopReason::MaxSteps;
             }
+            if h < opts.hmin {
+                if let Some((bound, e)) = landing {
+                    warnings.push(format!(
+                        "the point on the bound {bound} could not be computed with any step"
+                    ));
+                    break 'run e;
+                }
+                // A singular matrix that no shorter step avoided is the reason.
+                break 'run if singular {
+                    StopReason::Singular
+                } else {
+                    StopReason::StepTooSmall
+                };
+            }
+            // Whether no shorter step is left, so that a doubtful one is taken.
+            let last_try = h / 2.0 < opts.hmin;
             // Corrector, halving h on failure.
-            let (x1, iters) = loop {
-                if h < opts.hmin {
-                    break 'run StopReason::StepTooSmall;
+            let start: Vec<f64> = x.iter().zip(&v).map(|(a, t)| a + h * t).collect();
+            let corrected = correct(p, &x, &v, h, start, opts, cancel);
+            singular = matches!(corrected, Corrected::Stop(StopReason::Singular));
+            landing = None;
+            let (x1, iters) = match corrected {
+                Corrected::Done { x, iters } => (x, iters),
+                // A singular matrix at a trial iterate is no point of the curve, so a
+                // shorter step may pass it.
+                Corrected::Failed | Corrected::Stop(StopReason::Singular) => {
+                    h /= 2.0;
+                    p.adapt(&mut x, &mut v, true);
+                    continue;
                 }
-                let start: Vec<f64> = x.iter().zip(&v).map(|(a, t)| a + h * t).collect();
-                match correct(p, &x, &v, h, start, opts, cancel) {
-                    Corrected::Done { x, iters } => break (x, iters),
-                    Corrected::Failed => {
-                        h /= 2.0;
-                        p.adapt(&mut x, &mut v, true);
-                    }
-                    Corrected::Stop(r) => break 'run r,
-                }
+                Corrected::Stop(r) => break 'run r,
             };
+            // A converged point farther from the predictor than the step is long may lie on
+            // another part of the curve.
+            let mut doubt = guarded && off_predictor(&x, &v, h, &x1) > h;
+            if doubt && !last_try {
+                h /= 2.0;
+                p.adapt(&mut x, &mut v, true);
+                continue;
+            }
+            // What a doubtful step leaves behind and a retry takes back.
+            let kept = (warnings.len(), specials.len());
             // Bounds: cut the step back so alpha lands on the bound.
             let a1 = x1[n - 1];
             if a1 < lo || a1 > hi {
@@ -483,58 +719,96 @@ pub(crate) fn run_branch(
                 if sgn * (x[n - 1] - bound) >= -opts.tol_refine {
                     break 'run StopReason::Bounds;
                 }
-                match land_on_bound(p, &x, &v, h, &x1, bound, sgn, opts, cancel) {
-                    Ok(l) => {
-                        let off = (l.x[n - 1] - bound).abs();
-                        if off > opts.tol_refine {
-                            warnings.push(format!(
-                                "the point on the bound {bound} is {off:.1e} away from it"
-                            ));
-                        }
-                        // The landed point is kept even when its tangent or tests fail.
-                        let built = tangent_or_kernel(p, &l.x, &v).and_then(|(vn, d)| {
-                            make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
-                        });
-                        let (pt, reason) = match built {
-                            Ok(pt) => (pt, StopReason::Bounds),
-                            Err(e) => {
-                                // A recursion cap hit ends the run with its error. The bare point
-                                // is dropped: its tests are NaN, which the cap error must never
-                                // become (SPEC 8af-5, Errors).
-                                if e.is_call_limit() {
-                                    break 'run StopReason::Error(e);
-                                }
-                                let bare = bare_point(&l.x, v.clone(), l.s * h, l.iters, p.mesh());
-                                if e == EngineError::Cancelled {
-                                    (bare, StopReason::Cancelled)
-                                } else {
-                                    warnings
-                                        .push(format!("tests at the bound point are missing: {e}"));
-                                    (bare, StopReason::Bounds)
-                                }
-                            }
-                        };
-                        on_point(&pt);
-                        points.push(pt);
-                        let found = if start_is_special && points.len() == 2 {
-                            Ok(())
-                        } else {
-                            detect_step(
-                                p,
-                                &x,
-                                &v,
-                                l.s * h,
-                                &points,
-                                opts,
-                                cancel,
-                                &mut warnings,
-                                &mut specials,
-                            )
-                        };
-                        break 'run found.err().unwrap_or(reason);
+                let l = match land_on_bound(p, &x, &v, h, &x1, bound, sgn, opts, cancel) {
+                    Ok(l) => l,
+                    // A landing that fails or ends far away is tried again from a shorter
+                    // step, as a failed corrector is.
+                    Err(
+                        e @ (StopReason::Singular
+                        | StopReason::Error(EngineError::NewtonFailed { .. })),
+                    ) => {
+                        landing = Some((bound, e));
+                        h /= 2.0;
+                        p.adapt(&mut x, &mut v, true);
+                        continue;
                     }
                     Err(r) => break 'run r,
+                };
+                if guarded && off_predictor(&x, &v, l.s * h, &l.x) > h {
+                    if !last_try {
+                        h /= 2.0;
+                        p.adapt(&mut x, &mut v, true);
+                        continue;
+                    }
+                    doubt = true;
                 }
+                let off = (l.x[n - 1] - bound).abs();
+                if off > opts.tol_refine {
+                    warnings.push(format!(
+                        "the point on the bound {bound} is {off:.1e} away from it"
+                    ));
+                }
+                // The landed point is kept even when its tangent or tests fail.
+                let built = tangent_or_kernel(p, &l.x, &v).and_then(|(vn, d)| {
+                    make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
+                });
+                let (pt, reason) = match built {
+                    Ok(pt) => (pt, StopReason::Bounds),
+                    Err(e) => {
+                        // A recursion cap hit ends the run with its error. The bare point
+                        // is dropped: its tests are NaN, which the cap error must never
+                        // become (SPEC 8af-5, Errors).
+                        if e.is_call_limit() {
+                            break 'run StopReason::Error(e);
+                        }
+                        let bare = bare_point(&l.x, v.clone(), l.s * h, l.iters, p.mesh());
+                        if e == EngineError::Cancelled {
+                            (bare, StopReason::Cancelled)
+                        } else {
+                            warnings.push(format!("tests at the bound point are missing: {e}"));
+                            (bare, StopReason::Bounds)
+                        }
+                    }
+                };
+                if !guarded {
+                    on_point(&pt);
+                }
+                points.push(pt);
+                let only = first_step_tests(p, start_is_special, &points);
+                let mut found = detect_tests(
+                    p,
+                    &x,
+                    &v,
+                    l.s * h,
+                    &points,
+                    opts,
+                    cancel,
+                    &mut warnings,
+                    &mut specials,
+                    only,
+                );
+                if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
+                    match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
+                        Ok(false) => {}
+                        Ok(true) if !last_try => {
+                            points.pop();
+                            warnings.truncate(kept.0);
+                            specials.truncate(kept.1);
+                            h /= 2.0;
+                            p.adapt(&mut x, &mut v, true);
+                            continue;
+                        }
+                        Ok(true) => doubt = true,
+                        Err(r) => found = Err(r),
+                    }
+                }
+                if doubt {
+                    warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
+                }
+                if guarded {
+                    on_point(&points[points.len() - 1]);
+                }
+                break 'run found.err().unwrap_or(reason);
             }
             let built = tangent_or_kernel(p, &x1, &v)
                 .and_then(|(vn, d)| make_point(p, &x1, vn, d, h, iters, opts, &mut warnings));
@@ -542,23 +816,63 @@ pub(crate) fn run_branch(
                 Ok(pt) => pt,
                 Err(e) => break 'run classify(e),
             };
-            on_point(&pt);
             let vn = pt.tangent.clone();
-            points.push(pt);
-            let skip = start_is_special && points.len() == 2;
-            if !skip
-                && let Err(r) = detect_step(
-                    p,
-                    &x,
-                    &v,
-                    h,
-                    &points,
-                    opts,
-                    cancel,
-                    &mut warnings,
-                    &mut specials,
-                )
+            // Alpha that moved against a tangent which points the same way at both ends has
+            // turned back and forth inside the step, or has left the branch.
+            let da = x1[n - 1] - x[n - 1];
+            if guarded
+                && v[n - 1] * vn[n - 1] > 0.0
+                && da * v[n - 1] < 0.0
+                && da.abs() > opts.tol_x.max(FLOOR * norm_inf(&x1))
             {
+                if !last_try {
+                    warnings.truncate(kept.0);
+                    h /= 2.0;
+                    p.adapt(&mut x, &mut v, true);
+                    continue;
+                }
+                doubt = true;
+            }
+            // Only an equilibrium step can be taken back after its special points were sought.
+            if !guarded {
+                on_point(&pt);
+            }
+            points.push(pt);
+            let only = first_step_tests(p, start_is_special, &points);
+            let mut found = detect_tests(
+                p,
+                &x,
+                &v,
+                h,
+                &points,
+                opts,
+                cancel,
+                &mut warnings,
+                &mut specials,
+                only,
+            );
+            if guarded && found.is_ok() && !(start_is_special && points.len() == 2) {
+                match broken_step(p, &points, &specials[kept.1..], h, opts, cancel) {
+                    Ok(false) => {}
+                    Ok(true) if !last_try => {
+                        points.pop();
+                        warnings.truncate(kept.0);
+                        specials.truncate(kept.1);
+                        h /= 2.0;
+                        p.adapt(&mut x, &mut v, true);
+                        continue;
+                    }
+                    Ok(true) => doubt = true,
+                    Err(r) => found = Err(r),
+                }
+            }
+            if doubt {
+                warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
+            }
+            if guarded {
+                on_point(&points[points.len() - 1]);
+            }
+            if let Err(r) = found {
                 break 'run r;
             }
             if let Err(e) = p.accept(&x1) {

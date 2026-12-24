@@ -17,15 +17,31 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
-use crate::palc::{Corrected, correct, tangent_or_kernel};
+use crate::palc::{Corrected, classify, correct, det_is_noise, tangent_or_kernel};
 use crate::problem::Problem;
-use crate::tests_fn::{self, BP, H, HopfZero, LP, classify_h_zero, value_at};
+use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
 use std::sync::atomic::AtomicBool;
 
 /// A located zero of a codim-2 test counts only if its value is at most this fraction of the
 /// smaller end value of the step. A sign change through a pole (the first Lyapunov coefficient
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
 const POLE_TOL: f64 = 1e-2;
+
+/// A codim-2 value at an end of a step of at most this times the other values around it is
+/// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.
+const ROUND_END: f64 = 1e-10;
+
+/// The values around a rounding-level one must be larger than this. A test that is zero along
+/// the whole curve leaves rounding noise at every point (1e-18 on the Lotka-Volterra line of
+/// centres), and one of those values far below the others is no point.
+const TEST_FLOOR: f64 = 1e-12;
+
+/// Whether `x` is at rounding level against `other` and against `before`, where that is a
+/// number.
+fn at_rounding(x: f64, other: f64, before: f64) -> bool {
+    let small = |y: f64| y.abs() > TEST_FLOOR && x.abs() <= ROUND_END * y.abs();
+    small(other) && (before.is_nan() || small(before))
+}
 
 /// The bracket width, as arclength on the step, at which a search that used every trial counts
 /// as unfinished: the accuracy SPEC section 5 states for a point that is not refined.
@@ -111,30 +127,37 @@ fn opposite(a: f64, b: f64) -> bool {
 
 /// What the search on a step compares.
 #[derive(Clone, Copy)]
-enum Score {
+enum Score<'a> {
     /// The stored test values.
     Stored,
-    /// `psi_h_relative` against this log modulus (test H).
-    Hopf(f64),
+    /// `psi_h_relative` against this log modulus (test H), without these pairs of
+    /// eigenvalues, which sum to zero over the whole step.
+    Hopf(f64, &'a [Pair]),
     /// `Problem::codim2_scaled` in units of 2^(500 k) with this k, for a long product whose
     /// stored value at an end of the step underflowed.
     Product(i32),
+    /// `Problem::codim2_without` this many factors, against this log modulus.
+    Without(f64, usize),
 }
 
 /// The value of test `t` that `how` names, at the point `x` with these stored values.
 fn score(
     p: &dyn Problem,
-    how: Score,
+    how: Score<'_>,
     t: usize,
     x: &[f64],
     (tests, codim2, eigs): (&[f64; 3], &[f64], &[(f64, f64)]),
 ) -> f64 {
     match how {
         Score::Stored => value_at(tests, codim2, t),
-        Score::Hopf(l) => tests_fn::psi_h_relative(eigs, l),
+        Score::Hopf(l, []) => tests_fn::psi_h_relative(eigs, l),
+        Score::Hopf(l, sitting) => {
+            tests_fn::over_reference(tests_fn::psi_h_without(eigs, sitting), l)
+        }
         Score::Product(k0) => p
             .codim2_scaled(t - 3, x, eigs)
             .map_or(f64::NAN, |(m, k)| times_two_500(m, k - k0)),
+        Score::Without(l, held) => tests_fn::over_reference(p.codim2_without(t - 3, eigs, held), l),
     }
 }
 
@@ -166,19 +189,28 @@ fn same_sign(a: f64, b: f64) -> bool {
     (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0)
 }
 
+/// What a test of a step is taken without, since it stays zero along the whole step.
+#[derive(Clone, Copy)]
+struct Without<'a> {
+    /// Pairs of eigenvalues that sum to zero there (test H).
+    pairs: &'a [Pair],
+    /// The number of factors of a codim-2 long product that sit at zero there.
+    factors: usize,
+}
+
 /// Label of a zero of test `t` at a point with these eigenvalues; `None` for a zero of
 /// psi_H that has no pair behind it. Tests 0..3 are the equilibrium tests; `3 + i` is codim-2
-/// test `i` of the problem, which names it.
-fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
+/// test `i` of the problem, which names it. Both are judged without what `left` names.
+fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> Option<&'static str> {
     match t {
         LP => Some("LP"),
         BP => Some(p.bp_label().unwrap_or("BP")),
-        H => match classify_h_zero(eigs) {
+        H => match classify_h_zero_without(eigs, left.pairs) {
             HopfZero::Hopf => Some("H"),
             HopfZero::NeutralSaddle => Some("NSA"),
             HopfZero::NoPair => None,
         },
-        _ => p.codim2_label(t - 3, eigs),
+        _ => p.codim2_label_without(t - 3, eigs, left.factors),
     }
 }
 
@@ -198,20 +230,23 @@ fn special(label: &str, index: usize, point: Point) -> SpecialPoint {
 /// `POLE_TOL` times its smaller end value, since that sign change is a pole and not a zero.
 ///
 /// Regula falsi creeps where the test spans many orders of magnitude over one step. A search
-/// for LP, BP or H that used all `max_locate` trials and left a bracket wider than
-/// `WIDE_BRACKET` is finished by up to `max_locate` bisection steps. The `bool` returned is
+/// that used all `max_locate` trials and left a bracket wider than `WIDE_BRACKET` is finished
+/// by up to `max_locate` bisection steps; a codim-2 search only when it would be dropped.
+/// The `bool` returned is
 /// true when a bisected search still has such a bracket. A search that ended on a failed
-/// trial is not bisected and does not warn.
+/// trial is not bisected and does not warn. Where the bisection moved away from the trial
+/// that had the smallest value, `left` gets that trial.
 #[allow(clippy::too_many_arguments)]
 fn locate_one(
     p: &mut dyn Problem,
     st: &Step,
     t: usize,
     (fa, fb): (f64, f64),
-    how: Score,
+    how: Score<'_>,
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
+    left: &mut Option<Point>,
 ) -> Result<Option<(f64, Point, bool)>, StopReason> {
     let (mut lo, mut hi, mut flo, mut fhi) = (0.0, 1.0, fa, fb);
     let mut side = 0i8;
@@ -275,9 +310,13 @@ fn locate_one(
     }
     let wide = |lo: f64, hi: f64| (hi - lo) * st.h > WIDE_BRACKET;
     let mut unfinished = false;
-    // A codim-2 search that creeps is dropped by the pole guard below or has a value near
-    // zero. Its extra trials would only change what a problem keeps between evaluations.
-    if t < 3 && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
+    let tol = POLE_TOL * fa.abs().min(fb.abs());
+    // A codim-2 search that creeps and has a value below `tol` is left as it is, since extra
+    // trials would only change what a problem keeps between evaluations. One that the pole
+    // guard below would drop is bisected as well: a product over many multipliers can change
+    // by many powers of ten in one step.
+    let kept = t >= 3 && best.as_ref().is_some_and(|(_, v, _)| *v <= tol);
+    if !kept && ran_out && opts.max_locate >= STALL_TRIALS && wide(lo, hi) {
         // Bisection halves the bracket whatever the values are.
         let mut last = None;
         for _ in 0..opts.max_locate {
@@ -311,11 +350,10 @@ fn locate_one(
                 .as_ref()
                 .is_some_and(|(s, v, _)| (lo..=hi).contains(s) && *v <= l.1)
         {
-            best = Some(l);
+            *left = best.replace(l).map(|(_, _, pt)| pt);
         }
     }
     // A search that ended on a failed trial still returns the best valid trial so far.
-    let tol = POLE_TOL * fa.abs().min(fb.abs());
     Ok(best
         .filter(|(_, v, _)| t < 3 || *v <= tol)
         .map(|(s, _, pt)| (s, pt, unfinished)))
@@ -335,7 +373,7 @@ fn refine_zero(
     p: &mut dyn Problem,
     st: &Step,
     t: usize,
-    how: Score,
+    how: Score<'_>,
     pt: &Point,
     opts: &Options,
     cancel: &AtomicBool,
@@ -427,11 +465,8 @@ fn refine_zero(
     Ok(None)
 }
 
-/// Looks for sign changes of the enabled tests between the last two points of `points`
-/// (points k and k+1, with k = len - 2) and appends the special points found, ordered by
-/// s, to `specials`. `xk`, `v` and `h` describe the step that reached point k+1: the
-/// start, its tangent and the length of the step. Only a cancel or a recursion cap error is
-/// returned as an `Err`; a failed search pushes a warning.
+/// [`detect_tests`] for every test.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn detect_step(
     p: &mut dyn Problem,
@@ -443,6 +478,40 @@ pub(crate) fn detect_step(
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
+) -> Result<(), StopReason> {
+    detect_tests(
+        p,
+        xk,
+        v,
+        h,
+        points,
+        opts,
+        cancel,
+        warnings,
+        specials,
+        u64::MAX,
+    )
+}
+
+/// Looks for sign changes of the tests whose bit is set in `only` (test t in bit t) between
+/// the last two points of `points` (points k and k+1, with k = len - 2) and appends the
+/// special points found, ordered by s, to `specials`. `xk`, `v` and `h` describe the step
+/// that reached point k+1: the start, its tangent and the length of the step. Only a cancel
+/// or a recursion cap error is returned as an `Err`; a failed search pushes a warning. A run
+/// that starts at a special point looks at fewer tests on its first step, and gives the
+/// start point no label there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detect_tests(
+    p: &mut dyn Problem,
+    xk: &[f64],
+    v: &[f64],
+    h: f64,
+    points: &[Point],
+    opts: &Options,
+    cancel: &AtomicBool,
+    warnings: &mut Vec<String>,
+    specials: &mut Vec<SpecialPoint>,
+    only: u64,
 ) -> Result<(), StopReason> {
     // Trials write to a scratch vector; its entries are merged without repeats.
     let mut scratch = Vec::new();
@@ -457,6 +526,7 @@ pub(crate) fn detect_step(
         &mut scratch,
         warnings,
         specials,
+        only,
     );
     for w in scratch {
         if !warnings.contains(&w) {
@@ -478,6 +548,7 @@ fn detect_inner(
     scratch: &mut Vec<String>,
     warnings: &mut Vec<String>,
     specials: &mut Vec<SpecialPoint>,
+    only: u64,
 ) -> Result<(), StopReason> {
     let k = match points.len().checked_sub(2) {
         Some(k) => k,
@@ -488,6 +559,9 @@ fn detect_inner(
     let mut found: Vec<(f64, SpecialPoint)> = Vec::new();
     let n_tests = 3 + pk.codim2.len().min(pk1.codim2.len());
     for t in 0..n_tests {
+        if t < 64 && only & (1 << t) == 0 {
+            continue;
+        }
         let (a, b) = (
             value_at(&pk.tests, &pk.codim2, t),
             value_at(&pk1.tests, &pk1.codim2, t),
@@ -508,15 +582,74 @@ fn detect_inner(
             Some((a, b, k0)) => (a, b, Score::Product(k0)),
             None => (a, b, Score::Stored),
         };
+        // Pairs of eigenvalues that sum to zero at both ends of the step, up to rounding,
+        // sum to zero for every parameter value. Their factors make psi_H noise or zero, so
+        // it is taken without them. The stored value is at most `SITTING_PAIR` then.
+        let small = |x: f64| x.abs() <= tests_fn::SITTING_PAIR;
+        let sitting = if t == H && p.sitting_sums() && small(a) && small(b) {
+            tests_fn::sitting_pairs(&pk.eigenvalues, &pk1.eigenvalues)
+        } else {
+            Vec::new()
+        };
+        let sitting = sitting.as_slice();
+        let (a, b, how) = if sitting.is_empty() {
+            (a, b, how)
+        } else {
+            let (sa, la) = tests_fn::psi_h_without(&pk.eigenvalues, sitting);
+            let end = tests_fn::psi_h_without(&pk1.eigenvalues, sitting);
+            (
+                sa,
+                tests_fn::over_reference(end, la),
+                Score::Hopf(la, sitting),
+            )
+        };
+        // The same for a factor of a long product that sits at zero at both ends: it leaves
+        // the product exactly 0 or of the sign of rounding.
+        let mut held = 0;
+        if t >= 3 && !a.is_nan() && !b.is_nan() {
+            held = p.sitting_factors(t - 3, &pk.eigenvalues);
+            if held > 0 {
+                held = held.min(p.sitting_factors(t - 3, &pk1.eigenvalues));
+            }
+        }
+        let (a, b, how) = if held == 0 {
+            (a, b, how)
+        } else {
+            let (sa, la) = p.codim2_without(t - 3, &pk.eigenvalues, held);
+            let end = p.codim2_without(t - 3, &pk1.eigenvalues, held);
+            (
+                sa,
+                tests_fn::over_reference(end, la),
+                Score::Without(la, held),
+            )
+        };
+        let without = Without {
+            pairs: sitting,
+            factors: held,
+        };
+        // Where the Jacobian stays singular the sign of psi_BP is that of rounding.
+        if t == BP
+            && (opposite(a, b) || a == 0.0 || b == 0.0)
+            && p.may_stay_singular()
+            && det_is_noise(p, [pk, pk1])?
+        {
+            scratch.push(
+                "the Jacobian stays singular to rounding on part of the branch, so no BP point \
+                 is reported there; look for an equation that does not depend on one of the \
+                 variables to first order"
+                    .into(),
+            );
+            continue;
+        }
         // The first point is the start of the run, so a zero there was not reported before.
         // Later, a zero at point k was reported by the step that reached it. A test that is
         // also zero at the second point, or undefined there, is not a crossing of zero: the
         // coefficient of a model that has none is zero on the whole curve.
         // A problem can refuse a codim-2 bracket by its values (`Problem::crossing_ok`), which
         // keeps rounding noise around zero from becoming a label. The hook sees the codim-2
-        // index and is not asked about the LP, BP and H slots. `Problem::noise_bracket` does the
-        // same from the eigenvalues at both ends.
+        // index and is not asked about the LP, BP and H slots.
         let bracket = opposite(a, b) || ((a == 0.0) != (b == 0.0) && !(a.is_nan() || b.is_nan()));
+        // `Problem::noise_bracket` does the same from the eigenvalues at both ends.
         if t >= 3
             && bracket
             && (!p.crossing_ok(t - 3, stored.0, stored.1)
@@ -524,11 +657,26 @@ fn detect_inner(
         {
             continue;
         }
+        // A run that starts on a Hopf point leaves psi_H at the rounding level of the crossing
+        // pair there. Without the sitting pairs that value is not noise all along the step, so
+        // it is the point, on either side of zero. With the sitting pairs in it such a value
+        // was exactly 0 or was noise, so only steps with sitting pairs come here.
+        if k == 0
+            && t == H
+            && !sitting.is_empty()
+            && a != 0.0
+            && b != 0.0
+            && a.abs() <= ROUND_END * b.abs()
+            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+        {
+            found.push((0.0, special(l, 0, pk.clone())));
+            continue;
+        }
         if k == 0
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label(&*p, t, &pk.eigenvalues)
+            && let Some(l) = label(&*p, t, &pk.eigenvalues, without)
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -537,26 +685,52 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label(&*p, t, &pk1.eigenvalues) {
+            if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
+            // The value one point before the step, NaN where there is none.
+            let before = || {
+                k.checked_sub(1).map_or(f64::NAN, |j| {
+                    value_at(&points[j].tests, &points[j].codim2, t)
+                })
+            };
             // The stored psi_H can be flat near its zero when another factor is tiny, so
             // the search on H uses the plain product scaled by its modulus at point k.
-            let (ends, how) = if t == H {
+            let (ends, how) = if t == H && sitting.is_empty() {
                 let l = tests_fn::psi_h_log(&pk.eigenvalues);
                 let fb = tests_fn::psi_h_relative(&pk1.eigenvalues, l);
-                ((a.signum(), fb), Score::Hopf(l))
+                ((a.signum(), fb), Score::Hopf(l, &[]))
             } else {
                 ((a, b), how)
             };
-            match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
-                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues) {
+            let mut left = None;
+            let located = locate_one(p, &st, t, ends, how, opts, cancel, scratch, &mut left)?;
+            // The bisection may have gone to another zero of the step than the one that the
+            // earlier trials closed in on. A Hopf point that the defining system reaches
+            // from the trial it left is one more point of this step. It is not sought where
+            // the search found an H and one pair of eigenvalues crossed the axis.
+            let unstable = |pt: &Point| pt.eigenvalues.iter().filter(|e| e.0 > 0.0).count();
+            if t == H
+                && let Some(from) = left
+                && !(unstable(pk).abs_diff(unstable(pk1)) == 2
+                    && located.as_ref().is_some_and(|(_, pt, _)| {
+                        label(&*p, t, &pt.eigenvalues, without) == Some("H")
+                    }))
+                && let Some(x) = p
+                    .hopf_from(&from, sitting, opts, cancel)
+                    .map_err(classify)?
+                && let Some(s) = place_on(&st, &x, located.as_ref().map(|(_, pt, _)| pt))
+            {
+                found.push((s, special("H", k + 1, from)));
+            }
+            match located {
+                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, without) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
                             refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
-                                .filter(|r| label(&*p, t, &r.eigenvalues) == Some(l))
+                                .filter(|r| label(&*p, t, &r.eigenvalues, without) == Some(l))
                         } else {
                             None
                         };
@@ -577,27 +751,68 @@ fn detect_inner(
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
                     None if t >= 3 => {}
-                    None => warn(warnings, &*p, t, &pt.eigenvalues, k),
+                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
                 },
+                // A step that lands on a zero, or starts on one, leaves a value at rounding
+                // level there, and no trial can pass the pole guard against it. That end of
+                // the step is the point. The values beside it show that it is small, and not
+                // only small beside a pole.
+                None if t >= 3 && matches!(how, Score::Stored) && at_rounding(b, a, before()) => {
+                    if let Some(l) = label(&*p, t, &pk1.eigenvalues, without) {
+                        found.push((1.0, special(l, k + 1, pk1.clone())));
+                    }
+                }
+                None if t >= 3
+                    && matches!(how, Score::Stored)
+                    && before().is_finite()
+                    && at_rounding(a, b, before()) =>
+                {
+                    if let Some(l) = label(&*p, t, &pk.eigenvalues, without)
+                        && !specials.iter().any(|s| s.index == k && s.label == l)
+                    {
+                        found.push((0.0, special(l, k, pk.clone())));
+                    }
+                }
                 // A codim-2 value at the start of at most `POLE_TOL` times the value at the
                 // second point is a zero at the start by the same measure the pole guard
                 // uses. The failed search is no warning then, and the start point gets the
                 // label, as it does for an exact zero. Rounding decides which side of zero
                 // such a value falls on, and only a sign change reaches this arm.
-                None if k == 0 && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
-                    if let Some(l) = label(&*p, t, &pk.eigenvalues) {
+                None if k == 0 && only == u64::MAX && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
+                    if let Some(l) = label(&*p, t, &pk.eigenvalues, without) {
                         found.push((0.0, special(l, 0, pk.clone())));
                     }
                 }
                 // No point was located, so the end of the step is the nearest guide to
                 // which kind of zero (H or NSA) was being looked for.
-                None => warn(warnings, &*p, t, &pk1.eigenvalues, k),
+                None => warn(warnings, &*p, t, &pk1.eigenvalues, k, without),
             }
         }
     }
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     specials.extend(found.into_iter().map(|(_, sp)| sp));
     Ok(())
+}
+
+/// Two points of a step within this of each other, relative to `1 + |x|`, are one zero.
+const SAME_ZERO: f64 = 1e-6;
+
+/// Where on the step `x` lies, from 0 at its start to 1 at its end; `None` outside the step
+/// and for the point `other`.
+fn place_on(st: &Step, x: &[f64], other: Option<&Point>) -> Option<f64> {
+    let along: f64 = x
+        .iter()
+        .zip(st.xk.iter().zip(st.v))
+        .map(|(x, (x0, v))| (x - x0) * v)
+        .sum();
+    let s = along / st.h;
+    let same = other.is_some_and(|pt| {
+        let near = SAME_ZERO * (1.0 + x.iter().fold(0.0_f64, |m, x| m.max(x.abs())));
+        x.iter()
+            .zip(unknown(pt))
+            .all(|(a, b)| (a - b).abs() <= near)
+    });
+    (!same && (0.0..=1.0).contains(&s)).then_some(s)
 }
 
 /// Name of test slot `t` in a warning: `LP`, `BP`, `H`, or the problem's own codim-2 name.
@@ -611,16 +826,23 @@ fn slot_name(p: &dyn Problem, t: usize) -> &'static str {
     }
 }
 
-fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)]) -> &'static str {
+fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> &'static str {
     if t >= 3 {
         slot_name(p, t)
     } else {
-        label(p, t, eigs).unwrap_or_else(|| slot_name(p, t))
+        label(p, t, eigs, left).unwrap_or_else(|| slot_name(p, t))
     }
 }
 
-fn warn(warnings: &mut Vec<String>, p: &dyn Problem, t: usize, eigs: &[(f64, f64)], k: usize) {
-    let name = test_name(p, t, eigs);
+fn warn(
+    warnings: &mut Vec<String>,
+    p: &dyn Problem,
+    t: usize,
+    eigs: &[(f64, f64)],
+    k: usize,
+    left: Without,
+) {
+    let name = test_name(p, t, eigs, left);
     warnings.push(format!(
         "could not locate {name} between points {k} and {}",
         k + 1
@@ -1744,5 +1966,178 @@ mod skewed_tests {
             w,
             vec!["the search for BP between points 0 and 1 did not converge".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod rounding_end_tests {
+    use super::*;
+
+    /// Two unknowns, the equation x0 = 0, and one codim-2 test `x1 - at + off`, where `off`
+    /// is the rounding error of the trials, of the other sign than the stored value.
+    struct Line {
+        at: f64,
+        off: f64,
+        /// What `noise_bracket` answers.
+        noisy: bool,
+    }
+    impl Problem for Line {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn ep_tests(&self) -> bool {
+            false
+        }
+        fn codim2_labels(&self) -> &'static [&'static str] {
+            &["ZZ"]
+        }
+        fn codim2_tests(
+            &mut self,
+            x: &[f64],
+            _tangent: &[f64],
+            _eigs: &[(f64, f64)],
+        ) -> Result<Vec<f64>, EngineError> {
+            // Rounding keeps the value next to `at` off zero.
+            Ok(vec![(x[1] - self.at) + self.off])
+        }
+        fn noise_bracket(&self, _i: usize, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> bool {
+            self.noisy
+        }
+        fn codim2_label(&self, _i: usize, _eigs: &[(f64, f64)]) -> Option<&'static str> {
+            Some("ZZ")
+        }
+    }
+
+    fn pt(alpha: f64, value: f64) -> Point {
+        Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN; 3],
+            codim2: vec![value],
+            h: 0.05,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        }
+    }
+
+    /// Looks at the step from the second last of `points` to the last.
+    fn step(
+        (at, off): (f64, f64),
+        points: &[Point],
+        specials: &mut Vec<SpecialPoint>,
+    ) -> Vec<String> {
+        let mut w = Vec::new();
+        let xk = [0.0, points[points.len() - 2].alpha];
+        detect_step(
+            &mut Line {
+                at,
+                off,
+                noisy: false,
+            },
+            &xk,
+            &[0.0, 1.0],
+            0.05,
+            points,
+            &Options::default(),
+            &AtomicBool::new(false),
+            &mut w,
+            specials,
+        )
+        .unwrap();
+        w
+    }
+
+    /// Trials that stay below zero at 0, and trials that stay above it.
+    const B_END: (f64, f64) = (0.0, -3e-17);
+    const A_END: (f64, f64) = (0.0, 3e-17);
+
+    fn found(sp: &[SpecialPoint]) -> Vec<(usize, f64)> {
+        sp.iter().map(|s| (s.index, s.point.alpha)).collect()
+    }
+
+    #[test]
+    fn an_end_value_of_rounding_size_is_the_point() {
+        // The step lands on the zero from below and rounds to the other side of it.
+        let pts = [pt(-0.1, -0.1), pt(-0.05, -0.05), pt(0.0, 7.5e-18)];
+        let mut sp = Vec::new();
+        let w = step(B_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(2, 0.0)]);
+        // The step that leaves it starts on the other sign and finds nothing more.
+        let pts = [pts[1].clone(), pts[2].clone(), pt(0.05, 0.05)];
+        let w = step(B_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(2, 0.0)]);
+    }
+
+    #[test]
+    fn a_start_of_a_step_of_rounding_size_is_the_point() {
+        // The point before kept the sign of the one before it, so the next step has the
+        // sign change and the zero is its first point.
+        let pts = [pt(-0.05, -0.05), pt(0.0, -1.5e-17), pt(0.05, 0.05)];
+        let mut sp = Vec::new();
+        let w = step(A_END, &pts, &mut sp);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(found(&sp), [(1, 0.0)]);
+    }
+
+    #[test]
+    fn a_test_of_rounding_size_all_along_gives_no_point() {
+        // Every value is noise, and one is far below the others.
+        let pts = [pt(-0.05, -1e-18), pt(0.0, -2e-18), pt(0.05, 1e-35)];
+        let mut sp = Vec::new();
+        step(B_END, &pts, &mut sp);
+        assert!(sp.is_empty(), "{:?}", found(&sp));
+    }
+
+    #[test]
+    fn a_step_that_lands_next_to_a_pole_is_no_zero() {
+        // The value after is huge, which makes the value before look small. The point
+        // before that shows that it is not.
+        let pts = [pt(-0.05, -0.9), pt(0.0, -1.0), pt(0.05, 1e11)];
+        let mut sp = Vec::new();
+        // The trials have no zero on the step, so the search fails.
+        let w = step((0.1, 0.0), &pts, &mut sp);
+        assert!(sp.is_empty(), "{:?}", found(&sp));
+        assert_eq!(w, ["could not locate ZZ between points 1 and 2"]);
+    }
+
+    #[test]
+    fn a_bracket_that_the_problem_calls_noise_is_dropped_without_a_warning() {
+        let pts = [pt(-0.05, -0.05), pt(0.05, 0.05)];
+        for (noisy, n) in [(false, 1), (true, 0)] {
+            let (mut w, mut sp) = (Vec::new(), Vec::new());
+            detect_step(
+                &mut Line {
+                    at: 0.0,
+                    off: 0.0,
+                    noisy,
+                },
+                &[0.0, -0.05],
+                &[0.0, 1.0],
+                0.1,
+                &pts,
+                &Options::default(),
+                &AtomicBool::new(false),
+                &mut w,
+                &mut sp,
+            )
+            .unwrap();
+            assert!(
+                sp.len() == n && w.is_empty(),
+                "{noisy}: {:?} {w:?}",
+                found(&sp)
+            );
+        }
     }
 }

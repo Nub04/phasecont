@@ -10,9 +10,10 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
-use crate::palc::run_branch;
+use crate::palc::{residual_at_floor, run_branch, step_at_floor};
 use crate::problem::Problem;
-use crate::refine::refine_specials;
+use crate::refine::{broken_branch_point, refine_specials, refined_hopf};
+use crate::tests_fn::{by_modulus, sign_log_without};
 use pc_ir::EntryKind;
 use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +75,12 @@ pub struct EpProblem<'a> {
 /// parameter value the rounding noise was at most 4.4e-16 on every model measured, and a real
 /// PD or NS point was at least 1e-6 away at one end of its step.
 const SITTING_TOL: f64 = 1e-12;
+
+/// A factor of a PD or NS test of at most this modulus at the start of a run that begins at
+/// a special point may be the factor that vanishes there, so the test is not looked at on the
+/// first step. At a period doubling of F^k the multiplier of F^(2k) is 1 and the factor of PD
+/// is 2; a located PD or NS point keeps its factor far below this.
+const FIRST_STEP_FACTOR: f64 = 1e-4;
 
 /// Names of the codim-2 tests of a fixed point branch of a map.
 const MAP_LABELS: [&str; 2] = ["PD", "NS"];
@@ -202,6 +209,49 @@ impl Problem for EpProblem<'_> {
         Ok(Some(a))
     }
 
+    fn hopf_from(
+        &mut self,
+        from: &Point,
+        sitting: &[[(f64, f64); 2]],
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<f64>>, EngineError> {
+        let n_p = self.model.n_p();
+        refined_hopf(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            from,
+            sitting,
+            opts,
+            cancel,
+        )
+    }
+
+    fn may_stay_singular(&self) -> bool {
+        true
+    }
+
+    /// PD and NS of a map, each where no factor of its test is near zero at the start but
+    /// those that sit there over the whole step. LP, BP and H stay out.
+    fn first_step_tests(&self, a: &[(f64, f64)], b: &[(f64, f64)]) -> u64 {
+        if !self.map {
+            return 0;
+        }
+        let mut tests = 0;
+        for i in 0..MAP_LABELS.len() {
+            let near = near_factors(i, a, FIRST_STEP_FACTOR);
+            if near == self.sitting_factors(i, a).min(self.sitting_factors(i, b)) {
+                tests |= 1 << (3 + i);
+            }
+        }
+        tests
+    }
+
+    fn sitting_sums(&self) -> bool {
+        true
+    }
+
     fn codim2_labels(&self) -> &'static [&'static str] {
         if self.map { &MAP_LABELS } else { &[] }
     }
@@ -247,27 +297,77 @@ impl Problem for EpProblem<'_> {
         }
     }
 
-    /// A PD or NS bracket of a map is noise when the same number of multipliers (pairs for
-    /// NS), at least one, sits at the bifurcation value at both ends of the step, and the
-    /// product of the other factors keeps its sign. Otherwise another one crosses there.
-    fn noise_bracket(&self, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
-        if !self.map {
-            return false;
-        }
-        let split = |mu: &[(f64, f64)]| match i {
-            0 => Some(split_factors(
-                mu.iter().map(|m| (m.0 + 1.0, m.1)),
-                SITTING_TOL,
-            )),
-            1 => Some(split_factors(pair_factors(mu), SITTING_TOL)),
-            _ => None,
+    fn false_branch_point(
+        &mut self,
+        at: Option<&Point>,
+        reach: f64,
+        opts: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        let Some(at) = at else {
+            return Ok(true);
         };
-        match (split(a), split(b)) {
-            (Some((na, ra)), Some((nb, rb))) => {
-                na > 0 && na == nb && ((ra > 0.0 && rb > 0.0) || (ra < 0.0 && rb < 0.0))
-            }
-            _ => false,
+        let n_p = self.model.n_p();
+        broken_branch_point(
+            &mut *self.model,
+            &self.p[..n_p],
+            self.free,
+            at,
+            reach,
+            opts,
+            cancel,
+        )
+    }
+
+    /// The multipliers of a map (pairs for NS) that sit at the bifurcation value of the test
+    /// up to rounding.
+    fn sitting_factors(&self, i: usize, eigs: &[(f64, f64)]) -> usize {
+        if !self.map {
+            return 0;
         }
+        near_factors(i, eigs, SITTING_TOL)
+    }
+
+    fn codim2_without(&self, i: usize, eigs: &[(f64, f64)], m: usize) -> (f64, f64) {
+        sign_log_without(&map_factors(i, eigs), m)
+    }
+
+    /// An NS point is judged by the pair nearest to 1 among those that do not sit there.
+    fn codim2_label_without(
+        &self,
+        i: usize,
+        eigs: &[(f64, f64)],
+        m: usize,
+    ) -> Option<&'static str> {
+        if i != 1 || m == 0 {
+            return self.codim2_label(i, eigs);
+        }
+        // The pairs (j, k) in the order of `pair_factors`.
+        let pairs: Vec<(usize, usize)> = (0..eigs.len())
+            .flat_map(|j| (j + 1..eigs.len()).map(move |k| (j, k)))
+            .collect();
+        let at = *by_modulus(&map_factors(i, eigs)).get(m)?;
+        let (j, k) = pairs[at];
+        nearest_pair_is_complex(&[eigs[j], eigs[k]]).then_some("NS")
+    }
+}
+
+/// How many factors of codim-2 test `i` of a map have a modulus of at most `tol`. Asked at
+/// every step, so it builds no list.
+fn near_factors(i: usize, mu: &[(f64, f64)], tol: f64) -> usize {
+    match i {
+        0 => split_factors(mu.iter().map(|m| (m.0 + 1.0, m.1)), tol).0,
+        1 => split_factors(pair_factors(mu), tol).0,
+        _ => 0,
+    }
+}
+
+/// The factors of codim-2 test `i` of a map: `mu + 1` for PD, `mu_j mu_k - 1` for NS.
+fn map_factors(i: usize, mu: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    match i {
+        0 => mu.iter().map(|m| (m.0 + 1.0, m.1)).collect(),
+        1 => pair_factors(mu).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -281,13 +381,19 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false, None)
 }
 
+/// Largest ratio of the last Newton step to the one before at which the degenerate accept
+/// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
+/// so the orders up to 10 pass. On a tail where the right-hand side only decays towards
+/// zero, as `exp(x)` does towards minus infinity, the steps keep nearly their length.
+const TAIL_RATIO: f64 = 0.9;
+
 /// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian is a
 /// degenerate equilibrium (a zero eigenvalue, as at `x' = x^3`) in two cases. Newton reaches
 /// such a point only linearly, and the pivot ratio of the LU factorization falls below its
 /// threshold before `|dx| <= tol_x`. The point comes back as converged when `F` is exactly
 /// zero at it, or when at least two Newton steps have been taken, the last step lowered the
 /// largest `|F|`, that value is at most `tol_f`, and the largest `|dx|` of the last step is
-/// smaller than that of the step before it. Anything else at a singular Jacobian is
+/// at most `TAIL_RATIO` times that of the step before it. Anything else at a singular Jacobian is
 /// `Singular`: the pivot test is relative and `tol_f` is absolute, so a badly scaled
 /// Jacobian with a small `F` says nothing about an equilibrium, at the start or after one
 /// step (`x' = 1e-11 (1 - x) y`, `y' = -1e8 (y - 1)` from (0, 1e4)). No rule here proves
@@ -351,6 +457,8 @@ pub(crate) fn newton_equilibrium(
     let mut f = vec![0.0; n];
     let mut jac = vec![0.0; n * n];
     let mut res = f64::INFINITY;
+    // Whether the last step was at the rounding floor.
+    let mut small = false;
     // Largest |F| at the iterate before the last completed step; infinite before a step.
     let mut before = f64::INFINITY;
     // Largest |dx| of the last completed step and of the one before it; infinite before a step.
@@ -377,7 +485,7 @@ pub(crate) fn newton_equilibrium(
                         || (steps >= 2
                             && fmax <= opts.tol_f
                             && fmax < before
-                            && last_step < prev_step)) =>
+                            && last_step <= TAIL_RATIO * prev_step)) =>
             {
                 return finite_state(u);
             }
@@ -395,11 +503,16 @@ pub(crate) fn newton_equilibrium(
         }
         prev_step = last_step;
         last_step = dxn;
+        small = step_at_floor(&f, &u, opts.tol_x);
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
             return finite_state(u);
         }
+    }
+    // At a large state rounding error alone can fail both tests (SPEC section 5).
+    if small && residual_at_floor(&f, &jac, &u, opts.tol_f) {
+        return finite_state(u);
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,
@@ -691,40 +804,57 @@ mod tests {
         assert_eq!(model.jac_p, 2);
     }
 
+    /// The signs of test `i` at both ends of a step without the factors that sit at both.
+    fn rest(ep: &EpProblem, i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> (usize, f64, f64) {
+        let m = ep.sitting_factors(i, a).min(ep.sitting_factors(i, b));
+        (
+            m,
+            ep.codim2_without(i, a, m).0,
+            ep.codim2_without(i, b, m).0,
+        )
+    }
+
     #[test]
-    fn a_bracket_from_a_held_multiplier_alone_is_noise() {
+    fn a_held_multiplier_is_left_out_of_the_test() {
         let mut model = Counting { jac_u: 0, jac_p: 0 };
         let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
         let held = (-1.0 + 2e-16, 0.0);
         let a = [held, (-0.9, 0.0)];
         let b = [(-1.0 - 2e-16, 0.0), (-0.95, 0.0)];
-        // Off the residual of a map nothing is noise.
-        assert!(!ep.noise_bracket(0, &a, &b));
+        // Off the residual of a map nothing is left out.
+        assert_eq!(rest(&ep, 0, &a, &b).0, 0);
         ep.map = true;
-        assert!(ep.noise_bracket(0, &a, &b));
-        // Another multiplier crosses -1 in the same step.
-        assert!(!ep.noise_bracket(0, &a, &[held, (-1.1, 0.0)]));
-        // The number that sits differs between the ends.
-        assert!(!ep.noise_bracket(0, &a, &[(-1.0 - 1e-9, 0.0), (-0.95, 0.0)]));
-        assert!(!ep.noise_bracket(0, &a, &[held, (-1.0, 0.0)]));
+        // The other multiplier stays on one side of -1.
+        assert_eq!(rest(&ep, 0, &a, &b), (1, 1.0, 1.0));
+        // It crosses -1 in the same step.
+        assert_eq!(rest(&ep, 0, &a, &[held, (-1.1, 0.0)]), (1, 1.0, -1.0));
+        // The number that sits differs between the ends: the fewer count.
+        let c = [(-1.0 - 1e-9, 0.0), (-0.95, 0.0)];
+        assert_eq!(rest(&ep, 0, &a, &c).0, 0);
+        assert_eq!(rest(&ep, 0, &a, &[held, (-1.0, 0.0)]).0, 1);
         // Nothing sits.
-        assert!(!ep.noise_bracket(0, &[(-0.9, 0.0)], &[(-1.1, 0.0)]));
+        assert_eq!(rest(&ep, 0, &[(-0.9, 0.0)], &[(-1.1, 0.0)]).0, 0);
     }
 
     #[test]
-    fn a_bracket_from_a_held_neutral_pair_alone_is_noise() {
+    fn a_held_neutral_pair_is_left_out_of_the_test_and_of_the_label() {
         let mut model = Counting { jac_u: 0, jac_p: 0 };
         let mut ep = EpProblem::new(&mut model, &setup()).unwrap();
         ep.map = true;
         // A pair on the unit circle and a second pair of modulus `r`.
         let at = |r: f64| [(0.6, 0.8), (0.6, -0.8), (0.0, r), (0.0, -r)];
-        assert!(ep.noise_bracket(1, &at(0.9), &at(0.95)));
+        let (m, x, y) = rest(&ep, 1, &at(0.9), &at(0.95));
+        assert_eq!((m, x), (1, y));
         // The second pair leaves the circle in the same step.
-        assert!(!ep.noise_bracket(1, &at(0.9), &at(1.1)));
+        let (m, x, y) = rest(&ep, 1, &at(0.9), &at(1.1));
+        assert_eq!((m, x), (1, -y));
+        assert_eq!(ep.codim2_label_without(1, &at(1.0 + 1e-9), 1), Some("NS"));
+        // Beside the held pair a real pair with product 1 is a neutral saddle.
+        let saddle = [(0.6, 0.8), (0.6, -0.8), (2.0, 0.0), (0.5, 0.0)];
+        assert_eq!(ep.codim2_label_without(1, &saddle, 1), None);
         // No pair sits.
-        let free = |r: f64| [(0.0, r), (0.0, -r)];
-        assert!(!ep.noise_bracket(1, &free(0.9), &free(1.1)));
+        assert_eq!(rest(&ep, 1, &[(0.0, 0.9), (0.0, -0.9)], &at(0.9)).0, 0);
         // Other tests of the problem have no such rule.
-        assert!(!ep.noise_bracket(2, &at(0.9), &at(0.95)));
+        assert_eq!(rest(&ep, 2, &at(0.9), &at(0.95)).0, 0);
     }
 }

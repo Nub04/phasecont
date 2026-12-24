@@ -14,10 +14,12 @@
 //! The generic `Problem` trait has no `Dir` entries, so this module works on a
 //! `&mut dyn ModelEval` plus the parameter values and the index of the free parameter.
 
-use crate::branch::{Branch, Options, SpecialPoint, StopReason};
+use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::special_coefficient;
+use crate::palc::FLOOR;
+use crate::tests_fn::{Pair, conjugate_pair, leave_out, sitting_pairs};
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{Lu, eigenvalues, eigvec, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -576,10 +578,25 @@ fn norm_inf(v: &[f64]) -> f64 {
     })
 }
 
+/// Whether every |g_i| is at most `tol` times the size of row i of the column-major matrix
+/// `jac` (the sum of the moduli of its entries, at least 1), or at the rounding floor of
+/// equation i, `FLOOR` times sum_j |J_ij z_j|. `jac` has `g.len()` rows and `z.len()` columns.
+fn within_rows(g: &[f64], jac: &[f64], z: &[f64], tol: f64) -> bool {
+    let n = g.len();
+    g.iter().enumerate().all(|(i, v)| {
+        let entries = || jac.iter().skip(i).step_by(n);
+        let row: f64 = entries().map(|a| a.abs()).sum();
+        let terms: f64 = entries().zip(z).map(|(a, z)| (a * z).abs()).sum();
+        v.abs() <= (tol * row.max(1.0)).max(FLOOR * terms)
+    })
+}
+
 /// Newton's method on `sys` from `z0`. Converged when the step satisfies
 /// `‖Δz‖∞ <= tol_refine * max(1, ‖z‖∞)` and the residual at the new point satisfies
-/// `‖G‖∞ <= tol_f`. At most [`MAX_REFINE_ITERS`] iterations. The cancel flag is read
-/// before each iteration and gives `Cancelled`.
+/// `‖G‖∞ <= tol_f`. At most [`MAX_REFINE_ITERS`] iterations. When none of them met the
+/// residual test and the last step was short enough, each equation is measured against the
+/// size of its row of the Jacobian (`within_rows`). The cancel flag is read before each
+/// iteration and gives `Cancelled`.
 pub fn newton(
     sys: &mut dyn DefiningSystem,
     z0: &[f64],
@@ -598,6 +615,8 @@ pub fn newton(
     let mut jac = vec![0.0; dim * dim];
     let mut log = Vec::new();
     let mut res = f64::INFINITY;
+    // Whether the last step was short enough.
+    let mut short = false;
     for _ in 0..MAX_REFINE_ITERS {
         if cancel.load(Ordering::Relaxed) {
             return Err(EngineError::Cancelled);
@@ -621,12 +640,22 @@ pub fn newton(
         if !z.iter().all(|v| v.is_finite()) {
             return Err(EngineError::NotFinite("refinement iterate".into()));
         }
-        if step <= opts.tol_refine * norm_inf(&z).max(1.0) {
+        short = step <= opts.tol_refine * norm_inf(&z).max(1.0);
+        if short {
             sys.residual(&z, &mut g)?;
             res = norm_inf(&g);
             if res <= opts.tol_f {
                 return Ok(NewtonResult { z, log });
             }
+        }
+    }
+    // In a stiff system the rounding error of one equation can exceed tol_f however many
+    // steps follow. Each equation is then measured against the size of its own row of the
+    // Jacobian, the one of the last step.
+    if short {
+        sys.residual(&z, &mut g)?;
+        if within_rows(&g, &jac, &z, opts.tol_f) {
+            return Ok(NewtonResult { z, log });
         }
     }
     Err(EngineError::NewtonFailed {
@@ -662,6 +691,107 @@ pub fn refine_special(
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Refined>, EngineError> {
+    match solve_special(model, params, free, sp, &[], opts, cancel)? {
+        Some((_, Some(off))) => Err(EngineError::BadProblem(format!(
+            "no branch point here: the equations of an equilibrium are off by {off:.1e} \
+             at the solution of the branch point system"
+        ))),
+        r => Ok(r.map(|(refined, _)| refined)),
+    }
+}
+
+/// How far the solution `r` of a defining system is from the located point `at`, in the
+/// inf-norm of (u, alpha).
+fn moved(r: &Refined, at: &Point) -> f64 {
+    r.u.iter()
+        .zip(&at.u)
+        .chain(std::iter::once((&r.alpha, &at.alpha)))
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
+}
+
+/// The eigenvalue with positive imaginary part closest to the imaginary axis, which starts
+/// the Hopf system. The members of the conjugate pairs among `sitting`, which sum to zero on
+/// the whole step, are not asked.
+fn crossing_eigenvalue(eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<(f64, f64)> {
+    let skip = leave_out(eigs, sitting);
+    let stays = |k: usize| {
+        skip.iter()
+            .any(|&(i, j)| (i == k || j == k) && conjugate_pair(eigs[i], eigs[j]))
+    };
+    eigs.iter()
+        .enumerate()
+        .filter(|&(k, e)| e.1 > 0.0 && !stays(k))
+        .min_by(|a, b| a.1.0.abs().total_cmp(&b.1.0.abs()))
+        .map(|(_, &e)| e)
+}
+
+/// Whether the branch point located at `at` is none, by the test that takes a BP off the
+/// list after the run: the branch point system converges within `reach` to a point that is
+/// no equilibrium. A system that does not converge says nothing. Only a cancel or a
+/// recursion cap error is an `Err`.
+pub(crate) fn broken_branch_point(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    at: &Point,
+    reach: f64,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, EngineError> {
+    let sp = SpecialPoint {
+        label: "BP".to_string(),
+        index: 0,
+        point: at.clone(),
+        extras: Extras::default(),
+    };
+    match solve_special(model, params, free, &sp, &[], opts, cancel) {
+        Ok(Some((r, off))) => Ok(off.is_some() && moved(&r, at) <= reach),
+        Err(e @ EngineError::Cancelled) => Err(e),
+        Err(e) if e.is_call_limit() => Err(e),
+        _ => Ok(false),
+    }
+}
+
+/// The unknowns `(u, alpha)` of the solution of the Hopf system from `from`; `None` when it
+/// does not converge to one. Only a cancel or a recursion cap error is an `Err`.
+pub(crate) fn refined_hopf(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    from: &Point,
+    sitting: &[Pair],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<f64>>, EngineError> {
+    let sp = SpecialPoint {
+        label: "H".to_string(),
+        index: 0,
+        point: from.clone(),
+        extras: Extras::default(),
+    };
+    match solve_special(model, params, free, &sp, sitting, opts, cancel) {
+        Ok(Some((r, _))) => Ok(Some(r.u.into_iter().chain([r.alpha]).collect())),
+        Err(e @ EngineError::Cancelled) => Err(e),
+        Err(e) if e.is_call_limit() => Err(e),
+        _ => Ok(None),
+    }
+}
+
+/// A solution of the defining system of a special point. The second value is set when a
+/// branch point system converged to a point that is no equilibrium, and holds the largest
+/// |F| there.
+type Solution = Option<(Refined, Option<f64>)>;
+
+/// The Newton solve behind [`refine_special`].
+fn solve_special(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    sp: &SpecialPoint,
+    sitting: &[Pair],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Solution, EngineError> {
     let n = model.n();
     // On the residual of a map the stored eigenvalues are the multipliers, those of G_u + I.
     let shift = model.map_residual();
@@ -680,14 +810,7 @@ pub fn refine_special(
             (r.z, r.log, None)
         }
         "H" => {
-            // The eigenvalue with positive imaginary part closest to the imaginary axis.
-            let lambda = sp
-                .point
-                .eigenvalues
-                .iter()
-                .filter(|e| e.1 > 0.0)
-                .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
-                .copied()
+            let lambda = crossing_eigenvalue(&sp.point.eigenvalues, sitting)
                 .ok_or_else(|| EngineError::Singular("no complex pair at the point".into()))?;
             let mut s = HopfSystem::new(model, params, free, u, alpha, lambda)?;
             let z0 = s.start().to_vec();
@@ -713,13 +836,23 @@ pub fn refine_special(
         }
     }
     let eigenvalues = eigenvalues(&a, n)?;
-    Ok(Some(Refined {
+    // A branch point is an equilibrium. The branch point system also has solutions with
+    // b != 0, where F = -b phi, near a branch point that a small term has broken apart.
+    let mut off = None;
+    if sp.label == "BP" {
+        let f = ctx.f(&u_new)?;
+        if !within_rows(&f, &ctx.f_x(&u_new)?, &z[..n + 1], opts.tol_f) {
+            off = Some(norm_inf(&f));
+        }
+    }
+    let refined = Refined {
         u: u_new,
         alpha: alpha_new,
         omega,
         eigenvalues,
         log,
-    }))
+    };
+    Ok(Some((refined, off)))
 }
 
 /// Refines every LP, BP and H in `branch.specials`. A refined point takes the Newton
@@ -731,8 +864,22 @@ pub fn refine_special(
 /// that moved the point by more than twice the step length (the larger of the located
 /// point's and the step that reached it) counts as a failure, since Newton then found a
 /// different solution. `Cancelled` sets `branch.stop` to
-/// `Cancelled` and ends the loop.
+/// `Cancelled` and ends the loop. A BP whose system converged to a point that is no
+/// equilibrium is no branch point: it is removed from the list, with a warning.
 pub fn refine_specials(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    opts: &Options,
+    cancel: &AtomicBool,
+    branch: &mut Branch,
+) {
+    refine_each(model, params, free, opts, cancel, branch);
+    // `refine_each` clears the label of a special that is none.
+    branch.specials.retain(|sp| !sp.label.is_empty());
+}
+
+fn refine_each(
     model: &mut dyn ModelEval,
     params: &[f64],
     free: usize,
@@ -746,23 +893,44 @@ pub fn refine_specials(
             return;
         }
         let sp = &branch.specials[k];
-        match refine_special(model, params, free, sp, opts, cancel) {
-            Ok(Some(r)) => {
+        // The pairs that sum to zero at both ends of the step of a Hopf point.
+        let at = sp.index.max(1);
+        let sitting = match (branch.points.get(at - 1), branch.points.get(at)) {
+            (Some(a), Some(b)) if sp.label == "H" => sitting_pairs(&a.eigenvalues, &b.eigenvalues),
+            _ => Vec::new(),
+        };
+        match solve_special(model, params, free, sp, &sitting, opts, cancel) {
+            Ok(Some((r, off))) => {
                 let reach = 2.0
                     * branch
                         .points
                         .get(sp.index)
                         .map_or(0.0, |q| q.h)
                         .max(sp.point.h);
-                let moved =
-                    r.u.iter()
-                        .zip(&sp.point.u)
-                        .chain(std::iter::once((&r.alpha, &sp.point.alpha)))
-                        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+                let moved = moved(&r, &sp.point);
                 // A zero reach means a hand-made point without a step; nothing to compare.
                 if reach > 0.0 && (moved.is_nan() || moved > reach) {
                     let msg = format!("could not refine {} near point {}", sp.label, sp.index);
                     branch.warnings.push(msg);
+                    continue;
+                }
+                // The search that gave up on this point no longer describes it.
+                let stale = format!(
+                    "the search for {} between points {} and {} did not converge",
+                    sp.label,
+                    sp.index.saturating_sub(1),
+                    sp.index
+                );
+                if let Some(off) = off {
+                    let msg = format!(
+                        "no branch point near point {}: the equations of an equilibrium are \
+                         off by {off:.1e} where one was found, so it has no label; the run \
+                         may have changed branch there, so check it with a smaller Hmax",
+                        sp.index
+                    );
+                    branch.warnings.retain(|w| *w != stale);
+                    branch.warnings.push(msg);
+                    branch.specials[k].label.clear();
                     continue;
                 }
                 let sp = &mut branch.specials[k];
@@ -771,13 +939,6 @@ pub fn refine_specials(
                 sp.point.eigenvalues = r.eigenvalues;
                 sp.extras.omega = r.omega;
                 sp.extras.refined = true;
-                // The search that gave up on this point no longer describes it.
-                let stale = format!(
-                    "the search for {} between points {} and {} did not converge",
-                    sp.label,
-                    sp.index.saturating_sub(1),
-                    sp.index
-                );
                 branch.warnings.retain(|w| *w != stale);
                 // LP and H also get their normal form coefficient at the refined point.
                 let sp = &branch.specials[k];

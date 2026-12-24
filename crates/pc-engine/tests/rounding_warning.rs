@@ -31,21 +31,17 @@ fn names_tolerances(b: &Branch) -> bool {
         .any(|w| w.contains("TolX = 1e-10") && w.contains("TolF = 1e-10"))
 }
 
-fn line_opts() -> Options {
-    Options {
-        bounds: (1e6, 3e6),
-        h0: 1e4,
-        hmax: 1e5,
-        max_steps: 200,
-        ..Options::default()
-    }
-}
+/// Cancellation of constants that the terms of the equation do not show: the noise of the
+/// right-hand side is far above the rounding floor, at every step length.
+const CANCELS: &str = "par a=1, K=1e9\nx'=(K*K+a)-K*K-x\ndone\n";
 
-/// `x' = k - x` has the branch `x = k` for every `k`. Above about 2e6 one unit in the last
-/// place is larger than `TolX`.
 #[test]
 fn a_large_branch_that_stops_names_the_tolerances() {
-    let b = ep("par k=1e6\nx'=k-x\ndone\n", &[1e6], &[1e6], line_opts());
+    let opts = Options {
+        bounds: (0.0, 1e4),
+        ..Options::default()
+    };
+    let b = ep(CANCELS, &[1.0, 1e9], &[1.0], opts);
     assert_eq!(b.stop, StopReason::StepTooSmall);
     assert!(names_tolerances(&b), "{:?}", b.warnings);
     let n = b.warnings.iter().filter(|w| w.contains("TolX")).count();
@@ -55,12 +51,12 @@ fn a_large_branch_that_stops_names_the_tolerances() {
 /// The large value may be a parameter that is not free.
 #[test]
 fn a_large_fixed_parameter_counts() {
-    let src = "par al=0, K=1e7\nx'=al-x-x^3+(z-x^2)\nz'=K*(x^2-z)\ndone\n";
+    let src = "par al=1, K=1e9\nx'=(K*K+al)-K*K-x\ny'=x-y\ndone\n";
     let opts = Options {
-        bounds: (-1.0, 3.0),
+        bounds: (0.0, 1e4),
         ..Options::default()
     };
-    let b = ep(src, &[0.0, 1e7], &[0.0, 0.0], opts);
+    let b = ep(src, &[1.0, 1e9], &[1.0, 1.0], opts);
     assert_eq!(b.stop, StopReason::StepTooSmall, "{:?}", b.warnings);
     assert!(names_tolerances(&b), "{:?}", b.warnings);
 }

@@ -1,7 +1,9 @@
 //! The interface between a continuation problem and the PALC loop.
 
+use crate::branch::{Options, Point};
 use crate::error::EngineError;
 use pc_linalg::Lu;
+use std::sync::atomic::AtomicBool;
 
 /// A continuation problem: `dim()` unknowns x and `dim() - 1` equations F(x) = 0, whose
 /// solution set is a curve.
@@ -92,6 +94,32 @@ pub trait Problem {
         false
     }
 
+    /// How many factors of codim-2 test `i`, a long product, are zero up to rounding at a
+    /// point with these eigenvalues. Factors that are so at both ends of a step stay zero
+    /// along it, and the test is taken without them there. The default is 0.
+    #[doc(hidden)]
+    fn sitting_factors(&self, _i: usize, _eigs: &[(f64, f64)]) -> usize {
+        0
+    }
+
+    /// Sign and natural logarithm of the modulus of codim-2 test `i` without its `m` factors
+    /// of smallest modulus. Asked only where `sitting_factors` gives `m > 0`.
+    #[doc(hidden)]
+    fn codim2_without(&self, _i: usize, _eigs: &[(f64, f64)], _m: usize) -> (f64, f64) {
+        (f64::NAN, 0.0)
+    }
+
+    /// `codim2_label` judged without the `m` factors of smallest modulus.
+    #[doc(hidden)]
+    fn codim2_label_without(
+        &self,
+        i: usize,
+        eigs: &[(f64, f64)],
+        _m: usize,
+    ) -> Option<&'static str> {
+        self.codim2_label(i, eigs)
+    }
+
     /// Codim-2 test `i` as `(m, k)` with the value `m * 2^(500 k)`, for a test that is a
     /// long product over the multipliers and can underflow `f64`: PD, NS and the tests of the
     /// curves that are products. `x` is the point and `eigs` its eigenvalues. The locator asks
@@ -101,6 +129,13 @@ pub trait Problem {
         None
     }
 
+    /// Whether a pair of eigenvalues that sums to zero at both ends of a step is left out of
+    /// the Hopf test there. The default is false.
+    #[doc(hidden)]
+    fn sitting_sums(&self) -> bool {
+        false
+    }
+
     /// Called with each accepted point that the next step starts from: the first point,
     /// and each later point once the specials of the step that reached it are located.
     /// The default does nothing. An implementation that evaluates the model returns the
@@ -108,6 +143,55 @@ pub trait Problem {
     /// other error itself.
     fn accept(&mut self, _x: &[f64]) -> Result<(), EngineError> {
         Ok(())
+    }
+
+    /// Whether a step on which `psi_BP` changes sign has gone from one branch to another,
+    /// so that the PALC loop takes a shorter step. `at` is the branch point located on the
+    /// step, or `None` when none could be located, which a branch point never gives rise to.
+    /// A located point is none when its defining system converges within `reach` of it to a
+    /// point that is no equilibrium. The default is false. An error is a cancel or a
+    /// recursion cap error.
+    #[doc(hidden)]
+    fn false_branch_point(
+        &mut self,
+        _at: Option<&Point>,
+        _reach: f64,
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<bool, EngineError> {
+        Ok(false)
+    }
+
+    /// Whether the Jacobian can stay singular along a whole branch, as with an equation
+    /// without a linear term. A sign change of `psi_BP` is then looked at again before it
+    /// is taken for a branch point.
+    #[doc(hidden)]
+    fn may_stay_singular(&self) -> bool {
+        false
+    }
+
+    /// The tests that are looked at on the first step of a run that starts at a special
+    /// point, test t in bit t, from the eigenvalues at the two ends of that step. A test
+    /// that may be zero at the start must stay out, or the start would be reported again.
+    /// The default is none.
+    #[doc(hidden)]
+    fn first_step_tests(&self, _a: &[(f64, f64)], _b: &[(f64, f64)]) -> u64 {
+        0
+    }
+
+    /// The unknowns of the Hopf point that the defining system reaches from the point
+    /// `from`, a trial of a Hopf search that moved on to another zero; `None` when it
+    /// reaches none. `sitting` are the pairs of eigenvalues that the search leaves out. An
+    /// error is a cancel or a recursion cap error. The default is `None`.
+    #[doc(hidden)]
+    fn hopf_from(
+        &mut self,
+        _from: &Point,
+        _sitting: &[[(f64, f64); 2]],
+        _opts: &Options,
+        _cancel: &AtomicBool,
+    ) -> Result<Option<Vec<f64>>, EngineError> {
+        Ok(None)
     }
 
     /// The mesh that the unknowns live on, stored with each point; empty for a problem
