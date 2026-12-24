@@ -63,6 +63,59 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
     end
 
     methods (Test)
+        % ---- the warning --------------------------------------------------
+
+        function aBranchThatEndsWithStepTooSmallWarns(testCase)
+            m = testCase.model("x' = sqrt(x) - a", Params = struct(a = 1), ...
+                Init = struct(x = 1));
+            [br, id, msg] = testCase.runQuietly( ...
+                @() phasecont.continuation(m, 1, Free = "a", Direction = -1));
+            testCase.verifyEqual(br.Stop, "StepTooSmall");
+            testCase.verifyEqual(id, testCase.Check);
+            testCase.verifySubstring(msg, "StepTooSmall");
+            testCase.verifySubstring(msg, "br.Stop");
+        end
+
+        function engineWarningsWarnOncePerCall(testCase)
+            [m, h] = testCase.hopf();
+            opts = {"Type", "LC", "Free", "b", "NTST", 10, "NCOL", 4, ...
+                "MaxSteps", 3, "Direction", -1};
+            [br, id, msg] = testCase.runQuietly( ...
+                @() phasecont.continuation(m, h(1), opts{:}));
+            testCase.assertNotEmpty(br.Warnings);
+            testCase.verifyEqual(id, testCase.Check);
+            testCase.verifySubstring(msg, "br.Warnings");
+            testCase.verifySubstring(msg, br.Warnings(1));
+            job = [{m, h(1)} opts];
+            quiet = {m, [1 1.5], "Free", "b", "Bounds", [0.5 3]};
+            [brs, id, msg] = testCase.runQuietly( ...
+                @() phasecont.continuationBatch({job, quiet, job}));
+            testCase.verifyNumElements(brs, 3);
+            testCase.verifyEqual(id, testCase.Check);
+            testCase.verifySubstring(msg, "In 2 of 3 runs (jobs 1, 3)");
+        end
+
+        function quietRunsStayQuiet(testCase)
+            m = testCase.brus();
+            testCase.verifyWarningFree(@() phasecont.continuation(m, [1 1.5], ...
+                Free = "b", Bounds = [0.5 3]));
+            testCase.verifyWarningFree(@() phasecont.continuation(m, [1 1.5], ...
+                Free = "b", MaxSteps = 5));
+            % The notice that Lyapunov is not set is not an engine warning.
+            d = phasecont.Model.fromSource("par r=1.3,tau=1" + newline + ...
+                "x'=r*x*(1-delay(x,tau))" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(d));
+            eq = phasecont.continuation(d, 1, Free = "r", ...
+                Roots = struct(N = 30, ReMin = -0.5), Bounds = [1.2 2.0], ...
+                Direction = 1, Hmax = 0.05);
+            c = testCase.verifyWarningFree(@() phasecont.continuation(d, ...
+                eq.points("H"), Type = "H", Free = ["r" "tau"], ...
+                Bounds = [0.5 3], Hmax = 0.05, Direction = 1));
+            testCase.verifyNotEmpty(c.Warnings);
+            run = phasecont.Run.continuation(m, [1 1.5], Free = "b", Direction = -1, ...
+                MaxSteps = 3);
+            testCase.verifyWarningFree(@() run.wait());
+        end
 
         % ---- a model built again ------------------------------------------
 

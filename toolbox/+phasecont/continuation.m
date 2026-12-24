@@ -283,8 +283,8 @@ function br = continuation(m, start, options)
 %   If START is a special point (any label except "EP"), the run does not
 %   report that point again at its first step.
 %
-%   Two warnings say that a run is likely not the one you meant. The Branch is
-%   the same with and without them, and phasecont.Run raises neither.
+%   Three warnings say that a run is likely not the one you meant. The Branch is
+%   the same with and without them, and phasecont.Run raises none of them.
 %     phasecont:continuation:notHopf
 %                A cycle run of an ODE model from a Hopf point starts where
 %                the closest pair of eigenvalues has a real part larger in
@@ -297,6 +297,11 @@ function br = continuation(m, start, options)
 %                orbit), so the branch has one point and BR.Stop is "Bounds".
 %                A START inside Bounds or on a bound is not reported, also
 %                when its run has one point.
+%     phasecont:continuation:checkBranch
+%                A branch stopped with StepTooSmall, Singular or an error,
+%                or BR.Warnings holds a finding of the engine. It comes once
+%                per call and names the first such branch. A run that ends
+%                on MaxSteps or Bounds with no finding stays quiet.
 %
 %   The only line of a model file names the Output columns of simulate.
 %   continuation ignores it and warns with phasecont:continuation:onlyIgnored.
@@ -811,6 +816,7 @@ br = finish(out);
 % Here and not in finish: continuationBatch warns once for all its jobs, and
 % phasecont.Run leaves the warnings on the Branch.
 phasecont.internal.warnStart({br(1:min(end, 1))}, {options.Bounds}, false);
+phasecont.internal.warnEnd({br}, false);
 
     function runError(err)
         % Rethrows an error of the run. An engine error after a detected
