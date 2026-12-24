@@ -19,7 +19,6 @@ Waits for the owner:
 - `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off.
 - Four bit pins hold the values from before the cycle repairs, which move them in the last digits: `cycle_normal_bits.rs`, `cycle_curve_bits.rs` and `cycle_eval_reuse.rs` of `pc-engine`, and `pin_lpc_curve_run` in `crates/pc-ffi/tests/run.rs`. They fail in a local run and skip the comparison when `CI` is set.
 - `ContinuationTest/plotEndsWithStyledLines` fails: it expects only branch points in the lines of `plot`, and the solid part now ends at the mark of the special point.
-- `HuntLibTest/theMorrisLecarExampleGivesNoWarning` fails: `morris_lecar_session_example` now warns that points of its cycle branch and of its curve of folds, on an NTST 40 mesh, miss the trivial multipliers. A finer mesh in the example or a looser limit? Delete this line when the test passes.
 - The VS Code grammar test pins that `numbers a=1` is not a declaration, while the engine reads it as one, so the grammar does not colour it.
 - Readings that still differ from XPPAUT 8.5.2: `a<b^c`, a leading unary plus, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
 - Should `set` blocks be checked with warnings, or listed and applied in Model and Studio?
