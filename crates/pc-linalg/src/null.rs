@@ -1,6 +1,6 @@
 //! Singular values and null vectors through the SVD.
 
-use crate::dense::{LinalgError, check};
+use crate::dense::{LinalgError, check, room};
 use faer::MatRef;
 use faer::linalg::solvers::Svd;
 
@@ -9,6 +9,9 @@ fn svd(a: &[f64], rows: usize, cols: usize) -> Result<Svd<f64>, LinalgError> {
     if rows == 0 || cols == 0 {
         return Err(LinalgError::BadShape);
     }
+    // The decomposition has square factors of both sizes.
+    let side = rows.max(cols);
+    room(side, side)?;
     Svd::new(MatRef::from_column_major_slice(a, rows, cols)).map_err(|_| LinalgError::NoConvergence)
 }
 

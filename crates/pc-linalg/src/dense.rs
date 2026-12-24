@@ -23,21 +23,56 @@ pub enum LinalgError {
     NoConvergence,
     /// A workspace could not be allocated.
     OutOfMemory,
+    /// A dense matrix of this size could not be reserved.
+    NoRoom { rows: usize, cols: usize },
 }
 
 impl std::fmt::Display for LinalgError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let LinalgError::NoRoom { rows, cols } = *self {
+            let bytes = (rows as u128) * (cols as u128) * 8;
+            if rows == 1 {
+                return write!(
+                    f,
+                    "not enough memory for a dense array of {cols} numbers ({bytes} bytes)"
+                );
+            }
+            return write!(
+                f,
+                "not enough memory for a dense matrix of {rows} by {cols} numbers ({bytes} bytes)"
+            );
+        }
         f.write_str(match self {
             LinalgError::BadShape => "dimension mismatch",
             LinalgError::NotFinite => "NaN or infinity in matrix",
             LinalgError::Singular => "matrix is singular to working precision",
             LinalgError::NoConvergence => "factorization did not converge",
             LinalgError::OutOfMemory => "not enough memory for the linear solve",
+            LinalgError::NoRoom { .. } => unreachable!("written above"),
         })
     }
 }
 
 impl std::error::Error for LinalgError {}
+
+/// From this many numbers on, [`room`] tries the reservation; smaller matrices are left to
+/// the allocator, so that the solves of small models cost nothing more.
+const ROOM_CHECK: usize = 1 << 17;
+
+/// Says whether a dense `rows` by `cols` matrix of doubles can be reserved, by reserving it
+/// and letting it go. A caller asks before an allocation that would end the process when it
+/// fails, and gets an error instead. It sets no budget.
+pub fn room(rows: usize, cols: usize) -> Result<(), LinalgError> {
+    let no = LinalgError::NoRoom { rows, cols };
+    let len = rows.checked_mul(cols).ok_or(no)?;
+    if len >= ROOM_CHECK {
+        let mut probe: Vec<f64> = Vec::new();
+        probe.try_reserve_exact(len).map_err(|_| no)?;
+        // The optimizer may drop an unused allocation and take it as done.
+        std::hint::black_box(probe.as_ptr());
+    }
+    Ok(())
+}
 
 /// Checks `a.len() == rows * cols` (without overflow) and that every entry is finite.
 pub(crate) fn check(a: &[f64], rows: usize, cols: usize) -> Result<(), LinalgError> {
@@ -111,6 +146,7 @@ impl Lu {
         if n == 0 {
             return Ok(Lu::empty());
         }
+        room(n, n)?;
         Lu::factor(Mat::from_fn(n, n, |i, j| a[i + n * j]), n)
     }
 
@@ -121,6 +157,7 @@ impl Lu {
         if n == 0 {
             return Ok(Lu::empty());
         }
+        room(n, n)?;
         let mut finite = true;
         let m = Mat::from_fn(n, n, |i, j| {
             let v = f(i, j);

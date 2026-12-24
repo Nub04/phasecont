@@ -594,6 +594,7 @@ pub fn newton(
     }
     let mut z = z0.to_vec();
     let mut g = vec![0.0; dim];
+    pc_linalg::room(dim, dim)?;
     let mut jac = vec![0.0; dim * dim];
     let mut log = Vec::new();
     let mut res = f64::INFINITY;

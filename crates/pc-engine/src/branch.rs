@@ -133,6 +133,11 @@ impl Branch {
     }
 }
 
+/// Iterations the Newton solve for the first point of an equilibrium run may take when the
+/// caller did not set `max_newton`. The cap of a corrector step, 6, suits a predicted point
+/// and not a start that a user guessed.
+pub(crate) const START_NEWTON: usize = 50;
+
 /// Settings of a continuation run.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -148,6 +153,10 @@ pub struct Options {
     pub tol_f: f64,
     /// Newton iterations per corrector call.
     pub max_newton: usize,
+    /// Cap of the Newton solve for the first point of an equilibrium run. `None` means
+    /// `max_newton` when that differs from its default, and [`START_NEWTON`] otherwise. A
+    /// front end that reads options sets it to the `max_newton` it was given.
+    pub start_newton: Option<usize>,
     /// Sets the sign of the alpha component of the first tangent from the bordered solve.
     /// With a supplied `tangent0` it multiplies that whole vector by the sign instead.
     pub direction: f64,
@@ -179,6 +188,7 @@ impl Default for Options {
             tol_x: 1e-10,
             tol_f: 1e-10,
             max_newton: 6,
+            start_newton: None,
             direction: 1.0,
             bounds: (f64::NEG_INFINITY, f64::INFINITY),
             detect_lp: true,

@@ -180,6 +180,7 @@ fn validate(p: &LinearDde, o: &RootOptions) -> Result<usize, EngineError> {
     if !o.re_min.is_finite() {
         return Err(bad("re_min must be finite"));
     }
+    pc_linalg::room(order, order)?;
     Ok(order)
 }
 

@@ -239,6 +239,7 @@ pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// the unknowns do not decide whether a start is regular.
 pub(crate) fn start_tangent(p: &mut dyn Problem, x: &[f64]) -> Result<Vec<f64>, EngineError> {
     let m = p.dim() - 1;
+    pc_linalg::room(m, m + 1)?;
     let mut jac = vec![0.0; m * (m + 1)];
     p.jacobian(x, &mut jac)?;
     let mut col = vec![1.0; m + 1];

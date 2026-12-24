@@ -10,7 +10,7 @@ use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
 use super::roots::{CharRoot, RootOptions, RootSet};
 use crate::branch::{Options, StopReason};
-use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium, rounding_warning};
+use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
 use crate::lost::{self, Count, Spectrum};
 use crate::model::DdeModel;
@@ -267,7 +267,7 @@ pub fn continue_equilibrium(
     opts.detect_h = false;
 
     // The start: Newton on G at the starting value of alpha.
-    let u0 = ep_equilibrium(&mut Collapsed { m: &mut *model }, setup, &opts)?;
+    let u0 = start_equilibrium(&mut Collapsed { m: &mut *model }, setup, &opts, cancel)?;
     let mut start = setup.clone();
     start.u0 = u0.clone();
     let mut x0 = u0;

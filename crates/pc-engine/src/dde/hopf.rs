@@ -773,6 +773,9 @@ fn run_hopf(
     let mut res = f64::INFINITY;
     let mut converged = false;
     for _ in 0..opts.max_newton {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
         prob.residual(&x, &mut f)?;
         prob.jacobian(&x, &mut jac)?;
         let lu = Lu::new(&jac[..ns * ns], ns)?;

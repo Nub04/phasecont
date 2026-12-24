@@ -113,6 +113,9 @@ impl From<LinalgError> for EngineError {
             LinalgError::OutOfMemory => EngineError::BadProblem(
                 "not enough memory for a cycle of this size; use a smaller NTST or NCOL".into(),
             ),
+            LinalgError::NoRoom { .. } => EngineError::BadProblem(format!(
+                "{e}; this run needs dense matrices of that size, so use a model with fewer states"
+            )),
         }
     }
 }

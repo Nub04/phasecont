@@ -1,6 +1,6 @@
 //! Equilibrium branches: the EP problem over a model.
 
-use crate::branch::{Branch, Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, START_NEWTON, StopReason};
 use crate::cycle::{
     nearest_pair_is_complex, pair_factors, pair_product, pair_product_scaled, shifted_product,
     shifted_product_scaled, split_factors,
@@ -13,7 +13,7 @@ use crate::palc::run_branch;
 use crate::problem::Problem;
 use crate::refine::refine_specials;
 use pc_ir::EntryKind;
-use pc_linalg::{LinalgError, Lu, null_right, singular_values};
+use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Where and along which parameter an equilibrium branch starts.
@@ -105,6 +105,8 @@ impl<'a> EpProblem<'a> {
         p.push(0.0);
         let (n, n_p) = (model.n(), model.n_p());
         let map = model.map_residual();
+        room(n, n)?;
+        room(n, n_p)?;
         Ok(EpProblem {
             model,
             free: setup.free,
@@ -189,6 +191,7 @@ impl Problem for EpProblem<'_> {
                 .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
             self.remember_jac_u(x);
         }
+        room(n, n)?;
         let mut a = self.jac_u.clone();
         if self.map {
             for i in 0..n {
@@ -274,7 +277,7 @@ pub fn equilibrium(
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
-    newton_equilibrium(model, setup, opts, false)
+    newton_equilibrium(model, setup, opts, false, None)
 }
 
 /// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian is a
@@ -296,17 +299,40 @@ pub fn equilibrium_degenerate(
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
-    newton_equilibrium(model, setup, opts, true)
+    newton_equilibrium(model, setup, opts, true, None)
 }
 
-fn newton_equilibrium(
+/// The equilibrium that a run starts from: [`equilibrium`] with the cap of the start (see
+/// `Options::start_newton`), ended by `cancel`.
+pub(crate) fn start_equilibrium(
+    model: &mut dyn ModelEval,
+    setup: &EpSetup,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Vec<f64>, EngineError> {
+    let changed = opts.max_newton != Options::default().max_newton;
+    let cap = opts.start_newton.unwrap_or(if changed {
+        opts.max_newton
+    } else {
+        START_NEWTON
+    });
+    let opts = Options {
+        max_newton: cap,
+        ..opts.clone()
+    };
+    newton_equilibrium(model, setup, &opts, false, Some(cancel))
+}
+
+pub(crate) fn newton_equilibrium(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
     opts: &Options,
     accept_degenerate: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<f64>, EngineError> {
     check_setup(model, setup, false)?;
     let n = model.n();
+    room(n, n)?;
     let mut p = setup.params.clone();
     p.push(0.0);
     let mut u = setup.u0.clone();
@@ -320,6 +346,9 @@ fn newton_equilibrium(
     let mut prev_step = f64::INFINITY;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(EngineError::Cancelled);
+        }
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
         let finite = f.iter().all(|v| v.is_finite());
@@ -388,7 +417,7 @@ pub fn continue_ep(
         check_setup(model, setup, true)?;
         setup.u0.clone()
     } else {
-        equilibrium(model, setup, opts)?
+        start_equilibrium(model, setup, opts, cancel)?
     };
     let mut start = setup.clone();
     start.u0 = u.clone();
