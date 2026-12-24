@@ -7,7 +7,8 @@ mod common;
 
 use pc_engine::{
     Branch, CurveSetup, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, SpecialPoint, build,
-    continue_ep, continue_hopf_curve, continue_lp_curve, continue_map_ns_curve,
+    continue_ep, continue_hopf_curve, continue_lp_curve, continue_map_lp_curve,
+    continue_map_ns_curve, continue_map_pd_curve,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -26,6 +27,8 @@ fn model(src: &str, ev: &Evaluator) -> Box<dyn ModelEval> {
 enum Curve {
     Hopf,
     Fold,
+    MapLp,
+    MapPd,
     MapNs,
 }
 
@@ -40,6 +43,8 @@ fn both_directions(
     let follow = match curve {
         Curve::Hopf => continue_hopf_curve,
         Curve::Fold => continue_lp_curve,
+        Curve::MapLp => continue_map_lp_curve,
+        Curve::MapPd => continue_map_pd_curve,
         Curve::MapNs => continue_map_ns_curve,
     };
     [1.0, -1.0]
@@ -470,6 +475,167 @@ fn a_small_c1_keeps_its_ch() {
                     ch.len() == 1 && ch[0].point.alpha.abs() < 1e-6,
                     "{what}: CH at {:?}",
                     ch.iter().map(|s| s.point.alpha).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+/// `u' = -(1+a) u / (1+b u)` is its own inverse at `a = 0`: the flip coefficient is zero on
+/// the whole PD curve.
+const MOEBIUS_PD: &str = "par a=0, b=0.3, s=1\n\
+    u=(0.8*y1/s+0.2*y2/s)/0.94\nv=(-0.3*y1/s+1.1*y2/s)/0.94\n\
+    f=-(1+a)*u/(1+b*u)\ng=0.4*v+u*u\n\
+    y1(t+1)=s*(1.1*f-0.2*g)\ny2(t+1)=s*(0.3*f+0.8*g)\ndone\n";
+
+/// A flip with `b = del a2`: the quadratic and cubic terms cancel up to `del`.
+const SMALL_FLIP: &str = "par a1=0, a2=-0.5, del=0, s=1\nex=x/s\n\
+    x(t+1)=s*(-(1+a1)*ex+ex^2+(del*a2-1)*ex^3)\ny(t+1)=y/2\ndone\n";
+
+#[test]
+fn gpd_from_rounding_noise_gives_no_label_and_a_small_one_stays() {
+    for ev in &BOTH {
+        for s in SIZES {
+            let setup = CurveSetup::new([0, 1], vec![0.0, 0.3, s], vec![0.0, 0.0]);
+            let opts = options((0.1, 2.0), 0.02, 200);
+            let runs = both_directions(Curve::MapPd, MOEBIUS_PD, ev, &setup, &opts);
+            let gpd = specials(&runs, "GPD");
+            assert!(gpd.is_empty(), "{ev:?} s = {s}: {} GPD labels", gpd.len());
+            for del in [1e-2, 1e-7] {
+                let setup = CurveSetup::new([0, 1], vec![0.0, -0.5, del, s], vec![0.0, 0.0]);
+                let opts = options((-1.0, 1.0), 0.05, 100);
+                let runs = both_directions(Curve::MapPd, SMALL_FLIP, ev, &setup, &opts);
+                let gpd = specials(&runs, "GPD");
+                assert!(
+                    gpd.len() == 1 && gpd[0].point.alpha.abs() < 1e-6,
+                    "{ev:?} s = {s} del = {del}: GPD at {:?}",
+                    gpd.iter().map(|s| s.point.alpha).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+/// A fold whose critical direction is linear, mixed with a second state: the cusp
+/// coefficient is zero on the whole curve `a = b = 0`.
+const LINEAR_FOLD: &str = "par a=0, b=0, s=1\n\
+    uu=(y1/s-0.3*y2/s)/1.06\nww=(0.2*y1/s+y2/s)/1.06\n\
+    f=uu+a+b*uu\ng=0.5*ww+ww^2\n\
+    y1(t+1)=s*(f+0.3*g)\ny2(t+1)=s*(-0.2*f+g)\ndone\n";
+
+/// A cusp with `CP = -6 del x`.
+const SMALL_CUSP: &str = "par a1=0, a2=0, del=1, s=1\nex=x/s\n\
+    x(t+1)=s*(ex+a1+a2*ex-del*ex^3)\ny(t+1)=y/2\ndone\n";
+
+#[test]
+fn cp_from_rounding_noise_gives_no_label_and_a_small_one_stays() {
+    for ev in &BOTH {
+        for s in SIZES {
+            // U = 0.5, W = 0: y1 = 0.5 s, y2 = -0.1 s.
+            let setup = CurveSetup::new([0, 1], vec![0.0, 0.0, s], vec![0.5 * s, -0.1 * s]);
+            let opts = options((-1.0, 1.0), 0.02 * s, 40);
+            let runs = both_directions(Curve::MapLp, LINEAR_FOLD, ev, &setup, &opts);
+            assert!(specials(&runs, "CP").is_empty(), "{ev:?} s = {s}");
+            for del in [1e-2, 1e-7] {
+                let x = -0.5;
+                let setup = CurveSetup::new(
+                    [0, 1],
+                    vec![-2.0 * del * x * x * x, 3.0 * del * x * x, del, s],
+                    vec![s * x, 0.0],
+                );
+                let opts = options((-1.0, 1.0), 0.05 * s.max(1.0), 100);
+                let runs = both_directions(Curve::MapLp, SMALL_CUSP, ev, &setup, &opts);
+                let cp = specials(&runs, "CP");
+                assert!(
+                    cp.len() == 1 && cp[0].point.u[0].abs() < 1e-6 * s,
+                    "{ev:?} s = {s} del = {del}: CP at {:?}",
+                    cp.iter().map(|s| s.point.u[0]).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+/// A fold beside a rotation by the angle `b`, whose pair product is 1 for every `b`; `del`
+/// takes the pair through the circle at `b = 0.6`.
+const FOLD_ROTATION: &str = "par a=0.25, b=0.75, del=0, s=1\nuu=u/s\nk=1+del*(b-0.6)\n\
+    u(t+1)=s*(uu+a+b*uu-uu^3)\ny(t+1)=k*(cos(b)*y-sin(b)*w)\nw(t+1)=k*(sin(b)*y+cos(b)*w)\ndone\n";
+
+/// A fold beside a multiplier -1, mixed by a change of variables.
+const FOLD_FLIP: &str = "par a=0.25, b=0.75, del=0, s=1\n\
+    uu=(y1/s-0.3*y2/s)/1.06\nww=(0.2*y1/s+y2/s)/1.06\n\
+    f=uu+a+b*uu-uu^3\ng=-(1+del*(b-0.6))*ww+ww^2\n\
+    y1(t+1)=s*(f+0.3*g)\ny2(t+1)=s*(-0.2*f+g)\ndone\n";
+
+/// A flip beside a rotation by the angle `a2`.
+const FLIP_ROTATION: &str = "par a1=0, a2=0.75, del=0, s=1\nex=x/s\nk=1+del*(a2-0.6)\n\
+    x(t+1)=s*(-(1+a1)*ex+ex^2)\ny(t+1)=k*(cos(a2)*y-sin(a2)*w)\nw(t+1)=k*(sin(a2)*y+cos(a2)*w)\n\
+    done\n";
+
+/// An NS curve beside a second rotation by the angle `a2`, mixed by a change of variables.
+const NS_ROTATION: &str = "par a=0, a2=0.75, del=0, s=1\npp=p/s\nqq=q/s\n\
+    k=1+del*(a2-0.6)\ng=1+a-(pp^2+qq^2)\nuu=(y-0.3*w)/0.94\nww=(w-0.2*y)/0.94\n\
+    f=k*(cos(a2)*uu-sin(a2)*ww)\nh=k*(sin(a2)*uu+cos(a2)*ww)\n\
+    p(t+1)=s*g*(cos(1)*pp-sin(1)*qq)\nq(t+1)=s*g*(sin(1)*pp+cos(1)*qq)\n\
+    y(t+1)=f+0.3*h\nw(t+1)=0.2*f+h\ndone\n";
+
+/// A label, its curve, the model, the setup for a `del` and the name in messages.
+type Case<'a> = (
+    &'a str,
+    Curve,
+    &'a str,
+    &'a dyn Fn(f64) -> CurveSetup,
+    &'a str,
+);
+
+#[test]
+fn a_multiplier_that_sits_gives_no_label_and_one_that_crosses_slowly_does() {
+    for ev in &BOTH {
+        for s in SIZES {
+            // The fold at U = -0.5 has b = 3 U^2 = 0.75 and a = U^3 - ... = 0.25.
+            let rot =
+                |del| CurveSetup::new([0, 1], vec![0.25, 0.75, del, s], vec![-0.5 * s, 0.0, 0.0]);
+            let flip =
+                |del| CurveSetup::new([0, 1], vec![0.25, 0.75, del, s], vec![-0.5 * s, 0.1 * s]);
+            let pd = |del| CurveSetup::new([0, 1], vec![0.0, 0.75, del, s], vec![0.0; 3]);
+            let ns = |del| CurveSetup::new([0, 1], vec![0.0, 0.75, del, s], vec![0.0; 4]);
+            let cases: [Case; 4] = [
+                (
+                    "LPNS",
+                    Curve::MapLp,
+                    FOLD_ROTATION,
+                    &rot,
+                    "LP curve beside a rotation",
+                ),
+                ("LPPD", Curve::MapLp, FOLD_FLIP, &flip, "LP curve beside -1"),
+                (
+                    "PDNS",
+                    Curve::MapPd,
+                    FLIP_ROTATION,
+                    &pd,
+                    "PD curve beside a rotation",
+                ),
+                (
+                    "NSNS",
+                    Curve::MapNs,
+                    NS_ROTATION,
+                    &ns,
+                    "NS curve beside a rotation",
+                ),
+            ];
+            for (label, curve, src, setup, name) in cases {
+                let what = format!("{ev:?} s = {s} {name}");
+                // The states move with `b` on the fold, so the steps grow with `s`.
+                let opts = options((0.1, 1.2), 0.02 * s.max(1.0), 200);
+                let runs = both_directions(curve, src, ev, &setup(0.0), &opts);
+                let got = specials(&runs, label);
+                assert!(got.is_empty(), "{what}: {} {label} labels", got.len());
+                let runs = both_directions(curve, src, ev, &setup(1e-7), &opts);
+                let got = specials(&runs, label);
+                assert!(
+                    got.len() == 1 && (got[0].point.alpha - 0.6).abs() < 1e-5,
+                    "{what}: {label} at {:?}",
+                    got.iter().map(|s| s.point.alpha).collect::<Vec<_>>()
                 );
             }
         }
