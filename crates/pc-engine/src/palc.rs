@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// run goes through here, so this is the only place where errors become a `StopReason`.
 /// A singular bordered matrix at a branch point is not an error of the run: `correct` accepts
 /// a predictor that already solves the system, and `tangent_or_kernel` turns it into a zero
-/// of psi_BP. Other singular matrices reach here and stop the run.
+/// of psi_BP. A singular matrix at a trial iterate of a step halves the step, as a failed
+/// corrector does. Other singular matrices reach here and stop the run.
 pub(crate) fn classify(e: EngineError) -> StopReason {
     match e {
         EngineError::Singular(_) => StopReason::Singular,
@@ -452,6 +453,8 @@ pub(crate) fn run_branch(
             break 'run StopReason::Bounds;
         }
         let mut h = opts.h0.min(opts.hmax);
+        // Whether the last failed corrector met a singular matrix.
+        let mut singular = false;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
@@ -462,12 +465,21 @@ pub(crate) fn run_branch(
             // Corrector, halving h on failure.
             let (x1, iters) = loop {
                 if h < opts.hmin {
-                    break 'run StopReason::StepTooSmall;
+                    // A singular matrix that no shorter step avoided is the reason.
+                    break 'run if singular {
+                        StopReason::Singular
+                    } else {
+                        StopReason::StepTooSmall
+                    };
                 }
                 let start: Vec<f64> = x.iter().zip(&v).map(|(a, t)| a + h * t).collect();
-                match correct(p, &x, &v, h, start, opts, cancel) {
+                let failed = correct(p, &x, &v, h, start, opts, cancel);
+                singular = matches!(failed, Corrected::Stop(StopReason::Singular));
+                match failed {
                     Corrected::Done { x, iters } => break (x, iters),
-                    Corrected::Failed => {
+                    // A singular matrix at a trial iterate is no point of the curve, so a
+                    // shorter step may pass it.
+                    Corrected::Failed | Corrected::Stop(StopReason::Singular) => {
                         h /= 2.0;
                         p.adapt(&mut x, &mut v, true);
                     }
