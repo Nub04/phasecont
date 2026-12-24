@@ -63,6 +63,20 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             b.ButtonPushedFcn(b, struct());
         end
 
+        function drop(testCase, st, tag, value)
+            % The knob of a slider let go at VALUE.
+            f = testCase.one(st, tag);
+            f.ValueChangedFcn(f, struct("Value", value));
+        end
+
+        function pushWhenShown(testCase, st, tag)
+            % A row may have no such button: then there is nothing to press.
+            b = findobj(st.Figure, "Tag", tag, "Visible", "on", "Enable", "on");
+            if ~isempty(b)
+                testCase.push(st, tag);
+            end
+        end
+
         function choose(testCase, st, title)
             tabs = testCase.one(st, "pc-plane-tabs");
             old = tabs.SelectedTab;
@@ -275,6 +289,37 @@ classdef StudioFirstPressTest < matlab.unittest.TestCase
             fig = p.popOut();
             testCase.addTeardown(@() delete(fig));
             testCase.verifyNumElements(findobj(fig, "Tag", "pc-delay-note"), 1);
+        end
+
+        function theButtonsOfAOneVariableDelayModelStartNoRun(testCase)
+            [p, st] = testCase.shown("par a=1" + newline + "x'=-a*delay(x,1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            presses = {
+                "backward on", @() testCase.enter(st, "pc-btn-backward", true)
+                "backward off", @() testCase.enter(st, "pc-btn-backward", false)
+                "more on", @() testCase.enter(st, "pc-more", true)
+                "more off", @() testCase.enter(st, "pc-more", false)
+                "clear", @() testCase.push(st, "pc-btn-clear")
+                "reset", @() testCase.push(st, "pc-btn-reset")
+                "fit", @() testCase.push(st, "pc-fit-window")
+                "3D", @() testCase.choose(st, "3D")
+                "time", @() testCase.choose(st, "Time")
+                "2D", @() testCase.choose(st, "2D")
+                "slider", @() testCase.drop(st, "pc-slider-1", 1.5)
+                "value", @() testCase.enter(st, "pc-slider-value-1", 0.5)
+                "add", @() testCase.push(st, "pc-slider-add")
+                "diagram", @() testCase.pushWhenShown(st, "pc-slider-diagram-1")
+                };
+            for k = 1:size(presses, 1)
+                presses{k, 2}();
+                drawnow;
+                testCase.log(1, presses{k, 1} + ": " + p.Status);
+                testCase.verifyEmpty(p.Items, presses{k, 1});
+                testCase.verifyEmpty(findobj(p.Axes, "Tag", "pc-field"), presses{k, 1});
+                testCase.verifyNumElements(findobj(p.Axes, "Tag", "pc-delay-note"), 1, presses{k, 1});
+                testCase.verifyFalse(st.Runner.Busy, presses{k, 1});
+                testCase.verifyEmpty(st.Runner.Branches, presses{k, 1});
+            end
         end
 
         function theRunTabFindsTheHopfPointOfAOneVariableDelayModel(testCase)
