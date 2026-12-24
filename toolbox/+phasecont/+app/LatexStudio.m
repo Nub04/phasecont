@@ -360,6 +360,15 @@ classdef LatexStudio < handle
                     + "Save still writes the .tex file.");
             end
             clear idle
+            if ~isvalid(app)
+                % The window was closed while latexmk ran: there is nothing
+                % to show the result in, and its folder goes with it.
+                if phasecont.app.LatexStudio.mayRemove(string(r.Folder))
+                    [~, ~] = rmdir(r.Folder, "s");
+                end
+                result = r;
+                return
+            end
             app.Made = [app.Made, string(r.Folder)];
             if r.Ok
                 % The new PDF replaces the old one in the window, so the
@@ -684,7 +693,7 @@ classdef LatexStudio < handle
         end
 
         function setBusy(app, busy)
-            if isfield(app.Ui, "Compile") && isvalid(app.Ui.Compile)
+            if isvalid(app) && isfield(app.Ui, "Compile") && isvalid(app.Ui.Compile)
                 if busy
                     app.Ui.Compile.Enable = "off";
                 else
@@ -727,7 +736,10 @@ classdef LatexStudio < handle
             try
                 action();
             catch err
-                app.report(err);
+                % A window that was closed meanwhile has no line for it.
+                if isvalid(app)
+                    app.report(err);
+                end
             end
         end
 
