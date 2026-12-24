@@ -15,15 +15,15 @@ fn model(src: &str) -> Box<dyn ModelEval> {
     build(&l.expanded, &l.info, Evaluator::Jit).expect("builds")
 }
 
-/// The branch from `(x0, 1)`, downwards in r.
-fn down(m: &mut dyn ModelEval, x0: f64, hmax: f64) -> Branch {
+/// The branch from `(x0, r0)`, downwards in r, with r in `[-r0, r0]`.
+fn down(m: &mut dyn ModelEval, x0: f64, r0: f64, hmax: f64) -> Branch {
     let o = Options {
-        bounds: (-1.0, 1.5),
+        bounds: (-r0, r0),
         hmax,
         direction: -1.0,
         ..Options::default()
     };
-    let setup = EpSetup::new(0, vec![1.0], vec![x0]);
+    let setup = EpSetup::new(0, vec![r0], vec![x0]);
     continue_ep(m, &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap()
 }
 
@@ -34,24 +34,27 @@ fn steps() -> impl Iterator<Item = f64> {
         .chain((0..=40).map(|k| 0.115 + 1e-4 * f64::from(k)))
 }
 
-// x = 0 and r = x^2 cross at (0, 0). A run that starts on r = x^2 follows it through that
-// point to the other sign of x, and reports the branch point there.
+// x = 0 and k r = x^2 cross at (0, 0). A run that starts on k r = x^2 follows it through
+// that point to the other sign of x, and reports the branch point there. k sets the unit of
+// the parameter against that of the state.
 #[test]
 fn a_run_on_the_curved_branch_of_a_pitchfork_does_not_slide_onto_the_other() {
-    let mut m = model("par r=-1\nx'=r*x-x^3\ndone\n");
     let mut bad = Vec::new();
-    for hmax in steps() {
-        for x0 in [-1.0, 1.0] {
-            let b = down(m.as_mut(), x0, hmax);
-            let found = b.specials.iter().any(|s| {
-                s.label == "BP" && s.point.alpha.abs() <= 1e-8 && s.point.u[0].abs() <= 1e-8
-            });
-            let on_curve = b
-                .points
-                .iter()
-                .all(|p| (p.alpha - p.u[0] * p.u[0]).abs() <= 1e-7);
-            if !(found && on_curve && b.warnings.is_empty()) {
-                bad.push((hmax, x0, found, on_curve, b.warnings.clone()));
+    for (k, r0) in [(1.0, 1.0), (0.1, 10.0), (10.0, 0.1)] {
+        let mut m = model(&format!("par r=-1\nx'={k:?}*r*x-x^3\ndone\n"));
+        for hmax in steps() {
+            for x0 in [-1.0, 1.0] {
+                let b = down(m.as_mut(), x0, r0, hmax);
+                let found = b.specials.iter().any(|s| {
+                    s.label == "BP" && s.point.alpha.abs() <= 1e-8 && s.point.u[0].abs() <= 1e-8
+                });
+                let on_curve = b
+                    .points
+                    .iter()
+                    .all(|p| (k * p.alpha - p.u[0] * p.u[0]).abs() <= 1e-7);
+                if !(found && on_curve && b.warnings.is_empty()) {
+                    bad.push((k, hmax, x0, found, on_curve, b.warnings.clone()));
+                }
             }
         }
     }

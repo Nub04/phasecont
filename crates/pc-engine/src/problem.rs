@@ -201,12 +201,11 @@ pub trait Problem {
         Ok(false)
     }
 
-    /// Whether the step from `from` to `to`, of length `reach`, went over a branch point and
-    /// ends on the other branch there, which changes no test function, so that the PALC loop
-    /// takes a shorter step. The default is false. An error is a cancel or a recursion cap
-    /// error.
+    /// Whether two branches cross within `reach` of the middle of the step from `from` to
+    /// `to`, so that the PALC loop can take a shorter step where that step does not lead back
+    /// to `from`. The default is false. An error is a cancel or a recursion cap error.
     #[doc(hidden)]
-    fn jumped_branch(
+    fn branch_point_between(
         &mut self,
         _from: &Point,
         _to: &Point,

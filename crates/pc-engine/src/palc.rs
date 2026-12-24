@@ -252,10 +252,6 @@ pub(crate) fn residual_at_floor(f: &[f64], jac: &[f64], x: &[f64], tol_f: f64) -
 /// 10 reaches past the error far enough for m up to 4.
 const NOISE_REACH: f64 = 10.0;
 
-/// The cosine of the angle between the tangents at the two ends of a step below which the
-/// step is looked at for a jump onto another branch (about 26 degrees).
-const TURN_COS: f64 = 0.9;
-
 /// Whether the sign of `psi_BP` at both points says nothing: the determinant changes by at
 /// least its own size when each unknown x_j moves by `NOISE_REACH` times its part of the next
 /// Newton step from the point, or by its rounding floor `FLOOR` x_j where that is more. So it
@@ -549,6 +545,42 @@ fn off_predictor(x: &[f64], v: &[f64], h: f64, x1: &[f64]) -> f64 {
         .sqrt()
 }
 
+/// The cosine of the angle between the tangents at the two ends of a step below which a
+/// step without a special point is looked at for a jump onto another branch (about 8
+/// degrees).
+const TURN_COS: f64 = 0.99;
+
+/// How far a step taken back may end from where the step began, as a fraction of its
+/// length, for the step to have stayed on its curve.
+const LEADS_BACK: f64 = 0.05;
+
+/// Whether the step taken back from `to`, against its tangent and of the length of the step
+/// that reached it, comes within [`LEADS_BACK`] of that length of `from`. On a smooth curve it
+/// all but returns to `from`; from a point on another branch it follows that branch. A
+/// corrector that fails says nothing, so the answer is then yes.
+fn leads_back(
+    p: &mut dyn Problem,
+    from: &Point,
+    to: &Point,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, StopReason> {
+    let unknowns = |pt: &Point| -> Vec<f64> { pt.u.iter().copied().chain([pt.alpha]).collect() };
+    let (a, b) = (unknowns(from), unknowns(to));
+    let along: Vec<f64> = b.iter().zip(&a).map(|(b, a)| b - a).collect();
+    let h = dot(&from.tangent, &along);
+    let back: Vec<f64> = to.tangent.iter().map(|t| -t).collect();
+    let start = b.iter().zip(&back).map(|(x, t)| x + h * t).collect();
+    match correct(p, &b, &back, h, start, opts, cancel) {
+        Corrected::Done { x, .. } => {
+            let off: Vec<f64> = x.iter().zip(&a).map(|(x, a)| x - a).collect();
+            Ok(dot(&off, &off).sqrt() <= LEADS_BACK * h.abs())
+        }
+        Corrected::Failed => Ok(true),
+        Corrected::Stop(r) => Err(r),
+    }
+}
+
 /// Whether the sign change of `psi_BP` on the last step, between the last two of `points`,
 /// shows that the step went from one branch to another (`Problem::false_branch_point`):
 /// no branch point was located there, or the one in `found` is none.
@@ -577,9 +609,10 @@ fn broken_step(
     }
     // A step over a branch point onto the other branch keeps the sign of every test.
     let (from, to) = (&points[k - 1], &points[k]);
-    if !located
+    if found.is_empty()
         && dot(&from.tangent, &to.tangent) < TURN_COS
-        && p.jumped_branch(from, to, h, opts, cancel)
+        && !leads_back(p, from, to, opts, cancel)?
+        && p.branch_point_between(from, to, h, opts, cancel)
             .map_err(classify)?
     {
         return Ok(true);

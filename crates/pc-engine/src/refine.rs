@@ -809,11 +809,10 @@ pub(crate) fn branch_point_on(
     Ok(false)
 }
 
-/// Whether the step between `ends` went over a simple branch point onto the other branch
-/// there: the branch point system from the middle of the step converges within `reach` to
-/// an equilibrium, and the tangent at the end of the step is nearer the branch that the
-/// tangent at its start does not name. Only a cancel or a recursion cap error is an `Err`.
-pub(crate) fn jumped_branch(
+/// Whether a simple branch point lies by the step between `ends`: the branch point system
+/// from the middle of the step converges within `reach` to an equilibrium where two
+/// branches cross. Only a cancel or a recursion cap error is an `Err`.
+pub(crate) fn branch_point_between(
     model: &mut dyn ModelEval,
     params: &[f64],
     free: usize,
@@ -840,10 +839,7 @@ pub(crate) fn jumped_branch(
         _ => return Ok(false),
     };
     match branch_tangents(model, params, free, &bp.u, bp.alpha, &from.tangent) {
-        Ok((followed, other)) => {
-            let along = |t: &[f64]| dot(&to.tangent, t).abs();
-            Ok(along(&other) > along(&followed))
-        }
+        Ok(_) => Ok(true),
         Err(e) if e.is_call_limit() => Err(e),
         Err(_) => Ok(false),
     }

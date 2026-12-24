@@ -147,3 +147,28 @@ fn small_parameter_units_do_not_merge_the_fold() {
         }
     }
 }
+
+/// The pitchfork x' = k r x - x^3 with the parameter in other units.
+#[test]
+fn the_fold_of_a_pitchfork_is_its_branch_point_in_any_parameter_unit() {
+    for k in [1e3, 10.0, 0.1] {
+        let src = format!("par r=1\nx'={k:?}*r*x-x^3\ndone\n");
+        for hmax in [0.05, 0.1, 0.2] {
+            let mut map = SourceMap::new();
+            let top = map.add("t.ode", &src);
+            let l = load(top, &mut map, &mut MapLoader::new());
+            let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+            let r0 = 1.0 / k;
+            let o = Options {
+                bounds: (-r0, r0),
+                hmax,
+                direction: -1.0,
+                ..Options::default()
+            };
+            let setup = EpSetup::new(0, vec![r0], vec![1.0]);
+            let b =
+                continue_ep(m.as_mut(), &setup, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+            both_at(&b, &[0.0], 0.0, &format!("k {k} hmax {hmax}"));
+        }
+    }
+}
