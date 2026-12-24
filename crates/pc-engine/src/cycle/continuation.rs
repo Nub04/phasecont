@@ -257,8 +257,8 @@ fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) ->
                 })
             {
                 return EngineError::BadProblem(
-                    "the start orbit does not oscillate: all its points are the same, which \
-                     is an equilibrium and not a cycle; give an orbit of one period"
+                    "the start orbit does not oscillate: all its points are the same, so it \
+                     is no cycle; give an orbit of one period"
                         .into(),
                 );
             }
@@ -266,8 +266,8 @@ fn start_error(e: EngineError, start: &CycleStart, opts: &Options, jumps: u8) ->
         CycleStart::Hopf(h) => {
             if opts.h0 < FLAT * (1.0 + largest(&h.u0)) {
                 return EngineError::BadProblem(format!(
-                    "the first step H0 = {:e} is too small to leave the equilibrium, so the \
-                     first orbit is constant; raise H0",
+                    "the first step H0 = {:e} is too small: the first orbit cannot be told \
+                     apart from the equilibrium; raise H0",
                     opts.h0
                 ));
             }

@@ -187,8 +187,9 @@ pub(super) fn run_curve<P: Problem>(
             )));
         }
         Err(e @ (EngineError::Singular(_) | EngineError::NotFinite(_))) => {
-            // A curve that does not move in a2 at the start fails here as well.
-            let order = if hint == CURVE_HINT {
+            // A curve that does not move in a2 at the start fails here as well, with a
+            // singular matrix.
+            let order = if hint == CURVE_HINT && matches!(e, EngineError::Singular(_)) {
                 "; if the point is of this type, the curve may not move in the second free \
                  parameter there, so give the parameter of the branch the point is on as the \
                  first free parameter"
