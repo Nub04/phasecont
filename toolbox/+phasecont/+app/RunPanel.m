@@ -2251,9 +2251,13 @@ classdef RunPanel < handle
         function placeLabels(obj)
             % A label that would lie on an earlier one goes to another side
             % of its point (lower right, upper left, lower left), and then
-            % higher up. The sizes are estimated in pixels of the axes.
+            % higher up. A label that a curve crosses takes the side that
+            % the curves cross least. The sizes are estimated in pixels of
+            % the axes.
             labels = flipud(findobj(obj.Ui.Axes, "Tag", "pc-diagram-label"));
             [sx, sy] = obj.pixelScale();
+            curve = obj.curvePixels(sx, sy);
+            view = [obj.Ui.Axes.XLim * sx, obj.Ui.Axes.YLim * sy];
             placed = zeros(0, 4);
             for k = 1:numel(labels)
                 t = labels(k);
@@ -2265,7 +2269,9 @@ classdef RunPanel < handle
                 tries = [1 1 0; 1 -1 0; -1 1 0; -1 -1 0; ones(8, 2) (1:8).'];
                 seeded = ~isempty(obj.SeedAt) ...
                     && all(abs((at(1:2) - obj.SeedAt) .* [sx sy]) < 1);
-                for c = tries.'
+                pick = [];
+                for j = 1:size(tries, 1)
+                    c = tries(j, :).';
                     off = [at(3) * sx, at(4) * sy];
                     if (seeded || ~isequal(c, [1; 1; 0])) && sx ~= 1
                         % A moved label, and the label of the seed, stay
@@ -2278,9 +2284,22 @@ classdef RunPanel < handle
                         y0 - tall * (c(2) < 0), y0 + tall * (c(2) > 0)];
                     free = isempty(placed) || all(box(2) <= placed(:, 1) | box(1) >= placed(:, 2) ...
                         | box(4) <= placed(:, 3) | box(3) >= placed(:, 4));
-                    if free
+                    if ~free
+                        continue
+                    end
+                    crossed = nnz(curve(:, 1) > box(1) & curve(:, 1) < box(2) ...
+                        & curve(:, 2) > box(3) & curve(:, 2) < box(4));
+                    inside = box(1) >= view(1) && box(2) <= view(2) ...
+                        && box(3) >= view(3) && box(4) <= view(4);
+                    if isempty(pick) || (j <= 4 && inside && crossed < pick.Crossed)
+                        pick = struct("C", c, "X", x0, "Y", y0, "Box", box, "Crossed", crossed);
+                    end
+                    if pick.Crossed == 0 || j >= 4
                         break
                     end
+                end
+                if ~isempty(pick)
+                    [c, x0, y0, box] = deal(pick.C, pick.X, pick.Y, pick.Box);
                 end
                 placed(end+1, :) = box; %#ok<AGROW>
                 if seeded || ~isequal(c, [1; 1; 0])
@@ -2289,6 +2308,30 @@ classdef RunPanel < handle
                     t.HorizontalAlignment = sides((c(1) > 0) + 1);
                     t.VerticalAlignment = ends((c(2) > 0) + 1);
                     t.Position = [x0 / sx, y0 / sy, 0];
+                end
+            end
+        end
+
+        function points = curvePixels(obj, sx, sy)
+            % Points along the drawn curves in pixels, at most 3 apart; none
+            % while the size of the axes is not known.
+            points = zeros(0, 2);
+            if sx == 1 && sy == 1
+                return
+            end
+            for d = obj.Drawn
+                for y = [{d.Y}, {d.Lo}]
+                    if numel(d.X) < 2
+                        continue
+                    end
+                    p = [d.X(:) * sx, y{1}(:) * sy];
+                    d1 = diff(p);
+                    n = ceil(hypot(d1(:, 1), d1(:, 2)) / 3);
+                    n(~isfinite(n)) = 0;
+                    at = repelem((1:numel(n)).', n);
+                    last = cumsum(n);
+                    t = ((1:numel(at)).' - repelem(last - n, n)) ./ repelem(n, n);
+                    points = [points; p(at, :) + t .* d1(at, :)]; %#ok<AGROW>
                 end
             end
         end

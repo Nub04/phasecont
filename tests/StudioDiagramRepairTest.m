@@ -213,5 +213,57 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
                 sprintf("Point %d of the cycle branch: the start of a HOM run (give Free 2).", i));
             testCase.log(st.Status + " | exact radius gives " + said);
         end
+        function theLpcLabelIsClearOfTheCurve(testCase)
+            st = testCase.open(testCase.Fold);
+            st.Figure.Position = [10 10 1400 850];
+            st.applyLayout();
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("mu");
+            r.setBounds([-0.5 0.5]);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            [k, j] = testCase.newest(r, "H");
+            r.pickSpecial(k, j);
+            r.setType("LC");
+            r.setBounds([-0.5 0.5]);
+            r.setSteps(300);
+            r.start();
+            testCase.assertTrue(r.waitRun(90));
+            labels = findobj(st.Figure, "Tag", "pc-diagram-label");
+            label = labels(string(get(labels, "String")) == "LPC");
+            testCase.assertNumElements(label, 1);
+            ax = ancestor(label, "axes");
+            drawnow
+            pos = getpixelposition(ax);
+            sx = pos(3) / diff(ax.XLim);
+            sy = pos(4) / diff(ax.YLim);
+            at = label.Position(1:2) .* [sx sy];
+            wide = 26;
+            tall = 14;
+            if label.HorizontalAlignment == "left"
+                xs = [at(1), at(1) + wide];
+            else
+                xs = [at(1) - wide, at(1)];
+            end
+            if label.VerticalAlignment == "bottom"
+                ys = [at(2), at(2) + tall];
+            else
+                ys = [at(2) - tall, at(2)];
+            end
+            lines = findobj(ax, "-regexp", "Tag", "^pc-diagram-(un)?stable$");
+            inside = 0;
+            for h = lines.'
+                x = h.XData(:) * sx;
+                y = h.YData(:) * sy;
+                for i = 1:numel(x) - 1
+                    t = linspace(0, 1, 2 + ceil(hypot(x(i+1) - x(i), y(i+1) - y(i))));
+                    px = x(i) + t * (x(i+1) - x(i));
+                    py = y(i) + t * (y(i+1) - y(i));
+                    inside = inside + nnz(px > xs(1) & px < xs(2) & py > ys(1) & py < ys(2));
+                end
+            end
+            testCase.verifyEqual(inside, 0, "curve pixels inside the LPC label");
+        end
     end
 end
