@@ -1,0 +1,6 @@
+# The Hopf normal form at the time scale k: the period is 2 pi / k and the radius sqrt(mu).
+par mu=0.5, k=1e-6
+x'=k*(mu*x-y-x*(x^2+y^2))
+y'=k*(x+mu*y-y*(x^2+y^2))
+init x=0, y=0
+done

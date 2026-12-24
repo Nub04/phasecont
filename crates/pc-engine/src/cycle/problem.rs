@@ -185,6 +185,12 @@ pub(super) const MULTIPLIER_TOL: f64 = 0.1;
 /// FitzHugh-Nagumo canard it takes both signs up to 2e-8.
 pub(super) const LPC_FLOOR: f64 = 1e-6;
 
+/// c of the rounding floor of `periodic_orbit`: an update up to c eps |x_i| and a residual
+/// up to c eps sum_j |J_ij x_j| count as zero. On Lorenz cycles next to the Hopf point on
+/// meshes of 160 to 400 intervals, Newton's updates stop shrinking between 5e4 eps |x_i|
+/// and 3e6 eps |x_i|; this is 2^24, about 1.7e7.
+const NEWTON_FLOOR: f64 = (1_u32 << 24) as f64;
+
 /// `PointEvals::have` bit: F is stored for every collocation point.
 const HAVE_F: u8 = 1;
 /// `PointEvals::have` bit: F_u and F_p are stored for every collocation point.
@@ -950,6 +956,60 @@ impl<'a> CycleProblem<'a> {
         Ok(pc_ir::hostmath::exp(period * log))
     }
 
+    /// For each row of the residual at x, sum_j |J_ij x_j| without the alpha column: the
+    /// size of the terms whose rounding the row cannot go below.
+    fn row_scale(&mut self, x: &[f64]) -> Result<Vec<f64>, EngineError> {
+        let (n, m, ntst) = (self.model.n(), self.basis.m(), self.ntst);
+        let period = self.read_extras(x);
+        self.fill_evals(x, HAVE_F | HAVE_J)?;
+        let mut out = Vec::with_capacity(self.dim() - 1);
+        for j in 0..ntst {
+            let h = self.mesh[j + 1] - self.mesh[j];
+            let u = &x[j * m * n..(j * m + m + 1) * n];
+            for i in 0..m {
+                let at = (j * m + i) * n;
+                let f = &self.evals.f[at..at + n];
+                let a = &self.evals.jac_u[at * n..(at + n) * n];
+                for (c, fc) in f.iter().enumerate() {
+                    let mut s = (period * fc).abs();
+                    for l in 0..=m {
+                        let d = self.basis.derivative_at_node(i, l) / h;
+                        let v = period * self.basis.value_at_node(i, l);
+                        s += (d * u[l * n + c]).abs();
+                        for k in 0..n {
+                            s += (v * a[k * n + c] * u[l * n + k]).abs();
+                        }
+                    }
+                    out.push(s);
+                }
+            }
+        }
+        out.extend((0..n).map(|c| x[c].abs() + x[ntst * m * n + c].abs()));
+        let phase: f64 = self.phase.iter().zip(x).map(|(a, b)| (a * b).abs()).sum();
+        out.push(phase + self.phase0.abs());
+        Ok(out)
+    }
+
+    /// Whether the update `dx` that gave `x`, and the residual there, are at the rounding
+    /// floor, where the absolute tolerances of `opts` may be out of reach: a long period,
+    /// whose last place is above `tol_x`, or a system next to a Hopf point.
+    fn at_rounding_floor(
+        &mut self,
+        x: &[f64],
+        dx: &[f64],
+        opts: &Options,
+    ) -> Result<bool, EngineError> {
+        let floor = NEWTON_FLOOR * f64::EPSILON;
+        let small = |d: f64, tol: f64, size: f64| d.abs() <= tol.max(floor * size.abs());
+        if !dx.iter().zip(x).all(|(d, v)| small(*d, opts.tol_x, *v)) {
+            return Ok(false);
+        }
+        let mut f = vec![0.0; self.dim() - 1];
+        self.residual(x, &mut f)?;
+        let size = self.row_scale(x)?;
+        Ok(f.iter().zip(&size).all(|(r, s)| small(*r, opts.tol_f, *s)))
+    }
+
     /// Replaces the mesh, with `uref` on the new mesh as the reference of the phase
     /// condition.
     pub(crate) fn set_mesh(&mut self, mesh: Vec<f64>, uref: &[f64]) {
@@ -1221,14 +1281,15 @@ fn norm_inf(v: &[f64]) -> f64 {
 
 /// Newton's method on the collocation equations at the parameters of `setup`, for the
 /// orbit and the period, from `setup.profile` and `setup.period`. Uses the tolerances and
-/// the iteration cap of the corrector; gives `NewtonFailed` otherwise. The multipliers
-/// are the eigenvalues of the monodromy matrix at the solution.
+/// the iteration cap of the corrector. When every iteration has failed them, the last
+/// iterate is accepted if it is at the rounding floor (`NEWTON_FLOOR`); gives
+/// `NewtonFailed` otherwise. The multipliers are the eigenvalues of the monodromy matrix
+/// at the solution.
 pub fn periodic_orbit(
     model: &mut dyn ModelEval,
     setup: &CycleSetup,
     opts: &Options,
 ) -> Result<PeriodicOrbit, EngineError> {
-    let n = model.n();
     let mut p = CycleProblem::new(model, setup)?;
     let dim = p.dim();
     let mut x = setup.profile.clone();
@@ -1254,23 +1315,35 @@ pub fn periodic_orbit(
         p.residual(&x, &mut f)?;
         res = norm_inf(&f);
         if norm_inf(&dx) <= opts.tol_x && res <= opts.tol_f {
-            let mut multipliers = eigenvalues(&p.monodromy(&x)?, n)?;
-            let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
-            multipliers.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
-            x.truncate(dim - 1);
-            let period = x.pop().unwrap_or(f64::NAN);
-            return Ok(PeriodicOrbit {
-                u: x,
-                period,
-                mesh: p.mesh.clone(),
-                multipliers,
-                newton_iters: it,
-            });
+            return solution(p, x, it);
         }
+    }
+    if res.is_finite() && p.at_rounding_floor(&x, &dx, opts)? {
+        return solution(p, x, opts.max_newton);
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,
         residual: res,
+    })
+}
+
+/// The result of `periodic_orbit` at the solution `x`.
+fn solution(
+    mut p: CycleProblem<'_>,
+    mut x: Vec<f64>,
+    newton_iters: usize,
+) -> Result<PeriodicOrbit, EngineError> {
+    let mut multipliers = eigenvalues(&p.monodromy(&x)?, p.model.n())?;
+    let dist = |z: &(f64, f64)| (z.0 - 1.0).hypot(z.1);
+    multipliers.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
+    x.truncate(x.len() - 1);
+    let period = x.pop().unwrap_or(f64::NAN);
+    Ok(PeriodicOrbit {
+        u: x,
+        period,
+        mesh: p.mesh.clone(),
+        multipliers,
+        newton_iters,
     })
 }
 
