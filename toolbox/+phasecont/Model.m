@@ -596,7 +596,8 @@ classdef Model < handle
                 end
                 if ~isempty(pick)
                     e = entries(pick);
-                    text = sprintf("%s:%d:%d: %s", file, e.line, e.col, e.message);
+                    text = sprintf("%s:%d:%d: %s", file, e.line, e.col, ...
+                        phasecont.internal.diagnosticText(e));
                 end
                 if text == ""
                     text = file + ": " + string(msg);
@@ -655,7 +656,8 @@ classdef Model < handle
                         continue
                     end
                     phasecont.internal.displayWarning("phasecont:model:parseWarning", "%s", ...
-                        sprintf("%s:%d:%d: %s", file, e.line, e.col, e.message));
+                        sprintf("%s:%d:%d: %s", file, e.line, e.col, ...
+                        phasecont.internal.diagnosticText(e)));
                 end
             end
             if noteRecursive && obj.firstNotice("aotRecursive")

@@ -406,7 +406,10 @@ classdef ModelEditor < handle
                 if ~startsWith(string(err.identifier), "phasecont:")
                     rethrow(err);
                 end
-                [app.Diagnostics, hint] = app.addHint(app.nameBox(app.diagnose(err)));
+                [d, notes] = app.takeNotes(app.diagnose(err));
+                heads = string({d.Message});
+                [d, hint] = app.addHint(app.nameBox(d));
+                [app.Diagnostics, hint] = putNotes(d, hint, heads, notes);
                 app.showDiagnostics(hint);
                 n = numel(app.Diagnostics);
                 if isempty(app.Model)
@@ -601,6 +604,34 @@ classdef ModelEditor < handle
                         "Message", string(tok{3}), "Id", id);
                 end
                 d(end+1, 1) = one; %#ok<AGROW>
+            end
+        end
+
+        function [d, notes] = takeNotes(app, d)
+            % The notes of the engine, which follow "; note: " in a message,
+            % taken off each message, so that the hints read the message
+            % alone. NOTES holds one string per diagnostic, "" when none.
+            notes = strings(numel(d), 1);
+            at = app.Appended;
+            for k = 1:numel(d)
+                parts = split(d(k).Message, "; note: ");
+                if isscalar(parts)
+                    continue
+                end
+                d(k).Message = parts(1);
+                parts = parts(2:end);
+                % The line numbers of the Table tab are those of a text
+                % that the tab does not show, and so are those of the
+                % lines that the Equations tab adds.
+                for j = 1:numel(parts)
+                    line = str2double(regexp(parts(j), "(?<= \(line )\d+(?=\)$)", "match", "once"));
+                    added = app.Tab == "Equations" && line >= at(1) && line < at(1) + at(2) + at(3);
+                    if app.Tab == "Table" || added
+                        parts(j) = regexprep(parts(j), " \(line \d+\)$", "");
+                    end
+                    parts(j) = upper(extractBefore(parts(j), 2)) + extractAfter(parts(j), 1);
+                end
+                notes(k) = join(parts, ". ");
             end
         end
 
@@ -1522,6 +1553,21 @@ for name = reshape(declared, 1, [])
 end
 end
 
+function [d, hint] = putNotes(d, hint, heads, notes)
+% Each note after its message, ahead of the hint that followed it, and ahead
+% of the hint under the list.
+for k = find(notes.' ~= "")
+    if startsWith(d(k).Message, heads(k))
+        d(k).Message = heads(k) + ". " + notes(k) + extractAfter(d(k).Message, strlength(heads(k)));
+    else
+        d(k).Message = d(k).Message + ". " + notes(k);
+    end
+end
+if hint ~= "" && any(notes ~= "")
+    hint = join(unique(notes(notes ~= ""), "stable"), ". ") + ". " + hint;
+end
+end
+
 function d = warningsOf(m)
 % The warnings of the parser as diagnostics. They do not stop the model. A
 % delay model runs here, so the note that it needs the command line is left
@@ -1533,7 +1579,7 @@ for k = 1:numel(m.Diagnostics)
         continue
     end
     d(end+1, 1) = struct("Line", double(e.line), "Column", double(e.col), ...
-        "Message", "Warning: " + string(e.message), ...
+        "Message", "Warning: " + phasecont.internal.diagnosticText(e), ...
         "Id", "phasecont:model:parseWarning"); %#ok<AGROW>
 end
 end

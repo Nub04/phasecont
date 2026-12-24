@@ -419,7 +419,8 @@ for k = 1:numel(entries)
         firstError = e;
     end
     if n >= 28 && n <= 38
-        add("SCAN009", double(e.line), sprintf("%s: %s", code, string(e.message)));
+        add("SCAN009", double(e.line), sprintf("%s: %s", code, ...
+            phasecont.internal.diagnosticText(e)));
     end
 end
 engineKeys = ["dll_lib" "dll_fun" "logfile" "output" "backimage"];
@@ -458,7 +459,7 @@ if id == 0
         add("SCAN010", NaN, "the file is UTF-16 text; save it as UTF-8.");
     elseif ~isempty(firstError)
         add("SCAN010", double(firstError.line), sprintf("%s (%s)", ...
-            string(firstError.message), string(firstError.code)));
+            phasecont.internal.diagnosticText(firstError), string(firstError.code)));
     else
         add("SCAN010", NaN, refusal);
     end

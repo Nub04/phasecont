@@ -81,5 +81,55 @@ classdef IntegrationItemsTest < matlab.unittest.TestCase
                 testCase.Plane + "@ totaltime=40" + newline + "done" + newline), false);
             testCase.verifyEqual(p.T, 40);
         end
+
+        % ---- the notes of a diagnostic ----
+
+        function theErrorOfAModelGivesTheNote(testCase)
+            said = testCase.refusal("x'=-e*x" + newline + "done" + newline);
+            testCase.verifySubstring(said, ...
+                "`e` is not declared; note: for Euler's number write `exp(1)`");
+        end
+
+        function aNoteAboutAnotherLineNamesTheLine(testCase)
+            said = testCase.refusal("x'=-x" + newline + "x=1" + newline + "done" + newline);
+            testCase.verifySubstring(said, "note: `x` is first declared here (line 1)");
+        end
+
+        function theEditorShowsTheNote(testCase)
+            app = testCase.editor();
+            app.setEquations("x' = -e*x");
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, ...
+                "`e` is not declared. For Euler's number write `exp(1)`. ");
+            hint = findobj(app.Figure, "Tag", "pc-editor-hint");
+            testCase.verifySubstring(string(hint.Text), "exp(1)");
+        end
+
+        function theNoteKeepsTheHintOfTheEditor(testCase)
+            app = testCase.editor();
+            app.setEquations(["x' = -x"; "x = 1"]);
+            testCase.verifyFalse(app.check());
+            said = app.Diagnostics(1).Message;
+            testCase.verifySubstring(said, "`x` is first declared here (line 1)");
+            testCase.verifySubstring(said, "For an initial value write x(0) = 1.");
+            testCase.verifyFalse(contains(said, "note:"));
+        end
+
+        function theTableTabNamesNoLineOfTheHiddenText(testCase)
+            app = testCase.editor();
+            app.selectTab("Table");
+            app.setTable(States = table("x", "-x", 1, VariableNames = ["Name" "Rhs" "Init"]), ...
+                Params = table("x", 2, VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(app.check());
+            said = app.Diagnostics(1).Message;
+            testCase.verifySubstring(said, "declared here");
+            testCase.verifyFalse(contains(said, "(line "), said);
+        end
+
+        function theScanGivesTheNote(testCase)
+            R = phasecont.scanModel(Text = "x'=-e*x" + newline + "done" + newline);
+            row = R.Findings(R.Findings.Rule == "SCAN010", :);
+            testCase.verifySubstring(row.Message, "for Euler's number write `exp(1)`");
+        end
     end
 end
