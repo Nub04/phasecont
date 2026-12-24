@@ -591,16 +591,18 @@ fn within_rows(g: &[f64], jac: &[f64], z: &[f64], tol: f64) -> bool {
     })
 }
 
-/// Whether `u` is an equilibrium as far as a branch point asks: every |f_i| is at most `tol`
-/// or at the rounding floor of equation i, `FLOOR` times the larger of the size of its row of
-/// the column-major matrix `jac` and of sum_j |J_ij u_j|. `within_rows` allows `tol` times the
-/// size of the row, which beside a stiff coupling is more than what broke a branch point apart.
-fn at_equilibrium(f: &[f64], jac: &[f64], u: &[f64], tol: f64) -> bool {
+/// Whether x = (u, alpha) is an equilibrium as far as a branch point asks: every |f_i| is at
+/// most `tol` or at the rounding floor of equation i, `FLOOR` times the larger of the size of
+/// its row of the column-major matrix `jac` = [F_u F_alpha] and of sum_j |J_ij x_j|.
+/// `within_rows` allows `tol` times the size of the row, which beside a stiff coupling is more
+/// than what broke a branch point apart.
+fn at_equilibrium(f: &[f64], jac: &[f64], x: &[f64], tol: f64) -> bool {
     let n = f.len();
+    debug_assert_eq!(jac.len(), n * x.len());
     f.iter().enumerate().all(|(i, v)| {
         let entries = || jac.iter().skip(i).step_by(n);
         let row: f64 = entries().map(|a| a.abs()).sum();
-        let terms: f64 = entries().zip(u).map(|(a, u)| (a * u).abs()).sum();
+        let terms: f64 = entries().zip(x).map(|(a, x)| (a * x).abs()).sum();
         v.abs() <= tol.max(FLOOR * row.max(terms))
     })
 }
@@ -866,7 +868,7 @@ fn solve_special(
     let mut off = None;
     if sp.label == "BP" {
         let f = ctx.f(&u_new)?;
-        if !at_equilibrium(&f, &ctx.f_x(&u_new)?, &u_new, opts.tol_f) {
+        if !at_equilibrium(&f, &ctx.f_x(&u_new)?, &z[..n + 1], opts.tol_f) {
             off = Some(norm_inf(&f));
         }
     }
