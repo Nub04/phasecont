@@ -343,7 +343,22 @@ classdef LatexStudio < handle
             if app.Executable ~= ""
                 args = [args, {"Executable", app.Executable}];
             end
-            r = phasecont.latex.build(tex, args{:});
+            try
+                r = phasecont.latex.build(tex, args{:});
+            catch err
+                if err.identifier ~= "phasecont:latex:engineNotFound"
+                    rethrow(err);
+                end
+                % The text of the script function names an argument that
+                % the window does not have.
+                what = "Cannot run latexmk. Install TeX Live or MiKTeX, or start";
+                if app.Executable ~= ""
+                    what = "Cannot run """ + app.Executable + """. Start";
+                end
+                error("phasecont:latex:engineNotFound", "%s", what ...
+                    + " phasecont.app.LatexStudio(Executable = ""path of latexmk""). " ...
+                    + "Save still writes the .tex file.");
+            end
             clear idle
             app.Made = [app.Made, string(r.Folder)];
             if r.Ok

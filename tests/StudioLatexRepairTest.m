@@ -205,5 +205,15 @@ classdef StudioLatexRepairTest < matlab.unittest.TestCase
             st.exportLatexTo(file);
             testCase.verifyTrue(isfile(file));
         end
+        function theMessageWithoutTexSaysWhatToDoInTheWindow(testCase)
+            app = testCase.latex(Executable = "C:\nowhere\latexmk.exe");
+            app.setSource("x");
+            testCase.verifyError(@() app.compile(), "phasecont:latex:engineNotFound");
+            testCase.press(app, "Compile");
+            s = testCase.statusOf(app);
+            testCase.verifySubstring(s, "LatexStudio(Executable");
+            testCase.verifySubstring(s, "Save");
+            testCase.verifyFalse(contains(s, "pass Executable"), s);
+        end
     end
 end
