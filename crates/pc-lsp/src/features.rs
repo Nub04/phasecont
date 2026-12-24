@@ -2,7 +2,8 @@
 //! symbols, go to definition and code actions.
 //!
 //! All of them work on one [`Analysis`] and on the file of the request.
-//! Inside a function definition a name that is one of its parameters stands
+//! The name at a position is the one the lexer reads there, so a comment and
+//! the text after `done` have none. Inside a function definition a name that is one of its parameters stands
 //! for that parameter. Any other name is looked up in the declared symbols of
 //! the model first and then in the builtin table of `pc-ode`. A name that the model builds from an
 //! array template (`x1` from `x[1..3]`) is found, and its definition is the
@@ -17,7 +18,7 @@ use lsp_types::{
 };
 use pc_ode::builtins::{BUILTINS, Builtin, builtin};
 use pc_ode::options::{NAMES, NUMBERED};
-use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind};
+use pc_ode::{FileId, Ident, ModelKind, Span, StateKind, StmtKind, Symbol, SymbolKind, TokenKind};
 
 use crate::analysis::Analysis;
 use crate::convert::LineIndex;
@@ -45,14 +46,41 @@ pub fn word_at(text: &str, offset: usize) -> Option<(usize, usize)> {
     (start < end).then_some((start, end))
 }
 
-/// The text of `file` and the word at `pos` in it.
-fn word_in(a: &Analysis, file: FileId, pos: Position) -> Option<(&str, usize, usize)> {
+/// The text of `file` and the byte range of the name the reader reads at
+/// `pos`: the one the position is inside, or the one that ends there. A comment
+/// and the text after `done` hold none.
+fn name_at(a: &Analysis, file: FileId, pos: Position) -> Option<(&str, usize, usize)> {
     if file.0 as usize >= a.map.file_count() {
         return None;
     }
     let text = a.map.text(file);
     let offset = LineIndex::new(text).offset(pos);
-    let (start, end) = word_at(text, offset)?;
+    let (tokens, _) = pc_ode::lex(file, text);
+    let after = tokens.partition_point(|t| t.span.start() <= offset);
+    // Two names never touch, so at most one of the last two tokens is one.
+    let at = (after.saturating_sub(2)..after)
+        .rev()
+        .find(|&i| tokens[i].kind == TokenKind::Name && offset <= tokens[i].span.end())?;
+    let (start, end) = (tokens[at].span.start(), tokens[at].span.end());
+    // A line that starts with `"` is a comment whose words are still tokens.
+    let first = tokens[..at]
+        .iter()
+        .rposition(|t| t.kind == TokenKind::Newline)
+        .map_or(0, |i| i + 1);
+    if text[tokens[first].span.start()..].starts_with('"') {
+        return None;
+    }
+    // `done` ends the file, so nothing after it is read. An included file's
+    // own `done` is not kept.
+    let done = a
+        .loaded
+        .expanded
+        .statements
+        .iter()
+        .rfind(|s| s.kind == StmtKind::Done && s.span.file == file);
+    if done.is_some_and(|s| start >= s.span.end()) {
+        return None;
+    }
     Some((text, start, end))
 }
 
@@ -171,7 +199,7 @@ fn span_range(a: &Analysis, span: Span) -> Option<Range> {
 /// Hover text for the name at `pos`: what a declared name is, or the
 /// signature of a builtin.
 pub fn hover(a: &Analysis, file: FileId, pos: Position) -> Option<Hover> {
-    let (text, start, end) = word_in(a, file, pos)?;
+    let (text, start, end) = name_at(a, file, pos)?;
     let word = &text[start..end];
     let value = if let Some((function, param)) = argument_of(a, file, word, start) {
         if param.key() == word.to_ascii_lowercase() {
@@ -283,7 +311,7 @@ pub fn definition(
     pos: Position,
     uri_of: &mut dyn FnMut(&str) -> Option<Uri>,
 ) -> Option<Location> {
-    let (text, start, end) = word_in(a, file, pos)?;
+    let (text, start, end) = name_at(a, file, pos)?;
     let word = &text[start..end];
     let target = match argument_of(a, file, word, start) {
         Some((_, param)) => param.span,
