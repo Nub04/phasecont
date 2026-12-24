@@ -1191,6 +1191,17 @@ impl Run {
         Run { shared, handle }
     }
 
+    /// Why the worker thread could not be started, for the caller of [`Run::start`] to
+    /// report as its own failure; `None` when it runs. Ask before [`Run::wait`].
+    pub fn spawn_error(&self) -> Option<String> {
+        match &self.shared.lock().state {
+            RunState::Failed(EngineError::BadProblem(why)) if self.handle.is_none() => {
+                Some(why.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// A snapshot of the run. Does not block on the worker.
     pub fn poll(&self) -> Status {
         // Read the finished flag first: the worker sets the state before it ends, so a
@@ -2152,5 +2163,34 @@ mod tests {
         let opts = Options::default();
         let _ = follow_at(&shared, m.as_mut(), false, 1, &kind, &setup, &opts, 0);
         assert!(shared.lock().pending.is_empty());
+    }
+
+    /// A thread that cannot be started leaves a run without a worker, and that is no fault of
+    /// the problem. A run that failed on its own has been waited for.
+    #[test]
+    fn a_run_without_a_worker_reports_why() {
+        let run = |state| Run {
+            shared: Arc::new(Shared {
+                inner: Mutex::new(Inner {
+                    branches: Vec::new(),
+                    state,
+                    iterates: Vec::new(),
+                    rows: Vec::new(),
+                    pending: Vec::new(),
+                }),
+                cancel: AtomicBool::new(false),
+            }),
+            handle: None,
+        };
+        let failed = EngineError::BadProblem("cannot spawn worker: no memory".into());
+        assert_eq!(
+            run(RunState::Failed(failed)).spawn_error().as_deref(),
+            Some("cannot spawn worker: no memory")
+        );
+        assert_eq!(run(RunState::Running).spawn_error(), None);
+        assert_eq!(run(RunState::Done).spawn_error(), None);
+        let mut live = Run::spawn(|_| RunState::Done);
+        assert_eq!(live.spawn_error(), None);
+        live.wait();
     }
 }

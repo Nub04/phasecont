@@ -374,6 +374,10 @@ pub unsafe extern "C" fn run_start(
         let naux = problem.n_aux;
         let spec = problem.into_spec(h.source(), evaluator);
         let run = Run::start(spec);
+        // A worker that cannot be started is no fault of the problem text.
+        if let Some(why) = run.spawn_error() {
+            return Err(Error::Internal(why));
+        }
         *out_run = registry::insert(RunHandle {
             run,
             kind,

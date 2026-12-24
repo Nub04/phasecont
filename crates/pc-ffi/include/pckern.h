@@ -141,7 +141,7 @@ typedef struct pc_api_v1_t {
    * branch (an LC run from a PD point, or an LPC, PD or NS curve): there u0
    * holds the orbit and the period, n (N m + 1) + 1 values, with N and m of
    * the start orbit. The run keeps its own copy of the model. *run is 0 unless
-   * set. */
+   * set. A worker thread that cannot be started is PC_ERR_INTERNAL. */
   int32_t (*run_start)(uint64_t model, const char *problem_json,
                        const double *u0, size_t nu, const double *p, size_t np,
                        uint64_t *run);
