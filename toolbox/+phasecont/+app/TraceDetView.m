@@ -142,6 +142,9 @@ classdef TraceDetView < handle
             % The names are also placed again for the present size.
             if obj.alive() && ~isempty(obj.Axes)
                 obj.draw();
+                % The words are drawn with a new range only, and take the
+                % color of the theme here.
+                obj.drawWords();
             end
         end
 

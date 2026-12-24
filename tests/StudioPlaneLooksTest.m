@@ -23,7 +23,7 @@ classdef StudioPlaneLooksTest < matlab.unittest.TestCase
         Sink4 = "x'=-x+y" + newline + "y'=-y" + newline + "z'=-2*z" + newline + "w'=-3*w" + newline + "done" + newline
         Saddle4 = "x'=x" + newline + "y'=-y" + newline + "z'=-2*z" + newline + "w'=-3*w" + newline + "done" + newline
         Line = "x'=x*(1-x-y)" + newline + "y'=y*(1-x-y)" + newline + "init x=0.3,y=0.2" + newline + "done" + newline
-        Axis = "x'=x" + newline + "y'=0" + newline + "init x=0.3,y=0.2" + newline + "done" + newline
+        Axis = "x'=x+y" + newline + "y'=x+y" + newline + "init x=0.3,y=0.2" + newline + "done" + newline
         Henon = "x(t+1)=1-1.4*x^2+y" + newline + "y(t+1)=0.3*x" + newline + ...
             "init x=0.1,y=0.1" + newline + "done" + newline
         Logistic = "par r=2.8" + newline + "x(t+1)=r*x*(1-x)" + newline + ...
