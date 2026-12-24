@@ -7,7 +7,7 @@ mod common;
 use common::load;
 use pc_import::{
     CapturedAsParams, FunctionInput, FunctionSource, ImportError, Imported, Kind, SourceKind,
-    from_function,
+    from_function, from_sbml,
 };
 
 fn import(text: &str, n: usize) -> Result<Imported, ImportError> {
@@ -348,4 +348,53 @@ fn min_and_max_of_whole_numbers_may_end_a_range() {
     assert_eq!(rhs(&t, &[2.0, 3.0]), [5.0, 5.0]);
     let t = two("for i = 1:min(x(1), 3)\nend\ndx = x;");
     assert!(import(&t, 2).is_err());
+}
+
+// ---- SBML: the id of a species reference in math -----------------------------------------------
+
+/// `2 A -> B` with the law `k*n1*A`, where `n1` is the id of the species reference of `A`.
+fn sref(level: u32, reference: &str, law: &str) -> String {
+    let (ns, version) = if level == 3 {
+        ("http://www.sbml.org/sbml/level3/version1/core", 1)
+    } else {
+        ("http://www.sbml.org/sbml/level2/version4", 4)
+    };
+    format!(
+        "<sbml xmlns=\"{ns}\" level=\"{level}\" version=\"{version}\"><model>\
+         <listOfCompartments><compartment id=\"C\" size=\"1\" constant=\"true\"/></listOfCompartments>\
+         <listOfSpecies>\
+         <species id=\"A\" compartment=\"C\" initialAmount=\"2\" hasOnlySubstanceUnits=\"true\"/>\
+         <species id=\"B\" compartment=\"C\" initialAmount=\"2\" hasOnlySubstanceUnits=\"true\"/>\
+         </listOfSpecies>\
+         <listOfParameters><parameter id=\"k\" value=\"1\" constant=\"true\"/></listOfParameters>\
+         <listOfReactions><reaction id=\"r\" reversible=\"false\">\
+         <listOfReactants><speciesReference species=\"A\" {reference}/></listOfReactants>\
+         <listOfProducts><speciesReference species=\"B\" stoichiometry=\"1\" constant=\"true\"/></listOfProducts>\
+         <kineticLaw><math xmlns=\"http://www.w3.org/1998/Math/MathML\">{law}</math></kineticLaw>\
+         </reaction></listOfReactions></model></sbml>"
+    )
+}
+
+const LAW: &str = "<apply><times/><ci>k</ci><ci>n1</ci><ci>A</ci></apply>";
+
+#[test]
+fn the_id_of_a_species_reference_is_its_stoichiometry() {
+    let text = sref(3, "id=\"n1\" stoichiometry=\"2\" constant=\"true\"", LAW);
+    let imp = from_sbml(text.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = load(&imp.ode);
+    // the rate is 1*2*A = 4 at A = 2; A loses 2 of it, B gains 1
+    assert_eq!(
+        m.f(&[2.0, 2.0], &[1.0, 1.0], 0.0),
+        [-8.0, 4.0],
+        "{}",
+        imp.ode
+    );
+}
+
+#[test]
+fn a_species_reference_id_of_level_2_has_no_value_in_math() {
+    let text = sref(2, "id=\"n1\" stoichiometry=\"2\"", LAW);
+    let e = from_sbml(text.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, Kind::Undeclared, "{e}");
+    assert!(e.message.contains("species reference"), "{e}");
 }
