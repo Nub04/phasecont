@@ -106,6 +106,33 @@ classdef ContinuationRepairsTest < matlab.unittest.TestCase
         end
 
 
+        % ---- Bounds, Type, MaxStep ----------------------------------------
+
+        function oneSidedBoundsAreAccepted(testCase)
+            m = testCase.brus();
+            a = phasecont.continuation(m, [1 1.5], Free = "b", Bounds = [-Inf 2.5]);
+            testCase.verifyEqual(a.Stop, "Bounds");
+            testCase.verifyEqual(a.Alpha(end), 2.5);
+            b = phasecont.continuation(m, [1 1.5], Free = "b", Direction = -1, ...
+                Bounds = [0.75 Inf]);
+            testCase.verifyEqual(b.Stop, "Bounds");
+            testCase.verifyEqual(b.Alpha(end), 0.75);
+            c = phasecont.continuation(m, [1 1.5], Free = "b", MaxSteps = 20, ...
+                Bounds = [-Inf Inf]);
+            d = phasecont.continuation(m, [1 1.5], Free = "b", MaxSteps = 20);
+            testCase.verifySame(c, d);
+            for bad = {[1 -Inf], [Inf Inf], [NaN 1], [-Inf -Inf]}
+                testCase.verifyError(@() phasecont.continuation(m, [1 1.5], ...
+                    Free = "b", Bounds = bad{1}), "phasecont:model:badOption");
+            end
+        end
+
+        function aTypeInLowerCaseIsAccepted(testCase)
+            m = testCase.fold();
+            br = phasecont.continuation(m, -1, Free = "a", Bounds = [-5 1], ...
+                Type = "ep");
+            testCase.verifyEqual(br.Type, "EP");
+        end
 
     end
 end

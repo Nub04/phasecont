@@ -208,7 +208,8 @@ function br = continuation(m, start, options)
 %                larger value of the second name in Free. A cycle branch of
 %                an ODE from an H or PD point goes one way only, and -1
 %                gets a warning there.
-%     Bounds     [lo hi], finite, the run stops outside them; on a curve
+%     Bounds     [lo hi], the run stops outside them; one side may be -Inf
+%                or Inf, which leaves it open; on a curve
 %                they bound the second free parameter
 %     H0 Hmin Hmax   first, smallest and largest step length
 %     TolX TolF  Newton tolerances on the step and the residual
@@ -277,7 +278,7 @@ function br = continuation(m, start, options)
 %
 %   START may be a point or branch of M, or of a model with the same text
 %   and parameter names, as one that was built or loaded again. A
-%   Trajectory must be of M itself.
+%   Trajectory must be of M itself. Type may be written in lower case.
 %
 %   If START is a special point (any label except "EP"), the run does not
 %   report that point again at its first step.
@@ -350,7 +351,7 @@ if ~isempty(m.Only)
         "The only list of the model applies to simulate; continuation ignores it.");
 end
 
-type = string(options.Type);
+type = upper(string(options.Type));
 if ~isscalar(type) || ~ismember(type, ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
     error("phasecont:model:badOption", ...
         "Type must be ""EP"", ""LP"", ""H"", ""LC"", ""LPC"", ""PD"", ""NS"" or ""HOM"".");
@@ -616,12 +617,18 @@ if ~isempty(options.Direction)
 end
 if ~isempty(options.Bounds)
     b = options.Bounds;
-    if ~(isnumeric(b) && isreal(b) && numel(b) == 2 && all(isfinite(b)) ...
+    if ~(isnumeric(b) && isreal(b) && numel(b) == 2 && ~any(isnan(b)) ...
             && b(1) < b(2))
         error("phasecont:model:badOption", ...
-            "Bounds must be [lo hi] with finite values and lo < hi.");
+            "Bounds must be [lo hi] with lo < hi. One side may be -Inf or " + ...
+            "Inf, which leaves that side open.");
     end
-    parts(end+1) = """bounds"":[" + num2json(b(1)) + "," + num2json(b(2)) + "]";
+    b = double(b);
+    if any(isfinite(b))
+        % The engine takes two numbers; 1e308 stands for an open side.
+        b = max(min(b, 1e308), -1e308);
+        parts(end+1) = """bounds"":[" + num2json(b(1)) + "," + num2json(b(2)) + "]";
+    end
 end
 if type == "EP" && isDelay
     if isa(options.Detect, "missing")
