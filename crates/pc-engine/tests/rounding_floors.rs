@@ -642,6 +642,52 @@ fn a_multiplier_that_sits_gives_no_label_and_one_that_crosses_slowly_does() {
     }
 }
 
+/// Two decoupled rotations with radial damping, at a double Neimark-Sacker point for
+/// `a = b = 0`.
+const TWO_PAIRS: &str = "par a=0, b=0, s=1\npp=p/s\nqq=q/s\nrr=m/s\ntt=o/s\n\
+    g1=1+a-(pp^2+qq^2)\ng3=1+b-(rr^2+tt^2)\n\
+    p(t+1)=s*g1*(cos(1)*pp-sin(1)*qq)\nq(t+1)=s*g1*(sin(1)*pp+cos(1)*qq)\n\
+    m(t+1)=s*g3*(cos(2)*rr-sin(2)*tt)\no(t+1)=s*g3*(sin(2)*rr+cos(2)*tt)\ndone\n";
+
+#[test]
+fn an_ns_curve_that_starts_on_two_pairs_says_so() {
+    for ev in &BOTH {
+        for s in SIZES {
+            for (a, b, both) in [(0.0, 0.0, true), (0.0, 0.1, false), (0.1, 0.0, false)] {
+                let what = format!("{ev:?} s = {s} a = {a} b = {b}");
+                let setup = CurveSetup::new([0, 1], vec![a, b, s], vec![0.0; 4]);
+                let opts = options((-0.3, 0.3), 0.05, 20);
+                let runs = both_directions(Curve::MapNs, TWO_PAIRS, ev, &setup, &opts);
+                for run in &runs {
+                    let w: Vec<&String> = run
+                        .warnings
+                        .iter()
+                        .filter(|w| w.contains("two complex pairs"))
+                        .collect();
+                    if both {
+                        assert_eq!(w.len(), 1, "{what}: {:?}", run.warnings);
+                        let kappa = run.points[0].u[5];
+                        let followed = if (kappa - 1f64.cos()).abs() < 1e-6 {
+                            1
+                        } else {
+                            2
+                        };
+                        let other = 3 - followed;
+                        assert!(
+                            w[0].contains(&format!("{followed} rad"))
+                                && w[0].contains(&format!("{other} rad")),
+                            "{what}: {}",
+                            w[0]
+                        );
+                    } else {
+                        assert!(w.is_empty(), "{what}: {w:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_ns_point_at_the_start_of_a_run_has_the_coefficient_of_its_own_pair() {
     // The pair (1+a) e^(1.1 i) is on the circle at the start a = 0, beside 0.95 e^(1.6 i).

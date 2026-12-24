@@ -448,6 +448,34 @@ impl Problem for MapLpPdProblem<'_> {
     }
 }
 
+/// The warning for an NS start where a second complex pair of `eigs` is on the unit circle
+/// beside the pair of `taken`, both within `START_RESIDUAL_MAX`: two NS curves pass there,
+/// and rounding decides which one the run follows.
+fn second_pair_warning(eigs: &[(f64, f64)], taken: (f64, f64)) -> Option<String> {
+    let on_circle = |m: (f64, f64)| (m.0 * m.0 + m.1 * m.1 - 1.0).abs() <= START_RESIDUAL_MAX;
+    // The angle with 6 decimals, so that 1 reads as 1.
+    let angle = |m: (f64, f64)| (m.1.abs().atan2(m.0) * 1e6).round() / 1e6;
+    if !on_circle(taken) {
+        return None;
+    }
+    // The pair of `taken` is the one with the same real part and modulus of the imaginary part.
+    let same = |m: (f64, f64)| {
+        (m.0 - taken.0).abs() <= START_RESIDUAL_MAX
+            && (m.1.abs() - taken.1.abs()).abs() <= START_RESIDUAL_MAX
+    };
+    let other = eigs
+        .iter()
+        .copied()
+        .find(|&m| m.1 > 0.0 && on_circle(m) && !same(m))?;
+    let (first, second) = (angle(taken), angle(other));
+    Some(format!(
+        "the start has two complex pairs of multipliers on the unit circle, at the angles \
+         {first} rad and {second} rad: this curve follows the pair at {first} rad. To follow \
+         the other one, change a parameter a little, so that its pair is nearer to the circle \
+         than this one"
+    ))
+}
+
 /// The noise rule for LPNS, PDNS and NSNS (test `i`) of an NS curve: see `held`.
 fn ns_curve_held(i: usize, a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
     // The factors over all multipliers. The critical pair of the curve adds only factors
@@ -477,6 +505,8 @@ pub struct MapNsProblem<'a> {
     w_b: Vec<f64>,
     /// The starting unknown `(u, a1, kappa, a2)`.
     x0: Vec<f64>,
+    /// The warning for a start with a second pair of multipliers on the unit circle.
+    start_warning: Option<String>,
 }
 
 impl<'a> MapNsProblem<'a> {
@@ -507,13 +537,20 @@ impl<'a> MapNsProblem<'a> {
             ));
         };
         let kappa = eigs[i].0;
+        let start_warning = second_pair_warning(&eigs, eigs[i]);
         let mm = ns_matrix(&a, n, kappa);
         let v_b = null_right(&mm, n, n, 2)?.concat();
         let w_b = null_left(&mm, n, n, 2)?.concat();
         let mut x0 = s[..n + 1].to_vec();
         x0.push(kappa);
         x0.push(s[n + 1]);
-        Ok(MapNsProblem { m, v_b, w_b, x0 })
+        Ok(MapNsProblem {
+            m,
+            v_b,
+            w_b,
+            x0,
+            start_warning,
+        })
     }
 
     /// The starting unknown `(u, a1, kappa, a2)`.
@@ -820,7 +857,9 @@ pub fn continue_map_ns_curve(
     }
     let mut problem = MapNsProblem::new(model, setup)?;
     let x = problem.start().to_vec();
-    follow(&mut problem, x, "NS", opts, cancel, on_point)
+    let mut branch = follow(&mut problem, x, "NS", opts, cancel, on_point)?;
+    branch.warnings.extend(problem.start_warning.take());
+    Ok(branch)
 }
 
 #[cfg(test)]
