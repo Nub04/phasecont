@@ -86,9 +86,14 @@ classdef RunPanel < handle
     %   is not a start: the run that made the branch is loaded and repeated
     %   with the Switch. A point of a cycle branch offers HOM.
     %   The codim-2 labels of a curve start nothing.
-    %   A dotted line marks the present value of the parameter on the x axis
+    %   A dotted line marks the present value of the parameter on the x axis,
+    %   a marker the present values of both parameters in a parameter plane
     %   (Tag pc-diagram-now). The button Diagram of a slider row under the
-    %   plane runs both directions of an equilibrium branch here.
+    %   plane runs both directions of an equilibrium branch here, with at
+    %   most 5000 steps when Steps is empty; a second press for the same
+    %   parameter replaces the branches of the last one when nothing was
+    %   started from them and none is in a saved session. The button Clear
+    %   asks when a branch is not saved; clearDiagram does not ask.
     %
     % The seed and a change of the parameters
     %   When a parameter of the plane changes (table, box, slider, case,
@@ -1680,6 +1685,14 @@ classdef RunPanel < handle
             end
         end
 
+        function askClear(obj)
+            % The Clear button: it asks when a branch is in no session file.
+            if obj.Studio.mayDiscard("The diagram has branches that are not in a saved session. " ...
+                    + "Clear the diagram and discard them?") && isvalid(obj)
+                obj.clearDiagram();
+            end
+        end
+
         function showWarnings(obj)
             % The button Warnings: every warning of the branches in the
             % diagram, in a window of its own.
@@ -2018,7 +2031,7 @@ classdef RunPanel < handle
             ui.YBox.Items = names;
             ui.YBox.Value = names{1};
             ui.YBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.setYAxis(string(s.Value)));
-            ui.Clear.ButtonPushedFcn = @(~, ~) obj.guard(@() obj.clearDiagram());
+            ui.Clear.ButtonPushedFcn = @(~, ~) obj.guard(@() obj.askClear());
             ui.ViewBox.ValueChangedFcn = @(s, ~) obj.guard(@() obj.chooseView(string(s.Value)));
             ui.Hint.Text = 'Click a point';
             ui.Hint.Tooltip = 'Click a point to move the plane there.';

@@ -394,6 +394,30 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k));
         end
 
+        % ---- questions ----
+
+        function theClearButtonAsksOverUnsavedBranches(testCase)
+            st = testCase.hopfDiagram("on");
+            asked = strings(0, 1);
+            st.Confirm = @answerNo;
+            testCase.press(st, "pc-diagram-clear");
+            testCase.verifyNumElements(st.Runner.Branches, 2);
+            testCase.assertNumElements(asked, 1);
+            testCase.verifySubstring(asked, "Clear the diagram");
+            st.Confirm = @(~, ~) true;
+            testCase.press(st, "pc-diagram-clear");
+            testCase.verifyEmpty(st.Runner.Branches);
+            testCase.diagram(st);
+            st.Confirm = @(~, ~) error("test:asked", "a script was asked");
+            st.Runner.clearDiagram();
+            testCase.verifyEmpty(st.Runner.Branches);
+
+            function tf = answerNo(~, message)
+                asked(end+1, 1) = string(message);
+                tf = false;
+            end
+        end
+
         % ---- faults of the second look ----
 
         function theBoxesOfABranchPointRunAreUsed(testCase)
