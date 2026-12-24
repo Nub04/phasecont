@@ -6,7 +6,7 @@
 
 use super::eval::{Frame, Interp, Sc, V, norm};
 use super::parse::{Bi, Ex};
-use crate::error::{Kind, Result};
+use crate::error::{ImportError, Kind, Result};
 use crate::expr::{Expr, Op};
 
 /// The translated names, for the message of an unknown function.
@@ -302,7 +302,7 @@ pub(super) fn call(
             for (p, q) in x.iter().zip(&y) {
                 terms.push(it.scalar_bin(f, at, Bi::Mul, p, q)?);
             }
-            Ok(vec![V::S(reduce(it, f, at, "sum", terms)?)])
+            Ok(vec![V::S(reduce(it, f, at, "dot", terms)?)])
         }
         "diff" | "cumsum" => {
             want(1, it, f)?;
@@ -454,12 +454,27 @@ fn reduce(it: &mut Interp<'_>, f: &Frame, at: usize, name: &str, e: Vec<Sc>) -> 
     let op = if name == "prod" { Bi::Mul } else { Bi::Add };
     let mut acc = first;
     for x in iter {
-        acc = it.scalar_bin(f, at, op, &acc, &x)?;
+        acc = it
+            .scalar_bin(f, at, op, &acc, &x)
+            .map_err(|e| too_deep(e, name, n))?;
     }
     if name == "mean" {
-        acc = it.scalar_bin(f, at, Bi::Div, &acc, &Sc::num(n as f64)?)?;
+        acc = it
+            .scalar_bin(f, at, Bi::Div, &acc, &Sc::num(n as f64)?)
+            .map_err(|e| too_deep(e, name, n))?;
     }
     Ok(acc)
+}
+
+/// Says which function built the formula that is too deep, and what to write instead.
+fn too_deep(mut e: ImportError, name: &str, n: usize) -> ImportError {
+    if e.kind == Kind::TooLarge && e.message.contains("nested too deeply") {
+        let verb = if name == "prod" { "multiplies" } else { "adds" };
+        e.message.push_str(&format!(
+            ": `{name}` {verb} its {n} terms in one formula; write a `for` loop that {verb} them one at a time"
+        ));
+    }
+    e
 }
 
 fn size_like(
