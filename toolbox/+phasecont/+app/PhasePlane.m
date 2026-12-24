@@ -1844,6 +1844,8 @@ classdef PhasePlane < handle
                 parts(end+1) = "give T, then click to start a run";
             elseif isMap
                 parts(end+1) = "click to iterate from a point";
+            elseif z > 0
+                parts(end+1) = sprintf("click to start a run on %s = %.4g", app.axisLabel(3), app.planeZ());
             else
                 parts(end+1) = "click to start a run";
             end

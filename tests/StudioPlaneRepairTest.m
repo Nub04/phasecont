@@ -646,5 +646,14 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
                 testCase.verifyEqual(key.Color, series(1).Color, name);
             end
         end
+
+        function theKeyOfThe3DViewSaysWhereAClickStarts(testCase)
+            [st, p] = testCase.open(testCase.Three);
+            p.setZAxis("z");
+            key = testCase.one(st, "pc-color-line");
+            testCase.verifySubstring(key.Text, "click to start a run on z = 0");
+            p.setSlice("z", 1.5);
+            testCase.verifySubstring(key.Text, "click to start a run on z = 1.5");
+        end
     end
 end
