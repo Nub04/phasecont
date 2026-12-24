@@ -112,6 +112,12 @@ classdef AotRecordTest < matlab.unittest.TestCase
             testCase.verifyRebuilt();
         end
 
+        function aReadOnlyDamagedLibraryIsBuiltAgain(testCase)
+            testCase.put(testCase.Lib, testCase.Good(1:min(end, 4096)));
+            java.io.File(char(testCase.Lib)).setWritable(false);
+            testCase.verifyRebuilt();
+        end
+
         function aFolderThatCannotBeEvictedKeepsItsRecord(testCase)
             % A loaded library cannot be deleted on Windows. The trim must
             % then leave the whole folder, or the next run finds a library
