@@ -188,18 +188,24 @@ f = [reshape(pagemtimes(z, L), n, []), u(:, end)];
 end
 
 function d = toCurve(p, f)
-% The largest distance of a point of P from the polyline F.
+% The largest distance of a point of P from the polyline F. The work arrays
+% have a row per point and a column per piece of F, so the points are taken
+% 256 at a time: all points of an orbit on 1000 intervals need 512 MB an array.
 a = f(:, 1:end-1);
 e = f(:, 2:end) - a;
 ee = sum(e.^2, 1);
-pa = 0;
-pe = 0;
-for c = 1:size(p, 1)
-    q = p(c, :).' - a(c, :);
-    pa = pa + q.^2;
-    pe = pe + q .* e(c, :);
+d = 0;
+for first = 1:256:size(p, 2)
+    pa = 0;
+    pe = 0;
+    for c = 1:size(p, 1)
+        q = p(c, first:min(first + 255, end)).' - a(c, :);
+        pa = pa + q.^2;
+        pe = pe + q .* e(c, :);
+    end
+    s = min(max(pe ./ ee, 0), 1);
+    s(:, ee == 0) = 0;
+    d = max(d, max(min(pa - 2*s.*pe + s.^2 .* ee, [], 2)));
 end
-s = min(max(pe ./ ee, 0), 1);
-s(:, ee == 0) = 0;
-d = sqrt(max(0, max(min(pa - 2*s.*pe + s.^2 .* ee, [], 2))));
+d = sqrt(d);
 end
