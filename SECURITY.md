@@ -73,8 +73,9 @@ handled as vulnerabilities, but a way around a stated mitigation is.
 5. **`.mat` files.** A `.mat` file from somebody else can run code in MATLAB
    when MATLAB loads it, with or without PhaseCont, so open only `.mat` files
    of people you trust. `.ode`, `.pcsession.json`, `.xml` and `.csv` files are
-   data. The Fit panel loads only numbers and tables from a version 7.3 `.mat`
-   file; a file of an older version is loaded whole.
+   data. From a version 7.3 `.mat` file the Fit panel loads only the variables
+   that the file marks as numbers or tables. A table can hold other objects,
+   which can still run code, and a file of an older version is loaded whole.
 
 ## MATLAB current folder
 
