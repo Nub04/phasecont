@@ -547,6 +547,11 @@ fn matvec(a: &[f64], n: usize, x: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// The largest cosine between the adjoint phi* and F = u0' at which the coefficient of a
+/// fold of cycles is computed. It is 0 at a fold, at most 3e-6 on the located folds of the
+/// tests and near 1 on a fold of a family with one period.
+const NOT_A_FOLD: f64 = 1e-2;
+
 /// `b` of a fold of cycles, from BLSK eq. 60 (SPEC §8a): with F = u0', phi1 the periodic
 /// solution of phi1' - A phi1 = -F with int <phi1, F> = 0, and phi* the periodic solution
 /// of phi*' = -A^T phi* with int <phi*, phi1> = 1, b = 1/2 int <phi*, B(phi1, phi1) -
@@ -575,6 +580,19 @@ fn lpc(
         },
     )?;
     let ps_nodes = g.at_nodes(n, &ps);
+    // phi1 exists only where <phi*, F> = 0. That fails where the two multipliers at 1 have
+    // two eigenfunctions, as where all orbits nearby have the same period: the solve below
+    // is then singular to rounding, and b would be rounding noise divided by rounding noise.
+    let inner = |a: &[Vec<f64>], b: &[Vec<f64>]| {
+        let at_nodes: Vec<f64> = a.iter().zip(b).map(|(a, b)| dot(a, b)).collect();
+        g.integrate(&at_nodes)
+    };
+    let norms = (inner(&ps_nodes, &ps_nodes) * inner(&orb.f, &orb.f)).sqrt();
+    if inner(&ps_nodes, &orb.f).abs() > NOT_A_FOLD * norms {
+        return Err(EngineError::Singular(
+            "the fold is degenerate, as where all orbits nearby have the same period".into(),
+        ));
+    }
     let neg_f: Vec<Vec<f64>> = orb
         .f
         .iter()
