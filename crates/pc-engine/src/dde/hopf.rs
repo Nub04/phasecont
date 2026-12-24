@@ -52,7 +52,8 @@ use super::roots::{CharRoot, LinearDde, RootOptions, RootSet, SHIFT, characteris
 use super::zerohopf::zero_hopf;
 use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
-use crate::error::{EngineError, keep_call_limit};
+use crate::ep::rounding_warning;
+use crate::error::{EngineError, keep_call_limit, missing_reason};
 use crate::model::DdeModel;
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -307,6 +308,20 @@ struct HopfProblem<'a> {
     last: Option<(Vec<u64>, LinearDde, Vec<f64>)>,
 }
 
+/// The entries of a point `(x, a, b, a1, kappa)` with `n` states that are neither a state nor a
+/// parameter, counted from its end.
+fn not_values(n: usize) -> Vec<usize> {
+    // kappa, then past a1 the entries of a and b.
+    std::iter::once(0).chain(2..2 * n + 2).collect()
+}
+
+/// The difference step of a column of a delay time `tau > 0`, from the step `h` of any other
+/// column. It is `h` itself wherever `tau - h` stays positive, so that a curve that runs
+/// keeps every bit.
+fn delay_step(tau: f64, h: f64) -> f64 {
+    if h < tau { h } else { 0.5 * tau }
+}
+
 impl HopfProblem<'_> {
     /// The declared parameters with the two free values set.
     fn declared(&self, a1: f64, a2: f64) -> Vec<f64> {
@@ -314,6 +329,21 @@ impl HopfProblem<'_> {
         p[self.free[0]] = a1;
         p[self.free[1]] = a2;
         p
+    }
+
+    /// Whether unknown `j` is a free parameter that is a delay time.
+    fn is_delay_column(&self, j: usize) -> bool {
+        let free = if j == 3 * self.n {
+            self.free[0]
+        } else if j == 3 * self.n + 2 {
+            self.free[1]
+        } else {
+            return false;
+        };
+        self.m
+            .delays
+            .iter()
+            .any(|s| matches!(s.time, DelayTime::Param(p) if p == free))
     }
 
     /// The linearization at `x` with the free parameters taken from `x`.
@@ -519,7 +549,10 @@ impl Problem for HopfProblem<'_> {
         let mut fp = vec![0.0; rows];
         let mut fm = vec![0.0; rows];
         for j in 0..cols {
-            let h = 1e-6 * (1.0 + x[j].abs());
+            let mut h = 1e-6 * (1.0 + x[j].abs());
+            if x[j] > 0.0 && self.is_delay_column(j) {
+                h = delay_step(x[j], h);
+            }
             xp[j] = x[j] + h;
             self.residual(&xp, &mut fp)?;
             xp[j] = x[j] - h;
@@ -773,6 +806,9 @@ fn run_hopf(
     let mut res = f64::INFINITY;
     let mut converged = false;
     for _ in 0..opts.max_newton {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EngineError::Cancelled);
+        }
         prob.residual(&x, &mut f)?;
         prob.jacobian(&x, &mut jac)?;
         let lu = Lu::new(&jac[..ns * ns], ns)?;
@@ -806,7 +842,7 @@ fn run_hopf(
             *t = -*t;
         }
     }
-    let branch = run_branch(
+    let mut branch = run_branch(
         &mut prob,
         &x,
         Some(&tangent),
@@ -815,6 +851,13 @@ fn run_hopf(
         cancel,
         &mut |_| {},
     )?;
+    rounding_warning(
+        &mut branch,
+        &setup.params,
+        &setup.free,
+        &not_values(n),
+        opts,
+    );
     let hh_on = extras.hh.is_some();
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
@@ -992,16 +1035,66 @@ pub fn special_coefficients(
 /// The warning of a branch for a special that `special_coefficients` refused.
 pub fn coefficient_warning(special: &DdeHopfSpecial, error: &EngineError) -> String {
     format!(
-        "coefficients: the {} special at index {} has none: {error}",
-        special.label, special.index
+        "coefficients: the {} special at index {} has none: {}",
+        special.label,
+        special.index,
+        missing_reason(error)
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branch::Branch;
     use crate::model::{Evaluator, build_dde};
     use pc_ode::{MapLoader, SourceMap, load};
+
+    /// The eigenvector of a point has no fixed size: it grows where the vector of the
+    /// normalization is nearly orthogonal to it. The rounding warning does not count it.
+    #[test]
+    fn a_large_eigenvector_is_not_a_large_state() {
+        let n = 2;
+        let mut u = vec![1.0; n];
+        u.extend(vec![1e7; 2 * n]);
+        u.extend([1.0, 1e7]);
+        let point = Point {
+            u,
+            alpha: 1.0,
+            tangent: Vec::new(),
+            eigenvalues: Vec::new(),
+            tests: [0.0; 3],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let mut branch = Branch {
+            points: vec![point.clone(), point],
+            specials: Vec::new(),
+            stop: StopReason::StepTooSmall,
+            warnings: Vec::new(),
+        };
+        let opts = Options::default();
+        rounding_warning(&mut branch, &[1.0, 1.0], &[0, 1], &not_values(n), &opts);
+        assert!(branch.warnings.is_empty(), "{:?}", branch.warnings);
+        branch.points[1].u[0] = 1e7;
+        rounding_warning(&mut branch, &[1.0, 1.0], &[0, 1], &not_values(n), &opts);
+        assert_eq!(branch.warnings.len(), 1);
+    }
+
+    /// A delay time above the common step keeps that step, so a curve that runs keeps its
+    /// bits; at or below it the step is half the delay, so both sides stay positive.
+    #[test]
+    fn the_delay_step_changes_only_where_the_delay_would_not_stay_positive() {
+        for tau in [1.0, 1e-3, 1.9e-6, 1.5e-6, 1.1e-6] {
+            let h = 1e-6 * (1.0 + tau);
+            assert_eq!(delay_step(tau, h).to_bits(), h.to_bits(), "tau = {tau}");
+        }
+        for tau in [1e-6, 3e-7, 1e-12] {
+            let h = 1e-6 * (1.0 + tau);
+            assert_eq!(delay_step(tau, h), 0.5 * tau, "tau = {tau}");
+        }
+    }
 
     fn model(src: &str) -> DdeModel {
         let mut map = SourceMap::new();

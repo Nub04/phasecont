@@ -1647,7 +1647,11 @@ pub fn parse_options(v: &Value) -> Result<Options, String> {
             "tol_x" => o.tol_x = positive(val, &path)?,
             "tol_f" => o.tol_f = positive(val, &path)?,
             "max_steps" => o.max_steps = count(val, &path)?,
-            "max_newton" => o.max_newton = count(val, &path)?,
+            "max_newton" => {
+                o.max_newton = count(val, &path)?;
+                // A caller that sets the cap sets it for the start solve too.
+                o.start_newton = Some(o.max_newton);
+            }
             "mesh_adapt" => {
                 o.mesh_adapt = val
                     .as_u64()

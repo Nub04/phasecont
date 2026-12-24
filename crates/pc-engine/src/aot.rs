@@ -9,9 +9,10 @@ use crate::error::EngineError;
 use crate::model::{ModelEval, check_cols, check_finite, copy_cols, lengths};
 use libloading::Library;
 use pc_ir::math::{MATH, MathTable};
-use pc_ir::{EntryKind, Slot};
+use pc_ir::{EntryKind, IrModel, Slot};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 type PlainFn = unsafe extern "C" fn(*const f64, *const f64, *mut f64);
 type DirFn = unsafe extern "C" fn(*const f64, *const f64, *const f64, *mut f64);
@@ -90,6 +91,9 @@ pub struct AotEval {
     n_p: usize,
     n_aux: usize,
     fns: HashMap<EntryKind, RawFn>,
+    /// The lowered model the library was emitted from, for `jumps`; `None` when the caller
+    /// opened the library by itself.
+    pub(crate) ir: Option<Arc<IrModel>>,
     /// Declared last so that it drops last; every `RawFn` points into this library.
     lib: Library,
 }
@@ -194,6 +198,7 @@ impl AotEval {
             init(&MATH);
         }
         let mut ev = AotEval {
+            ir: None,
             n,
             n_p,
             n_aux,
@@ -287,6 +292,12 @@ impl AotEval {
 impl ModelEval for AotEval {
     fn n(&self) -> usize {
         self.n
+    }
+
+    fn jumps(&self, free: &[usize]) -> u8 {
+        self.ir
+            .as_ref()
+            .map_or(0, |ir| crate::jumps::scan(ir, free))
     }
 
     fn n_p(&self) -> usize {

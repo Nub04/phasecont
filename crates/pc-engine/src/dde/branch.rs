@@ -10,9 +10,11 @@ use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
 use super::roots::{CharRoot, RootOptions, RootSet};
 use crate::branch::{Options, StopReason};
-use crate::ep::{EpProblem, EpSetup, equilibrium as ep_equilibrium};
+use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
-use crate::model::DdeModel;
+use crate::jumps;
+use crate::lost::{self, Count, Spectrum};
+use crate::model::{DdeModel, ModelEval};
 use crate::palc::{Corrected, correct, run_branch};
 use pc_ir::DelayTime;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +134,12 @@ fn bisect_crossings(
 /// Roots with `Re > 0`.
 fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
+}
+
+/// The roots on each side of the imaginary axis, and those too close to say.
+fn side_count(set: &RootSet) -> Option<Count> {
+    let roots: Vec<(f64, f64)> = set.roots.iter().map(|r| (r.re, r.im)).collect();
+    lost::count(Spectrum::Roots, &roots)
 }
 
 /// The root with the smallest positive real part.
@@ -260,7 +268,7 @@ pub fn continue_equilibrium(
     opts.detect_h = false;
 
     // The start: Newton on G at the starting value of alpha.
-    let u0 = ep_equilibrium(&mut Collapsed { m: &mut *model }, setup, &opts)?;
+    let u0 = start_equilibrium(&mut Collapsed { m: &mut *model }, setup, &opts, cancel)?;
     let mut start = setup.clone();
     start.u0 = u0.clone();
     let mut x0 = u0;
@@ -278,7 +286,7 @@ pub fn continue_equilibrium(
     // Counting the first point here reports a bad `n` before the run starts.
     let first = ctx.roots_at(&x0, "point 0")?;
 
-    let branch = {
+    let mut branch = {
         let mut c = Collapsed { m: &mut *ctx.m };
         let mut problem = EpProblem::new(&mut c, &start)?;
         run_branch(&mut problem, &x0, None, &opts, false, cancel, &mut |_| {})?
@@ -288,6 +296,9 @@ pub fn continue_equilibrium(
     if branch.stop == StopReason::Cancelled {
         return Err(EngineError::Cancelled);
     }
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[], &opts);
+    let mask = Collapsed { m: &mut *ctx.m }.jumps(&[setup.free]);
+    jumps::warn_branch(&mut branch, mask, false);
     let mut warnings = branch.warnings.clone();
 
     let states: Vec<Vec<f64>> = branch
@@ -300,11 +311,17 @@ pub fn continue_equilibrium(
         })
         .collect();
     let mut counts = Vec::with_capacity(states.len());
+    let mut sides = Vec::with_capacity(states.len());
     counts.push(count(&first));
+    sides.push(side_count(&first));
     for (i, x) in states.iter().enumerate().skip(1) {
         ctx.check_cancel()?;
-        counts.push(count(&ctx.roots_at(x, &format!("point {i}"))?));
+        let set = ctx.roots_at(x, &format!("point {i}"))?;
+        counts.push(count(&set));
+        sides.push(side_count(&set));
     }
+    // The steps that have a warning of their own about their crossings.
+    let mut told = Vec::new();
 
     // (step, distance from the start of the step, special)
     let mut found: Vec<(usize, f64, DdeSpecial)> = Vec::new();
@@ -346,6 +363,7 @@ pub fn continue_equilibrium(
         if n0 == n1 {
             continue;
         }
+        let warned = warnings.len();
         ctx.check_cancel()?;
         let (xk, xk1) = (&states[k], &states[k + 1]);
         let diff: Vec<f64> = xk1.iter().zip(xk).map(|(a, b)| a - b).collect();
@@ -394,6 +412,15 @@ pub fn continue_equilibrium(
             .specials
             .iter()
             .any(|s| s.index == k + 1 && (s.label == "LP" || s.label == "BP"));
+        // An LP or BP of the step before that lies at point k: its crossing is one that
+        // the count places at the start of this step.
+        let near = 10.0 * opts.tol_x * (1.0 + xk.iter().fold(0.0_f64, |m, a| m.max(a.abs())));
+        let at_start = branch.specials.iter().any(|s| {
+            s.index == k
+                && (s.label == "LP" || s.label == "BP")
+                && s.point.u.iter().zip(xk).all(|(a, b)| (a - b).abs() <= near)
+                && (s.point.alpha - xk[s.point.u.len()]).abs() <= near
+        });
         let mut real_unexplained = false;
         for b in &bis.brackets {
             // The roots at the end with the larger count.
@@ -434,7 +461,7 @@ pub fn continue_equilibrium(
                     ));
                 }
                 _ => {
-                    if !explained {
+                    if !explained && !(at_start && b.lo <= near) {
                         real_unexplained = true;
                     }
                 }
@@ -447,6 +474,25 @@ pub fn continue_equilibrium(
                 k + 1
             ));
         }
+        if warnings.len() > warned {
+            told.push(k);
+        }
+    }
+    if opts.detect_lp && opts.detect_bp {
+        let sides: Vec<_> = branch
+            .points
+            .iter()
+            .zip(&sides)
+            .map(|(p, &c)| (p.alpha, c))
+            .collect();
+        let labels = found.iter().map(|(k, _, s)| (k + 1, s.label));
+        warnings.extend(lost::lost_points(
+            Spectrum::Roots,
+            &sides,
+            labels,
+            false,
+            &told,
+        ));
     }
     if ctx.unrefined > 0 {
         warnings.push(format!(

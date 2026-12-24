@@ -1,0 +1,263 @@
+//! The warning for special points that a branch may have missed: the number of unstable
+//! eigenvalues or multipliers changes over a step by more than the points reported there
+//! explain (SPEC section 5). The warning changes no point, label or number.
+
+use pc_engine::{
+    Branch, CycleSetup, CycleStart, EpSetup, Evaluator, MapAsRoot, ModelEval, Options, build,
+    continue_cycle, continue_ep,
+};
+use pc_ode::{MapLoader, SourceMap, load as load_source};
+use std::sync::atomic::AtomicBool;
+
+fn from_text(src: &str) -> Box<dyn ModelEval> {
+    let mut map = SourceMap::new();
+    let top = map.add("m.ode", src.to_string());
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    build(&l.expanded, &l.info, Evaluator::Jit).expect("builds")
+}
+
+fn ep(src: &str, p: f64, u0: &[f64], opts: Options) -> Branch {
+    run(from_text(src).as_mut(), p, u0, opts)
+}
+
+/// A fixed point branch of the map `src`.
+fn map(src: &str, p: f64, u0: &[f64], opts: Options) -> Branch {
+    let mut m = from_text(src);
+    run(&mut MapAsRoot::new(m.as_mut()), p, u0, opts)
+}
+
+fn run(m: &mut dyn ModelEval, p: f64, u0: &[f64], opts: Options) -> Branch {
+    let setup = EpSetup::new(0, vec![p], u0.to_vec());
+    continue_ep(m, &setup, &opts, &AtomicBool::new(false), &mut |_| {}).unwrap()
+}
+
+fn range(lo: f64, hi: f64, hmax: f64) -> Options {
+    Options {
+        bounds: (lo, hi),
+        hmax,
+        ..Options::default()
+    }
+}
+
+fn labels(b: &Branch) -> Vec<&str> {
+    b.specials.iter().map(|s| s.label.as_str()).collect()
+}
+
+/// The warnings about missing points.
+fn lost(b: &Branch) -> Vec<&String> {
+    b.warnings
+        .iter()
+        .filter(|w| w.contains("do not explain"))
+        .collect()
+}
+
+/// One Hopf oscillator in (x`n`, y`n`) that crosses at al = `at`.
+fn hopf(n: u32, at: f64) -> String {
+    format!(
+        "x{n}'=(al-({at}))*x{n}-y{n}-x{n}*(x{n}^2+y{n}^2)\n\
+         y{n}'=x{n}+(al-({at}))*y{n}-y{n}*(x{n}^2+y{n}^2)\n"
+    )
+}
+
+#[test]
+fn a_single_hopf_point_gives_no_warning() {
+    let src = format!("par al=-0.4\n{}done\n", hopf(1, 0.0));
+    let b = ep(&src, -0.4, &[0.0; 2], range(-0.4, 0.5, 0.05));
+    assert_eq!(labels(&b), ["H"]);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn two_hopf_points_at_once_give_one_warning_with_the_parameter_values() {
+    let src = format!("par al=-0.4\n{}{}done\n", hopf(1, 0.0), hopf(2, 0.0));
+    let b = ep(&src, -0.4, &[0.0; 4], range(-0.4, 0.5, 0.05));
+    assert!(labels(&b).is_empty(), "{:?}", labels(&b));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+    let w = lost(&b)[0];
+    assert!(w.contains("unstable eigenvalues goes from 0 to 4"), "{w}");
+    assert!(w.contains("Hmax"), "{w}");
+    // The two parameter values are those of the step that holds al = 0.
+    let k = b.points.iter().position(|p| p.alpha > 0.0).unwrap();
+    for a in [b.points[k - 1].alpha, b.points[k].alpha] {
+        let short: f64 = format!("{a:.5e}").parse().unwrap();
+        assert!(w.contains(&format!("{short}")), "{short} not in {w}");
+    }
+}
+
+#[test]
+fn a_neutral_saddle_does_not_explain_a_lost_hopf_point() {
+    // Eigenvalues al-0.001 +- i, 1 and al-1.004: H at 0.001 and a neutral saddle at 0.004.
+    let src = "par al=-0.1\n\
+               u'=(al-0.001)*u-v-u^3\n\
+               v'=u+(al-0.001)*v-v^3\n\
+               w'=w\n\
+               z'=(al-1.004)*z\n\
+               done\n";
+    let b = ep(src, -0.1, &[0.0; 4], range(-0.1, 0.1, 0.05));
+    assert!(!labels(&b).contains(&"H"), "{:?}", labels(&b));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+}
+
+#[test]
+fn a_neutral_mode_alone_raises_no_warning() {
+    // A centre stays on the axis for every al: alone it warns nothing.
+    let only = "par al=-0.4\nu'=v\nv'=-u\ndone\n";
+    let b = ep(only, -0.4, &[0.0; 2], range(-0.4, 0.5, 0.05));
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn a_hopf_point_lost_beside_a_neutral_mode_is_reported() {
+    let src = format!("par al=-0.4\n{}u'=v\nv'=-u\ndone\n", hopf(1, 0.0));
+    let b = ep(&src, -0.4, &[0.0; 4], range(-0.4, 0.5, 0.05));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+}
+
+#[test]
+fn a_nearly_neutral_coupled_pair_raises_no_warning() {
+    // Resonant one-way coupled centres: a defective pair on the axis, noise about 1e-9.
+    let src = "par al=-0.4\n\
+               u1'=3*v1\n\
+               v1'=-3*u1\n\
+               u2'=3*v2+1000*u1+al*u1\n\
+               v2'=-3*u2\n\
+               w'=al*w\n\
+               done\n";
+    let b = ep(src, -0.4, &[0.0; 5], range(-0.4, 0.5, 0.05));
+    assert!(lost(&b).is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn two_real_zeros_at_once_are_reported() {
+    // Two uncoupled pitchforks: both eigenvalues cross at al = 0 and no BP is given.
+    let src = "par al=-0.3\n\
+               x'=al*x-x^3\n\
+               y'=al*y-y^3\n\
+               done\n";
+    let b = ep(src, -0.3, &[0.0; 2], range(-0.3, 0.3, 0.05));
+    assert!(!labels(&b).contains(&"BP"), "{:?}", labels(&b));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+}
+
+#[test]
+fn a_switched_off_detector_raises_no_warning() {
+    let src = format!("par al=-0.4\n{}done\n", hopf(1, 0.0));
+    let opts = Options {
+        detect_h: false,
+        ..range(-0.4, 0.5, 0.05)
+    };
+    let b = ep(&src, -0.4, &[0.0; 2], opts);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn many_lost_steps_are_counted_after_three() {
+    // Five pairs of Hopf points, each pair at one value of al.
+    let mut src = String::from("par al=-0.3\n");
+    for (k, at) in [0.0, 0.2, 0.4, 0.6, 0.8].into_iter().enumerate() {
+        src.push_str(&hopf(2 * k as u32, at));
+        src.push_str(&hopf(2 * k as u32 + 1, at));
+    }
+    src.push_str("done\n");
+    let b = ep(&src, -0.3, &[0.0; 20], range(-0.3, 1.0, 0.05));
+    // Three steps with their own warning, and one that counts the other two.
+    assert_eq!(lost(&b).len(), 4, "{:?}", b.warnings);
+    assert_eq!(b.warnings.len(), 4, "{:?}", b.warnings);
+    assert!(b.warnings[3].contains("2 more steps"), "{:?}", b.warnings);
+}
+
+#[test]
+fn two_flips_of_a_map_in_one_step_are_reported() {
+    // Two logistic maps coupled with e = 0.001: flips at r = 3 and r = 3.002004.
+    let src = "par r=2.5\n\
+               x(t+1)=0.999*r*x*(1-x)+0.001*r*y*(1-y)\n\
+               y(t+1)=0.999*r*y*(1-y)+0.001*r*x*(1-x)\n\
+               done\n";
+    let b = map(src, 2.5, &[0.6, 0.6], range(2.5, 3.4, 0.05));
+    assert!(!labels(&b).contains(&"PD"), "{:?}", labels(&b));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+    let w = lost(&b)[0];
+    assert!(w.contains("multipliers outside the unit circle"), "{w}");
+}
+
+#[test]
+fn one_flip_of_a_map_and_a_multiplier_on_the_circle_raise_no_warning() {
+    let src = "par r=2.5\n\
+               x(t+1)=r*x*(1-x)\n\
+               y(t+1)=-y\n\
+               u(t+1)=cos(1)*u-sin(1)*v\n\
+               v(t+1)=sin(1)*u+cos(1)*v\n\
+               done\n";
+    let b = map(src, 2.5, &[0.6, 0.0, 0.0, 0.0], range(2.5, 2.9, 0.05));
+    assert!(lost(&b).is_empty(), "{:?}", b.warnings);
+}
+
+/// A unit cycle in (x, y) of period 2 pi with a half speed block per value of `at`, each with
+/// a flip at a = `at` (frame turning at half speed: rates a - at and -1).
+fn flips(at: &[f64]) -> Branch {
+    let mut src = String::from(
+        "par a=-0.25\n\
+         x'=x-y-x*(x*x+y*y)\n\
+         y'=x+y-y*(x*x+y*y)\n",
+    );
+    for (k, at) in at.iter().enumerate() {
+        let b = format!("(a-({at}))");
+        src.push_str(&format!(
+            "u{k}'=(({b}-1)/2+({b}+1)/2*x)*u{k}+(({b}+1)/2*y-0.5)*v{k}\n\
+             v{k}'=(({b}+1)/2*y+0.5)*u{k}+(({b}-1)/2-({b}+1)/2*x)*v{k}\n"
+        ));
+    }
+    src.push_str("done\n");
+    let mut m = from_text(&src);
+    let (ntst, ncol) = (10, 4);
+    let n = 2 + 2 * at.len();
+    let nm = ntst * ncol;
+    let mut profile = vec![0.0; n * (nm + 1)];
+    for k in 0..=nm {
+        let th = 2.0 * std::f64::consts::PI * k as f64 / nm as f64;
+        profile[n * k] = th.cos();
+        profile[n * k + 1] = th.sin();
+    }
+    let start = CycleStart::Orbit(CycleSetup::new(
+        0,
+        vec![-0.25],
+        ntst,
+        ncol,
+        profile,
+        2.0 * std::f64::consts::PI,
+    ));
+    let opts = Options {
+        h0: 0.1,
+        hmax: 0.1,
+        bounds: (-0.3, 0.2),
+        ..Options::default()
+    };
+    continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap()
+}
+
+#[test]
+fn one_flip_of_a_cycle_raises_no_warning() {
+    let b = flips(&[0.0]);
+    assert_eq!(labels(&b), ["PD"], "{:?}", b.warnings);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}
+
+#[test]
+fn two_flips_of_a_cycle_at_once_are_reported() {
+    let b = flips(&[0.0, 0.0]);
+    assert!(labels(&b).is_empty(), "{:?}", labels(&b));
+    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+    assert!(
+        lost(&b)[0].contains("multipliers outside the unit circle"),
+        "{:?}",
+        b.warnings
+    );
+}

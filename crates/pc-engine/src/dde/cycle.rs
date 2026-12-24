@@ -25,7 +25,9 @@ use crate::cycle::{
     nearest_pair_is_complex, new_mesh, nontrivial, pair_product, phase_row, shifted_product,
     try_zeros,
 };
+use crate::ep::rounding_warning;
 use crate::error::EngineError;
+use crate::lost::{self, Spectrum};
 use crate::model::DdeModel;
 use crate::palc::{Corrected, check_step_options, correct, run_branch};
 use crate::problem::{Problem, dense_bordered_lu};
@@ -1070,13 +1072,52 @@ fn run_options(opts: &Options, bpc: bool) -> Options {
     opts
 }
 
+/// Above this distance from 1 a point has no trivial multiplier to trust the others by.
+const DDE_TRIVIAL_TOL: f64 = 1e-6;
+
+/// Adds one warning for the points without a multiplier within [`DDE_TRIVIAL_TOL`] of 1.
+fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
+    let (mut bad, mut worst) = (0, 0.0_f64);
+    for d in points.iter().map(|p| p.trivial_error) {
+        if d.is_nan() || d > DDE_TRIVIAL_TOL {
+            bad += 1;
+            worst = if d.is_nan() || worst.is_nan() {
+                f64::NAN
+            } else {
+                worst.max(d)
+            };
+        }
+    }
+    if bad > 0 {
+        warnings.push(format!(
+            "{bad} of {} points have no trivial Floquet multiplier within {DDE_TRIVIAL_TOL:e} of 1 \
+             (largest distance {worst:.3e}), so the multipliers and the labels there may be \
+             wrong; increase NTST or NCOL, or NHist for the multipliers",
+            points.len()
+        ));
+    }
+}
+
 /// Turns the points and specials of a finished run into a [`DdeCycleBranch`].
-fn cycle_branch(branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
-    let points = branch
+fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
+    // Without Floquet options a point has no multipliers, and no step is checked.
+    let sides: Vec<_> = branch
+        .points
+        .iter()
+        .map(|q| (q.alpha, lost::count(Spectrum::Cycle, &q.eigenvalues)))
+        .collect();
+    let labels = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let found = lost::lost_points(Spectrum::Cycle, &sides, labels, false, &[]);
+    branch.warnings.extend(found);
+    let points: Vec<_> = branch
         .points
         .iter()
         .map(|q| cycle_point(q, dim, count))
         .collect();
+    // A run that asked for no multipliers has none to check.
+    if count > 0 {
+        trivial_warning(&mut branch.warnings, &points);
+    }
     let specials = branch
         .specials
         .iter()
@@ -1120,7 +1161,9 @@ fn continue_cycle_on(
     let mut x0 = first.profile;
     x0.push(first.period);
     x0.push(first.alpha);
-    let branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    let mut branch = run_branch(&mut p, &x0, None, &opts, false, cancel, &mut |_| {})?;
+    // The last entry of a point of a cycle branch is the period.
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }
 
@@ -1310,7 +1353,7 @@ pub fn continue_cycle_switch(
     let mut x0 = sw.start.profile.clone();
     x0.push(sw.start.period);
     x0.push(sw.alpha);
-    let branch = run_branch(
+    let mut branch = run_branch(
         &mut p,
         &x0,
         Some(&sw.tangent),
@@ -1319,6 +1362,7 @@ pub fn continue_cycle_switch(
         cancel,
         &mut |_| {},
     )?;
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))
 }
 

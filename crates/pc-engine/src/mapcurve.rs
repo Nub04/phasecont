@@ -53,6 +53,7 @@ use crate::cycle::{
     kappa_roots, nearest_pair, nearest_pair_is_complex, pair_product, pair_product_scaled,
     remove_nearest, rest_product, rest_product_scaled,
 };
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
 use crate::hopfcurve::{matmul, matvec, matvec_t, orthonormalize};
 use crate::model::ModelEval;
@@ -682,7 +683,9 @@ fn lp_pd(
     let mut problem = MapLpPdProblem::new(model, setup, sigma)?;
     let x = problem.start().to_vec();
     let name = problem.name;
-    follow(&mut problem, x, name, opts, cancel, on_point)
+    let mut branch = follow(&mut problem, x, name, opts, cancel, on_point)?;
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[], opts);
+    Ok(branch)
 }
 
 /// Follows the LP curve of fixed points of the map `model` (a multiplier 1) through the
@@ -728,7 +731,10 @@ pub fn continue_map_ns_curve(
     }
     let mut problem = MapNsProblem::new(model, setup)?;
     let x = problem.start().to_vec();
-    follow(&mut problem, x, "NS", opts, cancel, on_point)
+    let mut branch = follow(&mut problem, x, "NS", opts, cancel, on_point)?;
+    // A point ends with a1 and kappa.
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
+    Ok(branch)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! on a cycle branch, so the step length does not grow with the mesh.
 
 use super::basis::CollocationBasis;
-use super::continuation::{Scaled, fixed_alpha, floquet_warning, unscale_point};
+use super::continuation::{Scaled, fixed_alpha, floquet_warning_for, unscale_point};
 use super::mesh;
 use super::problem::{CycleSetup, check_dims, try_zeros};
 use crate::branch::{Branch, Options, Point};
@@ -162,12 +162,14 @@ pub(super) const CURVE_HINT: &str = "start from a matching special point of a cy
 /// by the next unknown when that bordered matrix is singular, and points to growing a2,
 /// times the sign of `Options::direction`. `trivial` is the multiplicity of the multiplier
 /// 1 on the curve, for the mesh warning of `floquet_warning`, or `None` on a curve whose
-/// eigenvalues are not Floquet multipliers. `hint` ends the message of a failed start.
+/// eigenvalues are not Floquet multipliers. `jumps` holds the jumping operations of the
+/// model (see the module `jumps`). `hint` ends the message of a failed start.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_curve<P: Problem>(
     mut p: Scaled<P>,
     mut x0: Vec<f64>,
     trivial: Option<usize>,
+    jumps: u8,
     hint: &str,
     opts: &Options,
     cancel: &AtomicBool,
@@ -185,8 +187,17 @@ pub(super) fn run_curve<P: Problem>(
             )));
         }
         Err(e @ (EngineError::Singular(_) | EngineError::NotFinite(_))) => {
+            // A curve that does not move in a2 at the start fails here as well, with a
+            // singular matrix.
+            let order = if hint == CURVE_HINT && matches!(e, EngineError::Singular(_)) {
+                "; if the point is of this type, the curve may not move in the second free \
+                 parameter there, so give the parameter of the branch the point is on as the \
+                 first free parameter"
+            } else {
+                ""
+            };
             return Err(EngineError::BadProblem(format!(
-                "the start did not converge onto the curve ({e}); {hint}"
+                "the start did not converge onto the curve ({e}); {hint}{order}"
             )));
         }
         r => r?,
@@ -220,7 +231,7 @@ pub(super) fn run_curve<P: Problem>(
         unscale_point(&mut sp.point, k, s);
     }
     if let Some(trivial) = trivial {
-        floquet_warning(&mut branch, trivial);
+        floquet_warning_for(&mut branch, trivial, jumps, false);
     }
     Ok(branch)
 }

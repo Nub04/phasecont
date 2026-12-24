@@ -13,13 +13,13 @@
 //! PRJCTN. The bases themselves come from the matrix sign function in `pc-linalg`, not
 //! from the Schur form HomCont uses.
 
-use super::continuation::Scaled;
+use super::continuation::{Scaled, constant_orbit};
 use super::curve::{CycleCurveStart, run_curve};
 use super::hom_adjoint::{AdjointSetup, inclination_flips, orient_adjoint, solve_adjoint};
 use super::mesh;
 use super::problem::{CycleProblem, CycleSetup, Extra, check_dims};
 use crate::branch::{Branch, Options, Point};
-use crate::ep::{EpSetup, equilibrium};
+use crate::ep::{EpSetup, newton_equilibrium, rounding_warning};
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -339,6 +339,16 @@ impl<'a> HomProblem<'a> {
         start: &HomStart,
         opts: &Options,
     ) -> Result<HomProblem<'a>, EngineError> {
+        HomProblem::new_with(model, start, opts, None)
+    }
+
+    /// [`HomProblem::new`] whose Newton solve for the saddle ends when `cancel` is set.
+    fn new_with(
+        model: &'a mut dyn ModelEval,
+        start: &HomStart,
+        opts: &Options,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<HomProblem<'a>, EngineError> {
         let bad = |m: String| EngineError::BadProblem(m);
         let curve = match start.kind {
             HomStartKind::Orbit => {
@@ -367,7 +377,8 @@ impl<'a> HomProblem<'a> {
         p.push(0.0);
         let j = slowest_point(model, &setup.profile, &p, setup.ncol, setup.ntst)?;
         let u0 = setup.profile[j * setup.ncol * n..(j * setup.ncol + 1) * n].to_vec();
-        let x0 = match equilibrium(model, &EpSetup::new(a1, setup.params.clone(), u0), opts) {
+        let saddle = EpSetup::new(a1, setup.params.clone(), u0);
+        let x0 = match newton_equilibrium(model, &saddle, opts, false, cancel) {
             Err(EngineError::NewtonFailed { iters, .. }) => {
                 return Err(bad(format!(
                     "no equilibrium found in {iters} Newton iterations from the slowest point \
@@ -392,6 +403,13 @@ impl<'a> HomProblem<'a> {
                  eigenvalues",
                 n - ns
             )));
+        }
+        if constant_orbit(&setup.profile, n) {
+            return Err(bad(
+                "the start orbit does not leave the saddle: all its points are the same; \
+                 give an orbit that leaves the equilibrium and comes back"
+                    .into(),
+            ));
         }
         let mut tracker = BasisTracker::new();
         let first = tracker.bases(BasisOf::Transpose, &a, n, ns)?;
@@ -792,21 +810,26 @@ pub fn continue_hom_curve(
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
-    let mut p = HomProblem::new(model, start, opts)?;
+    let mut p = HomProblem::new_with(model, start, opts, Some(cancel))?;
     p.outer.adapt_every = opts.mesh_adapt;
     p.outer.set_periodic(false);
     let x0 = p.x0.clone();
     let (k, points) = (p.outer.profile_len(), p.outer.points());
     let hint = "start from an orbit that passes near a saddle or from a cycle of long period";
-    run_curve(
+    let mut branch = run_curve(
         Scaled::new(p, k, points),
         x0,
         None,
+        0,
         hint,
         opts,
         cancel,
         on_point,
-    )
+    )?;
+    // A point ends with the period, the saddle and a1.
+    let period = model.n() + 1;
+    rounding_warning(&mut branch, &start.params, &start.free, &[period], opts);
+    Ok(branch)
 }
 
 #[cfg(test)]

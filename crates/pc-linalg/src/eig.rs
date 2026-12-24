@@ -1,11 +1,12 @@
 //! Eigenvalues and eigenvectors of a real square matrix.
 
-use crate::dense::{LinalgError, check};
+use crate::dense::{LinalgError, check, room};
 use faer::MatRef;
 use faer::linalg::solvers::Eigen;
 
 fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
     check(a, n, n)?;
+    room(n, n)?;
     Eigen::new_from_real(MatRef::from_column_major_slice(a, n, n))
         .map_err(|_| LinalgError::NoConvergence)
 }
@@ -18,6 +19,8 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
         return Ok(Vec::new());
     }
     check(a, n, n)?;
+    // The solver works on a copy of the matrix.
+    room(n, n)?;
     // The eigenvalues only: no Schur vectors and no eigenvectors are formed.
     let s = MatRef::from_column_major_slice(a, n, n)
         .eigenvalues()

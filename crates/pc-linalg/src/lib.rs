@@ -12,7 +12,7 @@ mod null;
 
 pub use block::solve_shifted;
 pub use condense::{BlockSystem, CondenseShape, Condenser, PARALLEL_WORK};
-pub use dense::{LinalgError, Lu};
+pub use dense::{LinalgError, Lu, room};
 pub use eig::{eigenvalues, eigvec};
 pub use invariant::{
     BasisOf, BasisPair, BasisTracker, SIGN_MAX_STEPS, SIGN_TOL, invariant_bases, rotate_basis,

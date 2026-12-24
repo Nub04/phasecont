@@ -1,18 +1,20 @@
 //! Equilibrium branches: the EP problem over a model.
 
-use crate::branch::{Branch, Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, START_NEWTON, StopReason};
 use crate::cycle::{
     nearest_pair_is_complex, pair_factors, pair_product, pair_product_scaled, shifted_product,
     shifted_product_scaled, split_factors,
 };
 use crate::error::EngineError;
+use crate::jumps;
+use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::attach_map_coefficients;
 use crate::palc::run_branch;
 use crate::problem::Problem;
 use crate::refine::refine_specials;
 use pc_ir::EntryKind;
-use pc_linalg::{LinalgError, Lu, null_right, singular_values};
+use pc_linalg::{LinalgError, Lu, null_right, room, singular_values};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Where and along which parameter an equilibrium branch starts.
@@ -104,6 +106,8 @@ impl<'a> EpProblem<'a> {
         p.push(0.0);
         let (n, n_p) = (model.n(), model.n_p());
         let map = model.map_residual();
+        room(n, n)?;
+        room(n, n_p)?;
         Ok(EpProblem {
             model,
             free: setup.free,
@@ -188,6 +192,7 @@ impl Problem for EpProblem<'_> {
                 .eval(&EntryKind::JacU, &x[..n], &self.p, &[], &mut self.jac_u)?;
             self.remember_jac_u(x);
         }
+        room(n, n)?;
         let mut a = self.jac_u.clone();
         if self.map {
             for i in 0..n {
@@ -273,7 +278,7 @@ pub fn equilibrium(
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
-    newton_equilibrium(model, setup, opts, false)
+    newton_equilibrium(model, setup, opts, false, None)
 }
 
 /// [`equilibrium`] for a front end that labels what it finds. A singular Jacobian is a
@@ -295,17 +300,51 @@ pub fn equilibrium_degenerate(
     setup: &EpSetup,
     opts: &Options,
 ) -> Result<Vec<f64>, EngineError> {
-    newton_equilibrium(model, setup, opts, true)
+    newton_equilibrium(model, setup, opts, true, None)
 }
 
-fn newton_equilibrium(
+/// The equilibrium that a run starts from: [`equilibrium`] with the cap of the start (see
+/// `Options::start_newton`), ended by `cancel`, and with the likely causes of a singular
+/// Jacobian in the message.
+pub(crate) fn start_equilibrium(
+    model: &mut dyn ModelEval,
+    setup: &EpSetup,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Vec<f64>, EngineError> {
+    let changed = opts.max_newton != Options::default().max_newton;
+    let cap = opts.start_newton.unwrap_or(if changed {
+        opts.max_newton
+    } else {
+        START_NEWTON
+    });
+    let opts = Options {
+        max_newton: cap,
+        ..opts.clone()
+    };
+    newton_equilibrium(model, setup, &opts, false, Some(cancel)).map_err(|e| match e {
+        EngineError::Singular(_) => EngineError::Singular(
+            "the Jacobian is singular in the Newton iteration for the first point; likely \
+             causes are a start value where the equations are flat, so that Newton cannot \
+             step (try another start), a conserved quantity (use it to remove one \
+             variable), two equations that say the same, or a start on a fold or a branch \
+             point"
+                .into(),
+        ),
+        e => e,
+    })
+}
+
+pub(crate) fn newton_equilibrium(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
     opts: &Options,
     accept_degenerate: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<f64>, EngineError> {
     check_setup(model, setup, false)?;
     let n = model.n();
+    room(n, n)?;
     let mut p = setup.params.clone();
     p.push(0.0);
     let mut u = setup.u0.clone();
@@ -319,6 +358,9 @@ fn newton_equilibrium(
     let mut prev_step = f64::INFINITY;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(EngineError::Cancelled);
+        }
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
         let finite = f.iter().all(|v| v.is_finite());
@@ -335,7 +377,7 @@ fn newton_equilibrium(
                             && fmax < before
                             && last_step < prev_step)) =>
             {
-                return Ok(u);
+                return finite_state(u);
             }
             Err(e) => return Err(e.into()),
         };
@@ -354,13 +396,25 @@ fn newton_equilibrium(
         model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
-            return Ok(u);
+            return finite_state(u);
         }
     }
     Err(EngineError::NewtonFailed {
         iters: opts.max_newton,
         residual: res,
     })
+}
+
+/// A converged state, unless one of its values is infinite: `F` can be exactly zero there,
+/// as for `exp(x) - exp(2 x)` at minus infinity, and that is no equilibrium.
+fn finite_state(u: Vec<f64>) -> Result<Vec<f64>, EngineError> {
+    if u.iter().all(|v| v.is_finite()) {
+        Ok(u)
+    } else {
+        Err(EngineError::NotFinite(
+            "a state of the Newton iteration, so no equilibrium was found".into(),
+        ))
+    }
 }
 
 /// Continues the equilibrium found from `setup.u0` along parameter `setup.free`. Each LP,
@@ -387,7 +441,7 @@ pub fn continue_ep(
         check_setup(model, setup, true)?;
         setup.u0.clone()
     } else {
-        equilibrium(model, setup, opts)?
+        start_equilibrium(model, setup, opts, cancel)?
     };
     let mut start = setup.clone();
     start.u0 = u.clone();
@@ -438,7 +492,81 @@ pub fn continue_ep(
             branch.end_with_error(e);
         }
     }
+    lost_warnings(&mut branch, map, opts, setup.start_is_special);
+    rounding_warning(&mut branch, &setup.params, &[setup.free], &[], opts);
+    jumps::warn_branch(&mut branch, model.jumps(&[setup.free]), map);
     Ok(branch)
+}
+
+/// The warning of a run that ends with `step_too_small` where a state or a parameter is so
+/// large that rounding error can exceed the absolute tolerances of the corrector (SPEC
+/// section 5).
+/// `free` are the parameters that move: their values are those of the point, not of
+/// `params`. `skip` lists the entries of a point that are neither a state nor a parameter, such
+/// as the period of a cycle, counted from the end of the point.
+pub(crate) fn rounding_warning(
+    branch: &mut Branch,
+    params: &[f64],
+    free: &[usize],
+    skip: &[usize],
+    opts: &Options,
+) {
+    let Some(last) = branch.points.last() else {
+        return;
+    };
+    // A first step below Hmin takes no step for another reason, which the run says itself.
+    if branch.stop != StopReason::StepTooSmall || (branch.points.len() == 1 && opts.h0 < opts.hmin)
+    {
+        return;
+    }
+    let fixed = params
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !free.contains(i))
+        .map(|(_, v)| v);
+    let values = last
+        .u
+        .iter()
+        .rev()
+        .enumerate()
+        .filter(|(i, _)| !skip.contains(i))
+        .map(|(_, v)| v);
+    let largest = values
+        .chain([&last.alpha])
+        .chain(fixed)
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    // Eight units in the last place: the rounding noise of a right-hand side is a few units.
+    if largest.is_finite() && largest * (8.0 * f64::EPSILON) >= opts.tol_x.min(opts.tol_f) {
+        let power = (largest * f64::EPSILON * 1e3).log10().ceil() as i32;
+        branch.warnings.push(format!(
+            "the step became too small where states or parameters reach {largest:.1e}; \
+             rounding error at that size can exceed the absolute tolerances TolX = {:e} and \
+             TolF = {:e}, so raise both (for example to 1e{power}) or rescale the model",
+            opts.tol_x, opts.tol_f
+        ));
+    }
+}
+
+/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. A run
+/// that does not look for every kind of point is not checked.
+fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+    let third = if map {
+        opts.detect_pd && opts.detect_ns
+    } else {
+        opts.detect_h
+    };
+    if !(opts.detect_lp && opts.detect_bp && third) {
+        return;
+    }
+    let kind = if map { Spectrum::Map } else { Spectrum::Flow };
+    let points: Vec<_> = branch
+        .points
+        .iter()
+        .map(|p| (p.alpha, lost::count(kind, &p.eigenvalues)))
+        .collect();
+    let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
+    let found = lost::lost_points(kind, &points, specials, skip_first, &[]);
+    branch.warnings.extend(found);
 }
 
 /// Relative size of the smallest singular value of `[F_u F_alpha]` below which the matrix

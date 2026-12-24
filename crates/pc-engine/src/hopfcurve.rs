@@ -38,7 +38,8 @@
 use crate::branch::{Branch, Options, Point};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients};
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
-use crate::error::{EngineError, keep_call_limit, note_nesting};
+use crate::ep::rounding_warning;
+use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{
     GH_NORMALIZATION, double_hopf_at, first_lyapunov_at, second_lyapunov_at, store_double_hopf,
@@ -312,7 +313,7 @@ impl<'a> HopfCurveProblem<'a> {
                         let omega = kappa.sqrt();
                         let l2 = second_lyapunov_at(&mut self.m.at(u), omega).map(Some);
                         if let Some(l2) = keep_call_limit(l2, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                         })? {
                             sp.extras.coefficient = Some(l2);
                             sp.extras.omega = Some(omega);
@@ -325,7 +326,7 @@ impl<'a> HopfCurveProblem<'a> {
                         let omega = kappa.sqrt();
                         let z = zero_hopf_at(&mut self.m.at(u), omega).map(Some);
                         if let Some(z) = keep_call_limit(z, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                         })? {
                             store_zero_hopf(&mut sp.extras, &z, omega);
                         }
@@ -341,7 +342,7 @@ impl<'a> HopfCurveProblem<'a> {
                         let (w1, w2) = (wc.max(wo), wc.min(wo));
                         let d = double_hopf_at(&mut self.m.at(u), w1, w2).map(Some);
                         if let Some(d) = keep_call_limit(d, |e| {
-                            note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                            note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                         })? {
                             store_double_hopf(&mut sp.extras, &d, w1, w2);
                         }
@@ -350,7 +351,7 @@ impl<'a> HopfCurveProblem<'a> {
                 _ => {
                     let ab = bt_coefficients(&mut self.m, u).map(Some);
                     if let Some((a, b)) = keep_call_limit(ab, |e| {
-                        note_nesting(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
+                        note_missing(&mut branch.warnings, &sp.label, sp.point.alpha, &e)
                     })? {
                         sp.extras.coefficient = Some(a);
                         sp.extras.coefficient2 = Some(b);
@@ -517,6 +518,8 @@ pub fn continue_hopf_curve(
     if let Err(e) = problem.annotate(&mut branch) {
         branch.end_with_error(e);
     }
+    // A point ends with a1 and kappa.
+    rounding_warning(&mut branch, &setup.params, &setup.free, &[0], opts);
     Ok(branch)
 }
 

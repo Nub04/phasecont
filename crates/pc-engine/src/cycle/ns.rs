@@ -28,7 +28,8 @@
 
 use super::bordered::{Bordered, orthonormal};
 use super::codim2::{
-    NS_CURVE_LABELS, neutral_saddle_gap, ns_curve_label, ns_curve_scaled, ns_curve_tests,
+    NS_CURVE_LABELS, neutral_saddle_gap, nontrivial, ns_curve_label, ns_curve_scaled,
+    ns_curve_tests,
 };
 use super::continuation::Scaled;
 use super::curve::{CURVE_HINT, CycleCurveStart, run_curve};
@@ -36,6 +37,7 @@ use super::mesh;
 use super::normal::CycleBifurcation;
 use super::problem::{CycleProblem, Extra};
 use crate::branch::{Branch, Options, Point};
+use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit};
 use crate::model::ModelEval;
 use crate::problem::Problem;
@@ -224,8 +226,13 @@ fn critical_kappa(outer: &mut CycleProblem<'_>, x: &[f64]) -> Result<f64, Engine
     let n = outer.n();
     let eigs = eigenvalues(&outer.monodromy(x)?, n)?;
     let off = |e: &(f64, f64)| (e.0.hypot(e.1) - 1.0).abs();
-    eigs.iter()
+    // The trivial multiplier 1 is left out first: where it is double, as at a fold of
+    // cycles, rounding splits it into a pair close to 1 that is not the pair of an NS point.
+    let mu = nontrivial(&eigs);
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(1.0);
+    mu.iter()
         .filter(|e| e.1.abs() > 1e-12 * e.0.abs().max(1.0))
+        .filter(|e| mu.iter().any(|c| near(c.0, e.0) && near(c.1, -e.1)))
         .min_by(|a, b| off(a).total_cmp(&off(b)))
         .map(|e| e.0 / e.0.hypot(e.1))
         .ok_or_else(|| {
@@ -404,6 +411,7 @@ pub fn continue_ns_curve(
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
+    let jumps = model.jumps(&start.free);
     let mut p = NsProblem::new(model, start)?;
     p.outer.adapt_every = opts.mesh_adapt;
     let x0 = p.x0.clone();
@@ -412,12 +420,15 @@ pub fn continue_ns_curve(
         Scaled::new(p, k, points),
         x0,
         Some(1),
+        jumps,
         CURVE_HINT,
         opts,
         cancel,
         on_point,
     )?;
     neutral_saddle_warning(&mut branch);
+    // A point ends with the period, a1 and kappa.
+    rounding_warning(&mut branch, &start.params, &start.free, &[0, 2], opts);
     Ok(branch)
 }
 
@@ -609,5 +620,36 @@ mod curve_tests {
         .unwrap();
         let n = FACTOR_COUNT.with(|c| c.get()) - before;
         println!("FACT ns: {n} factorizations over {} points", b.points.len());
+    }
+
+    /// The bound that the test above only prints: a step costs a few factorizations of N,
+    /// about 5 to 6 on this run, and a change that factors far more often fails here.
+    #[test]
+    fn a_curve_run_bounds_its_factorizations() {
+        const BOUND_PER_POINT: usize = 8;
+        let mut m = model("ns4");
+        let o = Options {
+            max_newton: 15,
+            hmax: 0.05,
+            bounds: (0.12, 0.5),
+            ..Options::default()
+        };
+        let before = FACTOR_COUNT.with(|c| c.get());
+        let b = continue_ns_curve(
+            m.as_mut(),
+            &ns_start(0.2, -0.1, 40, 4),
+            &o,
+            &AtomicBool::new(false),
+            &mut |_| (),
+        )
+        .unwrap();
+        let n = FACTOR_COUNT.with(|c| c.get()) - before;
+        let points = b.points.len();
+        println!("FACT bound: {n} over {points}");
+        assert!(points > 3, "{points} points");
+        assert!(
+            n <= BOUND_PER_POINT * points,
+            "{n} factorizations over {points} points"
+        );
     }
 }

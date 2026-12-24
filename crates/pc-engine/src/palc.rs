@@ -67,6 +67,9 @@ pub(crate) fn correct(
     let n = p.dim();
     let mut x = start;
     let mut f = vec![0.0; n - 1];
+    if let Err(e) = pc_linalg::room(1, p.jacobian_len()) {
+        return Corrected::Stop(StopReason::Error(e.into()));
+    }
     let mut jac = vec![0.0; p.jacobian_len()];
     let mut rhs = vec![0.0; n];
     let mut dx = vec![0.0; n];
@@ -125,6 +128,7 @@ pub(crate) fn correct(
 /// tangent and the determinant of the bordered matrix.
 fn tangent(p: &mut dyn Problem, x: &[f64], border: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
     let n = p.dim();
+    pc_linalg::room(1, p.jacobian_len())?;
     let mut jac = vec![0.0; p.jacobian_len()];
     p.jacobian(x, &mut jac)?;
     let mut rhs = vec![0.0; n];
@@ -167,6 +171,7 @@ fn kernel_tangent(p: &mut dyn Problem, x: &[f64], prev: &[f64]) -> Result<Vec<f6
             "the bordered matrix is singular and this problem has no dense Jacobian".into(),
         ));
     }
+    pc_linalg::room(n - 1, n)?;
     let mut jac = vec![0.0; (n - 1) * n];
     p.jacobian(x, &mut jac)?;
     let s = singular_values(&jac, n - 1, n)?;
@@ -350,9 +355,34 @@ pub(crate) fn check_step_options(opts: &Options) -> Result<(), EngineError> {
         && opts.hmax >= opts.hmin
         && opts.max_newton >= 1)
     {
-        return Err(EngineError::BadProblem("bad step control options".into()));
+        return Err(EngineError::BadProblem(step_options_message(opts)));
     }
     Ok(())
+}
+
+/// A number in a message: with an exponent where the plain form is a row of zeros.
+pub(crate) fn num(x: f64) -> String {
+    if x != 0.0 && !(1e-4..1e6).contains(&x.abs()) {
+        format!("{x:e}")
+    } else {
+        format!("{x}")
+    }
+}
+
+/// Says which step option is wrong where the two values of it are known.
+fn step_options_message(opts: &Options) -> String {
+    let base = "bad step control options";
+    if opts.hmin > 0.0 && opts.hmax.is_finite() && opts.hmax < opts.hmin {
+        format!(
+            "{base}: Hmax = {} is below Hmin = {}; raise Hmax or lower Hmin",
+            num(opts.hmax),
+            num(opts.hmin)
+        )
+    } else if opts.h0.is_finite() && opts.h0 <= 0.0 {
+        format!("{base}: H0 = {} must be positive", num(opts.h0))
+    } else {
+        base.into()
+    }
 }
 
 /// [`continue_branch`] with the flag of `EpSetup::start_is_special`: when set, no special
@@ -542,6 +572,13 @@ pub(crate) fn run_branch(
             }
         }
     };
+    if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
+        warnings.push(format!(
+            "no step was taken: H0 = {} is below Hmin = {}; raise H0 or lower Hmin",
+            num(opts.h0),
+            num(opts.hmin)
+        ));
+    }
     Ok(Branch {
         points,
         specials,

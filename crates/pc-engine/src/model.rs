@@ -2,6 +2,7 @@
 
 use crate::aot::AotEval;
 use crate::error::{EngineError, NESTING_LIMIT};
+use crate::jumps;
 use pc_ir::{DelaySlot, EntryKind, Fallback, Interp, IrError, IrModel, lower, lower_dde};
 use pc_jit::{CompiledModel, EntryCache};
 use pc_ode::{Expr, Model, ModelInfo, ModelKind, StmtKind, SymbolKind};
@@ -55,6 +56,12 @@ pub trait ModelEval {
     /// point solver reads the multipliers from `JacU + I`.
     fn map_residual(&self) -> bool {
         false
+    }
+    /// The kinds of jumping operations, as bits (see the module `jumps`), in the parts of
+    /// the right-hand side that can switch when the states or the parameters `free` move.
+    /// 0 for an evaluator that does not know its model.
+    fn jumps(&self, _free: &[usize]) -> u8 {
+        0
     }
 }
 
@@ -155,6 +162,10 @@ impl ModelEval for CompiledModel {
         self.call_jac_p_cols(cols, x, p, scratch, out)?;
         check_finite(&EntryKind::JacP, out)
     }
+
+    fn jumps(&self, free: &[usize]) -> u8 {
+        jumps::scan(self.ir(), free)
+    }
 }
 
 /// [`Fallback`] with the sizes it was built for, so that lengths can be checked here
@@ -174,6 +185,10 @@ struct FallbackEval {
 impl ModelEval for FallbackEval {
     fn n(&self) -> usize {
         self.n
+    }
+
+    fn jumps(&self, free: &[usize]) -> u8 {
+        jumps::scan(&self.ir, free)
     }
 
     fn n_p(&self) -> usize {
@@ -405,14 +420,14 @@ fn finish_ir(
             )),
             None => Box::new(CompiledModel::new(ir.into_owned())),
         },
-        Evaluator::Aot { lib, tag, digest } => Box::new(AotEval::open(
-            &lib,
-            ir.n(),
-            ir.n_p(),
-            ir.aux.len(),
-            tag,
-            &digest,
-        )?),
+        Evaluator::Aot { lib, tag, digest } => {
+            let mut aot = AotEval::open(&lib, ir.n(), ir.n_p(), ir.aux.len(), tag, &digest)?;
+            aot.ir = Some(match shared_ir {
+                Some(a) => Arc::clone(a),
+                None => Arc::new(ir.into_owned()),
+            });
+            Box::new(aot)
+        }
         Evaluator::Fallback => {
             ir.check_interpretable().map_err(EngineError::Model)?;
             let fb = fallback(&ir)?;
