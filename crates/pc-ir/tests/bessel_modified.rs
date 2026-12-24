@@ -3,7 +3,7 @@
 //! The reference values come from the series DLMF 10.25.2 summed in 113-bit precision. The
 //! JIT, AOT and tape paths are tested in `pc-jit`, `pc-codegen` and `pc-ensemble`.
 
-use pc_ir::eval::eval;
+use pc_ir::eval::{eval, eval_entry};
 use pc_ir::{Entry, EntryKind, Fallback, IrModel, Slot, lower};
 use pc_ode::{MapLoader, Severity, SourceMap, load};
 
@@ -82,7 +82,8 @@ fn both(ir: &mut IrModel, fb: &Fallback, kind: &EntryKind, x: f64, n: f64) -> f6
         _ => Vec::new(),
     };
     let mut dag = [f64::MAX];
-    eval(&ir.dag, &e.outputs, &[x], &[n, 0.0], &dirs, &mut dag);
+    // `eval_entry` is what a stored derivative is: a slope of 0 is +0 there.
+    eval_entry(&ir.dag, &e, &[x], &[n, 0.0], &dirs, &mut dag);
     let mut other = [f64::MIN];
     fb.eval(kind, &[x], &[n, 0.0], &dirs, &mut other);
     assert!(
@@ -347,13 +348,11 @@ fn the_slope_of_besseli_is_the_halved_sum_elsewhere() {
         for &x in &xs {
             for x in [x, -x] {
                 let old = (besseli(lower, x) + besseli(n + 1.0, x)) * 0.5;
-                // A slope of 0 may differ in its sign between the two evaluators.
-                if old == 0.0 {
-                    continue;
-                }
                 let got = both(&mut ir, &fb, &EntryKind::JacU, x, n);
                 if old.is_finite() {
-                    assert_eq!(got.to_bits(), old.to_bits(), "n={n} x={x:e}");
+                    // A stored slope of 0 is +0, also where the sum is -0.
+                    let want = if old == 0.0 { 0.0 } else { old };
+                    assert_eq!(got.to_bits(), want.to_bits(), "n={n} x={x:e}");
                 }
             }
         }
