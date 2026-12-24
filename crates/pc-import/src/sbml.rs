@@ -37,6 +37,52 @@ fn local<'a>(n: X<'a, '_>) -> &'a str {
     n.tag_name().name()
 }
 
+/// Most kinds of ignored element that get a warning line of their own.
+const MAX_UNREAD: usize = 20;
+
+/// Records an element of SBML itself that the reader skips. Elements of packages, which have
+/// another namespace, are left alone.
+fn note_unread<'a>(unread: &mut BTreeSet<(&'a str, &'a str)>, parent: X<'a, '_>, n: X<'a, '_>) {
+    if n.tag_name().namespace() == n.document().root_element().tag_name().namespace()
+        && !matches!(local(n), "notes" | "annotation")
+    {
+        unread.insert((local(parent), local(n)));
+    }
+}
+
+/// The elements of a reaction, of its species reference lists and of its kinetic law that the
+/// reader skips.
+fn unread_in_reaction<'a>(unread: &mut BTreeSet<(&'a str, &'a str)>, reaction: X<'a, '_>) {
+    for part in reaction.children().filter(X::is_element) {
+        match local(part) {
+            "listOfReactants" | "listOfProducts" => {
+                for r in part.children().filter(X::is_element) {
+                    if local(r) != "speciesReference" {
+                        note_unread(unread, part, r);
+                    }
+                }
+            }
+            "kineticLaw" => {
+                for list in part.children().filter(X::is_element) {
+                    match local(list) {
+                        "math" => {}
+                        "listOfParameters" | "listOfLocalParameters" => {
+                            for p in list.children().filter(X::is_element) {
+                                if !matches!(local(p), "parameter" | "localParameter") {
+                                    note_unread(unread, list, p);
+                                }
+                            }
+                        }
+                        _ => note_unread(unread, part, list),
+                    }
+                }
+            }
+            "listOfModifiers" => {}
+            _ => note_unread(unread, reaction, part),
+        }
+    }
+}
+
 impl Src<'_> {
     fn err(&self, at: usize, kind: Kind, msg: impl Into<String>) -> ImportError {
         let (l, c) = line_col(self.text, at);
@@ -334,7 +380,10 @@ impl<'s, 't> Reader<'s, 't> {
         }
         let l3 = level == "3";
         for a in root.attributes() {
-            if a.namespace().is_some() && a.name() == "required" && a.value().trim() == "true" {
+            if a.namespace().is_some()
+                && a.name() == "required"
+                && matches!(a.value().trim(), "true" | "1")
+            {
                 return Err(src.err(
                     root.range().start,
                     Kind::Unsupported,
@@ -361,6 +410,9 @@ impl<'s, 't> Reader<'s, 't> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "SBML model".to_string());
+
+        // Elements of SBML that no pass below reads, as (parent, name).
+        let mut unread: BTreeSet<(&str, &str)> = BTreeSet::new();
 
         // Pass A: find the lists, and refuse what is not translated.
         let mut comp_nodes: Vec<X> = Vec::new();
@@ -415,7 +467,12 @@ impl<'s, 't> Reader<'s, 't> {
                 "listOfParameters" => param_nodes.extend(items()),
                 "listOfRules" => rule_nodes.extend(items()),
                 "listOfReactions" => reaction_nodes.extend(items()),
-                _ => {}
+                "notes"
+                | "annotation"
+                | "listOfUnitDefinitions"
+                | "listOfCompartmentTypes"
+                | "listOfSpeciesTypes" => {}
+                _ => note_unread(&mut unread, model, list),
             }
         }
 
@@ -521,6 +578,50 @@ impl<'s, 't> Reader<'s, 't> {
                     }
                 }
             }
+        }
+
+        for (items, kind) in [
+            (&comp_nodes, "compartment"),
+            (&species_nodes, "species"),
+            (&param_nodes, "parameter"),
+            (&reaction_nodes, "reaction"),
+        ] {
+            for n in items.iter().filter(|n| local(**n) != kind) {
+                if let Some(list) = n.parent() {
+                    note_unread(&mut unread, list, *n);
+                }
+            }
+        }
+        for n in &reaction_nodes {
+            if local(*n) == "reaction" {
+                unread_in_reaction(&mut unread, *n);
+            }
+        }
+        let laws = |n: &X| {
+            n.children()
+                .filter(|c| c.is_element() && local(*c) == "kineticLaw")
+                .count()
+        };
+        for n in reaction_nodes
+            .iter()
+            .filter(|n| local(**n) == "reaction" && laws(n) > 1)
+        {
+            self.warnings.push(format!(
+                "the reaction `{}` has a second `kineticLaw`, which is ignored; only the first is read",
+                n.attribute("id").unwrap_or("").trim()
+            ));
+        }
+        for (parent, name) in unread.iter().take(MAX_UNREAD) {
+            self.warnings.push(format!(
+                "the element `{name}` in `{parent}` is ignored: the importer does not read it there; \
+                 check its spelling"
+            ));
+        }
+        if unread.len() > MAX_UNREAD {
+            self.warnings.push(format!(
+                "{} more kinds of element are ignored in the same way",
+                unread.len() - MAX_UNREAD
+            ));
         }
 
         // Pass C: reactions and rules.
