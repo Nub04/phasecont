@@ -63,10 +63,29 @@ classdef SavedObjectsTest < matlab.unittest.TestCase
     end
 
     methods
-        function file = craft(testCase, class, values)
+        function standIn(testCase, package, class, names)
+            % A class PACKAGE.CLASS on the path with the properties NAMES.
+            folder = fullfile(testCase.Folder, "+" + package);
+            mkdir(folder);
+            writelines(["classdef " + class + " < handle"; "properties"; ...
+                names(:); "end"; "end"], fullfile(folder, class + ".m"));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(testCase.Folder));
+        end
+
+        function s = fieldsOf(~, obj)
+            % The private properties too.
+            old = warning("off", "MATLAB:structOnObject");
+            restore = onCleanup(@() warning(old));
+            s = struct(obj);
+        end
+
+        function file = craft(testCase, class, values, package)
             % A MAT-file that holds an object of phasecont.CLASS whose
             % properties have the fields of VALUES.
-            obj = feval("phasecon0." + class);
+            if nargin < 4
+                package = "phasecon0";
+            end
+            obj = feval(package + "." + class);
             for name = string(fieldnames(values)).'
                 obj.(name) = values.(name);
             end
@@ -76,7 +95,7 @@ classdef SavedObjectsTest < matlab.unittest.TestCase
             bytes = fread(fid, [1 Inf], "*uint8");
             fclose(fid);
             text = char(bytes);
-            for at = strfind(text, 'phasecon0')
+            for at = strfind(text, char(package))
                 text(at + 8) = 't';
             end
             fid = fopen(file, "w");
@@ -187,6 +206,34 @@ classdef SavedObjectsTest < matlab.unittest.TestCase
             br = q.result();
             testCase.verifyEqual(br.Alpha, r.result().Alpha);
             q.cancel();
+        end
+
+        function aFinishedRunOfVersion110KeepsItsCurve(testCase)
+            % 1.1.0 stored no variable names in the layout of a run. The file
+            % is made with a class of the same shape, as the crafted ones.
+            m = testCase.model();
+            eq = phasecont.equilibrium(m, [1 1]);
+            r = phasecont.Run.continuation(m, eq, Free = "a", Bounds = [0 3], MaxSteps = 50);
+            testCase.addTeardown(@() delete(r));
+            r.wait();
+            fields = testCase.fieldsOf(r);
+            names = ["Kind" "State" "Points" "Model" "Layout" "Final"];
+            old = struct();
+            for name = names
+                old.(name) = fields.(name);
+            end
+            testCase.assertTrue(isfield(old.Layout, "Names"));
+            old.Layout = rmfield(old.Layout, "Names");
+            testCase.standIn("phasecon1", "Run", names);
+            s = load(testCase.craft("Run", old, "phasecon1"));
+            q = s.obj;
+            testCase.assertClass(q, "phasecont.Run");
+            testCase.addTeardown(@() delete(q));
+            testCase.verifyEqual(q.State, "done");
+            testCase.verifyEqual(q.curve(), r.curve());
+            testCase.verifyEqual(q.curve("y"), r.curve("y"));
+            testCase.verifyEqual(q.curve("norm"), r.curve("norm"));
+            testCase.verifyError(@() q.curve("z"), "phasecont:model:unknownVariable");
         end
 
         function aFinishedEnsembleKeepsItsResult(testCase)

@@ -330,6 +330,10 @@ classdef Run < handle
                         "A curve is drawn in its parameter plane and takes no Var.");
                 end
             elseif ~isNorm
+                % A run saved by version 1.1.0 has no names in its layout.
+                if ~isfield(lay, "Names")
+                    lay.Names = r.Model.Variables;
+                end
                 lay.Var = phasecont.internal.variableIndex(var, lay.N, lay.Names);
             end
             for b = 1:numel(pts)
