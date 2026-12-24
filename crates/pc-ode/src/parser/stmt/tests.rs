@@ -2059,3 +2059,33 @@ fn the_entries_after_a_refused_one_are_read() {
         }]
     );
 }
+
+#[test]
+fn a_name_with_no_value_does_not_take_the_next_option() {
+    // XPPAUT 8.5.2 cuts the line at blanks, so `total=` has no value there
+    // and `dt=.5` is read (measured 2026-12-24).
+    for (text, dropped) in [
+        ("@ total= dt=.5", "total="),
+        ("@ total = dt=.5", "total ="),
+        ("@ meth=  dt=.5", "meth="),
+    ] {
+        check_one(text, DROPPED_ENTRY, at(text, dropped), None);
+        assert_eq!(
+            kinds(text),
+            vec![StmtKind::Options {
+                entries: vec![raw("dt", ".5")],
+            }],
+            "{text:?}"
+        );
+    }
+    // With no blank before the value, XPPAUT reads it as the value, and a
+    // blank before the value alone is the spaced form.
+    for text in [
+        "@ total=dt=.5",
+        "@ total =dt=.5",
+        "@ total= 2",
+        "@ total= x",
+    ] {
+        assert!(!codes(text).contains(&DROPPED_ENTRY), "{text:?}");
+    }
+}

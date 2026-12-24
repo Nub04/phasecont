@@ -2027,12 +2027,18 @@ impl StmtParser<'_> {
         }
     }
 
-    /// True when a `name=value` option starts at the current token.
+    /// True when a `name=value` option starts at the current token. A name
+    /// whose value would be the next option, as in `total= dt=.5`, is not
+    /// one: XPPAUT 8.5.2 cuts the line at blanks, so it reads `dt=.5` as an
+    /// option of its own.
     fn at_option(&self) -> bool {
-        matches!(self.kind(0), TokenKind::Name)
-            && *self.kind(1) == TokenKind::Eq
+        let named = |k: usize| {
+            matches!(self.kind(k), TokenKind::Name) && *self.kind(k + 1) == TokenKind::Eq
+        };
+        named(0)
             && !ends_line(self.kind(2))
             && *self.kind(2) != TokenKind::Comma
+            && !(named(2) && self.text.as_bytes()[..self.span_at(2).start()].ends_with(b" "))
     }
 
     /// Drops the text of an `@` line from the current token to the next
