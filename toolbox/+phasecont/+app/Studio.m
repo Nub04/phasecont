@@ -158,12 +158,22 @@ classdef Studio < handle
     end
 
     methods
-        function app = Studio(options)
+        function app = Studio(given, options)
+            % Studio takes no argument by its place. GIVEN is here so that
+            % Studio(m) gets an answer that names Model =, as PhasePlane(m)
+            % takes its model so.
+            arguments (Repeating)
+                given
+            end
             arguments
                 options.Visible (1,1) string {mustBeMember(options.Visible, ["on" "off"])} = "on"
                 options.Theme (1,1) string {mustBeMember(options.Theme, ["auto" "light" "dark"])} = "auto"
                 options.Live string {mustBeMember(options.Live, ["Model" "Plane" "LaTeX"])} = ["Model" "Plane" "LaTeX"]
                 options.Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+            end
+            if ~isempty(given)
+                error("phasecont:app:badSource", ...
+                    "Give the model by its name: phasecont.app.Studio(Model = m).");
             end
             app.Live = reshape(options.Live, 1, []);
             app.buildUi(options.Visible);
