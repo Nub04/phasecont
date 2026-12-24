@@ -55,6 +55,63 @@ fn expect(b: &Branch, want: &[(&str, f64)], tol: f64, case: &str) {
     );
 }
 
+/// The normal form of a Hopf point at al = 0 with frequency 1, then `block`.
+fn hopf_and(block: &str) -> String {
+    format!(
+        "par al=-0.4\n\
+         x'=al*x-y-x*(x*x+y*y)\n\
+         y'=x+al*y-y*(x*x+y*y)\n\
+         {block}\n\
+         done\n"
+    )
+}
+
+#[test]
+fn a_hopf_point_is_found_beside_a_pair_that_always_sums_to_zero() {
+    // Each block has two eigenvalues whose sum is zero for every al. The blocks do not
+    // feed back into (x, y), so the only Hopf point is al = 0 with frequency 1.
+    for (case, block) in [
+        ("real pair", "u'=u\nv'=-v"),
+        ("forcing oscillator", "u'=3*v\nv'=-3*u"),
+        ("trace zero", "u'=v\nv'=u"),
+        ("driven saddle", "u'=v+x\nv'=3*u"),
+        ("driven centre", "u'=0.3*v+x\nv'=-0.3*u"),
+        ("oscillator driven by the model", "u'=5*v+x\nv'=-5*u"),
+    ] {
+        let b = flow(&hopf_and(block), -0.4, None, &[], &opts(-0.5, 0.5));
+        expect(&b, &[("H", 0.0)], 1e-8, case);
+        let h = &b.specials[0];
+        assert!(h.extras.refined, "{case}");
+        assert!((h.extras.omega.unwrap() - 1.0).abs() < 1e-8, "{case}");
+        // l1 of the normal form with cubic coefficient -1 is -2 / omega for an eigenvector
+        // of length 1 in (x, y). A block that (x, y) drives shares that length.
+        let l1 = h.extras.coefficient.unwrap();
+        if block.contains("+x") {
+            assert!(l1 < 0.0 && l1 > -2.0, "{case}: {l1}");
+        } else {
+            assert!((l1 + 2.0).abs() < 1e-6, "{case}: {l1}");
+        }
+    }
+}
+
+#[test]
+fn two_frequencies_that_never_cross_give_no_hopf_point() {
+    // Two masses and three springs without damping: the eigenvalues are +-i w1 and +-i w2
+    // for every k > 0, since the stiffness matrix stays positive definite.
+    let src = "par k=0.5\n\
+         x1'=v1\n\
+         v1'=-(k+0.3)*x1+0.3*x2\n\
+         x2'=v2\n\
+         v2'=0.3*x1-1.3*x2\n\
+         done\n";
+    let o = Options {
+        hmax: 0.05,
+        ..opts(0.5, 3.0)
+    };
+    let b = flow(src, 0.5, None, &[], &o);
+    expect(&b, &[], 0.0, "two masses");
+}
+
 #[test]
 fn a_conjugate_pair_wins_a_tie_with_pairs_that_are_not() {
     // Three blocks al +- i, al - 0.5 +- i and al + 0.5 +- i. At al = 0 the sum of the first
@@ -77,4 +134,34 @@ fn a_conjugate_pair_wins_a_tie_with_pairs_that_are_not() {
     for h in &b.specials {
         assert!((h.extras.omega.unwrap() - 1.0).abs() < 1e-8);
     }
+}
+
+#[test]
+fn an_oscillator_at_the_frequency_of_the_hopf_point_gives_no_point_elsewhere() {
+    // u' = v + x, v' = -u has the frequency of the Hopf point at al = 0, where the two
+    // pairs meet in a double root. Nothing else crosses the axis.
+    for block in ["u'=v\nv'=-u", "u'=v+x\nv'=-u"] {
+        let b = flow(&hopf_and(block), -0.4, None, &[], &opts(-0.5, 0.5));
+        let got = specials(&b);
+        assert!(
+            got.len() <= 1 && got.iter().all(|s| s.0 == "H" && s.1.abs() < 1e-6),
+            "{block}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn an_oscillator_at_twice_the_frequency_leaves_the_point_without_a_coefficient() {
+    // The block u' = 2 v + x, v' = -2 u has twice the frequency of the Hopf point, where the
+    // formula for l1 has a pole. The point itself is al = 0.
+    let b = flow(
+        &hopf_and("u'=2*v+x\nv'=-2*u"),
+        -0.4,
+        None,
+        &[],
+        &opts(-0.5, 0.5),
+    );
+    expect(&b, &[("H", 0.0)], 1e-8, "1 to 2");
+    assert!(b.specials[0].extras.refined);
+    assert!(b.specials[0].extras.coefficient.is_none());
 }

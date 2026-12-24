@@ -19,6 +19,7 @@ use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::special_coefficient;
 use crate::palc::FLOOR;
+use crate::tests_fn::{Pair, conjugate_pair, leave_out, sitting_pairs};
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{Lu, eigenvalues, eigvec, null_left, null_right};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -690,7 +691,7 @@ pub fn refine_special(
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<Option<Refined>, EngineError> {
-    match solve_special(model, params, free, sp, opts, cancel)? {
+    match solve_special(model, params, free, sp, &[], opts, cancel)? {
         Some((_, Some(off))) => Err(EngineError::BadProblem(format!(
             "no branch point here: the equations of an equilibrium are off by {off:.1e} \
              at the solution of the branch point system"
@@ -706,6 +707,22 @@ fn moved(r: &Refined, at: &Point) -> f64 {
         .zip(&at.u)
         .chain(std::iter::once((&r.alpha, &at.alpha)))
         .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
+}
+
+/// The eigenvalue with positive imaginary part closest to the imaginary axis, which starts
+/// the Hopf system. The members of the conjugate pairs among `sitting`, which sum to zero on
+/// the whole step, are not asked.
+fn crossing_eigenvalue(eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<(f64, f64)> {
+    let skip = leave_out(eigs, sitting);
+    let stays = |k: usize| {
+        skip.iter()
+            .any(|&(i, j)| (i == k || j == k) && conjugate_pair(eigs[i], eigs[j]))
+    };
+    eigs.iter()
+        .enumerate()
+        .filter(|&(k, e)| e.1 > 0.0 && !stays(k))
+        .min_by(|a, b| a.1.0.abs().total_cmp(&b.1.0.abs()))
+        .map(|(_, &e)| e)
 }
 
 /// Whether the branch point located at `at` is none, by the test that takes a BP off the
@@ -727,7 +744,7 @@ pub(crate) fn broken_branch_point(
         point: at.clone(),
         extras: Extras::default(),
     };
-    match solve_special(model, params, free, &sp, opts, cancel) {
+    match solve_special(model, params, free, &sp, &[], opts, cancel) {
         Ok(Some((r, off))) => Ok(off.is_some() && moved(&r, at) <= reach),
         Err(e @ EngineError::Cancelled) => Err(e),
         Err(e) if e.is_call_limit() => Err(e),
@@ -746,6 +763,7 @@ fn solve_special(
     params: &[f64],
     free: usize,
     sp: &SpecialPoint,
+    sitting: &[Pair],
     opts: &Options,
     cancel: &AtomicBool,
 ) -> Result<Solution, EngineError> {
@@ -767,14 +785,7 @@ fn solve_special(
             (r.z, r.log, None)
         }
         "H" => {
-            // The eigenvalue with positive imaginary part closest to the imaginary axis.
-            let lambda = sp
-                .point
-                .eigenvalues
-                .iter()
-                .filter(|e| e.1 > 0.0)
-                .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
-                .copied()
+            let lambda = crossing_eigenvalue(&sp.point.eigenvalues, sitting)
                 .ok_or_else(|| EngineError::Singular("no complex pair at the point".into()))?;
             let mut s = HopfSystem::new(model, params, free, u, alpha, lambda)?;
             let z0 = s.start().to_vec();
@@ -857,7 +868,13 @@ fn refine_each(
             return;
         }
         let sp = &branch.specials[k];
-        match solve_special(model, params, free, sp, opts, cancel) {
+        // The pairs that sum to zero at both ends of the step of a Hopf point.
+        let at = sp.index.max(1);
+        let sitting = match (branch.points.get(at - 1), branch.points.get(at)) {
+            (Some(a), Some(b)) if sp.label == "H" => sitting_pairs(&a.eigenvalues, &b.eigenvalues),
+            _ => Vec::new(),
+        };
+        match solve_special(model, params, free, sp, &sitting, opts, cancel) {
             Ok(Some((r, off))) => {
                 let reach = 2.0
                     * branch

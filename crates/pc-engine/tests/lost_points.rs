@@ -108,10 +108,14 @@ fn a_neutral_mode_alone_raises_no_warning() {
 }
 
 #[test]
-fn a_hopf_point_lost_beside_a_neutral_mode_is_reported() {
+fn a_hopf_point_beside_a_neutral_mode_is_found() {
+    // The centre is left out of the Hopf test, so the point at al = 0 is no longer lost. Its
+    // frequency is that of the centre, where the refinement has a double root and may fail.
     let src = format!("par al=-0.4\n{}u'=v\nv'=-u\ndone\n", hopf(1, 0.0));
     let b = ep(&src, -0.4, &[0.0; 4], range(-0.4, 0.5, 0.05));
-    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+    assert_eq!(labels(&b), ["H"], "{:?}", b.warnings);
+    assert!(b.specials[0].point.alpha.abs() < 1e-6);
+    assert!(lost(&b).is_empty(), "{:?}", b.warnings);
 }
 
 #[test]

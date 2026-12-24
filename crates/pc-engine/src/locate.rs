@@ -19,7 +19,7 @@ use crate::cycle::times_two_500;
 use crate::error::EngineError;
 use crate::palc::{Corrected, correct, tangent_or_kernel};
 use crate::problem::Problem;
-use crate::tests_fn::{self, BP, H, HopfZero, LP, classify_h_zero, value_at};
+use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
 use std::sync::atomic::AtomicBool;
 
 /// A located zero of a codim-2 test counts only if its value is at most this fraction of the
@@ -111,11 +111,12 @@ fn opposite(a: f64, b: f64) -> bool {
 
 /// What the search on a step compares.
 #[derive(Clone, Copy)]
-enum Score {
+enum Score<'a> {
     /// The stored test values.
     Stored,
-    /// `psi_h_relative` against this log modulus (test H).
-    Hopf(f64),
+    /// `psi_h_relative` against this log modulus (test H), without these pairs of
+    /// eigenvalues, which sum to zero over the whole step.
+    Hopf(f64, &'a [Pair]),
     /// `Problem::codim2_scaled` in units of 2^(500 k) with this k, for a long product whose
     /// stored value at an end of the step underflowed.
     Product(i32),
@@ -124,14 +125,17 @@ enum Score {
 /// The value of test `t` that `how` names, at the point `x` with these stored values.
 fn score(
     p: &dyn Problem,
-    how: Score,
+    how: Score<'_>,
     t: usize,
     x: &[f64],
     (tests, codim2, eigs): (&[f64; 3], &[f64], &[(f64, f64)]),
 ) -> f64 {
     match how {
         Score::Stored => value_at(tests, codim2, t),
-        Score::Hopf(l) => tests_fn::psi_h_relative(eigs, l),
+        Score::Hopf(l, []) => tests_fn::psi_h_relative(eigs, l),
+        Score::Hopf(l, sitting) => {
+            tests_fn::over_reference(tests_fn::psi_h_without(eigs, sitting), l)
+        }
         Score::Product(k0) => p
             .codim2_scaled(t - 3, x, eigs)
             .map_or(f64::NAN, |(m, k)| times_two_500(m, k - k0)),
@@ -168,12 +172,13 @@ fn same_sign(a: f64, b: f64) -> bool {
 
 /// Label of a zero of test `t` at a point with these eigenvalues; `None` for a zero of
 /// psi_H that has no pair behind it. Tests 0..3 are the equilibrium tests; `3 + i` is codim-2
-/// test `i` of the problem, which names it.
-fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
+/// test `i` of the problem, which names it. A zero of psi_H is judged without the `sitting`
+/// pairs.
+fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], sitting: &[Pair]) -> Option<&'static str> {
     match t {
         LP => Some("LP"),
         BP => Some(p.bp_label().unwrap_or("BP")),
-        H => match classify_h_zero(eigs) {
+        H => match classify_h_zero_without(eigs, sitting) {
             HopfZero::Hopf => Some("H"),
             HopfZero::NeutralSaddle => Some("NSA"),
             HopfZero::NoPair => None,
@@ -208,7 +213,7 @@ fn locate_one(
     st: &Step,
     t: usize,
     (fa, fb): (f64, f64),
-    how: Score,
+    how: Score<'_>,
     opts: &Options,
     cancel: &AtomicBool,
     warnings: &mut Vec<String>,
@@ -335,7 +340,7 @@ fn refine_zero(
     p: &mut dyn Problem,
     st: &Step,
     t: usize,
-    how: Score,
+    how: Score<'_>,
     pt: &Point,
     opts: &Options,
     cancel: &AtomicBool,
@@ -508,6 +513,27 @@ fn detect_inner(
             Some((a, b, k0)) => (a, b, Score::Product(k0)),
             None => (a, b, Score::Stored),
         };
+        // Pairs of eigenvalues that sum to zero at both ends of the step, up to rounding,
+        // sum to zero for every parameter value. Their factors make psi_H noise or zero, so
+        // it is taken without them. The stored value is at most `SITTING_PAIR` then.
+        let small = |x: f64| x.abs() <= tests_fn::SITTING_PAIR;
+        let sitting = if t == H && p.sitting_sums() && small(a) && small(b) {
+            tests_fn::sitting_pairs(&pk.eigenvalues, &pk1.eigenvalues)
+        } else {
+            Vec::new()
+        };
+        let sitting = sitting.as_slice();
+        let (a, b, how) = if sitting.is_empty() {
+            (a, b, how)
+        } else {
+            let (sa, la) = tests_fn::psi_h_without(&pk.eigenvalues, sitting);
+            let end = tests_fn::psi_h_without(&pk1.eigenvalues, sitting);
+            (
+                sa,
+                tests_fn::over_reference(end, la),
+                Score::Hopf(la, sitting),
+            )
+        };
         // The first point is the start of the run, so a zero there was not reported before.
         // Later, a zero at point k was reported by the step that reached it. A test that is
         // also zero at the second point, or undefined there, is not a crossing of zero: the
@@ -528,7 +554,7 @@ fn detect_inner(
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label(&*p, t, &pk.eigenvalues)
+            && let Some(l) = label(&*p, t, &pk.eigenvalues, sitting)
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -537,26 +563,26 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label(&*p, t, &pk1.eigenvalues) {
+            if let Some(l) = label(&*p, t, &pk1.eigenvalues, sitting) {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
             // The stored psi_H can be flat near its zero when another factor is tiny, so
             // the search on H uses the plain product scaled by its modulus at point k.
-            let (ends, how) = if t == H {
+            let (ends, how) = if t == H && sitting.is_empty() {
                 let l = tests_fn::psi_h_log(&pk.eigenvalues);
                 let fb = tests_fn::psi_h_relative(&pk1.eigenvalues, l);
-                ((a.signum(), fb), Score::Hopf(l))
+                ((a.signum(), fb), Score::Hopf(l, &[]))
             } else {
                 ((a, b), how)
             };
             match locate_one(p, &st, t, ends, how, opts, cancel, scratch)? {
-                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues) {
+                Some((s, pt, unfinished)) => match label(&*p, t, &pt.eigenvalues, sitting) {
                     Some(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
                             refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
-                                .filter(|r| label(&*p, t, &r.eigenvalues) == Some(l))
+                                .filter(|r| label(&*p, t, &r.eigenvalues, sitting) == Some(l))
                         } else {
                             None
                         };
@@ -577,7 +603,7 @@ fn detect_inner(
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
                     None if t >= 3 => {}
-                    None => warn(warnings, &*p, t, &pt.eigenvalues, k),
+                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, sitting),
                 },
                 // A codim-2 value at the start of at most `POLE_TOL` times the value at the
                 // second point is a zero at the start by the same measure the pole guard
@@ -585,13 +611,13 @@ fn detect_inner(
                 // label, as it does for an exact zero. Rounding decides which side of zero
                 // such a value falls on, and only a sign change reaches this arm.
                 None if k == 0 && t >= 3 && a.abs() <= POLE_TOL * b.abs() => {
-                    if let Some(l) = label(&*p, t, &pk.eigenvalues) {
+                    if let Some(l) = label(&*p, t, &pk.eigenvalues, sitting) {
                         found.push((0.0, special(l, 0, pk.clone())));
                     }
                 }
                 // No point was located, so the end of the step is the nearest guide to
                 // which kind of zero (H or NSA) was being looked for.
-                None => warn(warnings, &*p, t, &pk1.eigenvalues, k),
+                None => warn(warnings, &*p, t, &pk1.eigenvalues, k, sitting),
             }
         }
     }
@@ -611,16 +637,23 @@ fn slot_name(p: &dyn Problem, t: usize) -> &'static str {
     }
 }
 
-fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)]) -> &'static str {
+fn test_name(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], sitting: &[Pair]) -> &'static str {
     if t >= 3 {
         slot_name(p, t)
     } else {
-        label(p, t, eigs).unwrap_or_else(|| slot_name(p, t))
+        label(p, t, eigs, sitting).unwrap_or_else(|| slot_name(p, t))
     }
 }
 
-fn warn(warnings: &mut Vec<String>, p: &dyn Problem, t: usize, eigs: &[(f64, f64)], k: usize) {
-    let name = test_name(p, t, eigs);
+fn warn(
+    warnings: &mut Vec<String>,
+    p: &dyn Problem,
+    t: usize,
+    eigs: &[(f64, f64)],
+    k: usize,
+    sitting: &[Pair],
+) {
+    let name = test_name(p, t, eigs, sitting);
     warnings.push(format!(
         "could not locate {name} between points {k} and {}",
         k + 1

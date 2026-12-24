@@ -202,6 +202,10 @@ impl Problem for EpProblem<'_> {
         Ok(Some(a))
     }
 
+    fn sitting_sums(&self) -> bool {
+        true
+    }
+
     fn codim2_labels(&self) -> &'static [&'static str] {
         if self.map { &MAP_LABELS } else { &[] }
     }

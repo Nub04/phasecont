@@ -103,6 +103,13 @@ pub trait Problem {
         None
     }
 
+    /// Whether a pair of eigenvalues that sums to zero at both ends of a step is left out of
+    /// the Hopf test there. The default is false.
+    #[doc(hidden)]
+    fn sitting_sums(&self) -> bool {
+        false
+    }
+
     /// Called with each accepted point that the next step starts from: the first point,
     /// and each later point once the specials of the step that reached it are located.
     /// The default does nothing. An implementation that evaluates the model returns the

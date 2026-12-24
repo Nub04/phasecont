@@ -28,13 +28,72 @@ pub(crate) const LP: usize = 0;
 pub(crate) const BP: usize = 1;
 pub(crate) const H: usize = 2;
 
+/// A pair of eigenvalues whose sum is at most this fraction of `|l_i| + |l_j|` sums to zero
+/// up to rounding. Such a pair at both ends of a step is zero for every parameter value, as
+/// that of an undamped oscillator that the model drives, and its factor says nothing.
+pub(crate) const SITTING_PAIR: f64 = 1e-12;
+
+/// `|l_i + l_j|` over `|l_i| + |l_j|`, and 0 for two zeros.
+fn relative_sum(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let s = (a.0 + b.0).hypot(a.1 + b.1);
+    if s == 0.0 {
+        0.0
+    } else {
+        s / (a.0.hypot(a.1) + b.0.hypot(b.1))
+    }
+}
+
+/// A pair of eigenvalues, by value.
+pub(crate) type Pair = [(f64, f64); 2];
+
+/// The pairs that sum to zero up to rounding.
+fn zero_sums(eigs: &[(f64, f64)]) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    for (i, &a) in eigs.iter().enumerate() {
+        for &b in &eigs[i + 1..] {
+            if relative_sum(a, b) <= SITTING_PAIR {
+                pairs.push([a, b]);
+            }
+        }
+    }
+    pairs
+}
+
+/// The pairs that sum to zero at both ends of a step, `a` and `b` the eigenvalues there:
+/// those of the end with fewer of them, since at the other one a crossing pair may sum to
+/// zero as well.
+pub(crate) fn sitting_pairs(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<Pair> {
+    let (a, b) = (zero_sums(a), zero_sums(b));
+    if b.len() < a.len() { b } else { a }
+}
+
+/// The pairs (i, j) of `eigs` that stand for the `sitting` pairs: for each of those the
+/// nearest pair that is left. The functions below leave them out.
+pub(crate) fn leave_out(eigs: &[(f64, f64)], sitting: &[Pair]) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(sitting.len());
+    let off = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    for &[a, b] in sitting {
+        let mut best: Option<(f64, usize, usize)> = None;
+        for i in 0..eigs.len() {
+            for j in i + 1..eigs.len() {
+                let d = (off(eigs[i], a) + off(eigs[j], b)).min(off(eigs[i], b) + off(eigs[j], a));
+                if best.is_none_or(|(m, _, _)| d < m) && !out.contains(&(i, j)) {
+                    best = Some((d, i, j));
+                }
+            }
+        }
+        out.extend(best.map(|(_, i, j)| (i, j)));
+    }
+    out
+}
+
 /// `psi_H` of a list of eigenvalues given as (re, im). With fewer than two eigenvalues
 /// there are no pairs and the result is 1. NaN in the input gives NaN.
 pub(crate) fn psi_h(eigs: &[(f64, f64)]) -> f64 {
     if eigs.iter().any(|&(r, i)| r.is_nan() || i.is_nan()) {
         return f64::NAN;
     }
-    let (sign, _) = product_sign_log(eigs);
+    let (sign, _) = product_sign_log(eigs, &[]);
     if sign == 0.0 {
         return 0.0;
     }
@@ -49,13 +108,17 @@ pub(crate) fn psi_h(eigs: &[(f64, f64)]) -> f64 {
 }
 
 /// Sign and natural logarithm of the modulus of the plain product
-/// `prod_{i<j} (l_i + l_j)`, which is real for the eigenvalues of a real matrix. The sign
-/// is that of the real part of the product of the unit phases. An exact zero factor gives
-/// `(0, -inf)`; no pairs give `(1, 0)`.
-fn product_sign_log(eigs: &[(f64, f64)]) -> (f64, f64) {
+/// `prod_{i<j} (l_i + l_j)` without the pairs in `skip`. It is real for the eigenvalues of a
+/// real matrix, and stays so where the pairs left out sum to zero. The sign is that of the
+/// real part of the product of the unit phases. An exact zero factor gives `(0, -inf)`; no
+/// pairs give `(1, 0)`.
+fn product_sign_log(eigs: &[(f64, f64)], skip: &[(usize, usize)]) -> (f64, f64) {
     let (mut ur, mut ui, mut log) = (1.0_f64, 0.0_f64, 0.0_f64);
     for (i, &(ar, ai)) in eigs.iter().enumerate() {
-        for &(br, bi) in &eigs[i + 1..] {
+        for (j, &(br, bi)) in eigs.iter().enumerate().skip(i + 1) {
+            if !skip.is_empty() && skip.contains(&(i, j)) {
+                continue;
+            }
             let (sr, si) = (ar + br, ai + bi);
             let m = sr.hypot(si);
             if m == 0.0 {
@@ -71,7 +134,12 @@ fn product_sign_log(eigs: &[(f64, f64)]) -> (f64, f64) {
 
 /// Log modulus of the plain product at a point, the reference for `psi_h_relative`.
 pub(crate) fn psi_h_log(eigs: &[(f64, f64)]) -> f64 {
-    product_sign_log(eigs).1
+    product_sign_log(eigs, &[]).1
+}
+
+/// The sign and the log modulus of the plain product without the `sitting` pairs.
+pub(crate) fn psi_h_without(eigs: &[(f64, f64)], sitting: &[Pair]) -> (f64, f64) {
+    product_sign_log(eigs, &leave_out(eigs, sitting))
 }
 
 /// The plain product divided by `exp(log_ref)`, with the exponent capped at 700 so it
@@ -85,7 +153,11 @@ pub(crate) fn psi_h_relative(eigs: &[(f64, f64)], log_ref: f64) -> f64 {
     if eigs.iter().any(|&(r, i)| r.is_nan() || i.is_nan()) {
         return f64::NAN;
     }
-    let (sign, log) = product_sign_log(eigs);
+    over_reference(product_sign_log(eigs, &[]), log_ref)
+}
+
+/// The value `sign exp(log - log_ref)` of `psi_h_relative`.
+pub(crate) fn over_reference((sign, log): (f64, f64), log_ref: f64) -> f64 {
     if sign == 0.0 {
         return 0.0;
     }
@@ -123,10 +195,18 @@ pub(crate) fn conjugate_pair(a: (f64, f64), b: (f64, f64)) -> bool {
 /// conjugate pair off the real axis goes first, the smallest such one. `None` for fewer than
 /// two eigenvalues.
 pub(crate) fn critical_pair(eigs: &[(f64, f64)]) -> Option<(usize, usize)> {
+    critical_pair_without(eigs, &[])
+}
+
+/// [`critical_pair`] among the pairs that are not in `skip`.
+fn critical_pair_without(eigs: &[(f64, f64)], skip: &[(usize, usize)]) -> Option<(usize, usize)> {
     let mut best: Option<(f64, usize, usize)> = None;
     let mut hopf: Option<(f64, usize, usize)> = None;
     for i in 0..eigs.len() {
         for j in i + 1..eigs.len() {
+            if !skip.is_empty() && skip.contains(&(i, j)) {
+                continue;
+            }
             let (a, b) = (eigs[i], eigs[j]);
             let s = (a.0 + b.0).hypot(a.1 + b.1) / 1.0_f64.max(a.0.hypot(a.1) + b.0.hypot(b.1));
             if best.is_none_or(|(m, _, _)| s < m) {
@@ -145,7 +225,12 @@ pub(crate) fn critical_pair(eigs: &[(f64, f64)]) -> Option<(usize, usize)> {
 /// `|im| > 1e-8 max(1, |l|)`, else a neutral saddle.
 /// Task 7 calls this at located zeros of `psi_H` to choose the label `H` or `NSA`.
 pub fn classify_h_zero(eigs: &[(f64, f64)]) -> HopfZero {
-    let Some((i, j)) = critical_pair(eigs) else {
+    classify_h_zero_without(eigs, &[])
+}
+
+/// [`classify_h_zero`] without the `sitting` pairs.
+pub(crate) fn classify_h_zero_without(eigs: &[(f64, f64)], sitting: &[Pair]) -> HopfZero {
+    let Some((i, j)) = critical_pair_without(eigs, &leave_out(eigs, sitting)) else {
         return HopfZero::NoPair;
     };
     if conjugate_pair(eigs[i], eigs[j]) {
