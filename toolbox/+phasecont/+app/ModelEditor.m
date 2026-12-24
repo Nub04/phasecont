@@ -853,7 +853,8 @@ classdef ModelEditor < handle
                     ColumnFormat = defs{k, 4}, ...
                     ColumnEditable = true(1, numel(defs{k, 3})), RowName = {}, ...
                     Data = cell(0, numel(defs{k, 3})), ...
-                    CellSelectionCallback = @(~, ev) app.onSelect(key, ev));
+                    CellSelectionCallback = @(~, ev) app.onSelect(key, ev), ...
+                    CellEditCallback = @(~, ~) app.onTableEdit());
                 ui.(key).Tag = char("pc-editor-" + lower(key));
                 place(ui.(key), 2, k);
                 b = uigridlayout(t, [1 2]);
@@ -1002,6 +1003,12 @@ classdef ModelEditor < handle
             data(rows, :) = [];
             app.Ui.(key).Data = data;
             app.Selected.(key) = [];
+            app.onTableEdit();
+        end
+
+        function onTableEdit(app)
+            % The tables apply on Check only; say so.
+            app.setStatus("Not applied yet: click Check.");
         end
 
         function onOpen(app)

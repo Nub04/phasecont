@@ -200,6 +200,33 @@ classdef EditorRepairsTest < matlab.unittest.TestCase
                 "There is no model yet. Click Check first.");
         end
 
+        function aTableEditSaysThatItIsNotApplied(testCase)
+            app = testCase.makeApp();
+            app.selectTab("Table");
+            app.setTable(States = table(["x"; "y"], ["y"; "-x"], [1; 0], ...
+                VariableNames = ["Name" "Rhs" "Init"]));
+            testCase.verifyTrue(app.check(), app.Status);
+            for tag = ["pc-editor-states" "pc-editor-params" "pc-editor-aux"]
+                t = findobj(app.Figure, "Tag", tag);
+                testCase.assertNotEmpty(t.CellEditCallback, tag);
+                testCase.verifyTrue(app.check(), app.Status);
+                t.CellEditCallback(t, []);
+                testCase.verifyEqual(app.Status, "Not applied yet: click Check.", tag);
+            end
+            testCase.verifyTrue(app.check(), app.Status);
+            states = findobj(app.Figure, "Tag", "pc-editor-states");
+            states.CellSelectionCallback(states, struct("Indices", [2 1]));
+            del = findobj(app.Figure, "Type", "uibutton", "Text", "Delete row");
+            for k = 1:numel(del)
+                del(k).ButtonPushedFcn(del(k), []);
+                if size(states.Data, 1) == 1
+                    break
+                end
+            end
+            testCase.verifySize(states.Data, [1 3]);
+            testCase.verifyEqual(app.Status, "Not applied yet: click Check.");
+        end
+
     end
 
     methods
