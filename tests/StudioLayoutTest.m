@@ -479,7 +479,12 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             h = findobj(p.Axes, "Tag", "pc-nullcline");
             for k = 1:2
                 name = string(h(k).UserData);
-                hex = lower(sprintf("#%02x%02x%02x", round(255 * h(k).Color)));
+                % The text takes a shade of the line color that can be read.
+                shade = ["#b8450d" "#0073bd"];
+                if string(st.Figure.Theme.BaseColorStyle) == "dark"
+                    shade = ["#f28040" "#4da6f2"];
+                end
+                hex = shade(1 + (name == "y"));
                 testCase.verifySubstring(text(), "color=""" + hex + """", name);
                 style = "-";
                 if name == "y"
@@ -589,14 +594,9 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
             st = phasecont.app.Studio("Visible", "off");
             testCase.addTeardown(@() delete(st));
-            try
-                st.openModel(m);
-                testCase.verifyFail("a one-variable delay model opened");
-            catch err
-                testCase.verifyEqual(string(err.identifier), "phasecont:app:needTwoStates");
-                testCase.verifySubstring(string(err.message), ...
-                    "does not support delay models with one variable");
-            end
+            st.openModel(m);
+            testCase.verifySubstring(st.Status, "has no phase plane");
+            testCase.verifyNotEmpty(st.Runner);
         end
 
         function theHintOfAMapNamesAMapEquation(testCase)
@@ -615,7 +615,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             p.setWindow([-1 1 -1 1]);
             testCase.verifyEmpty(p.AutoEquilibria);
             testCase.push(st, "pc-slider-diagram-1");
-            testCase.verifySubstring(p.Status, "Press Fit or widen the window");
+            testCase.verifySubstring(p.Status, "2 equilibria");
         end
 
         function theSliceTableShowsNoNaN(testCase)
@@ -742,7 +742,7 @@ classdef StudioLayoutTest < matlab.unittest.TestCase
             list = testCase.one(st, "pc-slider-target-1");
             list.Value = 'p:b';
             list.ValueChangedFcn(list, struct());
-            testCase.verifyEqual(limits(), [-6 0]);
+            testCase.verifyEqual(limits(), [-6 3]);
             list = testCase.one(st, "pc-slider-target-1");
             list.Value = 'p:c';
             list.ValueChangedFcn(list, struct());

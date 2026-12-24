@@ -12,12 +12,20 @@ classdef TimeView < handle
     % UserData), pc-time-stop (the end of a run that stopped early),
     % pc-time-key (the lines of the legend) and pc-time-empty.
 
+    properties (Constant, Access = private)
+        % With two or more runs the variables differ by these.
+        RunStyles = ["-" "--" ":" "-."]
+    end
+
     properties (Access = private)
         Plane
         Tab
         Ui (1,1) struct = struct()
         % The variables of the list, of the model they came from.
         Names (1,:) string = strings(1, 0)
+        % The variables to choose when the list is filled next, those that
+        % were chosen before an edit of the model.
+        Wanted (1,:) string = strings(1, 0)
     end
 
     methods (Hidden)
@@ -37,6 +45,21 @@ classdef TimeView < handle
             obj.draw();
         end
 
+        function names = chosen(obj)
+            % The variables that are chosen, or those still waiting to be.
+            names = obj.Wanted;
+            if isempty(names) && ~isempty(obj.Names) && isvalid(obj.Ui.List)
+                names = reshape(string(obj.Ui.List.Value), 1, []);
+            end
+        end
+
+        function choose(obj, names)
+            % Choose NAMES, as far as the model has them, when the list is
+            % filled next.
+            obj.Wanted = names;
+            obj.Names = strings(1, 0);
+        end
+
         function fig = popOut(obj)
             % Copy the time plot into a figure of its own and return it. The
             % copy is a snapshot, as the one of the plane is.
@@ -44,7 +67,7 @@ classdef TimeView < handle
             src = obj.Ui.Axes;
             window = obj.Plane.Figure;
             fig = figure(Name = "PhaseCont time plot (copy)", Tag = "pc-pop-out-figure", ...
-                Visible = window.Visible);
+                Visible = window.Visible, WindowStyle = "normal");
             if isprop(fig, "Theme") && isprop(window, "Theme")
                 fig.Theme = window.Theme.BaseColorStyle;
             end
@@ -59,12 +82,17 @@ classdef TimeView < handle
             ax.YLim = src.YLim;
             xlabel(ax, src.XLabel.String, Interpreter = "none");
             ylabel(ax, src.YLabel.String, Interpreter = "none");
-            title(ax, src.Title.String);
+            stop = string(src.Title.String);
+            text = [obj.Plane.popTitle(); stop(stop ~= "")];
+            title(ax, cellstr(text), Interpreter = "none");
             grid(ax, "on");
             keys = flip(findobj(ax, "Tag", "pc-time-key"));
             if ~isempty(keys)
-                legend(ax, keys, {keys.DisplayName}, Location = "northoutside", ...
+                lg = legend(ax, keys, {keys.DisplayName}, Location = "northoutside", ...
                     Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
+                if ~isempty(src.Legend)
+                    lg.Title.String = src.Legend.Title.String;
+                end
             end
             hold(ax, "off");
         end
@@ -78,6 +106,15 @@ classdef TimeView < handle
     end
 
     methods (Access = private)
+        function [mark, size] = runMark(~, j)
+            % The marker of the J-th variable of a map with two or more runs.
+            marks = ["." "o" "+" "*"];
+            sizes = [9 4 5 5];
+            n = 1 + mod(j - 1, numel(marks));
+            mark = marks(n);
+            size = sizes(n);
+        end
+
         function build(obj)
             if isfield(obj.Ui, "Axes") && isvalid(obj.Ui.Axes)
                 return
@@ -101,6 +138,8 @@ classdef TimeView < handle
             ui.Axes.Layout.Column = 2;
             ui.Axes.NextPlot = "add";
             ui.Axes.Toolbar.Visible = "off";
+            % Room above and below, so that no curve lies on the frame.
+            ui.Axes.YLimitMethod = "padded";
             grid(ui.Axes, "on");
             obj.Ui = ui;
             obj.Names = strings(1, 0);
@@ -115,12 +154,21 @@ classdef TimeView < handle
             if ~isequal(obj.Names, vars)
                 obj.Names = vars;
                 list.Items = cellstr(vars);
-                list.Value = cellstr(vars(1:min(4, numel(vars))));
+                pick = vars(ismember(vars, obj.Wanted));
+                if isempty(pick)
+                    pick = vars(1:min(4, numel(vars)));
+                end
+                list.Value = cellstr(pick);
+                obj.Wanted = strings(1, 0);
             end
             chosen = string(list.Value);
             at = find(ismember(vars, chosen));
             delete(findobj(ax, "-regexp", "Tag", "^pc-time-(series|stop|empty)$"));
-            obj.drawKey(vars, at);
+            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
+            % With two or more runs the color says which run, the line
+            % style which variable.
+            several = numel(runs) > 1;
+            obj.drawKey(vars, at, several);
             xlabel(ax, "t");
             if m.IsMap
                 xlabel(ax, "n");
@@ -133,18 +181,32 @@ classdef TimeView < handle
             % A zoom or pan fixes the limits; new runs are shown whole.
             ax.XLimMode = "auto";
             ax.YLimMode = "auto";
-            runs = p.Items(cellfun(@(c) isa(c, "phasecont.Trajectory"), p.Items));
             colors = ax.ColorOrder;
             stopped = 0;
             for k = 1:numel(runs)
                 tr = runs{k};
                 stopped = stopped + (tr.Stop ~= "End");
-                for i = at
+                if several
+                    own = p.runColor(tr);
+                    if isempty(own)
+                        own = colors(mod(k - 1, size(colors, 1)) + 1, :);
+                    end
+                end
+                for j = 1:numel(at)
+                    i = at(j);
                     color = colors(mod(i - 1, size(colors, 1)) + 1, :);
+                    if several
+                        color = own;
+                    end
                     h = line(ax, tr.T, tr.X(:, i), Color = color, Tag = "pc-time-series", ...
                         UserData = vars(i), PickableParts = "none");
                     if m.IsMap
                         set(h, LineStyle = "none", Marker = ".", MarkerSize = 9);
+                        if several
+                            [h.Marker, h.MarkerSize] = obj.runMark(j);
+                        end
+                    elseif several
+                        h.LineStyle = obj.RunStyles(1 + mod(j - 1, numel(obj.RunStyles)));
                     end
                     if tr.Stop ~= "End"
                         line(ax, tr.T(end), tr.X(end, i), Color = color, LineStyle = "none", ...
@@ -153,18 +215,29 @@ classdef TimeView < handle
                     end
                 end
             end
+            limits = obj.cutLimits(runs, at);
+            if ~isempty(limits)
+                ax.YLim = limits;
+            end
             if stopped == 0
                 title(ax, "");
-            elseif stopped == 1
-                title(ax, "1 run stopped early (x)");
             else
-                title(ax, stopped + " runs stopped early (x)");
+                head = "1 run stopped early (x)";
+                if stopped > 1
+                    head = stopped + " runs stopped early (x)";
+                end
+                if ~isempty(limits)
+                    head = head + "; the plot does not follow a blow-up";
+                end
+                title(ax, head);
             end
             msg = "";
             if isempty(at)
                 msg = "Choose a variable in the list";
+            elseif m.IsDelay
+                msg = "The plane has no time plot for a delay model.";
             elseif isempty(runs)
-                msg = "Click the plane or press Run";
+                msg = "Press Run, or click in the 2D tab";
             end
             if msg ~= ""
                 % Over the middle of the axes, whatever their limits.
@@ -173,12 +246,83 @@ classdef TimeView < handle
             end
         end
 
-        function drawKey(obj, vars, at)
-            % The legend, one entry per chosen variable. It is made again
-            % only when the choice changes, since a drag redraws often.
+        function limits = cutLimits(obj, runs, at)
+            % The y limits when a run that blows up would flatten the others,
+            % else []. Such a run (stopped with Error or StepTooSmall) counts
+            % only until it leaves a box ten times as wide as the window, or
+            % as the values of the other runs; MATLAB scales the rest.
+            limits = [];
+            blown = cellfun(@(r) any(r.Stop == ["Error" "StepTooSmall"]), runs);
+            if ~any(blown) || isempty(at)
+                return
+            end
+            lo = zeros(1, numel(at));
+            hi = lo;
+            for j = 1:numel(at)
+                v = cellfun(@(r) r.X(:, at(j)), runs(~blown), UniformOutput = false);
+                v = [vertcat(v{:}); obj.usualRange(at(j))];
+                v = v(isfinite(v));
+                lo(j) = min(v);
+                hi(j) = max(v);
+            end
+            center = (lo + hi) / 2;
+            reach = 5 * (hi - lo);
+            seen = cell(numel(runs), 1);
+            cut = false;
+            for k = 1:numel(runs)
+                Q = runs{k}.X(:, at);
+                if blown(k)
+                    far = any(~(abs(Q - center) <= reach), 2);
+                    Q = Q(1:find([far; true], 1) - 1, :);
+                    cut = cut || size(Q, 1) < size(runs{k}.X, 1);
+                end
+                seen{k} = Q(:);
+            end
+            v = vertcat(seen{:});
+            v = v(isfinite(v));
+            if ~cut || isempty(v)
+                return
+            end
+            margin = 0.05 * (max(v) - min(v));
+            if margin == 0
+                margin = 1;
+            end
+            limits = [min(v) - margin, max(v) + margin];
+        end
+
+        function r = usualRange(obj, i)
+            % The range of variable I before any run: the window of the
+            % plane, or its start value +/- max(1, |value|).
+            p = obj.Plane;
+            if p.Coordinates == "euclidean" && i == p.XIndex
+                r = p.Window(1:2).';
+            elseif p.Coordinates == "euclidean" && i == p.YIndex
+                r = p.Window(3:4).';
+            else
+                u = p.Slice(i);
+                if isnan(u)
+                    u = 0;
+                end
+                r = u + max(1, abs(u)) * [-1; 1];
+            end
+        end
+
+        function drawKey(obj, vars, at, several)
+            % The legend, one entry per chosen variable: its color with one
+            % run, its line style with more. It is made again only when the
+            % choice changes, since a drag redraws often.
             ax = obj.Ui.Axes;
             have = flip(findobj(ax, "Tag", "pc-time-key"));
-            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at))
+            colors = ax.ColorOrder;
+            % The colors change with the theme.
+            wanted = colors(mod(at - 1, size(colors, 1)) + 1, :);
+            if several
+                wanted = repmat(ax.XColor, numel(at), 1);
+            end
+            if isequal(reshape(arrayfun(@(h) string(h.DisplayName), have), 1, []), vars(at)) ...
+                    && isequal(reshape(arrayfun(@(h) h.Color, have, UniformOutput = false), [], 1), ...
+                    num2cell(wanted, 2)) ...
+                    && all(arrayfun(@(h) isequal(h.UserData, several), have))
                 return
             end
             legend(ax, "off");
@@ -186,16 +330,24 @@ classdef TimeView < handle
             if isempty(at)
                 return
             end
-            colors = ax.ColorOrder;
             keys = gobjects(1, numel(at));
             for k = 1:numel(at)
-                color = colors(mod(at(k) - 1, size(colors, 1)) + 1, :);
+                color = wanted(k, :);
                 keys(k) = line(ax, NaN, NaN, Color = color, LineWidth = 1.5, ...
-                    DisplayName = char(vars(at(k))), Tag = "pc-time-key");
+                    DisplayName = char(vars(at(k))), Tag = "pc-time-key", UserData = several);
+                if several && obj.Plane.Model.IsMap
+                    keys(k).LineStyle = "none";
+                    [keys(k).Marker, keys(k).MarkerSize] = obj.runMark(k);
+                elseif several
+                    keys(k).LineStyle = obj.RunStyles(1 + mod(k - 1, numel(obj.RunStyles)));
+                end
             end
             % Above the axes, so it never covers a run.
-            legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
+            lg = legend(ax, keys, cellstr(vars(at)), Location = "northoutside", ...
                 Orientation = "horizontal", AutoUpdate = "off", Interpreter = "none");
+            if several
+                lg.Title.String = "Color: one per run, as in the plane";
+            end
         end
     end
 end

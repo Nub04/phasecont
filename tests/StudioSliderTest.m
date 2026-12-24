@@ -141,9 +141,9 @@ classdef StudioSliderTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(d.Items), ["a" "b" "x(0)" "y(0)" "T"]);
             testCase.verifyEqual(string(d.Value), "p:a");
             testCase.verifyEqual(testCase.boxValue(st, 1), -1);
-            testCase.verifyEqual(testCase.limits(st, 1), [-2 0]);
+            testCase.verifyEqual(testCase.limits(st, 1), [-2 1]);
             testCase.verifyEqual(testCase.one(st, "pc-slider-from-1").Value, -2);
-            testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 0);
+            testCase.verifyEqual(testCase.one(st, "pc-slider-to-1").Value, 1);
             s = testCase.one(st, "pc-slider-1");
             testCase.verifyEqual(s.Value, -1);
             testCase.verifyEmpty(s.MajorTicks);

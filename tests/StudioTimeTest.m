@@ -125,11 +125,12 @@ classdef StudioTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(x.Parent.XLabel.String), "t");
             testCase.verifyEqual(string(x.Parent.Legend.String), ["x" "y"]);
             testCase.verifyEqual(testCase.emptyText(st), "");
-            % A second run is added while the tab is shown, in the same colors.
+            % A second run is added while the tab is shown: each run then
+            % takes its color of the plane.
             p.clickAt(1, 1);
             x = testCase.series(st, "x");
             testCase.assertNumElements(x, 2);
-            testCase.verifyEqual(x(1).Color, x(2).Color);
+            testCase.verifyNotEqual(x(1).Color, x(2).Color);
             testCase.verifyEqual(string(x(1).Parent.Legend.String), ["x" "y"]);
         end
 
@@ -180,13 +181,13 @@ classdef StudioTimeTest < matlab.unittest.TestCase
         function anEmptyTimeTabSaysHowToStart(testCase)
             [st, p] = testCase.open(testCase.Linear);
             testCase.choose(st, "Time");
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
             testCase.push(st, "pc-run-initial");
             testCase.verifyEqual(testCase.emptyText(st), "");
             testCase.verifyNumElements(testCase.series(st), 2);
             p.clear();
             testCase.verifyEmpty(testCase.series(st));
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
         end
 
         function theListChoosesTheVariables(testCase)
@@ -211,7 +212,7 @@ classdef StudioTimeTest < matlab.unittest.TestCase
         function aOneVariableOdeOpensOnTheTimeTab(testCase)
             [st, p] = testCase.open(testCase.Cubic);
             testCase.verifyEqual(testCase.selected(st), "Time");
-            testCase.verifyEqual(testCase.emptyText(st), "Click the plane or press Run");
+            testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
             p.setT(2);
             testCase.push(st, "pc-run-initial");
             tr = p.Items{end};

@@ -47,11 +47,18 @@ classdef SliderStrip < handle
         State (1,1) uint8 = 0
     end
 
+    properties (SetAccess = private, Hidden)
+        % True where the plot is too narrow for the full widths of a row.
+        Narrow (1,1) logical = false
+    end
+
     properties (Constant, Access = private)
         Moving = uint8(1)
         Release = uint8(2)
         MaxRows = 3
         RowHeight = 26
+        % A plot column narrower than this many pixels takes the narrow row.
+        NarrowWidth = 440
         RowSpacing = 2
     end
 
@@ -74,6 +81,19 @@ classdef SliderStrip < handle
             obj.Grid.Layout.Row = row;
             obj.Grid.RowSpacing = obj.RowSpacing;
             obj.reset();
+        end
+
+        function fit(obj, width)
+            % Narrow boxes in a plot column of WIDTH pixels, so that the
+            % slider keeps a length that can be dragged.
+            narrow = width < obj.NarrowWidth;
+            if narrow == obj.Narrow
+                return
+            end
+            obj.Narrow = narrow;
+            for row = reshape(obj.Grid.Children, 1, [])
+                obj.setColumns(row);
+            end
         end
 
         function s = rows(obj)
@@ -118,6 +138,33 @@ classdef SliderStrip < handle
                 if isfinite(v) && ~isequal(v, obj.Last(k))
                     obj.widen(k, v);
                 end
+                obj.Last(k) = v;
+                obj.showRow(k);
+            end
+        end
+
+        function s = openedRows(obj, first)
+            % The rows of a window that has just opened the model, as rows()
+            % gives them: one row on the first target, over the range of the
+            % model's own value. FIRST is the initial value of the first
+            % state, for a model without parameters.
+            codes = obj.targets();
+            v = first;
+            if startsWith(codes(1), "p:")
+                v = obj.Model.ParameterValues(1);
+            end
+            s = struct("Codes", codes(1), "Ranges", obj.rangeFor(codes(1), v));
+        end
+
+        function reopen(obj)
+            % Each row gets the range that the value of now would open with
+            % (the button Reset, after the values are back).
+            if isempty(obj.Grid) || ~isvalid(obj.Grid)
+                return
+            end
+            for k = 1:numel(obj.Codes)
+                v = obj.valueOf(obj.Codes(k));
+                obj.Ranges(k, :) = obj.rangeFor(obj.Codes(k), v);
                 obj.Last(k) = v;
                 obj.showRow(k);
             end
@@ -184,11 +231,12 @@ classdef SliderStrip < handle
                     r = [v / 100, 2 * v];
                 end
             elseif startsWith(code, "p:")
-                % A parameter keeps its sign: from 0 to twice the value.
+                % From 0 to twice a positive value. A negative one goes past
+                % 0, where a normal form bifurcates.
                 if v > 0
                     r = [0, 2 * v];
                 elseif v < 0
-                    r = [2 * v, 0];
+                    r = [2 * v, -v];
                 else
                     r = [-1 1];
                 end
@@ -218,6 +266,16 @@ classdef SliderStrip < handle
             obj.Ranges(k, :) = r;
         end
 
+        function setColumns(obj, row)
+            if obj.Narrow
+                row.ColumnWidth = {64, 38, "1x", 38, 48, 56, 20};
+                row.ColumnSpacing = 2;
+            else
+                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
+                row.ColumnSpacing = 4;
+            end
+        end
+
         function build(obj)
             % Make the rows again from Codes. Each row is a grid of its
             % own with the target list in column 1.
@@ -230,10 +288,7 @@ classdef SliderStrip < handle
                 row = uigridlayout(obj.Grid, [1 7], Padding = [0 0 0 0]);
                 row.Layout.Row = k;
                 row.RowHeight = {"1x"};
-                % The fixed widths are small: the slider gets what is left,
-                % which is little where the plane is narrowest.
-                row.ColumnWidth = {72, 46, "1x", 46, 60, 58, 22};
-                row.ColumnSpacing = 4;
+                obj.setColumns(row);
                 ui(k).Target = uidropdown(row, Items = cellstr(labels), ItemsData = cellstr(codes), ...
                     Value = char(obj.Codes(k)), Tag = "pc-slider-target-" + k, ...
                     ValueChangedFcn = @(src, ~) obj.pickTarget(k, string(src.Value)));

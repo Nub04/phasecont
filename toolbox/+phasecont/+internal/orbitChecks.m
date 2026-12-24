@@ -193,9 +193,15 @@ try
 catch err
     if startsWith(err.identifier, "phasecont:engine:") || ...
             startsWith(err.identifier, "phasecont:model:")
+        % The place is in a file that the user never sees.
+        reason = strip(regexprep(string(err.message), "\S+\.ode:\d+:\d+:\s*", ""));
+        if ~endsWith(reason, ".")
+            reason = reason + ".";
+        end
         cause = MException("phasecont:orbit:badExpression", ...
-            "%s = ""%s"" is not an expression this model can evaluate: %s", ...
-            option, e, err.message);
+            "%s = ""%s"" is not an expression this model can evaluate: %s " ...
+            + "V and g may use only the variables, parameters and built-in " ...
+            + "functions.", option, e, reason);
         cause = addCause(cause, err);
         throw(cause);
     end
@@ -351,7 +357,9 @@ function [c, v] = dulacCheck(G, dG, J, F, X, tol, e)
 trJ = J(1, :) + J(4, :);
 terms = [G .* trJ; dG .* F];
 q = sum(terms, 1);
-s = max(sum(abs(terms), 1));
+% The two terms of tr J are apart in the scale: where they cancel, what is
+% left is rounding, not a sign.
+s = max(sum(abs([G .* J(1, :); G .* J(4, :); dG .* F]), 1));
 c = extremes(dulacNotRun(), q, X, s);
 c.Expression = e;
 pos = q > tol * s;

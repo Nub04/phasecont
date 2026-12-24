@@ -448,6 +448,7 @@ classdef CaseBar < handle
                 else
                     b.FontColorMode = "auto";
                 end
+                tip(end+1) = "Right click: rename, replace, delete"; %#ok<AGROW>
                 b.Tooltip = strjoin(tip, newline);
             end
             obj.arrange();

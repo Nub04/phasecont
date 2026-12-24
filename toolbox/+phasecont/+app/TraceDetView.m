@@ -28,6 +28,12 @@ classdef TraceDetView < handle
         Grid
     end
 
+    properties (Hidden)
+        % Called with the number of a point of the last show when its mark
+        % or its table row is clicked, or empty.
+        Picked = []
+    end
+
     properties (Access = private)
         Note
         Axes = []
@@ -63,6 +69,8 @@ classdef TraceDetView < handle
         TableRows = 5
         % Gray for a point the linearization does not decide, and for words.
         Gray = [0.55 0.55 0.55]
+        % The words on a light theme: Gray is too pale there to be read.
+        WordGray = [0.42 0.42 0.42]
     end
 
     methods (Hidden)
@@ -134,6 +142,9 @@ classdef TraceDetView < handle
             % The names are also placed again for the present size.
             if obj.alive() && ~isempty(obj.Axes)
                 obj.draw();
+                % The words are drawn with a new range only, and take the
+                % color of the theme here.
+                obj.drawWords();
             end
         end
 
@@ -165,7 +176,8 @@ classdef TraceDetView < handle
             obj.Axes = ax;
             tbl = uitable(obj.Grid, ColumnName = {'Point', 'T', 'D', 'T^2-4D'}, ...
                 RowName = {}, ColumnWidth = {obj.NameWidth, '5x', '5x', '8x'}, ...
-                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 10);
+                Data = cell(0, 4), Tag = "pc-td-table", FontSize = 10, ...
+                CellSelectionCallback = @(~, ev) obj.pickRow(ev));
             tbl.Layout.Row = 3;
             tbl.Layout.Column = 1;
             addStyle(tbl, uistyle(HorizontalAlignment = "right"), "column", 2:4);
@@ -270,19 +282,43 @@ classdef TraceDetView < handle
         end
 
         function drawWords(obj)
+            color = obj.WordGray;
+            fig = ancestor(obj.Axes, "figure");
+            if isprop(fig, "Theme") && string(fig.Theme.BaseColorStyle) == "dark"
+                color = obj.Gray;
+            end
             spots = obj.wordSpots();
             for k = 1:numel(spots)
                 s = spots(k);
                 if numel(obj.Words) < k
                     obj.Words(k) = text(obj.Axes, s.X, s.Y, s.Text, ...
-                        Color = obj.Gray, FontSize = obj.FontSize, ...
+                        FontSize = obj.FontSize, ...
                         VerticalAlignment = "middle", Clipping = "on", ...
                         Tag = "pc-td-word", HitTest = "off");
                 end
-                set(obj.Words(k), Position = [s.X s.Y 0], String = s.Text, ...
+                set(obj.Words(k), Position = [s.X s.Y 0], String = s.Text, Color = color, ...
                     HorizontalAlignment = s.Align, Visible = "on");
             end
             set(obj.Words(numel(spots)+1:end), Visible = "off");
+        end
+
+        function pickMark(obj, src)
+            % Only a plain left click picks.
+            if string(ancestor(src, "figure").SelectionType) == "normal"
+                obj.pick(src.UserData);
+            end
+        end
+
+        function pickRow(obj, ev)
+            if ~isempty(ev.Indices)
+                obj.pick(ev.Indices(1, 1));
+            end
+        end
+
+        function pick(obj, k)
+            if ~isempty(obj.Picked)
+                obj.Picked(k);
+            end
         end
 
         function fillTable(obj)
@@ -334,7 +370,8 @@ classdef TraceDetView < handle
                 if numel(obj.Markers) < k
                     obj.Markers(k) = line(ax, 0, 0, LineStyle = "none", ...
                         Marker = "o", MarkerSize = 7, LineWidth = 1.2, ...
-                        Tag = "pc-td-point", UserData = k, HitTest = "off");
+                        Tag = "pc-td-point", UserData = k, ...
+                        ButtonDownFcn = @(src, ~) obj.pickMark(src));
                 end
                 if ~has(k)
                     obj.Markers(k).Visible = "off";
