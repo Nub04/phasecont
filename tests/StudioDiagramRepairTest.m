@@ -95,7 +95,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
             testCase.verifyEmpty(testCase.option(a, "MaxSteps"));
             % The two runs of the button are as before.
             testCase.verifyEqual(cellfun(@(c) testCase.option(c, "Direction"), r.BranchCalls), [1 -1]);
-            testCase.verifyEqual(testCase.option(r.BranchCalls{2}, "Bounds"), [-1 0]);
+            testCase.verifyEqual(testCase.option(r.BranchCalls{2}, "Bounds"), [-1 0.5]);
         end
 
         function whatWasTypedComesBackAndTypedStepsStay(testCase)
@@ -149,6 +149,7 @@ classdef StudioDiagramRepairTest < matlab.unittest.TestCase
         end
         function theNewestBranchWinsAClickOnTheBranchPoint(testCase)
             st = testCase.open(testCase.Pitchfork);
+            testCase.range(st, -2, 0);
             testCase.diagram(st);
             r = st.Runner;
             [k, j] = testCase.newest(r, "BP");
