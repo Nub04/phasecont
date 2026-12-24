@@ -41,7 +41,7 @@ The `.ode` reader refuses some XPPAUT constructs, and delay models run only in `
 
 - MATLAB R2025b or later. The automated tests run on R2025b and R2026b.
 - Base MATLAB only. No add-on toolbox and no compiler is needed.
-- About 65 MB of disk space for the toolbox (version 1.1.0 is a 22 MB download). This does not include MATLAB.
+- About 65 MB of disk space for the toolbox (version 1.1.1 is a download of about 22 MB). This does not include MATLAB.
 - Memory, processor and operating system: what MathWorks asks for your MATLAB release ([Windows](https://www.mathworks.com/support/requirements/matlab-system-requirements.html), [Linux](https://www.mathworks.com/support/requirements/matlab-linux.html), [Mac](https://www.mathworks.com/support/requirements/matlab-mac.html), [older releases such as R2025b](https://www.mathworks.com/support/requirements/previous-releases.html)), plus this:
 
 | Platform | PhaseCont needs | MATLAB releases tested |
@@ -96,9 +96,39 @@ The Windows files `pckern.mexw64` and `pckern.dll` are not signed either. When S
 
 Smart App Control has no exception for a single program. It can be turned off in Windows Security under App & browser control ([Microsoft's answers](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)), which takes its protection away from every program on the computer, so weigh that first. If you do not want that, run PhaseCont on a machine where it is off. Before you decide, check that the download matches `SHA256SUMS` (`Get-FileHash PhaseCont-<version>.mltbx` in PowerShell), and please open an issue with the message.
 
+## From an equation to a bifurcation diagram
+
+You do not need to know XPP. A model is one equation per variable that says how the variable changes in time (`x'` means dx/dt). A bifurcation diagram shows where the model can rest (its equilibria) as one parameter changes, and where their number or their stability changes. This example uses x' = r*x - x^3. For r < 0 it can rest only at x = 0. For r > 0 it can rest at x = 0 and at x = sqrt(r) or x = -sqrt(r).
+
+1. Start Studio:
+
+   ```matlab
+   app = phasecont.app.Studio;
+   ```
+
+2. In the Model panel on the left, on the Equations tab, type into the three boxes:
+
+   | Box | Type |
+   |---|---|
+   | Equations | `x' = r*x - x^3` |
+   | Parameters | `r = -1` |
+   | Initial | `x = 0.5` |
+
+3. Press Check. The panel says "OK: 1 variable(s) (x), 1 parameter(s)." and the model opens in the Plane panel. It has one variable, so the Time tab comes up with x against t: the curve starts at 0.5 and falls to 0. The Points list at the right shows one equilibrium, P1, at x = 0, with the type "stable". Above the plot is a slider for r that runs from -2 to 1.
+4. Press Diagram at the end of the slider row. Studio follows P1 in r over the range of the slider, both ways, and draws the diagram. In a window narrower than about 1450 pixels it switches to the tab "Diagram and runs"; in a wider one the diagram is beside the plane. You see the line x = 0 from r = -2 to 1. It is solid for r < 0, where the equilibrium is stable, and dashed for r > 0, where it is not. At r = 0 is a point labeled BP (branch point), where a second branch of equilibria crosses.
+5. Click the BP point. The status line at the bottom says "r = 0. BP point: Start repeats the run of this branch and switches at BP1.", and the Run tab below the diagram shows From -2, To 1 and Switch BP1.
+6. Press Start. The run repeats the branch x = 0 and adds the branch that leaves it at the BP point: the curve x = sqrt(r), from x = 0 at r = 0 to x = 1 at r = 1, drawn solid because these equilibria are stable.
+
+[PhaseCont Studio](#phasecont-studio) describes the rest of the window. [First run](#first-run) has examples in code.
+
 ## Upgrading
 
 Close every MATLAB session that has used PhaseCont before you install a new version or uninstall the old one. The MEX gateway never unloads the engine library while MATLAB runs, so the old files stay locked and the upgrade fails with "Permission denied". Start a new MATLAB. If you installed 1.0.0-preview, uninstall it in the Add-On Manager there before you install a release. Then install the new `.mltbx`.
+
+Coming from 1.1.0:
+
+- Some results change. The part "Results that can differ from 1.1.0" of [CHANGELOG.md](CHANGELOG.md) names each change and why the new result is right. For example, a model that uses `t` and has no `Hmax` now takes steps no longer than the time span divided by 2000 in `simulate`, DP5 ensembles, `fit` and the Studio plane, and the multipliers of delay cycles and the normal form coefficients at LPC, PD and NS points of cycles are computed another way.
+- Sessions saved by 1.1.0 and earlier open. Replay runs each stored run with the settings it was saved with, so the new step cap does not apply to them. A run that one of the changes touches can give other numbers, and replay reports the difference.
 
 ## PhaseCont Studio
 
@@ -127,7 +157,7 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
    - Backward makes runs go both ways in time.
    - Fill starts 16 runs from a 4 by 4 grid inside the window.
    - Clear removes the runs and points.
-   - Reset puts back the parameters, start values, T, window and direction the model opened with and draws the opening picture again. Branches in the diagram stay.
+   - Reset puts back the parameters, start values, T, window, direction and slider ranges that the model opened with and draws the opening picture again. Branches in the diagram stay.
    - Fit sets the window to the runs and equilibria on screen.
    - More opens the settings: the axes, T, the direction, what a click does, the window, the z axis, the coordinates, the grid and "Find equilibria".
 
@@ -148,9 +178,9 @@ Studio is one window for a whole analysis: the model, the phase plane, the bifur
     res = app.replaySession("ml.pcsession.json");
     ```
 
-12. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
+12. Copy as script. The toolbar button puts MATLAB code that repeats the plane runs and every branch on the clipboard. The code leaves out the nullclines, the arrows, the cases, the ensemble and the fit. From a script, `txt = app.scriptText()` returns the code and `app.copyScript()` also copies it. Export LaTeX writes an article with the figure and table of a branch and the model source (`app.exportLatex("ml.tex", Branch = 1, Digits = 6, Model = true)`; Branch and Digits go together, and `Model = true` alone writes only the model).
 
-One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. `delete(app)` or the close button frees the window.
+One run goes at a time (a continuation, an ensemble, a fit or a replay). While it goes, saving, opening, scripting, exporting and a change of a parameter in the plane are refused with `phasecont:app:busy`. Cancel and display changes stay allowed. The close button frees the window, and `delete(app)` does the same from a script. When the diagram holds branches that are not in a saved session, the close button and Open ask before they discard them, and the Model panel asks before it takes a changed model. `delete(app)` never asks.
 
 ## First run
 
