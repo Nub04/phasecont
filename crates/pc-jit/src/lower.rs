@@ -468,6 +468,12 @@ fn clear(b: &mut FunctionBuilder, ptr: Type, out: ir::Value, len: usize) {
 /// and in some smaller models up to 30 percent slower; those keep the backtracking one.
 pub(crate) const SINGLE_PASS_ABOVE: usize = 1 << 14;
 
+/// The single pass allocator gives a value its own stack slot, so a function with many short
+/// lived values takes a far larger stack frame than under the backtracking one (1.4 MB against
+/// 16 KB at 90 000 such nodes). Above this frame the backtracking code is used instead. The
+/// threads of the engine and of the C interface have 8 MiB of stack.
+pub(crate) const SINGLE_PASS_MAX_FRAME: u32 = 1 << 20;
+
 /// Whether [`build`] would lower more than `limit` nodes for `outputs`, branches included.
 pub(crate) fn lowers_more_than(dag: &Dag, outputs: &[NodeId], limit: usize) -> bool {
     let live = pc_ir::eval::live_set(dag, outputs);

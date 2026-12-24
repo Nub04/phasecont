@@ -144,7 +144,8 @@ pub struct Dims {
 /// only [`CompiledModel`] uses this. `dims` are the model's `n` and `n_p`.
 ///
 /// Entries that lower more than [`lower::SINGLE_PASS_ABOVE`] nodes are compiled with the
-/// single pass register allocator, and with the backtracking one if that fails.
+/// single pass register allocator, and with the backtracking one if that fails or gives a
+/// frame over [`lower::SINGLE_PASS_MAX_FRAME`].
 pub(crate) fn compile_with_calls(
     entries: &[(EntryKind, &Entry)],
     dag: &Dag,
@@ -156,11 +157,16 @@ pub(crate) fn compile_with_calls(
     if entries.iter().any(large) {
         // The allocator is less used than the default one, so a panic of it is taken as a
         // failure too. A failed compile leaves nothing behind.
+        let mark = max_frame();
         let fast =
             std::panic::catch_unwind(|| compile_alloc(entries, dag, Float::F64, Some(dims), true));
-        if let Ok(Ok(je)) = fast {
+        if let Ok(Ok(je)) = fast
+            && je.frame() <= lower::SINGLE_PASS_MAX_FRAME
+        {
             return Ok(je);
         }
+        // The frames of code that is not used are not reported.
+        set_max_frame(mark);
     }
     compile_as(entries, dag, Float::F64, Some(dims))
 }
