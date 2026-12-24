@@ -2906,12 +2906,13 @@ classdef PhasePlane < handle
             app.AxisLine = false;
             app.RoughPoints = zeros(0, 3);
             app.UnevaluatedPoints = zeros(0, 3);
+            noStart = false;
             failure = "";
             % A delay model has no search: only a request for one says why.
             if app.EquilibriaOn && (announce || ~app.Model.IsDelay)
                 app.SearchCount = app.SearchCount + 1;
                 try
-                    app.AutoEquilibria = app.searchEquilibria();
+                    [app.AutoEquilibria, noStart] = app.searchEquilibria();
                     if app.Coordinates ~= "euclidean"
                         app.AutoSingular = app.searchSingular();
                         app.dropCovered();
@@ -2945,13 +2946,21 @@ classdef PhasePlane < handle
                 app.setStatus("Found " + counted(numel(app.AutoEquilibria) ...
                     + numel(app.AutoSingular), one, many) + " in the window.");
             end
+            if noStart && isempty(app.AutoSingular) && ~contains(app.Status, "can miss")
+                what = "equilibria";
+                if app.View == "map"
+                    what = "fixed points";
+                end
+                app.setStatus(app.Status + " Newton's method converged from no start. The search " ...
+                    + "can miss " + what + "; a smaller window helps.");
+            end
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
                 app.setStatus(strtrim(app.Status + " " + line));
             end
         end
 
-        function pts = searchEquilibria(app)
+        function [pts, noStart] = searchEquilibria(app)
             % One phasecont.equilibria call with Window = the box of the
             % plotted variables (AutoGrid starts per axis in 2D, AutoGrid3 in
             % 3D) and the other variables at the slice values. The call keeps
@@ -2959,14 +2968,15 @@ classdef PhasePlane < handle
             % the same call in a script. A model written in polar,
             % cylindrical or spherical coordinates searches a model-coordinate
             % box instead.
+            % NOSTART is true when Newton's method converged from no start.
             if app.Coordinates ~= "euclidean"
-                pts = app.searchEquilibriaMapped();
+                [pts, noStart] = app.searchEquilibriaMapped();
                 return
             end
-            pts = app.searchBox(app.Window, app.ZWindow);
+            [pts, noStart] = app.searchBox(app.Window, app.ZWindow);
         end
 
-        function pts = searchBox(app, w, zw)
+        function [pts, noStart] = searchBox(app, w, zw)
             % phasecont.equilibria over the window W, and the z range ZW in
             % the 3D view.
             idx = app.plottedIndices();
@@ -2981,9 +2991,10 @@ classdef PhasePlane < handle
             % The search takes those from the box and does not use them.
             at = app.startValues(app.offAxes());
             at(isnan(at)) = 0;
-            pts = phasecont.equilibria(app.Model, Window = box, ...
+            [pts, raw] = phasecont.equilibria(app.Model, Window = box, ...
                 Variables = app.Model.Variables(idx), At = at, Grid = g, ...
                 Params = app.Params);
+            noStart = ~any(raw.Converged);
         end
 
         function pts = searchAround(app)
@@ -3841,7 +3852,7 @@ classdef PhasePlane < handle
             R = norm(v);
         end
 
-        function pts = searchEquilibriaMapped(app)
+        function [pts, noStart] = searchEquilibriaMapped(app)
             % The automatic search in a coordinate system: Newton's method
             % from a grid in the model coordinates (r in (0, R], one period
             % of each angle, the polar angle in (0, pi)), the points kept
@@ -3876,6 +3887,7 @@ classdef PhasePlane < handle
             X0 = repmat(app.startValues(app.offAxes()), 1, size(Q0, 1));
             X0(idx, :) = Q0.';
             pts = phasecont.equilibria(app.Model, X0, Params = app.Params);
+            noStart = isempty(pts);
             if isempty(pts)
                 return
             end
@@ -5700,6 +5712,10 @@ classdef PhasePlane < handle
                 return
             end
             if ~contains(app.Status, "Equilibrium search failed")
+                if ~isempty(app.AutoEquilibria)
+                    % The wider window has points: the search did not miss all.
+                    said = regexprep(said, " Newton's method converged from no start\.[^.]*\.", "");
+                end
                 app.setStatus(said);
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);

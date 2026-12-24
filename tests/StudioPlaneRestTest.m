@@ -87,6 +87,28 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(map.Plane.Status, "Found 1 fixed point in the window.");
         end
 
+        function aSearchThatConvergesFromNoStartSaysThatItCanMiss(testCase)
+            st = testCase.open(testCase.None);
+            testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");
+            st.Plane.showEquilibria(false);
+            st.Plane.showEquilibria(true);
+            testCase.verifySubstring(st.Plane.Status, "Found 0 equilibria in the window.");
+            testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");
+            far = testCase.open(testCase.Far);
+            far.Plane.setWindow([-1 1 -1 1]);
+            far.Plane.showEquilibria(false);
+            far.Plane.showEquilibria(true);
+            testCase.verifySubstring(far.Plane.Status, "Found 0 equilibria in the window.");
+            testCase.verifyFalse(contains(far.Plane.Status, "can miss"), far.Plane.Status);
+        end
+
+        function aCircleOfEquilibriaIsSaidOnce(testCase)
+            st = testCase.open("x'=x*(1-x^2-y^2)" + newline + "y'=y*(1-x^2-y^2)" + newline + "done" + newline);
+            testCase.verifySubstring(st.Plane.Status, "not isolated");
+            labels = findobj(st.Plane.Axes, "Tag", "pc-auto-label", "Visible", "on");
+            testCase.verifyLessThan(numel(labels), 30);
+        end
+
         function theMarksOfAOneVariableEnsembleAreShownOnThePhaseLine(testCase)
             st = testCase.open("x'=1-x" + newline + "init x=0" + newline + "done" + newline);
             testCase.assertEqual(shownTab(st), "Time");
