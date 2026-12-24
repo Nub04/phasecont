@@ -1366,6 +1366,9 @@ classdef RunPanel < handle
                     s = "[" + strjoin(compose("%.17g", v), " ") + "]";
                 end
                 text = name + " = " + s;
+            elseif isstruct(v) && isscalar(v) && numel(fieldnames(v)) == 2 ...
+                    && all(isfield(v, ["NHist" "Count"]))
+                text = name + " = " + sprintf("struct(NHist = %d, Count = %d)", v.NHist, v.Count);
             elseif (isstring(v) || ischar(v)) && isscalar(string(v))
                 text = name + " = " + string(v);
             elseif isstring(v) && isrow(v) && ~isempty(v)
@@ -1404,7 +1407,8 @@ classdef RunPanel < handle
             % ARGS = parseMore(TEXT) reads "Name = value, Name = [a b]" as
             % the cell {"Name", value, ...}. Values are numbers, [a b ...]
             % vectors, true or false, and anything else is a string (quotes
-            % are optional).
+            % are optional). Floquet of a delay cycle is written
+            % struct(NHist = 12, Count = 4), with both numbers.
             text = strtrim(string(text));
             args = cell(1, 0);
             if text == ""
@@ -1415,9 +1419,9 @@ classdef RunPanel < handle
             from = 1;
             chars = char(text);
             for k = 1:numel(chars)
-                if chars(k) == '['
+                if chars(k) == '[' || chars(k) == '('
                     depth = depth + 1;
-                elseif chars(k) == ']'
+                elseif chars(k) == ']' || chars(k) == ')'
                     depth = depth - 1;
                 elseif chars(k) == ',' && depth == 0
                     parts(end+1) = string(chars(from:k-1)); %#ok<AGROW>
@@ -1427,6 +1431,9 @@ classdef RunPanel < handle
             parts(end+1) = string(chars(from:end));
             for p = parts
                 kv = split(strtrim(p), "=");
+                if numel(kv) > 2 && startsWith(strtrim(kv(2)), "struct(")
+                    kv = [kv(1); join(kv(2:end), "=")];
+                end
                 if numel(kv) ~= 2 || isempty(regexp(strtrim(kv(1)), "^[A-Za-z]\w*$", "once")) ...
                         || strtrim(kv(2)) == ""
                     error("phasecont:app:badOption", ...
@@ -1434,7 +1441,9 @@ classdef RunPanel < handle
                 end
                 name = strtrim(kv(1));
                 v = strtrim(kv(2));
-                if startsWith(v, "[") && endsWith(v, "]")
+                if strcmpi(name, "Floquet") || startsWith(v, "struct(")
+                    v = readFloquet(name, v);
+                elseif startsWith(v, "[") && endsWith(v, "]")
                     [nums, isNumber] = readNumbers(extractBetween(v, 2, strlength(v) - 1));
                     if any(isNumber) && ~all(isNumber)
                         error("phasecont:app:badOption", ...
@@ -1983,7 +1992,8 @@ classdef RunPanel < handle
             lbl(g, 7, 1, "More");
             ui.More = uieditfield(g, "text", Tag = "pc-run-more", ...
                 Placeholder = "Hmax = 0.5, MaxNewton = 15", ...
-                Tooltip = "Further options of phasecont.continuation as Name = value pairs");
+                Tooltip = "Further options of phasecont.continuation as Name = value pairs; " ...
+                + "a delay cycle takes Floquet = struct(NHist = 12, Count = 4)");
             ui.More.Layout.Row = 7;
             ui.More.Layout.Column = [2 6];
             ui.Start = uibutton(g, Text = "Start", Tag = "pc-run-start", ...
@@ -3383,6 +3393,33 @@ function args = dropPair(args, name)
 % ARGS without the Name, Value pair NAME.
 at = 2 * find(strcmpi(string(args(1:2:end)), name)) - 1;
 args([at, at + 1]) = [];
+end
+
+function s = readFloquet(name, v)
+% The struct of "Floquet = struct(NHist = 12, Count = 4)" in More.
+if ~strcmpi(name, "Floquet")
+    error("phasecont:app:badOption", "Only Floquet takes struct(...) in More. " ...
+        + "For Roots use the boxes Roots N and ReMin.");
+end
+s = struct();
+inner = regexp(char(v), '^struct\s*\((.*)\)$', 'tokens', 'once');
+if ~isempty(inner)
+    for part = split(string(inner{1}), ",").'
+        kv = strtrim(split(part, "="));
+        if numel(kv) == 2 && any(kv(1) == ["NHist" "Count"]) && ~isfield(s, kv(1)) ...
+                && isfinite(str2double(kv(2)))
+            s.(kv(1)) = str2double(kv(2));
+        else
+            s = struct();
+            break
+        end
+    end
+end
+if numel(fieldnames(s)) ~= 2
+    error("phasecont:app:badOption", "Floquet takes both numbers and has no default, " ...
+        + "for example Floquet = struct(NHist = 12, Count = 4).");
+end
+s = orderfields(s, ["NHist" "Count"]);
 end
 
 function text = stopAdvice(br)

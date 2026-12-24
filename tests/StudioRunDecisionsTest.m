@@ -222,6 +222,39 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(key.Text), "");
         end
 
+        function theCyclesOfADelayModelAreDotted(testCase)
+            st = testCase.delayBranch();
+            r = st.Runner;
+            [b, j] = testCase.special(r, "H");
+            r.pickSpecial(b, j);
+            r.setType("LC");
+            r.setBounds([0 3]);
+            r.setMesh(10, 3);
+            r.setSteps(5);
+            r.setMore("Eps = 0.05, Floquet = struct(NHist = 12, Count = 4)");
+            testCase.runNow(st);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            testCase.verifySize(r.Branches{2}.Eigenvalues, [size(r.Branches{2}.Alpha, 1) 4]);
+            lines = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$", ...
+                "LineStyle", ":");
+            testCase.verifyNumElements(lines, 2);
+            testCase.verifyEqual(unique(string({lines.Tag})), "pc-diagram-unstable");
+            testCase.verifyEqual(string(testCase.one(st, "pc-diagram-key").Text), ...
+                "solid stable, dashed unstable, dotted: stability not computed");
+            txt = st.scriptText();
+            testCase.verifySubstring(txt, "struct(""NHist"", 12, ""Count"", 4)");
+        end
+
+        function floquetNeedsBothItsNumbers(testCase)
+            g = @phasecont.app.RunPanel.parseMore;
+            testCase.verifyEqual(g("Floquet = struct(NHist = 12, Count = 4), Eps = 0.1"), ...
+                {'Floquet', struct("NHist", 12, "Count", 4), 'Eps', 0.1});
+            for text = ["Floquet = struct(NHist = 12)" "Floquet = struct(Count = 4)" ...
+                    "Floquet = struct(NHist = 12, Count = x)" "Floquet = 4"]
+                testCase.verifyError(@() g(text), "phasecont:app:badOption", text);
+            end
+        end
+
         function foldAndHopfCurvesDifferAndAreNamed(testCase)
             st = testCase.open(testCase.Bt);
             r = st.Runner;
