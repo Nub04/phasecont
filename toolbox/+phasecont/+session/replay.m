@@ -9,7 +9,9 @@ function r = replay(file, options)
 %     Rows         struct with Stored and New, the number of points of each
 %                  branch in the file and in the rerun
 %     Identical    true when every number matches bit for bit and the
-%                  status agrees
+%                  status agrees, also the coefficients of the special
+%                  points and the warnings. A value the file does not
+%                  store is not compared
 %     MaxRelDiff   largest |a-b|/max(1,|b|) over the finite numbers, with a
 %                  the new value and b the stored one
 %     LabelsMatch  the special points have the same labels and indices
@@ -39,6 +41,10 @@ function r = replay(file, options)
 %   change the last digits, and a different step sequence in an adaptive
 %   run; Identical reports exact equality separately.
 %
+% When every number of a run matches but a coefficient of a special point
+% or a warning differs, a phasecont:session:differs warning names it.
+% Pass does not change.
+%
 % A run that cannot be rerun gets Pass = false and a phasecont:session:runFailed
 % warning, and the other runs still replay.
 %
@@ -66,7 +72,12 @@ r = repmat(empty, 1, numel(S.Records));
 for k = 1:numel(S.Records)
     rec = S.Records{k};
     try
-        r(k) = replayRun(m, rec, options.Tol);
+        [r(k), differs] = replayRun(m, rec, options.Tol);
+        if ~isempty(differs)
+            phasecont.internal.displayWarning("phasecont:session:differs", ...
+                "Run %d (%s) gives the same numbers, but %s.", k, rec.Kind, ...
+                strjoin(differs, "; "));
+        end
     catch err
         % One run that cannot be rerun does not stop the others, as in
         % pc-cli. It stays at Pass = false and the reason is a warning.
@@ -78,7 +89,10 @@ for k = 1:numel(S.Records)
 end
 end
 
-function one = replayRun(m, rec, tol)
+function [one, differs] = replayRun(m, rec, tol)
+% DIFFERS names the coefficients and warnings that differ although every
+% number matches; it is empty otherwise.
+differs = strings(0, 1);
 if rec.Kind == "equilibrium"
     one = replayEquilibrium(m, rec);
     one.Pass = one.Pass && one.MaxRelDiff <= tol;
@@ -90,6 +104,9 @@ out = phasecont.internal.runLoop(m, ...
     phasecont.internal.replayProblem(rec.Problem), rec.U0, rec.P);
 c = phasecont.internal.sessionCodec.compareRun(rec, out.Points, ...
     out.Specials, out.Json);
+if c.Numbers && ~c.Details
+    differs = c.Notes;
+end
 one = struct("Kind", rec.Kind, "Type", rec.Type, ...
     "Rows", struct("Stored", c.Stored, "New", c.New), ...
     "Identical", c.Same && c.Identical, "MaxRelDiff", c.MaxRelDiff, ...

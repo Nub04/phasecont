@@ -59,3 +59,60 @@ fn a_changed_stop_reason_is_not_identical() {
     assert_eq!(second["identical"], false, "{second}");
     assert_eq!(rc, 1);
 }
+
+/// The second run passes but is not identical, and the message names `what`.
+fn passes_but_differs(tag: &str, what: &str, edit: impl Fn(&mut Value)) {
+    let (rc, report) = replay_with(tag, edit);
+    let second = &report["runs"][1];
+    assert_eq!(second["identical"], false, "{second}");
+    assert_eq!(second["pass"], true, "{second}");
+    let message = second["message"].as_str().unwrap();
+    assert!(message.contains(what), "{message}");
+    assert_eq!(rc, 0);
+}
+
+#[test]
+fn a_changed_coefficient_is_not_identical() {
+    for key in ["coefficient", "omega"] {
+        passes_but_differs(key, &format!("special point 1 (H): {key}"), |s| {
+            s["branches"][0]["specials"][0][key] = Value::from(-123.0);
+        });
+    }
+    // The stored file has a number where this run has none.
+    passes_but_differs("coefficient2", "(H): coefficient2", |s| {
+        s["branches"][0]["specials"][0]["coefficient2"] = Value::from(1.5);
+    });
+    passes_but_differs("named", "(H): x1", |s| {
+        s["branches"][0]["specials"][0]["coefficients"]["x1"] = Value::from(1.5);
+    });
+    passes_but_differs("normalization", "(H): normalization", |s| {
+        s["branches"][0]["specials"][0]["normalization"] = Value::from("other");
+    });
+    passes_but_differs("refined", "(H): refined", |s| {
+        s["branches"][0]["specials"][0]["refined"] = Value::from(false);
+    });
+}
+
+#[test]
+fn a_changed_warning_is_not_identical() {
+    passes_but_differs("warnings", "branch 1: warnings differ", |s| {
+        s["branches"][0]["warnings"] = serde_json::json!(["something else"]);
+    });
+}
+
+#[test]
+fn a_value_the_file_does_not_store_is_no_difference() {
+    let (rc, report) = replay_with("unstored", |s| {
+        let branch = s["branches"][0].as_object_mut().unwrap();
+        branch.remove("warnings");
+        let special = branch["specials"][0].as_object_mut().unwrap();
+        for key in ["coefficients", "omega", "normalization", "refined"] {
+            special.remove(key);
+        }
+        special.insert("coefficient".into(), Value::Null);
+    });
+    let second = &report["runs"][1];
+    assert_eq!(second["identical"], true, "{second}");
+    assert_eq!(rc, 0);
+}
+

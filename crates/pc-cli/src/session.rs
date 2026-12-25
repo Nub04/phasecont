@@ -867,7 +867,7 @@ pub struct RunReport {
     pub kind: Kind,
     pub ty: String,
     pub pass: bool,
-    /// Every value has the same bits.
+    /// Every value has the same bits, and the coefficients and warnings agree.
     pub identical: bool,
     /// Largest `|a - b| / max(1, |b|)` over all values, infinite when a value is NaN in only
     /// one run or an infinity differs.
@@ -980,9 +980,58 @@ struct StatusCheck {
     structure: bool,
     labels: bool,
     stops: bool,
+    /// The coefficients and warnings agree.
+    details: bool,
 }
 
-/// Compares what the status JSON of two runs says apart from the numbers.
+/// What a branch says about its special points and its run apart from labels, indexes and the
+/// numbers of the blocks: the coefficients of each special point and the warnings. A value the
+/// file does not store (absent or null) is not compared.
+fn detail_differences(stored: &Value, new: &Value) -> Vec<String> {
+    const SHOWN: usize = 3;
+    let changed = |was: &Value, is: &Value| !was.is_null() && was != is;
+    let mut out = Vec::new();
+    let specials = stored["specials"].as_array().into_iter().flatten();
+    let fresh = new["specials"].as_array().into_iter().flatten();
+    for (k, (s, n)) in specials.zip(fresh).enumerate() {
+        let mut names: Vec<&str> = [
+            "coefficient",
+            "coefficient2",
+            "omega",
+            "normalization",
+            "refined",
+        ]
+        .into_iter()
+        .filter(|&key| changed(&s[key], &n[key]))
+        .collect();
+        if let Some(map) = s["coefficients"].as_object() {
+            names.extend(
+                map.iter()
+                    .filter(|&(name, was)| changed(was, &n["coefficients"][name.as_str()]))
+                    .map(|(name, _)| name.as_str()),
+            );
+        }
+        if !names.is_empty() {
+            out.push(format!(
+                "special point {} ({}): {} differ",
+                k + 1,
+                s["label"].as_str().unwrap_or("?"),
+                names.join(", ")
+            ));
+        }
+    }
+    if out.len() > SHOWN {
+        let more = out.len() - SHOWN;
+        out.truncate(SHOWN);
+        out.push(format!("{more} more special points differ"));
+    }
+    if changed(&stored["warnings"], &new["warnings"]) {
+        out.push("warnings differ".to_owned());
+    }
+    out
+}
+
+/// Compares what the status JSON of two runs says apart from the numbers of the blocks.
 fn compare_status(stored: &Value, new: &Value, notes: &mut Vec<String>) -> StatusCheck {
     let same = |key: &str| stored[key] == new[key];
     let empty = Vec::new();
@@ -990,6 +1039,7 @@ fn compare_status(stored: &Value, new: &Value, notes: &mut Vec<String>) -> Statu
     let nb = new["branches"].as_array().unwrap_or(&empty);
     let mut structure = same("kind") && same("n") && same("stride") && sb.len() == nb.len();
     let mut labels = true;
+    let mut details = true;
     let mut stops = same("state");
     if !same("state") {
         notes.push(format!(
@@ -1028,12 +1078,18 @@ fn compare_status(stored: &Value, new: &Value, notes: &mut Vec<String>) -> Statu
         if key(s) != key(n) {
             labels = false;
             notes.push(format!("branch {}: special points differ", i + 1));
+        } else {
+            for what in detail_differences(s, n) {
+                details = false;
+                notes.push(format!("branch {}: {what}", i + 1));
+            }
         }
     }
     StatusCheck {
         structure,
         labels,
         stops,
+        details,
     }
 }
 
@@ -1467,13 +1523,13 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
     let mut notes = Vec::new();
     // The rerun of a continuation, for the comparison without phase.
     let mut rerun = None;
-    let (labels, stops, structure) = if let Some(stored) = &rec.result {
+    let (labels, stops, structure, details) = if let Some(stored) = &rec.result {
         match model.equilibrium(&rec.problem, rec.u0.data(), rec.p.data()) {
             Ok(new) => {
                 acc.add("result.u", &stored.u, &new.u);
                 acc.add("result.eig_re", &stored.eig_re, &new.eig_re);
                 acc.add("result.eig_im", &stored.eig_im, &new.eig_im);
-                (true, true, true)
+                (true, true, true, true)
             }
             Err(e) => {
                 report.message = format!("replay failed: {e}");
@@ -1503,7 +1559,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
                 let kind = stored_status["kind"].as_str().unwrap_or("").to_owned();
                 let same_shapes = c.structure && rec.rows.len() == new.rows.len();
                 rerun = Some((kind, new));
-                (c.labels, c.stops, same_shapes)
+                (c.labels, c.stops, same_shapes, c.details)
             }
             Err(e) => {
                 report.message = format!("replay failed: {e}");
@@ -1513,7 +1569,7 @@ fn replay_run(model: &ModelHandle<'_>, rec: &RunRec, index: usize, tol: f64) -> 
         }
     };
     report.seconds = t0.elapsed().as_secs_f64();
-    report.identical = acc.identical && structure && labels && stops;
+    report.identical = acc.identical && structure && labels && stops && details;
     report.max_rel_diff = acc.max_rel;
     report.rows_match = acc.shapes && structure;
     report.labels_match = labels;

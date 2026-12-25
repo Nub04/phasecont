@@ -660,15 +660,16 @@ classdef sessionCodec
         function c = compareStatus(newJson, storedJson)
             % Compare two final status strings: kind, n, stride, state, the
             % branch count, the points of each branch (Structure); the stop
-            % reasons (Stops) and the special points' label and index
-            % (Labels).
+            % reasons (Stops), the special points' label and index (Labels)
+            % and their coefficients and the warnings (Details).
             import phasecont.internal.sessionCodec
             ns = phasecont.internal.Run.decode(char(newJson));
             ss = phasecont.internal.Run.decode(char(storedJson));
             same = @(k) isequal(sessionCodec.pick(ns, k), sessionCodec.pick(ss, k));
             c = struct("Structure", same("kind") && same("n") && same("stride") ...
                 && numel(ns.branches) == numel(ss.branches), ...
-                "Labels", true, "Stops", same("state"), "Notes", strings(0, 1));
+                "Labels", true, "Stops", same("state"), "Details", true, ...
+                "Notes", strings(0, 1));
             for b = 1:min(numel(ns.branches), numel(ss.branches))
                 nb = ns.branches(b);
                 sb = ss.branches(b);
@@ -683,7 +684,61 @@ classdef sessionCodec
                 if ~isequal(sessionCodec.keys(nb), sessionCodec.keys(sb))
                     c.Labels = false;
                     c.Notes(end+1, 1) = sprintf("branch %d: special points differ", b);
+                else
+                    for what = sessionCodec.detailDiffs(nb, sb).'
+                        c.Details = false;
+                        c.Notes(end+1, 1) = sprintf("branch %d: %s", b, what);
+                    end
                 end
+            end
+        end
+
+        function notes = detailDiffs(nb, sb)
+            % What branch status NB says about its special points and its
+            % run apart from labels, indexes and numbers of the blocks:
+            % the coefficients of each special point and the warnings. A
+            % value the file does not store (absent or null) is not
+            % compared.
+            import phasecont.internal.sessionCodec
+            shown = 3;
+            notes = strings(0, 1);
+            ns = sessionCodec.pick(nb, "specials");
+            ss = sessionCodec.pick(sb, "specials");
+            changed = @(was, is) ~isempty(was) && ~isequal(was, is);
+            for k = 1:min(numel(ns), numel(ss))
+                names = strings(1, 0);
+                for key = ["coefficient" "coefficient2" "omega" "normalization" "refined"]
+                    if changed(sessionCodec.pick(ss(k), key), sessionCodec.pick(ns(k), key))
+                        names(end+1) = key; %#ok<AGROW>
+                    end
+                end
+                was = sessionCodec.pick(ss(k), "coefficients");
+                is = sessionCodec.pick(ns(k), "coefficients");
+                if isstruct(was)
+                    for f = string(fieldnames(was)).'
+                        v = [];
+                        if isstruct(is) && isfield(is, f)
+                            v = is.(f);
+                        end
+                        if changed(was.(f), v)
+                            names(end+1) = f; %#ok<AGROW>
+                        end
+                    end
+                end
+                if ~isempty(names)
+                    label = sessionCodec.pick(ss(k), "label");
+                    notes(end+1, 1) = sprintf("special point %d (%s): %s differ", ...
+                        k, string(label), strjoin(names, ", ")); %#ok<AGROW>
+                end
+            end
+            if numel(notes) > shown
+                more = numel(notes) - shown;
+                notes = [notes(1:shown); sprintf("%d more special points differ", more)];
+            end
+            if isfield(sb, "warnings") ...
+                    && ~isequal(reshape(string(sessionCodec.pick(nb, "warnings")), [], 1), ...
+                    reshape(string(sb.warnings), [], 1))
+                notes(end+1, 1) = "warnings differ";
             end
         end
 
@@ -728,7 +783,11 @@ classdef sessionCodec
             c.Labels = s.Labels;
             c.Stops = s.Stops;
             c.Notes = [c.Notes; s.Notes];
-            c.Identical = c.Identical && s.Structure && s.Labels && s.Stops;
+            % Numbers says that every stored number came back bit for bit.
+            c.Numbers = c.Identical;
+            c.Details = s.Details;
+            c.Identical = c.Identical && s.Structure && s.Labels && s.Stops ...
+                && s.Details;
         end
 
         function m = buildModel(S, evaluator)
