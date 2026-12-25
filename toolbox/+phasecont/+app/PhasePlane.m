@@ -1886,8 +1886,10 @@ classdef PhasePlane < handle
                 tip = tip + " " + app.MouseTip;
                 app.Figure.WindowScrollWheelFcn = @(~, ev) app.onWheel(ev);
             else
-                % A figure callback stops the zoom that MATLAB gives the
-                % Time tab, so it is set only while the 2D plot shows.
+                % A figure callback stops the wheel zoom that MATLAB gives every
+                % axes of the window, so onWheel zooms the plane and the diagram
+                % itself. It is set only while the 2D plot shows: the Time tab
+                % keeps the zoom of MATLAB.
                 app.Figure.WindowScrollWheelFcn = '';
             end
             app.Ui.ColorLine.Tooltip = char(tip);
@@ -6787,6 +6789,19 @@ classdef PhasePlane < handle
             start(app.WheelTimer);
         end
 
+        function wheelAt(app, count, pixel)
+            % COUNT notches of the wheel with the pointer at PIXEL of the
+            % figure: zoom what is under it, the plane or the diagram.
+            if app.wheelZooms() && app.overAxes(app.Axes, pixel)
+                if ~app.jobBusy()
+                    cp = app.Axes.CurrentPoint;
+                    app.zoomAt(count, cp(1, 1:2));
+                end
+                return
+            end
+            app.zoomDiagram(count, pixel);
+        end
+
         function panTo(app, pixel)
             % Move the limits with the pointer, now at PIXEL of the figure.
             if isempty(app.Pan)
@@ -7093,27 +7108,44 @@ classdef PhasePlane < handle
         end
 
         function onWheel(app, ev)
-            % One notch of the wheel: zoom when the pointer is over the plot.
-            if ~app.wheelZooms() || app.jobBusy() || ~app.overPlot()
-                return
-            end
-            cp = app.Axes.CurrentPoint;
-            app.zoomAt(ev.VerticalScrollCount, cp(1, 1:2));
+            app.wheelAt(ev.VerticalScrollCount, app.pointerPixel());
         end
 
-        function tf = overPlot(app)
-            % True when the pointer is in the box of the plane axes and the
+        function zoomDiagram(app, count, pixel)
+            % The wheel over the diagram of Studio. The figure callback of the
+            % plane stops MATLAB's own zoom there, so zoom about the pointer as
+            % in the plane; a double click gives the whole diagram back.
+            if isempty(app.Studio) || ~isvalid(app.Studio) ...
+                    || ~isfield(app.Studio.Panels, "Diagram")
+                return
+            end
+            for ax = reshape(findobj(app.Studio.Panels.Diagram, "Type", "axes"), 1, [])
+                if app.overAxes(ax, pixel)
+                    cp = ax.CurrentPoint;
+                    f = app.WheelStep ^ count;
+                    xl = cp(1, 1) + (ax.XLim - cp(1, 1)) * f;
+                    yl = cp(1, 2) + (ax.YLim - cp(1, 2)) * f;
+                    if all(isfinite([xl yl])) && xl(1) < xl(2) && yl(1) < yl(2)
+                        ax.XLim = xl;
+                        ax.YLim = yl;
+                    end
+                end
+            end
+        end
+
+        function tf = overAxes(~, ax, pixel)
+            % True when PIXEL of the figure is in the box of the axes AX and the
             % view that holds them shows. hittest names the figure here.
             tf = false;
-            h = app.Axes.Parent;
+            h = ax.Parent;
             while ~isa(h, "matlab.ui.Figure")
                 if isa(h, "matlab.ui.container.Tab") && h.Parent.SelectedTab ~= h
                     return
                 end
                 h = h.Parent;
             end
-            box = getpixelposition(app.Axes, true);
-            p = app.pointerPixel() - box(1:2);
+            box = getpixelposition(ax, true);
+            p = pixel - box(1:2);
             tf = all(p >= 0 & p <= box(3:4));
         end
 

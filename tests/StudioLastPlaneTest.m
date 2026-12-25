@@ -289,6 +289,32 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyLessThanOrEqual(w(3), -40);
             testCase.verifyGreaterThanOrEqual(w(4), 7);
         end
+
+        function theWheelZoomsTheDiagramAboutThePointer(testCase)
+            [st, p] = testCase.open("par r=1" + newline + "x'=r-x" + newline + "init x=0.5" + newline + "done" + newline);
+            testCase.resize(st, 1400, 850);
+            p.diagramFrom("r", [-1 2]);
+            st.Runner.waitRun(120);
+            drawnow;
+            found = findobj(st.Panels.Diagram, "Type", "axes");
+            testCase.assertNumElements(found, 1);
+            testCase.assertNotEmpty(findobj(found, "Tag", "pc-diagram-stable"));
+            box = getpixelposition(found, true);
+            xl = found.XLim;
+            yl = found.YLim;
+            window = p.Window;
+            % The limits shrink about the pointer, as those of the plane do.
+            point = found.CurrentPoint(1, 1:2);
+            p.wheelAt(-1, box(1:2) + box(3:4) / 2);
+            testCase.verifyEqual(p.Window, window, "the plane stays");
+            testCase.verifyEqual(found.XLim, point(1) + (xl - point(1)) / 1.2, AbsTol = 1e-9);
+            testCase.verifyEqual(found.YLim, point(2) + (yl - point(2)) / 1.2, AbsTol = 1e-9);
+            % A double click gives the whole diagram back.
+            st.Figure.SelectionType = 'open';
+            found.ButtonDownFcn(found, struct());
+            testCase.verifyEqual(found.XLim, xl);
+            testCase.verifyEqual(found.YLim, yl);
+        end
     end
 
     methods
