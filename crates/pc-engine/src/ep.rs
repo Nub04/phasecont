@@ -430,8 +430,9 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false, None)
 }
 
-/// A component of a state has settled when the last step moved it by at most this part of
-/// its own size.
+/// A root has settled when the last step moved no component by more than this part of the
+/// largest state, so only states far below `tol_x` take more steps, or when the new state is
+/// at most this part of that step, as at a root where every state is zero.
 const SETTLED: f64 = 1e-8;
 
 /// Largest ratio of the last Newton step to the one before at which the degenerate accept
@@ -457,8 +458,8 @@ const TAIL_RATIO: f64 = 0.9;
 ///
 /// `tol_x` is absolute, so it can accept a point where a step is still as large as the state,
 /// as for a root far below 1. The search then goes on while the steps shrink, within
-/// `max_newton`, until every component has settled; where that does not happen, as at a
-/// degenerate root or for a component that is zero to rounding, the accepted point stays.
+/// `max_newton`, until the root has settled (see `SETTLED`); where that does not happen, as
+/// at a degenerate root, the accepted point stays.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -576,8 +577,8 @@ pub(crate) fn newton_equilibrium(
         prev_step = last_step;
         last_step = dxn;
         small = step_at_floor(&f, &u, opts.tol_x);
-        let settled =
-            !accept_degenerate || f.iter().zip(&u).all(|(d, u)| d.abs() <= SETTLED * u.abs());
+        let size = u.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let settled = !accept_degenerate || dxn <= SETTLED * size || size <= SETTLED * dxn;
         if accepted.is_some() && !(dxn < prev_step) {
             break;
         }
