@@ -2934,7 +2934,7 @@ classdef PhasePlane < handle
             end
             % The data and the curve of the Fit tab. The opening window does not
             % count them either.
-            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-fit-(data|curve)$"), 1, [])
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-fit-(data|curve|path)$"), 1, [])
                 Q = [h.XData(:) h.YData(:)];
                 if size(P, 2) == 3
                     Q(:, 3) = h.ZData(:);

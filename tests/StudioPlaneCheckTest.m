@@ -44,5 +44,15 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             p.fitWindow();
             testCase.verifyEqual(p.Window, w);
         end
+
+        function fitFramesTheDenseCurveOfTheFitTab(testCase)
+            % The Fit tab says to press Fit when its line lies outside.
+            p = testCase.open(testCase.Forced);
+            line(p.Axes, [1 40], [1 -30], Tag = "pc-fit-path");
+            p.fitWindow();
+            w = p.Window;
+            testCase.verifyGreaterThanOrEqual(w(2), 40);
+            testCase.verifyLessThanOrEqual(w(3), -30);
+        end
     end
 end
