@@ -2952,13 +2952,19 @@ classdef PhasePlane < handle
                 app.setStatus("Found " + counted(numel(app.AutoEquilibria) ...
                     + numel(app.AutoSingular), one, many) + " in the window.");
             end
-            if noStart && isempty(app.AutoSingular) && ~contains(app.Status, "can miss")
+            % The sentence of a missed search is about the window searched
+            % last: one of an earlier search goes.
+            said = withoutMissed(app.Status);
+            if noStart && isempty(app.AutoSingular)
                 what = "equilibria";
                 if app.View == "map"
                     what = "fixed points";
                 end
-                app.setStatus(app.Status + " Newton's method converged from no start. The search " ...
+                said = strtrim(said + " Newton's method converged from no start. The search " ...
                     + "can miss " + what + "; a smaller window helps.");
+            end
+            if said ~= app.Status
+                app.setStatus(said);
             end
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
@@ -5722,9 +5728,9 @@ classdef PhasePlane < handle
                 return
             end
             if ~contains(app.Status, "Equilibrium search failed")
-                if ~isempty(app.AutoEquilibria)
-                    % The wider window has points: the search did not miss all.
-                    said = regexprep(said, " Newton's method converged from no start\.[^.]*\.", "");
+                if ~contains(app.Status, "converged from no start")
+                    % The search of the wider window did not miss all.
+                    said = withoutMissed(said);
                 end
                 app.setStatus(said);
             end
@@ -7669,6 +7675,11 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function text = withoutMissed(text)
+% TEXT without the sentence of a search that converged from no start.
+text = strtrim(regexprep(text, "Newton's method converged from no start\.[^.]*\. ?", ""));
 end
 
 function [r, notes] = rangeFrom(o, lo, hi, notes)

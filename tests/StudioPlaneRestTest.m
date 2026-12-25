@@ -118,6 +118,16 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(far.Plane.Status, "can miss"), far.Plane.Status);
         end
 
+        function theSentenceOfAMissedSearchGoesWithItsWindow(testCase)
+            % Newton does not converge on atan(x - 5) from the starts in [-1, 1].
+            st = testCase.open("x'=atan(x-5)" + newline + "y'=-y" + newline + "done" + newline);
+            st.Plane.setWindow([-1 1 -1 1]);
+            testCase.assertSubstring(st.Plane.Status, "can miss equilibria");
+            st.Plane.setWindow([4 6 -1 1]);
+            testCase.assertNumElements(st.Plane.AutoEquilibria, 1);
+            testCase.verifyFalse(contains(st.Plane.Status, "converged from no start"), st.Plane.Status);
+        end
+
         function aCircleOfEquilibriaIsSaidOnce(testCase)
             st = testCase.open("x'=x*(1-x^2-y^2)" + newline + "y'=y*(1-x^2-y^2)" + newline + "done" + newline);
             testCase.verifySubstring(st.Plane.Status, "not isolated");
