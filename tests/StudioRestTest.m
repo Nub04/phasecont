@@ -100,13 +100,32 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.assertNumElements(t, 1);
             edit = t.CellEditCallback;
             % A column of numbers reads 0,5 as 5 and keeps what was typed.
+            t.Data.Value(1) = 5;
             edit(t, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0);
+            testCase.verifyEqual(t.Data.Value(1), 0, "the cell keeps what was refused");
             testCase.verifySubstring(st.Status, "point for decimals");
             edit(t, struct("Indices", [1 2], "NewData", '0,5', "EditData", '0,5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0);
             edit(t, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0.5);
+        end
+
+        function aCommaInTheParameterTableIsRefused(testCase)
+            st = testCase.open(testCase.Three);
+            tables = findall(st.Figure, "Type", "uitable");
+            t = tables(arrayfun(@(h) istable(h.Data) ...
+                && any(string(h.Data.Properties.VariableNames) == "Parameter"), tables));
+            testCase.assertNumElements(t, 1);
+            edit = t.CellEditCallback;
+            t.Data.Value(1) = 5;
+            edit(t, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
+            testCase.verifyEqual(st.Plane.Params(1), 1);
+            testCase.verifyEqual(t.Data.Value(1), 1, "the cell keeps what was refused");
+            testCase.verifySubstring(st.Status, "Type a with a point for decimals, not a comma.");
+            t.Data.Value(1) = 0.5;
+            edit(t, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
+            testCase.verifyEqual(st.Plane.Params(1), 0.5);
         end
 
         function theDialogForAFunctionFileReadsArithmetic(testCase)

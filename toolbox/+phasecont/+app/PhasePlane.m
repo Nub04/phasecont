@@ -7564,28 +7564,39 @@ classdef PhasePlane < handle
         function onParamEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Parameter(row));
+            if app.refusedComma(ev, name)
+                return
+            end
             app.guard(@() app.editParameter(name, ev.NewData));
         end
 
         function onSliceEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Slice(row));
+            if app.refusedComma(ev, name)
+                return
+            end
             value = ev.NewData;
             if ischar(value) || isstring(value)
                 value = str2double(value);
             end
-            % A column of numbers reads "0,5" as 5 itself; EditData holds
-            % what was typed.
+            app.guard(@() app.takeSlice(name, value));
+        end
+
+        function tf = refusedComma(app, ev, name)
+            % True when the text typed into a table cell holds a comma,
+            % which is then said. A column of numbers reads "0,5" as 5
+            % itself; guard puts the old value back. EditData holds what
+            % was typed.
             typed = ev.NewData;
             if isprop(ev, "EditData") || isfield(ev, "EditData")
                 typed = ev.EditData;
             end
-            if (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","))
+            tf = (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","));
+            if tf
                 app.guard(@() error("phasecont:app:badValue", ...
                     "Type %s with a point for decimals, not a comma.", name));
-                return
             end
-            app.guard(@() app.takeSlice(name, value));
         end
 
         function takeSlice(app, name, value)
