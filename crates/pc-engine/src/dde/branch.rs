@@ -12,7 +12,7 @@ use super::roots::{
     CharRoot, LinearDde, Missed, RootOptions, RootSet, characteristic_roots, missed_unstable_roots,
 };
 use crate::branch::{Options, StopReason};
-use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
+use crate::ep::{EpProblem, EpSetup, OnSingular, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
 use crate::jumps;
 use crate::lost::{self, Spectrum};
@@ -484,7 +484,8 @@ pub fn continue_equilibrium(
     opts.detect_h = false;
 
     // The start: Newton on G at the starting value of alpha.
-    let u0 = start_equilibrium(&mut Collapsed { m: &mut *model }, setup, &opts, cancel)?;
+    let mut collapsed = Collapsed { m: &mut *model };
+    let u0 = start_equilibrium(&mut collapsed, setup, &opts, OnSingular::Rescale, cancel)?;
     let mut start = setup.clone();
     start.u0 = u0.clone();
     let mut x0 = u0;
