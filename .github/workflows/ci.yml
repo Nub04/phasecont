@@ -49,6 +49,15 @@ jobs:
       - run: rustc -vV
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # The tests of crates/pc-latex compile their output with latexmk and skip
+      # themselves where it is missing. PC_REQUIRE_LATEX makes a skip a failure.
+      - name: Install TeX for the LaTeX tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends latexmk texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures texlive-fonts-recommended
+          latexmk -v
+          echo "PC_REQUIRE_LATEX=1" >> "$GITHUB_ENV"
       - run: cargo test --locked --no-fail-fast
       - name: Install cargo-deny
         if: matrix.os == 'ubuntu-latest'
