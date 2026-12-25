@@ -793,7 +793,7 @@ classdef RunPanel < handle
             obj.PickedBranch = 0;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.SeedRun = 0;
@@ -843,7 +843,7 @@ classdef RunPanel < handle
             obj.View = "branches";
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.DiagramFree = "";
             obj.SeedRun = 0;
             obj.refreshViews();
@@ -1524,18 +1524,24 @@ classdef RunPanel < handle
         function clearStart(obj)
             % Forget what the next run starts from: the seed, the cycle
             % branch of a HOM run, the run to repeat with a switch and the
-            % State box. The Switch box is emptied when a click had filled it.
-            hadPending = ~isempty(obj.Pending);
+            % State box.
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.SeedRun = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.Ui.State.Value = '';
-            if hadPending
-                obj.Ui.Switch.Value = '';
-            end
             obj.Ui.Index.Value = '';
+        end
+
+        function dropPending(obj)
+            % Forget the run to repeat with a switch. The Switch box that
+            % the click filled is emptied with it; a Switch typed with no
+            % such run stays.
+            if ~isempty(obj.Pending)
+                obj.Ui.Switch.Value = '';
+                obj.Pending = [];
+            end
         end
 
         function stateEdited(obj)
@@ -1546,7 +1552,7 @@ classdef RunPanel < handle
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.offerTypes([]);

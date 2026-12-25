@@ -142,6 +142,39 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(st.Runner);
             testCase.verifyNumElements(st.Runner.Branches, n);
         end
+
+        % ---- the Switch box ----
+
+        function clearAndATypedStateDropTheSwitchOfAClick(testCase)
+            st = testCase.crossing();
+            r = st.Runner;
+            box = testCase.one(st, "pc-run-switch");
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            testCase.assertEqual(string(box.Value), "BP1");
+            r.setState([0 0]);
+            testCase.verifyEqual(string(box.Value), "", "a typed State");
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            r.loadBranches(r.Branches);
+            testCase.verifyEqual(string(box.Value), "", "loaded branches");
+            st.Plane.setParameter("m", -0.5);
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            testCase.runIt(st);
+            r.pickSpecial(numel(r.Branches), testCase.special(st, numel(r.Branches), "BP"));
+            testCase.assertEqual(string(box.Value), "BP1");
+            r.clearDiagram();
+            testCase.verifyEqual(string(box.Value), "", "Clear");
+            st.Plane.setParameter("m", -0.5);
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            testCase.runIt(st);
+            testCase.verifyFalse(any(cellfun(@(c) isequal(c, "Switch") || isequal(c, 'Switch'), r.LastCall)));
+            testCase.verifyNumElements(r.Branches, 1);
+            % A Switch that the user typed stays.
+            r.setSwitch("BP1");
+            r.setState([0 0]);
+            testCase.verifyEqual(string(box.Value), "BP1");
+        end
     end
 end
 
