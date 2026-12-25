@@ -63,6 +63,40 @@ const STEP_VECTORS: usize = 64;
 const NO_STEP_MEMORY: &str = "not enough memory for another step; ask for fewer steps, fewer \
     states or, for a cycle, a smaller NTST";
 
+/// What a run says when its list of points cannot grow.
+const NO_POINT_MEMORY: &str = "not enough memory to keep more points; the points up to here are \
+    kept, so ask for fewer steps";
+
+/// The memory that one question for room is about, and the most points it is about.
+const POINT_ROOM_BYTES: usize = 4 << 20;
+const POINT_ROOM_MOST: usize = 256;
+
+/// Makes sure that the next points can be kept, so that a long run ends with a stop and not
+/// with an abort of the process. Asks the list for the places of some more points, and the
+/// memory for what they hold: twice, since a run keeps a copy for the callers that read it
+/// while it runs. It also leaves, for each point so far, half of what a point holds and 192
+/// bytes, which is what is made of the points when the run ends. Gives the number of points
+/// up to which no further question is needed, or `None` when the memory does not give it.
+fn point_room(points: &mut Vec<Point>) -> Option<usize> {
+    let held = points.last().map_or(0, |p| {
+        let reals = p.u.len() + p.tangent.len() + p.codim2.len() + p.mesh.len();
+        reals * 8 + p.eigenvalues.len() * 16
+    }) + size_of::<Point>()
+        + 64;
+    let more = (POINT_ROOM_BYTES / held).clamp(1, POINT_ROOM_MOST);
+    points.try_reserve(more).ok()?;
+    let spare = points
+        .len()
+        .checked_mul(held / 2 + 192)?
+        .checked_add(1 << 20)?;
+    let mut probe: Vec<u8> = Vec::new();
+    probe
+        .try_reserve_exact(held.checked_mul(2 * more)?.checked_add(spare)?)
+        .ok()?;
+    std::hint::black_box(probe.as_ptr());
+    Some(points.len() + more)
+}
+
 /// The warning of a run whose step became too small because the model gave no finite value.
 pub(crate) const NOT_FINITE_STOP: &str = "the step became too small because the model is not a \
     finite number (NaN or infinity) just past the last point; check where its right-hand side \
@@ -784,12 +818,21 @@ pub(crate) fn run_branch(
         let guarded = p.ep_tests();
         // Steps that were taken although they may have left the branch.
         let mut doubted = 0;
+        // The number of points that there is room for, as far as it was asked.
+        let mut room_for = 0;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 break 'run StopReason::Cancelled;
             }
             if points.len() > opts.max_steps {
                 break 'run StopReason::MaxSteps;
+            }
+            if points.len() >= room_for {
+                let Some(more) = point_room(&mut points) else {
+                    let e = EngineError::BadProblem(NO_POINT_MEMORY.into());
+                    break 'run StopReason::Error(e);
+                };
+                room_for = more;
             }
             if h < opts.hmin {
                 if let Some((bound, e)) = landing {
@@ -1012,8 +1055,10 @@ pub(crate) fn run_branch(
         }
     };
     // A caller of the C interface reads the warnings, not the text of the stop.
-    if matches!(&stop, StopReason::Error(EngineError::BadProblem(m)) if m == NO_STEP_MEMORY) {
-        warnings.push(NO_STEP_MEMORY.into());
+    if let StopReason::Error(EngineError::BadProblem(m)) = &stop
+        && (m == NO_STEP_MEMORY || m == NO_POINT_MEMORY)
+    {
+        warnings.push(m.clone());
     }
     if stop == StopReason::StepTooSmall && points.len() == 1 && opts.h0 < opts.hmin {
         warnings.push(format!(
