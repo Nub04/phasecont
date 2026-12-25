@@ -223,5 +223,13 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "Change or empty that box.");
             testCase.verifyFalse(contains(said, "formula"), said);
         end
+
+        % ---- 4: the tutorial of the README ----
+
+        function theTutorialPromisesNoWarningThatDoesNotCome(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            text = string(fileread(fullfile(root, "README.md")));
+            testCase.verifyFalse(contains(text, "status line warns that this LP point"));
+        end
     end
 end
