@@ -28,6 +28,13 @@ const STEPS: usize = 300;
 /// nearly reached stays.
 const EXCEPTIONAL_EVERY: usize = 10;
 
+/// Where no row has split after twice `EXCEPTIONAL_EVERY` steps, an entry under the diagonal
+/// counts as 0 up to n eps times the largest entry that the Hessenberg factor started with.
+/// A multiplier that is there more than once leaves its block a multiple of the identity up
+/// to rounding of that size, which no step splits, and the reduction of the factor has
+/// rounded it by as much already.
+const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
+
 /// The eigenvalues of `F_{N-1} ... F_0` as (re, im), sorted by re descending and then im
 /// descending, complex pairs as exact conjugates. `factors` holds the n by n column-major
 /// matrices F_0, F_1, ... one after another. `NotFinite` when a factor or an eigenvalue is
@@ -312,11 +319,16 @@ impl Periodic {
         let mut out = Vec::with_capacity(n);
         let (mut hi, mut steps) = (n, 0);
         while hi > 0 {
+            let stalled = if steps >= STALLED_AFTER {
+                n as f64 * f64::EPSILON * size
+            } else {
+                0.0
+            };
             let mut lo = hi - 1;
             while lo > 0 {
                 let beside = self.at(last, lo - 1, lo - 1).abs() + self.at(last, lo, lo).abs();
                 let beside = if beside > 0.0 { beside } else { size };
-                if self.at(last, lo, lo - 1).abs() <= f64::EPSILON * beside {
+                if self.at(last, lo, lo - 1).abs() <= (f64::EPSILON * beside).max(stalled) {
                     self.a[(last * n + lo - 1) * n + lo] = 0.0;
                     break;
                 }
@@ -546,6 +558,31 @@ mod tests {
             1e-9,
         );
         finds(&[Pair(1.0, 0.7), Pair(1.0, 0.7), Real(1.0)], 0.0, 1e-9);
+    }
+
+    /// A multiplier that is there three times beside larger ones: its block is a multiple
+    /// of the identity up to rounding, which no step splits.
+    #[test]
+    fn equal_multipliers_end() {
+        use Mu::*;
+        let small = Real(5e-28);
+        for spread in [0.0, 0.5, 1.0] {
+            finds(
+                &[Real(4e163), Real(1.0), Real(0.99), small, small, small],
+                spread,
+                1e-9,
+            );
+            finds(
+                &[small, small, small, small, Real(1e13), Real(1.0)],
+                spread,
+                1e-9,
+            );
+            finds(
+                &[Real(-1.0), Real(-1.0), Real(-1.0), Real(1e20), Real(1.0)],
+                spread,
+                1e-9,
+            );
+        }
     }
 
     #[test]
