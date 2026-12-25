@@ -6372,13 +6372,13 @@ classdef PhasePlane < handle
             old = app.runTime();
             app.setT(value);
             T = app.runTime();
-            if isempty(T)
-                app.setStatus("No T is set.");
-                return
-            end
             name = "T";
             if app.Model.IsMap
                 name = "N";
+            end
+            if isempty(T)
+                app.setStatus("No " + name + " is set.");
+                return
             end
             msg = sprintf("%s = %.6g.", name, T);
             if ~isequal(old, T)

@@ -249,6 +249,12 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(key.Text, "stable");
             testCase.verifySubstring(key.Text, "unstable or marginal");
         end
+
+        function anEmptiedNBoxSaysN(testCase)
+            [~, p] = testCase.open(testCase.Logistic);
+            p.editT([]);
+            testCase.verifyEqual(p.Status, "No N is set.");
+        end
     end
 
     methods
