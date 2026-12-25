@@ -3289,12 +3289,7 @@ classdef PhasePlane < handle
                             v = 0;
                             data{j, c} = v;
                         end
-                        long = max(long, strlength(compose("%.5g", v)));
-                        % The list pads a number with decimals to four of
-                        % them: 1.5 is shown as 1.5000.
-                        if v ~= round(v) && abs(v) < 1e5
-                            long = max(long, strlength(compose("%.4f", v)));
-                        end
+                        long = max(long, listLength(v));
                     end
                 end
                 widths{c} = max(34, 7 * long + 12);
@@ -7912,6 +7907,20 @@ for k = 1:2
     drop = gap & [false; gap(1:end-1)];
     xy(drop, :) = [];
     out{k} = xy;
+end
+end
+
+function n = listLength(v)
+% The characters of V in a "short g" column of a table: a whole number
+% below 1e5 as it is, a smaller or larger one with an exponent
+% (4.0000e-07), any other with four decimals (1.5000).
+a = abs(v);
+if v == round(v) && a < 1e5
+    n = strlength(compose("%d", v));
+elseif a >= 1e5 || a < 1e-2
+    n = strlength(compose("%.4e", v));
+else
+    n = strlength(compose("%.4f", v));
 end
 end
 
