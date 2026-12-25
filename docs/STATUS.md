@@ -17,13 +17,9 @@ What changed:
 Waits for the owner:
 
 - `ZERO_ULPS = 1024` in `crates/pc-engine/src/normal.rs` has no published source and needs a sign-off.
-- Four bit pins hold the values from before the cycle repairs, which move them in the last digits: `cycle_normal_bits.rs`, `cycle_curve_bits.rs` and `cycle_eval_reuse.rs` of `pc-engine`, and `pin_lpc_curve_run` in `crates/pc-ffi/tests/run.rs`. They fail in a local run and skip the comparison when `CI` is set.
-- `ContinuationTest/plotEndsWithStyledLines` fails: it expects only branch points in the lines of `plot`, and the solid part now ends at the mark of the special point.
-- `CycleCurveTest/optionErrors` fails at line 306: it expects `phasecont:model:badStart` for a cycle start of another model object with the same text. That start is now accepted, and the engine then raises `phasecont:engine:numeric`.
-- The VS Code grammar test pins that `numbers a=1` is not a declaration, while the engine reads it as one, so the grammar does not colour it.
-- Readings that still differ from XPPAUT 8.5.2: `a<b^c`, a leading unary plus, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
+- Readings that still differ from XPPAUT 8.5.2: `a<b^c`, the signs `- 2`, `-[j]`, `+ 2`, `++2` and `+-2` in the value of an array line, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
 - Should `set` blocks be checked with warnings, or listed and applied in Model and Studio?
-- Importers: an output that is first set inside a loop before a `return`, a joined vector of more than 1048576 elements and limits on XML namespace declarations.
+- Importers: an output that is first set inside a loop before a `return`, and a joined vector of more than 1048576 elements. An SBML file with just under 1000 namespace declarations and many elements still loads slowly (16000 elements take 34 s).
 - Warnings that do not exist yet: a Neimark-Sacker curve that starts on two pairs only warns that there are two, and a GH, CP or GPD point dropped as rounding noise gives no warning. Hopf curves that start at a frequency below 32 still move slowly.
 - The limits of `pc-cli` above and the threshold 1e-8 of the warning of `dde-lyap` about two critical pairs.
 - Should `session.replay` in MATLAB report a session with no runs as not passing, as `pc-cli` does?

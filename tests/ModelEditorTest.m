@@ -139,16 +139,22 @@ classdef ModelEditorTest < matlab.unittest.TestCase
         end
 
         function valueBoxesRefuseWhatDotOdeRefuses(testCase)
-            % The .ode lexer refuses 0x10, +3 and 1d3 as numbers (model D7,
-            % probes T12, T12c, T12d), and an empty entry between two commas
+            % The .ode lexer refuses 0x10 and 1d3 as numbers (model D7,
+            % probes T12, T12d), and an empty entry between two commas
             % has no meaning. The value boxes give the same verdict, as
-            % phasecont:app:badAssignment.
-            for text = ["0x10" "+3" "1d3"]
+            % phasecont:app:badAssignment. They also refuse +3, which a
+            % .ode file takes since 1.1.1 (probe prefix-plus-values).
+            for text = ["0x10" "1d3"]
                 src = "par w=" + text + newline + "x'=y" + newline + ...
                     "y'=-w*x" + newline + "init x=1,y=0" + newline + "done" + newline;
                 testCase.verifyThat(@() phasecont.Model.fromSource(src), ...
                     matlab.unittest.constraints.Throws(?MException), text);
             end
+            m = phasecont.Model.fromSource("par w=+3" + newline + "x'=y" + ...
+                newline + "y'=-w*x" + newline + "init x=1,y=0" + newline + ...
+                "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            testCase.verifyEqual(m.ParameterValues, 3);
             bad = ["w = 0x10" "w = +3" "w = 1d3" "w = 2,,c = 0.1" "w = 1_0" ...
                 "w = 1.2.3" "w = 1e"];
             for text = bad
