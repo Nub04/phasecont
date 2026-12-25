@@ -1152,7 +1152,11 @@ fn detail_differences(stored: &Value, new: &Value) -> Vec<String> {
                 k + 1,
                 s["label"].as_str().unwrap_or("?"),
                 names.join(", "),
-                if names.len() == 1 { "differs" } else { "differ" }
+                if names.len() == 1 {
+                    "differs"
+                } else {
+                    "differ"
+                }
             ));
         }
     }
