@@ -5689,8 +5689,12 @@ classdef PhasePlane < handle
                 said = [withoutMissed(app.Status), said];
             end
             if app.autoApplicable() && app.EquilibriaOn && isempty(off)
-                said(end+1) = app.searchText();
-                said(end+1) = app.Missed;
+                % A search that converged from no start left the list empty.
+                if app.Missed == ""
+                    said(end+1) = app.searchText();
+                else
+                    said(end+1) = app.Missed;
+                end
             end
             app.setStatus(strjoin(said(said ~= ""), " "));
             app.sayNoRun();

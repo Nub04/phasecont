@@ -170,9 +170,23 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             st.openEdited(m, true);
             testCase.assertNotEmpty(st.Plane.Items);
             testCase.verifyEqual(count(st.Plane.Status, "can miss equilibria"), 1, st.Plane.Status);
+            % The list is empty: the status does not say what it lists.
+            testCase.verifyFalse(contains(st.Plane.Status, "Points lists"), st.Plane.Status);
             testCase.verifyEqual(st.Status, st.Plane.Status);
             st.openEdited(testCase.model(testCase.Line2), true);
             testCase.verifyFalse(contains(st.Status, "can miss"), st.Status);
+        end
+
+        function theSentenceOfAMissedSearchDoesNotReachTheNextModel(testCase)
+            st = testCase.open(testCase.Line2);
+            sine = testCase.model("x'=2-sin(x)" + newline + "y'=-y" + newline + "init y=1" + newline + "done" + newline);
+            % A map with one variable, a model that uses t and a delay model.
+            for text = ["x(t+1)=0.5*x", "x'=-x+cos(t)", "x'=-delay(x,1)"]
+                st.openEdited(sine, true);
+                testCase.assertSubstring(st.Status, "can miss");
+                st.openEdited(testCase.model(text + newline + "init x=1" + newline + "done" + newline), true);
+                testCase.verifyFalse(contains(st.Status, "can miss"), text + ": " + st.Status);
+            end
         end
 
         function aCircleOfEquilibriaIsSaidOnce(testCase)
