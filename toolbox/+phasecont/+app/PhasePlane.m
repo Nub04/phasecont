@@ -6882,16 +6882,23 @@ classdef PhasePlane < handle
                 stand = "bottom";
             end
             pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
+            % The type label is under its point only near the upper edge (see
+            % labelSpot), and only a label on the side of the name is in its
+            % way. Most names are settled here, without a search for the
+            % label: a line of equilibria has hundreds of each.
+            nearTop = (ax.YLim(2) - anchor(2)) / diff(ax.YLim) * ip(4) < app.LabelOffset + app.LabelPixels;
+            if (stand == "bottom") == nearTop
+                return
+            end
             word = "";
             for t = findobj(ax, "Tag", "pc-auto-label").'
                 if isequal(t.UserData, anchor)
                     word = string(t.String);
                 end
             end
-            [~, typeSide, typeStand] = app.labelSpot(anchor, word);
-            % The type label is right of its point for "left" and over it
-            % for "bottom".
-            if (side == "left") ~= (typeSide == "left") || (stand == "bottom") ~= (typeStand == "bottom")
+            [~, typeSide] = app.labelSpot(anchor, word);
+            % The type label is right of its point for "left".
+            if (side == "left") ~= (typeSide == "left")
                 return
             end
             if side == "left" && stand == "bottom"
