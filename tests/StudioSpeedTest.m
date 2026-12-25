@@ -196,21 +196,23 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             % run, so neither writing nor reading a block calls it. The text
             % of a block is the one it would write.
             codec = @phasecont.internal.sessionCodec.encode;
-            s = cell(1, 8);
+            % The last one is long enough to be written in two parts.
+            counts = [1:8 100000];
+            s = cell(size(counts));
             profile("off");
             profile("clear");
             profile("on");
             stop = onCleanup(@() profile("off"));
             for n = 1:numel(s)
-                s{n} = codec((1:n) * pi);
-                testCase.verifyEqual(phasecont.internal.sessionCodec.decode(s{n}), (1:n) * pi);
+                s{n} = codec((1:counts(n)) * pi);
+                testCase.verifyEqual(phasecont.internal.sessionCodec.decode(s{n}), (1:counts(n)) * pi);
             end
             profile("off");
             info = profile("info");
             names = string({info.FunctionTable.FunctionName});
             testCase.verifyEqual(nnz(endsWith(names, "base64encode")), 0);
             for n = 1:numel(s)
-                want = matlab.net.base64encode(typecast((1:n) * pi, "uint8"));
+                want = matlab.net.base64encode(typecast((1:counts(n)) * pi, "uint8"));
                 testCase.verifyEqual(s{n}.f64le, string(want));
             end
         end

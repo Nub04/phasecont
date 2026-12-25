@@ -1017,14 +1017,22 @@ function text = base64Text(bytes)
 % The base64 text (RFC 4648 with padding) of BYTES, as
 % matlab.net.base64encode writes it. That function takes seconds on the
 % arrays of a large run.
-pad = mod(-numel(bytes), 3);
-b = reshape(uint32([reshape(bytes, 1, []), zeros(1, pad, "uint8")]), 3, []);
-v = bitor(bitor(bitshift(b(1, :), 16), bitshift(b(2, :), 8)), b(3, :));
 alphabet = base64Alphabet();
-text = alphabet([bitshift(v, -18); bitand(bitshift(v, -12), 63); ...
-    bitand(bitshift(v, -6), 63); bitand(v, 63)] + 1);
-text = reshape(text, 1, []);
-text(end-pad+1:end) = '=';
+n = numel(bytes);
+text = repmat('=', 1, 4 * ceil(n / 3));
+% A part at a time, so that the integers in between stay small. A part holds
+% whole groups of 3 bytes.
+part = 3 * 2^18;
+for first = 0:part:n-1
+    b = reshape(bytes(first+1:min(first + part, n)), 1, []);
+    pad = mod(-numel(b), 3);
+    b = reshape(uint32([b, zeros(1, pad, "uint8")]), 3, []);
+    v = bitor(bitor(bitshift(b(1, :), 16), bitshift(b(2, :), 8)), b(3, :));
+    t = alphabet([bitshift(v, -18); bitand(bitshift(v, -12), 63); ...
+        bitand(bitshift(v, -6), 63); bitand(v, 63)] + 1);
+    % The characters behind the last byte stay "=".
+    text(first / 3 * 4 + (1:numel(t) - pad)) = t(1:end-pad);
+end
 end
 
 function tf = isCanonicalBase64(text)
