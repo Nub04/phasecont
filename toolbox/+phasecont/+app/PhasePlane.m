@@ -2925,7 +2925,8 @@ classdef PhasePlane < handle
             if failure == "" && (app.FieldOn || app.NullclinesOn)
                 missing = app.missingText();
             end
-            app.fillAutoTable(app.drawAuto());
+            app.drawAuto();
+            app.fillAutoTable();
             app.updateCoordNote();
             if isfield(app.Ui, "Note") && isvalid(app.Ui.Note)
                 app.Ui.Note.Text = char(strjoin(app.Notes, newline));
@@ -3000,7 +3001,7 @@ classdef PhasePlane < handle
             end
         end
 
-        function found = drawAuto(app)
+        function drawAuto(app)
             % A marker (filled when stable, open otherwise, a cross when
             % the eigenvalues are unusable) and a text label with the type
             % of every automatic equilibrium. The colors come from the
@@ -3008,14 +3009,9 @@ classdef PhasePlane < handle
             ax = app.Axes;
             delete(findobj(ax, "-regexp", "Tag", "^pc-(auto-equilibrium|auto-label|point-name)$"));
             fg = ax.XColor;
-            % FOUND is the classify result of each point, taken once; the
-            % list and the T-D view read it (fillAutoTable).
-            found = cell(1, numel(app.AutoEquilibria));
-            for j = 1:numel(found)
-                pt = app.AutoEquilibria(j);
-                found{j} = classifyOrEmpty(pt);
+            for pt = app.AutoEquilibria
                 c = app.coords(pt.U);
-                stable = app.stableOf(pt, found{j});
+                stable = app.stableOf(pt);
                 if isempty(stable)
                     line(ax, c{:}, Marker = "x", MarkerSize = 9, LineWidth = 1.5, ...
                         LineStyle = "none", Color = fg, ...
@@ -3032,7 +3028,7 @@ classdef PhasePlane < handle
                 anchor = [c{:}];
                 [spot, side] = app.labelSpot(anchor);
                 spot = num2cell(spot);
-                text(ax, spot{:}, "  " + autoLabel(found{j}), Color = fg, ...
+                text(ax, spot{:}, "  " + app.autoLabelOf(pt), Color = fg, ...
                     BackgroundColor = "none", EdgeColor = "none", Margin = 5, FontSize = 10, ...
                     UserData = anchor, ...
                     HorizontalAlignment = side, VerticalAlignment = "bottom", ...
@@ -3156,8 +3152,7 @@ classdef PhasePlane < handle
             app.selectPoint(k);
         end
 
-        function stable = stableOf(app, pt, c)
-            % C is classifyOrEmpty of PT.
+        function stable = stableOf(app, pt)
             % True when the point is stable (multipliers inside the unit
             % circle on a map), false when it is not, [] when the
             % eigenvalues are unusable. A point that classify calls
@@ -3172,18 +3167,44 @@ classdef PhasePlane < handle
             else
                 stable = all(real(ev) < 0);
             end
-            if stable && ~isempty(c) && ~c.Hyperbolic
-                stable = false;
+            if stable
+                c = classifyOrEmpty(pt);
+                if ~isempty(c) && ~c.Hyperbolic
+                    stable = false;
+                end
             end
         end
 
         function type = autoTypeOf(~, pt)
-            % The classify type of PT, or "equilibrium" when classify
-            % refuses the point.
-            type = typeWord(classifyOrEmpty(pt));
+            % The word of the label: the classify type, or "equilibrium"
+            % when classify refuses the point.
+            c = classifyOrEmpty(pt);
+            if isempty(c)
+                type = "equilibrium";
+            else
+                type = c.Type;
+            end
         end
 
-        function fillAutoTable(app, found)
+        function word = autoLabelOf(app, pt)
+            % The type without its parenthesis, which counts the eigenvalues
+            % and would run across the plot ("stable node (3 stable, 0
+            % unstable)").
+            word = strtrim(regexprep(app.autoTypeOf(pt), " \(.*\)$", ""));
+            if word == "hyperbolic"
+                % Four states or more: the counts say which it is.
+                c = classifyOrEmpty(pt);
+                if c.NUnstable == 0
+                    word = "stable";
+                elseif c.NStable == 0
+                    word = "unstable";
+                else
+                    word = "saddle";
+                end
+            end
+        end
+
+        function fillAutoTable(app)
             % The list of the Points panel: the plotted coordinates and the
             % type of each point. The classify results also go to the T-D
             % view.
@@ -3206,12 +3227,18 @@ classdef PhasePlane < handle
             others = setdiff(1:numel(app.Model.Variables), idx, "stable");
             k = numel(app.AutoEquilibria);
             data = cell(k, nc + 1);
+            found = cell(1, k);
             for j = 1:k
                 pt = app.AutoEquilibria(j);
                 for c = 1:nc
                     data{j, c} = pt.U(idx(c));
                 end
-                type = typeWord(found{j});
+                found{j} = classifyOrEmpty(pt);
+                if isempty(found{j})
+                    type = "equilibrium";
+                else
+                    type = found{j}.Type;
+                end
                 if ~isempty(others)
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
@@ -8048,31 +8075,6 @@ elseif c.Stable
     word = "stable";
 else
     word = "unstable";
-end
-end
-
-function type = typeWord(c)
-% The type of the classify result C, or "equilibrium" without one.
-if isempty(c)
-    type = "equilibrium";
-else
-    type = c.Type;
-end
-end
-
-function word = autoLabel(c)
-% The type without its parenthesis, which counts the eigenvalues and would
-% run across the plot ("stable node (3 stable, 0 unstable)").
-word = strtrim(regexprep(typeWord(c), " \(.*\)$", ""));
-if word == "hyperbolic"
-    % Four states or more: the counts say which it is.
-    if c.NUnstable == 0
-        word = "stable";
-    elseif c.NStable == 0
-        word = "unstable";
-    else
-        word = "saddle";
-    end
 end
 end
 

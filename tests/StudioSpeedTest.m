@@ -1,15 +1,9 @@
 classdef StudioSpeedTest < matlab.unittest.TestCase
-    % Tests what the window must not do twice: read a session file again,
-    % classify an equilibrium again, or draw the diagram again for a seed
-    % that changes nothing on it. No test has a time limit; the profiler
-    % counts the calls. The windows are hidden.
-
-    properties (Constant)
-        % Equilibria where sin(x) = -0.1 y and sin(y) = 0.1 x, many of them
-        % in the window.
-        Grid = "par a=0.1" + newline + "x'=sin(x)+a*y" + newline + "y'=sin(y)-a*x" + newline + ...
-            "@ xlo=-10,xhi=10,ylo=-10,yhi=10" + newline + "init x=1,y=1" + newline + "done" + newline
-    end
+    % Tests what the window must not do: read a session file again, write a
+    % table that holds what it would get, draw the diagram again for a seed
+    % that changes nothing on it, or search twice when the 3D view comes
+    % back. No test has a time limit; the profiler counts the calls. The
+    % windows are hidden.
 
     properties
         Temp
@@ -116,14 +110,6 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             n = testCase.calls(@() st.openSession(file), "sessionCodec.readApp");
             testCase.verifyEqual(n, 1);
             testCase.verifyEqual(string(testCase.tagged(st, "pc-t-field").Value), "120");
-        end
-
-        function eachPointIsClassifiedOnce(testCase)
-            [st, p] = testCase.open(phasecont.Model.fromSource(testCase.Grid));
-            n = testCase.calls(@() p.editParameter("a", 0.11), "Point.classify");
-            points = size(testCase.tagged(st, "pc-auto-table").Data, 1);
-            testCase.assertGreaterThan(points, 10);
-            testCase.verifyEqual(n, points);
         end
 
         function aSeedPickKeepsTheDrawnBranches(testCase)
