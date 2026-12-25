@@ -203,14 +203,10 @@ fn list(bits: u8, names: &[&str]) -> Option<(String, bool)> {
 /// only doubted (`doubted`), each a set of bits into `names`.
 pub(super) fn words(cancelled: u8, doubted: u8, names: &[&str]) -> Vec<String> {
     let zero = list(cancelled, names).map(|(what, several)| {
-        let (count, own) = if several {
-            ("count", "their own values are")
-        } else {
-            ("counts", "its own value is")
-        };
+        let count = if several { "count" } else { "counts" };
         format!(
             "{what} {count} as 0, being below 1e-10 of the terms added up: there is no value \
-             that divides by 0 and no case; {own} what rounding leaves"
+             that divides by 0 and no case; a true value that small is read as 0 too"
         )
     });
     let doubt = list(doubted, names).map(|(what, several)| {
