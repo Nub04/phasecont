@@ -233,3 +233,22 @@ fn away_from_the_nodes_every_bit_stays() {
         assert_eq!(table_slope(&t, x).to_bits(), s.to_bits(), "x={x}");
     }
 }
+
+#[test]
+fn a_table_whose_ends_run_backwards_keeps_the_segment_of_the_quotient() {
+    for npts in [3_usize, 15, 101] {
+        for (lo, hi) in [(9.0, 0.0), (1.0, -0.7)] {
+            let t = squares(npts, lo, hi);
+            let n = (npts - 1) as f64;
+            for node in 0..npts {
+                let near = lo + node as f64 * (hi - lo) / n;
+                for steps in -4..=4 {
+                    let x = floats_away(near, steps);
+                    let (v, s, _) = by_quotient(&t, x);
+                    assert_eq!(table_slope(&t, x).to_bits(), s.to_bits(), "{x:e}");
+                    assert_eq!(table(&t, x).to_bits(), v.to_bits(), "{x:e}");
+                }
+            }
+        }
+    }
+}
