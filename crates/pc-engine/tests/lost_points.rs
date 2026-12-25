@@ -334,3 +334,27 @@ fn two_flips_of_a_cycle_in_one_step_are_both_found() {
     );
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
+
+#[test]
+fn a_point_on_the_crossing_does_not_hide_the_change() {
+    // Two equal oscillators. At hmax 0.01 a point lands on al = 0, where all four values are
+    // on the axis, and the change of the count is split over two steps.
+    let src = format!("par al=-0.5\n{}{}done\n", hopf(1, 0.0), hopf(2, 0.0));
+    for hmax in [0.1, 0.05, 0.01, 0.005] {
+        let b = ep(&src, -0.5, &[0.0; 4], range(-0.5, 0.5, hmax));
+        assert!(labels(&b).is_empty(), "{hmax}: {:?}", labels(&b));
+        assert_eq!(lost(&b).len(), 1, "{hmax}: {:?}", b.warnings);
+        let w = lost(&b)[0];
+        assert!(
+            w.contains("unstable eigenvalues goes from 0 to 4"),
+            "{hmax}: {w}"
+        );
+    }
+    // One oscillator: the Hopf point on the crossing explains both steps.
+    let one = format!("par al=-0.5\n{}done\n", hopf(1, 0.0));
+    for hmax in [0.01, 0.005] {
+        let b = ep(&one, -0.5, &[0.0; 2], range(-0.5, 0.5, hmax));
+        assert_eq!(labels(&b), ["H"], "{hmax}");
+        assert!(b.warnings.is_empty(), "{hmax}: {:?}", b.warnings);
+    }
+}
