@@ -603,6 +603,9 @@ pub struct Interp<'a> {
     /// Set when a `for` loop got a slot for its variable; the retry without the slot reads it.
     slot_tried: bool,
     warned: HashSet<String>,
+    /// For a handle captured under the name of a built-in: whether two or more handle texts use
+    /// the name. Filled on the first use.
+    shared_names: HashMap<String, bool>,
     pub structural: HashSet<String>,
     /// Each warning about a loop written as `.ode` functions, with the names it lists.
     pub loop_warnings: Vec<(String, String)>,
@@ -687,6 +690,7 @@ impl<'a> Interp<'a> {
             helpers: HashSet::new(),
             slot_tried: false,
             warned: HashSet::new(),
+            shared_names: HashMap::new(),
             structural: HashSet::new(),
             loop_warnings: Vec::new(),
             read_caps: HashSet::new(),
@@ -1256,7 +1260,22 @@ impl<'a> Interp<'a> {
         if let Some(v) = self.captured(f, at, name)? {
             return Ok(v);
         }
-        if let Some(v) = self.supplied_value(name) {
+        let captured = self.captured_over_builtin(name);
+        let seen = captured && self.sees_capture(f, at, name)?;
+        if seen && matches!(self.sup.get(name), Some(Supplied::Alias(_))) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "`{name}` is a captured handle here, not a value; call it with parentheses \
+                     or rename the variable `{name}`"
+                ),
+            ));
+        }
+        if (!captured || seen)
+            && let Some(v) = self.supplied_value(name)
+        {
             return Ok(v);
         }
         match name {
@@ -1310,8 +1329,116 @@ impl<'a> Interp<'a> {
         None
     }
 
+    /// A handle captured under the name of a built-in, such as `sin = @cos`. `sin = @sin` is the
+    /// built-in itself.
+    fn captured_over_builtin(&self, name: &str) -> bool {
+        is_known_builtin(name)
+            && match self.sup.get(name) {
+                Some(Supplied::Anon(_)) => true,
+                Some(Supplied::Alias(t)) => t != name,
+                _ => false,
+            }
+    }
+
+    /// Whether `name` in the source of `f` means the handle captured under it, and not the
+    /// built-in. A function file has a workspace of its own and sees no captured variable.
+    fn sees_capture(&mut self, f: &Frame, at: usize, name: &str) -> Result<bool> {
+        if self.srcs[f.src].handle.is_none() {
+            return Ok(false);
+        }
+        if let Some(Supplied::Anon(i)) = self.sup.get(name) {
+            // The text of that handle was written before the variable held it.
+            return Ok(*i != f.src);
+        }
+        // The request does not say which handle captured a handle. One user of the name is it.
+        let shared = match self.shared_names.get(name) {
+            Some(s) => *s,
+            None => {
+                let users = self.srcs.iter().filter(|s| {
+                    !s.caps.vars.iter().any(|c| c.name == name)
+                        && s.handle.as_ref().is_some_and(|a| uses_name(a, name))
+                });
+                let s = users.take(2).count() > 1;
+                self.shared_names.insert(name.to_string(), s);
+                s
+            }
+        };
+        if shared {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "`{name}` is a captured handle, and more than one of your anonymous functions \
+                     uses the name `{name}`; which of them captured it cannot be told here. Rename \
+                     the variable `{name}`"
+                ),
+            ));
+        }
+        Ok(true)
+    }
+
+    /// A handle names a function, never a variable: a target that is itself the name of a captured
+    /// handle could mean either, so it is refused.
+    fn check_target(&self, f: &Frame, at: usize, name: &str, target: &str) -> Result<()> {
+        if target != name && self.captured_over_builtin(target) {
+            return Err(self.e(
+                f,
+                at,
+                Kind::Unsupported,
+                format!(
+                    "`{name}` is a captured handle to `{target}`, and `{target}` is a captured \
+                     variable too; which of the two is meant cannot be told here. Rename the \
+                     variable `{target}`"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// `name(args)` where `name` is a built-in and the source sees a handle captured under it.
+    fn call_captured(
+        &mut self,
+        f: &mut Frame,
+        ex: &Ex,
+        name: &str,
+        args: &[Ex],
+        nargout: usize,
+    ) -> Result<Vec<V>> {
+        let Some(Supplied::Alias(target)) = self.sup.get(name) else {
+            let v = self
+                .supplied_value(name)
+                .ok_or_else(|| self.e(f, ex.at, Kind::Unsupported, "handle"))?;
+            return self.call_value(f, ex, v, args, nargout);
+        };
+        let target = target.clone();
+        self.check_target(f, ex.at, name, &target)?;
+        let vals = self.eval_args(f, args)?;
+        if let Some(fr) = self.find_func(f.src, &target) {
+            return self.call_user(f, ex, &target, fr, vals, nargout);
+        }
+        let builtin = if is_known_builtin(&target) {
+            Some(Rc::from(target.as_str()))
+        } else {
+            self.builtin_alias(&target)
+        };
+        match builtin {
+            Some(b) => super::builtins::call(self, f, ex, &b, vals, nargout),
+            None => Err(self.e(
+                f,
+                ex.at,
+                Kind::Unsupported,
+                format!(
+                    "`{name}` is a captured handle to `{target}`, which is not translated and was \
+                     not found as one of your own functions; rename the variable `{name}` or \
+                     capture an anonymous function of translated functions"
+                ),
+            )),
+        }
+    }
+
     /// The built-in function a chain of aliases ends at, when nothing supplied has its name. A
-    /// name that is a built-in itself keeps meaning that one.
+    /// name that is a built-in itself is not followed here: see `sees_capture`.
     fn builtin_alias(&self, name: &str) -> Option<Rc<str>> {
         let mut cur = name;
         for _ in 0..8 {
@@ -1979,7 +2106,9 @@ impl<'a> Interp<'a> {
     }
 
     fn func_value(&mut self, f: &Frame, at: usize, name: &str) -> Result<V> {
-        if let Some(v) = self.supplied_value(name) {
+        if (self.srcs[f.src].handle.is_some() || !self.captured_over_builtin(name))
+            && let Some(v) = self.supplied_value(name)
+        {
             return Ok(v);
         }
         let alias = self
@@ -2348,7 +2477,16 @@ impl<'a> Interp<'a> {
         if f.caps.vars.iter().any(|c| &c.name == name) {
             return Ok(vec![self.index_captured(f, ex, name, args)?]);
         }
-        if let Some(Supplied::Anon(_)) = self.sup_resolve(name) {
+        // A built-in name with a handle captured under it: the handle texts that see it call the
+        // handle, a function file keeps the built-in.
+        let captured = self.captured_over_builtin(name);
+        if captured && self.sees_capture(f, base.at, name)? {
+            return self.call_captured(f, ex, name, args, nargout);
+        }
+        if !captured && let Some(Supplied::Alias(t)) = self.sup.get(name) {
+            self.check_target(f, base.at, name, t)?;
+        }
+        if !captured && let Some(Supplied::Anon(_)) = self.sup_resolve(name) {
             let v = self
                 .supplied_value(name)
                 .ok_or_else(|| self.e(f, ex.at, Kind::Unsupported, "handle"))?;
@@ -2746,6 +2884,10 @@ impl<'a> Interp<'a> {
         let s = &self.srcs[src];
         if let Some(i) = s.funcs.iter().position(|f| f.name == name) {
             return Some(FRef { src, idx: i });
+        }
+        // A function file sees no captured handle.
+        if s.handle.is_none() && self.captured_over_builtin(name) {
+            return None;
         }
         let mut cur = name.to_string();
         for _ in 0..8 {
@@ -5113,6 +5255,36 @@ pub fn range_count(lo: f64, step: f64, hi: f64) -> u64 {
 
 fn is_known_builtin(name: &str) -> bool {
     super::builtins::is_builtin(name)
+}
+
+/// Whether the body of an anonymous function reads or calls the variable `name`. `@name` names a
+/// function, and an input of the same name hides the variable.
+fn uses_name(a: &Anon, name: &str) -> bool {
+    let hides = |a: &Anon| a.params.iter().any(|p| p.as_deref() == Some(name));
+    if hides(a) {
+        return false;
+    }
+    // A stack of its own: a long sum is a deep tree.
+    let mut todo = vec![&a.body];
+    while let Some(e) = todo.pop() {
+        match &e.k {
+            Ek::Name(n) if n == name => return true,
+            Ek::Un(_, a) | Ek::Post(a) => todo.push(a),
+            Ek::Bin(_, a, b) => todo.extend([&**a, &**b]),
+            Ek::Range(a, s, b) => {
+                todo.extend([&**a, &**b]);
+                todo.extend(s.as_deref());
+            }
+            Ek::Index(b, args) => {
+                todo.push(b);
+                todo.extend(args);
+            }
+            Ek::Matrix(rows) => todo.extend(rows.iter().flatten()),
+            Ek::Anon(inner) if !hides(inner) => todo.push(&inner.body),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Names a block calls or indexes, for the recursion check.
