@@ -42,6 +42,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `array-bare-index` | Does a bare [j+1] in an expression expand to an integer? | `aux w[1..2]=[j+1]` | w1=2 w2=3 | no diagnostic; computes w1=2 w2=3 | matches |
 | `array-block` | Does a %[1..2] block copy its body per index? | `%[1..2]` block with `y[j]` and `[j]` | v1=1 v2=2 | no diagnostic; computes v1=1 v2=2 | matches |
 | `array-range` | Does x[1..3]'=-x[j] with x[1..3](0)=[j] declare three states? | `x[1..3]'=-x[j]`, `x[1..3](0)=[j]`, `aux v=x3+10` | 13 | no diagnostic; computes 13 | matches |
+| `array-upper-index` | Is `[J]`, with an upper-case `J`, the index `[j]`? | `f[1..3](u)=u*[J]`, `aux v=f1(1)+10*f2(1)+100*f3(1)`, `aux w[1..3]=x[J]` with `x0=5` | v@1=0 w1@1=5 w2@1=5 w3@1=5 (8.5.2: `[J]` is 0 and `x[J]` is `x0`) | ODE0089 warning; reads the index `j` | PhaseCont choice |
 | `at-cont` | Does a backslash-newline in an @ list join `dt=\` with `.5` on the next line? | `@ total=1,dt=\` then `.5` | t@2=0.5 | no diagnostic; computes t@2=0.5 | matches |
 | `at-nospace` | Does @ total=1,dt=.5 set dt? | `@ total=1,dt=.5` | t@2=0.5 | no diagnostic; computes t@2=0.5 | matches |
 | `at-spaces` | Does @ total = 1, dt = .5 set dt? | `@ total = 1, dt = .5` | t@2=0.05 | ODE0025 warning, XPPAUT ignores the option; PhaseCont reads it | PhaseCont choice |

@@ -64,6 +64,8 @@ pub const POWER_AFTER_COMPARISON: Code = Code(84);
 /// name, or a constant index where XPPAUT does not read it as part of the
 /// name (the `expand` pass reports that one).
 pub const UNSUPPORTED_INDEX: Code = Code(15);
+/// An index such as `[J]`, which XPPAUT 8.5.2 reads as 0.
+pub const UPPER_CASE_INDEX: Code = Code(89);
 /// An `if` that is not `if(c)then(a)else(b)`.
 pub const MALFORMED_IF: Code = Code(16);
 /// An expression past [`MAX_DEPTH`] or [`MAX_CHAIN`].
@@ -1400,6 +1402,9 @@ impl Parser<'_, '_> {
     fn index(&mut self) -> Option<Index> {
         let open = self.span_at(0);
         if let Some((index, count)) = self.match_index(open) {
+            if matches!(index, Index::Var { .. }) {
+                self.warn_upper_case_index(index.span());
+            }
             for _ in 0..count {
                 self.advance();
             }
@@ -1448,6 +1453,27 @@ impl Parser<'_, '_> {
             }
         }
         None
+    }
+
+    /// [`UPPER_CASE_INDEX`] for the `[j]` form at `form`, written with `J`: XPPAUT 8.5.2
+    /// takes only `j` for the index and reads anything else there as 0.
+    fn warn_upper_case_index(&mut self, form: Span) {
+        let j = self.span_at(1);
+        if self.src(j) != "J" {
+            return;
+        }
+        let right = self.c.text[j.end()..form.end()].replace([' ', '\t'], "");
+        let message = format!(
+            "XPPAUT 8.5.2 reads `{}` as 0 because the `J` is upper case; PhaseCont reads it \
+             as the index `[j{right}`. Write a lower-case `j`",
+            self.quote(form)
+        );
+        // With the blanks in front of it, since XPPAUT reads `[ j]` as 0 too.
+        let fix = FixIt {
+            span: Span::new(form.file, form.start() + 1, j.end()),
+            replacement: "j".to_string(),
+        };
+        self.report(UPPER_CASE_INDEX, form, message, Some(fix));
     }
 
     /// Called after the look-ahead from the current `[` ran to the line end
