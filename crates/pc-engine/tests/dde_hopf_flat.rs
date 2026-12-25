@@ -97,31 +97,27 @@ fn bautin(k: f64) -> DdeHopfBranch {
         .unwrap_or_else(|e| panic!("k = {k:e}: {e}"))
 }
 
+/// The values beside the `GH` point are zero to rounding, the ones far from it are not: the
+/// stretch lies between a negative and a positive value and holds the one `GH` point.
 #[test]
-fn a_gh_point_lost_in_rounding_is_said() {
-    // Small k: the point is found and nothing is said.
-    let b = bautin(10.0);
-    assert!(b.specials.iter().any(|s| s.label == "GH"));
-    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
-    // The values beside the point are zero to rounding, the ones far from it are not.
-    for k in [2e5, 3e5, 5e5] {
+fn a_gh_point_among_values_that_are_zero_to_rounding_is_kept() {
+    for (k, near) in [
+        (10.0, 1e-8),
+        (1.5e5, 1e-3),
+        (2e5, 1e-3),
+        (5e5, 1e-2),
+        (1e6, 1e-1),
+        (3e6, 5e-1),
+    ] {
         let b = bautin(k);
-        if b.specials.iter().any(|s| s.label == "GH") {
-            continue;
-        }
-        let [warning] = &b.warnings[..] else {
-            panic!("k = {k:e}: {:?}", b.warnings);
+        let found: Vec<_> = b.specials.iter().filter(|s| s.label == "GH").collect();
+        let [gh] = found[..] else {
+            panic!("k = {k:e}: {} GH, {:?}", found.len(), b.warnings);
         };
-        let ends: Vec<usize> = warning
-            .strip_prefix("GH is zero to rounding between points ")
-            .and_then(|w| w.strip_suffix(", so no GH point can be placed there"))
-            .unwrap_or_else(|| panic!("k = {k:e}: {warning}"))
-            .split(" and ")
-            .map(|i| i.parse().unwrap())
-            .collect();
-        assert!(
-            b.points[ends[0]].alpha[1] < 0.0 && b.points[ends[1]].alpha[1] > 0.0,
-            "k = {k:e}: {warning}"
-        );
+        // alpha[1] is b2, and the true point is at b2 = 0.
+        assert!(gh.alpha[1].abs() < near, "k = {k:e}: b2 = {}", gh.alpha[1]);
+        let (before, after) = (&b.points[gh.index - 1], &b.points[gh.index]);
+        assert!(before.alpha[1] <= gh.alpha[1] && gh.alpha[1] <= after.alpha[1]);
+        assert!(b.warnings.is_empty(), "k = {k:e}: {:?}", b.warnings);
     }
 }

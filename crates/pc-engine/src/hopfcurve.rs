@@ -44,23 +44,28 @@
 //! * `HH`, Hopf-Hopf: `psi_h` of the eigenvalues outside the critical pair, labeled only if
 //!   that zero is a conjugate pair (`classify_h_zero`).
 
-use crate::branch::{Branch, Options, Point};
+use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
 use crate::normal::{
-    GH_NORMALIZATION, Noise, double_hopf_at, first_lyapunov_sized, note_zero_hopf,
-    second_lyapunov_at, store_double_hopf, store_zero_hopf, zero_hopf_at,
+    GH_NORMALIZATION, double_hopf_at, first_lyapunov_sized, note_zero_hopf, second_lyapunov_at,
+    store_double_hopf, store_zero_hopf, zero_hopf_at,
 };
-use crate::palc::run_branch;
+use crate::palc::{Corrected, classify, correct, run_branch, tangent_or_kernel};
 use crate::problem::Problem;
+use crate::tests_fn;
 use crate::tests_fn::{
     HopfZero, classify_h_zero, classify_h_zero_without, critical_pair, psi_h, psi_h_without,
 };
 use pc_linalg::{Lu, eigenvalues, null_left, null_right};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The index of `GH` among the codim-2 tests of the curve.
+const GH: usize = 0;
 
 /// Codim-2 labels of the Hopf curve, in the order of `Point.codim2`.
 pub const HOPF_CURVE_LABELS: [&str; 4] = ["GH", "BT", "ZH", "HH"];
@@ -200,6 +205,250 @@ fn label_for(i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
     }
 }
 
+/// Along a Hopf curve `l1` is zero to rounding when it is at most this many times `eps` times
+/// the size of the terms that make it (SPEC section 6, "`l1` along a Hopf curve"). The rule of
+/// the coefficients at one point uses `ZERO_ULPS` = 1024; here a value inside the bound only
+/// means that its sign is not read, so the bound stays close to the noise. Measured on models
+/// on which `l1 = 0` (units of states and time from 1e-6 to 1e6, cancelling terms up to 1e7):
+/// `|l1|` at most 8.5 times `eps` times the size.
+const L1_ZERO_ULPS: f64 = 32.0;
+
+/// The values of `l1` of a run that are zero to rounding, by their bits.
+#[derive(Default)]
+pub(crate) struct L1Noise(HashSet<u64>);
+
+impl L1Noise {
+    /// `l1` itself, noted when it is zero to rounding for terms of the size `size`.
+    pub(crate) fn note(&mut self, l1: f64, size: f64) -> f64 {
+        if size.is_finite() && l1.abs() <= L1_ZERO_ULPS * f64::EPSILON * size {
+            self.0.insert(l1.to_bits());
+        }
+        l1
+    }
+
+    /// Whether `a` and `b` are both noted.
+    pub(crate) fn both(&self, a: f64, b: f64) -> bool {
+        self.0.contains(&a.to_bits()) && self.0.contains(&b.to_bits())
+    }
+}
+
+/// What `l1` is at a point of a Hopf curve, one bit each; 0 where it has no value.
+const L1_NEGATIVE: u8 = 1;
+const L1_POSITIVE: u8 = 2;
+const L1_NOISE: u8 = 4;
+
+/// The class of `l1`, the codim-2 value `gh`, at every point.
+pub(crate) fn l1_classes(points: &[Point], gh: usize, noise: &L1Noise) -> Vec<u8> {
+    points
+        .iter()
+        .map(|p| match p.codim2.get(gh) {
+            Some(&l) if noise.both(l, l) => L1_NOISE,
+            Some(&l) if l < 0.0 => L1_NEGATIVE,
+            Some(&l) if l > 0.0 => L1_POSITIVE,
+            _ => 0,
+        })
+        .collect()
+}
+
+const FLAT_GH: &str =
+    "GH is zero to rounding at every point of this curve, so no GH point can be placed on it";
+
+/// At a ZH point `l1` has a pole, so the sign change there is no GH point and the failed
+/// location of one says nothing to the user (SPEC section 6).
+pub(crate) fn drop_pole_warnings(branch: &mut Branch) {
+    let Branch {
+        specials, warnings, ..
+    } = branch;
+    for s in specials.iter().filter(|s| s.label == "ZH" && s.index > 0) {
+        let pole = format!(
+            "could not locate GH between points {} and {}",
+            s.index - 1,
+            s.index
+        );
+        warnings.retain(|w| *w != pole);
+    }
+}
+
+/// Settles the `GH` points where `l1` is zero to rounding (SPEC section 6). A stretch of such
+/// values between a negative and a positive one holds one `GH` point, which is located by the
+/// sign of `l1` unless the run has one there already. A stretch between two values of one
+/// sign holds none. A curve on which every value is such has no `GH` point and one warning.
+/// `class` is `l1_classes` of the points, and `gh` the codim-2 index of `l1`.
+pub(crate) fn settle_gh(
+    p: &mut dyn Problem,
+    gh: usize,
+    class: &[u8],
+    branch: &mut Branch,
+    opts: &Options,
+    cancel: &AtomicBool,
+) {
+    let seen = class.iter().fold(0, |all, c| all | c);
+    if seen & L1_NOISE == 0 || cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    let n = class.len();
+    if seen == L1_NOISE && n > 2 {
+        branch.specials.retain(|s| s.label != "GH");
+        branch.warnings.retain(|w| !about_gh_step(w, 0, n));
+        branch.warnings.push(FLAT_GH.to_string());
+        return;
+    }
+    let mut said = false;
+    let mut end = 0;
+    while let Some(first) = (end..n).find(|&i| class[i] == L1_NOISE) {
+        end = (first..n).find(|&i| class[i] != L1_NOISE).unwrap_or(n);
+        let left = first.checked_sub(1).filter(|&j| class[j] != 0);
+        let right = (end < n && class[end] != 0).then_some(end);
+        // The special points of the steps from point `lo` to point `hi`.
+        let (lo, hi) = (left.unwrap_or(0), end.min(n - 1));
+        let within = |s: &SpecialPoint| s.index > lo && s.index <= hi;
+        let found = branch
+            .specials
+            .iter()
+            .filter(|s| s.label == "GH" && within(s))
+            .count();
+        let (Some(j), Some(k)) = (left, right) else {
+            // Without a sign on both sides, a change of sign inside is not read.
+            let negative = |i: usize| branch.points[i].codim2[gh] < 0.0;
+            if !said && found == 0 && (first + 1..end).any(|i| negative(i) != negative(i - 1)) {
+                said = true;
+                branch.warnings.push(format!(
+                    "GH is zero to rounding between points {lo} and {hi}, so no GH point can be \
+                     placed there"
+                ));
+            }
+            continue;
+        };
+        // The sign change over a ZH point is the pole of l1.
+        if branch.specials.iter().any(|s| s.label == "ZH" && within(s)) {
+            continue;
+        }
+        let change = class[j] != class[k];
+        branch.warnings.retain(|w| !about_gh_step(w, j, k));
+        if change && found == 1 {
+            continue;
+        }
+        branch
+            .specials
+            .retain(|s| !(s.label == "GH" && s.index > j && s.index <= k));
+        if !change {
+            continue;
+        }
+        match gh_between(p, gh, &branch.points, (j, k), opts, cancel) {
+            Ok((index, point)) => {
+                let at = branch.specials.iter().position(|s| s.index > index);
+                let sp = SpecialPoint {
+                    label: "GH".to_string(),
+                    index,
+                    point,
+                    extras: Extras::default(),
+                };
+                branch
+                    .specials
+                    .insert(at.unwrap_or(branch.specials.len()), sp);
+            }
+            Err(StopReason::Error(e)) => {
+                branch.end_with_error(e);
+                return;
+            }
+            Err(r) => {
+                branch.stop = r;
+                return;
+            }
+        }
+    }
+}
+
+/// Whether `w` is the warning of a failed `GH` search on one of the steps from `j` to `k`.
+fn about_gh_step(w: &str, j: usize, k: usize) -> bool {
+    let rest = w
+        .strip_prefix("could not locate GH between points ")
+        .or_else(|| w.strip_prefix("the search for GH between points "));
+    rest.and_then(|r| r.split(' ').next()?.parse::<usize>().ok())
+        .is_some_and(|i| i >= j && i < k)
+}
+
+/// The zero of `l1` between the points `j` and `k`, where it has opposite signs and every
+/// value between them is zero to rounding: the step where the computed sign changes, then
+/// bisection on it. Only the sign is read, so the point is as good as the rounding of `l1`
+/// allows. Returns the index of the special point and the point.
+fn gh_between(
+    p: &mut dyn Problem,
+    gh: usize,
+    points: &[Point],
+    (j, k): (usize, usize),
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<(usize, Point), StopReason> {
+    let negative = points[j].codim2[gh] < 0.0;
+    let (mut lo, mut hi) = (j, k);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        let l = points[mid].codim2[gh];
+        if l == 0.0 {
+            return Ok((mid, points[mid].clone()));
+        }
+        if (l < 0.0) == negative {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let (from, v, h) = (&points[lo], &points[lo].tangent, points[hi].h);
+    let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
+    // A problem that keeps vectors of the last evaluation takes those of this stretch.
+    p.codim2_tests(&xk, v, &from.eigenvalues)
+        .map_err(classify)?;
+    let (mut a, mut b) = (0.0, 1.0);
+    let mut best = points[hi].clone();
+    let mut unused = Vec::new();
+    for _ in 0..opts.max_locate {
+        if (b - a) * h.abs() <= 1e-13 {
+            break;
+        }
+        let s = 0.5 * (a + b);
+        let start = xk.iter().zip(v).map(|(x, d)| x + s * h * d).collect();
+        let (x, iters) = match correct(p, &xk, v, s * h, start, opts, cancel) {
+            Corrected::Done { x, iters } => (x, iters),
+            Corrected::Stop(StopReason::Cancelled) => return Err(StopReason::Cancelled),
+            Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
+            Corrected::Failed | Corrected::Stop(_) => break,
+        };
+        let built = tangent_or_kernel(p, &x, v)
+            .and_then(|(t, d)| tests_fn::evaluate(p, &x, &t, d, opts, &mut unused).map(|r| (t, r)));
+        let (tangent, r) = match built {
+            Ok(found) => found,
+            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(classify(e)),
+            Err(_) => break,
+        };
+        let l = r.codim2[gh];
+        if l.is_nan() {
+            break;
+        }
+        let n = x.len() - 1;
+        best = Point {
+            u: x[..n].to_vec(),
+            alpha: x[n],
+            tangent,
+            eigenvalues: r.eigenvalues,
+            tests: r.tests,
+            codim2: r.codim2,
+            h: s * h,
+            newton_iters: iters,
+            mesh: p.mesh(),
+        };
+        if l == 0.0 {
+            break;
+        }
+        if (l < 0.0) == negative {
+            a = s;
+        } else {
+            b = s;
+        }
+    }
+    Ok((hi, best))
+}
+
 /// The smallest `kappa` at the start that is scaled.
 const KAPPA_SCALE_MIN: f64 = 1024.0;
 
@@ -256,7 +505,7 @@ pub struct HopfCurveProblem<'a> {
     /// `A` and the bordered LU at the x of the last `residual`, for the next `jacobian`.
     cache: Option<BorderedCache>,
     /// The GH values that are rounding noise.
-    gh_noise: Noise,
+    gh_noise: L1Noise,
 }
 
 impl<'a> HopfCurveProblem<'a> {
@@ -303,7 +552,7 @@ impl<'a> HopfCurveProblem<'a> {
             x0,
             scale,
             cache: None,
-            gh_noise: Noise::default(),
+            gh_noise: L1Noise::default(),
         })
     }
 
@@ -629,25 +878,14 @@ pub fn continue_hopf_curve(
         cancel,
         &mut report,
     )?;
+    drop_pole_warnings(&mut branch);
+    let class = l1_classes(&branch.points, GH, &problem.gh_noise);
+    settle_gh(&mut problem, GH, &class, &mut branch, opts, cancel);
     for p in &mut branch.points {
         to_kappa(p, scale);
     }
     for sp in &mut branch.specials {
         to_kappa(&mut sp.point, scale);
-    }
-    // At a ZH point l1 has a pole, so the sign change there is no GH point and the failed
-    // location of one says nothing to the user (SPEC section 6).
-    for s in branch
-        .specials
-        .iter()
-        .filter(|s| s.label == "ZH" && s.index > 0)
-    {
-        let pole = format!(
-            "could not locate GH between points {} and {}",
-            s.index - 1,
-            s.index
-        );
-        branch.warnings.retain(|w| *w != pole);
     }
     // A recursion cap error in an annotation ends the run with that error and keeps the branch.
     if let Err(e) = problem.annotate(&mut branch) {

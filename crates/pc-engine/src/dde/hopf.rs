@@ -54,8 +54,8 @@ use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, missing_reason};
+use crate::hopfcurve::{L1Noise, drop_pole_warnings, l1_classes, settle_gh};
 use crate::model::DdeModel;
-use crate::normal::{Noise, zero_to_rounding};
 use crate::palc::run_branch;
 use crate::problem::Problem;
 use pc_ir::DelayTime;
@@ -599,52 +599,6 @@ const NOISE: f64 = 64.0;
 /// The index of `GH` among the codim-2 tests of a run with `l1`.
 const GH: usize = 2;
 
-/// What the `GH` test has seen in a run: the values of `l1` that are zero to rounding, and as
-/// the bits `SEEN` and `NONZERO` whether there was a value and one that is not.
-#[derive(Default)]
-struct GhSeen {
-    noise: Noise,
-    flags: u8,
-}
-
-impl GhSeen {
-    const SEEN: u8 = 1;
-    const NONZERO: u8 = 2;
-
-    fn note(&mut self, l1: f64, size: f64) {
-        if l1.is_nan() {
-            return;
-        }
-        self.noise.note(l1, size);
-        let nonzero = Self::NONZERO * u8::from(!zero_to_rounding(l1, size));
-        self.flags |= Self::SEEN | nonzero;
-    }
-
-    /// The ends of the first stretch of the curve in which `l1` changed sign between two
-    /// values that are zero to rounding, unless the values beside the stretch have one sign
-    /// or `placed` finds a `GH` point in it: a `GH` point can be lost there.
-    fn hidden(&self, l1: &[f64], placed: impl Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
-        let below = |k: usize| self.noise.both(l1[k], l1[k]);
-        let negative = |k: usize| l1[k] < 0.0;
-        let (mut last, mut refused) = (None::<usize>, false);
-        for k in 0..=l1.len() {
-            if k < l1.len() && below(k) {
-                refused |= k > 0 && below(k - 1) && negative(k - 1) != negative(k);
-                continue;
-            }
-            // The stretch ends at a value that counts, where `l1` has none, or with the curve.
-            let value = k < l1.len() && !l1[k].is_nan();
-            let agree = value && last.is_some_and(|j| negative(j) == negative(k));
-            let (lo, hi) = (last.unwrap_or(0), k.min(l1.len().saturating_sub(1)));
-            if refused && !agree && !placed(lo, hi) {
-                return Some((lo, hi));
-            }
-            (last, refused) = (value.then_some(k), false);
-        }
-        None
-    }
-}
-
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
 /// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
 /// `S` the power of two below `kappa` and `r` near `sqrt(S)`, and `b r`; the rows of
@@ -655,7 +609,7 @@ struct ScaledHopf<'a, 'm> {
     inner: &'a mut HopfProblem<'m>,
     s: f64,
     r: f64,
-    gh: GhSeen,
+    gh: L1Noise,
 }
 
 impl<'a, 'm> ScaledHopf<'a, 'm> {
@@ -669,7 +623,7 @@ impl<'a, 'm> ScaledHopf<'a, 'm> {
         } else {
             (1.0, 1.0)
         };
-        let gh = GhSeen::default();
+        let gh = L1Noise::default();
         ScaledHopf { inner, s, r, gh }
     }
 
@@ -750,7 +704,7 @@ impl Problem for ScaledHopf<'_, '_> {
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         // A sign change of l1 between two values that are rounding noise is no GH.
-        i != GH || !self.inner.lyapunov || !self.gh.noise.both(a, b)
+        i != GH || !self.inner.lyapunov || !self.gh.both(a, b)
     }
 }
 
@@ -1184,7 +1138,7 @@ fn run_hopf(
         inner: &mut prob,
         s: 1.0,
         r: 1.0,
-        gh: GhSeen::default(),
+        gh: L1Noise::default(),
     };
     if slow {
         system = ScaledHopf::new(system.inner, kappa);
@@ -1243,6 +1197,12 @@ fn run_hopf(
         cancel,
         &mut |_| {},
     )?;
+    // At a ZH point l1 has a pole (SPEC section 8g-2). Then the GH points that rounding hides.
+    drop_pole_warnings(&mut branch);
+    if lyapunov {
+        let class = l1_classes(&branch.points, GH, &system.gh);
+        settle_gh(&mut system, GH, &class, &mut branch, opts, cancel);
+    }
     rounding_warning(
         &mut branch,
         &setup.params,
@@ -1252,8 +1212,6 @@ fn run_hopf(
     );
     let hh_on = extras.hh.is_some();
     let s = system.s;
-    let gh = std::mem::take(&mut system.gh);
-    let gh_flat = gh.flags == GhSeen::SEEN;
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
         x: p.u[..n].to_vec(),
@@ -1334,42 +1292,6 @@ fn run_hopf(
                 }
             }
         }
-    }
-    if gh_flat && branch.points.len() > 2 {
-        warnings.push(
-            "GH is zero to rounding at every point of this curve, so no GH point can be placed \
-             on it"
-                .to_string(),
-        );
-    }
-    // A curve that is noise throughout has its one warning above.
-    if lyapunov && !gh_flat {
-        let l1: Vec<f64> = branch
-            .points
-            .iter()
-            .map(|p| p.codim2.get(GH).copied().unwrap_or(f64::NAN))
-            .collect();
-        let placed = |lo, hi| {
-            specials
-                .iter()
-                .any(|s| s.label == "GH" && s.index > lo && s.index <= hi)
-        };
-        if let Some((lo, hi)) = gh.hidden(&l1, placed) {
-            warnings.push(format!(
-                "GH is zero to rounding between points {lo} and {hi}, so no GH point can be \
-                 placed there"
-            ));
-        }
-    }
-    // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
-    // 8g-2) and the failed location of one says nothing to the user.
-    for s in specials.iter().filter(|s| s.label == "ZH" && s.index > 0) {
-        let pole = format!(
-            "could not locate GH between points {} and {}",
-            s.index - 1,
-            s.index
-        );
-        warnings.retain(|w| *w != pole);
     }
     // A curve that cannot leave its start because an unknown is so large that its last
     // digit is above the absolute `tol_x` says so.
