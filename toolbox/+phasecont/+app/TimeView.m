@@ -95,6 +95,12 @@ classdef TimeView < handle
                 end
             end
             hold(ax, "off");
+            % With more runs the keys are in the ink of the theme: they follow
+            % a later change of the theme of the copy.
+            if isprop(fig, "ThemeChangedFcn")
+                fig.ThemeChangedFcn = @(~, ~) set(findobj(ax, "Tag", "pc-time-key", ...
+                    "-and", "UserData", true), "Color", ax.XColor);
+            end
         end
 
         function refresh(obj)

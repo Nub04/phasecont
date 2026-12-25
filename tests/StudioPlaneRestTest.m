@@ -182,6 +182,32 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             end
         end
 
+        function theKeysOfAPoppedOutTimePlotFollowItsTheme(testCase)
+            st = testCase.open(testCase.Line2);
+            testCase.assumeTrue(isprop(st.Figure, "Theme"), "no themes in this release");
+            st.setTheme("light");
+            st.Plane.addTrajectory(0.1, 0.1);
+            st.Plane.addTrajectory(0.5, 0.5);
+            tabs = ancestor(st.Plane.Axes, "uitab").Parent;
+            tabs.SelectedTab = findobj(tabs, "Title", "Time");
+            drawnow
+            button = testCase.one(st, "pc-pop-out-view");
+            before = findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure");
+            button.ButtonPushedFcn(button, []);
+            fig = setdiff(findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure"), before);
+            testCase.assertNumElements(fig, 1);
+            testCase.addTeardown(@() delete(fig));
+            ax = findobj(fig, "Type", "axes");
+            for name = ["dark" "light"]
+                theme(fig, name); drawnow
+                keys = findobj(ax, "Tag", "pc-time-key");
+                testCase.assertNotEmpty(keys);
+                for h = keys.'
+                    testCase.verifyEqual(h.Color, ax.XColor, name);
+                end
+            end
+        end
+
         function theTypeOfAThreeVariableModelHasRoomInThePointsList(testCase)
             lorenz = "x'=10*(y-x)" + newline + "y'=28*x-y-x*z" + newline + "z'=x*y-2.667*z" ...
                 + newline + "init x=1,y=1,z=20" + newline + "done" + newline;
