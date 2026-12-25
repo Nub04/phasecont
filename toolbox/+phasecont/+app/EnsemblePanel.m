@@ -813,6 +813,10 @@ classdef EnsemblePanel < handle
             if obj.showLine()
                 text = text + " The marks are on the phase line.";
             end
+            if obj.Studio.LayoutMode == "narrow"
+                % The plane is behind the other tab of the window.
+                text = text + " See the plane in the Workspace tab.";
+            end
             obj.setStatus(text);
         end
 
