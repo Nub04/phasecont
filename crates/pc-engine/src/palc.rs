@@ -927,10 +927,15 @@ pub(crate) fn run_branch(
                     ));
                 }
                 // The landed point is kept even when its tangent or tests fail.
-                let built = tangent_or_kernel(p, &l.x, &v).and_then(|(vn, d)| {
-                    unless_cancelled(cancel)?;
-                    make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
-                });
+                let built = match tangent_or_kernel(p, &l.x, &v) {
+                    // A cancel during the tangent ends the run at the point before: this
+                    // one without its eigenvalues would not be the point of a full run.
+                    Ok(_) if cancel.load(Ordering::Relaxed) => break 'run StopReason::Cancelled,
+                    Ok((vn, d)) => {
+                        make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
+                    }
+                    Err(e) => Err(e),
+                };
                 let (pt, reason) = match built {
                     Ok(pt) => (pt, StopReason::Bounds),
                     Err(e) => {

@@ -62,3 +62,34 @@ fn no_eigenvalues_are_sought_after_a_cancel() {
         }
     }
 }
+
+/// The same where the run ends on a bound: no point is kept without its eigenvalues, so
+/// the points of a cancelled run are the first points of a full run.
+#[test]
+fn a_cancel_at_the_bound_point_keeps_whole_points_only() {
+    let opts = Options {
+        bounds: (-1.0, 0.03),
+        ..Options::default()
+    };
+    let run = |at| {
+        let flag = AtomicBool::new(false);
+        let mut p = SetsCancel {
+            flag: &flag,
+            at,
+            jacobians: 0,
+            late: 0,
+        };
+        let r = continue_branch(&mut p, &[-1.0, 0.0], &opts, &flag, &mut |_| {});
+        (r, p.jacobians)
+    };
+    let (full, jacobians) = run(usize::MAX);
+    let full = full.expect("a branch");
+    assert_eq!(full.stop, StopReason::Bounds);
+    for at in 1..=jacobians {
+        let (Ok(b), _) = run(at) else { continue };
+        for (k, p) in b.points.iter().enumerate() {
+            assert_eq!(p.eigenvalues.len(), 1, "set at Jacobian {at}, point {k}");
+            assert_eq!(p.u, full.points[k].u, "set at Jacobian {at}, point {k}");
+        }
+    }
+}
