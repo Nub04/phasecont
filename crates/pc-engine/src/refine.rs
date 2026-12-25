@@ -1235,12 +1235,13 @@ fn first(mut v: Vec<Vec<f64>>) -> Result<Vec<f64>, EngineError> {
     }
 }
 
-/// Two BP points of neighbouring steps this close, relative to `1 + |x|`, are one point.
+/// Two BP points and the computed point between their steps are one point where they are
+/// this close, relative to `1 + |x|`.
 const SAME_BP: f64 = 1e-9;
 
 /// Where a computed point lands on a branch point, the sign of `psi_BP` there is that of
 /// rounding, and both steps beside it find the point. One of the two is kept, a refined one
-/// if there is one, and a warning that names the other goes with it.
+/// if only one is, and the warnings that name the other one go with it.
 fn one_of_each_branch_point(branch: &mut Branch) {
     let mut i = 1;
     while i < branch.specials.len() {
@@ -1250,21 +1251,26 @@ fn one_of_each_branch_point(branch: &mut Branch) {
             .u
             .iter()
             .fold(a.point.alpha.abs(), |m, x| m.max(x.abs()));
-        let apart = (a.point.u.iter().zip(&b.point.u))
-            .fold((a.point.alpha - b.point.alpha).abs(), |m, (x, y)| {
+        let near = |pt: &Point| {
+            (a.point.u.iter().zip(&pt.u)).fold((a.point.alpha - pt.alpha).abs(), |m, (x, y)| {
                 m.max((x - y).abs())
-            });
-        if a.label == "BP"
+            }) <= SAME_BP * (1.0 + size)
+        };
+        if !(a.label == "BP"
             && b.label == "BP"
             && b.index == a.index + 1
-            && apart <= SAME_BP * (1.0 + size)
+            && near(&b.point)
+            && branch.points.get(a.index).is_some_and(near))
         {
-            let second = !a.extras.refined && b.extras.refined;
-            let gone = branch.specials.remove(if second { i - 1 } else { i });
-            let msg = format!("could not refine BP near point {}", gone.index);
-            branch.warnings.retain(|w| *w != msg);
-        } else {
             i += 1;
+            continue;
         }
+        let second = !a.extras.refined && b.extras.refined;
+        let gone = branch.specials.remove(if second { i - 1 } else { i });
+        let name = format!("BP near point {}", gone.index);
+        branch.warnings.retain(|w| {
+            !(w.strip_prefix("could not refine ") == Some(name.as_str())
+                || w.starts_with(&format!("the equations at the {name} ")))
+        });
     }
 }

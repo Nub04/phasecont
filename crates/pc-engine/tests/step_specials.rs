@@ -774,3 +774,27 @@ fn a_branch_point_that_a_step_lands_on_is_reported_once() {
         }
     }
 }
+
+/// Two changes of side on neighbouring steps, away from any computed point, stay two
+/// points although Newton refines both onto one: nothing is told as missing for them.
+#[test]
+fn two_searches_that_no_computed_point_shares_stay_two() {
+    let src = "par al=-1\nx'=1e-9*(al*(x/1e-9)-(x/1e-9)^3+0.001)\ndone\n";
+    let o = Options {
+        hmax: 0.1,
+        max_steps: 3000,
+        ..opts(-1.0, 1.0)
+    };
+    let b = flow(src, -1.0, Some(&[-0.001 * 1e-9]), &[], &o);
+    assert_eq!(
+        specials(&b).iter().filter(|s| s.0 == "BP").count(),
+        2,
+        "{:?}",
+        b.specials
+    );
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("may be missing")),
+        "{:?}",
+        b.warnings
+    );
+}
