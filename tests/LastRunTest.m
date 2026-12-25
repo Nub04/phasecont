@@ -24,6 +24,9 @@ classdef LastRunTest < matlab.unittest.TestCase
             + "init x=1,y=0" + newline + "done" + newline
         Four = "par a=1" + newline + "x1'=a-x1" + newline + "x2'=-x2" + newline ...
             + "x3'=-x3" + newline + "x4'=-x4" + newline + "done" + newline
+        Delayed = "par a=0.6" + newline + "x'=-a*delay(x,10)" + newline ...
+            + "init x=0" + newline + "done" + newline
+        TimedMap = "x(t+1)=-x+t" + newline + "init x=1" + newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -626,6 +629,26 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(msg, "");
             testCase.verifyEqual(s.Backend, "cuda, opencl");
             testCase.verifyEqual(s.Device, "fake cuda 0, fake opencl 0");
+        end
+
+        % ---- a delay model with one state opens without a second window ----
+
+        function aOneStateDelayModelIsNotProbed(testCase)
+            st = testCase.open(testCase.Line);
+            m = testCase.model(testCase.Delayed);
+            profile on
+            stop = onCleanup(@() profile("off"));
+            st.openModel(m);
+            info = profile("info");
+            clear stop
+            made = endsWith({info.FunctionTable.FunctionName}, 'PhasePlane.PhasePlane');
+            testCase.verifyEqual(sum([info.FunctionTable(made).NumCalls]), 1);
+            % A map that depends on n is still asked first: the plane stands.
+            p = st.Plane;
+            testCase.verifyError(@() st.openModel(testCase.model(testCase.TimedMap)), ...
+                "phasecont:app:nonAutonomous");
+            testCase.verifyTrue(isvalid(p));
+            testCase.verifySameHandle(st.Plane, p);
         end
     end
 end

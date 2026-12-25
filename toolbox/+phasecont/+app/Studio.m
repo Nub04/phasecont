@@ -247,8 +247,8 @@ classdef Studio < handle
         function pp = openModel(app, m)
             % PP = openModel(app, M) makes M the model of the window and
             % opens the phase plane on it. The plane that was open is closed.
-            % A model the plane cannot show (a delay model with one variable,
-            % say) raises the error of phasecont.app.PhasePlane; then a plane
+            % A model the plane cannot show (a map with one variable that uses
+            % t, say) raises the error of phasecont.app.PhasePlane; then a plane
             % that was open stays, with its model and the diagram.
             arguments
                 app
@@ -1447,10 +1447,10 @@ classdef Studio < handle
             removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 % The plane and the diagram that stand must not go for a
-                % model that is then refused. The plane refuses only a delay
-                % model with one variable and a map that uses t: ask it
-                % first, in a hidden window of its own.
-                if isscalar(m.Variables) && (m.IsDelay || (m.IsMap && ~m.Autonomous))
+                % model that is then refused. The plane refuses only a map
+                % with one variable that uses t: ask it first, in a hidden
+                % window of its own.
+                if isscalar(m.Variables) && m.IsMap && ~m.Autonomous
                     delete(phasecont.app.PhasePlane(m, Visible = "off"));
                 end
                 removed = app.Plane.userRunCount();
