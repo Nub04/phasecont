@@ -950,7 +950,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     // earlier iterate only where no run ended at the root.
     found.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
     let mut kept: Vec<Kept> = Vec::new();
-    for (lam, rho, start, weight, _) in found {
+    for &(lam, rho, start, weight, _) in &found {
         let tol = DEDUPE_TOL * (floor + lam.abs());
         let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
             Some(i) => i,
@@ -984,6 +984,19 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     for k in &mut kept {
         k.times = k.times.clamp(1, p.dim * (o.n + 1));
         k.landed = k.landed.min(p.dim * (o.n + 1));
+    }
+    // A start at a root stands for a copy of it also where Newton's method carried it to
+    // another root: the Jacobian is singular at a double root, and its two eigenvalues
+    // need not end there both.
+    for k in &mut kept {
+        let near = MULTIPLE_TOL * (floor + k.root.abs());
+        let at_root = found
+            .iter()
+            .map(|&(_, _, start, weight, _)| (start, weight, (start - k.root).abs()))
+            .filter(|&(_, _, away)| away <= near && (!k.pair || away <= k.root.im))
+            .map(|(start, weight, _)| weight * (1 + usize::from(!k.pair && start.im > 0.0)))
+            .sum();
+        k.landed = k.landed.max(at_root);
     }
     count_multiple(p, &mut kept, floor, tau_max);
     let mut roots = Vec::with_capacity(2 * kept.len());
