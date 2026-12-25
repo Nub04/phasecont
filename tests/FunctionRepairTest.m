@@ -163,6 +163,53 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
         end
 
+        % ---- the cobweb graph and the theme ----
+
+        function theCobwebGraphFollowsALaterTheme(testCase)
+            m = testCase.model("par r=3.2" + newline + "x(t+1)=r*x*(1-x)" + newline + ...
+                "init x=0.1" + newline + "done" + newline);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            theme(f, "light");
+            drawnow;
+            one = phasecont.cobweb(m, 0.1, 10, Parent = subplot(1, 2, 1, Parent = f));
+            two = phasecont.cobweb(m, 0.2, 10, Parent = subplot(1, 2, 2, Parent = f));
+            testCase.verifyEqual(one.Graph.Color, [0 0 0]);
+            theme(f, "dark");
+            drawnow;
+            testCase.verifyEqual(one.Graph.Color, [1 1 1]);
+            testCase.verifyEqual(two.Graph.Color, [1 1 1]);
+            theme(f, "light");
+            drawnow;
+            testCase.verifyEqual(one.Graph.Color, [0 0 0]);
+            % A color the user gave the graph stays.
+            one.Graph.Color = [1 0 0];
+            theme(f, "dark");
+            drawnow;
+            testCase.verifyEqual(one.Graph.Color, [1 0 0]);
+            testCase.verifyEqual(two.Graph.Color, [1 1 1]);
+            % A saved figure opens again without a warning.
+            file = fullfile(testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "c.fig");
+            testCase.verifyWarningFree(@() savefig(f, file));
+            g = testCase.verifyWarningFree(@() openfig(file, "invisible"));
+            testCase.addTeardown(@() close(g));
+        end
+
+        function cobwebKeepsTheThemeCallbackOfTheFigure(testCase)
+            m = testCase.model("par r=3.2" + newline + "x(t+1)=r*x*(1-x)" + newline + ...
+                "init x=0.1" + newline + "done" + newline);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            theme(f, "light");
+            drawnow;
+            f.ThemeChangedFcn = @(src, ~) set(src, "UserData", "called");
+            h = phasecont.cobweb(m, 0.1, 10, Parent = axes(f));
+            theme(f, "dark");
+            drawnow;
+            testCase.verifyEqual(h.Graph.Color, [1 1 1]);
+            testCase.verifyEqual(string(f.UserData), "called");
+        end
+
         % ---- bad input of scanModel ----
 
         function scanModelRefusesNoInputAndTwoInputs(testCase)

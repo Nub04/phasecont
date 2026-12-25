@@ -21,9 +21,10 @@ function [h, tr] = cobweb(m, x0, N, options)
 %   smallest to the largest finite iterate, widened by a tenth of that width
 %   on each side (by a tenth of max(1, |x|) when every iterate is the same),
 %   with 401 samples of F at the parameter values of the run. The graph is
-%   black on light axes and white on dark ones. The staircase
-%   takes the next color of the color order of the axes, and the next plot
-%   takes the color after it.
+%   black on light axes and white on dark ones, also after a later change of
+%   the theme of the figure; a color that you give it yourself stays. The
+%   staircase takes the next color of the color order of the axes, and the
+%   next plot takes the color after it.
 %
 %   M must be a map with one variable that does not use t, else the call
 %   raises phasecont:cobweb:badModel. N must be a whole number from 1 to
@@ -88,6 +89,7 @@ h.Steps = plot(ax, sx, sy, "-", Color = color, Tag = "pc-cobweb");
 h.Start = plot(ax, x(1), x(1), "o", Color = color, MarkerFaceColor = color, ...
     MarkerSize = 5, Tag = "pc-start");
 ax.ColorOrderIndex = after;
+followTheme(ancestor(ax, "figure"));
 name = m.Variables(1);
 xlabel(ax, name);
 ylabel(ax, name + "(n+1)");
@@ -103,6 +105,28 @@ c = [0 0 0];
 back = ax.Color;
 if isnumeric(back) && mean(back) < 0.5
     c = [1 1 1];
+end
+end
+
+function followTheme(fig)
+% The graph holds the color of the theme it was drawn in: a listener, one per
+% figure, changes it with the theme. A listener leaves ThemeChangedFcn to the
+% user, and the Transient property keeps it out of a saved figure.
+if isempty(fig) || ~isprop(fig, "Theme") || isprop(fig, "PhaseContCobwebTheme")
+    return
+end
+p = addprop(fig, "PhaseContCobwebTheme");
+p.Hidden = true;
+p.Transient = true;
+fig.PhaseContCobwebTheme = listener(fig, "Theme", "PostSet", @(~, ~) recolorGraphs(fig));
+end
+
+function recolorGraphs(fig)
+% Give every cobweb graph of FIG that is still black or white the ink of its axes.
+for h = findall(fig, "Type", "line", "Tag", "pc-cobweb-graph").'
+    if isequal(h.Color, [0 0 0]) || isequal(h.Color, [1 1 1])
+        h.Color = inkOf(ancestor(h, "axes"));
+    end
 end
 end
 
