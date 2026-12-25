@@ -619,6 +619,30 @@ impl GhSeen {
         let nonzero = Self::NONZERO * u8::from(!zero_to_rounding(l1, size));
         self.flags |= Self::SEEN | nonzero;
     }
+
+    /// The ends of the first stretch of the curve in which `l1` changed sign between two
+    /// values that are zero to rounding, unless the values beside the stretch have one sign
+    /// or `placed` finds a `GH` point in it: a `GH` point can be lost there.
+    fn hidden(&self, l1: &[f64], placed: impl Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
+        let below = |k: usize| self.noise.both(l1[k], l1[k]);
+        let negative = |k: usize| l1[k] < 0.0;
+        let (mut last, mut refused) = (None::<usize>, false);
+        for k in 0..=l1.len() {
+            if k < l1.len() && below(k) {
+                refused |= k > 0 && below(k - 1) && negative(k - 1) != negative(k);
+                continue;
+            }
+            // The stretch ends at a value that counts, where `l1` has none, or with the curve.
+            let value = k < l1.len() && !l1[k].is_nan();
+            let agree = value && last.is_some_and(|j| negative(j) == negative(k));
+            let (lo, hi) = (last.unwrap_or(0), k.min(l1.len().saturating_sub(1)));
+            if refused && !agree && !placed(lo, hi) {
+                return Some((lo, hi));
+            }
+            (last, refused) = (value.then_some(k), false);
+        }
+        None
+    }
 }
 
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
@@ -1228,7 +1252,8 @@ fn run_hopf(
     );
     let hh_on = extras.hh.is_some();
     let s = system.s;
-    let gh_flat = system.gh.flags == GhSeen::SEEN;
+    let gh = std::mem::take(&mut system.gh);
+    let gh_flat = gh.flags == GhSeen::SEEN;
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
         x: p.u[..n].to_vec(),
@@ -1316,6 +1341,25 @@ fn run_hopf(
              on it"
                 .to_string(),
         );
+    }
+    // A curve that is noise throughout has its one warning above.
+    if lyapunov && !gh_flat {
+        let l1: Vec<f64> = branch
+            .points
+            .iter()
+            .map(|p| p.codim2.get(GH).copied().unwrap_or(f64::NAN))
+            .collect();
+        let placed = |lo, hi| {
+            specials
+                .iter()
+                .any(|s| s.label == "GH" && s.index > lo && s.index <= hi)
+        };
+        if let Some((lo, hi)) = gh.hidden(&l1, placed) {
+            warnings.push(format!(
+                "GH is zero to rounding between points {lo} and {hi}, so no GH point can be \
+                 placed there"
+            ));
+        }
     }
     // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
     // 8g-2) and the failed location of one says nothing to the user.

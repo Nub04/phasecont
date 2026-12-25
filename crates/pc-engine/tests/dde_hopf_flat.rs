@@ -71,3 +71,57 @@ fn a_first_lyapunov_coefficient_that_is_zero_everywhere_makes_no_gh() {
         }
     }
 }
+
+/// The Bautin form in the coordinates `x`, `y + k x^2`, whose `GH` point is at `b2 = 0`, beside
+/// a delayed equation of its own. `l1` has the sign of `b2`. A large `k` makes the terms of
+/// `l1` cancel, and the values beside the `GH` point fall below their rounding.
+fn bautin(k: f64) -> DdeHopfBranch {
+    let src = format!(
+        "par b1=0, b2=-0.5, k={k:e}\nx2=y-k*x^2\nr2=x^2+x2^2\n\
+         f1=b1*x-x2+b2*x*r2+x*r2^2\nx'=f1\ny'=x+b1*x2+b2*x2*r2+x2*r2^2+2*k*x*f1\n\
+         w'=-w+0.5*delay(w,1)\ndone\n"
+    );
+    let setup = DdeHopfSetup {
+        free: [0, 1],
+        params: vec![0.0, -0.52, k],
+        x0: vec![0.0, 0.0, 0.0],
+        omega: 1.0,
+    };
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 60,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    dde_continue_hopf_with_lyapunov(&mut dde(&src), &setup, &opts, &AtomicBool::new(false))
+        .unwrap_or_else(|e| panic!("k = {k:e}: {e}"))
+}
+
+#[test]
+fn a_gh_point_lost_in_rounding_is_said() {
+    // Small k: the point is found and nothing is said.
+    let b = bautin(10.0);
+    assert!(b.specials.iter().any(|s| s.label == "GH"));
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    // The values beside the point are zero to rounding, the ones far from it are not.
+    for k in [2e5, 3e5, 5e5] {
+        let b = bautin(k);
+        if b.specials.iter().any(|s| s.label == "GH") {
+            continue;
+        }
+        let [warning] = &b.warnings[..] else {
+            panic!("k = {k:e}: {:?}", b.warnings);
+        };
+        let ends: Vec<usize> = warning
+            .strip_prefix("GH is zero to rounding between points ")
+            .and_then(|w| w.strip_suffix(", so no GH point can be placed there"))
+            .unwrap_or_else(|| panic!("k = {k:e}: {warning}"))
+            .split(" and ")
+            .map(|i| i.parse().unwrap())
+            .collect();
+        assert!(
+            b.points[ends[0]].alpha[1] < 0.0 && b.points[ends[1]].alpha[1] > 0.0,
+            "k = {k:e}: {warning}"
+        );
+    }
+}
