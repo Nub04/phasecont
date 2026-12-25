@@ -773,6 +773,14 @@ classdef RunPanel < handle
                 obj.setStatus("A run is going. Cancel it or wait before clicking the diagram.");
                 return
             end
+            try
+                obj.Studio.requireIdle("run");
+            catch err
+                % An ensemble, a fit or a replay goes: the click changes
+                % nothing.
+                obj.setStatus(err.message);
+                return
+            end
             hit = obj.nearest(x, y);
             if isempty(hit)
                 obj.setStatus("No point of a branch is near that click.");

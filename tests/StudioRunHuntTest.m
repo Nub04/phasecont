@@ -304,6 +304,33 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
 
         % ---- clicks while another job goes ----
 
+        function aClickWhileAnotherJobGoesOnlySaysSo(testCase)
+            [st, r] = testCase.open(testCase.Hopf);
+            r.setState([0 0]);
+            r.setFree("mu");
+            r.setBounds([-1 0.5]);
+            testCase.runIt(r);
+            br = r.Branches{1};
+            clear_ = testCase.one(st, "pc-diagram-clear");
+            start = testCase.one(st, "pc-run-start");
+            jobs = ["ensemble" "An ensemble is going. Cancel it or wait for it to end."
+                "fit" "A fit is going. Wait for it to end."
+                "replay" "A replay is going. Wait for it to end."];
+            for k = 1:size(jobs, 1)
+                st.claimBusy(jobs(k, 1));
+                testCase.addTeardown(@() st.releaseBusy(jobs(k, 1)));
+                testCase.verifyEqual(string(clear_.Enable), "off", jobs(k, 1));
+                p = st.Plane.Params;
+                r.clickDiagram(br.Alpha(3), br.U(3, 1));
+                testCase.verifyEqual(st.Status, jobs(k, 2));
+                testCase.verifyEqual(st.Plane.Params, p);
+                testCase.verifyEqual(r.PickedBranch, 0);
+                testCase.verifyEqual(string(start.Enable), "off");
+                st.releaseBusy(jobs(k, 1));
+                testCase.verifyEqual(string(clear_.Enable), "on", jobs(k, 1));
+            end
+        end
+
         function closingTheWindowDuringAFitPrintsNothing(testCase)
             root = fileparts(mfilename("fullpath"));
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
