@@ -10,8 +10,10 @@ function spec = latexTable(br)
 %   of a map, which has no mesh (NTST is NaN). A branch of cycles and a
 %   curve of cycles have no single state at a point, so they get no state
 %   columns. A row label is the point label with a running number per
-%   label, such as "H1" and "H2". The type is the name of the point label,
-%   or the label itself when this function has no name for it.
+%   label, such as "H1" and "H2". After a label that ends in a digit a
+%   hyphen comes before the number, so the first 1:4 resonance is "R4-1".
+%   The type is the name of the point label, or the label itself when this
+%   function has no name for it.
 arguments
     br (1,1) phasecont.Branch
 end
@@ -37,7 +39,11 @@ for k = 1:numel(sp)
     if withStates
         values = [values, sp(k).U(:).']; %#ok<AGROW>
     end
-    rows(k).Label = labels(k) + sum(labels(1:k) == labels(k));
+    number = string(sum(labels(1:k) == labels(k)));
+    if endsWith(labels(k), digitsPattern(1))
+        number = "-" + number;
+    end
+    rows(k).Label = labels(k) + number;
     rows(k).Type = typeName(labels(k));
     rows(k).Values = values;
 end

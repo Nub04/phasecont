@@ -9,7 +9,9 @@ function r = replay(file, options)
 %     Rows         struct with Stored and New, the number of points of each
 %                  branch in the file and in the rerun
 %     Identical    true when every number matches bit for bit and the
-%                  status agrees
+%                  status agrees, also the coefficients of the special
+%                  points and the warnings. A value the file does not
+%                  store is not compared
 %     MaxRelDiff   largest |a-b|/max(1,|b|) over the finite numbers, with a
 %                  the new value and b the stored one
 %     LabelsMatch  the special points have the same labels and indices
@@ -39,6 +41,18 @@ function r = replay(file, options)
 %   change the last digits, and a different step sequence in an adaptive
 %   run; Identical reports exact equality separately.
 %
+% When every number of a run matches but a coefficient of a special point
+% or a warning differs, a phasecont:session:differs warning names it.
+% Pass does not change.
+%
+% A run that was cancelled holds only the points it had then. The rerun is
+% cut to them (Rows.New counts the points of the cut rerun): the stored
+% points are compared with its first points, and
+% the special points up to the last stored one. The last stored point of a
+% branch may differ, as a cancel can cut its step short. Its state, stop
+% reason and warnings do not count. A phasecont:session:cancelledRun
+% warning says how many points were compared; with none it does not pass.
+%
 % A run that cannot be rerun gets Pass = false and a phasecont:session:runFailed
 % warning, and the other runs still replay.
 %
@@ -66,7 +80,16 @@ r = repmat(empty, 1, numel(S.Records));
 for k = 1:numel(S.Records)
     rec = S.Records{k};
     try
-        r(k) = replayRun(m, rec, options.Tol);
+        [r(k), differs, cancelled] = replayRun(m, rec, options.Tol);
+        if cancelled ~= ""
+            phasecont.internal.displayWarning("phasecont:session:cancelledRun", ...
+                "Run %d (%s): %s.", k, rec.Kind, cancelled);
+        end
+        if ~isempty(differs)
+            phasecont.internal.displayWarning("phasecont:session:differs", ...
+                "Run %d (%s) gives the same numbers, but %s.", k, rec.Kind, ...
+                strjoin(differs, "; "));
+        end
     catch err
         % One run that cannot be rerun does not stop the others, as in
         % pc-cli. It stays at Pass = false and the reason is a warning.
@@ -78,7 +101,12 @@ for k = 1:numel(S.Records)
 end
 end
 
-function one = replayRun(m, rec, tol)
+function [one, differs, cancelled] = replayRun(m, rec, tol)
+% DIFFERS names the coefficients and warnings that differ although every
+% number matches; it is empty otherwise. CANCELLED says for a cancelled run
+% what was compared, else it is "".
+differs = strings(0, 1);
+cancelled = "";
 if rec.Kind == "equilibrium"
     one = replayEquilibrium(m, rec);
     one.Pass = one.Pass && one.MaxRelDiff <= tol;
@@ -89,20 +117,29 @@ end
 out = phasecont.internal.runLoop(m, ...
     phasecont.internal.replayProblem(rec.Problem), rec.U0, rec.P);
 c = phasecont.internal.sessionCodec.compareRun(rec, out.Points, ...
-    out.Specials, out.Json);
+    out.Specials, out.Json, tol);
+if c.Numbers && ~c.Details
+    differs = c.Notes;
+end
 one = struct("Kind", rec.Kind, "Type", rec.Type, ...
-    "Rows", struct("Stored", c.Stored, "New", c.New), ...
+    "Rows", struct("Stored", c.Stored, "New", cellfun(@(a) size(a, 2), c.Points)), ...
     "Identical", c.Same && c.Identical, "MaxRelDiff", c.MaxRelDiff, ...
     "LabelsMatch", c.Labels, "StopMatch", c.Stops, "Comparison", "values", ...
     "Pass", c.Same && c.Structure && c.Labels && c.Stops ...
         && c.MaxRelDiff <= tol);
+if c.Cancelled
+    one.Pass = one.Pass && c.Compared > 0;
+    cancelled = sprintf("cancelled run: %d stored points compared", c.Compared);
+    late = c.Notes(contains(c.Notes, "last stored point"));
+    cancelled = strjoin([cancelled; late], "; ");
+end
 if ~one.Pass && c.Same && c.Structure && c.Labels && c.Stops
     % Only values differ: a run of cycles is compared without its phase.
-    [applies, ok] = phasecont.internal.replayOrbits(rec, out.Points, ...
-        out.Specials, tol);
+    [applies, ok] = phasecont.internal.replayOrbits(rec, c.Points, ...
+        c.Specials, tol);
     if applies
         one.Comparison = "orbits";
-        one.Pass = ok;
+        one.Pass = ok && (~c.Cancelled || c.Compared > 0);
     end
 end
 end

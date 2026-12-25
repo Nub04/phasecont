@@ -1309,7 +1309,7 @@ impl StmtParser<'_> {
             };
             let value = if *self.kind(0) == TokenKind::Eq {
                 self.advance();
-                Some(self.list_value(false, None))
+                Some(self.list_value(false, true, None))
             } else if bare_ok {
                 None
             } else {
@@ -1338,10 +1338,12 @@ impl StmtParser<'_> {
     }
 
     /// A value: an optionally negative number literal or a bare index form.
+    /// With `plus` one `+` attached to the number is read and dropped, as
+    /// XPPAUT 8.5.2 does in every value place but `x(0)=`.
     /// In a list (`to_line_end` false) the value ends at a comma, a blank,
     /// a comment or the line end; after `x(0)=` it runs to the comment or
     /// line end. `field` names a table field in the bad-value message.
-    fn list_value(&mut self, to_line_end: bool, field: Option<&str>) -> Value {
+    fn list_value(&mut self, to_line_end: bool, plus: bool, field: Option<&str>) -> Value {
         if ends_line(self.kind(0)) || *self.kind(0) == TokenKind::Comma {
             let point = self.span(self.prev_end(0), self.prev_end(0));
             let message = format!("expected a value after `=`, found {}", self.describe(0));
@@ -1378,12 +1380,13 @@ impl StmtParser<'_> {
             }
         } else {
             let negative = *self.kind(0) == TokenKind::Minus;
-            let num_at = usize::from(negative);
+            let signed = negative || (plus && *self.kind(0) == TokenKind::Plus);
+            let num_at = usize::from(signed);
             if *self.kind(num_at) == TokenKind::Num {
                 let num_span = self.span_at(num_at);
                 // The lexer made the token of text that parses, so the NaN never shows.
                 let v = number_value(self.src(num_span)).unwrap_or(f64::NAN);
-                let attached = !negative || !self.blank_at(1);
+                let attached = !signed || !self.blank_at(1);
                 if attached {
                     let digits = self.src(num_span);
                     let text = if negative {
@@ -1430,6 +1433,30 @@ impl StmtParser<'_> {
             );
             self.report(BAD_VALUE, span, message, None);
         }
+        Value::Error { span }
+    }
+
+    /// `x(0)=+1`: XPPAUT 8.5.2 does not take the number as the start value.
+    fn plus_start_value(&mut self, name: &str) -> Value {
+        let plus = self.span_at(0);
+        let number = self.span_at(1);
+        let span = plus.to(number);
+        let message = format!(
+            "XPPAUT 8.5.2 starts `{}` at 0 when a `+` follows `(0)=`; delete the `+` to \
+             start at {}",
+            clip(name),
+            self.quote(number)
+        );
+        self.report(
+            BAD_VALUE,
+            span,
+            message,
+            Some(FixIt {
+                span: plus,
+                replacement: String::new(),
+            }),
+        );
+        self.pos += 2;
         Value::Error { span }
     }
 
@@ -1566,7 +1593,7 @@ impl StmtParser<'_> {
             self.malformed(0, &format!("expected the {field} of table `{table}`"));
             return Value::Error { span: point };
         }
-        let value = self.list_value(false, Some(field));
+        let value = self.list_value(false, true, Some(field));
         if let Value::Num { text, span, .. } = &value
             && field == "number of points"
             && !(text.bytes().all(|b| b.is_ascii_digit()) && text.bytes().any(|b| b != b'0'))
@@ -1586,9 +1613,10 @@ impl StmtParser<'_> {
     fn global(&mut self, start: usize) -> Option<Stmt> {
         self.advance();
         let negative = *self.kind(0) == TokenKind::Minus;
-        let at = usize::from(negative);
+        let signed = negative || *self.kind(0) == TokenKind::Plus;
+        let at = usize::from(signed);
         let sign = match self.kind(at) {
-            TokenKind::Num if !(negative && self.blank_at(1)) => {
+            TokenKind::Num if !(signed && self.blank_at(1)) => {
                 match (negative, self.src(self.span_at(at))) {
                     (false, "0") => Some(0),
                     (false, "1") => Some(1),
@@ -2443,7 +2471,19 @@ impl StmtParser<'_> {
                 self.skip_line();
                 return None;
             }
-            let value = self.list_value(true, None);
+            // An array line such as `x[1..3](0)=+2` gives 2 in XPPAUT. A plain
+            // `x(0)=+2` is read there as a formula and `x` starts at 0.
+            let array = matches!(name.index.as_deref(), Some(Index::Range { .. }));
+            let value = if !array
+                && *self.kind(0) == TokenKind::Plus
+                && *self.kind(1) == TokenKind::Num
+                && !self.blank_at(1)
+                && ends_line(self.kind(2))
+            {
+                self.plus_start_value(&name.text)
+            } else {
+                self.list_value(true, array, None)
+            };
             let kind = StmtKind::InitValue {
                 name,
                 value: Box::new(value),

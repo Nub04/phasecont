@@ -696,7 +696,7 @@ impl Parser<'_, '_> {
         true
     }
 
-    /// Level 3: prefix `-` and `not`, after skipping any unary `+`.
+    /// Level 3: prefix `-` and `not`, after dropping any leading `+`.
     ///
     /// A sign may stand at the start, after `(` or `,`, and after an
     /// operator, as XPPAUT 8.5.2 reads it (measured 2026-12-24). `not` may
@@ -715,13 +715,21 @@ impl Parser<'_, '_> {
     }
 
     /// Skips a run of unary `+` at the current token. XPPAUT 8.5.2 drops a
-    /// `+` after an operator; a `+` elsewhere is an error.
+    /// `+` wherever an operand may start (measured 2026-12-24), except right
+    /// after `not`, which it refuses.
     fn skip_unary_plus(&mut self) {
-        let dropped = self.after_operator();
+        if *self.kind(0) != TokenKind::Plus {
+            return;
+        }
+        let after_not = self.c.pos > self.start
+            && self.prev().is_some_and(|t| {
+                t.kind == TokenKind::Name && self.src(t.span).eq_ignore_ascii_case("not")
+            });
         while *self.kind(0) == TokenKind::Plus {
-            if !dropped {
+            if after_not {
                 let span = self.span_at(0);
-                let message = "unary `+` is not allowed; delete it".to_string();
+                let message =
+                    "XPPAUT 8.5.2 does not read a `+` right after `not`; delete it".to_string();
                 self.report(UNARY_PLUS, span, message, Some(Self::delete_fix(span)));
             }
             self.advance();

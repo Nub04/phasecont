@@ -454,9 +454,13 @@ pub enum EnsembleError {
     /// The backend cannot start: a library is missing, the driver is too old or there is no
     /// device. The text says which.
     GpuUnavailable(String),
-    /// The device compiler rejected the kernel, or the compiled kernel did not load. The text
+    /// The device compiler rejected the kernel, or a backend could not make it ready. The text
     /// carries the compiler log when there is one.
     GpuCompile(String),
+    /// The compiled kernel did not load: the module load or a symbol lookup failed. The text
+    /// names the step and carries the driver's error. It crosses the C interface as
+    /// [`EnsembleError::GpuCompile`] does.
+    GpuLoad(String),
     /// A copy, a launch or a synchronize failed on the device. The text names the step.
     GpuLaunch(String),
     /// The driver stopped a launch that ran too long (the Windows display watchdog).
@@ -472,6 +476,7 @@ impl fmt::Display for EnsembleError {
             EnsembleError::Unsupported(m) => write!(f, "unsupported model: {m}"),
             EnsembleError::GpuUnavailable(m) => write!(f, "GPU unavailable: {m}"),
             EnsembleError::GpuCompile(m) => write!(f, "GPU compile failed: {m}"),
+            EnsembleError::GpuLoad(m) => write!(f, "GPU kernel load failed: {m}"),
             EnsembleError::GpuLaunch(m) => write!(f, "GPU launch failed: {m}"),
             EnsembleError::GpuTimeout(m) => write!(f, "GPU launch timed out: {m}"),
             EnsembleError::Cancelled => write!(f, "ensemble run cancelled"),

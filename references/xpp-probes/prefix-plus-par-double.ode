@@ -1,0 +1,8 @@
+# prefix-plus-par-double: What does par a=++3 give?
+# xpp: 0
+# pc: ODE0023
+par a=++3
+x'=0
+x(0)=3
+aux v=a
+@ total=0,dt=1
