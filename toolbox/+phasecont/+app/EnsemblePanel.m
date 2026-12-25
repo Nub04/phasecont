@@ -698,7 +698,7 @@ classdef EnsemblePanel < handle
         function showChanged(obj)
             obj.draw();
             if obj.noPaths()
-                obj.setStatus(obj.NoPaths);
+                obj.setStatus(obj.noPathsText());
             end
         end
 
@@ -709,6 +709,23 @@ classdef EnsemblePanel < handle
             if contains(text, "tolerance too tight")
                 text = text + " Raise Rtol, or choose double in Prec.";
             end
+        end
+
+        function t = noPathsText(obj)
+            % The advice for a run that has no path. A map keeps whole
+            % iterates only, so the number of samples has to divide N: the
+            % largest such number up to 200, or else N itself.
+            t = obj.NoPaths;
+            if ~obj.Model.IsMap
+                return
+            end
+            n = obj.Result.Times(end);
+            d = 1:min(n, 200);
+            s = max(d(mod(n, d) == 0));
+            if s == 1
+                s = n;
+            end
+            t = replace(t, "200", sprintf("%.0f", s));
         end
 
         function t = droppedText(obj)
@@ -769,7 +786,7 @@ classdef EnsemblePanel < handle
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
             if obj.noPaths()
-                text = text + " " + obj.NoPaths;
+                text = text + " " + obj.noPathsText();
             end
             if obj.showLine()
                 text = text + " The marks are on the phase line.";

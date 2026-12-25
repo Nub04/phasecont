@@ -196,6 +196,23 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyEqual(paths.XData, paths.YData);
         end
 
+        function theNoPathsAdviceOfAMapCanBeFollowed(testCase)
+            % A map keeps whole iterates, so the number that the advice
+            % names has to divide N.
+            st = testCase.open("par r=2.8" + newline + "x(t+1)=r*x*(1-x)" ...
+                + newline + "init x=0.4" + newline + "@ total=50" + newline + "done" + newline);
+            testCase.one(st, "pc-ens-backend").Value = "cpu";
+            testCase.one(st, "pc-ens-show").Value = "Trajectories";
+            st.Plane.setWindow([0.1 0.9 0 1]);
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifySubstring(st.Status, "Type 50 in Samples");
+            testCase.one(st, "pc-ens-samples").Value = "50";
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-traj"), st.Status);
+        end
+
         % ---- the diagram list of the LaTeX tab ----
 
         function theLatexDiagramListSaysOnePoint(testCase)
