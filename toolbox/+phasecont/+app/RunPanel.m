@@ -399,6 +399,7 @@ classdef RunPanel < handle
             end
             obj.Free = name;
             obj.Ui.Free.Value = char(name);
+            obj.freeChanged();
         end
 
         function setFree2(obj, name)
@@ -1544,6 +1545,22 @@ classdef RunPanel < handle
             end
         end
 
+        function freeChanged(obj)
+            % A switch label counts the points of the run that was clicked,
+            % so another Free takes the switch back.
+            if isempty(obj.Pending) || obj.Pending.Free == obj.Free
+                return
+            end
+            label = obj.Pending.Switch;
+            obj.dropPending();
+            obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
+            obj.showSeed();
+            obj.drawAll();
+            obj.setStatus("Free changed, so the switch at " + label + " was dropped: " ...
+                + "it belongs to the run of the point you clicked. Click that point again to switch there.");
+        end
+
         function stateEdited(obj)
             % The State box changed: a typed state replaces the seed.
             if strtrim(string(obj.Ui.State.Value)) == ""
@@ -1608,6 +1625,14 @@ classdef RunPanel < handle
                     args = dropPair(args, "MaxSteps");
                     if now(4) ~= ""
                         args = [args, {"MaxSteps", obj.number(now(4), "Steps")}];
+                    end
+                end
+                if string(obj.Ui.More.Value) ~= obj.Pending.More
+                    % What the click wrote in More and the user took out
+                    % does not go into the run either.
+                    old = phasecont.app.RunPanel.parseMore(obj.Pending.More);
+                    for k = 1:2:numel(old)
+                        args = dropPair(args, old{k});
                     end
                 end
                 args = phasecont.app.RunPanel.mergePairs(args, extra);
@@ -3259,9 +3284,16 @@ classdef RunPanel < handle
                 count = sum(string({br.Specials(1:hit.Special).Label}) == label);
                 obj.clearStart();
                 obj.Pending = struct("Call", {call}, "Switch", label + count, ...
-                    "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4));
+                    "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4), ...
+                    "More", "", "Free", obj.Free);
+                % While the boxes are filled, no change of Free drops it.
+                waiting = obj.Pending;
+                obj.Pending = [];
                 obj.fillFromCall(call);
+                obj.Pending = waiting;
                 obj.Pending.Boxes = obj.boxTexts();
+                obj.Pending.More = string(obj.Ui.More.Value);
+                obj.Pending.Free = obj.Free;
                 obj.Ui.Switch.Value = char(label + count);
                 obj.offerTypes(types);
                 obj.showSeed();

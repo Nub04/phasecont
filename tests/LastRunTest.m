@@ -176,6 +176,44 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(box.Value), "BP1");
         end
 
+        % ---- a switch run follows its boxes ----
+
+        function anEmptiedMoreBoxLeavesTheSwitchRun(testCase)
+            st = testCase.open(testCase.Cross);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("m");
+            r.setBounds([-1 1]);
+            r.setMore("Hmax = 0.02");
+            testCase.runIt(st);
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            more = testCase.one(st, "pc-run-more");
+            testCase.assertEqual(string(more.Value), "Hmax = 0.02");
+            r.setMore("");
+            testCase.runIt(st);
+            names = strings(1, 0);
+            for k = 3:2:numel(r.LastCall)
+                names(end+1) = string(r.LastCall{k}); %#ok<AGROW>
+            end
+            testCase.verifyTrue(any(names == "Switch"), strjoin(names));
+            testCase.verifyFalse(any(names == "Hmax"), strjoin(names));
+        end
+
+        function aChangedFreeDropsTheSwitchRun(testCase)
+            st = testCase.crossing();
+            r = st.Runner;
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            box = testCase.one(st, "pc-run-switch");
+            testCase.assertEqual(string(box.Value), "BP1");
+            r.setFree("m");
+            testCase.verifyEqual(string(box.Value), "BP1", "the same Free");
+            free = testCase.one(st, "pc-run-free");
+            free.Value = 'k';
+            free.ValueChangedFcn(free, struct("Value", 'k'));
+            testCase.verifyEqual(string(box.Value), "");
+            testCase.verifySubstring(st.Status, "switch at BP1 was dropped");
+        end
+
         % ---- Copy as script ----
 
         function theScriptOfAPeriodPointKeepsIterate(testCase)
