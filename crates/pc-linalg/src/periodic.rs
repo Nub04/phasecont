@@ -17,12 +17,16 @@ use std::ops::Range;
 use crate::dense::{LinalgError, check};
 use crate::scale::times_pow2;
 
-/// Francis steps without a split before the run is given up.
-const STEPS: usize = 60;
+/// Francis steps without a split before the run is given up: 30 for each of 10 rows. A
+/// factor can leave convergence linear, so far more than the two or three of a plain matrix.
+const STEPS: usize = 300;
 
-/// Every such step takes a fixed first column instead of the shifts, which ends the cycle
-/// that the shifts of a symmetric matrix can fall into.
-const FIXED_EVERY: usize = 10;
+/// Every such step takes other shifts, sized by the last two entries under the diagonal of
+/// the product (the exceptional shifts of EISPACK's hqr, `s = |h_{p,p-1}| + |h_{p-1,p-2}|`
+/// at `h_pp + 3s/4` with the product of the two -7s^2/16), which ends the cycle that equal
+/// moduli can hold the shifts in. They are still shifts of the product, so a split that is
+/// nearly reached stays.
+const EXCEPTIONAL_EVERY: usize = 10;
 
 /// The eigenvalues of `F_{N-1} ... F_0` as (re, im), sorted by re descending and then im
 /// descending, complex pairs as exact conjugates. `factors` holds the n by n column-major
@@ -183,8 +187,9 @@ impl Periodic {
         (acc, e)
     }
 
-    /// The first column of the step on the rows `lo..hi`, hi - lo >= 3: three values.
-    fn shifted_column(&self, lo: usize, hi: usize) -> [f64; 3] {
+    /// The first column of the step on the rows `lo..hi`, hi - lo >= 3: three values, with
+    /// the exceptional shifts of `EXCEPTIONAL_EVERY` when `exceptional`.
+    fn shifted_column(&self, lo: usize, hi: usize, exceptional: bool) -> [f64; 3] {
         let last = self.count - 1;
         let h = |r: usize, c: usize| self.at(last, r, c);
         // The top left of the product, and its trailing 2 by 2 block.
@@ -200,7 +205,14 @@ impl Periodic {
         let (a, b, c, d) = (p(hi - 2, 1), p(hi - 2, 2), p(hi - 1, 1), p(hi - 1, 2));
         let top = lead.max(trail);
         let (s, w) = (value(1.0, lead - top), value(1.0, trail - top));
-        let (tr, det) = ((a + d) * w, (a * d - b * c) * w * w);
+        let (tr, det) = if exceptional {
+            // c and p(hi - 2, 0) are the entries under the diagonal, a and d on it.
+            let size = c.abs() + p(hi - 2, 0).abs();
+            let at = (d + 0.75 * size) * w;
+            (2.0 * at, at * at + 0.4375 * (size * w) * (size * w))
+        } else {
+            ((a + d) * w, (a * d - b * c) * w * w)
+        };
         let (p00, p10, p01, p11, p21) = (p00 * s, p10 * s, p01 * s, p11 * s, p21 * s);
         [
             p00 * p00 + p01 * p10 - tr * p00 + det,
@@ -210,13 +222,9 @@ impl Periodic {
     }
 
     /// One Francis step on the rows `lo..hi`, hi - lo >= 3.
-    fn step(&mut self, lo: usize, hi: usize, fixed: bool) {
+    fn step(&mut self, lo: usize, hi: usize, exceptional: bool) {
         let last = self.count - 1;
-        let mut x = if fixed {
-            [1.0, 0.5, 0.25]
-        } else {
-            self.shifted_column(lo, hi)
-        };
+        let mut x = self.shifted_column(lo, hi, exceptional);
         if x.iter().any(|v| !v.is_finite()) || x == [0.0; 3] {
             x = [1.0, 0.5, 0.25];
         }
@@ -323,7 +331,7 @@ impl Periodic {
             if steps > STEPS {
                 return Err(LinalgError::NoConvergence);
             }
-            self.step(lo, hi, steps % FIXED_EVERY == 0);
+            self.step(lo, hi, steps % EXCEPTIONAL_EVERY == 0);
         }
         Ok(out)
     }

@@ -4,7 +4,9 @@
 mod common;
 
 use common::load_in;
-use pc_engine::{Branch, CycleSetup, CycleStart, Evaluator, Options, build, continue_cycle};
+use pc_engine::{
+    Branch, CycleSetup, CycleStart, Evaluator, HopfStart, Options, build, continue_cycle,
+};
 use pc_ir::hostmath::exp;
 use std::f64::consts::PI;
 use std::sync::atomic::AtomicBool;
@@ -127,5 +129,48 @@ fn a_planar_cycle_too_wide_for_its_matrix_is_not_sent_to_a_finer_mesh() {
     }
     for w in &b.warnings {
         assert!(!w.contains("too coarse"), "{w}");
+    }
+}
+
+/// Six multipliers from 1e-300 to 4e13, three of them of nearly the same modulus. The
+/// steps over the intervals have to end, or the run shows the noise of the product.
+#[test]
+fn a_multiplier_of_zero_beside_three_on_the_unit_circle_is_found() {
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![0.0],
+        u0: vec![0.0; 6],
+        ntst: 100,
+        ncol: 4,
+    });
+    let (model, info) = load_in("tests/models-cycles", "spread_mixed");
+    let mut model = build(&model, &info, Evaluator::Jit).unwrap();
+    let opts = Options {
+        bounds: (-1.0, 1.0),
+        hmax: 0.1,
+        max_steps: 6,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_cycle(model.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+    assert!(b.points.len() > 5, "{} points", b.points.len());
+    for p in &b.points {
+        assert_eq!(p.eigenvalues.len(), 6, "al={}: {:?}", p.alpha, b.warnings);
+        let truth = [
+            (1.0, 1e-9),
+            (exp(-4.0 * PI * p.alpha), 1e-6),
+            (-exp(-0.004 * PI), 1e-6),
+            (-exp(6.0 * PI), 1e2),
+            (exp(10.0 * PI), 1e7),
+            (0.0, 1e-100),
+        ];
+        for (want, tol) in truth {
+            let near = p
+                .eigenvalues
+                .iter()
+                .map(|e| (e.0 - want).hypot(e.1))
+                .fold(f64::INFINITY, f64::min);
+            assert!(near <= tol, "al={}: {want} in {:?}", p.alpha, p.eigenvalues);
+        }
     }
 }
