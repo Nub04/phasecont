@@ -105,6 +105,37 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             c = phasecont.internal.classifyJacobian(J, false, [], 0.5 * J);
             testCase.verifyEqual(c.Type, "unstable spiral");
         end
+
+        % ---- a 3D file of XPPAUT ----
+
+        function aThreeDFileOpensWithItsBox(testCase)
+            p = phasecont.app.PhasePlane(testCase.model(testCase.Lorenz3D), Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            testCase.verifyEqual(p.Window, [-20 20 -30 30]);
+            testCase.verifySubstring(join(p.Notes), "Not used: @ xlo, xhi, ylo, yhi");
+            p.setZAxis("z");
+            testCase.verifyEqual(p.ZWindow, [0 50]);
+        end
+
+        function theFirstViewOfAThreeDFileKeepsItsZRange(testCase)
+            st = testCase.window(testCase.Lorenz3D);
+            st.Plane.clickAt(1, 1);
+            tabs = testCase.one(st, "pc-plane-tabs");
+            old = tabs.SelectedTab;
+            new = tabs.Children(string({tabs.Children.Title}) == "3D");
+            tabs.SelectedTab = new;
+            tabs.SelectionChangedFcn(tabs, struct("NewValue", new, "OldValue", old));
+            testCase.verifyEqual(st.Plane.ZIndex, 3);
+            testCase.verifyEqual(st.Plane.ZWindow, [0 50]);
+        end
+
+        function aFileWithoutAxes3dKeepsItsFlatWindow(testCase)
+            text = replace(testCase.Lorenz3D, ",axes=3d", "");
+            p = phasecont.app.PhasePlane(testCase.model(text), Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            testCase.verifyEqual(p.Window, [-1.5 1.5 -1.5 1.5]);
+            testCase.verifySubstring(join(p.Notes), "Not used: @ xmin, xmax, ymin, ymax, zmin, zmax");
+        end
     end
 end
 

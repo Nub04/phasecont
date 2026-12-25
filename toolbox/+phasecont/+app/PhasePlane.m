@@ -31,6 +31,11 @@ classdef PhasePlane < handle
     %                 the model names (the first two variables when it
     %                 names none); any other pair starts at
     %                 Init +/- max(1, |Init|)
+    %   @ axes=3d     XPP's 3D plot: the window is then xmin..xmax and
+    %                 ymin..ymax, the z range of the variable of @ zp is
+    %                 zmin..zmax, and xlo..yhi (XPP's view of the projected
+    %                 plot) are not used. Without axes=3d, xmin..zmax are not
+    %                 used. A note says so in both cases.
     %   @ total       the integration length T, or on a map the number of
     %                 iterates N; XPPAUT reads a longer name that starts
     %                 with total, such as totaltime, in the same way. Without
@@ -1558,6 +1563,12 @@ classdef PhasePlane < handle
             app.YIndex = iy;
             app.OptionPair = [ix iy];
             [app.Window, notes] = app.windowFor(ix, iy, notes);
+            if app.View == "ode"
+                notes = plotBoxNotes(o, notes);
+                if threeDAxes(o)
+                    [~, notes] = rangeFrom(o, "zmin", "zmax", notes);
+                end
+            end
 
             [app.T, note] = app.optionTotal();
             notes = [notes; note(note ~= "")];
@@ -1735,13 +1746,25 @@ classdef PhasePlane < handle
                 return
             end
             o = app.Model.Options;
-            [xr, notes] = rangeFrom(o, "xlo", "xhi", notes);
-            [yr, notes] = rangeFrom(o, "ylo", "yhi", notes);
+            keys = windowKeys(o);
+            [xr, notes] = rangeFrom(o, keys(1), keys(2), notes);
+            [yr, notes] = rangeFrom(o, keys(3), keys(4), notes);
             if ~isempty(xr)
                 w(1:2) = xr;
             end
             if ~isempty(yr)
                 w(3:4) = yr;
+            end
+        end
+
+        function w = modelZRange(app, idx)
+            % zmin..zmax of a 3D file (@ axes=3d) when @ zp names the
+            % variable IDX, else [].
+            w = [];
+            o = app.Model.Options;
+            if threeDAxes(o) && isfield(o, "zp") && app.Coordinates == "euclidean" ...
+                    && isequal(find(strcmpi(app.Model.Variables, o.zp), 1), idx)
+                w = rangeFrom(o, "zmin", "zmax", strings(0, 1));
             end
         end
 
@@ -1804,6 +1827,10 @@ classdef PhasePlane < handle
         end
 
         function w = defaultZWindow(app, idx)
+            w = app.modelZRange(idx);
+            if ~isempty(w)
+                return
+            end
             c = givenOrZero(app.Slice(idx));
             r = max(1, abs(c));
             w = [c - r, c + r];
@@ -2899,7 +2926,7 @@ classdef PhasePlane < handle
             % by the rule of the opening window. A script's setZAxis keeps
             % the start value +/- max(1, |value|).
             app.setZAxis(name);
-            if app.ZIndex == 0
+            if app.ZIndex == 0 || ~isempty(app.modelZRange(app.ZIndex))
                 return
             end
             [P, loose] = app.shownPoints();
@@ -5757,9 +5784,10 @@ classdef PhasePlane < handle
             % lies inside NarrowFraction of it, zero counted, narrows to that.
             % A window that the model sets stays.
             o = app.Model.Options;
+            keys = windowKeys(o);
             none = strings(0, 1);
-            if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, "xlo", "xhi", none)) ...
-                    || ~isempty(rangeFrom(o, "ylo", "yhi", none))
+            if app.Model.IsDelay || app.ZIndex > 0 || ~isempty(rangeFrom(o, keys(1), keys(2), none)) ...
+                    || ~isempty(rangeFrom(o, keys(3), keys(4), none))
                 return
             end
             [P, loose] = app.shownPoints();
@@ -8257,6 +8285,37 @@ tol = 1e-6 * side;
 if min(data) <= w(1) + tol || max(data) >= w(2) - tol
     p = paddedRange(data);
     r = [min(w(1), max(p(1), limit(1))), max(w(2), min(p(2), limit(2)))];
+end
+end
+
+function tf = threeDAxes(o)
+% True when the @ options O ask for XPP's 3D plot (axes=3d). xmin..zmax are
+% then the box of the variables; xlo..yhi only set the view of the
+% projected plot (XPPAUT documentation, the options XLO and XMIN).
+tf = isfield(o, "axes") && any(strcmpi(string(o.axes), ["3" "3d"]));
+end
+
+function keys = windowKeys(o)
+% The @ options that hold the window of the plane: xlo, xhi, ylo, yhi, or
+% xmin, xmax, ymin, ymax for a 3D file.
+keys = ["xlo" "xhi" "ylo" "yhi"];
+if threeDAxes(o)
+    keys = ["xmin" "xmax" "ymin" "ymax"];
+end
+end
+
+function notes = plotBoxNotes(o, notes)
+% A note for the window options of the model that the plane does not use.
+if threeDAxes(o)
+    unused = ["xlo" "xhi" "ylo" "yhi"];
+    why = ": with @ axes=3d they set XPP's view of the 3D plot, not a range of the variables.";
+else
+    unused = ["xmin" "xmax" "ymin" "ymax" "zmin" "zmax"];
+    why = ": they set the box of a 3D plot (@ axes=3d).";
+end
+unused = unused(isfield(o, unused));
+if ~isempty(unused)
+    notes(end+1, 1) = "Not used: @ " + strjoin(unused, ", ") + why;
 end
 end
 
