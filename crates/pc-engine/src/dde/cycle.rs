@@ -25,7 +25,8 @@ use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
-    passed_through_zero, phase_row, shifted_product, switched, try_zeros, zero_amplitude_warning,
+    passed_through_zero, phase_row, shifted_product, switched, try_zeros, vertical_warning,
+    zero_amplitude_warning,
 };
 use crate::ep::rounding_warning;
 use crate::error::EngineError;
@@ -1372,6 +1373,7 @@ fn continue_cycle_on(
     early.append(&mut branch.warnings);
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
+    vertical_warning(&mut branch, opts.tol_x);
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
@@ -1597,6 +1599,7 @@ pub fn continue_cycle_switch(
         &mut |_| {},
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
+    vertical_warning(&mut branch, opts.tol_x);
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))

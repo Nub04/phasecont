@@ -194,3 +194,32 @@ pub(super) fn check_fold_coefficients(branch: &mut Branch) {
         ));
     }
 }
+
+/// Where the parameter does not change along a branch of cycles, to the tolerance of the
+/// corrector, the test of the tangent changes sign with rounding and each search for an LPC
+/// point fails. One line says so in place of a warning per step.
+pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
+    let failed =
+        |w: &String| w.starts_with("could not locate LPC ") || w.starts_with("the search for LPC ");
+    let Some(first) = branch.points.first().map(|p| p.alpha) else {
+        return;
+    };
+    let spread = branch
+        .points
+        .iter()
+        .fold(0.0_f64, |m, p| m.max((p.alpha - first).abs()));
+    let unchanged = spread <= 10.0 * tol_x * (1.0 + first.abs());
+    if !(unchanged && branch.warnings.iter().any(failed)) {
+        return;
+    }
+    let at = branch.warnings.iter().position(failed).unwrap_or(0);
+    branch.warnings.retain(|w| !failed(w));
+    branch.warnings.insert(
+        at,
+        format!(
+            "the parameter does not change along the branch (it stays within {spread:.1e} of \
+             {first}), as where all these orbits exist at one parameter value, so no LPC point \
+             can be located on it"
+        ),
+    );
+}
