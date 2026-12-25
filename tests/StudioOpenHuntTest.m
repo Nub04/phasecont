@@ -326,5 +326,30 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        % ---- 8: the title of the Time tab ----
+
+        function theTitleNamesTheMarkOnlyWhenOneShows(testCase)
+            m = phasecont.Model.fromSource("x(t+1) = r*x*(1-x)" + newline ...
+                + "par r=4.86" + newline + "init x=0.7" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            st = testCase.window();
+            p = st.openEdited(m, true);
+            p.setT(30);
+            testCase.push(st, "pc-run-initial");
+            tabs = findobj(st.Figure, "Type", "uitabgroup");
+            tab = findobj(st.Figure, "Type", "uitab", "Title", "Time");
+            tab.Parent.SelectedTab = tab;
+            fcn = tab.Parent.SelectionChangedFcn;
+            fcn(tab.Parent, struct("NewValue", tab, "OldValue", tabs(1).Children(1)));
+            marks = findobj(st.Figure, "Tag", "pc-time-stop");
+            testCase.assertNotEmpty(marks);
+            ax = marks(1).Parent;
+            testCase.assertTrue(all(arrayfun(@(h) h.YData > ax.YLim(2) || h.YData < ax.YLim(1), marks)), ...
+                "this run is meant to have its mark out of view");
+            said = string(ax.Title.String);
+            testCase.verifySubstring(said, "1 run stopped early");
+            testCase.verifyFalse(contains(said, "(x)"), said);
+        end
     end
 end
