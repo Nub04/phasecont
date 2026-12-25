@@ -364,6 +364,17 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        % ---- a cycle of a one-parameter model, Dir, neutral cycles ----
+
+        function aCyclePointOfAOneParameterModelOffersNoHom(testCase)
+            [st, r] = testCase.cycleBranch(testCase.Hopf, "mu", [-1 0.5], 20);
+            r.pickPoint(numel(r.Branches), 8);
+            testCase.verifyFalse(contains(st.Status, "Free 2"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "HOM"), st.Status);
+            testCase.verifySubstring(st.Status, "Period 6.28");
+            testCase.verifyEqual(r.Type, "LC");
+        end
     end
 
     methods

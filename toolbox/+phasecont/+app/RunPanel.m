@@ -3635,6 +3635,10 @@ classdef RunPanel < handle
                 msg = msg + " " + obj.cycleFacts(br, hit.Index, orbit);
             end
             types = phasecont.app.RunPanel.typesFor(obj.Model, br.Type, label);
+            if ~special && br.Type == "LC" && numel(obj.Model.Parameters) < 2
+                % A HOM curve needs two parameters: the point starts nothing.
+                types = strings(1, 0);
+            end
             call = cell(1, 0);
             if hit.Branch <= numel(obj.BranchCalls)
                 call = obj.BranchCalls{hit.Branch};
