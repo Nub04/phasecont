@@ -814,19 +814,18 @@ fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: boo
         return;
     };
     // The unit of the band: 1, or for a flow that stays below it everywhere, as in slow units
-    // of time, the largest modulus on the branch. One unit for all points, so that rounding
-    // noise at a point where all values vanish stays on neither side.
-    let mut values = branch.points.iter().flat_map(|p| &p.eigenvalues);
-    // A part of 1 or more settles it without a square root.
-    let unit = if kind != Spectrum::Flow || values.any(|z| z.0.abs() >= 1.0 || z.1.abs() >= 1.0) {
-        1.0
-    } else {
+    // of time, the largest part of an eigenvalue on the branch. One unit for all points, so that
+    // rounding noise at a point where all values vanish stays on neither side.
+    // The larger of the two parts stands for the modulus, which needs no square root.
+    let unit = if kind == Spectrum::Flow {
         branch
             .points
             .iter()
             .flat_map(|p| &p.eigenvalues)
-            .fold(0.0_f64, |m, z| m.max(z.0.hypot(z.1)))
+            .fold(0.0_f64, |m, z| m.max(z.0.abs()).max(z.1.abs()))
             .min(1.0)
+    } else {
+        1.0
     };
     let points: Vec<_> = branch
         .points
