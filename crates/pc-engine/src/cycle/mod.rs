@@ -6,6 +6,7 @@ mod bordered;
 mod codim2;
 mod continuation;
 mod curve;
+mod fast;
 mod hom;
 mod hom_adjoint;
 mod lpc;

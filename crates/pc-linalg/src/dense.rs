@@ -458,17 +458,6 @@ impl Lu {
         self.det
     }
 
-    /// ln |det A|, the sum of the logarithms of the pivots, which does not saturate where
-    /// `det` does. 0 for n = 0.
-    pub(crate) fn log_abs_det(&self) -> f64 {
-        let mut s: f64 = (0..self.n).map(|i| self.lu[(i, i)].abs().ln()).sum();
-        if let Some(sc) = &self.scale {
-            let e: i64 = sc.row.iter().chain(&sc.col).map(|&e| i64::from(e)).sum();
-            s += e as f64 * std::f64::consts::LN_2;
-        }
-        s
-    }
-
     /// Smallest |u_ii| of the factorization: a bounded measure of the distance to a singular
     /// matrix, with the same zero as the determinant. `INFINITY` for n = 0.
     pub fn min_pivot(&self) -> f64 {

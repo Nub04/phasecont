@@ -1,0 +1,10 @@
+# A planar Hopf cycle of radius sqrt(al) and period 2 pi, a state that relaxes to 1 at the
+# rate r and one that leaves 1 at the same rate. The multipliers are 1, exp(-4 pi al),
+# exp(-2 pi r) and exp(2 pi r). The product of the last two is 1.
+par al=0, r=100000
+x'=al*x-y-x*(x*x+y*y)
+y'=x+al*y-y*(x*x+y*y)
+w'=r*(1-w)
+v'=r*(v-1)
+init x=0, y=0, w=1, v=1
+done

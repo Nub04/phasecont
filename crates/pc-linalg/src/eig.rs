@@ -90,6 +90,32 @@ pub fn eigvec(
         });
     }
     let evd = decompose(a, n)?;
+    column(&evd, n, target)
+}
+
+/// The real and imaginary parts of an eigenvector.
+pub type EigenVector = (Vec<f64>, Vec<f64>);
+
+/// [`eigvec`] of every target, with one decomposition of `a`.
+pub fn eigvecs(
+    a: &[f64],
+    n: usize,
+    targets: &[(f64, f64)],
+) -> Result<Vec<EigenVector>, LinalgError> {
+    if n == 0 {
+        check(a, n, n)?;
+        return Err(LinalgError::BadShape);
+    }
+    let evd = decompose(a, n)?;
+    targets.iter().map(|&t| column(&evd, n, t)).collect()
+}
+
+/// The column of `evd` whose eigenvalue is closest to `target`, scaled as [`eigvec`] says.
+fn column(
+    evd: &Eigen<f64>,
+    n: usize,
+    target: (f64, f64),
+) -> Result<(Vec<f64>, Vec<f64>), LinalgError> {
     let s = evd.S().column_vector();
     let mut k = 0;
     let mut best = f64::INFINITY;

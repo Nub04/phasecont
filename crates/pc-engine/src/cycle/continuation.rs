@@ -26,7 +26,7 @@ use crate::palc::{Corrected, correct, num, run_branch_with, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -212,7 +212,7 @@ pub fn continue_cycle(
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
     gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off);
-    trace_warning(&mut branch, &p.inner.off_trace);
+    doubt_warning(&mut branch, &p.inner.doubted);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -932,27 +932,29 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
     }
 }
 
-/// The warning on the points where a multiplier is wrong by the trace of the Jacobian
-/// (`CycleProblem::far_from_trace`). `off` holds their (alpha, T) bits.
-fn trace_warning(branch: &mut Branch, off: &HashSet<(u64, u64)>) {
-    let count = branch
-        .points
-        .iter()
-        .filter(|pt| {
-            let period = pt.u.last().copied().unwrap_or(f64::NAN);
-            off.contains(&(pt.alpha.to_bits(), period.to_bits()))
-        })
-        .count();
-    if count > 0 {
-        let total = branch.points.len();
-        branch.warnings.push(format!(
-            "at {count} of {total} points a Floquet multiplier is wrong: the product of the \
-             multipliers is far from exp of the integral of the trace of the Jacobian. A \
-             direction much faster than a mesh interval can show a multiplier near 1 or -1 \
-             where it is near 0 or very large; increase NTST, which may need to be many times \
-             larger, and do not read the stability from such a multiplier"
-        ));
-    }
+/// The warning on the points where a multiplier is in doubt (the module `fast`). `doubted`
+/// holds their (alpha, T) bits, with the multiplier.
+fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>) {
+    let mut found = branch.points.iter().filter_map(|pt| {
+        let period = pt.u.last().copied().unwrap_or(f64::NAN);
+        doubted.get(&(pt.alpha.to_bits(), period.to_bits()))
+    });
+    let Some(&(re, im)) = found.next() else {
+        return;
+    };
+    let count = 1 + found.count();
+    let total = branch.points.len();
+    let first = if im == 0.0 {
+        format!("{re:.3e}")
+    } else {
+        format!("a pair of modulus {:.3e}", re.hypot(im))
+    };
+    branch.warnings.push(format!(
+        "at {count} of {total} points a Floquet multiplier is wrong (the first is the one shown \
+         as {first}): along its direction the Jacobian grows or decays much faster than that \
+         number says, so a mesh interval is too long for it. Increase NTST, which may need to \
+         be many times larger, and do not read the stability from that multiplier"
+    ));
 }
 
 /// The warnings on what `GATE` changed: the points whose multipliers are not those of the

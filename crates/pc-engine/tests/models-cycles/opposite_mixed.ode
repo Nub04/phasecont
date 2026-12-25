@@ -1,0 +1,9 @@
+# The cycle of opposite_rates with the two fast states seen as a = w + v + x and
+# b = w - v + y, so that no coordinate direction is one of the fast ones.
+par al=0, r=1000
+x'=al*x-y-x*(x*x+y*y)
+y'=x+al*y-y*(x*x+y*y)
+a'=r*(y-b)+al*x-y-x*(x*x+y*y)
+b'=r*(2-(a-x))+x+al*y-y*(x*x+y*y)
+init x=0, y=0, a=2, b=0
+done
