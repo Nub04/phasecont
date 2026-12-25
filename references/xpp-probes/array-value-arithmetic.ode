@@ -1,8 +1,8 @@
 # array-value-arithmetic: Are sums, products, powers, brackets and comparisons worked out on an array line? Measured on XPPAUT 8.5.2.
-# xpp: v1=3 v2=3 v3=1 v4=6 v5=1.5 v6=8 v7=8 v8=-4 v9=0.5 v10=2 v11=9 v12=-2 v13=-3 v14=3 v15=1 v16=1
+# xpp: v1=3 v2=3 v3=1 v4=6 v5=1.5 v6=8 v7=8 v8=-4 v9=0.5 v10=2 v11=9 v12=-2 v13=-3 v14=3 v15=1 v16=1 v17=1 v18=1
 # pc: ok
-# states: 16
-x[1..16]'=0
+# states: 18
+x[1..18]'=0
 x[1..1](0)=2+1
 x[2..2](0)=+2+1
 x[3..3](0)=2-1
@@ -19,6 +19,8 @@ x[13..13](0)=- (2+1)
 x[14..14](0)=2 + 1
 x[15..15](0)=1<2
 x[16..16](0)=not(0)
+x[17..17](0)=2&1
+x[18..18](0)=0|3
 aux v1=x1
 aux v2=x2
 aux v3=x3
@@ -35,5 +37,7 @@ aux v13=x13
 aux v14=x14
 aux v15=x15
 aux v16=x16
+aux v17=x17
+aux v18=x18
 @ total=0,dt=1
 done

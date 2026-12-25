@@ -1379,29 +1379,26 @@ fn start_formulas<'a>(
             errors.push(IrError::new(IrErrorKind::TooLarge, span, msg));
             break;
         }
-        let (kind, msg) = match *lw.dag.op(node) {
+        let msg = match *lw.dag.op(node) {
             Op::Const(bits) if f64::from_bits(bits).is_finite() => {
                 values.push((i, f64::from_bits(bits)));
                 continue;
             }
-            Op::Const(bits) => (
-                IrErrorKind::Unsupported,
-                format!(
-                    "the start value of `{}` is not a finite number (it is {}); change the \
-                     formula on its array line",
-                    name.text,
-                    f64::from_bits(bits)
-                ),
+            Op::Const(bits) => format!(
+                "the start value of `{}` is not a finite number (it is {}); change the formula \
+                 on its array line",
+                name.text,
+                f64::from_bits(bits)
             ),
-            _ => (
-                IrErrorKind::Unsupported,
-                format!("cannot read the initial value of `{}`", name.text),
+            // A function of the model in place of `besseli` can read a parameter.
+            _ => format!(
+                "the start value of `{}` depends on a name of the model; write the number",
+                name.text
             ),
         };
-        errors.push(IrError::new(kind, span, msg));
-        if lw.errors_full() {
-            break;
-        }
+        // One error, not one for each element of a long array.
+        errors.push(IrError::new(IrErrorKind::Unsupported, span, msg));
+        break;
     }
     errors.append(&mut lw.errors);
     values

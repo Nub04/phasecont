@@ -231,10 +231,37 @@ fn a_start_value_that_is_not_finite_names_its_element() {
         let Err(errors) = lowered(&model(&format!("x[1..3](0)={value}"))) else {
             panic!("{value} lowers");
         };
+        assert_eq!(errors.len(), 1, "{value}");
         let first = &errors[0].message;
         assert!(first.contains(&format!("`{element}`")), "{value}: {first}");
         assert!(first.contains("not a finite number"), "{value}: {first}");
     }
+}
+
+/// An element of an expanded model is written as an array line of one element.
+#[test]
+fn the_elements_of_a_range_past_nine_are_written_and_read_back() {
+    let text = "x[9..11]'=0\nx[9..11](0)=2*[j]\ndone\n";
+    let l = loaded(text);
+    let written = pc_ode::write_expanded(&l.expanded);
+    for text in [text, &written] {
+        let ir = lowered(text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        assert_eq!(ir.state_names, ["x9", "x10", "x11"], "{text}");
+        assert_eq!(ir.init, [18.0, 20.0, 22.0], "{text}");
+    }
+}
+
+/// A model may declare `besseli` itself, and its function then wins, also here.
+#[test]
+fn a_function_of_the_model_named_besseli_gives_a_value_only_without_parameters() {
+    let ir = lowered(&model("besseli(u,v)=u+10*v\nx[1..3](0)=besseli([j],2)"))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(ir.init[1..], [21.0, 22.0, 23.0]);
+    let Err(errors) = lowered(&model("besseli(u,v)=a*u+v\nx[1..3](0)=besseli([j],2)")) else {
+        panic!("a start value that reads a parameter lowers");
+    };
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("write the number"), "{errors:?}");
 }
 
 /// A long formula, on the small stack of a program on Windows.
