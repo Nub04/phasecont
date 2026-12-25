@@ -27,7 +27,7 @@ use std::sync::atomic::AtomicBool;
 /// A located zero of a codim-2 test counts only if its value is at most this fraction of the
 /// smaller end value of the step. A sign change through a pole (the first Lyapunov coefficient
 /// at a zero-Hopf point, say) leaves the search at a large value and fails this check.
-const POLE_TOL: f64 = 1e-2;
+pub(crate) const POLE_TOL: f64 = 1e-2;
 
 /// A codim-2 value at an end of a step of at most this times the other values around it is
 /// zero up to rounding. Landings measured at 1e-17 to 1e-15 against values of 1e-4 and more.

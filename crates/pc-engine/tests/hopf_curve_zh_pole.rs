@@ -127,3 +127,45 @@ fn a_gh_point_in_the_step_of_the_zero_hopf_point_is_found() {
         }
     }
 }
+
+/// Where the real direction does not act on the pair, `l1` has no pole at the `ZH` point and
+/// keeps its sign through it: `det A` changes sign there, `l1` does not, and no `GH` point is
+/// made of that.
+#[test]
+fn a_zero_hopf_point_without_a_pole_makes_no_gh() {
+    // z' does not see the pair, or sees it in a form that B(q, conj q) takes to zero.
+    for drive in ["", "+x^2-y^2", "+x*y"] {
+        for sigma in [1.0, -1.0, 50.0] {
+            for hmax in [0.1, 0.05, 0.013] {
+                let src = format!(
+                    "par a=-0.8, b=-0.64\nz'=b+z^2{drive}\n\
+                     x'=a*x-y+x*z+({sigma})*x*(x^2+y^2)\ny'=x+a*y+y*z+({sigma})*y*(x^2+y^2)\ndone\n"
+                );
+                let setup = CurveSetup::new([1, 0], vec![-0.8, -0.64], vec![0.8, 0.0, 0.0]);
+                let opts = Options {
+                    direction: -1.0,
+                    bounds: (-1.0, 1.0),
+                    hmax,
+                    max_steps: 200,
+                    ..Options::default()
+                };
+                let br = continue_hopf_curve(
+                    &mut *model(&src),
+                    &setup,
+                    &opts,
+                    &AtomicBool::new(false),
+                    &mut |_| {},
+                )
+                .expect("runs");
+                let at = format!("drive = {drive:?}, sigma = {sigma}, hmax = {hmax}");
+                assert!(passes_zero(&br), "{at}: {:?}", br.stop);
+                assert_eq!(labels(&br), ["ZH"], "{at}: {:?}", br.warnings);
+                assert!(
+                    br.warnings.iter().all(|w| !w.contains("GH")),
+                    "{at}: {:?}",
+                    br.warnings
+                );
+            }
+        }
+    }
+}

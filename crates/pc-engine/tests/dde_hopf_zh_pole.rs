@@ -67,3 +67,48 @@ fn a_gh_point_in_the_step_of_the_zero_hopf_point_is_found() {
         }
     }
 }
+
+/// Where the real direction does not act on the pair, `l1` has no pole at the `ZH` point, and
+/// the sign change of `det Delta(0)` alone makes no `GH` point.
+#[test]
+fn a_zero_hopf_point_without_a_pole_makes_no_gh() {
+    for drive in ["", "+x^2-y^2", "+x*y"] {
+        for sigma in [1.0, -1.0, 50.0] {
+            for hmax in [0.1, 0.05] {
+                let src = format!(
+                    "par a=-0.8, b=-0.64\nz'=b+(2*z-delay(z,1))^2{drive}\n\
+                     x'=a*x-y+x*z+({sigma})*x*(x^2+y^2)\ny'=x+a*y+y*z+({sigma})*y*(x^2+y^2)\ndone\n"
+                );
+                let setup = DdeHopfSetup {
+                    free: [1, 0],
+                    params: vec![-0.8, -0.64],
+                    x0: vec![0.8, 0.0, 0.0],
+                    omega: 1.0,
+                };
+                let opts = Options {
+                    direction: 1.0,
+                    bounds: (-1.0, 1.0),
+                    hmax,
+                    max_steps: 200,
+                    ..Options::default()
+                };
+                let br = dde_continue_hopf_with_lyapunov(
+                    &mut dde(&src),
+                    &setup,
+                    &opts,
+                    &AtomicBool::new(false),
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+                let at = format!("drive = {drive:?}, sigma = {sigma}, hmax = {hmax}");
+                let a: Vec<f64> = br.points.iter().map(|p| p.alpha[1]).collect();
+                assert!(
+                    a.iter().any(|&z| z > 0.0) && a.iter().any(|&z| z < 0.0),
+                    "{at}: {:?}",
+                    br.stop
+                );
+                let found: Vec<&str> = br.specials.iter().map(|s| s.label).collect();
+                assert_eq!(found, ["ZH"], "{at}: {:?}", br.warnings);
+            }
+        }
+    }
+}

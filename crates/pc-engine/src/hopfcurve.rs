@@ -51,7 +51,7 @@ use crate::curve2::{
 };
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
-use crate::locate::detect_tests;
+use crate::locate::{POLE_TOL, detect_tests};
 use crate::model::ModelEval;
 use crate::normal::{
     GH_NORMALIZATION, double_hopf_at, first_lyapunov_sized, note_zero_hopf, second_lyapunov_at,
@@ -532,11 +532,47 @@ impl Problem for PoleFree<'_> {
 /// `r` of `PoleFree` on one step, from the codim-2 values and the eigenvalues of a point.
 pub(crate) type OnStep = Box<StepSign>;
 
+/// Whether `l1` has a pole at the `ZH` point at the part `zh` of the step of length `h` from
+/// `from`. With a pole `l1 r` is `c r + e` beside that point, with the residue `e` not 0;
+/// without one, where the real direction does not act on the pair, `e` is 0, `l1` keeps its
+/// sign and `r` alone changes its sign. `c` and `e` are taken from the two points at a
+/// distance on either side, and a pole shows where `e` is above `POLE_TOL` times `c r` there.
+/// The points are moved apart until both have a value of `l1` and `r` has opposite signs on
+/// them: a delay equation has no `l1` where `Delta(0)` is nearly singular.
+fn pole_shows(
+    p: &mut dyn Problem,
+    gh: usize,
+    (from, h): (&Point, f64),
+    zh: f64,
+    r: &StepSign,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool, StopReason> {
+    borders_of(p, from)?;
+    for apart in [1e-6, 1e-5, 1e-4] {
+        let Some(a) = point_on_step(p, from, (zh - apart, h), opts, cancel)? else {
+            break;
+        };
+        let Some(b) = point_on_step(p, from, (zh + apart, h), opts, cancel)? else {
+            break;
+        };
+        let (ra, rb) = (r(&a.codim2, &a.eigenvalues), r(&b.codim2, &b.eigenvalues));
+        let (qa, qb) = (a.codim2[gh] * ra, b.codim2[gh] * rb);
+        if ra * rb < 0.0 && qa.is_finite() && qb.is_finite() {
+            let c = (qa - qb) / (ra - rb);
+            let residue = qa - c * ra;
+            return Ok(residue.abs() > POLE_TOL * (c * ra).abs().max((c * rb).abs()));
+        }
+    }
+    Ok(false)
+}
+
 /// Finds the `GH` points that share a step with a `ZH` point, where `l1` keeps its sign: the
 /// pole and a zero of `l1` in one step leave no sign change. `l1 r` then changes sign, where
 /// `r_from(p)` gives `r` on the step that starts at the point `p`. A step on which `l1`
-/// itself changes sign is left to the search on `l1`. A search that fails, as beside a second
-/// pole of `l1` (a 1:2 resonance), leaves the warning that `GH` could not be located.
+/// itself changes sign is left to the search on `l1`, and a `ZH` point at which `l1` has no
+/// pole (`pole_shows`) is left alone. A search that fails, as beside a second pole of `l1`
+/// (a 1:2 resonance), leaves the warning that `GH` could not be located.
 pub(crate) fn gh_beside_pole(
     p: &mut dyn Problem,
     gh: usize,
@@ -546,13 +582,13 @@ pub(crate) fn gh_beside_pole(
     opts: &Options,
     cancel: &AtomicBool,
 ) {
-    let steps: Vec<usize> = branch
+    let steps: Vec<(usize, Point)> = branch
         .specials
         .iter()
         .filter(|s| s.label == "ZH" && s.index > 0)
-        .map(|s| s.index)
+        .map(|s| (s.index, s.point.clone()))
         .collect();
-    for index in steps {
+    for (index, zh) in steps {
         let k = index - 1;
         let signed = |i: usize| class[i] & (L1_NEGATIVE | L1_POSITIVE);
         if signed(k) == 0
@@ -576,6 +612,11 @@ pub(crate) fn gh_beside_pole(
         }
         let from = &branch.points[k];
         let h = branch.points[index].h;
+        match pole_shows(p, gh, (from, h), along(from, &zh) / h, &*r, opts, cancel) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(stop) => return end_search(branch, stop),
+        }
         let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
         // A problem that keeps vectors of the last evaluation takes those of this step.
         if let Err(stop) = borders_of(p, from) {
