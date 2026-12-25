@@ -748,9 +748,17 @@ classdef sessionCodec
                 notes = [notes(1:shown); sprintf("%d more special points differ", more)];
             end
             if isfield(sb, "warnings") ...
-                    && ~isequal(reshape(string(sessionCodec.pick(nb, "warnings")), [], 1), ...
-                    reshape(string(sb.warnings), [], 1))
+                    && ~isequal(sessionCodec.asList(sessionCodec.pick(nb, "warnings")), ...
+                    sessionCodec.asList(sb.warnings))
                 notes(end+1, 1) = "warnings differ";
+            end
+        end
+
+        function v = asList(v)
+            % A list of texts as a string column, however jsondecode gave
+            % it; a value of another form, from a changed file, stays.
+            if isempty(v) || iscellstr(v) || ischar(v) || isstring(v)
+                v = reshape(string(v), [], 1);
             end
         end
 
