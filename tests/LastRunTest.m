@@ -108,6 +108,21 @@ classdef LastRunTest < matlab.unittest.TestCase
             end
         end
 
+        function relabel(testCase, who)
+            % Ensembles run on the CPU and report WHO(JOB), [backend device],
+            % as the device that ran. Two fake cards of CUDA are listed.
+            devices = table(["cuda"; "cuda"; "cpu"], [0; 1; 0], ...
+                ["fake cuda 0"; "fake cuda 1"; "fake cpu"], true(3, 1), true(3, 1), ...
+                VariableNames = ["Backend" "Index" "Name" "Fp32" "Fp64"]);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture( ...
+                fullfile(fileparts(mfilename("fullpath")), "hook-fixtures")));
+            phasecont.internal.ensembleHook(struct("Devices", devices, ...
+                "Order", ["cuda" "cpu"], "Start", @(m, job, x0, p) ...
+                fixtures.RelabelEns(phasecont.internal.Ens(m, string(regexprep(job, ...
+                '"backend":"\w+","device":\d+', '"backend":"cpu","device":0')), x0, p), ...
+                who(job))));
+            testCase.addTeardown(@() phasecont.internal.ensembleHook([]));
+        end
     end
 
     methods (Test)
@@ -580,6 +595,38 @@ classdef LastRunTest < matlab.unittest.TestCase
                 testCase.verifyError(@() rows.pull(run, st), other{k}.identifier);
             end
         end
+
+        % ---- the self-test names the device that ran ----
+
+        function theSelfTestFailsWhenAnotherDeviceRan(testCase)
+            testCase.relabel(@(~) ["cpu" "rayon, 4 threads"]);
+            [s, msg, id] = quietSelfTest(Backend = "cuda", Precision = "single");
+            testCase.verifyFalse(s.Pass);
+            testCase.verifyEqual(s.Backend, "cpu");
+            testCase.verifyEqual(id, "phasecont:gpuSelfTest:otherDevice", msg);
+            testCase.verifySubstring(msg, "rayon, 4 threads");
+            testCase.verifySubstring(msg, "cuda");
+            % Another card of the same backend.
+            testCase.relabel(@(~) ["cuda" "fake cuda 0"]);
+            [s, msg] = quietSelfTest(Backend = "cuda", Device = 1, Precision = "single");
+            testCase.verifyFalse(s.Pass);
+            testCase.verifySubstring(msg, "fake cuda 0");
+            testCase.relabel(@(~) ["cuda" "fake cuda 1"]);
+            [s, msg] = quietSelfTest(Backend = "cuda", Device = 1, Precision = "single");
+            testCase.verifyTrue(s.Pass);
+            testCase.verifyEqual(s.Device, "fake cuda 1");
+            testCase.verifyEqual(msg, "");
+        end
+
+        function theSelfTestWithAutoNamesEveryDeviceThatRan(testCase)
+            testCase.relabel(@(job) pick(contains(job, "dp5"), ...
+                ["opencl" "fake opencl 0"], ["cuda" "fake cuda 0"]));
+            [s, msg] = quietSelfTest(Precision = "single");
+            testCase.verifyTrue(s.Pass);
+            testCase.verifyEqual(msg, "");
+            testCase.verifyEqual(s.Backend, "cuda, opencl");
+            testCase.verifyEqual(s.Device, "fake cuda 0, fake opencl 0");
+        end
     end
 end
 
@@ -605,4 +652,21 @@ end
 
 function varargout = raise(err, varargin) %#ok<STOUT>
 throw(err);
+end
+
+function [s, msg, id] = quietSelfTest(varargin)
+% gpuSelfTest and its warning, without printing it.
+lastwarn("");
+[~, s] = evalc("phasecont.gpuSelfTest(varargin{:})");
+[msg, id] = lastwarn;
+msg = string(msg);
+id = string(id);
+end
+
+function v = pick(first, a, b)
+if first
+    v = a;
+else
+    v = b;
+end
 end

@@ -33,6 +33,11 @@ function s = gpuSelfTest(options)
 %   The report has no tolerance and does not count in Pass. The command
 %   line tool does the full tiers: pc-cli gpu selftest.
 %
+%   Backend and Device of S name the device that ran, also with Backend
+%   "auto"; when the checks ran on more than one, they name each. When
+%   Backend or Device was given and another device ran, Pass is false and
+%   the warning phasecont:gpuSelfTest:otherDevice says which one ran.
+%
 %   See also phasecont.gpuDevices, phasecont.ensemble.
 arguments
     options.Backend (1,1) string = "auto"
@@ -123,16 +128,50 @@ if r.Label.Backend == "cuda" && r.Label.Precision == "double"
         "StatusDiffer", n1 + n2);
 end
 
+% The checks run one after the other, and "auto" picks the device of
+% each: name all that ran, and fail when one is not the one asked for.
+labels = [r.Label; d.Label; again.Label; subset.Label];
+ranBackend = unique([labels.Backend], "stable");
+ranDevice = unique([labels.Device], "stable");
+ok = all(Pass);
+asked = lower(options.Backend);
+other = asked ~= "auto" && any(ranBackend ~= asked);
+if ~other && ~isempty(options.Device) && asked ~= "cpu"
+    other = any(ranDevice ~= deviceName(asked, options.Device));
+end
+if other
+    ok = false;
+    wanted = asked;
+    if ~isempty(options.Device)
+        wanted = wanted + " device " + double(options.Device);
+    end
+    phasecont.internal.displayWarning("phasecont:gpuSelfTest:otherDevice", ...
+        "%s", "gpuSelfTest was asked for " + wanted + ", but " ...
+        + strjoin(ranBackend, ", ") + " (" + strjoin(ranDevice, ", ") ...
+        + ") ran, so the test fails.");
+end
+
 s = struct( ...
-    "Backend", r.Label.Backend, ...
-    "Device", r.Label.Device, ...
+    "Backend", strjoin(ranBackend, ", "), ...
+    "Device", strjoin(ranDevice, ", "), ...
     "Driver", r.Label.Driver, ...
     "Precision", r.Label.Precision, ...
     "SinglePrecision", r.Label.SinglePrecision, ...
     "MaxError", max(errRotation, errDecay), ...
-    "Pass", all(Pass), ...
+    "Pass", ok, ...
     "Checks", Checks, ...
     "FastMath", FastMath);
+end
+
+function name = deviceName(backend, index)
+% The name of device INDEX of BACKEND as the list of devices gives it, or "".
+seam = phasecont.internal.ensembleHook();
+if isempty(seam)
+    list = phasecont.gpuDevices();
+else
+    list = seam.Devices;
+end
+name = strjoin(list.Name(list.Backend == backend & list.Index == double(index)), ", ");
 end
 
 function [worst, differ] = fmaDifference(exact, fused)
