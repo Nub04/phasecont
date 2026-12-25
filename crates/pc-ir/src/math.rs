@@ -308,6 +308,14 @@ fn table_npts(data: &[f64]) -> Option<usize> {
     }
 }
 
+/// True when `a * b >= c * d` for the exact products, so that the quotient of `(x - lo) / dx`,
+/// which can round to below a node, does not decide the segment at the node. The rounded
+/// products decide all but a tie, where `fma` gives what each rounding left off.
+fn reaches(a: f64, b: f64, c: f64, d: f64) -> bool {
+    let (p, q) = (a * b, c * d);
+    p > q || (p == q && libm::fma(a, b, -p) >= libm::fma(c, d, -q))
+}
+
 /// Segment index, node position, step and the two end values for `x`.
 fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     let npts = table_npts(data)?;
@@ -318,11 +326,15 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
     let raw = libm::floor((x - lo) / dx);
-    let i = if raw.is_nan() {
+    let mut i = if raw.is_nan() {
         0
     } else {
         raw.clamp(0.0, npts.saturating_sub(2) as f64) as usize
     };
+    let segments = npts.saturating_sub(1) as f64;
+    if i < npts.saturating_sub(2) && hi > lo && reaches(x - lo, segments, (i + 1) as f64, hi - lo) {
+        i = i.saturating_add(1);
+    }
     let xi = lo + i as f64 * dx;
     let y0 = *data.get(3usize.saturating_add(i))?;
     let y1 = *data.get(4usize.saturating_add(i))?;
