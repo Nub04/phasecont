@@ -236,3 +236,29 @@ pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
         ),
     );
 }
+
+/// Warns on each LPC point up to which the parameter has not moved from its value at the
+/// start of the branch. So it is on a vertical branch, as of a centre family, where a coarse
+/// mesh makes such points. The point stays: a fold less deep than this cannot be told apart.
+pub(super) fn vertical_fold_warnings(branch: &mut Branch, tol_x: f64) {
+    let Some(start) = branch.points.first().map(|p| p.alpha) else {
+        return;
+    };
+    let within = 1e3 * tol_x * (1.0 + start.abs());
+    for fold in branch.specials.iter().filter(|s| s.label == "LPC") {
+        let moved = branch.points[..fold.index.min(branch.points.len())]
+            .iter()
+            .fold((fold.point.alpha - start).abs(), |m, p| {
+                m.max((p.alpha - start).abs())
+            });
+        if moved <= within {
+            branch.warnings.push(format!(
+                "LPC point at alpha = {}: the parameter has moved by at most {moved:.1e} from \
+                 the start of the branch up to here, so the branch is vertical to that \
+                 accuracy, as where all these orbits exist at one parameter value, and the \
+                 point may come from the error of the mesh alone",
+                fold.point.alpha
+            ));
+        }
+    }
+}

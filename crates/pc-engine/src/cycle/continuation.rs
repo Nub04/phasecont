@@ -10,7 +10,10 @@
 
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
-use super::flat_fold::{add_flat_folds, check_fold_coefficients, locate_flat_folds};
+use super::flat_fold::{
+    add_flat_folds, check_fold_coefficients, locate_flat_folds, vertical_fold_warnings,
+    vertical_warning,
+};
 use super::mesh;
 use super::normal;
 use super::problem::{
@@ -244,6 +247,8 @@ pub fn continue_cycle(
     }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
+    vertical_warning(&mut branch, opts.tol_x);
+    vertical_fold_warnings(&mut branch, opts.tol_x);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
         branch
             .warnings

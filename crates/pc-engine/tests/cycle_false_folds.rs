@@ -8,7 +8,7 @@ use pc_engine::{
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
-fn run(src: &str, start: HopfStart, bounds: (f64, f64), max_steps: usize) -> Branch {
+fn run(src: &str, start: HopfStart, bounds: (f64, f64), hmax: f64, max_steps: usize) -> Branch {
     let mut map = SourceMap::new();
     let top = map.add("m.ode", src.to_string());
     let l = load_source(top, &mut map, &mut MapLoader::new());
@@ -17,7 +17,7 @@ fn run(src: &str, start: HopfStart, bounds: (f64, f64), max_steps: usize) -> Bra
     let opts = Options {
         bounds,
         max_steps,
-        hmax: 0.1,
+        hmax,
         ..Options::default()
     };
     continue_cycle(
@@ -43,7 +43,7 @@ fn a_canard_without_a_fold_gets_no_lpc() {
         ntst: 40,
         ncol: 4,
     };
-    let b = run(src, start, (0.0, 1.2), 200);
+    let b = run(src, start, (0.0, 1.2), 0.1, 200);
     let folds = b.specials.iter().filter(|s| s.label == "LPC").count();
     assert_eq!(folds, 0, "{:?}", b.warnings);
     let said = b
@@ -66,7 +66,7 @@ fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
         ntst: 20,
         ncol: 4,
     };
-    let b = run(src, start, (0.0, 2.0), 480);
+    let b = run(src, start, (0.0, 2.0), 0.1, 480);
     let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
     assert_eq!(folds.len(), 1, "{:?}", b.warnings);
     assert!((folds[0].point.alpha - 0.324168).abs() < 1e-5);
@@ -75,6 +75,31 @@ fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
             .iter()
             .any(|w| w.starts_with("LPC point at alpha = 0.324")
                 && w.contains("this LPC point may itself be false")),
+        "{:?}",
+        b.warnings
+    );
+}
+
+/// The Lotka-Volterra center at mu = 0: every orbit around it is closed, so the branch is
+/// vertical and has no fold. On 20 intervals an LPC point is listed at mu = 3e-9.
+#[test]
+fn an_lpc_on_a_vertical_branch_says_that_it_is_vertical() {
+    let src = "par mu=-0.3\nx'=x*(1-y+mu*(1-x))\ny'=y*(x-1)\ndone\n";
+    let start = HopfStart {
+        free: 0,
+        params: vec![0.0],
+        u0: vec![1.0, 1.0],
+        ntst: 20,
+        ncol: 4,
+    };
+    let b = run(src, start, (-1.0, 1.0), 0.5, 30);
+    let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
+    assert_eq!(folds.len(), 1, "{:?}", b.warnings);
+    assert!(folds[0].point.alpha.abs() < 1e-7);
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.starts_with("LPC point at alpha = ") && w.contains("vertical")),
         "{:?}",
         b.warnings
     );
