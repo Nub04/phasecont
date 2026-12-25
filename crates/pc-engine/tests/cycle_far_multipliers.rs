@@ -288,3 +288,47 @@ fn a_pd_start_does_not_take_the_rounding_of_a_large_multiplier() {
         );
     }
 }
+
+/// The coefficient of an NS point needs the argument of the critical pair, which the
+/// matrix does not hold beside a large multiplier.
+#[test]
+fn the_torus_coefficient_beside_a_large_multiplier_is_that_of_a_small_one() {
+    let (model, info) = load_in("tests/models-cycles", "spread_ns");
+    let mut model = build(&model, &info, Evaluator::Jit).unwrap();
+    let cancel = AtomicBool::new(false);
+    let coefficients = [-1.0, -10.0, -20.0].map(|k| {
+        let r = 0.2_f64.sqrt();
+        let profile = (0..=160)
+            .flat_map(|i| {
+                let t = 2.0 * PI * f64::from(i) / 160.0;
+                [r * t.cos(), r * t.sin(), 0.0, 0.0, 0.0]
+            })
+            .collect();
+        let start = CycleStart::Orbit(CycleSetup {
+            free: 0,
+            params: vec![0.2, k],
+            ntst: 40,
+            ncol: 4,
+            profile,
+            period: PI,
+        });
+        let opts = Options {
+            bounds: (0.1, 0.35),
+            hmax: 0.02,
+            max_steps: 200,
+            ..Options::default()
+        };
+        let b = continue_cycle(model.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+        let ns = b
+            .specials
+            .iter()
+            .find(|s| s.label == "NS")
+            .expect("an NS point");
+        ns.extras
+            .coefficient
+            .unwrap_or_else(|| panic!("k={k}: {:?}", b.warnings))
+    });
+    for c in &coefficients[1..] {
+        assert!((c - coefficients[0]).abs() < 1e-7, "{coefficients:?}");
+    }
+}

@@ -225,12 +225,12 @@ const AGREE: f64 = 1.0 / 67_108_864.0;
 /// be before a large matrix sends them to `antiperiodic`.
 const PD_END: f64 = 1e-3;
 
-fn large_entry(mono: &[f64]) -> bool {
+pub(super) fn large_entry(mono: &[f64]) -> bool {
     mono.iter().any(|v| v.abs() >= LARGE_ENTRY)
 }
 
 /// Whether `product` has every value of `intervals`, each to [`AGREE`].
-fn agrees(product: &[(f64, f64)], intervals: &[(f64, f64)]) -> bool {
+pub(super) fn agrees(product: &[(f64, f64)], intervals: &[(f64, f64)]) -> bool {
     let size = |z: &(f64, f64)| z.0.hypot(z.1);
     let floor = 1.0 / intervals.iter().map(size).fold(1.0, f64::max);
     let mut left = product.to_vec();

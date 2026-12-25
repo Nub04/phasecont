@@ -1,0 +1,22 @@
+# A planar Hopf cycle of radius sqrt(b) and period pi, a second pair that leaves it in a
+# torus at b = 0.25 (its multipliers are exp(pi (b - 0.25 +- 0.6 i))), and a state s that
+# leaves 0 at the rate -k, in coordinates in which the rounding of exp(-k pi) reaches the
+# pair. The coefficient of the torus point does not depend on k.
+par b=0.2, k=-20
+s=z3-z2
+x3=z1-s
+x4=z2-z1
+x1=y1-s
+x2=y2-0.7*s
+r=x1^2+x2^2
+q=x3^2+x4^2
+d3=(b-0.25)*x3-0.6*x4 - q*x3
+d4=0.6*x3+(b-0.25)*x4 - q*x4
+ds=-k*s
+y1'=b*x1-2*x2-r*x1 + ds
+y2'=2*x1+b*x2-r*x2 + 0.7*ds
+z1'=d3+ds
+z2'=d4+d3+ds
+z3'=ds+d4+d3+ds
+init y1=0, y2=0, z1=0, z2=0, z3=0
+done
