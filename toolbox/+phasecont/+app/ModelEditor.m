@@ -1565,10 +1565,16 @@ for k = 1:numel(lines)
         "tokens", "once");
     states = [states reshape(string(tok), 1, [])]; %#ok<AGROW>
 end
+declared = [states(:); reshape(string(params), [], 1)];
 for k = 1:strlength(name) - 1
     first = extractBefore(name, k + 1);
     rest = extractAfter(name, k);
-    if any(strcmpi(params, first)) && any(strcmpi([states(:); params(:)], rest))
+    if any(first == ["sin" "cos" "tan" "exp" "log" "sqrt" "abs" "sinh" "cosh" "tanh" "ln"]) ...
+            && any(strcmpi(declared, rest))
+        hint = "To call the function write " + first + "(" + rest + ").";
+        return
+    end
+    if any(strcmpi(declared, first)) && any(strcmpi(declared, rest))
         hint = "To multiply write " + first + "*" + rest + ".";
         return
     end

@@ -263,6 +263,19 @@ classdef LastRunTest < matlab.unittest.TestCase
             line = regexp(txt, "equilibria\{1\} = [^\n]*", "match", "once");
             testCase.verifySubstring(line, "Iterate = 2");
         end
+
+        % ---- the hints of the editor ----
+
+        function aProductOfTwoStatesAndAFunctionWithoutBracketsAreSaid(testCase)
+            app = phasecont.app.ModelEditor(Visible = "off");
+            testCase.addTeardown(@() delete(app));
+            app.setEquations(["x' = xy - x"; "y' = -y"]);
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "To multiply write x*y.");
+            app.setEquations("x' = -sinx");
+            testCase.verifyFalse(app.check());
+            testCase.verifySubstring(app.Diagnostics(1).Message, "write sin(x).");
+        end
     end
 end
 
