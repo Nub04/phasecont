@@ -2525,6 +2525,31 @@ impl StmtParser<'_> {
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
+            // XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0; an `init` line with
+            // that range, and a block that counts down, set them there too.
+            if let Some(
+                range @ Index::Range {
+                    start: from,
+                    end: to,
+                    ..
+                },
+            ) = name.index.as_deref()
+                && from > to
+                && !self.in_block
+            {
+                let span = range.span();
+                let base = clip(&name.text);
+                let message = format!(
+                    "XPPAUT 8.5.2 ignores this initial value because the range counts down, so \
+                     `{base}{to}` to `{base}{from}` start at 0 there; PhaseCont reads it. Write the \
+                     range as `[{to}..{from}]`"
+                );
+                let fix = FixIt {
+                    span,
+                    replacement: format!("[{to}..{from}]"),
+                };
+                self.report(XPPAUT_DROPS, span, message, Some(fix));
+            }
             let gap = self.span(name.span.end(), self.span_at(0).start());
             // XPPAUT reads the value when only a tab or form feed is there.
             if self.src(gap).contains(' ') {
