@@ -1185,6 +1185,9 @@ classdef PhasePlane < handle
             app.EquilibriaOn = on;
             app.refreshControls();
             app.updateEquilibria(on);
+            if ~on && ~app.Model.IsDelay
+                app.setStatus(app.searchText());
+            end
         end
 
         function setCoordinates(app, system, convention)
@@ -3338,6 +3341,15 @@ classdef PhasePlane < handle
         function text = searchText(app)
             % What the Points list holds, for its tooltip and the opening
             % status.
+            if ~app.EquilibriaOn && ~app.Model.IsDelay
+                % The name of the check box.
+                box = "Find equilibria";
+                if app.Model.IsMap
+                    box = "Find fixed points";
+                end
+                text = box + " is off: the Points list is empty.";
+                return
+            end
             what = "equilibria";
             one = "equilibrium";
             if app.Model.IsMap

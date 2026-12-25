@@ -351,5 +351,34 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "1 run stopped early");
             testCase.verifyFalse(contains(said, "(x)"), said);
         end
+
+        % ---- 9: Find equilibria off ----
+
+        function findEquilibriaOffIsSaid(testCase)
+            st = testCase.typedInOrder(testCase.boxes(["x' = y"; "y' = -x - y"], "", ...
+                ["x = 1"; "y = 0"]), "ie", false);
+            testCase.assertSubstring(st.Status, "Points lists the equilibria");
+            testCase.enter(st, "pc-auto-box", false);
+            testCase.verifySubstring(st.Status, "Find equilibria is off");
+            testCase.verifyFalse(contains(st.Status, "Points lists the"), st.Status);
+            t = testCase.one(st, "pc-auto-table");
+            testCase.verifyEmpty(t.Data);
+            testCase.verifyFalse(contains(string(t.Tooltip), "Points lists the"), string(t.Tooltip));
+            testCase.verifySubstring(string(t.Tooltip), "Find equilibria is off");
+            testCase.enter(st, "pc-auto-box", true);
+            testCase.verifySubstring(string(t.Tooltip), "Points lists the equilibria inside the window.");
+            testCase.verifyFalse(contains(st.Status, "is off"), st.Status);
+        end
+
+        function findFixedPointsOffIsSaidForAMap(testCase)
+            m = phasecont.Model.fromSource("x(t+1) = 1 - a*x^2 + y" + newline ...
+                + "y(t+1) = 0.3*x" + newline + "par a=0.3" + newline + "init x=0,y=0" + newline ...
+                + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            st = testCase.window();
+            p = st.openEdited(m, true);
+            p.showEquilibria(false);
+            testCase.verifySubstring(st.Status, "Find fixed points is off");
+        end
     end
 end
