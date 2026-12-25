@@ -29,8 +29,9 @@ use super::eq::{check_params, check_state, linearize, residual};
 use super::eq::{full_params, time_of};
 use super::lyap2::Ctx;
 use super::roots::LinearDde;
-use crate::error::EngineError;
+use crate::error::{EngineError, keep_call_limit};
 use crate::model::DdeModel;
+use crate::normal::zero_to_rounding;
 use pc_ir::{EntryKind, Slot};
 use pc_linalg::{Lu, null_right, singular_values};
 use std::ops::{Add, Mul, Sub};
@@ -124,12 +125,36 @@ pub fn lyapunov(
     lyapunov_scaled(m, x, p, omega, Q_NORM)
 }
 
+/// [`lyapunov`] with the size of the terms that make `l1`, for [`zero_to_rounding`].
+pub(super) fn lyapunov_sized(
+    m: &mut DdeModel,
+    x: &[f64],
+    p: &[f64],
+    omega: f64,
+) -> Result<(Lyapunov, f64), EngineError> {
+    let mut size = 0.0;
+    let l = lyapunov_with(m, x, p, omega, Q_NORM, Some(&mut size))?;
+    Ok((l, size))
+}
+
 fn lyapunov_scaled(
     m: &mut DdeModel,
     x: &[f64],
     p: &[f64],
     omega: f64,
     q_norm: f64,
+) -> Result<Lyapunov, EngineError> {
+    lyapunov_with(m, x, p, omega, q_norm, None)
+}
+
+/// [`lyapunov_scaled`] that also writes to `size` the size of the terms that make `l1`.
+fn lyapunov_with(
+    m: &mut DdeModel,
+    x: &[f64],
+    p: &[f64],
+    omega: f64,
+    q_norm: f64,
+    size: Option<&mut f64>,
 ) -> Result<Lyapunov, EngineError> {
     check_omega_finite(omega, "omega")?;
     check_params(m, p)?;
@@ -140,7 +165,15 @@ fn lyapunov_scaled(
     unit_in_states(&mut pr.q, &mut pr.p, d.as_deref());
     let q: Vec<C> = pr.q.iter().map(|c| c.scale(q_norm)).collect();
     let pv: Vec<C> = pr.p.iter().map(|c| c.scale(1.0 / q_norm)).collect();
-    let c1 = coefficient_in(&mut Ctx::new(m, x, p).scaled(d), &lin, omega, &q, &pv)?;
+    let mut cx = Ctx::new(m, x, p).scaled(d.clone());
+    let c1 = coefficient_sized(
+        &mut cx,
+        &lin,
+        omega,
+        &q,
+        &pv,
+        size.map(|s| (s, d.as_deref())),
+    )?;
     Ok(Lyapunov {
         omega,
         c1: [c1.re, c1.im],
@@ -518,13 +551,33 @@ fn coefficient(
     coefficient_in(&mut Ctx::new(m, x, p_decl), lin, omega, q, pv)
 }
 
-/// `c1` with the forms of `cx`, which sets the coordinates of `lin`, `q` and `pv`.
+/// [`coefficient_sized`] without the size.
+#[cfg(test)]
 fn coefficient_in(
     cx: &mut Ctx,
     lin: &LinearDde,
     omega: f64,
     q: &[C],
     pv: &[C],
+) -> Result<C, EngineError> {
+    coefficient_sized(cx, lin, omega, q, pv, None)
+}
+
+/// `c1` with the forms of `cx`, which sets the coordinates of `lin`, `q` and `pv`. `size`
+/// takes the size of the terms that make `l1`, with the `D` of the coordinates.
+///
+/// The size is that of `normal::first_lyapunov_sized` on the delay formula: `|p_i|` times the
+/// moduli of component `i` of every vector under the product with `p`, of the forms on `a`,
+/// the moduli of `q`, and of how far the rounding of `x` moves `B(a, a)`; the solved vectors
+/// enter as `|B(Re phi, v)| + |B(Im phi, v)|`, where `v` adds up their moduli and
+/// `|Delta(0)^-1 (|B(a, a)| + rounding)|`, with the rounding of `x` and that of `q`.
+fn coefficient_sized(
+    cx: &mut Ctx,
+    lin: &LinearDde,
+    omega: f64,
+    q: &[C],
+    pv: &[C],
+    size: Option<(&mut f64, Option<&[f64]>)>,
 ) -> Result<C, EngineError> {
     let n = lin.dim;
     let d0 = delta(lin, 0.0, 0);
@@ -544,6 +597,55 @@ fn coefficient_in(
     let t2 = cx.b(&phi, &dir_h1100)?;
     let t3 = cx.c(&phi, &phi, &phib)?;
     let w: Vec<C> = (0..n).map(|i| t1[i] + t2[i].scale(2.0) + t3[i]).collect();
+    if let Some((size, d)) = size {
+        let mut terms = || -> Result<f64, EngineError> {
+            let real = |v: Vec<f64>| -> Vec<C> { v.into_iter().map(|a| C::new(a, 0.0)).collect() };
+            let moduli = |v: &[C]| -> Vec<f64> { v.iter().map(|z| z.abs()).collect() };
+            let a = cx.dir(&real(moduli(q)), 0.0);
+            let x: Vec<f64> = (0..n)
+                .map(|i| cx.x[i].abs() / d.map_or(1.0, |d| d[i]))
+                .collect();
+            let x = cx.dir(&real(x), 0.0);
+            let b = cx.b(&a, &a)?;
+            let bu = cx.c(&a, &a, &x)?;
+            let c = cx.c(&a, &a, &a)?;
+            // A component of q that is zero to rounding stands for a rounding of the length of q.
+            let top = norm2(q);
+            let e: Vec<f64> = q
+                .iter()
+                .map(|z| {
+                    if zero_to_rounding(z.abs(), top) {
+                        top
+                    } else {
+                        z.abs()
+                    }
+                })
+                .collect();
+            let e = cx.dir(&real(e), 0.0);
+            let bq = cx.b(&a, &e)?;
+            let beside: Vec<C> = real(
+                (0..n)
+                    .map(|i| b[i].abs() + bu[i].abs() + 2.0 * bq[i].abs())
+                    .collect(),
+            );
+            let solved = solve(&d0, n, &beside)?;
+            let v: Vec<f64> = (0..n)
+                .map(|i| solved[i].abs() + h2000[i].abs() + 2.0 * h1100[i].abs())
+                .collect();
+            let v = cx.dir(&real(v), 0.0);
+            let re: Vec<C> = phi.iter().map(|z| C::new(z.re, 0.0)).collect();
+            let im: Vec<C> = phi.iter().map(|z| C::new(z.im, 0.0)).collect();
+            let (re, im) = (cx.b(&re, &v)?, cx.b(&im, &v)?);
+            let sum: f64 = (0..n)
+                .map(|i| {
+                    let terms = t3[i].abs() + c[i].abs() + t1[i].abs() + 2.0 * t2[i].abs();
+                    pv[i].abs() * (terms + re[i].abs() + im[i].abs())
+                })
+                .sum();
+            Ok(0.5 * sum / omega)
+        };
+        *size = keep_call_limit(terms(), |_| 0.0)?;
+    }
     Ok(bilinear(pv, &w).scale(0.5))
 }
 
