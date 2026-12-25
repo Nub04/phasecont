@@ -277,6 +277,18 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-fit-x0").Value), "3 1.5");
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "40");
         end
+
+        function theFitButtonFramesTheDataOfTheFitTab(testCase)
+            [~, p] = testCase.open(testCase.Forced);
+            line(p.Axes, [100 200], [5 6], Tag = "pc-fit-data", LineStyle = "none", Marker = "o");
+            line(p.Axes, [150 300], [-40 7], Tag = "pc-fit-curve", LineStyle = "none", Marker = ".");
+            p.fitWindow();
+            w = p.Window;
+            testCase.verifyLessThanOrEqual(w(1), 100);
+            testCase.verifyGreaterThanOrEqual(w(2), 300);
+            testCase.verifyLessThanOrEqual(w(3), -40);
+            testCase.verifyGreaterThanOrEqual(w(4), 7);
+        end
     end
 
     methods

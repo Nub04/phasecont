@@ -6593,10 +6593,10 @@ classdef PhasePlane < handle
 
         function fitWindow(app)
             % fitWindow(APP) sets the window, and the z range in the 3D view,
-            % to the runs and equilibria on screen with a margin of 5% (the
-            % button Fit). A run that has not settled counts only until it
-            % leaves a box ten times as wide as the present window
-            % (shownPoints).
+            % to the runs and equilibria on screen, and the data and curve of
+            % the Fit tab, with a margin of 5% (the button Fit). A run that has
+            % not settled counts only until it leaves a box ten times as wide
+            % as the present window (shownPoints).
             if app.View == "delay"
                 app.setStatus(app.DelayViewText);
                 return
@@ -6607,6 +6607,16 @@ classdef PhasePlane < handle
             if ~isempty(app.Moved)
                 Q = app.axisRows([app.Moved.U(:).'; app.Moved.Orbit]);
                 P = [P; Q(all(isfinite(Q), 2), :)];
+            end
+            % The data and the curve of the Fit tab. The opening window does not
+            % count them either.
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-fit-(data|curve)$"), 1, [])
+                Q = [h.XData(:) h.YData(:)];
+                if size(P, 2) == 3
+                    Q(:, 3) = h.ZData(:);
+                end
+                Q = Q(:, 1:size(P, 2));
+                P = [P; Q(all(isfinite(Q), 2), :)]; %#ok<AGROW>
             end
             if isempty(P)
                 if any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
