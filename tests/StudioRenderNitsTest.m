@@ -171,6 +171,39 @@ classdef StudioRenderNitsTest < matlab.unittest.TestCase
             fprintf("StudioRenderNitsTest: longest show(""Fit"") %.2f s on %s\n", slowest, computer);
         end
 
+        function theWaitForTheDiagramEndsWithoutTheKeyRow(testCase)
+            % The key row under the diagram has height 0 while there is no
+            % solid or dashed line, and MATLAB gives such a row no spacing.
+            % The wait for the layout must see the axes as placed then, or
+            % each press runs into its limit (10 s in the narrow layout, 2 s
+            % in the wide one).
+            for sz = [1100 700; 1440 860; 1900 1000]'
+                st = testCase.makeStudio(testCase.SaddleSrc);
+                testCase.resize(st, sz(1), sz(2));
+                st.show("Fit");
+                g = findobj(st.Panels.Diagram, "Type", "axes").Parent;
+                testCase.assertEqual(g.RowHeight{3}, 0, "no branch, so no key");
+                testCase.verifyTrue(st.diagramSettled(), sprintf("%dx%d (%s)", sz(1), sz(2), st.LayoutMode));
+                for height = [16 0]
+                    g.RowHeight{3} = height;
+                    t0 = tic;
+                    while ~st.diagramSettled() && toc(t0) < 15
+                        drawnow;
+                        pause(0.05);
+                    end
+                    testCase.verifyTrue(st.diagramSettled(), sprintf("key row of %d px", height));
+                end
+                % The axes really were read: a wrong size is not settled.
+                g.RowHeight{2} = 100;
+                t0 = tic;
+                while st.diagramSettled() && toc(t0) < 15
+                    drawnow;
+                    pause(0.05);
+                end
+                testCase.verifyFalse(st.diagramSettled(), "axes of 100 px in a larger cell");
+            end
+        end
+
         function theControlColumnFitsInEveryCoordinateSystem(testCase)
             % The rows of the controls must fit the height that the plane
             % panel leaves (controlRoom: the window less 158 px of toolbar,
