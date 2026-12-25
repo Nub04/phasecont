@@ -652,6 +652,45 @@ classdef StudioPlaneRepairTest < matlab.unittest.TestCase
             end
         end
 
+        function theLabelsFitTheSizeTheAxesGetInTheEnd(testCase)
+            % The layout sets the size of the axes after the points are
+            % drawn. A new layout by hand then has nothing to move.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Figure.Position(3:4) = [1400 850];
+            st.applyLayout();
+            st.Editor.setEquations(["x' = y"; "y' = x - x^3 - c*y"]);
+            st.Editor.setParameters("c=0.25");
+            st.Editor.setInitial("x=1.5, y=0");
+            testCase.assertTrue(st.Editor.check());
+            ax = st.Plane.Axes;
+            for k = 1:100
+                drawnow
+                pause(0.05)
+                if ax.InnerPosition(3) > 600
+                    break
+                end
+            end
+            testCase.assertGreaterThan(ax.InnerPosition(3), 600);
+            pause(0.3)
+            drawnow
+            found = [spots("pc-auto-label"); spots("pc-point-name")];
+            st.applyLayout();
+            wanted = [spots("pc-auto-label"); spots("pc-point-name")];
+            testCase.assertSize(found, [6 2]);
+            testCase.verifyEqual(found, wanted, "AbsTol", 0.5);
+
+            function P = spots(tag)
+                % The places of the labels in pixels of the axes.
+                h = findobj(ax, "Tag", tag);
+                P = zeros(numel(h), 2);
+                for q = 1:numel(h)
+                    P(q, :) = h(q).Position(1:2) ./ [diff(ax.XLim) diff(ax.YLim)] ...
+                        .* ax.InnerPosition(3:4);
+                end
+            end
+        end
+
         function theKeyOfThe3DViewSaysWhereAClickStarts(testCase)
             [st, p] = testCase.open(testCase.Three);
             p.setZAxis("z");

@@ -379,6 +379,8 @@ classdef PhasePlane < handle
         UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
         AspectSet (1,1) logical = false
+        % The size of the axes in pixels that the labels were placed for.
+        LabelSize (1,2) double = [0 0]
         % The Time tab (a phasecont.app.TimeView) and the slider rows (a
         % phasecont.app.SliderStrip).
         Times = []
@@ -5383,6 +5385,14 @@ classdef PhasePlane < handle
             % The labels are offset in pixels, so a new size of the axes moves them.
             host.Tabs.AutoResizeChildren = "off";
             host.Tabs.SizeChangedFcn = @(~, ~) relabel(app);
+            try
+                % The layout gives the axes their size after the first
+                % labels are placed, and in a hidden window the tabs say
+                % nothing. The axes have this event, which is not documented.
+                addlistener(ax, "SizeChanged", @(~, ~) relabelMoved(app));
+            catch
+                % Without it a label can stand some pixels off its place.
+            end
 
             app.Ui = ui;
             app.Axes = ax;
@@ -7225,10 +7235,11 @@ classdef PhasePlane < handle
             % equilibria would stack them. The boxes are estimates in
             % pixels, since reading Extent draws the figure.
             ax = app.Axes;
+            ip = ax.InnerPosition;
+            app.LabelSize = ip(3:4);
             if app.ZIndex > 0
                 return
             end
-            ip = ax.InnerPosition;
             if any(ip(3:4) < 50)
                 ip(3:4) = [400 400];
             end
@@ -8193,6 +8204,15 @@ function relabel(app)
 % Size callback of the plane tabs: put the type labels at their pixel offset.
 if isvalid(app)
     app.fitPlot();
+end
+end
+
+function relabelMoved(app)
+% Size event of the axes: place the labels again when the axes have another
+% size than the labels were placed for.
+if isvalid(app) && ~isempty(app.Axes) && isvalid(app.Axes) ...
+        && any(abs(app.Axes.InnerPosition(3:4) - app.LabelSize) > 1)
+    app.placeLabels();
 end
 end
 
