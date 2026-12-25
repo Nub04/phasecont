@@ -2029,12 +2029,24 @@ classdef PhasePlane < handle
             % setZAxis of a script leaves them off.
             if app.ZIndex == 0 && name ~= app.NoZ
                 app.rememberNullclines();
-            elseif app.ZIndex > 0 && name == app.NoZ ...
-                    && bitand(app.Marks, app.Nulls3DBit) ~= 0
-                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
+            back = app.ZIndex > 0 && name == app.NoZ ...
+                && bitand(app.Marks, app.Nulls3DBit) ~= 0;
+            if back
                 app.NullclinesOn = true;
             end
-            app.setZAxis(name);
+            try
+                app.setZAxis(name);
+            catch err
+                % The 3D view stays, and so do its nullclines off.
+                if back
+                    app.NullclinesOn = false;
+                end
+                rethrow(err);
+            end
+            if back
+                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
         end
 
         function comeBack3D(app, last)
