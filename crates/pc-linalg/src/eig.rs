@@ -1,12 +1,131 @@
 //! Eigenvalues and eigenvectors of a real square matrix.
 
 use crate::dense::{LinalgError, check, room};
+use crate::scale::{exponent, times_pow2};
 use faer::MatRef;
 use faer::diag::Diag;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::get_global_parallelism;
 use faer::linalg::evd::{ComputeEigenvectors, evd_real, evd_scratch};
 use faer::linalg::solvers::Eigen;
+
+/// A row and a column of one index whose largest entries are further apart than this make
+/// [`balanced`] look at a matrix.
+const UNEVEN: f64 = 1024.0;
+/// Sweeps over the matrix at most; the balancing ends by itself after a few.
+const MAX_SWEEPS: usize = 100;
+
+/// `B = D^-1 A D` with `D = diag(2^e)`: the eigenvalues are those of `A`, and `D y` is an
+/// eigenvector of `A` for an eigenvector `y` of `B`.
+struct Balanced {
+    b: Vec<f64>,
+    e: Vec<i32>,
+}
+
+impl Balanced {
+    /// `D y` for `y = re + i im`, times the power of two that brings its largest part below 1.
+    fn back(&self, re: &mut [f64], im: &mut [f64]) {
+        let top = re
+            .iter()
+            .zip(im.iter())
+            .zip(&self.e)
+            .map(|((r, i), &e)| (r.abs().max(i.abs()), e))
+            .filter(|&(m, _)| m > 0.0)
+            .map(|(m, e)| exponent(m).saturating_add(e))
+            .max()
+            .unwrap_or(0);
+        for ((r, i), &e) in re.iter_mut().zip(im).zip(&self.e) {
+            let e = e.saturating_sub(top);
+            *r = times_pow2(*r, e);
+            *i = times_pow2(*i, e);
+        }
+    }
+}
+
+fn largest(values: impl Iterator<Item = f64>) -> f64 {
+    values.fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// The 2-norm, without overflow of the squares.
+fn norm2(values: impl Iterator<Item = f64> + Clone) -> f64 {
+    let m = largest(values.clone());
+    if m == 0.0 {
+        return 0.0;
+    }
+    m * values.map(|v| (v / m) * (v / m)).sum::<f64>().sqrt()
+}
+
+/// The balanced form of the finite n-by-n column-major matrix `a`, for a matrix whose
+/// states are measured in units far apart; `None` when `a` is to be used as it is.
+///
+/// The algorithm is that of Parlett and Reinsch (1969) with scales that are powers of two,
+/// so that no digit changes, in the form that James, Langou and Lowery give as Algorithm 3
+/// ("On matrix balancing and eigenvector computation", arXiv:1401.5766): the 2-norms of a
+/// row and a column take the diagonal in. Leaving it out can scale a nearly triangular
+/// matrix until its eigenvectors have no accurate digit.
+///
+/// A matrix is used as it is, with the same bits of its eigenvalues as before, unless a row
+/// and its column are [`UNEVEN`], its largest entry stands off the diagonal (balancing keeps
+/// the diagonal) and the balanced matrix has no larger entry than it.
+fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
+    let size = largest(a.iter().copied());
+    if size <= largest(a.iter().step_by(n.saturating_add(1)).copied()) {
+        return None;
+    }
+    let uneven = (0..n).any(|i| {
+        let column = largest(a[n * i..n * i + n].iter().copied());
+        let row = largest(a[i..].iter().step_by(n).copied());
+        column > 0.0 && row > 0.0 && (column > UNEVEN * row || row > UNEVEN * column)
+    });
+    if !uneven {
+        return None;
+    }
+    let mut b = Vec::new();
+    b.try_reserve_exact(a.len()).ok()?;
+    b.extend_from_slice(a);
+    let mut e = vec![0_i32; n];
+    for _ in 0..MAX_SWEEPS {
+        let mut changed = false;
+        for i in 0..n {
+            let c = norm2(b[n * i..n * i + n].iter().copied());
+            let r = norm2(b[i..].iter().step_by(n).copied());
+            if !(c > 0.0 && r > 0.0 && c.is_finite() && r.is_finite()) {
+                continue;
+            }
+            let (mut cf, mut rf, mut k) = (c, r, 0_i32);
+            while cf < rf / 2.0 {
+                (cf, rf, k) = (cf * 2.0, rf / 2.0, k.saturating_add(1));
+            }
+            while cf / 2.0 >= rf {
+                (cf, rf, k) = (cf / 2.0, rf * 2.0, k.saturating_sub(1));
+            }
+            // A step is taken only when it lowers c^2 + r^2 by 5 percent or more.
+            let m = c.max(r);
+            let squares = |c: f64, r: f64| (c / m) * (c / m) + (r / m) * (r / m);
+            if k == 0 || squares(cf, rf) >= 0.95 * squares(c, r) {
+                continue;
+            }
+            // Column i is multiplied by 2^k and row i divided by it; the diagonal stays.
+            // An entry that would leave the normal range would lose digits.
+            let lost = |v: f64, k: i32| v != 0.0 && !times_pow2(v, k).is_normal();
+            if (0..n).any(|j| {
+                j != i && (lost(b[j + n * i], k) || lost(b[i + n * j], k.saturating_neg()))
+            }) {
+                continue;
+            }
+            for j in (0..n).filter(|&j| j != i) {
+                b[j + n * i] = times_pow2(b[j + n * i], k);
+                b[i + n * j] = times_pow2(b[i + n * j], k.saturating_neg());
+            }
+            e[i] = e[i].saturating_add(k);
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    (largest(b.iter().copied()) <= size).then_some(Balanced { b, e })
+}
 
 fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
     check(a, n, n)?;
@@ -23,6 +142,8 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
         return Ok(Vec::new());
     }
     check(a, n, n)?;
+    let own = balanced(a, n);
+    let m = own.as_ref().map_or(a, |o| &o.b);
     // The eigenvalues only: no Schur vectors and no eigenvectors are formed. This is
     // `MatRef::eigenvalues` with a workspace whose allocation can fail: that one ends the
     // process where the memory does not give it, 16 n^2 bytes and more.
@@ -33,7 +154,7 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
     let mut work = MemBuffer::try_new(work).map_err(|_| no_room)?;
     let (mut re, mut im) = (Diag::<f64>::zeros(n), Diag::<f64>::zeros(n));
     evd_real(
-        MatRef::from_column_major_slice(a, n, n),
+        MatRef::from_column_major_slice(m, n, n),
         re.as_mut(),
         im.as_mut(),
         None,
@@ -89,7 +210,9 @@ pub fn eigvec(
             LinalgError::NotFinite
         });
     }
-    let evd = decompose(a, n)?;
+    check(a, n, n)?;
+    let own = balanced(a, n);
+    let evd = decompose(own.as_ref().map_or(a, |o| &o.b), n)?;
     let s = evd.S().column_vector();
     let mut k = 0;
     let mut best = f64::INFINITY;
@@ -103,6 +226,9 @@ pub fn eigvec(
     let u = evd.U();
     let mut re: Vec<f64> = (0..n).map(|i| u[(i, k)].re).collect();
     let mut im: Vec<f64> = (0..n).map(|i| u[(i, k)].im).collect();
+    if let Some(own) = &own {
+        own.back(&mut re, &mut im);
+    }
     let norm = re
         .iter()
         .zip(&im)
@@ -228,6 +354,53 @@ mod tests {
                     .fold(f64::INFINITY, f64::min);
                 assert!(d <= 1e-12 * scale, "n={n} lam=({r}, {i}) d={d}");
             }
+        }
+    }
+
+    #[test]
+    fn a_balanced_hessenberg_with_noise_is_not_worse_than_the_matrix_as_it_stands() {
+        // Upper Hessenberg, one large coupling, rounding noise below the diagonal.
+        let n = 4;
+        let mut a = vec![0.0; n * n];
+        for i in 0..n {
+            a[i + n * i] = (i + 1) as f64;
+            for j in i + 1..n {
+                a[i + n * j] = 1.0;
+            }
+            if i > 0 {
+                a[i + n * (i - 1)] = 1e-22;
+            }
+        }
+        a[n] = 1e6;
+        assert!(balanced(&a, n).is_some());
+        let residual = |lam: (f64, f64), v: &[(f64, f64)]| {
+            (0..n)
+                .map(|i| {
+                    let (mut re, mut im) = (0.0, 0.0);
+                    for j in 0..n {
+                        re += a[i + n * j] * v[j].0;
+                        im += a[i + n * j] * v[j].1;
+                    }
+                    let (vr, vi) = v[i];
+                    (re - (lam.0 * vr - lam.1 * vi)).hypot(im - (lam.0 * vi + lam.1 * vr))
+                })
+                .fold(0.0_f64, f64::max)
+        };
+        let plain = decompose(&a, n).unwrap();
+        let (s, u) = (plain.S().column_vector(), plain.U());
+        for k in 0..n {
+            let length = (0..n).map(|i| u[(i, k)].norm_sqr()).sum::<f64>().sqrt();
+            let v: Vec<(f64, f64)> = (0..n)
+                .map(|i| (u[(i, k)].re / length, u[(i, k)].im / length))
+                .collect();
+            let lam = (s[k].re, s[k].im);
+            let (vr, vi) = eigvec(&a, n, lam).unwrap();
+            let own: Vec<(f64, f64)> = vr.into_iter().zip(vi).collect();
+            let (before, after) = (residual(lam, &v), residual(lam, &own));
+            assert!(
+                after <= before.max(1e-15 * 1e6),
+                "{lam:?}: {before} {after}"
+            );
         }
     }
 

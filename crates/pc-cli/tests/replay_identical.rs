@@ -113,8 +113,18 @@ fn a_value_the_file_does_not_store_is_no_difference() {
         special.insert("coefficient".into(), Value::Null);
     });
     let second = &report["runs"][1];
-    assert_eq!(second["identical"], true, "{second}");
+    // Nothing is named. The fixture's eigenvalues are of an older program, and the rows may
+    // differ from this one's in their last digit, with or without the keys removed.
+    assert_eq!(second["message"], "", "{second}");
+    assert!(last_digits_at_most(second), "{second}");
     assert_eq!(rc, 0);
+}
+
+/// The rows differ by no more than rounding, and the run is identical exactly when they do not
+/// differ at all.
+fn last_digits_at_most(run: &Value) -> bool {
+    let d = run["max_rel_diff"].as_f64().unwrap();
+    d <= 1e-15 && run["identical"] == (d == 0.0)
 }
 
 /// The second run of the fixture (25 points, an H point at index 21) as a run that was
@@ -156,7 +166,7 @@ fn a_cancelled_run_passes_on_the_points_it_stored() {
     for n in [1, 10, 22, 23, 25] {
         let (rc, run) = replay_cancelled(&format!("cancel{n}"), n, |_, _| {});
         assert_eq!(run["pass"], true, "{n}: {run}");
-        assert_eq!(run["identical"], true, "{n}: {run}");
+        assert!(last_digits_at_most(&run), "{n}: {run}");
         assert_eq!(
             says(&run),
             format!("cancelled run: {n} stored points compared")
