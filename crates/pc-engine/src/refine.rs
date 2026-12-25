@@ -1151,12 +1151,14 @@ fn refine_each(
                     && let Ok(Some(by)) =
                         loose_residual(model, params, free, (&sp.point.u, sp.point.alpha))
                 {
-                    let finer = 10f64.powi(by.log10().round() as i32 - 1);
+                    // Written as text: a power of ten need not print as one, and `powi` with a
+                    // variable exponent links the x87 `pow` on windows-gnu.
+                    let finer = by.log10().round() as i32 - 1;
                     branch.warnings.push(format!(
                         "the equations at the BP near point {} are off by {by:.1e}, within tol_f = \
                          {:e} but far above rounding, so a small term may have broken the branch \
                          point apart and the run may have changed branch there; run again with \
-                         tol_f = {finer:e}",
+                         tol_f = 1e{finer}",
                         sp.index, opts.tol_f
                     ));
                 }

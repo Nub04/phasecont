@@ -535,7 +535,12 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             testCase.verifyEqual(st.Plane.Params(1), p);
             ax.ButtonDownFcn(ax, at);
             st.Figure.WindowButtonUpFcn(st.Figure, struct());
-            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k));
+            % The size of the axes is in the message: a click counts in pixels.
+            t = findobj(ax, "Tag", "pc-diagram-label");
+            testCase.verifyEqual(st.Plane.Params(1), br.Alpha(k), ...
+                "axes at " + mat2str(round(getpixelposition(ax))) + ", XLim " ...
+                + mat2str(ax.XLim, 4) + ", labels at " + strjoin(string(arrayfun( ...
+                @(h) mat2str(h.Extent, 4), t, UniformOutput = false)), "; "));
         end
 
         % ---- questions ----
