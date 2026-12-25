@@ -745,10 +745,23 @@ fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: boo
     let Some(kind) = lost_kind(map, opts) else {
         return;
     };
+    // The unit of the band: 1, or for a flow that stays below it everywhere, as in slow units
+    // of time, the largest modulus on the branch. One unit for all points, so that rounding
+    // noise at a point where all values vanish stays on neither side.
+    let largest = branch
+        .points
+        .iter()
+        .flat_map(|p| &p.eigenvalues)
+        .fold(0.0_f64, |m, z| m.max(z.0.hypot(z.1)));
+    let unit = if kind == Spectrum::Flow {
+        largest.min(1.0)
+    } else {
+        1.0
+    };
     let points: Vec<_> = branch
         .points
         .iter()
-        .map(|p| (p.alpha, lost::count(kind, &p.eigenvalues)))
+        .map(|p| (p.alpha, lost::count_in(kind, &p.eigenvalues, unit)))
         .collect();
     let specials = branch.specials.iter().map(|s| (s.index, s.label.as_str()));
     let found = lost::lost_points(kind, &points, specials, skip_first, &[]);

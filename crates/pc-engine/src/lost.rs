@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `max(1, |lambda|)`, is on neither side. Measured: rounding leaves the real parts of
 /// centres and the distance of multipliers -1 from the circle below 1e-15, and a coupled
 /// (defective) centre with entries of 1000 below 1e-8 relative.
+/// In the warning after a run of a flow whose values are all below 1 in modulus, as in slow
+/// units of time, the largest modulus of the branch stands in place of the 1 (`count_in`).
 const AXIS_REL: f64 = 1e-7;
 /// The same relative to the largest modulus at the point, for the rounding of the eigenvalue
 /// computation on stiff Jacobians.
@@ -63,6 +65,11 @@ pub(crate) struct Count {
 /// The counts of `values` as (re, im); `None` when one is not finite, and when there are none
 /// unless they are roots, of which a point may have none right of the search line.
 pub(crate) fn count(kind: Spectrum, values: &[(f64, f64)]) -> Option<Count> {
+    count_in(kind, values, 1.0)
+}
+
+/// [`count`] with the band relative to `max(unit, |lambda|)`.
+pub(crate) fn count_in(kind: Spectrum, values: &[(f64, f64)], unit: f64) -> Option<Count> {
     if (values.is_empty() && kind != Spectrum::Roots)
         || !values.iter().all(|v| v.0.is_finite() && v.1.is_finite())
     {
@@ -95,7 +102,7 @@ pub(crate) fn count(kind: Spectrum, values: &[(f64, f64)]) -> Option<Count> {
             Spectrum::Flow | Spectrum::Roots => re,
             Spectrum::Map | Spectrum::Cycle => modulus - 1.0,
         };
-        let band = (AXIS_REL * modulus.max(1.0)).max(floor);
+        let band = (AXIS_REL * modulus.max(unit)).max(floor);
         if side > band {
             c.unstable += 1;
         } else if side >= -band {
