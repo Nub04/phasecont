@@ -197,6 +197,24 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyEmpty(testCase.option(r.LastCall, "Switch"));
         end
 
+        function aSwitchTypedForAnotherTypeIsNotSent(testCase)
+            [st, r] = testCase.open(testCase.Hopf);
+            r.setState([0 0]);
+            r.setFree("mu");
+            r.setBounds([-1 0.5]);
+            testCase.runIt(r);
+            r.setSwitch("BP1");
+            sp = r.Branches{1}.Specials;
+            r.pickSpecial(1, find(string({sp.Label}) == "H", 1));
+            testCase.assertEqual(r.Type, "LC");
+            r.setMore("");
+            r.setSteps(5);
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 2, st.Status);
+            testCase.verifyEmpty(testCase.option(r.LastCall, "Switch"));
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-switch").Value), "BP1");
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)
