@@ -220,6 +220,8 @@ Loosest to tightest (measured; XPPAUT 8.0 differs from C here):
 
 One measured case differs from this table. XPPAUT 8.5.2 takes a comparison and a `^` or `**` that follows it from left to right at one level, so `3<2^3` is `(3<2)^3`, which is 0, while PhaseCont reads `3<(2^3)`, which is 1 (measured 2026-12-23; the only earlier probe, `2^3>9`, reads the same both ways). PhaseCont keeps its reading (PhaseCont choice) and warns with ODE0084.
 
+**Depth.** Brackets, calls, prefix operators, powers, comparisons and `if` nest up to 200 deep. A left chain of operators of one level, such as `a+b-c` or `a*b/c`, adds no nesting, however long it is, and XPPAUT 8.5.2 reads a flat sum of 500 terms (measured 2026-12-24, probe `long-sum`). The whole tree may be 600 levels high: a sum of `n` numbers or names is `n` levels high, and its highest term adds to that. Past either limit the reader reports ODE0017 with the number (PhaseCont choice: the limits keep every later pass within a small stack).
+
 Measured examples, each of which is a parser test:
 
 | Expression | Reads as | XPPAUT 8.0 value (`x=3`) |
@@ -413,7 +415,7 @@ Each pass (include, expand, check) keeps at most 10000 diagnostics (`MAX_DIAGNOS
 | ODE0014 | warning | An operator mix whose XPPAUT 8.0 precedence differs from C, such as `2*x>1` or `a^b^c`. The fix-it adds parentheses ([Precedence warnings](#precedence-warnings)). |
 | ODE0015 | error | An array index form that is not `[i1..i2]`, `[j]`, `[j+n]`, `[j-n]`, `[j*n]` or `[n]` with unsigned integers that fit in 32 bits, a range `[i1..i2]` used as a value instead of after a name, or a constant index `[n]` on its own or on a name where it is not read as part of the name (an initial value, `map`, `markov`, `set`, `wiener`, `global` target or option name) ([Arrays](#arrays)). |
 | ODE0016 | error | An `if(c)then(a)else(b)` expression that is missing a part or a closing parenthesis. |
-| ODE0017 | error | An expression nested more than 200 levels deep. |
+| ODE0017 | error | An expression nested more than 200 levels deep, or more than 600 levels high, as a sum of 601 terms is. |
 | ODE0018 | error | The first line of the file starts with a digit, so the file is in the old XPPAUT format ([Lines](#lines)). |
 | ODE0019 | error | A line that matches no statement form ([Statement details](#statement-details)). |
 | ODE0020 | error | A line with a known statement form whose parts are wrong, such as `table` with no name or an `#include` with an empty quoted name ([Statement details](#statement-details)). |

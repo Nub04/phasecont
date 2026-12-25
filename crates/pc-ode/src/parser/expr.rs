@@ -17,8 +17,9 @@
 //! as silent placeholders. Precedence warnings are left out for any part of
 //! the tree that came from error recovery, since its reading is a guess.
 //!
-//! No tree is deeper than `MAX_DEPTH` levels, so the parser and every
-//! recursive pass over the tree stay within a small stack.
+//! No tree nests deeper than `MAX_DEPTH` levels, and none is higher than
+//! `MAX_CHAIN`, so the parser and every recursive pass over the tree stay
+//! within a small stack.
 //!
 //! Parentheses are tracked while parsing, so that the precedence warnings
 //! leave parenthesized operands alone, but they are not kept in the tree.
@@ -65,20 +66,39 @@ pub const POWER_AFTER_COMPARISON: Code = Code(84);
 pub const UNSUPPORTED_INDEX: Code = Code(15);
 /// An `if` that is not `if(c)then(a)else(b)`.
 pub const MALFORMED_IF: Code = Code(16);
-/// An expression whose tree would be deeper than `MAX_DEPTH`.
+/// An expression past [`MAX_DEPTH`] or [`MAX_CHAIN`].
 pub const EXPRESSION_TOO_DEEP: Code = Code(17);
 
-/// The deepest expression tree the parser builds. A leaf has height 1, and
-/// every node adds one level: each operator in a chain such as `x+x+x`,
-/// each prefix operator, call and `if`. Parentheses do not add a level to
-/// the tree, but nesting them counts against the same limit while parsing.
+/// The deepest nesting the parser accepts: brackets, calls, prefix
+/// operators, powers, comparisons and `if` each add a level, and so does a
+/// change between the two levels of arithmetic. A left chain of operators of
+/// one level, such as `a+b-c+d` or `a*b/c`, adds none, however long it is.
+/// 200 levels is far more than a hand-written model needs.
 ///
-/// An expression that would go deeper gets one [`EXPRESSION_TOO_DEEP`]
-/// error and the rest of it is skipped. The limit keeps the parser and
-/// every later recursive pass over the tree (`strip_spans`, `Clone`, `Drop`,
-/// `check`, the writer) within a 2 MB stack. 200 levels is far more than a
-/// hand-written model needs.
+/// An expression that would go past this limit or past [`MAX_CHAIN`] gets one
+/// [`EXPRESSION_TOO_DEEP`] error and the rest of it is skipped.
 const MAX_DEPTH: usize = 200;
+
+/// The highest tree the parser builds. A leaf has height 1 and every node adds
+/// one level, so a chain of `n` terms is `n` levels high. XPPAUT 8.5.2 reads a
+/// flat sum of 500 terms (measured 2026-12-24).
+///
+/// The reader, the check, the array expansion, the writer and the fallback
+/// evaluator walk such a chain in a loop. What still recurses once for each
+/// level is the derived `Clone`, `Drop`, `PartialEq` and `Debug` of the tree and
+/// the lowering of `pc-ir`. In a release build `Clone` takes the most of those
+/// that run, 204 bytes a level, and `Debug` 436 (measured 2026-12-24), so 1 MB
+/// of stack holds more than four times this height.
+const MAX_CHAIN: usize = 600;
+
+/// The level of an operator whose left chain adds no nesting, or 0.
+fn chain_level(op: BinaryOp) -> u8 {
+    match op {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Or => 1,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::And => 2,
+        _ => 0,
+    }
+}
 
 /// The longest piece of source text a message quotes, in bytes. Longer text
 /// is cut in the middle, so that the size of a message does not grow with
@@ -229,29 +249,33 @@ struct Parsed {
     outer: Span,
     /// The height of `expr`: 1 for a leaf, plus 1 per level of nodes.
     height: usize,
+    /// The nesting of `expr`, checked against [`MAX_DEPTH`]: its height
+    /// without the steps down a left chain.
+    nest: usize,
     /// `expr`, or something inside it, came from error recovery.
     recovered: bool,
 }
 
 impl Parsed {
-    fn new(expr: Expr, height: usize, recovered: bool) -> Parsed {
+    fn new(expr: Expr, height: usize, nest: usize, recovered: bool) -> Parsed {
         let outer = expr.span();
         Parsed {
             expr: Box::new(expr),
             parens: false,
             outer,
             height,
+            nest,
             recovered,
         }
     }
 
     fn leaf(expr: Expr) -> Parsed {
         let recovered = expr.is_error();
-        Parsed::new(expr, 1, recovered)
+        Parsed::new(expr, 1, 1, recovered)
     }
 
     fn error(span: Span) -> Parsed {
-        Parsed::new(Expr::Error { span }, 1, true)
+        Parsed::new(Expr::Error { span }, 1, 1, true)
     }
 }
 
@@ -433,11 +457,11 @@ impl<'a> Parser<'_, 'a> {
 
     /// Reports [`EXPRESSION_TOO_DEEP`] at `span`, once per expression, and
     /// skips the rest of the expression up to the next stop token.
-    fn too_deep(&mut self, span: Span) {
+    fn too_deep(&mut self, span: Span, limit: usize) {
         if !self.too_deep_reported {
             self.too_deep_reported = true;
             let message = format!(
-                "this expression is more than {MAX_DEPTH} levels deep; split it into \
+                "this expression is more than {limit} levels deep; split it into \
                  smaller parts"
             );
             self.report(EXPRESSION_TOO_DEEP, span, message, None);
@@ -742,8 +766,13 @@ impl Parser<'_, '_> {
         let exponent = self.in_exponent();
         self.advance();
         let mut operand = self.level4();
-        if operand.height >= MAX_DEPTH {
-            self.too_deep(op_span);
+        if operand.nest >= MAX_DEPTH || operand.height >= MAX_CHAIN {
+            let limit = if operand.nest >= MAX_DEPTH {
+                MAX_DEPTH
+            } else {
+                MAX_CHAIN
+            };
+            self.too_deep(op_span, limit);
             operand.recovered = true;
             return operand;
         }
@@ -757,13 +786,14 @@ impl Parser<'_, '_> {
             }
         }
         let height = operand.height + 1;
+        let nest = operand.nest + 1;
         let recovered = operand.recovered || !allowed;
         let expr = Expr::Unary {
             op,
             operand: operand.expr,
             span,
         };
-        Parsed::new(expr, height, recovered)
+        Parsed::new(expr, height, nest, recovered)
     }
 
     /// Reports `not` after an operator, or a sign right after `not`, both of
@@ -963,7 +993,7 @@ impl Parser<'_, '_> {
     }
 
     /// Builds a binary node and gives the precedence warnings for it. A node
-    /// that would be deeper than [`MAX_DEPTH`] is not built: the depth error
+    /// past [`MAX_DEPTH`] or [`MAX_CHAIN`] is not built: the depth error
     /// is reported at `op_span`, the rest of the expression is skipped and
     /// `lhs` is returned. `recovered` marks a node built by error recovery.
     fn binary(
@@ -976,8 +1006,21 @@ impl Parser<'_, '_> {
         recovered: bool,
     ) -> Parsed {
         let height = 1 + lhs.height.max(rhs.height);
-        if height > MAX_DEPTH {
-            self.too_deep(op_span);
+        let level = chain_level(op);
+        let continues = level != 0
+            && matches!(&*lhs.expr, Expr::Binary { op, .. } if chain_level(*op) == level);
+        let nest = if continues {
+            lhs.nest.max(rhs.nest + 1)
+        } else {
+            lhs.nest.max(rhs.nest) + 1
+        };
+        if nest > MAX_DEPTH || height > MAX_CHAIN {
+            let limit = if nest > MAX_DEPTH {
+                MAX_DEPTH
+            } else {
+                MAX_CHAIN
+            };
+            self.too_deep(op_span, limit);
             let mut lhs = lhs;
             lhs.recovered = true;
             return lhs;
@@ -999,7 +1042,7 @@ impl Parser<'_, '_> {
             implicit,
             span,
         };
-        Parsed::new(expr, height, recovered)
+        Parsed::new(expr, height, nest, recovered)
     }
 
     /// Warns when `child` is an unparenthesized binary node whose operator
@@ -1031,7 +1074,7 @@ impl Parser<'_, '_> {
         if self.depth >= MAX_DEPTH {
             let span = self.span_at(0);
             let point = self.point_at(0);
-            self.too_deep(span);
+            self.too_deep(span, MAX_DEPTH);
             return Parsed::error(point);
         }
         self.depth += 1;
@@ -1151,7 +1194,7 @@ impl Parser<'_, '_> {
     fn name_or_call(&mut self) -> Parsed {
         let (ident, recovered) = self.name();
         if *self.kind(0) != TokenKind::LParen {
-            return Parsed::new(Expr::Name(*ident), 1, recovered);
+            return Parsed::new(Expr::Name(*ident), 1, 1, recovered);
         }
         self.call(ident, recovered)
     }
@@ -1182,12 +1225,14 @@ impl Parser<'_, '_> {
         self.advance();
         let mut args = Vec::new();
         let mut height = 0;
+        let mut nest = 0;
         if *self.kind(0) == TokenKind::RParen {
             self.advance();
         } else {
             loop {
                 let arg = self.full();
                 height = height.max(arg.height);
+                nest = nest.max(arg.nest);
                 recovered |= arg.recovered;
                 args.push(arg.expr);
                 match self.kind(0) {
@@ -1204,7 +1249,7 @@ impl Parser<'_, '_> {
                 }
             }
         }
-        self.finish_call(ident, open, args, height, recovered)
+        self.finish_call(ident, open, args, (height, nest), recovered)
     }
 
     /// Builds the call node, or reports that it would be too deep.
@@ -1218,12 +1263,17 @@ impl Parser<'_, '_> {
         ident: Box<Ident>,
         open: Span,
         args: Vec<Box<Expr>>,
-        height: usize,
+        (height, nest): (usize, usize),
         recovered: bool,
     ) -> Parsed {
         let span = ident.span.to(self.prev_end());
-        if height >= MAX_DEPTH {
-            self.too_deep(open);
+        if nest >= MAX_DEPTH || height >= MAX_CHAIN {
+            let limit = if nest >= MAX_DEPTH {
+                MAX_DEPTH
+            } else {
+                MAX_CHAIN
+            };
+            self.too_deep(open, limit);
             return Parsed::error(span);
         }
         let expr = Expr::Call {
@@ -1231,7 +1281,7 @@ impl Parser<'_, '_> {
             args: args.into_iter().map(|a| *a).collect(),
             span,
         };
-        Parsed::new(expr, height + 1, recovered)
+        Parsed::new(expr, height + 1, nest + 1, recovered)
     }
 
     fn report_unclosed(&mut self, open: Span, what: &str) {
@@ -1268,6 +1318,7 @@ impl Parser<'_, '_> {
             parens: true,
             outer: open.to(self.prev_end()),
             height: inner.height,
+            nest: inner.nest,
             recovered,
         }
     }
@@ -1297,9 +1348,15 @@ impl Parser<'_, '_> {
     fn make_if(&mut self, start: Span, parts: Vec<Parsed>, recovered: bool) -> Parsed {
         let span = start.to(self.prev_end());
         let height = parts.iter().map(|p| p.height).max().unwrap_or(0);
+        let nest = parts.iter().map(|p| p.nest).max().unwrap_or(0);
         let recovered = recovered || parts.iter().any(|p| p.recovered);
-        if height >= MAX_DEPTH {
-            self.too_deep(start);
+        if nest >= MAX_DEPTH || height >= MAX_CHAIN {
+            let limit = if nest >= MAX_DEPTH {
+                MAX_DEPTH
+            } else {
+                MAX_CHAIN
+            };
+            self.too_deep(start, limit);
             return Parsed::error(span);
         }
         let mut parts = parts.into_iter().map(|p| p.expr);
@@ -1313,7 +1370,7 @@ impl Parser<'_, '_> {
             else_,
             span,
         };
-        Parsed::new(expr, height + 1, recovered)
+        Parsed::new(expr, height + 1, nest + 1, recovered)
     }
 
     /// Reports a malformed `if` at the current token and fills the missing

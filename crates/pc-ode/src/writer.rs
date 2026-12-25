@@ -577,34 +577,16 @@ fn expr(e: &Expr) -> Both {
                 relaxed: form(inner.relaxed, true),
             }
         }
-        Expr::Binary {
-            op,
-            lhs,
-            rhs,
-            implicit,
-            ..
-        } => {
-            let l = expr(lhs);
-            let r = expr(rhs);
-            let left = if *op == BinaryOp::Mul && *implicit {
-                implicit_left(lhs, l)
-            } else {
-                let wrap = binary_child_wrap(*op, lhs, &l.normal, false);
-                l.normal.wrap_if(wrap != Wrap::No)
-            };
-            let form = |o: Out, relaxed: bool| {
-                let wrap = binary_child_wrap(*op, rhs, &o, true);
-                // A sign may follow an operator, so the relaxed form writes `a*-2`.
-                let sign = relaxed && is_sign(rhs);
-                let o = o.wrap_if(
-                    !sign && (wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed)),
-                );
-                binary_text(*op, *implicit, &left, o)
-            };
-            Both {
-                normal: form(r.normal, false),
-                relaxed: form(r.relaxed, true),
+        Expr::Binary { .. } => {
+            // A long sum is a deep tree down its left side: that side is written
+            // in a loop, from the innermost operator out.
+            let mut chain = Vec::new();
+            let mut left = e;
+            while let Expr::Binary { lhs, .. } = left {
+                chain.push(left);
+                left = lhs;
             }
+            chain.into_iter().rev().fold(expr(left), joined)
         }
         Expr::Call { name, args, .. } => {
             let args: Vec<String> = args.iter().map(expr_text).collect();
@@ -618,6 +600,38 @@ fn expr(e: &Expr) -> Both {
             expr_text(then),
             expr_text(else_)
         )),
+    }
+}
+
+/// Writes the binary node `e`, whose left operand is already written as `l`.
+fn joined(l: Both, e: &Expr) -> Both {
+    let Expr::Binary {
+        op,
+        lhs,
+        rhs,
+        implicit,
+        ..
+    } = e
+    else {
+        return l;
+    };
+    let r = expr(rhs);
+    let left = if *op == BinaryOp::Mul && *implicit {
+        implicit_left(lhs, l)
+    } else {
+        let wrap = binary_child_wrap(*op, lhs, &l.normal, false);
+        l.normal.wrap_if(wrap != Wrap::No)
+    };
+    let form = |o: Out, relaxed: bool| {
+        let wrap = binary_child_wrap(*op, rhs, &o, true);
+        // A sign may follow an operator, so the relaxed form writes `a*-2`.
+        let sign = relaxed && is_sign(rhs);
+        let o = o.wrap_if(!sign && (wrap == Wrap::Needed || (wrap == Wrap::Warning && !relaxed)));
+        binary_text(*op, *implicit, &left, o)
+    };
+    Both {
+        normal: form(r.normal, false),
+        relaxed: form(r.relaxed, true),
     }
 }
 

@@ -230,6 +230,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `list-init-blank` | Do blanks separate init entries? | `init x=1 y=2` | 21 | no diagnostic; computes 21 | matches |
 | `list-number-blank` | Do blanks separate number entries? | `number a=1 b=2` | 21 | no diagnostic; computes 21 | matches |
 | `log-neg` | What is log(-1)? | `log(-1)` | nan | no diagnostic; computes nan | matches |
+| `long-sum` | Is a flat sum of 500 terms read? | `aux v=x+x+...+x` (500 terms), `x(0)=1` | v@1=500 (8.5.2) | no diagnostic; computes v@1=500 | matches |
 | `map-dt` | Does dt change the step of a map? | `x(t+1)=x+t`, `@ total=4,dt=0.5` | t@2=1 v@5=6 (step 1) | no diagnostic | PhaseCont choice |
 | `map-meth-euler` | Does meth=euler change how a map file runs? | `x(t+1)=r*x*(1-x)`, `@ meth=euler,total=2` | v@2=0.22499999 (iterated) | no diagnostic | matches |
 | `map-t-index` | Is t inside a map the iterate index, and is it the time column? | `x(t+1)=x+t`, `@ total=4` | t@5=4 v@3=1 v@5=6 | no diagnostic | matches |

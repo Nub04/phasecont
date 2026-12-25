@@ -1071,12 +1071,22 @@ impl<'a> Checker<'a> {
                 }
                 self.walk(operand, owner);
             }
-            Expr::Binary { op, lhs, rhs, .. } => {
-                if op.is_comparison() || op.is_logical() {
-                    self.smooth = false;
+            Expr::Binary { .. } => {
+                // A long sum is a deep tree down its left side: that side is walked
+                // in a loop, and the operands in the order of the text.
+                let mut rights = Vec::new();
+                let mut left = expr;
+                while let Expr::Binary { op, lhs, rhs, .. } = left {
+                    if op.is_comparison() || op.is_logical() {
+                        self.smooth = false;
+                    }
+                    rights.push(rhs);
+                    left = lhs;
                 }
-                self.walk(lhs, owner);
-                self.walk(rhs, owner);
+                self.walk(left, owner);
+                for rhs in rights.into_iter().rev() {
+                    self.walk(rhs, owner);
+                }
             }
             Expr::If {
                 cond, then, else_, ..
