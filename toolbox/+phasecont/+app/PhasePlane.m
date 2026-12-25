@@ -129,7 +129,8 @@ classdef PhasePlane < handle
     % wide as the window the model opens with, widened to the start of every
     % run, every clicked point and the state that a diagram click marked. An
     % equilibrium of the search counts when it lies outside the margin of the
-    % rest. So a second press keeps the window.
+    % rest, and not at all when the equilibria are a line of them: each window
+    % holds other ones. So a second press keeps the window.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
@@ -2946,6 +2947,11 @@ classdef PhasePlane < handle
             % search finds others in every window: counting those would move
             % the window on the next press.
             E = app.foundRows(size(P, 2));
+            if app.notIsolated()
+                % A line of equilibria runs through every window: counted,
+                % it would widen the window at each press.
+                E = E([], :);
+            end
             if ~isempty(P)
                 out = false(size(E, 1), 1);
                 for k = 1:size(P, 2)
@@ -6787,7 +6793,8 @@ classdef PhasePlane < handle
             % the Fit tab, with a margin of 5% (the button Fit). A run that has
             % not settled counts only until it leaves a box ten times as wide
             % as the one of fitBox, and an equilibrium inside the margin of the
-            % rest does not widen the window, so a second press keeps it.
+            % rest or on a line of equilibria does not widen the window, so a
+            % second press keeps it.
             if app.View == "delay"
                 app.setStatus(app.DelayViewText);
                 return
