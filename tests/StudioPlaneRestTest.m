@@ -126,6 +126,18 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(said(@() st.exportLatex(tempname, Branch = 2)), "has 1 branch,");
         end
 
+        function aBranchWithOneSpecialPointSaysItInTheSingular(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x^2" + newline + "done" + newline);
+            m = st.Plane.Model;
+            eq = phasecont.equilibria(m, 1);
+            br = phasecont.continuation(m, eq, Free = "a", ...
+                Direction = -1, Bounds = [-0.5 2]);
+            testCase.assertNumElements(br.Specials, 1);
+            st.Runner.loadBranches({br});
+            testCase.verifySubstring(said(@() st.Runner.pickSpecial(1, 2)), ...
+                "has 1 special point, not 2.");
+        end
+
         function aSearchThatConvergesFromNoStartSaysThatItCanMiss(testCase)
             st = testCase.open(testCase.None);
             testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");

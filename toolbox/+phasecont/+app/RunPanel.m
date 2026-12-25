@@ -764,8 +764,12 @@ classdef RunPanel < handle
             obj.checkBranch(branch);
             sp = obj.Branches{branch}.Specials;
             if k > numel(sp)
+                word = "points";
+                if isscalar(sp)
+                    word = "point";
+                end
                 error("phasecont:app:badPoint", ...
-                    "Branch %d has %d special points, not %d.", branch, numel(sp), k);
+                    "Branch %d has %d special %s, not %d.", branch, numel(sp), word, k);
             end
             obj.applyPick(struct("Branch", branch, "Index", sp(k).Index, "Special", k, ...
                 "Label", sp(k).Label));
