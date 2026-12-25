@@ -2460,3 +2460,23 @@ fn a_leading_plus_is_written_without_it() {
     }
     assert_eq!(canon("+a*(+b)"), "a*b");
 }
+
+#[test]
+fn an_indexed_formal_name_is_written_back() {
+    let read = |text: &str| {
+        let mut map = SourceMap::new();
+        let file = map.add("m.ode", text);
+        let l = load(file, &mut map, &mut MapLoader::new());
+        assert!(
+            l.diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{text:?}: {:#?}",
+            l.diagnostics
+        );
+        (write(&l.template), write_expanded(&l.expanded))
+    };
+    let (written, flat) =
+        read("%[1..3]\nf[j](u[j],v)=u[j]*[j]+v\n%\ng(u[2])=u2*3\nx'=f1(1,0)+g(1)\ndone\n");
+    assert!(written.contains("f[j](u[j],v)="), "{written}");
+    assert!(written.contains("g(u[2])="), "{written}");
+    assert_eq!(read(&written), (written.clone(), flat));
+}
