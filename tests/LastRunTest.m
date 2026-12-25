@@ -650,6 +650,44 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyTrue(isvalid(p));
             testCase.verifySameHandle(st.Plane, p);
         end
+
+        % ---- warnings count points from 1, as the rows do ----
+
+        function theWarningsOfABranchCountPointsFromOne(testCase)
+            in = ["could not refine H near point 3"
+                "could not locate NS between points 7 and 8"
+                "folds of cycles lie between points 1 and 2, between points 6 and 7 and between points 8 and 9"
+                "the corrector failed at h = 0.5 inside the step from point 0 to point 1"
+                "at 3 of 40 points (first: point 2) an end of the orbit lies far"
+                "special point 1 and 2 others at 5 points, alpha = 0.5"];
+            out = ["could not refine H near point 4"
+                "could not locate NS between points 8 and 9"
+                "folds of cycles lie between points 2 and 3, between points 7 and 8 and between points 9 and 10"
+                "the corrector failed at h = 0.5 inside the step from point 1 to point 2"
+                "at 3 of 40 points (first: point 3) an end of the orbit lies far"
+                "special point 1 and 2 others at 5 points, alpha = 0.5"];
+            status = struct("stop", "Bounds", "warnings", in, "specials", []);
+            br = phasecont.internal.rows2branch(phasecont.Model.empty, "r", 1, 1, zeros(9, 2), zeros(9, 0), status);
+            testCase.verifyEqual(br.Warnings, out);
+            br = phasecont.internal.rows2branch(phasecont.Model.empty, "r", 1, 1, zeros(3, 2), zeros(3, 0), status, "DDE");
+            testCase.verifyEqual(br.Warnings, out);
+        end
+
+        function aSessionKeepsTheEnginesCount(testCase)
+            m = testCase.model(testCase.Delayed);
+            br = phasecont.continuation(m, 0, Free = "a", Bounds = [0.5 4], ...
+                Roots = struct(N = 3, ReMin = -1), Params = struct(a = 0.6), Hmax = 0.2);
+            said = br.Warnings(contains(br.Warnings, "point "));
+            testCase.assertNotEmpty(said, strjoin(br.Warnings, newline));
+            file = [tempname '.json'];
+            testCase.addTeardown(@() delete(file));
+            save(phasecont.Session(m, br), file);
+            back = phasecont.Session.load(file);
+            testCase.verifyEqual(back.Items{1}.Warnings, br.Warnings);
+            % The file holds the text of the engine, one below.
+            raw = string(fileread(file));
+            testCase.verifyFalse(contains(raw, said(1)), said(1));
+        end
     end
 end
 

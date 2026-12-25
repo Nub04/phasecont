@@ -99,7 +99,8 @@ classdef Branch < handle
     %                is one point of a k-cycle and Eigenvalues hold the
     %                multipliers of the k-th iterate; 1 for every other branch
     %   Stop         why the run stopped ("" when unknown)
-    %   Warnings     warning messages from the run
+    %   Warnings     warning messages from the run; a point number in one
+    %                counts the rows of U from 1, as Specials(k).Index does
     %   Model        the phasecont.Model the run used
     %
     % Methods
