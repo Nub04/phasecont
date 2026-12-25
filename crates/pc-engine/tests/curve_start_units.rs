@@ -537,3 +537,65 @@ fn a_right_curve_says_nothing_about_units() {
         br.warnings
     );
 }
+
+/// Every unit from 1e-12 to 1e12: a third state whose equation is zero in exact arithmetic
+/// is refused, also where the rounding of its derivatives, which is that of terms of the size
+/// `t / s`, stands above the rank test.
+#[test]
+fn a_noise_equation_is_refused_from_tiny_states_to_large_rates() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let units = [1e-12, 1e-9, 1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9, 1e12];
+    let mut taken = Vec::new();
+    for s in units {
+        for t in units {
+            let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+            for z0 in [0.0, 1e-30, 0.7] {
+                for z in [
+                    format!("{x}*{y}/{y}-{x}"),
+                    format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
+                    format!("exp(3*ln({x}+0.3))-({x}+0.3)^3"),
+                    format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
+                ] {
+                    let src = format!(
+                        "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
+                         y'={t:e}*(b*{x}-{x}^2*{y})*{s:e}\nz'={t:e}*({z})\ndone\n"
+                    );
+                    let u0 = vec![1.3 * s, 2.69 / 1.3 * s, z0];
+                    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+                    if let Ok(br) = hopf(&src, &setup, &opts) {
+                        taken.push(format!(
+                            "s = {s:e}, t = {t:e}, z0 = {z0:e}, z' = {z}: {} points",
+                            br.points.len()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(taken.is_empty(), "{taken:#?}");
+}
+
+/// A kink of the model at the start, where the derivative jumps, is no rounding noise.
+#[test]
+fn a_kink_at_the_start_is_not_taken_for_noise() {
+    let opts = Options {
+        max_steps: 10,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    for z in [
+        "abs(z-1)-3*(z-1)",
+        "heav(z-1)*(z-1)-0.5*(z-1)",
+        "max(z,1)-1-3*(z-1)",
+    ] {
+        let src = format!(
+            "par mu=0, nu=0\nx'=(mu-nu)*x-y-x*(x^2+y^2)\ny'=x+(mu-nu)*y-y*(x^2+y^2)\nz'={z}\ndone\n"
+        );
+        let setup = CurveSetup::new([0, 1], vec![0.0, 0.0], vec![0.0, 0.0, 1.0]);
+        let br = hopf(&src, &setup, &opts).unwrap_or_else(|e| panic!("z' = {z}: {e}"));
+        assert_eq!(br.points.len(), 11, "z' = {z}: {:?}", br.stop);
+    }
+}

@@ -255,6 +255,68 @@ fn power_of_two(v: f64) -> f64 {
     }
 }
 
+/// The part of every unknown by which `state_row_of_noise` moves it: `2^-40`.
+const NUDGE: f64 = 1.0 / (1u64 << 40) as f64;
+
+/// Whether one of the `n` state equations of the curve at `x` is nothing but rounding. An
+/// equation that is zero in exact arithmetic leaves derivatives that are the rounding of the
+/// terms that cancel in it, and those can stand above `RANK_TOL` however small they are
+/// beside the terms. The terms are not seen in the derivatives, so the unknowns are moved a
+/// few times by some parts in `2^40`: derivatives that are more than rounding come out about
+/// the same every time, rounding comes out differently by as much as it is. A row counts as
+/// noise where, among the moves up and also among the moves down, an entry of the state
+/// Jacobian, times the size of its unknown, differs by more than a quarter of the largest
+/// such entry of the whole row of the curve Jacobian. The moves of one side are compared
+/// with each other, not with the start, so that a kink of the model at the start, which
+/// gives one value on each side of it, is not taken for noise.
+fn state_row_of_noise(p: &mut dyn Problem, x: &[f64], n: usize) -> Result<bool, EngineError> {
+    let Some(a) = p.state_jacobian(x)? else {
+        return Ok(false);
+    };
+    let unit: Vec<f64> = x.iter().map(|v| power_of_two(v.abs())).collect();
+    let tops: Vec<f64> = (0..n)
+        .map(|i| (0..n).fold(0.0_f64, |t, j| t.max((a[i + n * j] * unit[j]).abs())))
+        .collect();
+    // For each row the largest difference among the moves up and among the moves down.
+    let mut spread = vec![[0.0_f64; 2]; n];
+    let mut at = x.to_vec();
+    for (side, nudge) in [NUDGE, -NUDGE].into_iter().enumerate() {
+        let mut first = Vec::new();
+        for step in [1.0, 3.0, 7.0, 13.0, 29.0, 61.0, 127.0, 251.0, 509.0, 1021.0] {
+            at.iter_mut()
+                .zip(x)
+                .for_each(|(at, x)| *at = x * (1.0 + step * nudge));
+            // Where the model has no value beside the start, nothing is said.
+            let Ok(Some(moved)) = p.state_jacobian(&at) else {
+                return Ok(false);
+            };
+            if first.is_empty() {
+                first = moved;
+                continue;
+            }
+            for (j, (moved, first)) in moved.chunks(n).zip(first.chunks(n)).enumerate() {
+                for ((moved, first), spread) in moved.iter().zip(first).zip(&mut spread) {
+                    spread[side] = spread[side].max(((moved - first) * unit[j]).abs());
+                }
+            }
+        }
+        // A normal model is done after the moves up: no row has a spread.
+        let doubt = |(spread, top): (&[f64; 2], &f64)| spread[side] > 0.25 * top;
+        if !spread.iter().zip(&tops).any(doubt) {
+            return Ok(false);
+        }
+    }
+    // The curve Jacobian, whose rows may be larger than those of the state Jacobian, is
+    // asked for only now.
+    let m = p.dim() - 1;
+    let mut jac = vec![0.0; m * (m + 1)];
+    p.jacobian(x, &mut jac)?;
+    Ok(spread
+        .iter()
+        .enumerate()
+        .any(|(i, spread)| spread[0].min(spread[1]) > 0.25 * largest_term(&jac, &unit, i)))
+}
+
 /// `start_tangent`, and for a start that it refuses, once more with every equation divided
 /// by the size of its terms (SPEC section 6, "Start tangent in any units"). The equations
 /// of a curve have different units: with states and time in large units their rows differ
@@ -278,25 +340,32 @@ pub(crate) fn start_tangent_in_any_units(
     rate: f64,
     bordered_size: &dyn Fn(&[f64]) -> f64,
 ) -> Result<(Vec<f64>, bool), EngineError> {
-    let refused = match start_tangent(p, x) {
-        Err(e @ EngineError::BadProblem(_)) => e,
-        done => return done.map(|t| (t, false)),
-    };
-    let mut again = || -> Result<Vec<f64>, EngineError> {
-        let m = p.dim() - 1;
-        let Some(a) = p.state_jacobian(x)? else {
-            return start_tangent(p, x);
-        };
-        let mut jac = vec![0.0; m * (m + 1)];
-        p.jacobian(x, &mut jac)?;
-        let rows = row_sizes(&jac, x, n, rate, bordered_size(&a));
-        for (i, row) in rows.iter().enumerate() {
-            jac[i..].iter_mut().step_by(m).for_each(|v| *v /= row);
+    let (tangent, any_units) = match start_tangent(p, x) {
+        Ok(t) => (t, false),
+        Err(refused @ EngineError::BadProblem(_)) => {
+            let mut again = || -> Result<Vec<f64>, EngineError> {
+                let m = p.dim() - 1;
+                let Some(a) = p.state_jacobian(x)? else {
+                    return start_tangent(p, x);
+                };
+                let mut jac = vec![0.0; m * (m + 1)];
+                p.jacobian(x, &mut jac)?;
+                let rows = row_sizes(&jac, x, n, rate, bordered_size(&a));
+                for (i, row) in rows.iter().enumerate() {
+                    jac[i..].iter_mut().step_by(m).for_each(|v| *v /= row);
+                }
+                null_tangent(jac, m)
+            };
+            // A second failure says nothing new about the start.
+            (again().map_err(|_| refused)?, true)
         }
-        null_tangent(jac, m)
+        Err(e) => return Err(e),
     };
-    // A second failure says nothing new about the start.
-    again().map(|t| (t, true)).map_err(|_| refused)
+    // A start that a test takes is refused all the same where a state equation is noise.
+    if state_row_of_noise(p, x, n)? {
+        return Err(rank_deficient());
+    }
+    Ok((tangent, any_units))
 }
 
 /// A point of a curve that misses one of its equations by more than this part of the size of
@@ -472,6 +541,14 @@ fn row_sizes(jac: &[f64], x: &[f64], n: usize, rate: f64, bordered: f64) -> Vec<
         .collect()
 }
 
+fn rank_deficient() -> EngineError {
+    EngineError::BadProblem(
+        "the curve Jacobian is rank deficient at the start, so the curve has no unique \
+         tangent there"
+            .into(),
+    )
+}
+
 /// The tangent of `start_tangent` from the `m` by `m + 1` curve Jacobian `jac`.
 fn null_tangent(mut jac: Vec<f64>, m: usize) -> Result<Vec<f64>, EngineError> {
     let mut col = vec![1.0; m + 1];
@@ -489,11 +566,7 @@ fn null_tangent(mut jac: Vec<f64>, m: usize) -> Result<Vec<f64>, EngineError> {
         return Err(EngineError::NotFinite("Jacobian at the start".into()));
     }
     if s[m - 1] <= RANK_TOL * s[0] {
-        return Err(EngineError::BadProblem(
-            "the curve Jacobian is rank deficient at the start, so the curve has no unique \
-             tangent there"
-                .into(),
-        ));
+        return Err(rank_deficient());
     }
     let mut t = null_right(&jac, m, m + 1, 1)?.swap_remove(0);
     for (c, k) in t.iter_mut().zip(&col) {
