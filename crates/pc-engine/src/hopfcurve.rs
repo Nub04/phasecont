@@ -191,22 +191,6 @@ fn zh_test(rest: &[(f64, f64)]) -> f64 {
     if negative { -smin } else { smin }
 }
 
-/// Whether the sign change of `l1` between the neighbouring points `a` and `b` of an `H` curve
-/// is the pole at a zero-Hopf point and nothing else: with `r` the real eigenvalue that passes
-/// zero there, `r * l1` is regular, so a pure pole leaves it nearly the same at both ends.
-/// False when in doubt (SPEC section 6, "`GH` beside a zero-Hopf point").
-fn pole_of_l1_alone(a: &Point, b: &Point) -> bool {
-    let residue = |p: &Point| {
-        outside_pair(&p.eigenvalues)
-            .into_iter()
-            .filter(|e| e.1.abs() <= REAL_TOL * 1.0_f64.max(e.0.hypot(e.1)))
-            .min_by(|x, y| x.0.abs().total_cmp(&y.0.abs()))
-            // `l1` is the first test of `codim2_tests`.
-            .map_or(f64::NAN, |e| e.0 * p.codim2[0])
-    };
-    (0.5..=2.0).contains(&(residue(a) / residue(b)))
-}
-
 /// The label of codim-2 test `i` at a zero, or `None` for a zero that is no bifurcation.
 fn label_for(i: usize, eigs: &[(f64, f64)]) -> Option<&'static str> {
     match i {
@@ -649,21 +633,19 @@ pub fn continue_hopf_curve(
     for sp in &mut branch.specials {
         to_kappa(&mut sp.point, scale);
     }
-    // The locator drops the sign change of `l1` through its pole at a `ZH` point with a warning
-    // that says nothing to the user (SPEC section 6).
+    // At a ZH point l1 has a pole, so the sign change there is no GH point and the failed
+    // location of one says nothing to the user (SPEC section 6).
     for s in branch
         .specials
         .iter()
         .filter(|s| s.label == "ZH" && s.index > 0)
     {
-        let (k, points) = (s.index - 1, &branch.points);
-        if points
-            .get(s.index)
-            .is_some_and(|end| pole_of_l1_alone(&points[k], end))
-        {
-            let pole = format!("could not locate GH between points {k} and {}", s.index);
-            branch.warnings.retain(|w| *w != pole);
-        }
+        let pole = format!(
+            "could not locate GH between points {} and {}",
+            s.index - 1,
+            s.index
+        );
+        branch.warnings.retain(|w| *w != pole);
     }
     // A recursion cap error in an annotation ends the run with that error and keeps the branch.
     if let Err(e) = problem.annotate(&mut branch) {
@@ -773,35 +755,5 @@ mod tests {
         let v = orthonormalize(&[3.0, 0.0, 1.0, 2.0], 2, "Hopf").unwrap();
         assert_eq!(v, vec![1.0, 0.0, 0.0, 1.0]);
         assert!(orthonormalize(&[1.0, 0.0, 2.0, 0.0], 2, "Hopf").is_err());
-    }
-
-    /// A point of an `H` curve with the real eigenvalue `r` beside the pair and `l1`.
-    fn beside(r: f64, l1: f64) -> Point {
-        Point {
-            u: Vec::new(),
-            alpha: 0.0,
-            tangent: Vec::new(),
-            eigenvalues: vec![(0.0, 1.0), (0.0, -1.0), (r, 0.0), (-3.0, 0.0)],
-            tests: [f64::NAN; 3],
-            codim2: vec![l1],
-            h: 0.0,
-            newton_iters: 0,
-            mesh: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn a_pole_of_l1_alone_leaves_the_residue_nearly_the_same() {
-        // l1 = -2 / r: the pole and nothing else.
-        assert!(pole_of_l1_alone(&beside(-0.1, 20.0), &beside(0.2, -10.0)));
-        // A regular part that is large against the pole over the step: in doubt.
-        assert!(!pole_of_l1_alone(&beside(-0.1, 20.0), &beside(0.2, -25.0)));
-        assert!(!pole_of_l1_alone(&beside(-0.1, 20.0), &beside(0.2, -4.0)));
-        // l1 changes sign and the eigenvalue does not: no pole.
-        assert!(!pole_of_l1_alone(&beside(0.1, 20.0), &beside(0.2, -10.0)));
-        assert!(!pole_of_l1_alone(
-            &beside(-0.1, f64::NAN),
-            &beside(0.2, -10.0)
-        ));
     }
 }

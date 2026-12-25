@@ -77,3 +77,19 @@ fn a_gh_point_beside_a_zero_hopf_point_is_still_found() {
         }
     }
 }
+
+/// The regular part of `l1` can be large against the pole over the step that holds the
+/// zero-Hopf point: the true zero of `l1` then lies in another step, is found there, and no
+/// warning is due at the pole.
+#[test]
+fn a_large_regular_part_of_l1_leaves_no_warning_at_the_pole() {
+    for sigma in [1.0, 2.0, 4.0, 8.0] {
+        for hmax in [0.1, 0.05, 0.02] {
+            let br = curve(sigma, -0.8, hmax);
+            let at = format!("sigma = {sigma}, hmax = {hmax}");
+            assert!(passes_zero(&br), "{at}: {:?}", br.stop);
+            assert!(labels(&br).contains(&"ZH"), "{at}: {:?}", labels(&br));
+            assert_eq!(br.warnings, [] as [String; 0], "{at}");
+        }
+    }
+}
