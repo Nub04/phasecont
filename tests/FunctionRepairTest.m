@@ -93,5 +93,25 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        % ---- merging equilibria ----
+
+        function aLargeStateDoesNotMergeDistinctEquilibria(testCase)
+            m = testCase.model("x'=x*(x-0.3)*(1-x)" + newline + "y'=2e6-y" + newline + "done" + newline);
+            [pts, raw] = phasecont.equilibria(m, [-0.5 0.3 1.5; 3e6 3e6 3e6]);
+            testCase.assertTrue(all(raw.Converged));
+            testCase.assertNumElements(pts, 3);
+            U = [pts.U];
+            testCase.verifyEqual(U(1, :), [0 0.3 1], "AbsTol", 1e-8);
+            testCase.verifyEqual(U(2, :), [2e6 2e6 2e6], "RelTol", 1e-12);
+        end
+
+        function twoPointsThatAreCloseForTheirSizeStayOne(testCase)
+            m = testCase.model("x'=(x-1e6)*(x-1e6-1)" + newline + "done" + newline);
+            [pts, raw] = phasecont.equilibria(m, [1e6-3 1e6+4]);
+            testCase.assertTrue(all(raw.Converged));
+            testCase.verifyNumElements(pts, 1);
+            testCase.verifyEqual(raw.Group, [1 1]);
+        end
     end
 end
