@@ -94,8 +94,12 @@ classdef RunPanel < handle
     %   plane runs both directions of an equilibrium branch here, with at
     %   most 5000 steps when Steps is empty; a second press for the same
     %   parameter replaces the branches of the last one when nothing was
-    %   started from them and none is in a saved session. The button Clear
-    %   asks when a branch is not saved; clearDiagram does not ask.
+    %   started from them and none is in a saved session. The button takes
+    %   the options of More that a run of equilibria takes (Hmax, H0 and so
+    %   on) and the status line names them; From, To and Steps of their own
+    %   boxes win, and the options of other run types are left out. The
+    %   button Clear asks when a branch is not saved; clearDiagram does not
+    %   ask.
     %
     % The seed and a change of the parameters
     %   When a parameter of the plane changes (table, box, slider, case,
@@ -242,8 +246,11 @@ classdef RunPanel < handle
         LastPress (1,1) struct = struct("Free", "", "Runs", zeros(1, 0), "Used", false)
         % The press of the button Diagram that goes: its parameter, the run
         % numbers it made, those of the last press that its branches
-        % replace, and whether it took DiagramSteps; or [].
+        % replace, whether it took DiagramSteps, and what it takes of More;
+        % or [].
         Pressing = []
+        % The options of More of that press, while start reads them.
+        RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
         % A left button press on the diagram, the data point and the pointer
@@ -579,7 +586,7 @@ classdef RunPanel < handle
             if sw ~= ""
                 args = [args, {"Switch", char(sw)}];
             end
-            args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value))];
+            args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), obj.RowMore];
         end
 
         % ---- runs ----
@@ -1097,13 +1104,17 @@ classdef RunPanel < handle
             % row). The Run tab shows the type and the free parameter of
             % what runs. From, To, Direction, Steps and More keep what they
             % held: the button passes its own bounds and direction to its two
-            % runs, takes no option of More, and a number typed in Steps
-            % holds for both; without one each run takes up to DiagramSteps
-            % steps. Switch is emptied. cancel ends both runs.
+            % runs, and a number typed in Steps holds for both; without one each
+            % run takes up to DiagramSteps steps. The options of More that a
+            % run of equilibria takes go into both runs (diagramMore), and the
+            % status says which. Switch is emptied. cancel ends both runs.
             % A second press for the same parameter replaces the branches of
             % the last one when both its runs end and nothing was started
             % from them and none of them is saved in a session.
             obj.requireIdle();
+            % Read before anything changes: an unreadable More stops here.
+            [more, said] = diagramMore(string(obj.Ui.More.Value), ...
+                strtrim(string(obj.Ui.Steps.Value)) ~= "");
             obj.setSeed(pt);
             obj.setType("EP");
             obj.setFree(name);
@@ -1117,8 +1128,9 @@ classdef RunPanel < handle
                 old = obj.LastPress.Runs;
             end
             obj.Pressing = struct("Free", name, "Runs", zeros(1, 0), "Old", old, ...
-                "Default", strtrim(string(obj.Ui.Steps.Value)) == "", "Halves", uint8(0), ...
-                "Held", [], "Stopped", false);
+                "Default", strtrim(string(obj.Ui.Steps.Value)) == "" ...
+                    && ~any(strcmp(more(1:2:end), 'MaxSteps')), "Halves", uint8(0), ...
+                "Held", [], "Stopped", false, "More", {more}, "Said", said);
             try
                 obj.startWith(1, bounds);
             catch err
@@ -2347,6 +2359,10 @@ classdef RunPanel < handle
             said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
+            if ~isempty(press) && ~first
+                % In front: the line is cut where the window ends.
+                text = strip(press.Said + " " + text);
+            end
             obj.Earlier = "";
             obj.Took = "";
             obj.setStatus(text);
@@ -2439,21 +2455,28 @@ classdef RunPanel < handle
 
         function startWith(obj, direction, bounds, more)
             % One run of the button Diagram. Its direction, bounds and, with
-            % Steps empty, DiagramSteps are in the boxes, and More holds
-            % only MORE, only while start reads them.
+            % Steps empty, DiagramSteps are in the boxes, More holds only MORE
+            % and RowMore what the press takes of More, only while start reads
+            % them.
             if nargin < 4
                 more = "";
             end
             boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps, obj.Ui.More};
             kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
+            obj.RowMore = obj.Pressing.More;
+            read = onCleanup(@() obj.dropRowMore());
             obj.setMore(more);
             obj.setDirection(direction);
             obj.setBounds(bounds);
-            if strtrim(string(obj.Ui.Steps.Value)) == ""
+            if strtrim(string(obj.Ui.Steps.Value)) == "" && ~any(strcmp(obj.RowMore(1:2:end), 'MaxSteps'))
                 obj.setSteps(obj.DiagramSteps);
             end
             obj.start();
+        end
+
+        function dropRowMore(obj)
+            obj.RowMore = cell(1, 0);
         end
 
         function failRun(obj, err)
@@ -3618,6 +3641,62 @@ classdef RunPanel < handle
             [y, ~] = obj.reduce(br, sp.U(:).');
         end
     end
+end
+
+function [args, said] = diagramMore(text, stepsTyped)
+% The options of the box More that a run of the button Diagram takes, as the
+% cell ARGS of names and values, and the sentence SAID on them, or "". A
+% name is read as continuation reads it: any case, and the start of a name
+% that only one option has. Left out are the options of other run types and
+% those that the button sets itself.
+known = ["Type" "Free" "NTST" "NCOL" "Index" "MaxSteps" "MaxStep" "Direction" ...
+    "Bounds" "H0" "Hmin" "Hmax" "TolX" "TolF" "MaxNewton" "Detect" "Switch" ...
+    "SwitchDirection" "Plot" "Var" "Params" "InclinationFlips" "MeshAdapt" ...
+    "Period" "Roots" "Omega" "Lyapunov" "Coefficients" "Eps" "Floquet" "Iterate"];
+left = ["Type" "Free" "Direction" "Bounds" "Switch" "SwitchDirection" "NTST" ...
+    "NCOL" "Index" "InclinationFlips" "MeshAdapt" "Period" "Omega" "Eps" ...
+    "Floquet" "Lyapunov" "Coefficients"];
+if stepsTyped
+    left(end+1) = "MaxSteps";
+end
+typed = phasecont.app.RunPanel.parseMore(text);
+args = cell(1, 0);
+out = strings(1, 0);
+for k = 1:2:numel(typed)
+    name = string(typed{k});
+    hit = known(strcmpi(known, name));
+    if isempty(hit)
+        hit = known(startsWith(known, name, IgnoreCase = true));
+    end
+    if isscalar(hit)
+        name = hit;
+    end
+    v = typed{k+1};
+    if any(name == left) || (name == "Detect" && any(strcmpi(string(v), "BPC")))
+        out(end+1) = name; %#ok<AGROW>
+    else
+        args = phasecont.app.RunPanel.mergePairs(args, {char(name), v});
+    end
+end
+used = strings(1, numel(args) / 2);
+for k = 1:numel(used)
+    v = args{2*k};
+    if isnumeric(v) && isscalar(v)
+        used(k) = args{2*k-1} + " = " + string(phasecont.app.RunPanel.numText(v));
+    else
+        used(k) = phasecont.app.RunPanel.pairText(string(args{2*k-1}), v);
+    end
+end
+used = used(used ~= "");
+said = "";
+if ~isempty(used)
+    said = "From More, Diagram used " + strjoin(used, ", ") + ".";
+    if ~isempty(out)
+        said = said + " It left out " + strjoin(out, ", ") + ".";
+    end
+elseif ~isempty(out)
+    said = "Diagram left out " + strjoin(out, ", ") + " of More.";
+end
 end
 
 function putBack(boxes, values)

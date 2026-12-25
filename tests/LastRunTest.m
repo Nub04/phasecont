@@ -20,6 +20,8 @@ classdef LastRunTest < matlab.unittest.TestCase
         Decay = "par a=1, c=1" + newline + "x'=-a*x" + newline + "y'=-c*y" ...
             + newline + "init x=1,y=1" + newline ...
             + "@ xlo=-0.5, xhi=1.5, ylo=-0.5, yhi=1.5" + newline + "done" + newline
+        Line = "par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
+            + "init x=1,y=0" + newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -452,6 +454,67 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.runIt(st);
             testCase.verifyFalse(contains(st.Status, "Hmax"), st.Status);
         end
+
+        % ---- the Diagram button and the box More ----
+
+        function theDiagramButtonTakesTheOptionsOfMore(testCase)
+            st = testCase.open(testCase.Line);
+            r = st.Runner;
+            typed = "Hmax = 0.5, h0 = 0.05, NTST = 30, Direction = -1";
+            r.setMore(typed);
+            st.Plane.diagramFrom("a", [0 3]);
+            testCase.assertTrue(r.waitRun(90));
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            for k = 1:2
+                testCase.verifyEqual(optionOf(r.BranchCalls{k}, "Hmax"), {0.5});
+                testCase.verifyEqual(optionOf(r.BranchCalls{k}, "H0"), {0.05});
+                testCase.verifyEmpty(optionOf(r.BranchCalls{k}, "NTST"));
+                testCase.verifyEqual(optionOf(r.BranchCalls{k}, "Direction"), {3 - 2 * k});
+            end
+            testCase.verifySubstring(st.Status, "From More, Diagram used Hmax = 0.5, H0 = 0.05.");
+            testCase.verifySubstring(st.Status, "It left out NTST, Direction.");
+            testCase.verifySubstring(st.scriptText(), "Hmax = 0.5");
+            testCase.verifyEqual(string(testCase.one(st, "pc-run-more").Value), typed);
+            % Start reads the box as before; an empty box adds nothing.
+            r.setMore("");
+            st.Plane.diagramFrom("a", [0 3]);
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyEmpty(optionOf(r.LastCall, "Hmax"));
+            testCase.verifyFalse(contains(st.Status, "More"), st.Status);
+        end
+
+        function stepsOfTheBoxWinOverMaxStepsOfMore(testCase)
+            st = testCase.open(testCase.Line);
+            r = st.Runner;
+            r.setMore("MaxSteps = 7");
+            st.Plane.diagramFrom("a", [0 30]);
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyEqual(optionOf(r.LastCall, "MaxSteps"), {7}, st.Status);
+            r.setSteps(9);
+            st.Plane.diagramFrom("a", [0 30]);
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyEqual(optionOf(r.LastCall, "MaxSteps"), {9}, st.Status);
+        end
+
+        function theSecondTryOfALargeModelKeepsMore(testCase)
+            st = testCase.open(testCase.Sir);
+            r = st.Runner;
+            pt = phasecont.equilibrium(st.Model, [6e6; 666666]);
+            r.setMore("MaxNewton = 8");
+            r.follow(pt, "beta", [0.15 0.5]);
+            testCase.assertTrue(r.waitRun(120));
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            for k = 1:2
+                testCase.verifyEqual(optionOf(r.BranchCalls{k}, "MaxNewton"), {8});
+                testCase.verifyNumElements(optionOf(r.BranchCalls{k}, "Hmax"), 1, st.Status);
+            end
+            % A typed Hmax is not replaced.
+            r.setMore("Hmax = 0.1");
+            r.follow(pt, "beta", [0.15 0.5]);
+            testCase.assertTrue(r.waitRun(120));
+            testCase.verifyEqual(optionOf(r.LastCall, "Hmax"), {0.1});
+            testCase.verifyFalse(contains(st.Status, "Ran again"), st.Status);
+        end
     end
 end
 
@@ -467,4 +530,10 @@ assert(isscalar(tab));
 h = findall(tab);
 h = h(arrayfun(@(c) isprop(c, "Value"), h));
 t = arrayfun(@(c) string(class(c)) + "=" + strjoin(string(c.Value)), h);
+end
+
+function v = optionOf(args, name)
+% The values of the option NAME in the arguments of a call.
+v = args(1 + find(cellfun(@(c) (ischar(c) || isstring(c)) && isscalar(string(c)) ...
+    && strcmpi(c, name), args)));
 end
