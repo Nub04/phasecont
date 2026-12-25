@@ -281,7 +281,7 @@ The figure is a plain copy of the plot, so `title(fig.CurrentAxes, "Damped pendu
 PhaseCont reads only a few of the `@` options in an `.ode` file, and only in the phase-plane app:
 
 - `xp` and `yp` pick the variables on the two axes.
-- `xlo`, `xhi`, `ylo` and `yhi` set the window.
+- `xlo`, `xhi`, `ylo` and `yhi` set the window. With `xp=t` they are the limits of a time plot and are not used.
 - `total` fills in the integration length T, or on a map the number of iterates N. Without it the app runs an ODE with T = 20 and marks the box "(default)"; for a map you type N.
 
 The app names `meth`, `dt`, `bound`, `t0`, `trans` and `njmp` in its notes and does not use them, since it always integrates with the Dormand-Prince 5(4) pair and starts at t = 0. On a map it iterates one step at a time and names `dt`, `bound`, `bounds`, `t0`, `trans`, `njmp` and any `meth` that does not start with `d`. `simulate`, `equilibrium`, `continuation` and `ensemble` read no `@` options. The first `simulate` call on a model that sets any of them warns once with the ID `phasecont:simulate:ignoredOption` and names them, and the result is the same as without them. The one exception is a `meth` value that starts with `d`, such as `meth=discrete`, which makes the model a map (see below) and gives no warning. Set the solver with the `RelTol`, `AbsTol`, `MaxSteps` and `Hmax` options of `simulate` instead.
