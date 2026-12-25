@@ -3196,13 +3196,18 @@ classdef PhasePlane < handle
             said = withoutMissed(app.Status);
             app.Missed = "";
             if noStart && isempty(app.AutoSingular)
-                what = "equilibria";
+                one = "equilibrium";
                 if app.View == "map"
-                    what = "fixed points";
+                    one = "fixed point";
                 end
-                app.Missed = "Newton's method converged from no start. The search " ...
-                    + "can miss " + what + "; a smaller window helps.";
-                said = strtrim(said + " " + app.Missed);
+                none = "The search found no " + one + " inside the window.";
+                tail = "There may be none, or the search missed one: try a smaller window.";
+                app.Missed = none + " " + tail;
+                if contains(said, "Found 0 ")
+                    said = strtrim(said + " " + tail);
+                else
+                    said = strtrim(said + " " + app.Missed);
+                end
             end
             if said ~= app.Status
                 app.setStatus(said);
@@ -3874,6 +3879,7 @@ classdef PhasePlane < handle
                 f.clickMode = char(app.ClickMode);
             end
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
+                init = app.modelStart();
                 rows = app.Sliders.rows();
                 if ~isequaln(rows, app.Sliders.openedRows(init(1)))
                     f.sliders = struct("target", cellstr(rows.Codes).', ...
@@ -8174,7 +8180,7 @@ end
 
 function text = withoutMissed(text)
 % TEXT without the sentence of a search that converged from no start.
-text = strtrim(regexprep(text, "Newton's method converged from no start\.[^.]*\. ?", ""));
+text = strtrim(regexprep(text, "(The search found no [^.]*\. )?There may be none, or the search missed one[^.]*\. ?", ""));
 end
 
 function [r, notes] = rangeFrom(o, lo, hi, notes)
