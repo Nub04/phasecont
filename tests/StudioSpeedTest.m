@@ -1,8 +1,8 @@
 classdef StudioSpeedTest < matlab.unittest.TestCase
-    % Tests what the window must not do: write a table that holds what it
-    % would get, or draw the diagram again for a seed that changes nothing on
-    % it. No test has a time limit; the profiler counts the calls. The
-    % windows are hidden.
+    % Tests of the work that the window leaves out: it does not write a table
+    % that holds what it would get, nor draw the diagram again for a seed that
+    % changes nothing on it, and it takes the extremes of a cycle without a
+    % copy. No test has a time limit; the windows are hidden.
 
     methods (TestClassSetup)
         function addToolbox(testCase)
@@ -76,22 +76,6 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
         end
     end
 
-    methods (Static)
-        function n = calls(action, name)
-            % How often the function whose profiler name ends with NAME runs
-            % during ACTION.
-            profile("off");
-            profile("clear");
-            profile("on");
-            stop = onCleanup(@() profile("off"));
-            action();
-            profile("off");
-            info = profile("info");
-            names = string({info.FunctionTable.FunctionName});
-            n = sum([info.FunctionTable(endsWith(names, name)).NumCalls]);
-        end
-    end
-
     methods (Test)
         function aTableIsNotWrittenWhenNothingChanged(testCase)
             % A table that holds what it would get is left as it is: a
@@ -160,6 +144,51 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             p.selectPoint(1);
             drawnow;
             testCase.verifyEqual([ax.XLim ax.YLim], full);
+        end
+
+        function theExtremesOfACycleAreThoseOfItsOrbits(testCase)
+            % The diagram draws the largest and smallest value of a variable,
+            % or of the norm, over each orbit of a cycle branch.
+            nl = newline;
+            m = phasecont.Model.fromSource("par mu=-0.5" + nl ...
+                + "x'=mu*x-y-x*(x^2+y^2)" + nl + "y'=x+mu*y-2*y*(x^2+y^2)" + nl ...
+                + "init x=0,y=0" + nl + "done" + nl);
+            st = testCase.open(m);
+            r = st.Runner;
+            h = phasecont.equilibrium(m, [0; 0]);
+            eq = phasecont.continuation(m, h, Free = "mu", Bounds = [-1 1]);
+            hopf = eq.points("H");
+            testCase.assertNotEmpty(hopf);
+            r.setSeed(hopf(1));
+            r.setType("LC");
+            r.setFree("mu");
+            r.setBounds([-1 1]);
+            r.setSteps(30);
+            r.start();
+            testCase.assertTrue(r.waitRun(60));
+            br = r.Branches{end};
+            testCase.assertEqual(br.Type, "LC");
+            n = size(br.Alpha, 1);
+            testCase.assertGreaterThan(n, 5);
+            for name = ["x" "y" "norm"]
+                r.setYAxis(name);
+                drawnow;
+                lines = findobj(st.Figure, "-regexp", "Tag", "^pc-diagram-(stable|unstable)$");
+                drawn = [];
+                for k = 1:numel(lines)
+                    drawn = [drawn; lines(k).YData(:)]; %#ok<AGROW>
+                end
+                for k = 1:n
+                    [~, orbit] = br.cycle(k);
+                    if name == "norm"
+                        v = sqrt(sum(orbit .^ 2, 2));
+                    else
+                        v = orbit(:, 1 + (name == "y"));
+                    end
+                    testCase.verifyTrue(all(ismember([max(v) min(v)], drawn)), ...
+                        "point " + k + " of the cycle branch, " + name);
+                end
+            end
         end
     end
 end
