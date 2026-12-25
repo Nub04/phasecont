@@ -226,6 +226,18 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             st.openEdited(testCase.model("x(t+1)=x+1" + newline + "y(t+1)=y" + newline ...
                 + "init x=0,y=0" + newline + "done" + newline), true);
             testCase.verifySubstring(st.Plane.Status, "The search found no fixed point inside the window.");
+            % Nothing is said of a search that was not run: with the box off
+            % and for a delay model.
+            st.openEdited(testCase.model("x'=1" + newline + "y'=x" + newline ...
+                + "init x=0,y=0" + newline + "done" + newline), true);
+            st.Plane.showEquilibria(false);
+            t = testCase.one(st, "pc-auto-table");
+            testCase.verifyFalse(contains(strjoin(string(t.Tooltip)), "search found no"), "search off");
+            st.openEdited(testCase.model("x'=y" + newline + "y'=-delay(x,1)" + newline ...
+                + "init x=1,y=0" + newline + "done" + newline), true);
+            testCase.verifyFalse(contains(st.Plane.Status, "search found no"), st.Plane.Status);
+            t = testCase.one(st, "pc-auto-table");
+            testCase.verifyFalse(contains(strjoin(string(t.Tooltip)), "search found no"), "delay");
         end
     end
 end

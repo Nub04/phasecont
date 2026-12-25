@@ -3160,7 +3160,9 @@ classdef PhasePlane < handle
                 one = "fixed point";
             end
             text = "Points lists the " + what + " inside the window.";
-            if isempty(app.AutoEquilibria) && isempty(app.AutoSingular)
+            % Only a search that was run says that it found none.
+            if app.EquilibriaOn && ~app.Model.IsDelay && app.missingText() == "" ...
+                    && isempty(app.AutoEquilibria) && isempty(app.AutoSingular)
                 text = "The search found no " + one + " inside the window.";
             end
             if app.lineText() ~= ""
