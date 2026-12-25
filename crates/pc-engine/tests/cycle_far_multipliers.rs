@@ -214,7 +214,9 @@ fn a_period_doubled_branch_starts_beside_a_large_multiplier() {
     let size = |i: usize| {
         let u = &b.points[i].u;
         u[..u.len() - 1]
-            .chunks_exact(5)
+            .as_chunks::<5>()
+            .0
+            .iter()
             .map(|c| c[2].abs())
             .fold(0.0, f64::max)
     };
