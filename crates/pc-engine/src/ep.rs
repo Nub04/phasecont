@@ -433,7 +433,7 @@ pub fn equilibrium(
 /// A root has settled when the last step moved no component by more than this part of the
 /// largest state, so only states far below `tol_x` take more steps, or when the new state is
 /// at most this part of that step, as at a root where every state is zero.
-const SETTLED: f64 = 1e-8;
+const SETTLED: f64 = 1e-6;
 
 /// Largest ratio of the last Newton step to the one before at which the degenerate accept
 /// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
