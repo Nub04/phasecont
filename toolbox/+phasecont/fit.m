@@ -116,6 +116,9 @@ arguments
     options.StepTol = []
     options.MaxIter = []
     options.MaxSteps = []
+    options.MaxS = []
+    options.MaxSt = []
+    options.MaxSte = []
     options.Starts = []
     options.MaxStep = []
 end
@@ -125,6 +128,7 @@ if ~isempty(options.MaxStep)
     error("phasecont:fit:badOption", ...
         "MaxStep is not an option: MaxSteps is the number of steps. The largest step length, Hmax in simulate and ensemble, cannot be set in a fit.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:fit:badOption");
 if m.IsMap
     error("phasecont:fit:mapModel", ...
         "fit fits ODE models, and this model is a map (x(t+1)=... or @ meth=discrete). Fitting a map is not supported.");

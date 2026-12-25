@@ -139,6 +139,9 @@ arguments
     options.Atol = []
     options.Hmax = []
     options.MaxSteps {mustBeScalarOrEmpty} = []
+    options.MaxS {mustBeScalarOrEmpty} = []
+    options.MaxSt {mustBeScalarOrEmpty} = []
+    options.MaxSte {mustBeScalarOrEmpty} = []
     options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
@@ -153,6 +156,7 @@ if ~isempty(options.MaxStep)
     error("phasecont:ensemble:badOption", ...
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:ensemble:badOption");
 if isempty(tspan)
     error("phasecont:ensemble:badOption", ...
         "TSPAN is missing: ensemble(M, X0, P, TSPAN, ...) takes the parameters " ...
