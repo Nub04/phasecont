@@ -9,7 +9,6 @@ use crate::input::{
 use crate::num::format_significant;
 use crate::{PGFPLOTS_COMPAT, Rendered, standalone_document, take_standalone};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 
 /// pdflatex stops with "TeX capacity exceeded" when a picture holds too much data. The memory a
 /// point takes grows with the length of its two numbers as written, so the file says that
@@ -35,6 +34,55 @@ struct Mark {
     label: String,
     x: f64,
     y: f64,
+}
+
+/// Two marks are at one place when both of their drawn numbers differ by at most this share of
+/// the range of the figure: about a quarter of a point on the default axis, where two labels
+/// cover each other.
+const SAME_PLACE: f64 = 1e-3;
+
+/// The text of each mark's node: the labels of all the marks at its place, at the first of them,
+/// and `None` for the others.
+fn joined_labels(
+    series: &[Series],
+    marks: &[Mark],
+    places: &[(String, String)],
+) -> Vec<Option<String>> {
+    let reach = |all: &mut dyn Iterator<Item = f64>| {
+        let (lo, hi) = all.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+        // Scaled before the difference, which can overflow.
+        hi * SAME_PLACE - lo * SAME_PLACE
+    };
+    let dx =
+        reach(&mut (series.iter().flat_map(|s| &s.x).copied()).chain(marks.iter().map(|m| m.x)));
+    let dy =
+        reach(&mut (series.iter().flat_map(|s| &s.y).copied()).chain(marks.iter().map(|m| m.y)));
+    // The numbers as the file writes them: that is where TeX draws.
+    let drawn = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
+    // One entry per place: its numbers, its first mark and the labels it has so far.
+    let mut firsts: Vec<(f64, f64, usize, Vec<&str>)> = Vec::new();
+    for (i, (m, (x, y))) in marks.iter().zip(places).enumerate() {
+        let (x, y) = (drawn(x), drawn(y));
+        let near = firsts
+            .iter_mut()
+            .find(|f| (f.0 - x).abs() <= dx && (f.1 - y).abs() <= dy);
+        match near {
+            Some(f) => {
+                if !f.3.contains(&m.label.as_str()) {
+                    f.3.push(&m.label);
+                }
+            }
+            None => firsts.push((x, y, i, vec![&m.label])),
+        }
+    }
+    let mut out = vec![None; marks.len()];
+    for (_, _, i, names) in firsts {
+        let names: Vec<String> = names.into_iter().map(label).collect();
+        out[i] = Some(names.join(", "));
+    }
+    out
 }
 
 pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
@@ -164,26 +212,17 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             ),
         );
     }
-    // Marks with the same drawn numbers get one node, "BP, LP": each label once, in the order
-    // of the marks, as the diagram of Studio writes them.
+    // Marks at one place get one node, "BP, LP": each label once, in the order of the marks, as
+    // the diagram of Studio writes them.
     let places: Vec<(String, String)> = marks.iter().map(|m| (fmt(m.x), fmt(m.y))).collect();
-    let mut joined: HashMap<&(String, String), Vec<String>> = HashMap::new();
-    let mut seen: HashSet<(&(String, String), &str)> = HashSet::new();
-    for (m, place) in marks.iter().zip(&places) {
-        if seen.insert((place, &m.label)) {
-            joined.entry(place).or_default().push(label(&m.label));
-        }
-    }
-    for place in &places {
-        let (x, y) = place;
+    let mut nodes = joined_labels(&series, &marks, &places).into_iter();
+    for (x, y) in &places {
         body.push_str(&format!(
             "\\addplot[only marks, mark=*, forget plot] coordinates {{({x},{y})}};\n"
         ));
-        // Taken out here, so a place is named once, at its first mark.
-        if let Some(names) = joined.remove(place) {
+        if let Some(Some(names)) = nodes.next() {
             body.push_str(&format!(
-                "\\node[above right] at (axis cs:{x},{y}) {{{}}};\n",
-                names.join(", ")
+                "\\node[above right] at (axis cs:{x},{y}) {{{names}}};\n"
             ));
         }
     }

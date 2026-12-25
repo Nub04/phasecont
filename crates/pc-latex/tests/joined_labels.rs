@@ -45,14 +45,66 @@ fn marks_with_the_same_drawn_numbers_share_one_label() {
 fn marks_at_different_places_keep_their_own_labels() {
     let tex = figure(json!([
         {"label": "LP", "x": 0.5, "y": 0.5},
-        {"label": "LP", "x": 0.5, "y": 0.50001}
+        {"label": "LP", "x": 0.5, "y": 0.51}
     ]));
     assert_eq!(
         starting(&tex, "\\node"),
         [
             "\\node[above right] at (axis cs:0.5,0.5) {LP};",
-            "\\node[above right] at (axis cs:0.5,0.50001) {LP};",
+            "\\node[above right] at (axis cs:0.5,0.51) {LP};",
         ],
         "{tex}"
     );
+}
+
+/// One point that was located twice differs by rounding: the drawn numbers differ at 0, or where
+/// the last digit rounds up for one and down for the other, and the labels would cover each other.
+#[test]
+fn marks_that_only_rounding_tells_apart_share_one_label() {
+    for (a, b) in [
+        ((1.2e-17, 0.0), (-3.0e-19, 0.0)),
+        ((0.5, 0.1234565000001), (0.5, 0.1234564999999)),
+        ((0.3, 0.7), (0.3000001, 0.6999999)),
+    ] {
+        let tex = figure(json!([
+            {"label": "BP", "x": a.0, "y": a.1},
+            {"label": "LP", "x": b.0, "y": b.1}
+        ]));
+        let nodes = starting(&tex, "\\node");
+        assert_eq!(nodes.len(), 1, "{tex}");
+        assert!(nodes[0].ends_with("{BP, LP};"), "{tex}");
+        // each mark is still drawn where it is
+        assert_eq!(starting(&tex, "\\addplot[only marks").len(), 2, "{tex}");
+    }
+}
+
+/// The distance that counts is the one on the page, so it goes with the range of the figure and
+/// not with the size of the numbers.
+#[test]
+fn the_same_place_goes_with_the_range_of_the_figure() {
+    for unit in [1e-9, 1.0, 1e9] {
+        let doc = json!({
+            "xlabel": "a",
+            "ylabel": "x",
+            "digits": 6,
+            "standalone": false,
+            "series": [{"class": "stable", "x": [0.0, unit], "y": [0.0, unit]}],
+            "marks": [
+                {"label": "BP", "x": 0.2 * unit, "y": 0.2 * unit},
+                {"label": "LP", "x": 0.2001 * unit, "y": 0.2 * unit},
+                {"label": "HB", "x": 0.21 * unit, "y": 0.2 * unit}
+            ]
+        });
+        let tex = render_value(Kind::Pgfplots, &doc).unwrap().tex;
+        let nodes = starting(&tex, "\\node");
+        assert_eq!(nodes.len(), 2, "{tex}");
+        assert!(nodes[0].ends_with("{BP, LP};"), "{tex}");
+        assert!(nodes[1].ends_with("{HB};"), "{tex}");
+    }
+    // numbers that reach across the whole range of a double
+    let tex = figure(json!([
+        {"label": "BP", "x": -1.0e308, "y": 0.0},
+        {"label": "LP", "x": 1.0e308, "y": 0.0}
+    ]));
+    assert_eq!(starting(&tex, "\\node").len(), 2, "{tex}");
 }
