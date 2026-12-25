@@ -212,6 +212,7 @@ pub fn continue_cycle(
     zero_amplitude_warning(&mut branch, p.inner.modes());
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
+    let far_dropped = p.inner.far_dropped.get();
     // Across a jump or a kink D is not accurate enough to place a point.
     let mut flat = Vec::new();
     if planar && !rough {
@@ -233,6 +234,14 @@ pub fn continue_cycle(
         check_fold_coefficients(&mut branch);
     }
     add_flat_folds(&mut branch, flat);
+    if far_dropped {
+        branch.warnings.push(
+            "no LPC point is placed where the multiplier that passes 1 at a fold of cycles stays \
+             below 1e-13, or above 1e13, on both sides: such a sign change of the fold test \
+             comes from the error of the mesh; increase NTST or NCOL"
+                .into(),
+        );
+    }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {

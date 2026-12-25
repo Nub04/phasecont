@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::codim2::nontrivial;
 use super::continuation::{Scaled, unscale_point};
 use super::interpolate;
-use super::problem::{CycleProblem, PLANAR_TOL};
+use super::problem::{CycleProblem, PLANAR_TOL, far_side};
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint};
 use crate::palc::{Corrected, correct, tangent_or_kernel};
 use crate::problem::Problem;
@@ -174,22 +174,35 @@ fn zero_of_log_d(
 /// jumps and kinks, whose multiplier is not 1 to within `PLANAR_TOL`: at a fold of cycles it
 /// passes 1, so what is left is the error of the mesh. On the meshes measured, a coefficient
 /// that was off by more than 5 per cent, up to the wrong sign, came with such a multiplier.
+/// A point whose multiplier stays below 1/2, or above 2, on both sides may itself be false,
+/// and the warning says so.
 pub(super) fn check_fold_coefficients(branch: &mut Branch) {
+    let points = &branch.points;
+    let side = |i: usize| points.get(i).map_or(0, |p| far_side(&p.eigenvalues, 2.0));
     for fold in branch.specials.iter_mut().filter(|s| s.label == "LPC") {
         let mu = nontrivial(&fold.point.eigenvalues);
         let Some(&(re, im)) = mu.first() else {
             continue;
         };
-        if fold.extras.coefficient.is_none() || (re - 1.0).hypot(im) <= PLANAR_TOL {
+        if (re - 1.0).hypot(im) <= PLANAR_TOL {
             continue;
         }
-        fold.extras.coefficient = None;
+        let before = fold.index.checked_sub(1).map_or(0, side);
+        let doubt = if before != 0 && before == side(fold.index) {
+            ". The multiplier stays below 0.5, or above 2, on both sides of the point, so this \
+             LPC point may itself be false"
+        } else {
+            ""
+        };
+        if fold.extras.coefficient.take().is_none() && doubt.is_empty() {
+            continue;
+        }
         fold.extras.coefficient2 = None;
         fold.extras.normalization = None;
         branch.warnings.push(format!(
             "LPC point at alpha = {}: no normal form coefficient: at a fold of cycles a \
              multiplier besides the trivial one passes 1, and here it is {re:.3}, so the \
-             mesh is too coarse to trust the coefficient; increase NTST or NCOL",
+             mesh is too coarse to trust the coefficient; increase NTST or NCOL{doubt}",
             fold.point.alpha
         ));
     }

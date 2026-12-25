@@ -1,0 +1,81 @@
+//! LPC points that a coarse mesh makes on a canard. At a fold of cycles of a planar model the
+//! multiplier that is not 1 passes 1, so a sign change of the test where that multiplier
+//! stays far from 1 on the same side comes from the mesh.
+
+use pc_engine::{
+    Branch, CycleStart, Evaluator, HopfStart, ModelEval, Options, build, continue_cycle,
+};
+use pc_ode::{MapLoader, SourceMap, load as load_source};
+use std::sync::atomic::AtomicBool;
+
+fn run(src: &str, start: HopfStart, bounds: (f64, f64), max_steps: usize) -> Branch {
+    let mut map = SourceMap::new();
+    let top = map.add("m.ode", src.to_string());
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    assert!(l.diagnostics.is_empty(), "{:?}", l.diagnostics);
+    let mut m: Box<dyn ModelEval> = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let opts = Options {
+        bounds,
+        max_steps,
+        hmax: 0.1,
+        ..Options::default()
+    };
+    continue_cycle(
+        m.as_mut(),
+        &CycleStart::Hopf(start),
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .expect("runs")
+}
+
+/// The van der Pol canard with a supercritical Hopf point has no fold of cycles: its cycles
+/// are stable all along. On 40 intervals LPC points were listed where the multiplier that
+/// passes 1 at a fold was below 1e-100.
+#[test]
+fn a_canard_without_a_fold_gets_no_lpc() {
+    let src = "par a=1.2, eps=0.01\nx'=(y-(x^3/3-x))/eps\ny'=a-x\ndone\n";
+    let start = HopfStart {
+        free: 0,
+        params: vec![1.0, 0.01],
+        u0: vec![1.0, -2.0 / 3.0],
+        ntst: 40,
+        ncol: 4,
+    };
+    let b = run(src, start, (0.0, 1.2), 200);
+    let folds = b.specials.iter().filter(|s| s.label == "LPC").count();
+    assert_eq!(folds, 0, "{:?}", b.warnings);
+    let said = b
+        .warnings
+        .iter()
+        .filter(|w| w.starts_with("no LPC point is placed where"));
+    assert_eq!(said.count(), 1, "{:?}", b.warnings);
+}
+
+/// The fold of the FitzHugh-Nagumo canard in its usual time on 20 intervals: the multiplier
+/// is 0.32 and 0.20 at the two ends of the step, too near 1 to drop the point. It stays,
+/// and the warning says that it may be false.
+#[test]
+fn a_fold_whose_multiplier_is_not_far_from_one_stays_with_a_warning() {
+    let src = "par i=0.331281, a=0.7, b=0.8, tau=12.5\nv'=v-v^3/3-w+i\nw'=(v+a-b*w)/tau\ndone\n";
+    let start = HopfStart {
+        free: 0,
+        params: vec![0.3312813374547458, 0.7, 0.8, 12.5],
+        u0: vec![-0.967470929795828, -0.3343386622447825],
+        ntst: 20,
+        ncol: 4,
+    };
+    let b = run(src, start, (0.0, 2.0), 480);
+    let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
+    assert_eq!(folds.len(), 1, "{:?}", b.warnings);
+    assert!((folds[0].point.alpha - 0.324168).abs() < 1e-5);
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.starts_with("LPC point at alpha = 0.324")
+                && w.contains("this LPC point may itself be false")),
+        "{:?}",
+        b.warnings
+    );
+}
