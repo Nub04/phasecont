@@ -374,14 +374,34 @@ fn mat_vec(m: &[C], v: &[C], d: usize) -> Vec<C> {
 /// iterate then has a residual near omega^2, which can be below the acceptance bound, so the
 /// start is run again from `start.re + i max(|start.re|, sqrt(eps)(1 + |start|))` and the
 /// result with the smaller residual is kept.
+///
+/// A run that ends above the acceptance bound gives the iterate with the smallest residual at
+/// or below the bound, where it had one: at a double root the Jacobian is singular, and the step
+/// after the one that found the root can leave it.
 fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> {
-    let (lam, rho, settled) = newton(p, norms, start)?;
+    let (mut best, mut second) = (None, None);
+    match last_iterate(p, norms, start, &mut best, &mut second) {
+        Some((lam, rho)) if rho <= RESIDUAL_BOUND => Some((lam, rho)),
+        out => best.or(second).or(out),
+    }
+}
+
+/// The result of [`refine`] by the last iterates alone; `best` and `second` take the best
+/// iterate of the first and of the second run.
+fn last_iterate(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    start: C,
+    best: &mut Option<(C, f64)>,
+    second: &mut Option<(C, f64)>,
+) -> Option<(C, f64)> {
+    let (lam, rho, settled) = newton(p, norms, start, best)?;
     if start.im == 0.0 && !settled {
         let off = start
             .re
             .abs()
             .max(f64::EPSILON.sqrt() * (tolerance_floor(norms) + start.abs()));
-        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off))
+        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off), second)
             && (r < rho || !rho.is_finite())
         {
             return Some((other, r));
@@ -393,8 +413,13 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
 /// One Newton run of [`refine`]: the last iterate, its scaled residual and whether a step
 /// met the step tolerance. `None` when no start vector can be computed or an iterate is not
 /// finite. A Jacobian that cannot be factored ends the iteration, and the residual then
-/// decides.
-fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
+/// decides. `best` takes the iterate with the smallest residual that is at or below the bound.
+fn newton(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    start: C,
+    best: &mut Option<(C, f64)>,
+) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
     let floor = tolerance_floor(norms);
@@ -427,6 +452,10 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         let (dl, dp) = delta(p, lam);
         let dv = mat_vec(&dl, &v, d);
         let dpv = mat_vec(&dp, &v, d);
+        let rho = scaled_residual(p, norms, lam, &dv, &v);
+        if rho <= RESIDUAL_BOUND && best.is_none_or(|(_, least)| rho < least) {
+            *best = Some((lam, rho));
+        }
         let chv = (0..d).fold(C::ZERO, |acc, i| acc + c[i].conj() * v[i]);
         let mut j = vec![C::ZERO; k * k];
         for r in 0..d {
@@ -469,14 +498,19 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         }
     }
     let (dl, _) = delta(p, lam);
-    let top = norm2(&mat_vec(&dl, &v, d));
+    let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v);
+    Some((lam, rho, settled))
+}
+
+/// `|Delta(lambda) v| / (|v| s(lambda))`, where `dv` is `Delta(lambda) v`.
+fn scaled_residual(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, dv: &[C], v: &[C]) -> f64 {
+    let top = norm2(dv);
     // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
-    let rho = if top == 0.0 {
+    if top == 0.0 {
         0.0
     } else {
-        top / (norm2(&v) * scale(p, norms, lam))
-    };
-    Some((lam, rho, settled))
+        top / (norm2(v) * scale(p, norms, lam))
+    }
 }
 
 /// A factorization of a real square matrix for one Newton or inverse iteration step. These

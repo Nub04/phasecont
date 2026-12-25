@@ -146,3 +146,82 @@ fn a_root_that_only_the_node_matrix_leads_to_is_kept() {
         assert_eq!(near, 1, "root {re} + {want} i in {:?}", set.roots);
     }
 }
+
+/// Two equal units that do not know of each other, each `x' = a x + b y + k x(t - tau)`,
+/// `y' = c x + e y`: every root is a root of both, so a double one.
+fn twins(a: [f64; 4], k: f64, tau: f64) -> LinearDde {
+    let mut a0 = vec![0.0; 16];
+    let mut a1 = vec![0.0; 16];
+    for u in [0, 2] {
+        a0[4 * u + u] = a[0];
+        a0[4 * u + u + 1] = a[1];
+        a0[4 * (u + 1) + u] = a[2];
+        a0[4 * (u + 1) + u + 1] = a[3];
+        a1[4 * u + u] = k;
+    }
+    LinearDde {
+        dim: 4,
+        a0,
+        delays: vec![(tau, a1)],
+    }
+}
+
+// The matrix with nodes for two states has the real root as a pair with an imaginary part of
+// the size of its rounding, and Newton must not lose the root there. The values are those
+// that `det Delta` of one unit has, each twice.
+#[test]
+fn a_double_root_of_two_equal_units_is_listed_twice() {
+    for (p, n, want) in [
+        (
+            twins(
+                [0.359291, -0.569025, -0.755802, -0.935265],
+                -0.207598,
+                1.48022,
+            ),
+            8,
+            vec![(0.556496263799022, 0.0)],
+        ),
+        (
+            twins(
+                [-0.581756, -0.602917, 0.834859, -0.121989],
+                -1.24051,
+                1.58091,
+            ),
+            5,
+            vec![
+                (-0.3357140923812027, 0.0),
+                (0.027637334717240433, 1.359763143908767),
+                (-0.8609639435842102, 4.92953177239617),
+            ],
+        ),
+        (
+            twins(
+                [0.0591283, -0.537289, -0.763962, -0.546984],
+                0.513073,
+                1.84531,
+            ),
+            7,
+            vec![
+                (-0.7025955574818406, 0.0),
+                (0.5917524683547612, 0.0),
+                (-0.8996670249468639, 2.3623326207741124),
+            ],
+        ),
+    ] {
+        let set = run(&p, n, -1.0);
+        assert!(set.unrefined.is_empty(), "{:?}", set.unrefined);
+        let mut listed = 0;
+        for (re, im) in want {
+            for im in if im == 0.0 { vec![0.0] } else { vec![im, -im] } {
+                let near = set
+                    .roots
+                    .iter()
+                    .filter(|r| (r.re - re).hypot(r.im - im) <= 1e-7)
+                    .count();
+                assert_eq!(near, 2, "root {re} + {im} i in {:?}", set.roots);
+                listed += 2;
+            }
+        }
+        assert_eq!(set.roots.len(), listed, "{:?}", set.roots);
+    }
+}
