@@ -50,7 +50,12 @@ wanted = names;
 if objects || numel(names) > 1
     from = [tempname '.pcfit.mat'];
     removeCopy = onCleanup(@() removeFile(from));
-    copyNumbers(file, spans, from);
+    bytes = copyNumbers(file, spans, from);
+    % A copy cut short, on a full disk, would give other numbers.
+    written = dir(from);
+    if written.bytes ~= bytes
+        refuse("a temporary copy of it cannot be written");
+    end
     wanted = {};
 end
 % load raises, or warns and leaves a variable out, when its values are
@@ -65,10 +70,10 @@ if numel(fieldnames(S)) ~= numel(names)
 end
 end
 
-function copyNumbers(file, spans, copy)
+function bytes = copyNumbers(file, spans, copy)
 % Writes COPY: the elements of FILE at SPANS, one row [start length] each,
 % behind the header of FILE without its place of the data of objects. A level
-% 4 file has no header.
+% 4 file has no header. BYTES is the length COPY must have.
 from = fopen(file, "r");
 if from < 0
     refuse("it cannot be opened");
@@ -80,9 +85,11 @@ if to < 0
 end
 closeTo = onCleanup(@() fclose(to));
 head = fread(from, [1 128], "*uint8");
+bytes = sum(spans(:, 2));
 if numel(head) == 128 && all(head(1:4) ~= 0)
     head(117:124) = 0;
     fwrite(to, head, "uint8");
+    bytes = bytes + 128;
 end
 for k = 1:size(spans, 1)
     fseek(from, spans(k, 1), "bof");
