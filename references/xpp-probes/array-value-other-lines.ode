@@ -1,0 +1,18 @@
+# array-value-other-lines: Is 2+1 worked out in a block, after init and after a plain x(0)= as on an array line? Measured on XPPAUT 8.5.2.
+# xpp: v1=2 v2=2 v3=2
+# pc: ODE0023
+# states: 3
+# ruling: XPPAUT reads the leading number in these three places, so PhaseCont refuses the lines (language.md, Values).
+%[1..1]
+x[j]'=0
+x[j](0)=2+1
+%
+y'=0
+init y=2+1
+z'=0
+z(0)=2+1
+aux v1=x1
+aux v2=y
+aux v3=z
+@ total=0,dt=1
+done

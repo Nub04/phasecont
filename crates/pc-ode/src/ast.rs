@@ -397,6 +397,10 @@ pub enum Value {
     },
     /// A bare index form (`[j]`, `[j+1]`), expanded with the arrays.
     Index(Index),
+    /// The value of an array line such as `x[1..3](0)=0.1*[j]` when it is not one of the
+    /// forms above: a formula of numbers and `[j]`, as XPPAUT 8.5.2 reads there. It is
+    /// worked out for each element when the model is lowered.
+    Formula(Box<Expr>),
     /// A value that is not a literal, already reported.
     Error { span: Span },
 }
@@ -406,6 +410,7 @@ impl Value {
         match self {
             Self::Num { span, .. } | Self::Error { span } => *span,
             Self::Index(index) => index.span(),
+            Self::Formula(expr) => expr.span(),
         }
     }
 
@@ -417,6 +422,7 @@ impl Value {
                 span: DUMMY_SPAN,
             },
             Self::Index(index) => Self::Index(index.strip_spans()),
+            Self::Formula(expr) => Self::Formula(Box::new(expr.strip_spans())),
             Self::Error { .. } => Self::Error { span: DUMMY_SPAN },
         }
     }

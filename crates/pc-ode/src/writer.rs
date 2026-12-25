@@ -153,7 +153,7 @@ fn stmt(out: &mut String, s: &Stmt) {
             out.push_str(&format!("{}(t+1)={}", ident(name), expr_text(rhs)));
         }
         StmtKind::InitValue { name, value: v } => {
-            out.push_str(&format!("{}(0)={}", ident(name), value(v)));
+            out.push_str(&format!("{}(0)={}", formula_name(name, v), value(v)));
         }
         StmtKind::Init { entries } => entry_list(out, "init", entries),
         StmtKind::Par { entries } => entry_list(out, "par", entries),
@@ -382,8 +382,23 @@ fn value(v: &Value) -> String {
     match v {
         Value::Num { value, text, .. } => literal(*value, text),
         Value::Index(ix) => index(ix),
+        Value::Formula(expr) => expr_text(expr),
         Value::Error { .. } => "?".to_string(),
     }
+}
+
+/// The name on the left of `(0)=`. A formula is read on an array line only, so the element
+/// of an expanded model, such as `x12`, is written as the array line of one element,
+/// `x1[2..2]`.
+fn formula_name(name: &Ident, v: &Value) -> String {
+    if matches!(v, Value::Formula(_))
+        && name.index.is_none()
+        && let Some(last) = name.text.chars().last().filter(char::is_ascii_digit)
+    {
+        let root = &name.text[..name.text.len() - 1];
+        return format!("{root}[{last}..{last}]");
+    }
+    ident(name)
 }
 
 /// The precedence level of a binary operator (`docs/language.md`).
