@@ -79,6 +79,9 @@ arguments
     options.RelTol = []
     options.AbsTol = []
     options.MaxSteps = []
+    options.MaxS = []
+    options.MaxSt = []
+    options.MaxSte = []
     options.Hmax = []
     options.Thin = []
     options.MaxStep = []
@@ -90,6 +93,7 @@ if ~isempty(options.MaxStep)
     error("phasecont:model:badOption", ...
         "MaxStep is not an option: Hmax is the largest step length, MaxSteps the number of steps.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:model:badOption");
 
 if m.IsDelay
     error("phasecont:engine:badArg", "The model has delay terms, and simulate is for " ...
