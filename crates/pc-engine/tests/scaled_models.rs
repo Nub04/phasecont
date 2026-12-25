@@ -3,8 +3,8 @@
 //! "Scaled retry").
 
 use pc_engine::{
-    Branch, CycleStart, EpSetup, Evaluator, HopfStart, ModelEval, Options, StopReason, build,
-    continue_cycle, continue_ep,
+    Branch, CycleStart, EngineError, EpSetup, Evaluator, HopfStart, ModelEval, Options, StopReason,
+    build, continue_cycle, continue_ep, equilibrium,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
@@ -124,4 +124,42 @@ fn a_cycle_with_variables_in_very_different_units() {
             assert!((r - p.alpha.sqrt()).abs() < 1e-6, "{r} at al = {}", p.alpha);
         }
     }
+}
+
+/// `s' = -slow (s - a)`, `f' = -fast (f - a)`: the Jacobian is diagonal and the branch is
+/// `s = f = a`, however far apart the two rates are.
+#[test]
+fn very_slow_and_very_fast_rates_do_not_stop_the_first_solve() {
+    for (slow, fast) in [(1e-9, 1e9), (1e-8, 1e8), (1.0, 1e16), (1e-11, 1e8)] {
+        let src = format!("par a=1\ns'=-{slow:e}*(s-a)\nf'=-{fast:e}*(f-a)\ninit s=1, f=1\ndone\n");
+        for start in [1.0, 0.0] {
+            let b = equilibria(&src, &[1.0], &[start, start], (0.0, 2.0));
+            assert_eq!(
+                b.stop,
+                StopReason::Bounds,
+                "{slow} {fast}: {:?}",
+                b.warnings
+            );
+            assert!(b.specials.is_empty(), "{slow} {fast}: {:?}", b.specials);
+            for p in &b.points {
+                assert!(
+                    (p.u[0] - p.alpha).abs() < 1e-6 && (p.u[1] - p.alpha).abs() < 1e-9,
+                    "{slow} {fast}: {:?} at {}",
+                    p.u,
+                    p.alpha
+                );
+            }
+        }
+    }
+}
+
+/// Two equations that say the same, in units far apart: the Jacobian has rank 1 and the
+/// first solve still refuses the start.
+#[test]
+fn a_singular_jacobian_in_units_far_apart_is_still_refused() {
+    let src = "par a=1\nx'=1e-9*(x+y-a)\ny'=1e9*(x+y-a)\ndone\n";
+    let mut m = model(src);
+    let setup = EpSetup::new(0, vec![1.0], vec![0.0, 0.0]);
+    let r = equilibrium(&mut *m, &setup, &Options::default());
+    assert!(matches!(r, Err(EngineError::Singular(_))), "{r:?}");
 }

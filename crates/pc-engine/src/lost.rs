@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// `max(1, |lambda|)`, is on neither side. Measured: rounding leaves the real parts of
 /// centres and the distance of multipliers -1 from the circle below 1e-15, and a coupled
 /// (defective) centre with entries of 1000 below 1e-8 relative.
+/// In the warning after a run of a flow whose values are all below 1 in modulus, as in slow
+/// units of time, the largest modulus of the branch stands in place of the 1 (`count_in`).
 const AXIS_REL: f64 = 1e-7;
 /// The same relative to the largest modulus at the point, for the rounding of the eigenvalue
 /// computation on stiff Jacobians.
@@ -63,6 +65,11 @@ pub(crate) struct Count {
 /// The counts of `values` as (re, im); `None` when one is not finite, and when there are none
 /// unless they are roots, of which a point may have none right of the search line.
 pub(crate) fn count(kind: Spectrum, values: &[(f64, f64)]) -> Option<Count> {
+    count_in(kind, values, 1.0)
+}
+
+/// [`count`] with the band relative to `max(unit, |lambda|)`.
+pub(crate) fn count_in(kind: Spectrum, values: &[(f64, f64)], unit: f64) -> Option<Count> {
     if (values.is_empty() && kind != Spectrum::Roots)
         || !values.iter().all(|v| v.0.is_finite() && v.1.is_finite())
     {
@@ -95,7 +102,7 @@ pub(crate) fn count(kind: Spectrum, values: &[(f64, f64)]) -> Option<Count> {
             Spectrum::Flow | Spectrum::Roots => re,
             Spectrum::Map | Spectrum::Cycle => modulus - 1.0,
         };
-        let band = (AXIS_REL * modulus.max(1.0)).max(floor);
+        let band = (AXIS_REL * modulus.max(unit)).max(floor);
         if side > band {
             c.unstable += 1;
         } else if side >= -band {
@@ -438,6 +445,16 @@ pub(crate) fn search_again(
     Ok(())
 }
 
+/// The first point after point `k` that has no more values on neither side than it, where
+/// that is not the next one. A point that lands where values cross has them on neither side,
+/// so the change of the count is split over the steps before and after it, and each of the
+/// two says nothing by itself.
+fn past_neutral(points: &[(f64, Option<Count>)], k: usize) -> Option<usize> {
+    let from = points[k].1?.neutral;
+    let j = (k + 1..points.len()).find(|&j| points[j].1.is_none_or(|c| c.neutral <= from))?;
+    (j > k + 1 && points[j].1.is_some()).then_some(j)
+}
+
 /// The warnings for the steps whose certain change is larger than the special points on them
 /// explain. `points` holds the parameter value and the counts of every point in order, and
 /// `specials` the label and `index` of every special point: the one with index k lies on the
@@ -460,11 +477,24 @@ pub(crate) fn lost_points<'a>(
     }
     let mut out = Vec::new();
     let (mut more, mut last) = (0_usize, (String::new(), String::new()));
-    for k in usize::from(skip_first)..steps {
-        let ((a0, Some(c0)), (a1, Some(c1))) = (points[k], points[k + 1]) else {
+    // Whether the step from point k says by itself that a point is missing.
+    let lost = |k: usize| match (points[k].1, points[k + 1].1) {
+        (Some(a), Some(b)) => certain_change(a, b) > explained[k] && !told.contains(&k),
+        _ => false,
+    };
+    let mut next = usize::from(skip_first);
+    while next < steps {
+        let k = next;
+        // The steps up to a point past the neutral ones are checked as one, unless one of them
+        // has a warning already.
+        let j = past_neutral(points, k)
+            .filter(|&j| !(k..j).any(|s| told.contains(&s) || lost(s)))
+            .unwrap_or(k + 1);
+        next = j;
+        let ((a0, Some(c0)), (a1, Some(c1))) = (points[k], points[j]) else {
             continue;
         };
-        if certain_change(c0, c1) <= explained[k] || told.contains(&k) {
+        if certain_change(c0, c1) <= explained[k..j].iter().sum() || told.contains(&k) {
             continue;
         }
         let (a0, a1) = (short(a0), short(a1));
