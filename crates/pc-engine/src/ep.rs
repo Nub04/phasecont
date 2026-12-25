@@ -430,6 +430,10 @@ pub fn equilibrium(
     newton_equilibrium(model, setup, opts, false, None)
 }
 
+/// A component of a state has settled when the last step moved it by at most this part of
+/// its own size.
+const SETTLED: f64 = 1e-8;
+
 /// Largest ratio of the last Newton step to the one before at which the degenerate accept
 /// takes a point. Newton reaches a root of order m with steps that shrink by (m - 1) / m,
 /// so the orders up to 10 pass. On a tail where the right-hand side only decays towards
@@ -450,6 +454,11 @@ const TAIL_RATIO: f64 = 0.9;
 /// accepted about 1e-8 away), and the rule closes the known probes only. `equilibrium`
 /// keeps the error, since a branch must not start at a singular point without a start
 /// tangent.
+///
+/// `tol_x` is absolute, so it can accept a point where a step is still as large as the state,
+/// as for a root far below 1. The search then goes on while the steps shrink, within
+/// `max_newton`, until every component has settled; where that does not happen, as at a
+/// degenerate root or for a component that is zero to rounding, the accepted point stays.
 pub fn equilibrium_degenerate(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
@@ -513,13 +522,19 @@ pub(crate) fn newton_equilibrium(
     // Largest |dx| of the last completed step and of the one before it; infinite before a step.
     let mut last_step = f64::INFINITY;
     let mut prev_step = f64::INFINITY;
+    // The point that the tolerances accepted, while the search goes on for its digits.
+    let mut accepted: Option<Vec<f64>> = None;
     // `steps` is the number of completed Newton steps: every earlier iteration took one.
     for steps in 0..opts.max_newton {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return Err(EngineError::Cancelled);
         }
-        model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
-        model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
+        let evaluated = model
+            .eval(&EntryKind::F, &u, &p, &[], &mut f)
+            .and_then(|()| model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac));
+        if let Err(e) = evaluated {
+            return accepted.map_or(Err(e.into()), finite_state);
+        }
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         // A solve that starts a run takes the scaled retry, so that rates of very different
@@ -542,15 +557,17 @@ pub(crate) fn newton_equilibrium(
                             && fmax < before
                             && last_step <= TAIL_RATIO * prev_step)) =>
             {
-                return finite_state(u);
+                return finite_state(accepted.unwrap_or(u));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return accepted.map_or(Err(e.into()), finite_state),
         };
         before = fmax;
         for fi in f.iter_mut() {
             *fi = -*fi;
         }
-        lu.solve(&mut f)?;
+        if let Err(e) = lu.solve(&mut f) {
+            return accepted.map_or(Err(e.into()), finite_state);
+        }
         let mut dxn = 0.0_f64;
         for (ui, d) in u.iter_mut().zip(&f) {
             *ui += d;
@@ -559,11 +576,26 @@ pub(crate) fn newton_equilibrium(
         prev_step = last_step;
         last_step = dxn;
         small = step_at_floor(&f, &u, opts.tol_x);
-        model.eval(&EntryKind::F, &u, &p, &[], &mut f)?;
+        let settled =
+            !accept_degenerate || f.iter().zip(&u).all(|(d, u)| d.abs() <= SETTLED * u.abs());
+        if accepted.is_some() && !(dxn < prev_step) {
+            break;
+        }
+        if let Err(e) = model.eval(&EntryKind::F, &u, &p, &[], &mut f) {
+            return accepted.map_or(Err(e.into()), finite_state);
+        }
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {
-            return finite_state(u);
+            if settled {
+                return finite_state(u);
+            }
+            if accepted.is_none() {
+                accepted = Some(u.clone());
+            }
         }
+    }
+    if let Some(u) = accepted {
+        return finite_state(u);
     }
     // At a large state rounding error alone can fail both tests (SPEC section 5).
     if small && residual_at_floor(&f, &jac, &u, opts.tol_f) {
