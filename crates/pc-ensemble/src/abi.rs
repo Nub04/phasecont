@@ -195,7 +195,8 @@ impl<T: Real> Packed<T> {
             match Status::from_code(code) {
                 Some(Status::Running) | None => {
                     return Err(EnsembleError::BadJob(format!(
-                        "member {m} ended with status code {code}, which no finished run has"
+                        "member {} ended with status code {code}, which no finished run has",
+                        m + 1
                     )));
                 }
                 Some(s) => status.push(s),

@@ -615,7 +615,7 @@ end
 
 function checkSingleRange(m, x0, pm, shared)
 % A value that single precision cannot hold. The engine refuses it too, but
-% it prints every digit and counts the members from 0.
+% it prints every digit and names a state or a parameter by its index.
 [i, k] = find(isinf(single(x0)), 1);
 if ~isempty(i)
     error("phasecont:engine:badProblem", ...
