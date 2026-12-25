@@ -308,12 +308,52 @@ fn table_npts(data: &[f64]) -> Option<usize> {
     }
 }
 
-/// True when `a * b >= c * d` for the exact products, so that the quotient of `(x - lo) / dx`,
-/// which can round to below a node, does not decide the segment at the node. The rounded
-/// products decide all but a tie, where `fma` gives what each rounding left off.
-fn reaches(a: f64, b: f64, c: f64, d: f64) -> bool {
-    let (p, q) = (a * b, c * d);
-    p > q || (p == q && libm::fma(a, b, -p) >= libm::fma(c, d, -q))
+/// A quotient `(x - lo) / dx` within this factor of the next whole number is compared exactly.
+/// It has been rounded four times (`x - lo`, `hi - lo`, `dx` and the division), so at or above
+/// a node it is below the node's number by less than 3 epsilon of it.
+const NEAR_NODE: f64 = 1.0 - 4.0 * f64::EPSILON;
+
+/// The smallest product, 2^-969, whose rounding error is certainly a double, and the largest,
+/// 2^1020, for which the sum of three products cannot overflow.
+const SMALLEST_PRODUCT: f64 = f64::from_bits((1023 - 969) << 52);
+const LARGEST_PRODUCT: f64 = f64::from_bits((1023 + 1020) << 52);
+
+/// Whether `x` is at or above node `k` of a table of `n` segments on `[lo, hi]`, `hi > lo`:
+/// the sign of `n (x - lo) - k (hi - lo)`, without rounding. It is `false`, so that the segment
+/// of the quotient stays, where a product leaves the range in which every step here is exact.
+///
+/// The sum `n x + (k - n) lo - k hi` is kept as doubles that do not overlap, one term added at
+/// a time (the expansions and GROW-EXPANSION of J. R. Shewchuk, "Adaptive Precision
+/// Floating-Point Arithmetic and Fast Robust Geometric Predicates", Discrete and Computational
+/// Geometry 18, 1997); the largest part that is not zero has the sign of the sum.
+#[cold]
+fn reaches(x: f64, lo: f64, hi: f64, n: f64, k: f64) -> bool {
+    let mut parts = [0.0_f64; 6];
+    let mut len = 0_usize;
+    for (a, b) in [(n, x), (k - n, lo), (-k, hi)] {
+        let h = a * b;
+        if h != 0.0 && !(SMALLEST_PRODUCT..=LARGEST_PRODUCT).contains(&h.abs()) {
+            return false;
+        }
+        // The rounding error of the product, then the product.
+        for mut s in [libm::fma(a, b, -h), h] {
+            for e in parts.iter_mut().take(len) {
+                let sum = s + *e;
+                let back = sum - s;
+                *e = (s - (sum - back)) + (*e - back);
+                s = sum;
+            }
+            if let Some(slot) = parts.get_mut(len) {
+                *slot = s;
+            }
+            len = len.saturating_add(1);
+        }
+    }
+    parts
+        .iter()
+        .rev()
+        .find(|e| **e != 0.0)
+        .is_none_or(|e| *e > 0.0)
 }
 
 /// Segment index, node position, step and the two end values for `x`.
@@ -325,14 +365,21 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     if x.is_nan() {
         return None;
     }
-    let raw = libm::floor((x - lo) / dx);
+    let t = (x - lo) / dx;
+    let raw = libm::floor(t);
     let mut i = if raw.is_nan() {
         0
     } else {
         raw.clamp(0.0, npts.saturating_sub(2) as f64) as usize
     };
-    let segments = npts.saturating_sub(1) as f64;
-    if i < npts.saturating_sub(2) && hi > lo && reaches(x - lo, segments, (i + 1) as f64, hi - lo) {
+    // A node takes the segment to its right (docs/language.md), but `t` can be rounded to just
+    // below the node's number. Only there is the node compared with `x` without rounding.
+    let next = i.saturating_add(1) as f64;
+    if t >= next * NEAR_NODE
+        && i < npts.saturating_sub(2)
+        && hi > lo
+        && reaches(x, lo, hi, npts.saturating_sub(1) as f64, next)
+    {
         i = i.saturating_add(1);
     }
     let xi = lo + i as f64 * dx;

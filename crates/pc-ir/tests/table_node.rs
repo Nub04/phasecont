@@ -19,6 +19,12 @@ fn slope_of(block: &[f64], i: usize) -> f64 {
     (block[4 + i] - block[3 + i]) / dx
 }
 
+fn value_of(block: &[f64], i: usize, x: f64) -> f64 {
+    let dx = (block[2] - block[1]) / (block[0] - 1.0);
+    let xi = block[1] + i as f64 * dx;
+    block[3 + i] + (x - xi) * (block[4 + i] - block[3 + i]) / dx
+}
+
 #[test]
 fn node_7_of_15_points_on_0_to_9_takes_the_right_segment() {
     let t = squares(15, 0.0, 9.0);
@@ -38,7 +44,7 @@ fn every_node_that_is_a_float_takes_the_segment_to_the_right() {
                 let kw = (k as u32 * width) as f64;
                 let x = kw / n;
                 // Only where x is the node itself and not its rounding.
-                if x.mul_add(n, -kw) != 0.0 {
+                if libm::fma(x, n, -kw) != 0.0 {
                     continue;
                 }
                 nodes += 1;
@@ -64,6 +70,124 @@ fn a_float_just_under_a_node_keeps_the_left_segment() {
             slope_of(&t, i).to_bits(),
             "{x}"
         );
+    }
+}
+
+/// `v` as an integer times 2^e.
+fn parts(v: f64) -> (i128, i32) {
+    let b = v.to_bits();
+    let exp = ((b >> 52) & 0x7ff) as i32;
+    let frac = i128::from(b & ((1 << 52) - 1));
+    let m = if exp == 0 { frac } else { frac | (1 << 52) };
+    (if v < 0.0 { -m } else { m }, exp.max(1) - 1075)
+}
+
+/// Whether `n (x - lo) >= k (hi - lo)` in integers, or `None` where they do not fit.
+fn at_or_above(x: f64, lo: f64, hi: f64, n: i128, k: i128) -> Option<bool> {
+    let v = [parts(x), parts(lo), parts(hi)];
+    let low = v.iter().filter(|p| p.0 != 0).map(|p| p.1).min()?;
+    let mut w = [0_i128; 3];
+    for (w, (m, e)) in w.iter_mut().zip(v) {
+        if m != 0 {
+            if e - low > 60 {
+                return None;
+            }
+            *w = m << (e - low);
+        }
+    }
+    Some(n * (w[0] - w[1]) >= k * (w[2] - w[1]))
+}
+
+/// A float `steps` floats away from `x`.
+fn floats_away(mut x: f64, steps: i32) -> f64 {
+    for _ in 0..steps.abs() {
+        x = if steps > 0 {
+            x.next_up()
+        } else {
+            x.next_down()
+        };
+    }
+    x
+}
+
+#[test]
+fn at_the_nodes_the_segment_is_that_of_the_exact_comparison() {
+    let ends = [
+        (0.0, 1.0),
+        (0.0, 9.0),
+        (-3.0, 7.5),
+        (0.1, 1.0),
+        (-0.7, 0.3),
+        (1e-3, 1e3),
+        (5.0, 5.1),
+        (-100.0, -1.0 / 3.0),
+    ];
+    let (mut checked, mut moved) = (0, 0);
+    for npts in 2..=64_usize {
+        for (lo, hi) in ends {
+            let t = squares(npts, lo, hi);
+            let n = (npts - 1) as f64;
+            for node in 0..npts {
+                let near = lo + node as f64 * (hi - lo) / n;
+                for steps in -4..=4 {
+                    let x = floats_away(near, steps);
+                    let (v, s, i) = by_quotient(&t, x);
+                    let Some(up) = at_or_above(x, lo, hi, npts as i128 - 1, i as i128 + 1) else {
+                        continue;
+                    };
+                    checked += 1;
+                    let (v, s) = if up && i < npts - 2 {
+                        moved += 1;
+                        (value_of(&t, i + 1, x), slope_of(&t, i + 1))
+                    } else {
+                        (v, s)
+                    };
+                    assert_eq!(table_slope(&t, x).to_bits(), s.to_bits(), "{npts} {x:e}");
+                    assert_eq!(table(&t, x).to_bits(), v.to_bits(), "{npts} {x:e}");
+                }
+            }
+        }
+    }
+    assert!(checked > 100_000 && moved > 100, "{checked} {moved}");
+}
+
+#[test]
+fn a_node_whose_distance_from_the_left_end_rounds_takes_the_right_segment() {
+    // Both are nodes of the two ends as floats, and x - lo rounds.
+    for (npts, lo, hi, x, i) in [
+        (34, 0.1, 1.0, 0.181_818_181_818_181_82, 3),
+        (10, -0.7, 0.3, 0.077_777_777_777_777_78, 7),
+    ] {
+        let t = squares(npts, lo, hi);
+        assert_eq!(
+            table_slope(&t, x).to_bits(),
+            slope_of(&t, i).to_bits(),
+            "{x}"
+        );
+    }
+    // One float below node 15 (5.75), where x - lo rounds up to the node.
+    let t = squares(19, -3.0, 7.5);
+    let x = 5.749_999_999_999_999;
+    assert!(x < 5.75);
+    assert_eq!(table_slope(&t, x).to_bits(), slope_of(&t, 14).to_bits());
+}
+
+#[test]
+fn ends_at_the_limits_of_a_double_keep_the_segment_of_the_quotient() {
+    // Products that overflow, and errors of products that are no doubles.
+    for (npts, hi) in [(101_usize, 1.0e307), (15, 1.0e-300), (15, 1.0e308)] {
+        let mut t = vec![npts as f64, 0.0, hi];
+        t.extend((0..npts).map(|i| (i * i) as f64));
+        let n = (npts - 1) as f64;
+        for node in 0..npts {
+            let near = node as f64 / n * hi;
+            for steps in -2..=2 {
+                let x = floats_away(near, steps);
+                let (v, s, _) = by_quotient(&t, x);
+                assert_eq!(table_slope(&t, x).to_bits(), s.to_bits(), "{hi:e} {x:e}");
+                assert_eq!(table(&t, x).to_bits(), v.to_bits(), "{hi:e} {x:e}");
+            }
+        }
     }
 }
 
