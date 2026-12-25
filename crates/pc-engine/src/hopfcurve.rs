@@ -272,11 +272,13 @@ pub(crate) fn drop_pole_warnings(branch: &mut Branch) {
     }
 }
 
-/// Settles the `GH` points where `l1` is zero to rounding (SPEC section 6). A stretch of such
-/// values between a negative and a positive one holds one `GH` point, which is located by the
-/// sign of `l1` unless the run has one there already. A stretch between two values of one
-/// sign holds none. A curve on which every value is such has no `GH` point and one warning.
-/// `class` is `l1_classes` of the points, and `gh` the codim-2 index of `l1`.
+/// Settles the `GH` points where `l1` is zero to rounding (SPEC section 6). A curve on which
+/// every value is such has no `GH` point and one warning. On any other curve every sign
+/// change of the computed `l1` is a `GH` point: the run does not look for one between two
+/// values that are zero to rounding, so those are located here by the sign of `l1`. Where a
+/// stretch of such values does not hold exactly one point between a negative and a positive
+/// value, the run says that the points placed there can be rounding noise. `class` is
+/// `l1_classes` of the points, and `gh` the codim-2 index of `l1`.
 pub(crate) fn settle_gh(
     p: &mut dyn Problem,
     gh: usize,
@@ -304,61 +306,63 @@ pub(crate) fn settle_gh(
         let right = (end < n && class[end] != 0).then_some(end);
         // The special points of the steps from point `lo` to point `hi`.
         let (lo, hi) = (left.unwrap_or(0), end.min(n - 1));
-        let within = |s: &SpecialPoint| s.index > lo && s.index <= hi;
-        let found = branch
-            .specials
-            .iter()
-            .filter(|s| s.label == "GH" && within(s))
-            .count();
-        let (Some(j), Some(k)) = (left, right) else {
-            // Without a sign on both sides, a change of sign inside is not read.
-            let negative = |i: usize| branch.points[i].codim2[gh] < 0.0;
-            if !said && found == 0 && (first + 1..end).any(|i| negative(i) != negative(i - 1)) {
-                said = true;
-                branch.warnings.push(format!(
-                    "GH is zero to rounding between points {lo} and {hi}, so no GH point can be \
-                     placed there"
-                ));
-            }
-            continue;
-        };
+        let within = |s: &SpecialPoint, a: usize, b: usize| s.index > a && s.index <= b;
         // The sign change over a ZH point is the pole of l1.
-        if branch.specials.iter().any(|s| s.label == "ZH" && within(s)) {
+        if (branch.specials.iter()).any(|s| s.label == "ZH" && within(s, lo, hi)) {
             continue;
         }
-        let change = class[j] != class[k];
-        branch.warnings.retain(|w| !about_gh_step(w, j, k));
-        if change && found == 1 {
-            continue;
-        }
-        branch
-            .specials
-            .retain(|s| !(s.label == "GH" && s.index > j && s.index <= k));
-        if !change {
-            continue;
-        }
-        match gh_between(p, gh, &branch.points, (j, k), opts, cancel) {
-            Ok((index, point)) => {
-                let at = branch.specials.iter().position(|s| s.index > index);
-                let sp = SpecialPoint {
-                    label: "GH".to_string(),
-                    index,
-                    point,
-                    extras: Extras::default(),
-                };
-                branch
-                    .specials
-                    .insert(at.unwrap_or(branch.specials.len()), sp);
+        // The last point with a sign, and the next one of the other sign.
+        let l1 = |i: usize| branch.points[i].codim2[gh];
+        let mut last = None::<usize>;
+        let mut changes = Vec::new();
+        for i in (lo..=hi).filter(|&i| l1(i).is_finite() && l1(i) != 0.0) {
+            if let Some(a) = last
+                && (l1(a) < 0.0) != (l1(i) < 0.0)
+            {
+                changes.push((a, i));
             }
-            Err(StopReason::Error(e)) => {
-                branch.end_with_error(e);
-                return;
+            last = Some(i);
+        }
+        for (a, b) in changes {
+            branch.warnings.retain(|w| !about_gh_step(w, a, b));
+            if (branch.specials.iter()).any(|s| s.label == "GH" && within(s, a, b)) {
+                continue;
             }
-            Err(r) => {
-                branch.stop = r;
-                return;
+            match gh_between(p, gh, &branch.points, (a, b), opts, cancel) {
+                Ok((index, point)) => {
+                    let at = branch.specials.iter().position(|s| s.index > index);
+                    let sp = SpecialPoint {
+                        label: "GH".to_string(),
+                        index,
+                        point,
+                        extras: Extras::default(),
+                    };
+                    branch
+                        .specials
+                        .insert(at.unwrap_or(branch.specials.len()), sp);
+                }
+                Err(stop) => return end_search(branch, stop),
             }
         }
+        let found = (branch.specials.iter())
+            .filter(|s| s.label == "GH" && within(s, lo, hi))
+            .count();
+        let one = found == 1 && left.is_some() && right.is_some() && class[lo] != class[hi];
+        if found > 0 && !one && !said {
+            said = true;
+            branch.warnings.push(format!(
+                "GH is zero to rounding between points {lo} and {hi}: the GH points placed there \
+                 can be rounding noise"
+            ));
+        }
+    }
+}
+
+/// Ends the branch as a search after the run ended.
+fn end_search(branch: &mut Branch, stop: StopReason) {
+    match stop {
+        StopReason::Error(e) => branch.end_with_error(e),
+        other => branch.stop = other,
     }
 }
 
@@ -369,6 +373,54 @@ fn about_gh_step(w: &str, j: usize, k: usize) -> bool {
         .or_else(|| w.strip_prefix("the search for GH between points "));
     rest.and_then(|r| r.split(' ').next()?.parse::<usize>().ok())
         .is_some_and(|i| i >= j && i < k)
+}
+
+/// The point of the curve the part `s` of the step of length `h` from `from`, with its test
+/// values; `None` where the corrector or an evaluation fails.
+fn point_on_step(
+    p: &mut dyn Problem,
+    from: &Point,
+    (s, h): (f64, f64),
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<Option<Point>, StopReason> {
+    let v = &from.tangent;
+    let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
+    let start = xk.iter().zip(v).map(|(x, d)| x + s * h * d).collect();
+    let (x, iters) = match correct(p, &xk, v, s * h, start, opts, cancel) {
+        Corrected::Done { x, iters } => (x, iters),
+        Corrected::Stop(StopReason::Cancelled) => return Err(StopReason::Cancelled),
+        Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
+        Corrected::Failed | Corrected::Stop(_) => return Ok(None),
+    };
+    let mut unused = Vec::new();
+    let built = tangent_or_kernel(p, &x, v)
+        .and_then(|(t, d)| tests_fn::evaluate(p, &x, &t, d, opts, &mut unused).map(|r| (t, r)));
+    let (tangent, r) = match built {
+        Ok(found) => found,
+        Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(classify(e)),
+        Err(_) => return Ok(None),
+    };
+    let n = x.len() - 1;
+    Ok(Some(Point {
+        u: x[..n].to_vec(),
+        alpha: x[n],
+        tangent,
+        eigenvalues: r.eigenvalues,
+        tests: r.tests,
+        codim2: r.codim2,
+        h: s * h,
+        newton_iters: iters,
+        mesh: p.mesh(),
+    }))
+}
+
+/// Makes the problem keep the vectors of `from`, where it keeps those of the last evaluation.
+fn borders_of(p: &mut dyn Problem, from: &Point) -> Result<(), StopReason> {
+    let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
+    p.codim2_tests(&xk, &from.tangent, &from.eigenvalues)
+        .map(drop)
+        .map_err(classify)
 }
 
 /// The zero of `l1` between the points `j` and `k`, where it has opposite signs and every
@@ -397,49 +449,23 @@ fn gh_between(
             hi = mid;
         }
     }
-    let (from, v, h) = (&points[lo], &points[lo].tangent, points[hi].h);
-    let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
-    // A problem that keeps vectors of the last evaluation takes those of this stretch.
-    p.codim2_tests(&xk, v, &from.eigenvalues)
-        .map_err(classify)?;
+    let (from, h) = (&points[lo], points[hi].h);
+    borders_of(p, from)?;
     let (mut a, mut b) = (0.0, 1.0);
     let mut best = points[hi].clone();
-    let mut unused = Vec::new();
     for _ in 0..opts.max_locate {
-        if (b - a) * h.abs() <= 1e-13 {
+        if b - a <= 1e-12 {
             break;
         }
         let s = 0.5 * (a + b);
-        let start = xk.iter().zip(v).map(|(x, d)| x + s * h * d).collect();
-        let (x, iters) = match correct(p, &xk, v, s * h, start, opts, cancel) {
-            Corrected::Done { x, iters } => (x, iters),
-            Corrected::Stop(StopReason::Cancelled) => return Err(StopReason::Cancelled),
-            Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
-            Corrected::Failed | Corrected::Stop(_) => break,
+        let Some(point) = point_on_step(p, from, (s, h), opts, cancel)? else {
+            break;
         };
-        let built = tangent_or_kernel(p, &x, v)
-            .and_then(|(t, d)| tests_fn::evaluate(p, &x, &t, d, opts, &mut unused).map(|r| (t, r)));
-        let (tangent, r) = match built {
-            Ok(found) => found,
-            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(classify(e)),
-            Err(_) => break,
-        };
-        let l = r.codim2[gh];
+        let l = point.codim2[gh];
         if l.is_nan() {
             break;
         }
-        let n = x.len() - 1;
-        best = Point {
-            u: x[..n].to_vec(),
-            alpha: x[n],
-            tangent,
-            eigenvalues: r.eigenvalues,
-            tests: r.tests,
-            codim2: r.codim2,
-            h: s * h,
-            newton_iters: iters,
-            mesh: p.mesh(),
-        };
+        best = point;
         if l == 0.0 {
             break;
         }
@@ -549,11 +575,11 @@ pub(crate) fn gh_beside_pole(
             continue;
         }
         let from = &branch.points[k];
+        let h = branch.points[index].h;
         let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
         // A problem that keeps vectors of the last evaluation takes those of this step.
-        if let Err(e) = p.codim2_tests(&xk, &from.tangent, &from.eigenvalues) {
-            branch.end_with_error(e);
-            return;
+        if let Err(stop) = borders_of(p, from) {
+            return end_search(branch, stop);
         }
         let (mut warnings, mut found) = (Vec::new(), Vec::new());
         let searched = detect_tests(
@@ -564,7 +590,7 @@ pub(crate) fn gh_beside_pole(
             },
             &xk,
             &from.tangent,
-            branch.points[index].h,
+            h,
             &ends,
             opts,
             cancel,
@@ -573,8 +599,7 @@ pub(crate) fn gh_beside_pole(
             1 << (3 + gh),
         );
         if let Err(stop) = searched {
-            branch.stop = stop;
-            return;
+            return end_search(branch, stop);
         }
         let Some(mut sp) = found.into_iter().next() else {
             branch.warnings.push(format!(
@@ -586,30 +611,30 @@ pub(crate) fn gh_beside_pole(
         let x: Vec<f64> = sp.point.u.iter().copied().chain([sp.point.alpha]).collect();
         match p.codim2_tests(&x, &sp.point.tangent, &sp.point.eigenvalues) {
             Ok(tests) => sp.point.codim2 = tests,
-            Err(e) => {
-                branch.end_with_error(e);
-                return;
-            }
+            Err(e) => return branch.end_with_error(e),
         }
         sp.index = index;
         // Before the ZH point of the step when it lies before it.
         let from = &branch.points[k];
-        let along = |p: &Point| {
-            let x = p.u.iter().copied().chain([p.alpha]);
-            x.zip(from.u.iter().copied().chain([from.alpha]))
-                .zip(&from.tangent)
-                .map(|((a, b), v)| (a - b) * v)
-                .sum::<f64>()
-        };
         let at = branch
             .specials
             .iter()
             .position(|s| {
-                s.index > index || (s.index == index && along(&s.point) > along(&sp.point))
+                s.index > index
+                    || (s.index == index && along(from, &s.point) > along(from, &sp.point))
             })
             .unwrap_or(branch.specials.len());
         branch.specials.insert(at, sp);
     }
+}
+
+/// How far `p` lies from `from` along the tangent of `from`.
+fn along(from: &Point, p: &Point) -> f64 {
+    let x = p.u.iter().copied().chain([p.alpha]);
+    x.zip(from.u.iter().copied().chain([from.alpha]))
+        .zip(&from.tangent)
+        .map(|((a, b), v)| (a - b) * v)
+        .sum::<f64>()
 }
 
 /// The smallest `kappa` at the start that is scaled.
