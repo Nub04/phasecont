@@ -605,6 +605,8 @@ fn an_upper_case_index_warns() {
         ("x0'=1\nx[1..3]'=1\ny[1..3]'=x[J-1]\n", &["[J-1]"]),
         ("x[1..3]'=[J*2]\n", &["[J*2]"]),
         ("x[1..3]'=[ J ]\n", &["[ J ]"]),
+        // A line that goes on inside the brackets.
+        ("x[1..3]'=[J \\\n +1]\n", &["[J \\\n +1]"]),
         ("x'=0\naux a[1..3]=[J]\n", &["[J]"]),
         ("x'=0\na[1..3]=[J]\n", &["[J]"]),
         ("x'=0\n!a[1..3]=[J]\n", &["[J]"]),
@@ -635,6 +637,7 @@ fn an_upper_case_index_warns() {
             assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
             assert!(d.message.contains("as 0"), "{}", d.message);
             assert!(d.message.contains("[j"), "{}", d.message);
+            assert!(!d.message.chars().any(char::is_control), "{:?}", d.message);
             repaired = fixed(&repaired, d);
         }
         without(&repaired, UPPER_CASE_INDEX);

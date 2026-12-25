@@ -1462,10 +1462,9 @@ impl Parser<'_, '_> {
         if self.src(j) != "J" {
             return;
         }
-        let right = self.c.text[j.end()..form.end()].replace([' ', '\t'], "");
         let message = format!(
             "XPPAUT 8.5.2 reads `{}` as 0 because the `J` is upper case; PhaseCont reads it \
-             as the index `[j{right}`. Write a lower-case `j`",
+             with the index `j`, as in `[j]`. Write a lower-case `j`",
             self.quote(form)
         );
         // With the blanks in front of it, since XPPAUT reads `[ j]` as 0 too.
