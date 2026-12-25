@@ -485,6 +485,9 @@ classdef StudioScript
             % an emitted branch, a branch that the script has (FILLED, also
             % one it loads), a Point as numbers, or a state vector.
             val = @phasecont.app.StudioScript.value;
+            if nargin < 4
+                filled = emitted;
+            end
             if isa(start, "phasecont.Branch")
                 for j = find(filled)
                     if branches{j} == start
