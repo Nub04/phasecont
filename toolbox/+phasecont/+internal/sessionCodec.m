@@ -735,8 +735,12 @@ classdef sessionCodec
                 end
                 if ~isempty(names)
                     label = sessionCodec.pick(ss(k), "label");
-                    notes(end+1, 1) = sprintf("special point %d (%s): %s differ", ...
-                        k, string(label), strjoin(names, ", ")); %#ok<AGROW>
+                    verb = "differ";
+                    if isscalar(names)
+                        verb = "differs";
+                    end
+                    notes(end+1, 1) = sprintf("special point %d (%s): %s %s", ...
+                        k, string(label), strjoin(names, ", "), verb); %#ok<AGROW>
                 end
             end
             if numel(notes) > shown
@@ -881,7 +885,8 @@ classdef sessionCodec
                     sessionCodec.cutToStored(rec, points, specials, ...
                     phasecont.internal.Run.decode(char(json)), ss, tol);
                 c.Notes = [c.Notes; late];
-                c.Identical = isempty(late);
+                % With nothing stored nothing was compared.
+                c.Identical = isempty(late) && c.Compared > 0;
             end
             c.Points = points;
             c.Specials = specials;

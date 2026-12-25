@@ -2163,6 +2163,9 @@ for k = failed(1:min(3, end))
         why = "its special points differ";
     elseif ~r.StopMatch
         why = "it stops for another reason";
+    elseif all(r.Rows.Stored == 0)
+        % A run cancelled before its first point.
+        why = "it stored no points to compare";
     else
         why = sprintf("its numbers differ by %.2g", r.MaxRelDiff);
     end
