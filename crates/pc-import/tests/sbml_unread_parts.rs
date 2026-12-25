@@ -99,3 +99,31 @@ fn what_sbml_allows_stays_quiet() {
     let w = warnings(&reaction, extra);
     assert!(w.is_empty(), "{w:?}");
 }
+
+#[test]
+fn a_number_in_another_base_is_refused() {
+    let law = |cn: &str| {
+        format!(
+            "{FROM_A}{TO_B}<kineticLaw><math xmlns=\"http://www.w3.org/1998/Math/MathML\">\
+             <apply><times/>{cn}<ci>A</ci></apply></math></kineticLaw>"
+        )
+    };
+    for (cn, base, number) in [
+        ("<cn type=\"integer\" base=\"2\">101</cn>", "2", "101"),
+        ("<cn base=\"16\">ff</cn>", "16", "ff"),
+        ("<cn type=\"integer\" base=\" 8 \"> 17 </cn>", "8", "17"),
+        ("<cn type=\"rational\" base=\"2\">1<sep/>10</cn>", "2", "10"),
+    ] {
+        let e = from_sbml(doc("", &law(cn), "").as_bytes()).unwrap_err();
+        assert_eq!(e.kind, Kind::Unsupported, "{cn}: {e}");
+        for want in [format!("base {base}"), number.to_string(), "base 10".into()] {
+            assert!(e.message.contains(&want), "{cn}: {want}: {e}");
+        }
+    }
+    let plain = from_sbml(doc("", &law("<cn type=\"integer\">101</cn>"), "").as_bytes()).unwrap();
+    for base in ["10", " 10 "] {
+        let cn = format!("<cn type=\"integer\" base=\"{base}\">101</cn>");
+        let imp = from_sbml(doc("", &law(&cn), "").as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(imp.ode, plain.ode);
+    }
+}
