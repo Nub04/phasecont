@@ -7,6 +7,8 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
     properties (Constant)
         Line = "par a=1, b=2" + newline + "x'=-a*x+b" + newline + ...
             "init x=0" + newline + "done" + newline
+        Two = "par a=1, c=2" + newline + "x'=-a*x" + newline + "y'=-c*y" + newline + ...
+            "init x=1,y=1" + newline + "done" + newline
     end
 
     properties (TestParameter)
@@ -43,6 +45,11 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                 testCase.verifyFail("no error was raised");
             catch err
             end
+        end
+
+        function r = fitOf(~, m, x0, P, t, Y, names, varargin)
+            r = phasecont.fit(m, x0, P, t, Y, varargin{:}, "Fit", names, "T0", 0, "FdStep", 1e-7, ...
+                "FdScale", 1, "Tau", 1e-3, "GradTol", 1e-10, "StepTol", 1e-10, "MaxIter", 100);
         end
     end
 
@@ -92,6 +99,50 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                     testCase.verifySubstring(err.message, "Give only one");
                 end
             end
+        end
+
+        % ---- a parameter without effect ----
+
+        function aParameterWithoutEffectIsNamed(testCase)
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            Y = exp(-t);
+            for rtol = [1e-6 1e-9]
+                args = {"Observe", "x", "Rtol", rtol, "Atol", rtol / 1000};
+                r = testCase.verifyWarning(@() testCase.fitOf(m, [1; 1], struct(a = 1.3, c = 3.3), ...
+                    t, Y, ["a" "c"], args{:}), "phasecont:fit:notIdentifiable");
+                testCase.verifyNumElements(r.Warnings, 1);
+                testCase.verifySubstring(r.Warnings, "do not depend on c ");
+                testCase.verifyFalse(contains(r.Warnings, "combination"), r.Warnings);
+                testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-4);
+                % The same with one fitted parameter.
+                r = testCase.verifyWarning(@() testCase.fitOf(m, [1; 1], struct(a = 1, c = 3.3), ...
+                    t, Y * 1.01, "c", args{:}), "phasecont:fit:notIdentifiable");
+                testCase.verifySubstring(r.Warnings, "do not depend on c ");
+            end
+        end
+
+        function aRealParameterOfASmallStateStaysSilent(testCase)
+            m = testCase.model(testCase.Two);
+            t = (0.1:0.1:3).';
+            for y0 = [1 1e-3]
+                r = testCase.verifyWarningFree(@() testCase.fitOf(m, [1; y0], struct(a = 1.3, c = 2.5), ...
+                    t, [exp(-t) y0 * exp(-2 * t)], ["a" "c"], "Observe", ["x" "y"], ...
+                    "Rtol", 1e-6, "Atol", 1e-9 * y0));
+                testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-3);
+            end
+        end
+
+        function aShortPulseIsNotCalledWithoutEffect(testCase)
+            % c acts through a pulse of 1e-3 in a span of 3.
+            m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*heav(t-1)*heav(1.001-t)" + ...
+                newline + "init x=1" + newline + "done" + newline);
+            t = (0.1:0.1:3).';
+            % The closed form of the pulse from 1 to 1.001, with a = 1 and c = 2.
+            Y = exp(-t) + 2 * (exp(-max(t - 1.001, 0)) - exp(-max(t - 1, 0)));
+            r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
+                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12));
+            testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
         end
 
         % ---- merging equilibria ----

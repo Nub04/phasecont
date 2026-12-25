@@ -87,6 +87,14 @@ function r = fit(m, x0, P, t, Y, options)
 %   columns of length 1, has a singular value below 1e-6 of its largest, the
 %   fit warns phasecont:fit:notIdentifiable and names them.
 %
+%   A parameter without effect on the data raises
+%   phasecont:fit:unidentifiable where its Jacobian column is zero (above).
+%   With Rtol and Atol the column can be noise of the solver instead. A
+%   parameter with a column below 1e-3 of the data is then moved by a
+%   hundredth and run with Runge-Kutta 4 at 4000 steps; when the observed
+%   values keep every bit, the fit warns phasecont:fit:notIdentifiable and
+%   says that the data do not depend on it.
+%
 %   A stop on the step test can leave a parameter unmoved when the observed
 %   variables differ very much in size, such as 1e7 to 1. Then the fit warns
 %   phasecont:fit:stoppedShort and names it; the estimates are as they are.
@@ -319,9 +327,10 @@ while true
 end
 
 results = cell(1, K);
+ids = cell(1, K);
 for k = 1:K
     results{k} = resultFields(S{k}, ctx, obsNames, t, nObs);
-    results{k}.Warnings = fitWarnings(results{k}, stepTol, fdScale);
+    [results{k}.Warnings, ids{k}] = fitWarnings(results{k}, ctx, stepTol);
 end
 failed = cellfun(@(s) s.stop == "failed", S);
 if ~given
@@ -331,7 +340,7 @@ if ~given
     v = results{1};
     v.Starts = phasecont.FitResult.empty(1, 0);
     r = phasecont.FitResult(v);
-    warnResult(v, stepTol, fdScale);
+    warnResult(v.Warnings, ids{1});
     return
 end
 if all(failed)
@@ -354,34 +363,48 @@ if any(failed)
         "%d of %d starts failed. Their entries in R.Starts have Stop ""failed"" and hold the error in Error.", ...
         nnz(failed), K);
 end
-warnResult(v, stepTol, fdScale);
+warnResult(v.Warnings, ids{best});
 end
 
-function warnResult(v, stepTol, fdScale)
-% Raises the warnings of the result fields V.
-[texts, ids] = fitWarnings(v, stepTol, fdScale);
+function warnResult(texts, ids)
+% Raises the warnings TEXTS of a result, each with its id.
 for k = 1:numel(texts)
     warning(ids(k), "%s", texts(k));
 end
 end
 
-function [texts, ids] = fitWarnings(v, stepTol, fdScale)
-% What to warn about the result fields V: parameters that the data cannot
-% tell apart, or else a parameter that a stop on the step test left far from
-% where the data point. The second is judged by the undamped Gauss-Newton
-% move from the estimate, the least squares solution of J*d = -f with the
-% columns of J at length 1. At a minimum it is about zero; here the damping,
-% sized by the largest column, kept a step short.
+function [texts, ids] = fitWarnings(v, ctx, stepTol)
+% What to warn about the result fields V: parameters that the data do not
+% depend on or cannot tell apart, or else a parameter that a stop on the step
+% test left far from where the data point. The last is judged by the undamped
+% Gauss-Newton move from the estimate, the least squares solution of J*d = -f
+% with the columns of J at length 1. At a minimum it is about zero; here the
+% damping, sized by the largest column, kept a step short.
 largeMove = 0.01;   % of abs(q) + StepTol
 texts = strings(0, 1);
 ids = strings(0, 1);
 J = v.Jacobian;
-weak = phasecont.internal.weakParameters(J);
+dead = deadParameters(ctx, v);
+if any(dead)
+    one = ["estimate is" "it"];
+    if nnz(dead) > 1
+        one = ["estimates are" "them"];
+    end
+    texts = "The data do not depend on " + strjoin(v.Fit(dead), ", ") + " here, so the " ...
+        + one(1) + " arbitrary. Leave " + one(2) + " out of Fit and fit again.";
+end
+% A column that is only noise takes no part in the test of the others.
+weak = false(size(dead));
+if ~isempty(J)
+    weak(~dead) = phasecont.internal.weakParameters(J(:, ~dead));
+end
 if any(weak)
-    texts = "The data cannot tell " + strjoin(v.Fit(weak), ", ") + " apart here: only a " ...
+    texts(end+1, 1) = "The data cannot tell " + strjoin(v.Fit(weak), ", ") + " apart here: only a " ...
         + "combination of them is fixed, so each estimate is arbitrary. Leave one of them " ...
         + "out of Fit and fit again.";
-    ids = "phasecont:fit:notIdentifiable";
+end
+if ~isempty(texts)
+    ids = repmat("phasecont:fit:notIdentifiable", size(texts));
     return
 end
 f = v.Residual(:);
@@ -396,13 +419,49 @@ move = ((J ./ d) \ (-f)) ./ d.';
 % An estimate near 0 is no size to compare with, so the move must also be a
 % part of the size FdScale that the step test and double precision can see.
 late = abs(move) > largeMove * (abs(v.Estimate) + stepTol) ...
-    & abs(move) > max(stepTol, sqrt(eps)) * fdScale;
+    & abs(move) > max(stepTol, sqrt(eps)) * ctx.fdScale;
 if any(late)
     texts = "The fit stopped on its step test, but the data still move " ...
         + strjoin(v.Fit(late), ", ") + ": the estimate may be far from the best one. " ...
         + "Observed variables of very different size do this. Set a smaller StepTol, " ...
         + "such as 1e-14, or rescale them in the model, and fit again.";
     ids = "phasecont:fit:stoppedShort";
+end
+end
+
+function dead = deadParameters(ctx, v)
+% Parameters without effect on the data. With Dt their column is exactly zero,
+% which is an error. With Rtol and Atol it can be solver noise, since a change
+% of any parameter changes the steps. A parameter with a small column is moved
+% and run with fixed steps: without effect, the observed values keep every bit.
+small = 1e-3;     % of the data: a larger column is left as it is
+move = 0.01;      % of max(abs(q), FdScale)
+steps = 4000;     % of Runge-Kutta 4 from T0 to the last time
+nf = numel(ctx.fitNames);
+dead = false(nf, 1);
+if v.Stop == "failed" || isempty(v.Jacobian) || any(strcmp(ctx.method(1:2:end), 'Dt'))
+    return
+end
+sizes = max(abs(v.Estimate), ctx.fdScale);
+low = find(vecnorm(v.Jacobian).' .* sizes <= small * norm(v.Fitted(:)));
+if isempty(low)
+    return
+end
+pm = repmat(v.P, 1, numel(low) + 1);
+for i = 1:numel(low)
+    j = low(i);
+    pm(ctx.fitIdx(j), i + 1) = v.Estimate(j) + move * sizes(j);
+end
+res = phasecont.ensemble(ctx.m, repmat(ctx.x0, 1, size(pm, 2)), pm, ctx.tspan, ...
+    "Backend", "cpu", "Precision", "double", ...
+    "Dt", (ctx.tspan(end) - ctx.tspan(1)) / steps);
+if res.Status(1) ~= "ok"
+    return
+end
+base = observed(res, 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx));
+for i = 1:numel(low)
+    dead(low(i)) = res.Status(i + 1) == "ok" ...
+        && isequal(observed(res, i + 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx)), base);
 end
 end
 
