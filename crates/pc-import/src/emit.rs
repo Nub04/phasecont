@@ -230,10 +230,14 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
     Ok(Imported { ode: out, warnings })
 }
 
-/// Refuses a formula that the reader would refuse as nested too deeply. Each level takes at
-/// least one byte, so only a line longer than the limit can be one, and no other is parsed.
+/// Refuses a formula that the reader would refuse as nested too deeply. Each level takes a
+/// byte of its own that is in no name and no number (a bracket, an operator or the blank
+/// after `not`), so only a line with more such bytes than the limit is parsed.
 fn readable(ode: &str) -> Result<()> {
-    for line in ode.lines().filter(|l| l.len() > MAX_DEPTH) {
+    let mark = |b: u8| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+    let may_nest =
+        |l: &&str| l.len() > MAX_DEPTH && l.bytes().filter(|&b| mark(b)).count() > MAX_DEPTH;
+    for line in ode.lines().filter(may_nest) {
         let (_, diagnostics) = pc_ode::parse(line, pc_ode::FileId(0));
         if diagnostics.iter().any(|d| d.code == EXPRESSION_TOO_DEEP) {
             let head = line.split(['=', '\'', '(']).next().unwrap_or(line);
