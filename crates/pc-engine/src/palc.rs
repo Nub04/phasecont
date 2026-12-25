@@ -102,6 +102,15 @@ pub(crate) const NOT_FINITE_STOP: &str = "the step became too small because the 
     finite number (NaN or infinity) just past the last point; check where its right-hand side \
     is defined, for example the argument of a square root or a logarithm";
 
+/// A cancel that came while a tangent was sought ends here, before the eigenvalues of the
+/// point, which take the longest on a model with many states.
+pub(crate) fn unless_cancelled(cancel: &AtomicBool) -> Result<(), EngineError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(EngineError::Cancelled);
+    }
+    Ok(())
+}
+
 /// Newton on G(x) = 0 for the hyperplane `vᵀ(x - xk) = hh`, starting at `start`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn correct(
@@ -797,6 +806,7 @@ pub(crate) fn run_branch(
     };
     let mut warnings = Vec::new();
     let mut x = x0.to_vec();
+    unless_cancelled(cancel)?;
     let first = make_point(p, &x, v.clone(), det, 0.0, 0, opts, &mut warnings)?;
     on_point(&first);
     let mut points = vec![first];
@@ -918,6 +928,7 @@ pub(crate) fn run_branch(
                 }
                 // The landed point is kept even when its tangent or tests fail.
                 let built = tangent_or_kernel(p, &l.x, &v).and_then(|(vn, d)| {
+                    unless_cancelled(cancel)?;
                     make_point(p, &l.x, vn, d, l.s * h, l.iters, opts, &mut warnings)
                 });
                 let (pt, reason) = match built {
@@ -978,8 +989,10 @@ pub(crate) fn run_branch(
                 }
                 break 'run found.err().unwrap_or(reason);
             }
-            let built = tangent_or_kernel(p, &x1, &v)
-                .and_then(|(vn, d)| make_point(p, &x1, vn, d, h, iters, opts, &mut warnings));
+            let built = tangent_or_kernel(p, &x1, &v).and_then(|(vn, d)| {
+                unless_cancelled(cancel)?;
+                make_point(p, &x1, vn, d, h, iters, opts, &mut warnings)
+            });
             let pt = match built {
                 Ok(pt) => pt,
                 Err(e) => break 'run classify(e),
