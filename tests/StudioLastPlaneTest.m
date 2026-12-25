@@ -103,6 +103,23 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Params, 0.5);
         end
 
+        function aSessionWithoutSliderRowsOpensTheUsualRows(testCase)
+            [st, p] = testCase.open(testCase.Forced);
+            p.editParameter("a", 1.5);
+            testCase.assertEqual(testCase.one(st, "pc-slider-to-1").Value, 2);
+            st.saveSession(testCase.file("one"));
+            app = phasecont.internal.sessionCodec.readApp(testCase.file("one"));
+            testCase.assertFalse(isfield(app, "sliders"));
+            [other, ~] = testCase.open(testCase.Forced);
+            for w = [st other]
+                w.openSession(testCase.file("one"));
+                testCase.verifyEqual(testCase.one(w, "pc-slider-from-1").Value, 0);
+                testCase.verifyEqual(testCase.one(w, "pc-slider-to-1").Value, 2);
+                w.saveSession(testCase.file("two"));
+                testCase.verifyEqual(phasecont.internal.sessionCodec.readApp(testCase.file("two")), app);
+            end
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;
