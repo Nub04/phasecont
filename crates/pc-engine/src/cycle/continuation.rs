@@ -10,13 +10,14 @@
 
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
+use super::flat_fold::{add_flat_folds, locate_flat_folds};
 use super::mesh;
 use super::normal;
 use super::problem::{
     CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, ROUGH, SHRUNK, check_dims,
     side_of_one, trivial_error, try_zeros,
 };
-use crate::branch::{Branch, Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, NO_FIRST_ORBIT, TRY_H0};
 use crate::jumps;
@@ -211,7 +212,14 @@ pub fn continue_cycle(
     zero_amplitude_warning(&mut branch, p.inner.modes());
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
-    gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off);
+    // Across a jump or a kink D is not accurate enough to place a point.
+    let mut flat = Vec::new();
+    if planar && !rough {
+        let folds = flat_folds(&branch);
+        p.inner.set_modes(GATE);
+        flat = locate_flat_folds(&mut p, &branch, &folds, opts, cancel);
+    }
+    gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off, &flat);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
         CycleStart::Hopf(h) => (h.free, &h.params, h.ncol),
@@ -221,6 +229,7 @@ pub fn continue_cycle(
     if let Err(e) = normal::attach_coefficients(model, &mut branch, free, params, ncol) {
         branch.end_with_error(e);
     }
+    add_flat_folds(&mut branch, flat);
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
@@ -940,6 +949,7 @@ fn gate_warnings(
     planar: bool,
     jumps: u8,
     off: f64,
+    placed: &[SpecialPoint],
 ) {
     let key = |pt: &Point| {
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
@@ -989,7 +999,15 @@ fn gate_warnings(
     if !planar {
         return;
     }
-    // A planar fold of cycles is where the other multiplier passes 1.
+    let mut folds = flat_folds(branch);
+    folds.retain(|&i| !placed.iter().any(|s| s.index == i));
+    branch.warnings.extend(fold_warning(&folds));
+}
+
+/// The places of a planar branch where the other multiplier passes 1 while the parameter is
+/// flat to rounding and no LPC point is near, each given by the second of the two points
+/// around it.
+fn flat_folds(branch: &Branch) -> Vec<usize> {
     let side = |pt: &Point| {
         let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
         let mu = nontrivial(&pt.eigenvalues);
@@ -998,7 +1016,7 @@ fn gate_warnings(
             _ => None,
         }
     };
-    let folds: Vec<usize> = (1..branch.points.len())
+    (1..branch.points.len())
         .filter(|&i| {
             matches!(
                 (side(&branch.points[i - 1]), side(&branch.points[i])),
@@ -1011,8 +1029,7 @@ fn gate_warnings(
                 .iter()
                 .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
         })
-        .collect();
-    branch.warnings.extend(fold_warning(&folds));
+        .collect()
 }
 
 /// The warning on the folds that no LPC point marks, each given by the second of the two

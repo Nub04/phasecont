@@ -1003,6 +1003,11 @@ impl<'a> CycleProblem<'a> {
     /// collocation blocks would not do: on the long intervals that an adapted mesh puts on
     /// the slow part of a canard their product is off by a factor of 30.
     fn trace_det(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+        Ok(pc_ir::hostmath::exp(self.trace_log(x)?))
+    }
+
+    /// ln D of [`CycleProblem::trace_det`], T int tr F_u.
+    pub(super) fn trace_log(&mut self, x: &[f64]) -> Result<f64, EngineError> {
         let (n, m) = (self.model.n(), self.basis.m());
         let period = self.read_extras(x);
         self.fill_evals(x, HAVE_J)?;
@@ -1020,7 +1025,7 @@ impl<'a> CycleProblem<'a> {
                 log += h * self.basis.weights()[i] * trace;
             }
         }
-        Ok(pc_ir::hostmath::exp(period * log))
+        Ok(period * log)
     }
 
     /// For each row of the residual at x, sum_j |J_ij x_j| without the alpha column: the
