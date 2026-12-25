@@ -525,7 +525,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
     (
         Code(89),
         Severity::Warning,
-        "an index such as `[J]`, which XPPAUT 8.5.2 reads as 0",
+        "an index such as `[J]` or `[ j]`, which XPPAUT 8.5.2 reads as 0",
     ),
 ];
 

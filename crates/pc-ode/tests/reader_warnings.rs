@@ -654,6 +654,64 @@ fn an_upper_case_index_warns() {
     }
 }
 
+/// XPPAUT 8.5.2 reads `[ j]`, with any blank between the `[` and the `j`, as 0 too (measured
+/// 2026-12-25). Blanks further in, and blanks in a constant index or a range, change nothing.
+#[test]
+fn a_blank_in_front_of_the_index_letter_warns() {
+    let values = |src: &str| pc_ode::write_expanded(&loaded(src).0);
+    for (src, written) in [
+        ("x[1..3]'=[ j]\n", &["[ j]"][..]),
+        ("x[1..3]'=[\tj]\n", &["[\tj]"]),
+        ("x[1..3]'=[  j]\n", &["[  j]"]),
+        ("x[1..3]'=[\u{c}j]\n", &["[\u{c}j]"]),
+        ("x[1..3]'=[\u{b}j]\n", &["[\u{b}j]"]),
+        ("x[1..3]'=[ j+1]\n", &["[ j+1]"]),
+        ("x[1..3]'=[ j + 1 ]\n", &["[ j + 1 ]"]),
+        ("x[1..3]'=[ j ]\n", &["[ j ]"]),
+        ("x'=0\naux a[1..3]=[ j]\n", &["[ j]"]),
+        ("par p[1..3]=[ j]\nx'=p1\n", &["[ j]"]),
+        ("x[1..3]'=0\ninit x[1..3]=[ j]\n", &["[ j]"]),
+        ("%[1..3]\ny[ j]'=[j]\n%\n", &["[ j]"]),
+        ("%[1..2]\nf[j](u[ j])=u[j]\n%\nx'=f1(1)\n", &["[ j]"]),
+    ] {
+        let src = format!("{src}done\n");
+        let all = diags(&src);
+        let found: Vec<&Diagnostic> = all.iter().filter(|d| d.code == UPPER_CASE_INDEX).collect();
+        let spans: Vec<&str> = found
+            .iter()
+            .map(|d| &src[d.span.start()..d.span.end()])
+            .collect();
+        assert_eq!(spans, written, "{src:?}: {all:#?}");
+        let mut repaired = src.clone();
+        for d in found.iter().rev() {
+            assert_eq!(d.severity, Severity::Warning);
+            assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
+            assert!(d.message.contains("as 0"), "{}", d.message);
+            assert!(d.message.contains("blank"), "{}", d.message);
+            assert!(!d.message.contains("upper case"), "{}", d.message);
+            assert!(!d.message.chars().any(char::is_control), "{:?}", d.message);
+            repaired = fixed(&repaired, d);
+        }
+        without(&repaired, UPPER_CASE_INDEX);
+        assert_eq!(values(&repaired), values(&src), "{src:?}");
+    }
+    // Both faults give one warning, which names both.
+    let both = one("x[1..3]'=[ J]\ndone\n", UPPER_CASE_INDEX);
+    assert!(both.message.contains("upper case"), "{}", both.message);
+    assert!(both.message.contains("blank"), "{}", both.message);
+    // XPPAUT reads each of these as written.
+    for src in [
+        "x[1..3]'=[j ]\n",
+        "x[1..3]'=[j\t]\n",
+        "x[1..3]'=[j + 1]\n",
+        "x[1..3]'=[j +1]\n",
+        "y[1..3]'=1\nx[ 1..3]'=y[ 1]+y[2 ]\n",
+        "x[1 ..3]'=1\ny[1.. 3]'=1\n",
+    ] {
+        without(&format!("{src}done\n"), UPPER_CASE_INDEX);
+    }
+}
+
 // --- an initial value on a range that counts down ----------------------
 
 /// XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0. An `init` line, a block that counts
