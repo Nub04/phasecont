@@ -229,6 +229,25 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifyNumElements(findobj(st.Figure, "Tag", "pc-diagram-stable"), drawn);
         end
 
+        function aCurveWithItsStartOutsideFromAndToDoesNotRun(testCase)
+            [st, r] = testCase.lpOfTheCusp(2.5);
+            testCase.verifyError(@() r.start(), "phasecont:app:badOption");
+            testCase.verifyFalse(r.Busy);
+            testCase.verifyNumElements(r.Branches, 1);
+            b = testCase.one(st, "pc-run-start");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifySubstring(st.Status, ...
+                "The start b = 2.5 lies outside From and To (-2 to 2). Change From or To");
+        end
+
+        function aCurveThatStopsAtBoundsNamesTheParameter(testCase)
+            [st, r] = testCase.lpOfTheCusp(1.5);
+            testCase.runIt(r);
+            testCase.assertNumElements(r.Branches, 2, st.Status);
+            testCase.assertEqual(r.Branches{2}.Stop, "Bounds", st.Status);
+            testCase.verifySubstring(st.Status, "stop Bounds (b reached To = 2)");
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)

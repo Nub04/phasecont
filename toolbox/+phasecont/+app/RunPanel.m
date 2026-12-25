@@ -628,6 +628,9 @@ classdef RunPanel < handle
             obj.Studio.requireIdle("run");
             origin = obj.startOrigin();
             [m, startArg, args] = obj.startCall();
+            if isempty(obj.Pending) && phasecont.app.RunPanel.isCurveType(obj.Type)
+                checkCurveStart(m, startArg, args, obj.Free2);
+            end
             if m.IsDelay && isempty(obj.Pending)
                 % Said here with the names of the boxes; the function names
                 % its options.
@@ -2693,8 +2696,12 @@ classdef RunPanel < handle
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
                         countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
                 else
+                    stop = br(k).Stop;
+                    if phasecont.app.RunPanel.isCurveType(br(k).Type)
+                        stop = stop + boundMet(br(k), call);
+                    end
                     parts(end+1) = sprintf("%s: %s, stop %s, %s", what, ...
-                        countPoints(size(br(k).Alpha, 1)), br(k).Stop, spec); %#ok<AGROW>
+                        countPoints(size(br(k).Alpha, 1)), stop, spec); %#ok<AGROW>
                     advice(end+1) = stopAdvice(br(k)); %#ok<AGROW>
                 end
                 warnings = [warnings; br(k).Warnings(:)]; %#ok<AGROW>
@@ -4041,6 +4048,72 @@ function text = unreached(branch)
 text = sprintf("This branch point cannot be reached this way: the run from a point " ...
     + "of branch %d did not switch at it. Start a run at a point of this branch, " ...
     + "then click its BP.", branch);
+end
+
+function checkCurveStart(m, start, args, name)
+% A curve whose start lies outside From and To of its second parameter NAME
+% would end with that one point: said before the run, and nothing runs.
+bounds = lastValue(args, "Bounds");
+if numel(bounds) ~= 2
+    return
+end
+p = [];
+if isa(start, "phasecont.Branch")
+    i = lastValue(args, "Index");
+    if ~isscalar(i) || i < 1 || i ~= round(i) || i > size(start.Alpha, 1)
+        return
+    end
+    p = start.P(:);
+    p(start.FreeIndex) = start.Alpha(i, :);
+elseif isa(start, "phasecont.Point") && isscalar(start)
+    p = start.P(:);
+end
+k = find(m.Parameters == name, 1);
+given = lastValue(args, "Params");
+if isstruct(given) && isfield(given, name)
+    value = given.(name);
+elseif isnumeric(given) && numel(given) >= k
+    value = given(k);
+elseif numel(p) >= k
+    value = p(k);
+else
+    return
+end
+slack = 1e-6 * (bounds(2) - bounds(1));
+if ~isfinite(slack)
+    slack = 0;
+end
+if value < bounds(1) - slack || value > bounds(2) + slack
+    error("phasecont:app:badOption", ...
+        "The start %s = %.6g lies outside From and To (%.6g to %.6g). Change From or To, then click Start.", ...
+        name, value, bounds(1), bounds(2));
+end
+end
+
+function v = lastValue(args, name)
+% The value of the last Name, Value pair NAME of the cell ARGS, or [].
+v = [];
+at = find(strcmpi(string(args(1:2:end)), name), 1, "last");
+if ~isempty(at)
+    v = args{2 * at};
+end
+end
+
+function text = boundMet(br, call)
+% Which of From and To a curve that stopped at Bounds met, or "".
+text = "";
+bounds = lastValue(call(3:end), "Bounds");
+if br.Stop ~= "Bounds" || numel(bounds) ~= 2 || isempty(br.Alpha)
+    return
+end
+a = br.Alpha(end, end);
+side = "To";
+value = bounds(2);
+if abs(a - bounds(1)) < abs(a - bounds(2))
+    side = "From";
+    value = bounds(1);
+end
+text = sprintf(" (%s reached %s = %.6g)", br.Free(end), side, value);
 end
 
 function tf = sameDrawing(a, b)
