@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::codim2::nontrivial;
 use super::continuation::{Scaled, unscale_point};
 use super::interpolate;
 use super::problem::{CycleProblem, PLANAR_TOL};
@@ -167,4 +168,29 @@ fn zero_of_log_d(
     };
     unscale_point(&mut point, k, s);
     Some(point)
+}
+
+/// Takes the normal form coefficient from each LPC point of `branch`, a planar model without
+/// jumps and kinks, whose multiplier is not 1 to within `PLANAR_TOL`: at a fold of cycles it
+/// passes 1, so what is left is the error of the mesh. On the meshes measured, a coefficient
+/// that was off by more than 5 per cent, up to the wrong sign, came with such a multiplier.
+pub(super) fn check_fold_coefficients(branch: &mut Branch) {
+    for fold in branch.specials.iter_mut().filter(|s| s.label == "LPC") {
+        let mu = nontrivial(&fold.point.eigenvalues);
+        let Some(&(re, im)) = mu.first() else {
+            continue;
+        };
+        if fold.extras.coefficient.is_none() || (re - 1.0).hypot(im) <= PLANAR_TOL {
+            continue;
+        }
+        fold.extras.coefficient = None;
+        fold.extras.coefficient2 = None;
+        fold.extras.normalization = None;
+        branch.warnings.push(format!(
+            "LPC point at alpha = {}: no normal form coefficient: at a fold of cycles a \
+             multiplier besides the trivial one passes 1, and here it is {re:.3}, so the \
+             mesh is too coarse to trust the coefficient; increase NTST or NCOL",
+            fold.point.alpha
+        ));
+    }
 }

@@ -10,7 +10,7 @@
 
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
-use super::flat_fold::{add_flat_folds, locate_flat_folds};
+use super::flat_fold::{add_flat_folds, check_fold_coefficients, locate_flat_folds};
 use super::mesh;
 use super::normal;
 use super::problem::{
@@ -228,6 +228,9 @@ pub fn continue_cycle(
     // A recursion cap error in the coefficients ends the run with that error (SPEC 8af-5).
     if let Err(e) = normal::attach_coefficients(model, &mut branch, free, params, ncol) {
         branch.end_with_error(e);
+    }
+    if planar && !rough {
+        check_fold_coefficients(&mut branch);
     }
     add_flat_folds(&mut branch, flat);
     floquet_warning_for(&mut branch, 1, jumps, true);
