@@ -75,7 +75,7 @@ classdef FitPanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         Result = []
         % The states of the fitted trajectory at T0 and the data times, n-by-(S+1).

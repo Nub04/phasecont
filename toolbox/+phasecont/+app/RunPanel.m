@@ -131,9 +131,9 @@ classdef RunPanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % The point the next run starts from, or empty.
-        Seed phasecont.Point {mustBeScalarOrEmpty} = phasecont.Point.empty
+        Seed {mustBeA(Seed, "phasecont.Point"), mustBeScalarOrEmpty} = phasecont.Point.empty
         Type (1,1) string = "EP"
         Free (1,1) string = ""
         % The second free parameter of a curve type, "" for none.

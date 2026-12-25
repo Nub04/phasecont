@@ -96,11 +96,11 @@ classdef Studio < handle
 
     % A window is of its session: none of it is saved with the object.
     properties (SetAccess = private, Transient)
-        Figure matlab.ui.Figure
+        Figure {mustBeA(Figure, "matlab.ui.Figure"), mustBeScalarOrEmpty} = matlab.ui.Figure.empty
         Theme (1,1) string = "auto"
         Panels (1,1) struct = struct()
         Status (1,1) string = ""
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Editor = []
         Plane = []
         Latex = []
