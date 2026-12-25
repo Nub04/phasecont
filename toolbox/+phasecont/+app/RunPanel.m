@@ -3447,13 +3447,16 @@ classdef RunPanel < handle
                 % and a branch point is no start: no seed.
                 obj.SeedAt = double.empty(1, 0);
                 obj.SeedP = double.empty(1, 0);
-                note = obj.seedChanged();
+                % Nothing picked before stays either: Start would run an
+                % earlier switch, or an earlier equilibrium seed solved
+                % again at these values, onto the branch point itself.
+                obj.clearStart();
+                obj.offerTypes([]);
+                obj.fillState();
+                obj.showSeed();
                 msg = msg + " " + label + " point: a session file does not keep how this " ...
                     + "branch was run, so no switch can start here. Run it again from a " ...
                     + "point before the " + label + ", then click the new " + label + ".";
-                if note ~= ""
-                    msg = msg + " " + note;
-                end
             elseif isempty(types)
                 note = "";
                 if special

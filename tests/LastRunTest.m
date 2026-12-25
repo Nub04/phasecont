@@ -265,6 +265,28 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-diagram-seed"), "no ring");
         end
 
+        function aBranchPointOfALoadedBranchDropsAPendingSwitch(testCase)
+            st = testCase.crossing();
+            r = st.Runner;
+            r.loadBranches(r.Branches);
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            testCase.runIt(st);
+            r.pickSpecial(2, testCase.special(st, 2, "BP"));
+            box = testCase.one(st, "pc-run-switch");
+            testCase.assertEqual(string(box.Value), "BP1");
+            % The first branch is the loaded one: it has no stored run.
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            testCase.verifyEqual(string(box.Value), "", st.Status);
+            testCase.verifyError(@() r.start(), "phasecont:app:noSeed");
+            % Nor does a seed picked before: it would be solved again at the
+            % values of the branch point, onto that point.
+            r.pickPoint(1, 2);
+            testCase.assertNotEmpty(r.Seed);
+            r.pickSpecial(1, testCase.special(st, 1, "BP"));
+            testCase.verifyEmpty(r.Seed, st.Status);
+        end
+
         % ---- the y axis box ----
 
         function theYAxisBoxFollowsTheView(testCase)
