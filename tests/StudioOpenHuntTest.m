@@ -275,5 +275,19 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             said = testCase.dialogError(st, file, {'1', '', ''});
             testCase.verifySubstring(said, "`a(3)` is past the 2 elements");
         end
+
+        % ---- 6: a saved Studio window ----
+
+        function aSavedStudioWindowCanBeClosed(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            file = testCase.Temp + "/studio.fig";
+            savefig(st.Figure, file);
+            delete(st);
+            g = openfig(file, "invisible");
+            testCase.addTeardown(@() delete(g(isvalid(g))));
+            close(g);
+            testCase.verifyFalse(isvalid(g));
+        end
     end
 end
