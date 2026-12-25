@@ -712,7 +712,12 @@ classdef ModelEditor < handle
                 end
                 extra = split(string(tok{1}), ", ").';
                 inBox = extra(ismember(extra, app.BoxNames));
-                if ~isempty(inBox)
+                % A name that a line without a prime defines.
+                formulas = inBox(definedNames(app.lines(app.Ui.Eq), inBox));
+                if ~isempty(formulas)
+                    d(k).Message = "The Initial box names " + strjoin(inBox, ", ") + ", but " ...
+                        + formulaSentence(formulas, mapIndex(app.lines(app.Ui.Eq)));
+                elseif ~isempty(inBox)
                     d(k).Message = "The Initial box names " + strjoin(inBox, ", ") ...
                         + ", but the variables are " + string(tok{2}) ...
                         + ". Change or empty that box.";
@@ -1344,6 +1349,36 @@ for line = reshape(string(lines), 1, [])
         return
     end
 end
+end
+
+function tf = definedNames(lines, names)
+% Which of NAMES a line name = ... of LINES defines. Names ignore case, and
+% a line after done is not read.
+tf = false(size(names));
+for line = reshape(phasecont.internal.plainEquations(lines), 1, [])
+    if ~isempty(regexpi(line, '^\s*d(one)?\s*(#.*)?$', "once"))
+        break
+    end
+    tok = regexp(line, '^\s*([A-Za-z_]\w*)\s*=', "tokens", "once");
+    if ~isempty(tok)
+        tf = tf | strcmpi(names, tok{1});
+    end
+end
+end
+
+function text = formulaSentence(names, index)
+% What to write when NAMES are formulas and not variables; INDEX is "t" or
+% "n" for a map, else "".
+left = names + "'";
+if index ~= ""
+    left = names + "(" + index + "+1)";
+end
+what = " is a formula there and not a variable";
+if numel(names) > 1
+    what = " are formulas there and not variables";
+end
+text = strjoin(names, ", ") + what + ". For an equation write " ...
+    + strjoin(left + " = ...", ", ") + " in the Equations box.";
 end
 
 function d = emptyDiagnostics()

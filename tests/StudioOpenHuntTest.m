@@ -191,5 +191,37 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "found no"), st.Status);
             testCase.verifySubstring(st.Status, "Points lists the equilibria inside the window.");
         end
+
+        % ---- 3: a missing prime ----
+
+        function aMissingPrimeIsNamed(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x' = y"; "y = -x"]);
+            testCase.typeBox(st, "i", ["x = 1"; "y = 0"]);
+            testCase.verifySubstring(st.Editor.Status, "problem");
+            said = string(st.Editor.Diagnostics(1).Message);
+            testCase.verifySubstring(said, "y is a formula there and not a variable");
+            testCase.verifySubstring(said, "write y' = ...");
+            testCase.typeBox(st, "i", "x = 1");
+            testCase.verifyFalse(contains(st.Editor.Status, "formula"), st.Editor.Status);
+            testCase.verifySubstring(st.Editor.Status, "OK: 1 variable(s) (x)");
+        end
+
+        function aMissingStepOfAMapIsNamed(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", ["x(t+1) = y"; "y = -x"]);
+            testCase.typeBox(st, "i", ["x = 1"; "y = 0"]);
+            said = string(st.Editor.Diagnostics(1).Message);
+            testCase.verifySubstring(said, "write y(t+1) = ...");
+        end
+
+        function aNameThatNoLineDefinesKeepsItsSentence(testCase)
+            st = testCase.window();
+            testCase.typeBox(st, "e", "x' = -x");
+            testCase.typeBox(st, "i", ["x = 1"; "q = 0"]);
+            said = string(st.Editor.Diagnostics(1).Message);
+            testCase.verifySubstring(said, "Change or empty that box.");
+            testCase.verifyFalse(contains(said, "formula"), said);
+        end
     end
 end
