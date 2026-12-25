@@ -112,6 +112,30 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.tagged(st, "pc-t-field").Value), "120");
         end
 
+        function aTableIsNotWrittenWhenNothingChanged(testCase)
+            % A table that holds what it would get is left as it is: a
+            % stand-in of another class equals it and stays.
+            m = phasecont.Model.fromSource("par a=0.5,b=2" + newline + "x'=-a*x" + newline ...
+                + "y'=-b*y" + newline + "@ xlo=-5,xhi=5,ylo=-5,yhi=5" + newline + "done" + newline);
+            [st, p] = testCase.open(m);
+            tables = findobj(st.Figure, "Type", "uitable");
+            values = tables(arrayfun(@(t) isequal(cellstr(t.ColumnName(:)), {'Parameter'; 'Value'}), tables));
+            testCase.assertNumElements(values, 1);
+            list = testCase.tagged(st, "pc-auto-table");
+            testCase.assertEqual(list.Data(1, 1:2), {0, 0});
+            values.Data.Value = single(values.Data.Value);
+            list.Data(1, 1:2) = {single(0), single(0)};
+            % The window is made a little wider: the same two tables.
+            p.setWindow([-4 4 -4 4]);
+            drawnow;
+            testCase.verifyClass(values.Data.Value, "single");
+            testCase.verifyClass(list.Data{1, 1}, "single");
+            % A new value is still written: the point turns into a saddle.
+            p.editParameter("a", -0.5);
+            testCase.verifyClass(values.Data.Value, "double");
+            testCase.verifyClass(list.Data{1, 1}, "double");
+        end
+
         function aSeedPickKeepsTheDrawnBranches(testCase)
             [st, p, r] = testCase.diagram();
             was = testCase.tagged(st, "pc-diagram-stable");

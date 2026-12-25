@@ -3278,12 +3278,16 @@ classdef PhasePlane < handle
             end
             tbl.ColumnWidth = [widths, {'auto'}];
             tbl.ColumnFormat = [repmat({'short g'}, 1, nc), {[]}];
-            tbl.RowName = {};
-            tbl.Data = data;
             rowNames = strings(1, 0);
             if size(data, 1) > 0
                 rowNames = app.pointNames(size(data, 1));
-                tbl.RowName = cellstr(rowNames);
+            end
+            if ~isequaln(tbl.Data, data) || ~isequal(string(tbl.RowName(:)), rowNames(:))
+                tbl.RowName = {};
+                tbl.Data = data;
+                if size(data, 1) > 0
+                    tbl.RowName = cellstr(rowNames);
+                end
             end
             % A type that the column cuts is whole in the tooltip.
             tip = "";
@@ -3293,7 +3297,7 @@ classdef PhasePlane < handle
                     tip(end+1) = rowNames(j) + ": " + data{j, nc + 1}; %#ok<AGROW>
                 end
             end
-            tbl.Tooltip = char(strjoin(tip, newline));
+            writeChanged(tbl, "Tooltip", char(strjoin(tip, newline)));
             app.showTraceDet(found);
         end
 
@@ -5405,13 +5409,13 @@ classdef PhasePlane < handle
             else
                 ui.AutoBox.Text = 'Find equilibria';
             end
-            ui.ParamTable.Data = table(m.Parameters(:), app.Params(:), ...
-                VariableNames = {'Parameter', 'Value'});
+            writeChanged(ui.ParamTable, "Data", table(m.Parameters(:), app.Params(:), ...
+                VariableNames = {'Parameter', 'Value'}));
             others = setdiff(1:numel(vars), [app.XIndex app.YIndex], "stable");
             sliceNames = m.Variables(others);
             sliceValues = app.Slice(others);
-            ui.SliceTable.Data = table(sliceNames(:), sliceColumn(sliceValues(:)), ...
-                VariableNames = {'Slice', 'Value'});
+            writeChanged(ui.SliceTable, "Data", table(sliceNames(:), sliceColumn(sliceValues(:)), ...
+                VariableNames = {'Slice', 'Value'}));
             hasSlice = ~isempty(others);
             ui.SliceTable.Visible = hasSlice;
             app.Studio.setSliceRoom(hasSlice);
@@ -5445,10 +5449,13 @@ classdef PhasePlane < handle
             ui.TMark.Visible = isDefault;
             ui.TStartMark.Visible = isDefault;
             app.fitStart();
-            ui.TRow.ColumnWidth = {"1x", "fit", 28, 28};
+            % One write: a second width before the next drawing would lay
+            % the row out again.
+            widths = {"1x", "fit", 28, 28};
             if ~isDefault
-                ui.TRow.ColumnWidth{2} = 0;
+                widths{2} = 0;
             end
+            ui.TRow.ColumnWidth = widths;
         end
 
         function showValues(app)
@@ -8075,6 +8082,15 @@ elseif c.Stable
     word = "stable";
 else
     word = "unstable";
+end
+end
+
+function writeChanged(h, name, value)
+% Set the property NAME of a control only when VALUE is another one: a
+% table is drawn again on every write of its data or tooltip, even of the
+% same one. The selection of a table stays either way.
+if ~isequaln(h.(name), value)
+    h.(name) = value;
 end
 end
 
