@@ -9,6 +9,7 @@ use crate::input::{
 use crate::num::format_significant;
 use crate::{PGFPLOTS_COMPAT, Rendered, standalone_document, take_standalone};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// pdflatex stops with "TeX capacity exceeded" when a picture holds too much data. The memory a
 /// point takes grows with the length of its two numbers as written, so the file says that
@@ -163,15 +164,28 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             ),
         );
     }
-    for m in &marks {
-        let (x, y) = (fmt(m.x), fmt(m.y));
+    // Marks with the same drawn numbers get one node, "BP, LP": each label once, in the order
+    // of the marks, as the diagram of Studio writes them.
+    let places: Vec<(String, String)> = marks.iter().map(|m| (fmt(m.x), fmt(m.y))).collect();
+    let mut joined: HashMap<&(String, String), Vec<String>> = HashMap::new();
+    let mut seen: HashSet<(&(String, String), &str)> = HashSet::new();
+    for (m, place) in marks.iter().zip(&places) {
+        if seen.insert((place, &m.label)) {
+            joined.entry(place).or_default().push(label(&m.label));
+        }
+    }
+    for place in &places {
+        let (x, y) = place;
         body.push_str(&format!(
             "\\addplot[only marks, mark=*, forget plot] coordinates {{({x},{y})}};\n"
         ));
-        body.push_str(&format!(
-            "\\node[above right] at (axis cs:{x},{y}) {{{}}};\n",
-            label(&m.label)
-        ));
+        // Taken out here, so a place is named once, at its first mark.
+        if let Some(names) = joined.remove(place) {
+            body.push_str(&format!(
+                "\\node[above right] at (axis cs:{x},{y}) {{{}}};\n",
+                names.join(", ")
+            ));
+        }
     }
     body.push_str("\\end{axis}\n\\end{tikzpicture}\n");
 
