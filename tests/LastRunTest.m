@@ -508,6 +508,24 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Status, "type Hmax"), st.Status);
         end
 
+        function aCycleRunThatUsesItsStepsGetsNoAdviceOnHmax(testCase)
+            % The cycles run into a homoclinic orbit near mu = -0.86: a
+            % larger step is no help there.
+            st = testCase.open("par mu=-1.2" + newline + "x'=y" + newline ...
+                + "y'=mu*y+x-x*x+x*y" + newline + "init x=1,y=0" + newline + "done" + newline);
+            r = st.Runner;
+            r.setSeed(phasecont.equilibrium(st.Model, [1; 0]));
+            r.setFree("mu");
+            r.setBounds([-2 2]);
+            testCase.runIt(st);
+            r.pickSpecial(1, testCase.special(st, 1, "H"));
+            r.setType("LC");
+            r.setBounds([-2 2]);
+            testCase.runIt(st);
+            testCase.assertEqual(r.Branches{2}.Stop, "MaxSteps");
+            testCase.verifyFalse(contains(st.Status, "Hmax"), st.Status);
+        end
+
         function aModelOfSizeOneKeepsItsRun(testCase)
             st = testCase.open(testCase.Cross);
             r = st.Runner;

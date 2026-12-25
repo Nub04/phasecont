@@ -281,6 +281,10 @@ classdef RunPanel < handle
         DiagramSteps = 5000
         % The largest step of continuation when More names no Hmax.
         DefaultHmax = 0.1
+        % A run whose last steps move the parameter at less than this part
+        % of the rate of the run as a whole has stalled, and a larger step
+        % is no help to it.
+        StallRatio = 0.5
     end
 
     methods
@@ -2399,7 +2403,9 @@ classdef RunPanel < handle
             % from its start to the bound ahead, with no Hmax of the user,
             % and only when it is larger than the steps the run was taking
             % and than the default Hmax. The slope of the free parameter
-            % along the branch comes from its last steps.
+            % along the branch comes from its last steps. A run that stalled,
+            % as near a homoclinic orbit or an asymptote, gets none: its last
+            % steps move the parameter far more slowly than the run did before.
             h = 0;
             names = lower(string(call(3:2:end)));
             at = find(names == "bounds", 1);
@@ -2423,6 +2429,10 @@ classdef RunPanel < handle
             end
             steps = br.StepSize(n - k + 1:n);
             slope = sum(abs(diff(a(n - k:n)))) / sum(steps);
+            whole = sum(abs(diff(a))) / sum(br.StepSize(2:n));
+            if ~(slope >= obj.StallRatio * whole)
+                return
+            end
             v = round(way * (to - a(n)) / slope / 500, 2, "significant");
             if isfinite(v) && v > max([steps; obj.DefaultHmax])
                 h = v;
