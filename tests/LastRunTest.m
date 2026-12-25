@@ -1,0 +1,160 @@
+classdef LastRunTest < matlab.unittest.TestCase
+    % What the Run tab, the model editor and the Fit and Ensemble tabs keep,
+    % say and compute after a click, an edit, a session or a large model.
+    % The windows are hidden unless a test needs the question of a shown one.
+
+    properties (Constant)
+        % A transcritical point at m = 0.
+        Cross = "par m=-0.5, k=1" + newline + "x'=m*x-x^2" + newline ...
+            + "y'=-k*y" + newline + "done" + newline
+        % A logistic map with a 2-cycle.
+        Logistic = "x(t+1)=r*x*(1-x)" + newline + "par r=3.2" + newline ...
+            + "init x=0.5" + newline + "done" + newline
+        % Two folds and two parameters.
+        Fold = "par a=0, b=1" + newline + "x'=a+b*x-x^3" + newline ...
+            + "init x=-1" + newline + "done" + newline
+        Sir = "par beta=0.2, gam=0.1, mu=0.02, P=1e7" + newline ...
+            + "S'=mu*P-beta*S*I/P-mu*S" + newline ...
+            + "I'=beta*S*I/P-(gam+mu)*I" + newline ...
+            + "init S=6e6, I=666666" + newline + "done" + newline
+        Decay = "par a=1, c=1" + newline + "x'=-a*x" + newline + "y'=-c*y" ...
+            + newline + "init x=1,y=1" + newline ...
+            + "@ xlo=-0.5, xhi=1.5, ylo=-0.5, yhi=1.5" + newline + "done" + newline
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function st = open(testCase, text)
+            st = phasecont.app.Studio(Visible = "off", Model = testCase.model(text));
+            testCase.addTeardown(@() delete(st));
+        end
+
+        function st = window(testCase, varargin)
+            st = phasecont.app.Studio(varargin{:}, Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Figure.Position(3:4) = [1100 700];
+            st.applyLayout();
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function press(testCase, st, text)
+            b = findobj(st.Figure, "Type", "uibutton", "Text", text);
+            testCase.assertNotEmpty(b, text);
+            b(1).ButtonPushedFcn(b(1), []);
+        end
+
+        function runIt(testCase, st)
+            st.Runner.start();
+            testCase.assertTrue(st.Runner.waitRun(90));
+        end
+
+        function k = special(testCase, st, branch, label)
+            k = find(string({st.Runner.Branches{branch}.Specials.Label}) == label, 1);
+            testCase.assertNotEmpty(k, "no " + label + " point");
+        end
+
+        function st = crossing(testCase)
+            st = testCase.open(testCase.Cross);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("m");
+            r.setBounds([-1 1]);
+            testCase.runIt(st);
+            testCase.assertNumElements(r.Branches, 1);
+        end
+
+        function [file, m] = tempSession(testCase, m, items)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            file = string(fullfile(folder.Folder, "s.pcsession.json"));
+            save(phasecont.Session(m, items), file);
+        end
+
+        function tf = answer(~, asked, value)
+            asked('n') = asked('n') + 1;
+            tf = value;
+        end
+    end
+
+    methods (Test)
+        % ---- the Open in plane button ----
+
+        function openInPlaneOfTheSameModelKeepsTheBranches(testCase)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            ed.setEquations("x' = r*x - x^3");
+            testCase.assertTrue(ed.check(), ed.Status);
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st);
+            plane = st.Plane;
+            n = numel(st.Runner.Branches);
+            testCase.assertGreaterThan(n, 0);
+            asked = containers.Map({'n'}, {0});
+            st.Confirm = @(~, ~) testCase.answer(asked, false);
+            st.Figure.Visible = "on";
+            testCase.press(st, "Open in plane");
+            testCase.verifyNumElements(st.Runner.Branches, n);
+            testCase.verifySameHandle(st.Plane, plane);
+            testCase.verifyEqual(asked('n'), 0);
+        end
+
+        function openInPlaneOfAnotherModelAsksFirst(testCase)
+            st = testCase.window(Live = "Model");
+            ed = st.Editor;
+            ed.setParameters("r = 1");
+            ed.setInitial("x = 0");
+            ed.setEquations("x' = r*x - x^3");
+            testCase.assertTrue(ed.check(), ed.Status);
+            testCase.press(st, "Open in plane");
+            st.Plane.selectPoint(1);
+            st.Runner.setBounds([0 2]);
+            testCase.runIt(st);
+            n = numel(st.Runner.Branches);
+            testCase.assertGreaterThan(n, 0);
+            ed.setEquations("x' = r*x - x^5");
+            testCase.assertTrue(ed.check(), ed.Status);
+            asked = containers.Map({'n'}, {0});
+            st.Confirm = @(~, ~) testCase.answer(asked, false);
+            st.Figure.Visible = "on";
+            testCase.press(st, "Open in plane");
+            testCase.verifyEqual(asked('n'), 1);
+            testCase.verifyNotEmpty(st.Runner);
+            testCase.verifyNumElements(st.Runner.Branches, n);
+        end
+    end
+end
+
+function r = decayFit(m, x0, t, Y)
+r = phasecont.fit(m, x0, [1; 1], t, Y, Fit = ["a" "c"], Observe = ["x" "y"], ...
+    T0 = 0, Dt = 0.01, FdStep = 1e-7, FdScale = 1, Tau = 1e-3, GradTol = 1e-8, ...
+    StepTol = 1e-8, MaxIter = 200);
+end
+
+function t = ensembleTexts(st)
+tab = findobj(st.Figure, "Type", "uitab", "Title", "Ensemble");
+assert(isscalar(tab));
+h = findall(tab);
+h = h(arrayfun(@(c) isprop(c, "Value"), h));
+t = arrayfun(@(c) string(class(c)) + "=" + strjoin(string(c.Value)), h);
+end

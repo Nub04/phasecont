@@ -1234,6 +1234,22 @@ classdef ModelEditor < handle
                     + "them, then click Check.", numel(app.Diagnostics)));
                 return
             end
+            st = app.Studio;
+            if ~isempty(app.Model) && ~isempty(st) && isvalid(st) ...
+                    && ~isempty(st.Plane) && isvalid(st.Plane)
+                % The button replaces no plane that already shows this
+                % model, and asks before unsaved branches go.
+                if st.Plane.Model.Source == app.Model.Source
+                    app.guard(@() st.show("Plane"));
+                    return
+                end
+                if app.holdsUnsaved() && ~app.mayReplace()
+                    return
+                end
+                if ~isvalid(app)
+                    return
+                end
+            end
             app.guard(@() app.openPhasePlane());
         end
 
