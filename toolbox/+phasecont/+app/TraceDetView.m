@@ -458,12 +458,13 @@ classdef TraceDetView < handle
             % The box of a name of CHARS characters beside the pixel point P:
             % the nearest place that covers no name and, if there is one, no
             % marker and no word either. Places are in steps of a line up and
-            % down, and in columns one name wide to the right and left.
+            % down, and in columns one name wide to the right and left: three
+            % steps and two columns, so that a name stands by its own marker.
             wide = obj.CharWidth*chars + 2;
             tall = obj.LineHeight;
-            up = 7 + tall*(0:11);
+            up = 7 + tall*(0:2);
             up = reshape([up; -up], [], 1);
-            columns = 0:3;
+            columns = 0:1;
             [dy, column, side] = ndgrid(up, columns, [1 0]);
             [~, order] = sort(abs(dy(:)) + column(:)*wide);
             dy = dy(order);
