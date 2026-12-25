@@ -603,12 +603,3 @@ fn an_include_outside_the_folders_is_not_read() {
     assert!(hover.is_null() || !hover.to_string().contains("leaked"));
     c.finish();
 }
-
-#[test]
-fn an_upper_case_index_has_a_quick_fix_to_the_lower_case_j() {
-    let got = actions_for("ODE0089", "x[1..3]'=-[J]*x[j]\ndone\n");
-    assert_eq!(
-        got,
-        [("Replace with `j`".to_string(), Some(true), "j".to_string())]
-    );
-}

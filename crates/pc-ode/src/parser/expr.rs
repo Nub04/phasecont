@@ -64,8 +64,6 @@ pub const POWER_AFTER_COMPARISON: Code = Code(84);
 /// name, or a constant index where XPPAUT does not read it as part of the
 /// name (the `expand` pass reports that one).
 pub const UNSUPPORTED_INDEX: Code = Code(15);
-/// An index such as `[J]` or `[ j]`, which XPPAUT 8.5.2 reads as 0.
-pub const UPPER_CASE_INDEX: Code = Code(89);
 /// An `if` that is not `if(c)then(a)else(b)`.
 pub const MALFORMED_IF: Code = Code(16);
 /// An expression past [`MAX_DEPTH`] or [`MAX_CHAIN`].
@@ -1402,9 +1400,6 @@ impl Parser<'_, '_> {
     fn index(&mut self) -> Option<Index> {
         let open = self.span_at(0);
         if let Some((index, count)) = self.match_index(open) {
-            if matches!(index, Index::Var { .. }) {
-                self.warn_index_read_as_zero(index.span());
-            }
             for _ in 0..count {
                 self.advance();
             }
@@ -1453,37 +1448,6 @@ impl Parser<'_, '_> {
             }
         }
         None
-    }
-
-    /// [`UPPER_CASE_INDEX`] for the `[j]` form at `form` that XPPAUT 8.5.2 reads as 0: it
-    /// takes only `j` for the index, and only right after the `[`.
-    fn warn_index_read_as_zero(&mut self, form: Span) {
-        let j = self.span_at(1);
-        let upper = self.src(j) == "J";
-        // Blanks and nothing else: XPPAUT crashes on a line that goes on there.
-        let gap = self.src(Span::new(form.file, form.start() + 1, j.start()));
-        let blank = !gap.is_empty() && gap.bytes().all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c));
-        // With both faults the `J` is named: it alone reads as 0 on every line.
-        let cause = match (upper, blank) {
-            (false, false) => return,
-            (true, _) => "the `J` is upper case",
-            (false, true) => "a blank follows the `[`",
-        };
-        let advice = match (upper, blank) {
-            (false, _) => "Remove the blank",
-            (true, false) => "Write a lower-case `j`",
-            (true, true) => "Write a lower-case `j` right after the `[`",
-        };
-        let message = format!(
-            "XPPAUT 8.5.2 reads `{}` as 0 because {cause}; PhaseCont reads it with the index \
-             `j`, as in `[j]`. {advice}",
-            self.quote(form)
-        );
-        let fix = FixIt {
-            span: Span::new(form.file, form.start() + 1, j.end()),
-            replacement: "j".to_string(),
-        };
-        self.report(UPPER_CASE_INDEX, form, message, Some(fix));
     }
 
     /// Called after the look-ahead from the current `[` ran to the line end
