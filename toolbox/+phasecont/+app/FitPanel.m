@@ -18,7 +18,9 @@ classdef FitPanel < handle
     %             whose other columns are the observed values, one column per
     %             name in Observe, in that order. A table works like a matrix.
     %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
-    %             or is a .mat file with one numeric variable.
+    %             or is a .mat file with one variable of real, full numbers.
+    %             Its other variables are not loaded. Save the numbers of a
+    %             table with table2array.
     %             A .mat file can run code when MATLAB loads it, so take a
     %             .mat file only from someone you trust, or use a .csv file
     %   Fit       the parameters to fit, names separated by commas or spaces
@@ -75,7 +77,7 @@ classdef FitPanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         Result = []
         % The states of the fitted trajectory at T0 and the data times, n-by-(S+1).
@@ -315,14 +317,15 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    S = phasecont.app.FitPanel.loadData(text);
-                    names = string(fieldnames(S));
-                    isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
-                    if nnz(isNum) ~= 1
+                    [S, why] = phasecont.app.FitPanel.loadData(text);
+                    names = fieldnames(S);
+                    if isempty(names) && why ~= ""
+                        phasecont.internal.displayError("phasecont:app:badOption", "%s", why);
+                    elseif numel(names) ~= 1
                         error("phasecont:app:badOption", ...
-                            "A .mat data file must hold exactly one numeric variable or table.");
+                            "A .mat data file must hold exactly one numeric variable.");
                     end
-                    D = S.(names(isNum));
+                    D = S.(names{1});
                 else
                     D = readmatrix(text);
                     % A file with decimal commas is refused only when it was not read
@@ -361,31 +364,40 @@ classdef FitPanel < handle
             Y = D(:, 2:end);
         end
 
-        function S = loadData(file)
-            % MATLAB runs code of a .mat file when it loads a variable of it.
-            % A version 7.3 file tells the class of a variable without loading
-            % it, so of such a file only numbers and tables are loaded.
-            head = '';
-            fid = fopen(file, "r");
-            if fid >= 0
-                head = fread(fid, [1 19], "*char");
-                fclose(fid);
-            end
-            if ~strcmp(head, 'MATLAB 7.3 MAT-file')
-                S = load(file);
-                return
-            end
-            data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
-                "int32" "uint32" "int64" "uint64" "table"];
-            names = string(who("-file", file));
-            % load reads a name with * as a pattern and one with - as an
-            % option. MATLAB gives no variable such a name.
-            wanted = arrayfun(@(n) isvarname(n) && any(data == ...
-                string(h5readatt(file, "/" + n, "MATLAB_class"))), names);
-            keep = cellstr(names(logical(wanted)));
-            S = struct();
-            if ~isempty(keep)
-                S = load(file, keep{:});
+        function [S, why] = loadData(file)
+            % MATLAB runs code of a .mat file when it loads some kinds of
+            % variables, so of a file only its plain real numbers are
+            % loaded (phasecont.internal.matNumbers). WHY says what to do
+            % about a table, an object or a figure of the file, and is ""
+            % when there is none.
+            [S, other] = phasecont.internal.matNumbers(file);
+            why = "";
+            for kind = ["table" "sparse" "complex" "object"]
+                for k = 1:numel(other)
+                    n = other(k).Name;
+                    class = other(k).Class;
+                    if class == "string"   % text, which is no data
+                        continue
+                    elseif kind == "table" && class == "table"
+                        why = n + " is a table. Save its numbers: " + n ...
+                            + " = table2array(" + n + "); save data.mat " + n;
+                    elseif other(k).Kind ~= kind
+                        continue
+                    elseif kind == "sparse"
+                        why = n + " is a sparse matrix. Save its full numbers: " + n ...
+                            + " = full(" + n + "); save data.mat " + n;
+                    elseif kind == "complex"
+                        why = "The data must be a real matrix with the times in column 1 " ...
+                            + "and one column per observed variable.";
+                    elseif class == "matlab.ui.Figure"
+                        why = n + " is a figure. Save the numbers that it shows as a matrix " ...
+                            + "with the times in column 1 and one column per observed variable.";
+                    else
+                        why = n + " is an object of the class " + class + ". Save its numbers " ...
+                            + "as a matrix with the times in column 1 and one column per observed variable.";
+                    end
+                    return
+                end
             end
         end
     end
@@ -706,6 +718,7 @@ classdef FitPanel < handle
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
                 "A workspace variable or a file: times in column 1, one column per observed variable. " + ...
+                "Of a .mat file only plain numbers are loaded. " + ...
                 "A .mat file can run code when MATLAB loads it, so take one only from someone you trust, or use a .csv file");
             lbl(g, 2, 1, "Fit");
             ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...

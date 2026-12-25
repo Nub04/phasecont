@@ -223,7 +223,7 @@ classdef PhasePlane < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % Trajectory, Point objects the app holds (the Branch objects of a loaded session go to the diagram), in the order
         % they were added or loaded.
         Items (1,:) cell = cell(1, 0)
@@ -253,7 +253,7 @@ classdef PhasePlane < handle
         % The equilibria (fixed points of a map) the app found by itself in the
         % window, the check box "Find equilibria", and the number
         % of searches it has run.
-        AutoEquilibria (1,:) phasecont.Point = phasecont.Point.empty
+        AutoEquilibria (1,:) {mustBeA(AutoEquilibria, "phasecont.Point")} = phasecont.Point.empty
         EquilibriaOn (1,1) logical = false
         SearchCount (1,1) double = 0
         % The row of the Points list that the user picked (0 for none). It is

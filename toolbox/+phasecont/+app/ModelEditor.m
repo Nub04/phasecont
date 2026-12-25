@@ -76,7 +76,7 @@ classdef ModelEditor < handle
     properties (SetAccess = private)
         % The last model that built without a diagnostic, or empty. Its Init
         % is NaN at a state whose initial value was not given.
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % The .ode text of Model.
         Source (1,1) string = ""
         Diagnostics (:,1) struct = repmat(struct("Line", NaN, "Column", NaN, ...

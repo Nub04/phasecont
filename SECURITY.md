@@ -73,11 +73,19 @@ handled as vulnerabilities, but a way around a stated mitigation is.
 5. **`.mat` files.** A `.mat` file from somebody else can run code in MATLAB
    when MATLAB loads it, with or without PhaseCont, so open only `.mat` files
    of people you trust. `.ode`, `.pcsession.json`, `.xml` and `.csv` files are
-   data. From a version 7.3 `.mat` file the Fit panel loads only the variables
-   that the file marks as numbers or tables. This keeps a figure or another
-   object that is saved beside the data out. It does not stop a file made for
-   the purpose: the marks are the file's own, a table can hold other objects,
-   and a file of an older version is loaded whole.
+   data. Of a `.mat` file the Fit panel takes only real, full arrays of
+   numbers, which it finds in the bytes of the file before it loads anything.
+   From a version 7.3 file it reads them without `load`, and every other
+   variable stays unread. From an older file it gives `load` the name of the
+   number, or for more than one a temporary copy that holds them alone.
+   When such a file also holds a table, a string, another object, a figure or
+   a function handle, `load` gets a temporary copy of the file that holds the
+   numbers alone, since MATLAB reads the data of those when it opens the
+   file. It refuses a file that does not read as a MAT-file. This holds for
+   the Fit panel only, and MATLAB, not PhaseCont, reads the numbers of an
+   older file, so the check is no reason to open a file you do not trust. A
+   saved PhaseCont object in a `.mat` file that you load yourself builds no
+   model from a file or network path named in that file.
 
 ## MATLAB current folder
 

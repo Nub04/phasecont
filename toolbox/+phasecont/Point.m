@@ -29,7 +29,7 @@ classdef Point
         Label (1,1) string = "EP"
         Index (1,1) double = NaN
         Data (1,1) struct = struct()
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
     end
 
     properties (Dependent)
@@ -45,7 +45,7 @@ classdef Point
 
     properties (SetAccess = immutable, Hidden)
         % The run that produced the point; empty for a point read from a branch.
-        Record phasecont.internal.RunRecord {mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
+        Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         % The iterate k of a point of a map: U is one point of a k-cycle and
         % Eigenvalues are the multipliers of the k-th iterate. 1 otherwise.
         Iterate (1,1) double = 1

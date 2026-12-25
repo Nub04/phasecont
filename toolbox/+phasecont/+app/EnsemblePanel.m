@@ -79,7 +79,7 @@ classdef EnsemblePanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         % The EnsembleResult of the last run, or empty.
         Result = []

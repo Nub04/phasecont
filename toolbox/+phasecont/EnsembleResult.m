@@ -53,7 +53,7 @@ classdef EnsembleResult < handle
     %   refine
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         X0 (:,:) double = zeros(0,0)
         P (:,:) double = zeros(0,0)
         Times (:,1) double = zeros(0,1)

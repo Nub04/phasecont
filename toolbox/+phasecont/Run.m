@@ -73,7 +73,7 @@ classdef Run < handle
         Kind (1,1) string = "continuation"
         State (1,1) string = "running"
         Points (1,1) double = 0
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
     end
 
     % The engine run belongs to the session that started it: a run read

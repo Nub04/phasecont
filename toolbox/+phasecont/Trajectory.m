@@ -42,13 +42,13 @@ classdef Trajectory < handle
         P (:,1) double = zeros(0,1)
         Stop (1,1) string = ""
         Warnings (:,1) string = strings(0,1)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Thin double {mustBeScalarOrEmpty} = []
     end
 
     properties (SetAccess = private, Hidden)
         % The run that produced the trajectory. A session stores the run.
-        Record phasecont.internal.RunRecord {mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
+        Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         % True for the iterates of a map (record Type "ITER"): plot draws
         % them as dots with no line between them.
         Map (1,1) logical = false

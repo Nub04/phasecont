@@ -126,16 +126,16 @@ classdef Branch < handle
         NCOL (1,1) double = NaN
         StepSize (:,1) double = zeros(0,1)
         NewtonIters (:,1) double = zeros(0,1)
-        Specials (:,1) phasecont.Point = phasecont.Point.empty(0,1)
+        Specials (:,1) {mustBeA(Specials, "phasecont.Point")} = phasecont.Point.empty(0,1)
         Iterate (1,1) double = 1
         Stop (1,1) string = ""
         Warnings (:,1) string = strings(0,1)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
     end
 
     properties (SetAccess = private, Hidden)
         % The run that produced the branch, and which of its branches this is.
-        Record phasecont.internal.RunRecord {mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
+        Record {mustBeA(Record, "phasecont.internal.RunRecord"), mustBeScalarOrEmpty} = phasecont.internal.RunRecord.empty
         RunBranch (1,1) double = NaN
     end
 
