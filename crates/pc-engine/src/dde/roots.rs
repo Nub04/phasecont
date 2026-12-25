@@ -727,8 +727,10 @@ fn zero_at(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, rho: f64, tau_max: f6
         return false;
     }
     // Here the bound says that lambda is a root of Delta + E with E of the size of the
-    // rounding of the matrices. A residual of 0 can be an underflow and says nothing.
-    if rho > 0.0 && rho * s <= RESIDUAL_BOUND * (size + matrices) {
+    // rounding of the matrices. A computed 0, which can be an underflow, counts as a residual
+    // of the rounding of a double.
+    let known = if rho == 0.0 { f64::EPSILON } else { rho };
+    if known * s <= RESIDUAL_BOUND * (size + matrices) {
         return true;
     }
     let radius = MULTIPLE_TOL * (size + matrices).min(1.0 / tau_max);
