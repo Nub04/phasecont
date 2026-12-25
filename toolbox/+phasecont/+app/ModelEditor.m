@@ -1209,7 +1209,8 @@ classdef ModelEditor < handle
             init = zeros(numel(words), 1);
             for k = 1:numel(words)
                 try
-                    [~, v] = phasecont.internal.readAssignments("v = " + words(k), ...
+                    [~, v] = phasecont.internal.readAssignments( ...
+                        "v = " + regexprep(words(k), "^\+", ""), ...
                         "Initial values", false);
                 catch
                     v = [];

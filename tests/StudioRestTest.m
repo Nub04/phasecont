@@ -136,6 +136,9 @@ classdef StudioRestTest < matlab.unittest.TestCase
             st.Editor.openMatlabFile(f, {'1/3, pi', 'x y', 'a = 2'});
             testCase.assertNotEmpty(st.Editor.Model, st.Status);
             testCase.verifyEqual(st.Editor.Model.Init(:), [1/3; pi]);
+            % A plus sign in front was taken before and still is.
+            st.Editor.openMatlabFile(f, {'+1, -2', 'x y', 'a = 2'});
+            testCase.verifyEqual(st.Editor.Model.Init(:), [1; -2], st.Status);
             testCase.verifyError(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''}), ...
                 "phasecont:app:badAssignment");
             testCase.verifySubstring(said(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''})), ...
