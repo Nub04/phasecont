@@ -2254,21 +2254,6 @@ fn a_plus_that_xppaut_reads_as_another_number_stays_an_error() {
 }
 
 #[test]
-fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
-    let d = one("x(0)=+1.5");
-    assert_eq!(d.code, BAD_VALUE);
-    assert_eq!(d.span, sp(5, 9));
-    assert!(d.message.contains("starts `x` at 0"), "{}", d.message);
-    assert_eq!(
-        d.fix_it,
-        Some(FixIt {
-            span: sp(5, 6),
-            replacement: String::new(),
-        })
-    );
-}
-
-#[test]
 fn a_plus_before_an_index_value_is_dropped_as_in_xppaut() {
     // XPPAUT 8.5.2 reads `+[j]` in a list and in an array line as `[j]`
     // (measured 2026-12-24).
@@ -2292,4 +2277,19 @@ fn a_plus_before_an_index_value_is_dropped_as_in_xppaut() {
     ] {
         assert!(!codes(text).is_empty(), "{text}");
     }
+}
+
+#[test]
+fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
+    let d = one("x(0)=+1.5");
+    assert_eq!(d.code, BAD_VALUE);
+    assert_eq!(d.span, sp(5, 9));
+    assert!(d.message.contains("starts `x` at 0"), "{}", d.message);
+    assert_eq!(
+        d.fix_it,
+        Some(FixIt {
+            span: sp(5, 6),
+            replacement: String::new(),
+        })
+    );
 }
