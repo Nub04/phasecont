@@ -42,7 +42,8 @@ classdef Studio < handle
     %   middle  Plane (a row of buttons, the sliders and the case bar, tabs
     %           2D, 3D and Time, the start row), and beside it a column of
     %           240 pixels (up to 420 with three variables or more while the
-    %           plane keeps 600) with the tabs T-D and Closed orbits over
+    %           plane keeps 600, unless the model uses t or has a delay) with
+    %           the tabs T-D and Closed orbits over
     %           Points
     %   right   Diagram, and a tab group with Run, Ensemble and Fit
     %
