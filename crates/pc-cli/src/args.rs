@@ -320,9 +320,9 @@ options:
   -h, --help     print this help
 
 exit codes: 0 the ensemble ran (members that did not finish are reported in
-status), 1 the model does not load or the engine refuses the job, 2 usage error
-or a bad job file (the message names the key), 3 the backend is not built in or
-has no such device
+status), 1 the model does not load, the engine refuses the job or --bench does
+not fit in memory, 2 usage error or a bad job file (the message names the key),
+3 the backend is not built in or has no such device
 ";
 
 pub const PARSE_HELP: &str = "\
