@@ -534,7 +534,7 @@ pub(crate) fn newton_equilibrium(
             .eval(&EntryKind::F, &u, &p, &[], &mut f)
             .and_then(|()| model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac));
         if let Err(e) = evaluated {
-            return accepted.map_or(Err(e.into()), finite_state);
+            return accepted.map_or(Err(e), finite_state);
         }
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -579,11 +579,11 @@ pub(crate) fn newton_equilibrium(
         small = step_at_floor(&f, &u, opts.tol_x);
         let size = u.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         let settled = !accept_degenerate || dxn <= SETTLED * size || size <= SETTLED * dxn;
-        if accepted.is_some() && !(dxn < prev_step) {
+        if accepted.is_some() && dxn >= prev_step {
             break;
         }
         if let Err(e) = model.eval(&EntryKind::F, &u, &p, &[], &mut f) {
-            return accepted.map_or(Err(e.into()), finite_state);
+            return accepted.map_or(Err(e), finite_state);
         }
         res = f.iter().fold(0.0, |m, v| m.max(v.abs()));
         if dxn <= opts.tol_x && res <= opts.tol_f {

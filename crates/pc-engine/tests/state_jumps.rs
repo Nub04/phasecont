@@ -11,7 +11,7 @@ fn s_curve(s: f64, hmax: f64) -> Branch {
     let mut map = SourceMap::new();
     let top = map.add(
         "t.ode",
-        &format!("par a=-1\nx'=a+x/{s:e}-(x/{s:e})^3\ndone\n"),
+        format!("par a=-1\nx'=a+x/{s:e}-(x/{s:e})^3\ndone\n"),
     );
     let l = load_source(top, &mut map, &mut MapLoader::new());
     let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
@@ -66,7 +66,7 @@ fn a_curve_that_the_steps_follow_raises_no_such_warning() {
 fn a_sharp_knee_that_the_steps_follow_raises_no_such_warning() {
     for (d, hmax) in [(1e-6, 0.02), (1e-9, 0.02), (1e-6, 0.005), (1e-4, 0.1)] {
         let mut map = SourceMap::new();
-        let top = map.add("t.ode", &format!("par a=-1\nx'=a*x-x^3+{d:e}\ndone\n"));
+        let top = map.add("t.ode", format!("par a=-1\nx'=a*x-x^3+{d:e}\ndone\n"));
         let l = load_source(top, &mut map, &mut MapLoader::new());
         let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
         let opts = Options {
