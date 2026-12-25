@@ -625,6 +625,24 @@ impl<'a> StmtParser<'a> {
         Some(ident)
     }
 
+    /// A formal name of a function: a name, or `u[j]` or `u[2]` with no blank before the
+    /// `[`, which XPPAUT 8.5.2 numbers like every other name. It refuses a range there.
+    fn formal_name(&mut self) -> Option<Ident> {
+        if self.key_at(0).is_none() || *self.kind(1) != TokenKind::LBracket || self.blank_at(1) {
+            return self.plain_name();
+        }
+        let mut name = self.name()?;
+        if let Some(range @ Index::Range { .. }) = name.index.as_deref() {
+            let span = range.span();
+            let message = "a parameter name cannot have a range; write one name, as in \
+                           `f(u,v)`, or `u[j]` in an array block"
+                .to_string();
+            self.report(MALFORMED_STATEMENT, span, message, None);
+            name.index = None;
+        }
+        Some(name)
+    }
+
     /// The span of token `k`, or a zero-width span at its start when it is
     /// a line end or a comment, so that LF, CRLF, the file end and a
     /// trailing comment give the same kind of span for a missing item.
@@ -2386,13 +2404,12 @@ impl StmtParser<'_> {
     }
 
     /// The number of tokens of a `(t)` at token `k` that stands between `x'` or `dx/dt`
-    /// and its `=`, or 0 when there is none. XPPAUT 8.5.2 reads any text there and drops
-    /// it (measured 2026-12-24). This reader drops one letter and no more: a number or a
-    /// longer name there is more likely a mistake than the name of the time.
+    /// and its `=`, or 0 when there is none. A name or a number there is dropped, as
+    /// XPPAUT 8.5.2 drops any text there (measured 2026-12-24). Other text, such as
+    /// `t+1`, stays an error.
     fn time_note(&self, k: usize) -> usize {
         let note = *self.kind(k) == TokenKind::LParen
-            && matches!(self.kind(k + 1), TokenKind::Name)
-            && self.src(self.span_at(k + 1)).len() == 1
+            && matches!(self.kind(k + 1), TokenKind::Name | TokenKind::Num)
             && *self.kind(k + 2) == TokenKind::RParen
             && *self.kind(k + 3) == TokenKind::Eq;
         if note { 3 } else { 0 }
@@ -2515,6 +2532,31 @@ impl StmtParser<'_> {
         }
         // `x(0)`
         if matches!(self.kind(1), TokenKind::Num) && src_at(self, 1) == "0" && close(self, 2) {
+            // XPPAUT 8.5.2 leaves every value of `y[3..1](0)=` at 0; an `init` line with
+            // that range, and a block that counts down, set them there too.
+            if let Some(
+                range @ Index::Range {
+                    start: from,
+                    end: to,
+                    ..
+                },
+            ) = name.index.as_deref()
+                && from > to
+                && !self.in_block
+            {
+                let span = range.span();
+                let base = clip(&name.text);
+                let message = format!(
+                    "XPPAUT 8.5.2 ignores this initial value because the range counts down, so \
+                     `{base}{to}` to `{base}{from}` start at 0 there; PhaseCont reads it. Write the \
+                     range as `[{to}..{from}]`"
+                );
+                let fix = FixIt {
+                    span,
+                    replacement: format!("[{to}..{from}]"),
+                };
+                self.report(XPPAUT_DROPS, span, message, Some(fix));
+            }
             let gap = self.span(name.span.end(), self.span_at(0).start());
             // XPPAUT reads the value when only a tab or form feed is there.
             if self.src(gap).contains(' ') {
@@ -2575,7 +2617,7 @@ impl StmtParser<'_> {
         self.advance();
         let mut params = Vec::new();
         loop {
-            match self.plain_name() {
+            match self.formal_name() {
                 Some(p) => params.push(p),
                 None if *self.kind(0) == TokenKind::Unknown => {
                     self.skip_line();

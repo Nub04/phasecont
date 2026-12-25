@@ -76,7 +76,8 @@ classdef RunPanel < handle
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
     %   Only a plain left click picks: a drag or a right click does
-    %   nothing, a double click picks once, and a click on a label is a
+    %   nothing, a double click picks once and draws the whole diagram again
+    %   after a zoom, and a click on a label is a
     %   click on its point.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
@@ -1805,7 +1806,12 @@ classdef RunPanel < handle
 
         function at = labelAnchor(obj, at)
             % The point of the label of a special point that holds AT, else
-            % AT: a click on a label is a click on its point.
+            % AT: a click on a label is a click on its point. A label in axes
+            % that are not laid out yet seems to cover the whole range.
+            [~, laidOut] = obj.plotSize();
+            if ~laidOut
+                return
+            end
             for t = findobj(obj.Ui.Axes, "Tag", "pc-diagram-label").'
                 e = t.Extent;
                 if at(1) >= e(1) && at(1) <= e(1) + e(3) && at(2) >= e(2) && at(2) <= e(2) + e(4)
@@ -3270,9 +3276,13 @@ classdef RunPanel < handle
 
         function onAxesClick(obj, ev)
             % A plain left press; releaseDiagram decides whether it was a
-            % click. A right, middle or double click does nothing.
+            % click. A right or middle click does nothing, and a double click
+            % draws the whole diagram again after a zoom.
             fig = ancestor(obj.Ui.Axes, "figure");
             if string(fig.SelectionType) ~= "normal"
+                if string(fig.SelectionType) == "open" && ~obj.Busy
+                    obj.drawAll();
+                end
                 return
             end
             if isprop(ev, "IntersectionPoint") || isfield(ev, "IntersectionPoint")
@@ -3285,20 +3295,22 @@ classdef RunPanel < handle
         end
 
         function [sx, sy] = pixelScale(obj)
-            % Pixels per data unit of the diagram axes (1 when the size is
-            % not known yet, as in a window that is not shown).
-            ax = obj.Ui.Axes;
-            sx = 1;
-            sy = 1;
-            try
-                pos = getpixelposition(ax);
-                dx = diff(ax.XLim);
-                dy = diff(ax.YLim);
-                if pos(3) > 0 && pos(4) > 0 && dx > 0 && dy > 0
-                    sx = pos(3) / dx;
-                    sy = pos(4) / dy;
-                end
-            catch
+            % Pixels per data unit of the diagram axes.
+            size = obj.plotSize();
+            sx = size(1) / diff(obj.Ui.Axes.XLim);
+            sy = size(2) / diff(obj.Ui.Axes.YLim);
+        end
+
+        function [size, laidOut] = plotSize(obj)
+            % Width and height of the diagram axes in pixels. A window that
+            % is not laid out yet, as one that is not shown, reports a few
+            % pixels or none; it counts as one of a usual size, since a click
+            % would else be near everything.
+            pos = getpixelposition(obj.Ui.Axes);
+            size = pos(3:4);
+            laidOut = all(size >= 100);
+            if ~laidOut
+                size = [500 300];
             end
         end
 

@@ -33,5 +33,24 @@ classdef LpcWarningTest < matlab.unittest.TestCase
                 + "form coefficient: a linear system it needs is singular");
             testCase.verifyFalse(any(contains(br.Warnings, "alpha")));
         end
+
+        function aVerticalBranchNamesItsParameter(testCase)
+            % The center of the Lotka-Volterra model at mu = 0: every orbit
+            % around it is closed, so mu does not move along the branch.
+            m = phasecont.Model.fromSource("par mu=-0.3" + newline ...
+                + "x'=x*(1-y+mu*(1-x))" + newline + "y'=y*(x-1)" + newline ...
+                + "init x=1,y=1" + newline + "done" + newline);
+            testCase.addTeardown(@() delete(m));
+            eq = phasecont.continuation(m, [1 1], Free = "mu", Bounds = [-0.5 0.5]); %#ok<NASGU>
+            br = [];
+            evalc("br = phasecont.continuation(m, eq.points(""H""), " ...
+                + "Type = ""LC"", Free = ""mu"", NTST = 20, NCOL = 4, Hmax = 0.5, " ...
+                + "MaxSteps = 30, Bounds = [-1 1]);");
+            testCase.verifyTrue(any(contains(br.Warnings, "vertical") ...
+                | contains(br.Warnings, "does not change along the branch")), ...
+                strjoin(br.Warnings, newline));
+            testCase.verifyFalse(any(contains(br.Warnings, "alpha")), ...
+                strjoin(br.Warnings, newline));
+        end
     end
 end

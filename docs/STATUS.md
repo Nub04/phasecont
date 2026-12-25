@@ -20,7 +20,7 @@ Waits for the owner:
 - Readings that still differ from XPPAUT 8.5.2: `a<b^c`, the signs `- 2`, `-[j]`, `+ 2`, `++2` and `+-2` in the value of an array line, tabs next to `=` in an `@` line, `#` in an `only` line, options in a comment of an `@` line, and `@ total==2`. ODE0081 to ODE0084 were measured on 8.5.2 only.
 - Should `set` blocks be checked with warnings, or listed and applied in Model and Studio?
 - Importers: an output that is first set inside a loop before a `return`, and a joined vector of more than 1048576 elements. An SBML file with just under 1000 namespace declarations and many elements still loads slowly (16000 elements take 34 s).
-- Warnings that do not exist yet: a Neimark-Sacker curve that starts on two pairs only warns that there are two, and a GH, CP or GPD point dropped as rounding noise gives no warning. Hopf curves that start at a frequency below 32 still move slowly.
+- Warnings that do not exist yet: a Neimark-Sacker curve that starts on two pairs only warns that there are two, and a CP or GPD point dropped as rounding noise gives no warning. Hopf curves that start at a frequency below 32 still move slowly.
 - The limits of `pc-cli` above and the threshold 1e-8 of the warning of `dde-lyap` about two critical pairs.
 - Should `session.replay` in MATLAB report a session with no runs as not passing, as `pc-cli` does?
 - Release: sign the Windows files, the licence texts in `NOTICE` (also for libgcc and libunwind), and whether the `windows-gnu` job and a CI run that has not finished block a tag.

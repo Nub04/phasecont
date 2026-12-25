@@ -70,11 +70,7 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
 %                 cap. The default is no cap, and for a model that uses t
 %                 (TSPAN(end) - TSPAN(1))/2000, so that a short pulse is not
-%                 stepped over, as in phasecont.simulate. A member can end
-%                 "notFinite" at t0 where only the trial point of the
-%                 automatic first step gives Inf or NaN: simulate tries a
-%                 shorter first step there, and ensemble does not. Give a
-%                 smaller Hmax, or use Dt.
+%                 stepped over, as in phasecont.simulate.
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
 %                 Status "maxSteps". With Dt the number of steps is known
@@ -142,6 +138,9 @@ arguments
     options.MaxS {mustBeScalarOrEmpty} = []
     options.MaxSt {mustBeScalarOrEmpty} = []
     options.MaxSte {mustBeScalarOrEmpty} = []
+    options.M {mustBeScalarOrEmpty} = []
+    options.Ma {mustBeScalarOrEmpty} = []
+    options.Max {mustBeScalarOrEmpty} = []
     options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
@@ -628,7 +627,7 @@ end
 
 function checkSingleRange(m, x0, pm, shared)
 % A value that single precision cannot hold. The engine refuses it too, but
-% it prints every digit and counts the members from 0.
+% it prints every digit and names a state or a parameter by its index.
 [i, k] = find(isinf(single(x0)), 1);
 if ~isempty(i)
     error("phasecont:engine:badProblem", ...

@@ -54,8 +54,10 @@ use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, missing_reason};
+use crate::hopfcurve::{
+    L1Noise, OnStep, drop_pole_warnings, gh_beside_pole, l1_classes, settle_gh,
+};
 use crate::model::DdeModel;
-use crate::normal::{Noise, zero_to_rounding};
 use crate::palc::run_branch;
 use crate::problem::Problem;
 use pc_ir::DelayTime;
@@ -596,29 +598,17 @@ fn off_scale(kappa: f64) -> bool {
 /// converged, after it has failed the tolerances.
 const NOISE: f64 = 64.0;
 
+/// The index of `ZH`, `det Delta(0)`, among the codim-2 tests.
+const ZH: usize = 1;
+
 /// The index of `GH` among the codim-2 tests of a run with `l1`.
 const GH: usize = 2;
 
-/// What the `GH` test has seen in a run: the values of `l1` that are zero to rounding, and as
-/// the bits `SEEN` and `NONZERO` whether there was a value and one that is not.
-#[derive(Default)]
-struct GhSeen {
-    noise: Noise,
-    flags: u8,
-}
-
-impl GhSeen {
-    const SEEN: u8 = 1;
-    const NONZERO: u8 = 2;
-
-    fn note(&mut self, l1: f64, size: f64) {
-        if l1.is_nan() {
-            return;
-        }
-        self.noise.note(l1, size);
-        let nonzero = Self::NONZERO * u8::from(!zero_to_rounding(l1, size));
-        self.flags |= Self::SEEN | nonzero;
-    }
+/// `det Delta(0)`, the `ZH` test, on the step that starts at `from`, in units of its value
+/// there.
+fn det_from(from: &Point) -> OnStep {
+    let unit = from.codim2[ZH].abs().recip();
+    Box::new(move |tests, _| tests[ZH] * unit)
 }
 
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
@@ -631,7 +621,7 @@ struct ScaledHopf<'a, 'm> {
     inner: &'a mut HopfProblem<'m>,
     s: f64,
     r: f64,
-    gh: GhSeen,
+    gh: L1Noise,
 }
 
 impl<'a, 'm> ScaledHopf<'a, 'm> {
@@ -645,7 +635,7 @@ impl<'a, 'm> ScaledHopf<'a, 'm> {
         } else {
             (1.0, 1.0)
         };
-        let gh = GhSeen::default();
+        let gh = L1Noise::default();
         ScaledHopf { inner, s, r, gh }
     }
 
@@ -726,7 +716,7 @@ impl Problem for ScaledHopf<'_, '_> {
 
     fn crossing_ok(&self, i: usize, a: f64, b: f64) -> bool {
         // A sign change of l1 between two values that are rounding noise is no GH.
-        i != GH || !self.inner.lyapunov || !self.gh.noise.both(a, b)
+        i != GH || !self.inner.lyapunov || !self.gh.both(a, b)
     }
 }
 
@@ -1160,7 +1150,7 @@ fn run_hopf(
         inner: &mut prob,
         s: 1.0,
         r: 1.0,
-        gh: GhSeen::default(),
+        gh: L1Noise::default(),
     };
     if slow {
         system = ScaledHopf::new(system.inner, kappa);
@@ -1219,6 +1209,21 @@ fn run_hopf(
         cancel,
         &mut |_| {},
     )?;
+    // At a ZH point l1 has a pole (SPEC section 8g-2). Then the GH points that rounding hides.
+    drop_pole_warnings(&mut branch);
+    if lyapunov {
+        let class = l1_classes(&branch.points, GH, &system.gh);
+        gh_beside_pole(
+            &mut system,
+            GH,
+            &class,
+            &det_from,
+            &mut branch,
+            opts,
+            cancel,
+        );
+        settle_gh(&mut system, GH, &class, &mut branch, opts, cancel);
+    }
     rounding_warning(
         &mut branch,
         &setup.params,
@@ -1228,7 +1233,6 @@ fn run_hopf(
     );
     let hh_on = extras.hh.is_some();
     let s = system.s;
-    let gh_flat = system.gh.flags == GhSeen::SEEN;
     let point_of = |p: &Point| DdeHopfPoint {
         alpha: [p.u[3 * n], p.alpha],
         x: p.u[..n].to_vec(),
@@ -1299,8 +1303,16 @@ fn run_hopf(
                     continue;
                 }
                 let p = prob.declared(s.alpha[0], s.alpha[1]);
-                match special_coefficients(prob.m, s, &p) {
-                    Ok(v) => s.coefficients = v,
+                match coefficients_of(prob.m, s, &p) {
+                    Ok((v, rounding)) => {
+                        s.coefficients = v;
+                        warnings.extend(rounding.into_iter().map(|words| {
+                            format!(
+                                "coefficients: at the {} special at index {}, {words}",
+                                s.label, s.index
+                            )
+                        }));
+                    }
                     Err(e) if e.is_call_limit() => {
                         crate::branch::end_with_error(&mut stop, &mut warnings, e);
                         break 'post;
@@ -1309,23 +1321,6 @@ fn run_hopf(
                 }
             }
         }
-    }
-    if gh_flat && branch.points.len() > 2 {
-        warnings.push(
-            "GH is zero to rounding at every point of this curve, so no GH point can be placed \
-             on it"
-                .to_string(),
-        );
-    }
-    // At a ZH point l1 has a pole, so the sign change there is no GH point (SPEC section
-    // 8g-2) and the failed location of one says nothing to the user.
-    for s in specials.iter().filter(|s| s.label == "ZH" && s.index > 0) {
-        let pole = format!(
-            "could not locate GH between points {} and {}",
-            s.index - 1,
-            s.index
-        );
-        warnings.retain(|w| *w != pole);
     }
     // A curve that cannot leave its start because an unknown is so large that its last
     // digit is above the absolute `tol_x` says so.
@@ -1396,10 +1391,24 @@ pub fn special_coefficients(
     special: &DdeHopfSpecial,
     p: &[f64],
 ) -> Result<Vec<(&'static str, f64)>, EngineError> {
-    let mut out: Vec<(&'static str, f64)> = Vec::new();
+    coefficients_of(m, special, p).map(|(values, _)| values)
+}
+
+/// The names and values of [`special_coefficients`].
+type Coefficients = Vec<(&'static str, f64)>;
+
+/// [`special_coefficients`] with the warnings for the coefficients that are made of rounding.
+fn coefficients_of(
+    m: &mut DdeModel,
+    special: &DdeHopfSpecial,
+    p: &[f64],
+) -> Result<(Coefficients, Vec<String>), EngineError> {
+    let mut out: Coefficients = Vec::new();
+    let rounding;
     match special.label {
         "ZH" => {
             let z = zero_hopf(m, &special.x, p, special.kappa.sqrt())?;
+            rounding = z.rounding_warnings();
             for (re, im, c) in [
                 ("g200_re", "g200_im", z.g200),
                 ("g110_re", "g110_im", z.g110),
@@ -1426,6 +1435,7 @@ pub fn special_coefficients(
             })?;
             let w1 = special.kappa.sqrt();
             let h = hopf_hopf(m, &special.x, p, w1.max(w2), w1.min(w2))?;
+            rounding = h.rounding_warnings();
             out.push(("omega_large", h.omega1));
             out.push(("omega_small", h.omega2));
             for (re, im, c) in [
@@ -1451,7 +1461,7 @@ pub fn special_coefficients(
             )));
         }
     }
-    Ok(out)
+    Ok((out, rounding))
 }
 
 /// The warning of a branch for a special that `special_coefficients` refused.

@@ -710,22 +710,26 @@ end
 end
 
 function warn = plainWarnings(warn, name)
-% The warning of a normal form coefficient that could not be computed calls
-% the free parameter "alpha", prints it with every digit and gives a failed
-% solve under two internal names. Say it in the words of the user.
+% The warnings about a special point call the free parameter "alpha" and
+% print it with every digit, and the one of a normal form coefficient gives
+% a failed solve under two internal names. Say it in the words of the user.
+none = "no normal form coefficient: ";
 for k = 1:numel(warn)
-    tok = regexp(warn(k), ...
-        "^(.*) point at alpha = ([^:]+): (no normal form coefficient: )(.*)$", ...
-        "tokens", "once");
+    tok = regexp(warn(k), "^(.*) point at alpha = ([^:]+): (.*)$", "tokens", "once");
     if isempty(tok)
+        % A branch of cycles whose parameter does not change.
+        tok = regexp(warn(k), "^(the parameter does not change .* within \S+ of )([^)]+)(\).*)$", ...
+            "tokens", "once");
+        if ~isempty(tok)
+            warn(k) = tok(1) + name + " = " + compose("%.6g", str2double(tok(2))) + tok(3);
+        end
         continue
     end
-    why = tok(4);
-    if startsWith(why, "singular matrix")
-        why = "a linear system it needs is singular";
+    why = tok(3);
+    if startsWith(why, none + "singular matrix")
+        why = none + "a linear system it needs is singular";
     end
-    warn(k) = sprintf("%s point at %s = %.6g: %s%s", ...
-        tok(1), name, str2double(tok(2)), tok(3), why);
+    warn(k) = sprintf("%s point at %s = %.6g: %s", tok(1), name, str2double(tok(2)), why);
 end
 end
 

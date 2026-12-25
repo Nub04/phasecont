@@ -622,12 +622,12 @@ classdef FitPanel < handle
         end
 
         function text = apartText(obj)
-            % A sentence when the data fix only a combination of parameters.
+            % The warnings of phasecont.fit that the data do not fix a
+            % parameter, or only a combination of some.
+            fixed = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The data "));
             text = "";
-            weak = phasecont.internal.weakParameters(obj.Result.Jacobian);
-            if any(weak)
-                text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
-                    + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
+            if ~isempty(fixed)
+                text = " " + strjoin(replace(fixed, "fit again.", "press Fit again."), " ");
             end
         end
 

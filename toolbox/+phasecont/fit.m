@@ -25,9 +25,6 @@ function r = fit(m, x0, P, t, Y, options)
 %     T0         time of the start state
 %     Dt         step of Runge-Kutta 4, or
 %     Rtol, Atol tolerances of Dormand-Prince 5(4), as in phasecont.ensemble.
-%                With them the fit can fail at T0 with phasecont:fit:startFailed
-%                where only the trial point of the first step gives Inf or
-%                NaN; simulate tries a shorter step there. Use Dt then.
 %     FdStep     relative step of the forward difference: column j of the
 %                Jacobian uses FdStep*max(abs(q_j), s_j). Nielsen et al. use
 %                1e-7 in their examples.

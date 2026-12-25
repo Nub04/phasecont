@@ -1044,3 +1044,40 @@ fn a_function_array_keeps_the_array_errors() {
     let (_, diags) = run("f[1..2](u)=u*x[1..2]");
     assert_eq!(codes(&diags), vec![MULTIPLE_RANGES]);
 }
+
+#[test]
+fn a_formal_name_of_a_function_may_carry_an_index() {
+    // XPPAUT 8.5.2 runs each of these (measured 2026-12-25).
+    for (text, copies) in [
+        (
+            "%[1..2]\nf[j](u[j],v)=u[j]*[j]+v\n%",
+            "f1(u1,v)=u1*1+v\nf2(u2,v)=u2*2+v",
+        ),
+        ("f[1..2](u[j])=u[j]*[j]", "f1(u1)=u1*1\nf2(u2)=u2*2"),
+        (
+            "%[1..2]\nf[j](u[j+1])=u[j+1]*[j]\n%",
+            "f1(u2)=u2*1\nf2(u3)=u3*2",
+        ),
+        ("%[1..1]\nf(u[j])=u[j]*5\n%", "f(u1)=u1*5"),
+        ("f(u[2])=u[2]*3", "f(u2)=u2*3"),
+        ("f(u[2])=u2*3", "f(u2)=u2*3"),
+    ] {
+        assert_eq!(plain(&clean(text)), flat(copies), "{text}");
+    }
+}
+
+#[test]
+fn a_formal_name_takes_only_the_indices_that_xppaut_reads() {
+    // XPPAUT 8.5.2 refuses the three files (measured 2026-12-25).
+    for text in ["f(u[1..2])=u1", "f(u [2])=u2"] {
+        let (_, diags) = parse(text, F);
+        let found: Vec<Code> = diags.iter().map(|d| d.code).collect();
+        assert_eq!(found, [MALFORMED_STATEMENT], "{text}: {diags:#?}");
+    }
+    let (_, diags) = run("f(u[j])=u[j]");
+    assert_eq!(
+        codes(&diags),
+        [crate::expand::INDEX_OUT_OF_SCOPE],
+        "{diags:#?}"
+    );
+}

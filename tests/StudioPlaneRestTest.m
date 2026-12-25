@@ -140,27 +140,27 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
 
         function aSearchThatConvergesFromNoStartSaysThatItCanMiss(testCase)
             st = testCase.open(testCase.None);
-            testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");
+            testCase.verifySubstring(st.Plane.Status, "There may be none, or the search missed one: try a smaller window.");
             st.Plane.showEquilibria(false);
             st.Plane.showEquilibria(true);
             testCase.verifySubstring(st.Plane.Status, "Found 0 equilibria in the window.");
-            testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");
+            testCase.verifySubstring(st.Plane.Status, "There may be none, or the search missed one: try a smaller window.");
             far = testCase.open(testCase.Far);
             far.Plane.setWindow([-1 1 -1 1]);
             far.Plane.showEquilibria(false);
             far.Plane.showEquilibria(true);
             testCase.verifySubstring(far.Plane.Status, "Found 0 equilibria in the window.");
-            testCase.verifyFalse(contains(far.Plane.Status, "can miss"), far.Plane.Status);
+            testCase.verifyFalse(contains(far.Plane.Status, "the search missed one"), far.Plane.Status);
         end
 
         function theSentenceOfAMissedSearchGoesWithItsWindow(testCase)
             % Newton does not converge on atan(x - 5) from the starts in [-1, 1].
             st = testCase.open("x'=atan(x-5)" + newline + "y'=-y" + newline + "done" + newline);
             st.Plane.setWindow([-1 1 -1 1]);
-            testCase.assertSubstring(st.Plane.Status, "can miss equilibria");
+            testCase.assertSubstring(st.Plane.Status, "the search missed one");
             st.Plane.setWindow([4 6 -1 1]);
             testCase.assertNumElements(st.Plane.AutoEquilibria, 1);
-            testCase.verifyFalse(contains(st.Plane.Status, "converged from no start"), st.Plane.Status);
+            testCase.verifyFalse(contains(st.Plane.Status, "the search missed one"), st.Plane.Status);
         end
 
         function aModelThatIsOpenedSaysThatItsSearchCanMiss(testCase)
@@ -169,12 +169,12 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             m = testCase.model("x'=2-sin(x)" + newline + "y'=-y" + newline + "init y=1" + newline + "done" + newline);
             st.openEdited(m, true);
             testCase.assertNotEmpty(st.Plane.Items);
-            testCase.verifyEqual(count(st.Plane.Status, "can miss equilibria"), 1, st.Plane.Status);
+            testCase.verifyEqual(count(st.Plane.Status, "the search missed one"), 1, st.Plane.Status);
             % The list is empty: the status does not say what it lists.
             testCase.verifyFalse(contains(st.Plane.Status, "Points lists"), st.Plane.Status);
             testCase.verifyEqual(st.Status, st.Plane.Status);
             st.openEdited(testCase.model(testCase.Line2), true);
-            testCase.verifyFalse(contains(st.Status, "can miss"), st.Status);
+            testCase.verifyFalse(contains(st.Status, "the search missed one"), st.Status);
         end
 
         function theSentenceOfAMissedSearchDoesNotReachTheNextModel(testCase)
@@ -183,9 +183,9 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             % A map with one variable, a model that uses t and a delay model.
             for text = ["x(t+1)=0.5*x", "x'=-x+cos(t)", "x'=-delay(x,1)"]
                 st.openEdited(sine, true);
-                testCase.assertSubstring(st.Status, "can miss");
+                testCase.assertSubstring(st.Status, "the search missed one");
                 st.openEdited(testCase.model(text + newline + "init x=1" + newline + "done" + newline), true);
-                testCase.verifyFalse(contains(st.Status, "can miss"), text + ": " + st.Status);
+                testCase.verifyFalse(contains(st.Status, "the search missed one"), text + ": " + st.Status);
             end
         end
 

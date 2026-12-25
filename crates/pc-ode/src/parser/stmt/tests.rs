@@ -2295,7 +2295,7 @@ fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
 }
 
 #[test]
-fn a_letter_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
+fn a_name_or_a_number_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
     // XPPAUT 8.5.2 runs `x'(t)=-x` and `dx/dt(t)=-x` as `x'=-x` (measured
     // 2026-12-24).
     for (text, plain) in [
@@ -2307,6 +2307,15 @@ fn a_letter_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
         ("dx/dt( s )=-x", "dx/dt=-x"),
         ("dy[2]/dt(t)=-y2", "dy[2]/dt=-y2"),
         ("y[2]'(t)=-y2", "y[2]'=-y2"),
+        ("x'(2)=-x", "x'=-x"),
+        ("x'(0)=-x", "x'=-x"),
+        ("x'(.5)=-x", "x'=-x"),
+        ("x'(1e3)=-x", "x'=-x"),
+        ("x'(time)=-x", "x'=-x"),
+        ("x'(x)=-x", "x'=-x"),
+        ("dx/dt(2)=-x", "dx/dt=-x"),
+        ("dx/dt(time)=-x", "dx/dt=-x"),
+        ("dy[2]/dt(12.5)=-y2", "dy[2]/dt=-y2"),
     ] {
         assert_eq!(clean(text), clean(plain), "{text}");
     }
@@ -2319,8 +2328,7 @@ fn a_letter_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
 #[test]
 fn other_text_in_brackets_after_a_derivative_stays_an_error() {
     for text in [
-        "x'(2)=-x",
-        "x'(foo)=-x",
+        "x'(-1)=-x",
         "x'()=-x",
         "x'(t+1)=-x",
         "x'(t,s)=-x",
@@ -2329,7 +2337,7 @@ fn other_text_in_brackets_after_a_derivative_stays_an_error() {
     ] {
         assert_eq!(codes(text), vec![MALFORMED_STATEMENT], "{text}");
     }
-    for text in ["dx/dt(2)=-x", "dx/dt(foo)=-x", "dy[2]/dt(2)=-y2"] {
+    for text in ["dx/dt(t+1)=-x", "dx/dt()=-x", "dy[2]/dt(-1)=-y2"] {
         assert_eq!(codes(text), vec![UNRECOGNIZED_STATEMENT], "{text}");
     }
     // XPPAUT refuses these two as well: it reads `x(t)` as a Volterra equation.

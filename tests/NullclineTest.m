@@ -53,6 +53,20 @@ classdef NullclineTest < matlab.unittest.TestCase
             b = testCase.Margin * G * h * testCase.Err34;
         end
 
+        function n = rays(testCase, app, name, p, tol)
+            % The number of directions in which the nullcline of NAME
+            % leaves the point P.
+            [~, line] = testCase.verts(app, name);
+            V = [line.XData(:) line.YData(:)];
+            d = max(abs(V - p), [], 2);
+            i = find(d <= tol);
+            testCase.assertNotEmpty(i, "no vertex at the crossing");
+            Q = [V(max(i - 1, 1), :); V(min(i + 1, size(V, 1)), :)] - p;
+            Q = Q(max(abs(Q), [], 2) > tol, :);        % drops the breaks too
+            a = atan2(Q(:, 2), Q(:, 1));
+            n = size(uniquetol([cos(a), sin(a)], 0.03, ByRows = true, DataScale = 1), 1);
+        end
+
         function [V, h] = verts(~, app, name)
             % The finite vertices of the nullcline of variable NAME, one
             % row each, and its line.
@@ -583,6 +597,69 @@ classdef NullclineTest < matlab.unittest.TestCase
             testCase.verifyTrue(all(onAxis | onLine));
             testCase.verifyTrue(any(onLine));
             testCase.verifyTrue(any(onAxis), "y = 0 on the window edge is not drawn");
+        end
+
+        function linesThatCrossInsideACellMeetThere(testCase)
+            % x' = x(3 - x - 2y) is 0 on x = 0 and on x = 3 - 2y, which cross
+            % at (0, 1.5); y' = y(2 - x - y) is 0 on y = 0 and on x = 2 - y,
+            % which cross at (2, 0). The functions are quadratic, so the
+            % stencils give the crossing itself up to rounding, and all four
+            % rays that leave it start there. The windows move the crossing
+            % over its cell: near the middle, a side and a corner, where one
+            % edge is cut twice and shows no sign change.
+            for s = [0.003 0.011 0.019 0.027 0.035]
+                lim = [-0.5 - s, 3.15, -0.5 - 0.7 * s, 2.1];
+                app = testCase.open(sprintf("@ xlo=%g, xhi=%g, ylo=%g, yhi=%g", lim) + newline + ...
+                    "x'=x*(3-x-2*y)" + newline + "y'=y*(2-x-y)" + newline + ...
+                    "init x=0.1,y=0.1" + newline + "done" + newline);
+                for c = {"x", [0 1.5]; "y", [2 0]}.'
+                    testCase.verifyEqual(testCase.rays(app, c{1}, c{2}, 1e-9), 4, ...
+                        sprintf("the two lines of %s do not meet at their crossing, s = %g", c{1}, s));
+                end
+            end
+        end
+
+        function linesThatCrossAtASmallAngleMeet(testCase)
+            % (y - 0.013)(y - 0.05 x - 0.013) is 0 on two lines through
+            % (0, 0.013) with an angle of 3 degrees, which stay less than a
+            % cell apart for 19 cells on either side. A curved pair:
+            % (y - x^2)(y - 0.02 - 2 x + x^2) at the crossing with
+            % 2 x^2 - 2 x - 0.02 = 0, x = (1 - sqrt(1.04)) / 2. Both of its
+            % lines pass through nodes, (0, 0) and (0, 0.02), next to it.
+            app = testCase.open(testCase.Win1 + ...
+                "x'=(y-0.013)*(y-0.05*x-0.013)" + newline + "y'=(y-x^2)*(y-0.02-2*x+x^2)" + newline + ...
+                "init x=0.1,y=0.1" + newline + "done" + newline);
+            testCase.verifyEqual(testCase.rays(app, "x", [0 0.013], 1e-9), 4);
+            x = (1 - sqrt(1.04)) / 2;
+            testCase.verifyEqual(testCase.rays(app, "y", [x x^2], 1e-6), 4);
+        end
+
+        function aCrossingThatOnlyTheGridSeesIsLeftOut(testCase)
+            % sin(50 pi x)^2 is 0 at every node (h = 0.02), so the grid shows
+            % the crossing of (x - 0.007)(y - 0.009), while the function is
+            % about 0.08 there. The finer stencil refuses the candidate.
+            app = testCase.open(testCase.Win1 + ...
+                "x'=(x-0.007)*(y-0.009)+0.1*sin(50*pi*x)^2" + newline + "y'=y-0.5" + newline + ...
+                "init x=0.1,y=0.1" + newline + "done" + newline);
+            V = testCase.verts(app, "x");
+            testCase.verifyFalse(any(max(abs(V - [0.007 0.009]), [], 2) <= 1e-3));
+            testCase.verifyNotEmpty(testCase.verts(app, "y"));
+        end
+
+        function linesThatPassEachOtherInsideACellStayApart(testCase)
+            % (x - 0.007)(y - 0.009) = e^2 with e = 0.3 h, h = 0.02: the two
+            % branches of the hyperbola pass through the cell of the
+            % center and never meet. At the saddle point |f| = e^2 and both
+            % curvatures are h^2, so their ratio is 0.09, far above the
+            % limit 1e-3, and no vertex is added.
+            app = testCase.open(testCase.Win1 + ...
+                "x'=(x-0.007)*(y-0.009)-3.6e-5" + newline + "y'=y-0.5" + newline + ...
+                "init x=0.1,y=0.1" + newline + "done" + newline);
+            V = testCase.verts(app, "x");
+            onEdge = min(abs(V / 0.02 - round(V / 0.02)), [], 2) <= 1e-9;
+            testCase.verifyTrue(all(onEdge), "a vertex inside a cell");
+            f = (V(:, 1) - 0.007) .* (V(:, 2) - 0.009) - 3.6e-5;
+            testCase.verifyLessThanOrEqual(max(abs(f)), testCase.bound(1.1, 0.02));
         end
 
         function mapNullclinesAreRefined(testCase)

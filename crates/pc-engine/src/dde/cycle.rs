@@ -25,7 +25,8 @@ use crate::branch::{Options, Point, StopReason};
 use crate::cycle::{
     CROSSED, CYCLE_LABELS, CollocationBasis, NCOL_RANGE, SHRUNK, cycle_branch_scaled, interpolate,
     mean_free_product, nearest_pair_is_complex, new_mesh_floored, nontrivial, pair_product,
-    passed_through_zero, phase_row, shifted_product, switched, try_zeros, zero_amplitude_warning,
+    passed_through_zero, phase_row, shifted_product, switched, try_zeros, vertical_warning,
+    zero_amplitude_warning,
 };
 use crate::ep::rounding_warning;
 use crate::error::EngineError;
@@ -1286,6 +1287,27 @@ fn trivial_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
     }
 }
 
+/// Above this distance of the trivial multiplier from 1, the orbit of a point of an adapted
+/// run, and so its period, may be wrong.
+const ADAPTED_TOL: f64 = 1e-2;
+
+/// Adds one warning for the points of an adapted run that have no multiplier within
+/// [`ADAPTED_TOL`] of 1: there the mesh may have followed the orbit badly.
+fn adapted_warning(warnings: &mut Vec<String>, points: &[DdeCyclePoint]) {
+    let bad = points
+        .iter()
+        .filter(|p| p.trivial_error.is_nan() || p.trivial_error > ADAPTED_TOL)
+        .count();
+    if bad > 0 {
+        warnings.push(format!(
+            "{bad} of {} points of this run with an adapted mesh have no trivial Floquet \
+             multiplier within {ADAPTED_TOL:e} of 1, so the orbit and its period may be wrong \
+             there too; increase NTST, or set MeshAdapt to 0 for a uniform mesh",
+            points.len()
+        ));
+    }
+}
+
 /// Turns the points and specials of a finished run into a [`DdeCycleBranch`].
 fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> DdeCycleBranch {
     // Without Floquet options a point has no multipliers, and no step is checked.
@@ -1372,10 +1394,16 @@ fn continue_cycle_on(
     early.append(&mut branch.warnings);
     branch.warnings = early;
     zero_amplitude_warning(&mut branch, p.modes);
+    vertical_warning(&mut branch, opts.tol_x);
     coarse_history_warning(&mut branch, p.reach, floquet);
     // The last entry of a point of a cycle branch is the period.
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
-    Ok(cycle_branch(branch, dim, count))
+    let mut out = cycle_branch(branch, dim, count);
+    // A run that asked for no multipliers has none to go by.
+    if adapt.is_some() && count > 0 {
+        adapted_warning(&mut out.warnings, &out.points);
+    }
+    Ok(out)
 }
 
 /// The direction for `run_branch` with which its first tangent at `x0`, an orbit next to a
@@ -1597,6 +1625,7 @@ pub fn continue_cycle_switch(
         &mut |_| {},
     )?;
     zero_amplitude_warning(&mut branch, p.modes);
+    vertical_warning(&mut branch, opts.tol_x);
     coarse_history_warning(&mut branch, p.reach, floquet);
     rounding_warning(&mut branch, &setup.params, &[setup.free], &[0], &opts);
     Ok(cycle_branch(branch, dim, count))

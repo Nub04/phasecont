@@ -258,14 +258,14 @@ fn bad_jobs_are_named() {
     let x_nan = [f64::NAN, 1.0];
     let mut j = base();
     j.x0 = &x_nan;
-    assert!(bad(run_err(&j)).contains("x0[0] of member 0"));
+    assert!(bad(run_err(&j)).contains("x0[0] of member 1"));
 
     // 1e300 is finite in f64 and infinite in f32.
     let x_big = [1.0, 1e300];
     let mut j = base();
     j.x0 = &x_big;
     j.precision = Precision::Single;
-    assert!(bad(run_err(&j)).contains("x0[0] of member 1"));
+    assert!(bad(run_err(&j)).contains("x0[0] of member 2"));
     j.precision = Precision::Double;
     assert!(run_cpu(&j, u64::MAX, &NO_CANCEL()).is_ok());
 }
