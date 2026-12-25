@@ -160,6 +160,26 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-tool-open").Visible), "on");
         end
 
+        % ---- Fit pressed again ----
+
+        function fitPressedAgainKeepsTheWindow(testCase)
+            p = phasecont.app.PhasePlane(testCase.model(testCase.Saddle), Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            p.clickAt(0.5, 0.5);
+            p.fitWindow();
+            w = p.Window;
+            testCase.verifyLessThanOrEqual(diff(w(1:2)), 15);
+            testCase.verifyLessThanOrEqual(diff(w(3:4)), 15);
+            p.fitWindow();
+            testCase.verifyEqual(p.Window, w);
+            p.fitWindow();
+            testCase.verifyEqual(p.Window, w);
+            % The window on screen before does not count.
+            p.setWindow([-100 100 -100 100]);
+            p.fitWindow();
+            testCase.verifyEqual(p.Window, w, AbsTol = 1e-9);
+        end
+
         % ---- a 3D file of XPPAUT ----
 
         function aThreeDFileOpensWithItsBox(testCase)

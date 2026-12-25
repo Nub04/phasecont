@@ -125,8 +125,11 @@ classdef PhasePlane < handle
     %
     % Fit. The button sets the window (and the z range) to the runs and
     % equilibria on screen with a margin of 5%. A run that has not settled,
-    % or that stopped early, counts only until it leaves a box ten times the
-    % present window.
+    % or that stopped early, counts only until it leaves a box ten times as
+    % wide as the window the model opens with, widened to the start of every
+    % run, every clicked point and the state that a diagram click marked. The
+    % window on screen does not count, and an equilibrium inside that margin
+    % does not widen the window, so a second press keeps it.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
@@ -2841,22 +2844,27 @@ classdef PhasePlane < handle
 
         % ---- automatic equilibria ----
 
-        function [P, loose] = shownPoints(app)
+        function [P, loose] = shownPoints(app, w, zw)
             % The runs, points and equilibria on screen as rows of the
             % coordinates of the axes; LOOSE marks the rows of runs that
             % have not settled. A run settles when it reached its end and on
             % each axis its extent is at most SettleFactor times the extent
             % without its last quarter (by time). Such a run counts in full.
             % Any other one counts only until it leaves a box ten times as
-            % wide as the present window.
+            % wide as the window W and z range ZW. Without them they are those
+            % on screen, and the equilibria of the search are rows too; with
+            % them (Fit) those are left out (foundRows).
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
             end
             d = numel(idx);
-            w = app.Window;
-            center = [mean(w(1:2)) mean(w(3:4)) mean(app.ZWindow)];
-            sides = [w(2) - w(1), w(4) - w(3), diff(app.ZWindow)];
+            if nargin < 2
+                w = app.Window;
+                zw = app.ZWindow;
+            end
+            center = [mean(w(1:2)) mean(w(3:4)) mean(zw)];
+            sides = [w(2) - w(1), w(4) - w(3), diff(zw)];
             P = zeros(0, d);
             loose = false(0, 1);
             states = cell(1, 0);
@@ -2876,20 +2884,40 @@ classdef PhasePlane < handle
                     loose = [loose; repmat(~settled, size(Q, 1), 1)]; %#ok<AGROW>
                 end
             end
-            for pt = app.AutoEquilibria
-                states{end+1} = pt.U; %#ok<AGROW>
+            if nargin < 2
+                for pt = app.AutoEquilibria
+                    states{end+1} = pt.U; %#ok<AGROW>
+                end
             end
             for k = 1:numel(states)
                 Q = app.toDisplay(states{k}(idx).');
                 P = [P; Q(:, 1:d)]; %#ok<AGROW>
             end
-            for s = app.AutoSingular
+            for s = app.AutoSingular(1:end * (nargin < 2))
                 P = [P; s.Display(1:d)]; %#ok<AGROW>
             end
             loose(end+1:size(P, 1), 1) = false;
             keep = all(isfinite(P), 2);
             P = P(keep, :);
             loose = loose(keep);
+        end
+
+        function E = foundRows(app, d)
+            % The equilibria that the search found, one row each, in the
+            % first D coordinates of the axes.
+            E = zeros(0, d);
+            idx = app.plottedIndices();
+            if app.oneAxis()
+                idx = app.XIndex;
+            end
+            for pt = app.AutoEquilibria
+                Q = app.toDisplay(pt.U(idx).');
+                E = [E; Q(:, 1:d)]; %#ok<AGROW>
+            end
+            for s = app.AutoSingular
+                E = [E; s.Display(1:d)]; %#ok<AGROW>
+            end
+            E = E(all(isfinite(E), 2), :);
         end
 
         function w = openingWindow(app, P, loose)
@@ -6653,12 +6681,46 @@ classdef PhasePlane < handle
             % to the runs and equilibria on screen, and the data and curve of
             % the Fit tab, with a margin of 5% (the button Fit). A run that has
             % not settled counts only until it leaves a box ten times as wide
-            % as the present window (shownPoints).
+            % as the one of fitBox, and an equilibrium inside the margin of the
+            % rest does not widen the window, so a second press keeps it.
             if app.View == "delay"
                 app.setStatus(app.DelayViewText);
                 return
             end
-            P = app.shownPoints();
+            [w, zw] = app.fittedWindow();
+            if isempty(w)
+                if any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
+                    app.setStatus("No part of a run can be drawn. Press Clear, then start a run.");
+                else
+                    app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
+                end
+                return
+            end
+            app.setStatus("The window is fitted to the runs and equilibria.");
+            % A wider window can show equilibria that the old one did not
+            % have: the fit is made again until the window stays.
+            for k = 1:3
+                if sameRanges(w, app.Window) && sameRanges(zw, app.ZWindow)
+                    break
+                end
+                app.ZWindow = zw;
+                app.setWindow(w);
+                if ~isvalid(app)
+                    return
+                end
+                [w, zw] = app.fittedWindow();
+                if isempty(w)
+                    break
+                end
+            end
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
+        end
+
+        function [w, zw] = fittedWindow(app)
+            % The window and z range that fitWindow sets; W is empty when
+            % there is nothing to fit.
+            [box, zbox] = app.fitBox();
+            P = app.shownPoints(box, zbox);
             % The state that a diagram click marked, and its cycle. The
             % opening window does not count them (shownPoints).
             if ~isempty(app.Moved)
@@ -6675,12 +6737,23 @@ classdef PhasePlane < handle
                 Q = Q(:, 1:size(P, 2));
                 P = [P; Q(all(isfinite(Q), 2), :)]; %#ok<AGROW>
             end
-            if isempty(P)
-                if any(cellfun(@(c) isa(c, "phasecont.Trajectory"), app.Items))
-                    app.setStatus("No part of a run is near this window. Widen the window, then press Fit.");
-                else
-                    app.setStatus("Nothing to fit yet. Click in the plot or press Run first.");
+            % An equilibrium of the search inside the margin of the runs and
+            % points is in sight already and does not widen the window. The
+            % search finds others in every window: counting those would move
+            % the window on the next press.
+            E = app.foundRows(size(P, 2));
+            if ~isempty(P)
+                out = false(size(E, 1), 1);
+                for k = 1:size(P, 2)
+                    r = paddedRange(P(:, k));
+                    out = out | E(:, k) < r(1) | E(:, k) > r(2);
                 end
+                E = E(out, :);
+            end
+            P = [P; E];
+            zw = app.ZWindow;
+            w = [];
+            if isempty(P)
                 return
             end
             switch app.View
@@ -6693,12 +6766,52 @@ classdef PhasePlane < handle
                 otherwise
                     w = [paddedRange(P(:, 1)) paddedRange(P(:, 2))];
                     if size(P, 2) == 3
-                        app.ZWindow = paddedRange(P(:, 3));
+                        zw = paddedRange(P(:, 3));
                     end
             end
-            app.setStatus("The window is fitted to the runs and equilibria.");
-            app.setWindow(w);
-            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
+        end
+
+        function [w, zw] = fitBox(app)
+            % The box by which Fit cuts a run that has not settled: the
+            % window the model opens with, widened to the start of every run,
+            % every clicked point and the state a diagram click marked. It
+            % does not depend on the window on screen.
+            w = app.defaultWindow(app.XIndex, app.YIndex);
+            zw = app.ZWindow;
+            if app.ZIndex > 0
+                if app.Coordinates == "spherical"
+                    zw = w(1:2);
+                else
+                    zw = app.defaultZWindow(app.ZIndex);
+                end
+            end
+            S = zeros(0, numel(app.Model.Variables));
+            for k = 1:numel(app.Items)
+                it = app.Items{k};
+                if isa(it, "phasecont.Trajectory")
+                    S(end+1, :) = it.X(1, :); %#ok<AGROW>
+                elseif isa(it, "phasecont.Point")
+                    S(end+1, :) = it.U(:).'; %#ok<AGROW>
+                end
+            end
+            if ~isempty(app.Moved)
+                S = [S; app.Moved.U(:).'];
+            end
+            if isempty(S)
+                return
+            end
+            Q = app.axisRows(S);
+            Q = Q(all(isfinite(Q), 2), :);
+            for k = 1:size(Q, 2)
+                side = 2 * k + [-1 0];
+                box = [w, zw];
+                r = [min([box(side(1)); Q(:, k)]), max([box(side(2)); Q(:, k)])];
+                if k == 3
+                    zw = r;
+                else
+                    w(side) = r;
+                end
+            end
         end
 
         function g = stripGrid(app)
@@ -8310,6 +8423,11 @@ if min(data) <= w(1) + tol || max(data) >= w(2) - tol
     p = paddedRange(data);
     r = [min(w(1), max(p(1), limit(1))), max(w(2), min(p(2), limit(2)))];
 end
+end
+
+function tf = sameRanges(a, b)
+% True when the ranges A, [lo hi] pairs, are those of B to rounding.
+tf = all(abs(a - b) <= 1e-9 * repelem(b(2:2:end) - b(1:2:end), 2));
 end
 
 function tf = threeDAxes(o)
