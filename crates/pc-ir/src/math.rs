@@ -295,6 +295,7 @@ pub fn table_ok(data: &[f64]) -> bool {
 }
 
 /// Number of points of a table block, or `None` when the header is not valid.
+#[inline]
 fn table_npts(data: &[f64]) -> Option<usize> {
     let n = *data.first()?;
     if !(n.is_finite() && (2.0..=2147483647.0).contains(&n)) {
@@ -308,10 +309,10 @@ fn table_npts(data: &[f64]) -> Option<usize> {
     }
 }
 
-/// The quotient `(x - lo) / dx` of a lookup is multiplied by this before its floor is taken.
-/// It has been rounded four times (`x - lo`, `hi - lo`, `dx` and the division), so at or above
-/// a node it is below the node's number by less than 3 epsilon of it; the product is not.
-const NODE_UP: f64 = 1.0 + 4.0 * f64::EPSILON;
+/// A quotient `(x - lo) / dx` within this factor of the next whole number is compared with
+/// that node exactly. It has been rounded four times (`x - lo`, `hi - lo`, `dx` and the
+/// division), so at or above a node it is below the node's number by less than 3 epsilon of it.
+const NEAR_NODE: f64 = 1.0 - 4.0 * f64::EPSILON;
 
 /// The smallest product, 2^-969, whose rounding error is certainly a double, and the largest,
 /// 2^1020, for which the sum of three products cannot overflow.
@@ -359,6 +360,18 @@ fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
         .is_none_or(|e| *e > 0.0)
 }
 
+/// The segment of an `x` whose quotient lies just under the number of node `i + 1`, or above
+/// it at the last node: `i + 1` where `x` is at or above that node, else `i`.
+#[cold]
+#[inline(never)]
+fn at_next_node(data: &[f64], x: f64, i: usize) -> usize {
+    let next = i.saturating_add(1);
+    match (data.get(1), data.get(2), table_npts(data)) {
+        (Some(&lo), Some(&hi), Some(npts)) if hi > lo && reaches(x, lo, hi, npts, next) => next,
+        _ => i,
+    }
+}
+
 /// Segment index, node position, step and the two end values for `x`.
 #[inline]
 fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
@@ -370,16 +383,16 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
         return None;
     }
     let t = (x - lo) / dx;
-    // At or above a node `t` can have been rounded to just below the node's number, so the
-    // floor is taken of a slightly larger value: it is the node's number there too. A NaN `t`
-    // stays NaN and becomes segment 0.
-    let up = libm::floor(t * NODE_UP).clamp(0.0, npts.saturating_sub(2) as f64);
-    let mut i = up as usize;
-    // `t` is below the number only next to a node (or below the table, where `up` is 0). Only
-    // there is `x` compared with the node without rounding: a node takes the segment to its
-    // right (docs/language.md), an `x` under it the one to its left.
-    if t < up && up > 0.0 && !(hi > lo && reaches(x, lo, hi, npts, i)) {
-        i = i.saturating_sub(1);
+    let raw = libm::floor(t);
+    let mut i = if raw.is_nan() {
+        0
+    } else {
+        raw.clamp(0.0, npts.saturating_sub(2) as f64) as usize
+    };
+    // A node takes the segment to its right (docs/language.md), but `t` can be rounded to just
+    // below the node's number. Only there is `x` compared with the node without rounding.
+    if t >= (i as f64 + 1.0) * NEAR_NODE && i < npts.saturating_sub(2) {
+        i = at_next_node(data, x, i);
     }
     let xi = lo + i as f64 * dx;
     let y0 = *data.get(3usize.saturating_add(i))?;
