@@ -220,7 +220,7 @@ const UNIT_ROUNDING: f64 = 1.0 / (1_u32 << 26) as f64;
 /// fold it passes 1. The farthest such values met at a fold that is one were 2e-9 and 3e-8
 /// (FitzHugh-Nagumo in fast time on 40 intervals); on a van der Pol canard without a fold
 /// three of four false points are beyond 1e13.
-const FAR: f64 = 1e13;
+pub(super) const FAR: f64 = 1e13;
 
 /// -1 where the multiplier besides the trivial one of a planar cycle is more than the factor
 /// `far` below 1, 1 where it is more than `far` above 1, else 0.

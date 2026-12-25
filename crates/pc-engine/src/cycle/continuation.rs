@@ -11,7 +11,7 @@
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
 use super::flat_fold::{
-    add_flat_folds, check_fold_coefficients, locate_flat_folds, vertical_fold_warnings,
+    add_flat_folds, check_fold_coefficients, false_turn, locate_flat_folds, vertical_fold_warnings,
     vertical_warning,
 };
 use super::mesh;
@@ -238,7 +238,7 @@ pub fn continue_cycle(
         check_fold_coefficients(&mut branch);
     }
     add_flat_folds(&mut branch, flat);
-    if far_dropped {
+    if far_dropped && false_turn(&branch) {
         branch.warnings.push(
             "no LPC point is placed where the multiplier that passes 1 at a fold of cycles stays \
              below 1e-13, or above 1e13, on both sides: such a sign change of the fold test \

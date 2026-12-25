@@ -53,6 +53,38 @@ fn a_canard_without_a_fold_gets_no_lpc() {
     assert_eq!(said.count(), 1, "{:?}", b.warnings);
 }
 
+/// Next to a homoclinic orbit the parameter stands still and changes its direction by
+/// rounding, up to 3e-8 here, while the period grows. The mesh is fine enough and there is no
+/// fold, so there is nothing to say.
+#[test]
+fn a_parameter_that_stands_still_beside_a_homoclinic_orbit_gets_no_fold_warning() {
+    let src = "par b=0.5, mu=1\nx'=y\ny'=-mu+x^2+(b+x)*y\ndone\n";
+    let start = HopfStart {
+        free: 0,
+        params: vec![1.0, 1.0],
+        u0: vec![-1.0, 0.0],
+        ntst: 30,
+        ncol: 4,
+    };
+    let b = run(src, start, (0.0, 2.0), 0.5, 400);
+    let alphas: Vec<f64> = b.points.iter().map(|p| p.alpha).collect();
+    let back = alphas
+        .windows(3)
+        .filter(|w| (w[1] - w[0]) * (w[2] - w[1]) < 0.0);
+    assert!(
+        back.count() > 0,
+        "the parameter never changes its direction"
+    );
+    assert!(b.specials.iter().all(|s| s.label != "LPC"));
+    assert!(
+        b.warnings
+            .iter()
+            .all(|w| !w.contains("no LPC point is placed")),
+        "{:?}",
+        b.warnings
+    );
+}
+
 /// The fold of the FitzHugh-Nagumo canard in its usual time on 20 intervals: the multiplier
 /// is 0.32 and 0.20 at the two ends of the step, too near 1 to drop the point. It stays,
 /// and the warning says that it may be false.

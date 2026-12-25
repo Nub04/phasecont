@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::codim2::nontrivial;
 use super::continuation::{Scaled, unscale_point};
 use super::interpolate;
-use super::problem::{CycleProblem, PLANAR_TOL, far_side};
+use super::problem::{CycleProblem, FAR, PLANAR_TOL, far_side};
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint};
 use crate::palc::{Corrected, correct, tangent_or_kernel};
 use crate::problem::Problem;
@@ -207,6 +207,49 @@ pub(super) fn check_fold_coefficients(branch: &mut Branch) {
             fold.point.alpha
         ));
     }
+}
+
+/// The smallest turn of [`false_turn`], as a part of the range of the parameter on the branch.
+/// Beside a homoclinic orbit the parameter went back by up to 4e-6 of it (eight runs of four
+/// models), and on a van der Pol canard whose mesh is too coarse by 0.1 and more.
+const TURN_PART: f64 = 1e-3;
+
+/// Whether the parameter turns back where the multiplier that is not 1 is too far from 1 for
+/// a fold (see `FAR`). The mesh is too coarse there. Beside a homoclinic orbit the parameter
+/// stands still to rounding and also changes its direction, which says nothing of the mesh.
+pub(super) fn false_turn(branch: &Branch) -> bool {
+    let points = &branch.points;
+    let Some(first) = points.first().map(|p| p.alpha) else {
+        return false;
+    };
+    let (low, high) = points
+        .iter()
+        .fold((first, first), |(l, h), p| (l.min(p.alpha), h.max(p.alpha)));
+    let least = TURN_PART * (high - low);
+    let far = |k: usize| far_side(&points[k].eigenvalues, FAR) != 0;
+    // The last lowest and highest point since the last turn, and the direction there: 1 up,
+    // -1 down, 0 before the parameter has moved by `least`.
+    let (mut bottom, mut top, mut way) = (0, 0, 0_i8);
+    for (k, p) in points.iter().enumerate() {
+        if p.alpha <= points[bottom].alpha {
+            bottom = k;
+        }
+        if p.alpha >= points[top].alpha {
+            top = k;
+        }
+        if way >= 0 && points[top].alpha - p.alpha > least {
+            if way > 0 && far(top) {
+                return true;
+            }
+            (way, bottom) = (-1, k);
+        } else if way <= 0 && p.alpha - points[bottom].alpha > least {
+            if way < 0 && far(bottom) {
+                return true;
+            }
+            (way, top) = (1, k);
+        }
+    }
+    false
 }
 
 /// Where the parameter does not change along a branch of cycles, to the tolerance of the
