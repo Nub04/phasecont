@@ -695,10 +695,26 @@ fn a_blank_in_front_of_the_index_letter_warns() {
         without(&repaired, UPPER_CASE_INDEX);
         assert_eq!(values(&repaired), values(&src), "{src:?}");
     }
-    // Both faults give one warning, which names both.
+    // XPPAUT 8.5.2 skips the blanks of the value on a range line with `(0)=`, so those read as
+    // the index there (measured 2026-12-25). An upper-case `J` still reads as 0.
+    for line in ["[ j]", "[\tj]", "[ j+1]", "[ j ]"] {
+        without(
+            &format!("x[1..3]'=0\nx[1..3](0)={line}\ndone\n"),
+            UPPER_CASE_INDEX,
+        );
+    }
+    let upper = one("x[1..3]'=0\nx[1..3](0)=[ J]\ndone\n", UPPER_CASE_INDEX);
+    assert!(upper.message.contains("upper case"), "{}", upper.message);
+    // In a block the same line reads as 0, and so does an `init` line.
+    for src in [
+        "%[1..3]\nx[j]'=0\nx[j](0)=[ j]\n%\n",
+        "%[1..3]\nx[j]'=0\ninit x[j]=[ j]\n%\n",
+    ] {
+        one(&format!("{src}done\n"), UPPER_CASE_INDEX);
+    }
+    // Both faults give one warning, which names the `J`: that alone reads as 0 on every line.
     let both = one("x[1..3]'=[ J]\ndone\n", UPPER_CASE_INDEX);
     assert!(both.message.contains("upper case"), "{}", both.message);
-    assert!(both.message.contains("blank"), "{}", both.message);
     // XPPAUT reads each of these as written.
     for src in [
         "x[1..3]'=[j ]\n",

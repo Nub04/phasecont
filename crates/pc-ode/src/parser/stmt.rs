@@ -24,7 +24,7 @@ use crate::lexer::{
     name_key, number_value,
 };
 use crate::options::is_known_option;
-use crate::parser::expr::{UNSUPPORTED_INDEX, clip};
+use crate::parser::expr::{UNSUPPORTED_INDEX, UPPER_CASE_INDEX, clip};
 use crate::parser::{ExprCursor, parse_expr, parse_index, parse_name};
 use crate::span::{FileId, Span};
 
@@ -2572,6 +2572,7 @@ impl StmtParser<'_> {
             // An array line such as `x[1..3](0)=+2` gives 2 in XPPAUT. A plain
             // `x(0)=+2` is read there as a formula and `x` starts at 0.
             let array = matches!(name.index.as_deref(), Some(Index::Range { .. }));
+            let before = self.diags.len();
             let value = if !array
                 && *self.kind(0) == TokenKind::Plus
                 && *self.kind(1) == TokenKind::Num
@@ -2582,6 +2583,16 @@ impl StmtParser<'_> {
             } else {
                 self.list_value(true, array, None)
             };
+            // XPPAUT 8.5.2 skips the blanks of this value on a range line, so there `[ j]` is
+            // the index; only an upper-case `J` still reads as 0.
+            if array
+                && let Value::Index(index) = &value
+                && !self.src(index.span()).contains('J')
+            {
+                let added = self.diags.split_off(before);
+                let kept = added.into_iter().filter(|d| d.code != UPPER_CASE_INDEX);
+                self.diags.extend(kept);
+            }
             let kind = StmtKind::InitValue {
                 name,
                 value: Box::new(value),

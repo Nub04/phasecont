@@ -1463,11 +1463,11 @@ impl Parser<'_, '_> {
         // Blanks and nothing else: XPPAUT crashes on a line that goes on there.
         let gap = self.src(Span::new(form.file, form.start() + 1, j.start()));
         let blank = !gap.is_empty() && gap.bytes().all(|b| matches!(b, b' ' | b'\t' | 0x0b | 0x0c));
+        // With both faults the `J` is named: it alone reads as 0 on every line.
         let cause = match (upper, blank) {
             (false, false) => return,
-            (true, false) => "the `J` is upper case",
+            (true, _) => "the `J` is upper case",
             (false, true) => "a blank follows the `[`",
-            (true, true) => "a blank follows the `[` and the `J` is upper case",
         };
         let advice = match (upper, blank) {
             (false, _) => "Remove the blank",
