@@ -302,7 +302,7 @@ classdef CycleCurveTest < matlab.unittest.TestCase
                 Data = data, Model = m);
             testCase.verifyError(@() phasecont.continuation(m, short, ...
                 Type = "LPC", Free = free), start);
-            other = testCase.model(testCase.Bautin);
+            other = testCase.model(replace(testCase.Bautin, "1+g", "1+2*g"));
             testCase.verifyError(@() phasecont.continuation(other, lpc, ...
                 Type = "LPC", Free = free), start);
         end
