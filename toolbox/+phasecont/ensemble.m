@@ -142,6 +142,9 @@ arguments
     options.MaxS {mustBeScalarOrEmpty} = []
     options.MaxSt {mustBeScalarOrEmpty} = []
     options.MaxSte {mustBeScalarOrEmpty} = []
+    options.M {mustBeScalarOrEmpty} = []
+    options.Ma {mustBeScalarOrEmpty} = []
+    options.Max {mustBeScalarOrEmpty} = []
     options.Bounds (1,1) = Inf
     options.FastMath (1,1) logical = false
     options.StackLayout (1,1) string = "auto"
