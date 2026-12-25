@@ -214,6 +214,23 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "switch at BP1 was dropped");
         end
 
+        % ---- a BP of a loaded branch ----
+
+        function aBranchPointOfALoadedBranchIsNoSeed(testCase)
+            st = testCase.crossing();
+            file = string(fullfile(testCase.applyFixture( ...
+                matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "b.pcsession.json"));
+            st.saveSession(file);
+            st2 = testCase.open(testCase.Cross);
+            st2.openSession(file);
+            r = st2.Runner;
+            r.pickSpecial(1, testCase.special(st2, 1, "BP"));
+            testCase.verifyEmpty(r.Seed);
+            testCase.verifyFalse(contains(st2.Status, "seed of the next run"), st2.Status);
+            testCase.verifySubstring(st2.Status, "from a point before the BP");
+            testCase.verifyEmpty(findobj(st2.Figure, "Tag", "pc-diagram-seed"), "no ring");
+        end
+
         % ---- Copy as script ----
 
         function theScriptOfAPeriodPointKeepsIterate(testCase)

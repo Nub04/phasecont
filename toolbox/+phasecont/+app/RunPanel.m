@@ -3302,6 +3302,18 @@ classdef RunPanel < handle
                 if label == "BPC"
                     msg = msg + " Add SwitchDirection = 1 or -1 to More.";
                 end
+            elseif special && any(label == ["BP" "BPC"]) && ~isempty(types)
+                % A branch of a session file has no stored run to repeat,
+                % and a branch point is no start: no seed.
+                obj.SeedAt = double.empty(1, 0);
+                obj.SeedP = double.empty(1, 0);
+                note = obj.seedChanged();
+                msg = msg + " " + label + " point: a session file does not keep how this " ...
+                    + "branch was run, so no switch can start here. Run it again from a " ...
+                    + "point before the " + label + ", then click the new " + label + ".";
+                if note ~= ""
+                    msg = msg + " " + note;
+                end
             elseif isempty(types)
                 note = "";
                 if special
