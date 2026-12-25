@@ -315,14 +315,15 @@ classdef FitPanel < handle
             elseif isfile(text)
                 [~, ~, ext] = fileparts(text);
                 if lower(ext) == ".mat"
-                    S = phasecont.app.FitPanel.loadData(text);
-                    names = string(fieldnames(S));
-                    isNum = cellfun(@(n) isnumeric(S.(n)) || istable(S.(n)), cellstr(names));
-                    if nnz(isNum) ~= 1
+                    [S, why] = phasecont.app.FitPanel.loadData(text);
+                    names = fieldnames(S);
+                    if isempty(names) && why ~= ""
+                        phasecont.internal.displayError("phasecont:app:badOption", "%s", why);
+                    elseif numel(names) ~= 1
                         error("phasecont:app:badOption", ...
-                            "A .mat data file must hold exactly one numeric variable or table.");
+                            "A .mat data file must hold exactly one numeric variable.");
                     end
-                    D = S.(names(isNum));
+                    D = S.(names{1});
                 else
                     D = readmatrix(text);
                     % A file with decimal commas is refused only when it was not read
@@ -361,31 +362,40 @@ classdef FitPanel < handle
             Y = D(:, 2:end);
         end
 
-        function S = loadData(file)
-            % MATLAB runs code of a .mat file when it loads a variable of it.
-            % A version 7.3 file tells the class of a variable without loading
-            % it, so of such a file only numbers and tables are loaded.
-            head = '';
-            fid = fopen(file, "r");
-            if fid >= 0
-                head = fread(fid, [1 19], "*char");
-                fclose(fid);
-            end
-            if ~strcmp(head, 'MATLAB 7.3 MAT-file')
-                S = load(file);
-                return
-            end
-            data = ["double" "single" "int8" "uint8" "int16" "uint16" ...
-                "int32" "uint32" "int64" "uint64" "table"];
-            names = string(who("-file", file));
-            % load reads a name with * as a pattern and one with - as an
-            % option. MATLAB gives no variable such a name.
-            wanted = arrayfun(@(n) isvarname(n) && any(data == ...
-                string(h5readatt(file, "/" + n, "MATLAB_class"))), names);
-            keep = cellstr(names(logical(wanted)));
-            S = struct();
-            if ~isempty(keep)
-                S = load(file, keep{:});
+        function [S, why] = loadData(file)
+            % MATLAB runs code of a .mat file when it loads some kinds of
+            % variables, so of a file only its plain real numbers are
+            % loaded (phasecont.internal.matNumbers). WHY says what to do
+            % about a table, an object or a figure of the file, and is ""
+            % when there is none.
+            [S, other] = phasecont.internal.matNumbers(file);
+            why = "";
+            for kind = ["table" "sparse" "complex" "object"]
+                for k = 1:numel(other)
+                    n = other(k).Name;
+                    class = other(k).Class;
+                    if class == "string"   % text, which is no data
+                        continue
+                    elseif kind == "table" && class == "table"
+                        why = n + " is a table. Save its numbers: " + n ...
+                            + " = table2array(" + n + "); save data.mat " + n;
+                    elseif other(k).Kind ~= kind
+                        continue
+                    elseif kind == "sparse"
+                        why = n + " is a sparse matrix. Save its full numbers: " + n ...
+                            + " = full(" + n + "); save data.mat " + n;
+                    elseif kind == "complex"
+                        why = "The data must be a real matrix with the times in column 1 " ...
+                            + "and one column per observed variable.";
+                    elseif class == "matlab.ui.Figure"
+                        why = n + " is a figure. Save the numbers that it shows as a matrix " ...
+                            + "with the times in column 1 and one column per observed variable.";
+                    else
+                        why = n + " is an object of the class " + class + ". Save its numbers " ...
+                            + "as a matrix with the times in column 1 and one column per observed variable.";
+                    end
+                    return
+                end
             end
         end
     end
