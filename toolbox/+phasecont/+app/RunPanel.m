@@ -135,6 +135,12 @@ classdef RunPanel < handle
         Studio
     end
 
+    properties (Access = private, Transient)
+        % What drawAll drew the branches from, for redrawSeed; [] while it
+        % draws.
+        DrawnAs = []
+    end
+
     properties (SetAccess = private)
         Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % The point the next run starts from, or empty.
@@ -327,7 +333,7 @@ classdef RunPanel < handle
             obj.Origin = "";
             obj.offerTypes(phasecont.app.RunPanel.typesFor(obj.Model, "", pt.Label));
             obj.showSeed();
-            obj.drawAll();
+            obj.redrawSeed();
         end
 
         function setState(obj, x)
@@ -1606,7 +1612,7 @@ classdef RunPanel < handle
             obj.SeedP = double.empty(1, 0);
             obj.offerTypes([]);
             obj.showSeed();
-            obj.drawAll();
+            obj.redrawSeed();
         end
 
         function offerTypes(obj, types)
@@ -2847,6 +2853,7 @@ classdef RunPanel < handle
                 return
             end
             ax = obj.Ui.Axes;
+            obj.DrawnAs = [];
             delete(findobj(ax, "-regexp", "Tag", "^pc-diagram-"));
             obj.Drawn = obj.Drawn([]);
             ax.ColorOrderIndex = 1;
@@ -2874,11 +2881,60 @@ classdef RunPanel < handle
                 ylabel(ax, obj.yLabel(cyc), Interpreter = "none");
                 obj.padLimits();
                 obj.keepLimits(kept);
+                % The size that the labels are placed for.
+                as = obj.drawnAs();
                 obj.placeLabels();
             else
                 ax.XLimMode = "auto";
                 ax.YLimMode = "auto";
+                as = obj.drawnAs();
             end
+            obj.DrawnAs = as;
+            obj.markNow();
+            obj.showKey();
+        end
+
+        function as = drawnAs(obj)
+            % What drawAll draws the branches from, besides their rows: the
+            % view, the axes (limits, size in pixels, colors), the branches
+            % by identity and the seed that the labels keep clear of.
+            ax = obj.Ui.Axes;
+            [sx, sy] = obj.pixelScale();
+            as = struct("View", obj.View, "Free", obj.DiagramFree, "YAxis", obj.YAxis, ...
+                "Limits", [ax.XLim ax.YLim], "Scale", [sx sy], "Ink", ax.XColor, ...
+                "Face", {ax.Color}, "SeedAt", obj.SeedAt, "Branches", {obj.Branches});
+        end
+
+        function redrawSeed(obj, kept)
+            % The redraw after a change of the seed: drawAll(KEPT), or only
+            % the line at the present value and the key when drawAll would
+            % draw what is there. That is so when nothing the branches are
+            % drawn from changed, the seed had no ring and gets none, and
+            % the limits would stay.
+            if nargin < 2
+                kept = [];
+            end
+            if isempty(obj.Ui) || ~isfield(obj.Ui, "Axes") || ~isgraphics(obj.Ui.Axes)
+                return
+            end
+            ax = obj.Ui.Axes;
+            was = obj.DrawnAs;
+            same = ~isempty(was) && obj.View == "branches" && isempty(obj.SeedAt) ...
+                && isempty(was.SeedAt) && sameDrawing(was, obj.drawnAs()) ...
+                && isempty(findobj(ax, "Tag", "pc-diagram-live"));
+            if same
+                if isempty(kept)
+                    % A redraw without KEPT takes a zoom of the user back.
+                    same = isempty(obj.userLimits());
+                else
+                    same = isequal(kept, [ax.XLim ax.YLim]);
+                end
+            end
+            if ~same
+                obj.drawAll(kept);
+                return
+            end
+            ax.ColorOrderIndex = 1;
             obj.markNow();
             obj.showKey();
         end
@@ -3564,7 +3620,7 @@ classdef RunPanel < handle
                 % The new start belongs to the values the plane has now.
                 obj.noteParams();
             end
-            obj.drawAll(zoomed);
+            obj.redrawSeed(zoomed);
             obj.Studio.show("Run");
             % The line of the window replaced the plane's own note.
             if removed == 1
@@ -3825,6 +3881,15 @@ switch type
     otherwise
         style = ":";
 end
+end
+
+function tf = sameDrawing(a, b)
+% True when two drawnAs structs are of one picture: the same values, and
+% the same branch objects (compared by identity, not by their rows).
+p = a.Branches;
+q = b.Branches;
+tf = numel(p) == numel(q) && all(cellfun(@(u, v) isvalid(u) && u == v, p, q)) ...
+    && isequal(rmfield(a, "Branches"), rmfield(b, "Branches"));
 end
 
 function releaseOn(panel)
