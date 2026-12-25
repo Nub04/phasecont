@@ -934,6 +934,35 @@ fn solve_special(
     Ok(Some((refined, off)))
 }
 
+/// An equation at a refined branch point that is above this many units of rounding of
+/// `1 + sum_j |dF_i/dx_j| (1 + |x_j|)`, over the states and the parameter, does not prove the
+/// point, although it is within `tol_f`.
+const LOOSE_ULPS: f64 = 1024.0;
+
+/// The largest such equation at `(u, alpha)`; `None` where every one is at rounding.
+fn loose_residual(
+    model: &mut dyn ModelEval,
+    params: &[f64],
+    free: usize,
+    (u, alpha): (&[f64], f64),
+) -> Result<Option<f64>, EngineError> {
+    let n = model.n();
+    let mut ctx = Ctx::new(model, params, free)?;
+    ctx.set_alpha(alpha);
+    let f = ctx.f(u)?;
+    let jac = ctx.f_x(u)?;
+    let mut worst = 0.0_f64;
+    for (i, v) in f.iter().enumerate() {
+        let row = jac.iter().skip(i).step_by(n);
+        let x = u.iter().chain(std::iter::once(&alpha));
+        let terms: f64 = row.zip(x).map(|(a, x)| a.abs() * (1.0 + x.abs())).sum();
+        if v.abs() > LOOSE_ULPS * f64::EPSILON * (1.0 + terms) {
+            worst = worst.max(v.abs());
+        }
+    }
+    Ok((worst > 0.0).then_some(worst))
+}
+
 /// How small the parameter part of the unit tangent of the followed branch at a branch
 /// point must be, against the larger LP test at the two ends of the step, for the branch to
 /// turn there.
@@ -1117,6 +1146,19 @@ fn refine_each(
                 sp.extras.omega = r.omega;
                 sp.extras.refined = true;
                 branch.warnings.retain(|w| *w != stale);
+                if sp.label == "BP"
+                    && let Ok(Some(by)) =
+                        loose_residual(model, params, free, (&sp.point.u, sp.point.alpha))
+                {
+                    let finer = 10f64.powi(by.log10().round() as i32 - 1);
+                    branch.warnings.push(format!(
+                        "the equations at the BP near point {} are off by {by:.1e}, within tol_f = \
+                         {:e} but far above rounding, so a small term may have broken the branch \
+                         point apart and the run may have changed branch there; run again with \
+                         tol_f = {finer:e}",
+                        sp.index, opts.tol_f
+                    ));
+                }
                 // LP and H also get their normal form coefficient at the refined point.
                 let sp = &branch.specials[k];
                 match special_coefficient(model, params, free, sp) {
