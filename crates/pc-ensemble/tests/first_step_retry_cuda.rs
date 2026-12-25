@@ -9,6 +9,7 @@ use pc_engine::{Branch, IvpOptions, IvpSetup, StopReason, integrate};
 use pc_ensemble::device::{Backend, find_device};
 use pc_ensemble::run::run_on;
 use pc_ensemble::{Job, Method, Params, Precision, Status};
+use pc_ir::EntryKind;
 
 /// The solution is `x = 1 + t` up to `t = 0.004`; the trial point `x = 1.01` overflows.
 const EDGE: &str = "x'=1+exp(1000000*(x-1.005))\ndone\n";
@@ -149,18 +150,58 @@ fn a_trial_point_that_never_gets_finite_stops_the_member() {
 }
 
 /// A trial point with an infinity and a NaN is not repeated: the NaN hides the infinity, and
-/// such a member runs on the step of the first derivative, as before.
+/// such a member starts with the step of the first derivative, as before. `simulate` repeats
+/// such a point, so its first step is another one.
 #[test]
 fn a_trial_point_with_a_nan_keeps_the_step_it_had() {
-    let src = "x'=1+exp(1000000*(x-1.005))\ny'=sqrt(1.006-x)\ndone\n";
+    // A circle of radius 1 at speed 10. Outside radius^2 = 1.0001, z' is NaN and w' infinite.
+    let src = "x'=10*v\nv'=-10*x\nz'=0.001*sqrt(1.0001-x*x-v*v)\nw'=exp(100000000*(x*x+v*v-1.0001))\ndone\n";
+    let x0 = [0.6, 0.8, 1.0, 1.0];
+    let (rtol, atol) = (1e-10, 1e-12);
+
+    // The starting step of Hairer, Nørsett and Wanner, by hand.
+    let mut model = engine_model(src);
+    let mut f0 = [0.0; 4];
+    model
+        .eval(&EntryKind::F, &x0, &[0.0], &[], &mut f0)
+        .expect("f0");
+    let norm = |v: &[f64]| {
+        v.iter()
+            .zip(&x0)
+            .map(|(v, x)| (v / (atol + rtol * x.abs())).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let h0 = 0.01 * norm(&x0) / norm(&f0);
+    let trial: Vec<f64> = x0.iter().zip(f0).map(|(x, f)| x + h0 * f).collect();
+    let mut f1 = [0.0; 4];
+    assert!(
+        model
+            .eval(&EntryKind::F, &trial, &[h0], &[], &mut f1)
+            .is_err()
+    );
+    assert!(f1[2].is_nan() && f1[3].is_infinite(), "{f1:?}");
+    // The first step when the trial point gives no second derivative.
+    let h1 = (0.01 / norm(&f0)).powf(0.2);
+    assert!(h1 < 100.0 * h0);
+
     let m = build_model(src);
     let method = Method::Dp5 {
-        rtol: 1e-8,
-        atol: 1e-10,
+        rtol,
+        atol,
         hmax: f64::INFINITY,
     };
-    let j = job(&m, 1, &[1.0, 0.0], &[], 0.003, method, Precision::Double);
+    let mut j = job(&m, 1, &x0, &[], 0.05, method, Precision::Double);
     assert_eq!(run(&j).status[0], Status::Ok);
     check("retry-nan", &j);
     on_cuda("retry-nan", &j);
+
+    // One accepted step, with none rejected, ends at the first step.
+    j.max_steps = 1;
+    let r = run(&j);
+    assert_eq!((r.accepted[0], r.rejected[0]), (1, 0));
+    let got = r.t_reached[0];
+    assert!((got - h1).abs() <= 1e-12 * h1, "{got} vs {h1}");
+    let b = simulate(src, &x0, &[], 0.0, 0.05);
+    assert!((b.points[1].h - h1).abs() > 0.1 * h1, "{}", b.points[1].h);
 }
