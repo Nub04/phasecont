@@ -380,7 +380,7 @@ pub(crate) fn search_again(
     search.halve(p, (0.0, a), (1.0, b), 0)?;
     // The points of the parts in the order of the branch. A zero on the border of two parts,
     // or at the start of the step, may be found twice.
-    let gap = 1.0 / f64::from(1u32 << MAX_HALVINGS);
+    let gap = 0.5_f64.powi(MAX_HALVINGS as i32);
     let at_start: Vec<(String, f64)> = specials[..first.1]
         .iter()
         .rev()
