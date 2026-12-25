@@ -166,6 +166,36 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(p(4), 115);
         end
 
+        % ---- the marks of an ensemble of a map ----
+
+        function theEnsembleMarksOfAMapLieOnTheDiagonal(testCase)
+            % The plane of a map with one variable is a cobweb, where a
+            % state x is the point (x, x). Both kinds of member, the ones
+            % that stay and the ones that escape, have their marks.
+            st = testCase.open("par r=2.8" + newline + "x(t+1)=r*x*(1-x)" ...
+                + newline + "init x=0.4" + newline + "@ total=50" + newline + "done" + newline);
+            testCase.one(st, "pc-ens-backend").Value = "cpu";
+            st.Plane.setWindow([0.1 0.9 0 1]);
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifySubstring(st.Status, "Ensemble: ");
+            ends = findobj(st.Plane.Axes, "Tag", "pc-ensemble-end");
+            testCase.assertNumElements(ends, 1, st.Status);
+            testCase.verifyEqual(ends.XData, ends.YData);
+            testCase.verifyEqual(ends.XData, 1 - 1/2.8 + 0 * ends.XData, AbsTol = 1e-3);
+            st.Plane.setWindow([-0.6 1.4 -0.6 1.4]);
+            testCase.verifyWarning(@() runEnsemble(st), "phasecont:ensemble:memberStopped");
+            testCase.verifySubstring(st.Status, "Ensemble: ");
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-end"), st.Status);
+            % The paths lie on the diagonal too.
+            testCase.one(st, "pc-ens-samples").Value = "50";
+            testCase.one(st, "pc-ens-show").Value = "Trajectories";
+            testCase.verifyWarning(@() runEnsemble(st), "phasecont:ensemble:memberStopped");
+            paths = findobj(st.Plane.Axes, "Tag", "pc-ensemble-traj");
+            testCase.assertNumElements(paths, 1, st.Status);
+            testCase.verifyEqual(paths.XData, paths.YData);
+        end
+
         % ---- the diagram list of the LaTeX tab ----
 
         function theLatexDiagramListSaysOnePoint(testCase)
@@ -291,6 +321,11 @@ classdef RestWinTest < matlab.unittest.TestCase
         end
 
     end
+end
+
+function runEnsemble(st)
+st.Ensembler.start();
+st.Ensembler.waitRun(90);
 end
 
 function p = settledPosition(control)

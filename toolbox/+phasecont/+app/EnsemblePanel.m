@@ -807,10 +807,9 @@ classdef EnsemblePanel < handle
             if isempty(res)
                 return
             end
-            idx = unique([plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)], "stable");
-            if plane.XIndex ~= plane.YIndex
-                idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
-            end
+            % A plane with one variable names it twice: a map puts a state x
+            % on the diagonal of its cobweb, at (x, x).
+            idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
             ok = res.Status == "ok";
             if string(obj.Ui.Show.Value) == "End states"
                 F = res.Final;
