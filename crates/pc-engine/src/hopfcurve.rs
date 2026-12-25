@@ -253,8 +253,9 @@ pub(crate) fn l1_classes(points: &[Point], gh: usize, noise: &L1Noise) -> Vec<u8
         .collect()
 }
 
-const FLAT_GH: &str =
-    "GH is zero to rounding at every point of this curve, so no GH point can be placed on it";
+const FLAT_GH: &str = "the first Lyapunov coefficient cannot be told from rounding at any point of \
+     this curve, so no GH point can be placed on it; where it should not be zero, write the model \
+     in coordinates in which its terms are smaller";
 
 /// At a ZH point `l1` has a pole, so the sign change there is no GH point and the failed
 /// location of one says nothing to the user (SPEC section 6).

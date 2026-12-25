@@ -5,8 +5,9 @@ use pc_engine::{Branch, CurveSetup, Evaluator, ModelEval, Options, build, contin
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
-const FLAT_WARNING: &str =
-    "GH is zero to rounding at every point of this curve, so no GH point can be placed on it";
+const FLAT_WARNING: &str = "the first Lyapunov coefficient cannot be told from rounding at any \
+     point of this curve, so no GH point can be placed on it; where it should not be zero, write the \
+     model in coordinates in which its terms are smaller";
 
 fn model(src: &str) -> Box<dyn ModelEval> {
     let mut map = SourceMap::new();
@@ -194,4 +195,26 @@ fn a_gh_point_in_a_stretch_with_a_zero_hopf_point_is_kept() {
         assert_eq!(gh.len(), 1, "{at}");
         assert!(gh[0].abs() < 1e-2, "{at}: b2 = {}", gh[0]);
     }
+}
+
+/// At `k = 1e7` the bound of what is rounding is about 6, and `l1 = 2 b2` runs from -1 to 2
+/// below it: the warning says what the run cannot tell, not that `l1` is zero.
+#[test]
+fn a_large_l1_below_the_rounding_bound_is_not_called_zero() {
+    let br = bautin(1e7);
+    let l1 = br.points.iter().map(|p| p.codim2[0]);
+    let (low, high) = l1.fold((0.0_f64, 0.0_f64), |(low, high), l| {
+        (low.min(l), high.max(l))
+    });
+    assert!(low < -0.5 && high > 1.5, "l1 from {low} to {high}");
+    assert!(br.specials.iter().all(|s| s.label != "GH"));
+    let [warning] = &br.warnings[..] else {
+        panic!("{:?}", br.warnings);
+    };
+    assert!(!warning.contains("is zero"), "{warning}");
+    assert!(
+        warning.contains("cannot be told from rounding"),
+        "{warning}"
+    );
+    assert!(warning.contains("terms are smaller"), "{warning}");
 }
