@@ -175,6 +175,19 @@ classdef LastRunTest < matlab.unittest.TestCase
             r.setState([0 0]);
             testCase.verifyEqual(string(box.Value), "BP1");
         end
+
+        % ---- Copy as script ----
+
+        function theScriptOfAPeriodPointKeepsIterate(testCase)
+            m = testCase.model(testCase.Logistic);
+            pt = phasecont.equilibrium(m, 0.5, Iterate = 2);
+            file = testCase.tempSession(m, {pt});
+            st = testCase.open(testCase.Logistic);
+            st.openSession(file);
+            txt = st.scriptText();
+            line = regexp(txt, "equilibria\{1\} = [^\n]*", "match", "once");
+            testCase.verifySubstring(line, "Iterate = 2");
+        end
     end
 end
 
