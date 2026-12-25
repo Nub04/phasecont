@@ -85,8 +85,21 @@ fn two_hopf_points_at_once_give_one_warning_with_the_parameter_values() {
     }
 }
 
+/// The parameter values of the special points with `label`, in the order of the branch.
+fn at(b: &Branch, label: &str) -> Vec<f64> {
+    b.specials
+        .iter()
+        .filter(|s| s.label == label)
+        .map(|s| s.point.alpha)
+        .collect()
+}
+
+fn near(got: &[f64], want: &[f64], tol: f64) -> bool {
+    got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() <= tol)
+}
+
 #[test]
-fn a_neutral_saddle_does_not_explain_a_lost_hopf_point() {
+fn a_hopf_point_and_a_neutral_saddle_in_one_step_are_both_found() {
     // Eigenvalues al-0.001 +- i, 1 and al-1.004: H at 0.001 and a neutral saddle at 0.004.
     let src = "par al=-0.1\n\
                u'=(al-0.001)*u-v-u^3\n\
@@ -95,8 +108,53 @@ fn a_neutral_saddle_does_not_explain_a_lost_hopf_point() {
                z'=(al-1.004)*z\n\
                done\n";
     let b = ep(src, -0.1, &[0.0; 4], range(-0.1, 0.1, 0.05));
-    assert!(!labels(&b).contains(&"H"), "{:?}", labels(&b));
-    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
+    assert!(near(&at(&b, "H"), &[0.001], 1e-7), "{:?}", at(&b, "H"));
+    assert!(near(&at(&b, "NSA"), &[0.004], 1e-7), "{:?}", at(&b, "NSA"));
+    assert_eq!(labels(&b), ["H", "NSA"]);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    assert!(b.specials[0].extras.refined);
+}
+
+#[test]
+fn hopf_points_that_share_a_step_are_found_without_new_points() {
+    // Three oscillators that cross at 0, 0.001 and 0.0025, with steps of about 0.05.
+    let src = format!(
+        "par al=-0.17\n{}{}{}done\n",
+        hopf(1, 0.0),
+        hopf(2, 0.001),
+        hopf(3, 0.0025)
+    );
+    let opts = range(-0.3, 0.3, 0.05);
+    let b = ep(&src, -0.17, &[0.0; 6], opts.clone());
+    assert!(
+        near(&at(&b, "H"), &[0.0, 0.001, 0.0025], 1e-7),
+        "{:?} {:?}",
+        at(&b, "H"),
+        b.warnings
+    );
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    // Each of them lies on the step that its index names.
+    for s in &b.specials {
+        let (from, to) = (b.points[s.index - 1].alpha, b.points[s.index].alpha);
+        assert!(from <= s.point.alpha && s.point.alpha <= to, "{}", s.index);
+    }
+    // The branch is that of a run which looks for no Hopf point, bit for bit.
+    let plain = ep(
+        &src,
+        -0.17,
+        &[0.0; 6],
+        Options {
+            detect_h: false,
+            ..opts
+        },
+    );
+    let bits = |b: &Branch| -> Vec<(u64, u64)> {
+        b.points
+            .iter()
+            .map(|p| (p.alpha.to_bits(), p.h.to_bits()))
+            .collect()
+    };
+    assert_eq!(bits(&b), bits(&plain));
 }
 
 #[test]
@@ -172,17 +230,16 @@ fn many_lost_steps_are_counted_after_three() {
 }
 
 #[test]
-fn two_flips_of_a_map_in_one_step_are_reported() {
-    // Two logistic maps coupled with e = 0.001: flips at r = 3 and r = 3.002004.
+fn two_flips_of_a_map_in_one_step_are_both_found() {
+    // Two logistic maps coupled with e = 0.001: flips at r = 3 and r = 2 + 1/(1 - 2e).
     let src = "par r=2.5\n\
                x(t+1)=0.999*r*x*(1-x)+0.001*r*y*(1-y)\n\
                y(t+1)=0.999*r*y*(1-y)+0.001*r*x*(1-x)\n\
                done\n";
     let b = map(src, 2.5, &[0.6, 0.6], range(2.5, 3.4, 0.05));
-    assert!(!labels(&b).contains(&"PD"), "{:?}", labels(&b));
-    assert_eq!(lost(&b).len(), 1, "{:?}", b.warnings);
-    let w = lost(&b)[0];
-    assert!(w.contains("multipliers outside the unit circle"), "{w}");
+    let want = [3.0, 2.0 + 1.0 / 0.998];
+    assert!(near(&at(&b, "PD"), &want, 1e-7), "{:?}", at(&b, "PD"));
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }
 
 #[test]
@@ -264,4 +321,16 @@ fn two_flips_of_a_cycle_at_once_are_reported() {
         "{:?}",
         b.warnings
     );
+}
+
+#[test]
+fn two_flips_of_a_cycle_in_one_step_are_both_found() {
+    let b = flips(&[0.0, 0.002]);
+    assert!(
+        near(&at(&b, "PD"), &[0.0, 0.002], 1e-5),
+        "{:?} {:?}",
+        at(&b, "PD"),
+        b.warnings
+    );
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
 }

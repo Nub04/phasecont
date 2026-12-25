@@ -17,7 +17,9 @@
 use crate::branch::{Extras, Options, Point, SpecialPoint, StopReason};
 use crate::cycle::times_two_500;
 use crate::error::EngineError;
-use crate::palc::{Corrected, classify, correct, det_is_noise, tangent_or_kernel};
+use crate::palc::{
+    Corrected, classify, correct, det_is_noise, tangent_or_kernel, unless_cancelled,
+};
 use crate::problem::Problem;
 use crate::tests_fn::{self, BP, H, HopfZero, LP, Pair, classify_h_zero_without, value_at};
 use std::sync::atomic::AtomicBool;
@@ -96,8 +98,10 @@ fn trial(
         // because of a locate failure).
         Corrected::Stop(_) => return Trial::Failed,
     };
-    let built = tangent_or_kernel(p, &x, st.v)
-        .and_then(|(vn, d)| tests_fn::evaluate(p, &x, &vn, d, opts, warnings).map(|r| (vn, r)));
+    let built = tangent_or_kernel(p, &x, st.v).and_then(|(vn, d)| {
+        unless_cancelled(cancel)?;
+        tests_fn::evaluate(p, &x, &vn, d, opts, warnings).map(|r| (vn, r))
+    });
     match built {
         Ok((vn, r)) if !r.value(t).is_nan() => {
             let n = x.len() - 1;
@@ -408,6 +412,9 @@ fn refine_zero(
         let scale = 1.0 + x.iter().map(|a| a * a).sum::<f64>().sqrt();
         let eps = f64::EPSILON.sqrt() * scale;
         let xe: Vec<f64> = x.iter().zip(&tau).map(|(a, d)| a + eps * d).collect();
+        if let Err(e) = unless_cancelled(cancel) {
+            return give_up(e);
+        }
         let slope = match tests_fn::evaluate(p, &xe, &tau, det, opts, warnings) {
             Ok(r) => {
                 let data = (&r.tests, r.codim2.as_slice(), r.eigenvalues.as_slice());
@@ -430,6 +437,9 @@ fn refine_zero(
             Ok(r) => r,
             Err(e) => return give_up(e),
         };
+        if let Err(e) = unless_cancelled(cancel) {
+            return give_up(e);
+        }
         let r = match tests_fn::evaluate(p, &xn, &tn, dn, opts, warnings) {
             Ok(r) if !r.value(t).is_nan() => r,
             Ok(_) => return Ok(None),

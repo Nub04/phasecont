@@ -338,8 +338,12 @@ classdef Studio < handle
                 app.setStatus("The session holds no run, so nothing was replayed.");
                 return
             end
-            app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
-                numel(res), nPass, nSame) + failedRuns(res));
+            runs = "runs";
+            if isscalar(res)
+                runs = "run";
+            end
+            app.setStatus(sprintf("Replayed %d %s: %d passed, %d identical bit for bit.", ...
+                numel(res), runs, nPass, nSame) + failedRuns(res));
         end
 
         function txt = scriptText(app)
@@ -555,7 +559,8 @@ classdef Studio < handle
             % when the window has no room for both.
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
                 - gap - column - side - 24 >= app.MinAxesWidth);
-            if beside && live && numel(app.Plane.Model.Variables) > 2
+            if beside && live && isvalid(app.Plane.Model) ...
+                    && numel(app.Plane.Model.Variables) > 2
                 % With three variables or more a cell of the Type column of
                 % the Points list holds more than the type: the column takes
                 % up to 420 pixels while the plane keeps 600.
@@ -821,6 +826,8 @@ classdef Studio < handle
             % openAsked(app, FILE) is openSession for the Open buttons: it
             % asks first when unsaved branches would go. A file that is not
             % a session is answered with the button that opens models.
+            % The buttons pass chars, which + would add up as numbers.
+            file = string(file);
             [~, name, ext] = fileparts(file);
             if startsOtherThanObject(file)
                 app.setStatus(name + ext + " is not a session file. Open takes " ...

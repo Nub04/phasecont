@@ -174,6 +174,16 @@ classdef LatexTest < matlab.unittest.TestCase
             testCase.verifyEqual([spec.Rows.Label], ["H1" "LP1" "H2"]);
         end
 
+        function tableSeparatesANumberFromALabelThatEndsInADigit(testCase)
+            % R41 would read as another resonance than the first R4 point.
+            p = @(l, a) phasecont.Point(U = 1, P = [0; a], Label = l);
+            br = phasecont.Branch(struct("Type", "EP", "Free", "a", "FreeIndex", 2, ...
+                "U", [1; 1], "Specials", [p("R4", 1); p("R3", 2); p("R4", 3); ...
+                p("H", 4)]));
+            spec = phasecont.internal.latexTable(br);
+            testCase.verifyEqual([spec.Rows.Label], ["R4-1" "R3-1" "R4-2" "H1"]);
+        end
+
         function tableOfCycleBranchHasNoStateColumns(testCase)
             p = phasecont.Point(U = [1; 2], P = [0; 4], Label = "LPC");
             br = phasecont.Branch(struct("Type", "LC", "Free", "a", "FreeIndex", 2, ...

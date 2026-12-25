@@ -41,7 +41,7 @@ pub enum Error {
     Numeric(String),
     /// The GPU backend cannot start, or the device asked for is not there.
     GpuUnavailable(String),
-    /// The device compiler rejected the kernel.
+    /// The device compiler rejected the kernel, or the compiled kernel did not load.
     GpuCompile(String),
     /// A copy, launch or synchronize failed on the device.
     GpuLaunch(String),
@@ -126,7 +126,7 @@ impl From<EnsembleError> for Error {
             }
             EnsembleError::Unsupported(_) => Error::UnsupportedModel(text),
             EnsembleError::GpuUnavailable(_) => Error::GpuUnavailable(text),
-            EnsembleError::GpuCompile(_) => Error::GpuCompile(text),
+            EnsembleError::GpuCompile(_) | EnsembleError::GpuLoad(_) => Error::GpuCompile(text),
             EnsembleError::GpuLaunch(_) => Error::GpuLaunch(text),
             EnsembleError::GpuTimeout(_) => Error::GpuTimeout(text),
             EnsembleError::Cancelled => Error::Internal(text),
@@ -196,6 +196,11 @@ mod tests {
                 EnsembleError::GpuCompile("x".into()),
                 PC_ERR_GPU_COMPILE,
                 "GPU compile failed",
+            ),
+            (
+                EnsembleError::GpuLoad("x".into()),
+                PC_ERR_GPU_COMPILE,
+                "GPU kernel load failed",
             ),
             (
                 EnsembleError::GpuLaunch("x".into()),

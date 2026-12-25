@@ -704,7 +704,10 @@ fn a_failed_coefficient_keeps_the_refined_point_and_warns() {
         assert_eq!(b.stop, StopReason::MaxSteps);
         assert_eq!(
             b.warnings,
-            ["could not compute the <a|l1> coefficient near point 1"]
+            [
+                "could not compute the fold coefficient a of the LP point near point 1: \
+              singular matrix: injected"
+            ]
         );
 
         let mut m = FailsDirAt {

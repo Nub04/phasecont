@@ -157,6 +157,19 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(pointsColumn(two, [1400 800]), 240);
         end
 
+        function aModelOpenedLaterGetsItsColumnAtOnce(testCase)
+            st = testCase.open(testCase.Line2);
+            testCase.verifyEqual(pointsColumn(st, [1400 800]), 240);
+            col = findobj(st.Figure, "Tag", "pc-side-tabs").Parent.Parent;
+            st.openModel(testCase.model("x'=10*(y-x)" + newline + "y'=28*x-y-x*z" + newline ...
+                + "z'=x*y-2.667*z" + newline + "init x=1,y=1,z=20" + newline + "done" + newline));
+            drawnow;
+            testCase.verifyGreaterThanOrEqual(col.ColumnWidth{2}, 400);
+            st.openModel(testCase.model(testCase.Line2));
+            drawnow;
+            testCase.verifyEqual(col.ColumnWidth{2}, 240);
+        end
+
         function theRowOfASingularPointStartsWithItsType(testCase)
             % r' = -r, theta' = 1 in polar coordinates.
             st = testCase.open("x'=-x" + newline + "y'=1" + newline + "done" + newline);

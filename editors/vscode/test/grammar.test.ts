@@ -155,10 +155,10 @@ test("full-word keywords need the whole word", () => {
       word,
     );
   }
-  assert.ok(
-    !tokenize("numbers a=1")[0]!.some((t) =>
-      t.scopes.includes("keyword.control.declaration.ode"),
-    ),
+  // The first letter alone makes a number line, so `numbers` is one too.
+  assert.equal(
+    scopeOf("numbers a=1", "numbers"),
+    "keyword.control.declaration.ode",
   );
 });
 

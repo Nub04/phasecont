@@ -381,6 +381,15 @@ fn a_determinant_past_the_largest_number_gives_no_multiplier() {
         );
     }
     assert!(past > 5, "{past}");
+    // A planar point also loses the matrix for its second multiplier alone, so the warning
+    // does not say that the multiplier 1 is missing at every point it counts.
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("of 1, or the other one does not match")),
+        "{:?}",
+        b.warnings
+    );
 }
 
 /// The determinant by Liouville's formula is not accurate where the model has a kink: a

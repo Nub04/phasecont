@@ -22,7 +22,7 @@ use crate::error::{EngineError, NO_FIRST_ORBIT, TRY_H0};
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
-use crate::palc::{Corrected, correct, run_branch, tangent_or_kernel};
+use crate::palc::{Corrected, correct, num, run_branch_with, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
@@ -121,6 +121,10 @@ const PD_TOL: f64 = 1e-6;
 /// correction.
 const RETRIES: usize = 4;
 
+/// The first amplitude, as a part of the size of the states, that a Hopf start tries when
+/// the default H0 gives no orbit.
+const FIRST_PART: f64 = 0.01;
+
 /// Follows a branch of periodic orbits from `start`. `Point::u` holds the orbit at the
 /// N m + 1 base points, point-major, then the period T; `Point::alpha` is the parameter
 /// and `Point::eigenvalues` the Floquet multipliers. `Point::codim2` holds the LPC, PD
@@ -129,7 +133,8 @@ const RETRIES: usize = 4;
 ///
 /// An orbit start honors `Options::direction` like an equilibrium run. A Hopf start puts
 /// the first orbit at amplitude `Options::h0` along the Hopf eigenvector, halving it up to
-/// four times when the correction fails, and leaves the Hopf point with growing
+/// four times when the correction fails. When that gives no orbit and H0 was
+/// not given, it takes a hundredth of the size of the states instead, with a warning, and leaves the Hopf point with growing
 /// amplitude: `Options::direction` is ignored there, with a warning when it is negative.
 /// A PD start runs the orbit at the PD point twice, on NTST intervals of the new mesh, and
 /// puts the first orbit at amplitude `Options::h0` along the eigenfunction of the
@@ -184,12 +189,13 @@ pub fn continue_cycle(
         unscale_point(&mut q, k, s);
         on_point(&q);
     };
-    let mut branch = run_branch(
+    let mut branch = run_branch_with(
         &mut p,
         &x0,
         tangent.as_deref(),
         &run_opts,
         false,
+        Some(Spectrum::Cycle),
         cancel,
         &mut seen,
     )
@@ -449,10 +455,40 @@ fn hopf_start<'a>(
     x0.push(period);
     x0.push(h.params[h.free]);
     p.scale(&mut x0);
-    let (p, x, t) = branch_off(p, &x0, &dir, opts, cancel, |q, eps| {
+    let mut p = p;
+    let mut again = |q: &mut CycleProblem<'a>, eps: f64| {
         q.set_reference(&guess(eps)?);
         Ok(())
-    })?;
+    };
+    let mut found = branch_off(&mut p, &x0, &dir, opts.h0, opts, cancel, &mut again);
+    // A first amplitude in the units of the states, for a model whose states are far from
+    // 1 in size. An H0 that was given stays.
+    let given = opts.h0_given || opts.h0 != Options::default().h0;
+    if !given
+        && matches!(
+            found,
+            Err(EngineError::NewtonFailed { .. } | EngineError::Singular(_))
+        )
+        && let Some(eps) = state_amplitude(&h.u0, &qr, &qi, opts.h0)
+    {
+        again(&mut p.inner, eps)?;
+        match branch_off(&mut p, &x0, &dir, eps, opts, cancel, &mut again) {
+            Ok(v) => {
+                warnings.push(format!(
+                    "no first cycle was found with the first amplitude H0 = {}, so it was \
+                     taken as {}, a hundredth of the size of the states; for states far \
+                     above 1 raise Hmax too, or rescale the model",
+                    num(opts.h0),
+                    num(eps)
+                ));
+                found = Ok(v);
+            }
+            // The first error says what to try.
+            Err(EngineError::NewtonFailed { .. } | EngineError::Singular(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let (x, t) = found?;
     let last = x.len() - 1;
     let eps = (dir.iter().zip(&x).zip(&x0))
         .map(|((d, a), b)| d * (a - b))
@@ -676,7 +712,27 @@ fn pd_start<'a>(
     let mut x0 = u;
     x0.extend([2.0 * s.period, s.params[s.free]]);
     p.scale(&mut x0);
-    branch_off(p, &x0, &dir, opts, cancel, |_, _| Ok(()))
+    let mut p = p;
+    let (x, t) = branch_off(&mut p, &x0, &dir, opts.h0, opts, cancel, |_, _| Ok(()))?;
+    Ok((p, x, t))
+}
+
+/// The first amplitude that goes with the size of the states that oscillate: [`FIRST_PART`]
+/// of the root mean square of the equilibrium, each state weighted by its part of the Hopf
+/// vector `qr + i qi`. `None` when that is no number above zero, or when `tried` and its
+/// halvings have been near it already.
+fn state_amplitude(u0: &[f64], qr: &[f64], qi: &[f64], tried: f64) -> Option<f64> {
+    let largest = u0.iter().fold(0.0_f64, |m, u| m.max(u.abs()));
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for ((u, r), i) in u0.iter().zip(qr).zip(qi) {
+        let w = r * r + i * i;
+        // Divided by the largest first, so that no square overflows.
+        sum += w * (u / largest) * (u / largest);
+        weight += w;
+    }
+    let eps = FIRST_PART * largest * (sum / weight).sqrt();
+    let near = eps <= tried && eps >= tried / f64::from(1u32 << RETRIES);
+    (eps.is_finite() && eps > 0.0 && !near).then_some(eps)
 }
 
 /// `d`, in the original unknowns, as a unit vector in the scaled unknowns of `p`.
@@ -697,28 +753,29 @@ pub(crate) fn unit_direction<P>(
 }
 
 /// Corrects the first orbit at x0 + eps dir, keeping its component along the unit vector
-/// `dir` at eps, with eps = `Options::h0` halved up to [`RETRIES`] times when the
-/// correction fails. `retry` gets the problem and the new eps before each new attempt.
-/// Returns the problem, the orbit and the tangent there, bordered by `dir`.
+/// `dir` at eps, with eps = `first` halved up to [`RETRIES`] times when the correction
+/// fails. `retry` gets the problem and the new eps before each new attempt. Returns the
+/// orbit and the tangent there, bordered by `dir`.
 fn branch_off<'a>(
-    mut p: Scaled<CycleProblem<'a>>,
+    p: &mut Scaled<CycleProblem<'a>>,
     x0: &[f64],
     dir: &[f64],
+    first: f64,
     opts: &Options,
     cancel: &AtomicBool,
     mut retry: impl FnMut(&mut CycleProblem<'a>, f64) -> Result<(), EngineError>,
-) -> Result<Start<CycleProblem<'a>>, EngineError> {
-    let mut eps = opts.h0;
+) -> Result<(Vec<f64>, Vec<f64>), EngineError> {
+    let mut eps = first;
     for attempt in 0..=RETRIES {
         if attempt > 0 {
             eps /= 2.0;
             retry(&mut p.inner, eps)?;
         }
         let xg: Vec<f64> = x0.iter().zip(dir).map(|(x, d)| x + eps * d).collect();
-        match correct(&mut p, &xg, dir, 0.0, xg.clone(), opts, cancel) {
+        match correct(p, &xg, dir, 0.0, xg.clone(), opts, cancel) {
             Corrected::Done { x, .. } => {
-                let (t, _) = tangent_or_kernel(&mut p, &x, dir)?;
-                return Ok((p, x, t));
+                let (t, _) = tangent_or_kernel(p, &x, dir)?;
+                return Ok((x, t));
             }
             Corrected::Failed => {}
             Corrected::Stop(r) => return Err(stop_error(r)),
@@ -912,9 +969,15 @@ fn gate_warnings(
                 count - none
             )
         };
+        // A planar point is also checked for its second multiplier, against the determinant.
+        let second = if planar {
+            ", or the other one does not match exp of the integral of the trace"
+        } else {
+            ""
+        };
         let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
-             multipliers (no trivial Floquet multiplier within {off} of 1)"
+             multipliers (no trivial Floquet multiplier within {off} of 1{second})"
         );
         let why = if jumps == 0 {
             mesh_reason(branch, true)

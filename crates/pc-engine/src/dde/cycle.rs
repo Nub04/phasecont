@@ -1025,17 +1025,21 @@ pub fn continue_cycle(
     continue_cycle_floquet(model, setup, start, opts, None, cancel)
 }
 
-fn cycle_point(q: &Point, dim: usize, count: usize) -> DdeCyclePoint {
-    let multipliers = summarize(q.eigenvalues.clone(), count);
+/// Takes the point over and copies nothing, so that a run which stopped for memory still
+/// has what its branch takes.
+fn cycle_point(mut q: Point, dim: usize, count: usize) -> DdeCyclePoint {
+    let multipliers = summarize(q.eigenvalues, count);
+    let period = q.u[dim - 2];
+    q.u.truncate(dim - 2);
     DdeCyclePoint {
-        profile: q.u[..dim - 2].to_vec(),
-        period: q.u[dim - 2],
+        profile: q.u,
+        period,
         alpha: q.alpha,
         h: q.h,
         newton_iters: q.newton_iters,
         multipliers: multipliers.multipliers,
         trivial_error: multipliers.trivial_error,
-        mesh: q.mesh.clone(),
+        mesh: q.mesh,
     }
 }
 
@@ -1295,7 +1299,7 @@ fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> 
     branch.warnings.extend(found);
     let points: Vec<_> = branch
         .points
-        .iter()
+        .into_iter()
         .map(|q| cycle_point(q, dim, count))
         .collect();
     // A run that asked for no multipliers has none to check.
@@ -1304,11 +1308,11 @@ fn cycle_branch(mut branch: crate::branch::Branch, dim: usize, count: usize) -> 
     }
     let specials = branch
         .specials
-        .iter()
+        .into_iter()
         .map(|sp| DdeCycleSpecial {
-            label: sp.label.clone(),
+            label: sp.label,
             index: sp.index,
-            point: cycle_point(&sp.point, dim, count),
+            point: cycle_point(sp.point, dim, count),
         })
         .collect();
     DdeCycleBranch {

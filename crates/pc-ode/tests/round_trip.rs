@@ -2442,3 +2442,21 @@ fn a_spaced_option_whose_value_holds_an_equals_stays_one() {
         assert_eq!(first.strip_spans(), again.strip_spans());
     }
 }
+
+#[test]
+fn a_leading_plus_is_written_without_it() {
+    for (src, want) in [
+        ("+x", "x"),
+        ("+2x", "2x"),
+        ("(+2x)", "2x"),
+        ("-+2x", "-2x"),
+        ("+-+2x", "-2x"),
+        ("-+1<2a", "-1 < 2a"),
+        ("a*+2x", "a*2x"),
+        ("a<+-2x", "a < -2x"),
+        ("+x+(+x)^+2", "x + x^2"),
+    ] {
+        assert_canon_round_trip(src, want);
+    }
+    assert_eq!(canon("+a*(+b)"), "a*b");
+}

@@ -1,6 +1,6 @@
 # prefix-plus: Is a unary plus accepted (+2)?
-# xpp: error
-# pc: ODE0011
+# xpp: 2
+# pc: ok
 x'=0
 x(0)=3
 par a=2

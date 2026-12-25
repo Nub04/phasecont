@@ -1612,7 +1612,8 @@ impl<'a> Checker<'a> {
     /// comes after the table (measured 2026-12-24).
     ///
     /// Every formula is walked once, however many tables reach it, and nothing recurses along
-    /// a chain of definitions, so a long chain costs neither time nor stack.
+    /// a chain of definitions, so a long chain costs neither time nor stack. The tables of a
+    /// range line get one warning together.
     fn report_tables_of_states(&mut self) {
         let model = self.model;
         let mut tables: Vec<(usize, &Ident, Uses)> = Vec::new();
@@ -1665,11 +1666,15 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        let mut said = HashSet::new();
         for (i, name, used) in tables {
             let Some((id, state)) = used.iter().find_map(|&(id, s)| Some((id, *reads.get(&s)?)))
             else {
                 continue;
             };
+            if !said.insert((id.span.file, id.span.start())) {
+                continue;
+            }
             let y = self.symbols[state].name.text.to_string();
             let through = if *id.key() == *self.symbols[state].name.key() {
                 String::new()

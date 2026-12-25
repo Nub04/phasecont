@@ -355,7 +355,7 @@ fn refine_specials_cap_stops_the_run() {
 }
 
 /// refine.rs `refine_specials`, coefficient arm: the fold coefficient of the refined LP hits
-/// the cap. The `Err(_)` arm pushed "could not compute the <a|l1> coefficient" and went on.
+/// the cap. The `Err(_)` arm pushed "could not compute the coefficient" and went on.
 #[test]
 fn lp_coefficient_cap_stops_the_run() {
     let mut m = model_of("fold");
@@ -400,7 +400,7 @@ fn lp_coefficient_other_error_keeps_the_old_result() {
     assert!(
         br.warnings
             .iter()
-            .any(|w| w.contains("could not compute the <a|l1> coefficient")),
+            .any(|w| w.contains("could not compute the fold coefficient a of the LP point")),
         "{:?}",
         br.warnings
     );

@@ -77,6 +77,15 @@ pub fn run_cpu_lanes(
     }
 }
 
+/// One column of the result, a value per member, or `None` when the memory for it cannot be
+/// reserved: a failed `collect` aborts the process.
+fn column<T>(values: impl ExactSizeIterator<Item = T>) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(values.len()).ok()?;
+    out.extend(values);
+    Some(out)
+}
+
 /// One launch of every member, `W` consecutive members per rayon task.
 fn launch_groups<T: Real, const W: usize>(
     ctx: &Ctx<T>,
@@ -170,23 +179,25 @@ fn run_as<T: Real>(
 
     let t_end = *checked.times.last().expect("validate keeps one sample");
     let states = T::try_into_f64_vec(out).ok_or_else(too_large)?;
+    let status = column(trajs.iter().map(|t| t.status)).ok_or_else(too_large)?;
+    let t_reached = column(trajs.iter().map(|t| {
+        if t.status == Status::Ok {
+            t_end
+        } else {
+            t.t.to_f64()
+        }
+    }))
+    .ok_or_else(too_large)?;
+    let accepted = column(trajs.iter().map(|t| t.accepted)).ok_or_else(too_large)?;
+    let rejected = column(trajs.iter().map(|t| t.rejected)).ok_or_else(too_large)?;
     Ok(EnsembleResult {
         n: checked.n,
         members,
         states,
-        status: trajs.iter().map(|t| t.status).collect(),
-        t_reached: trajs
-            .iter()
-            .map(|t| {
-                if t.status == Status::Ok {
-                    t_end
-                } else {
-                    t.t.to_f64()
-                }
-            })
-            .collect(),
-        accepted: trajs.iter().map(|t| t.accepted).collect(),
-        rejected: trajs.iter().map(|t| t.rejected).collect(),
+        status,
+        t_reached,
+        accepted,
+        rejected,
         times: checked.times,
         label: Label {
             backend: "cpu".into(),

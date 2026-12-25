@@ -549,6 +549,29 @@ fn a_table_that_reads_a_state_warns_once_for_each_table() {
     );
 }
 
+/// A range line writes one table for each value, all with the same formula. One warning for each
+/// of them would fill the list of messages and push out the errors that come after them.
+#[test]
+fn a_range_of_tables_that_read_a_state_warns_once() {
+    let src = "table h[1..10001] % 2 0 1 y\nx'=1-h5(x)\ny'=1-y\ninit y=3\ndone\n";
+    let texts: Vec<String> = diags(src)
+        .into_iter()
+        .filter(|d| d.code == TABLE_OF_STATE)
+        .map(|d| d.message)
+        .collect();
+    // No list of 10001 messages when this fails.
+    assert!(texts.len() == 1, "{} warnings", texts.len());
+    assert!(texts[0].contains("`h1`"), "{}", texts[0]);
+    // Two lines, two warnings.
+    let src = "table h[1..3] % 2 0 1 y\ntable g[1..3] % 2 0 1 y\nx'=h1(x)+g1(x)\ny'=1-y\ninit y=3\ndone\n";
+    let all = diags(src);
+    assert_eq!(
+        all.iter().filter(|d| d.code == TABLE_OF_STATE).count(),
+        2,
+        "{all:#?}"
+    );
+}
+
 #[test]
 fn a_table_that_reads_no_state_stays_silent() {
     for lines in [

@@ -2205,3 +2205,65 @@ fn a_block_reads_the_d_dt_form_of_an_indexed_name() {
         vec![UNRECOGNIZED_STATEMENT]
     );
 }
+
+#[test]
+fn a_plus_before_a_number_value_is_dropped_as_in_xppaut() {
+    // XPPAUT 8.5.2 reads one attached `+` before the number in these places
+    // (measured 2026-12-24).
+    for (text, plain) in [
+        ("par a=+3", "par a=3"),
+        ("p a=+.5", "p a=.5"),
+        ("par a= +1e+3,b=+4", "par a= 1e+3,b=4"),
+        ("number n=+3", "number n=3"),
+        ("init x=+1", "init x=1"),
+        ("i x=+1,y=+2", "i x=1,y=2"),
+        ("x[1..2](0)=+2", "x[1..2](0)=2"),
+        ("table f % +3 +1 +3 t", "table f % 3 1 3 t"),
+        ("global +1 x-1 {x=0}", "global 1 x-1 {x=0}"),
+        ("global +0 x-1 {x=0}", "global 0 x-1 {x=0}"),
+    ] {
+        assert_eq!(clean(text), clean(plain), "{text}");
+    }
+}
+
+#[test]
+fn a_plus_that_xppaut_reads_as_another_number_stays_an_error() {
+    // XPPAUT 8.5.2 reads each of these as 0, not as the number written.
+    for text in [
+        "par a=++3",
+        "par a=+-3",
+        "par a=-+3",
+        "par a=+ 3",
+        "par a=+",
+        "par a=+a",
+        "init x=+ 1",
+        "x(0)=+1",
+        "x(0)= +1",
+        "x(0)=+x",
+    ] {
+        assert_eq!(codes(text), vec![BAD_VALUE], "{text}");
+    }
+    assert!(!codes("par a=+3x").is_empty());
+    for text in [
+        "global + 1 x-1 {x=0}",
+        "global ++1 x-1 {x=0}",
+        "global +-1 x-1 {x=0}",
+    ] {
+        assert!(!codes(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
+    let d = one("x(0)=+1.5");
+    assert_eq!(d.code, BAD_VALUE);
+    assert_eq!(d.span, sp(5, 9));
+    assert!(d.message.contains("starts `x` at 0"), "{}", d.message);
+    assert_eq!(
+        d.fix_it,
+        Some(FixIt {
+            span: sp(5, 6),
+            replacement: String::new(),
+        })
+    );
+}

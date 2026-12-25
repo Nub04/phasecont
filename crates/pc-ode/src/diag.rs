@@ -261,7 +261,7 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Error,
         "prefix operator in the wrong place",
     ),
-    (Code(11), Severity::Error, "unary `+`"),
+    (Code(11), Severity::Error, "`+` right after `not`"),
     (Code(12), Severity::Error, "blank inside a token"),
     (Code(13), Severity::Warning, "XPPAUT 8.5.2 rejects this"),
     (

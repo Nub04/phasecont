@@ -1136,20 +1136,16 @@ fn refine_each(
                         return;
                     }
                     Err(e) => {
-                        let msg = if sp.label == "H" {
-                            format!(
-                                "could not compute the first Lyapunov coefficient l1 of the H \
-                                 point near point {}: {}",
-                                sp.index,
-                                crate::normal::why_no_coefficient(&e)
-                            )
+                        let (name, label) = if sp.label == "H" {
+                            ("first Lyapunov coefficient l1", "H")
                         } else {
-                            format!(
-                                "could not compute the <a|l1> coefficient near point {}",
-                                sp.index
-                            )
+                            ("fold coefficient a", "LP")
                         };
-                        branch.warnings.push(msg);
+                        branch.warnings.push(format!(
+                            "could not compute the {name} of the {label} point near point {}: {}",
+                            sp.index,
+                            crate::normal::why_no_coefficient(&e)
+                        ));
                     }
                 }
             }

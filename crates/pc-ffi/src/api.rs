@@ -428,6 +428,9 @@ pub unsafe extern "C" fn run_poll(run: u64, status_json: *mut *mut c_char) -> i3
     })
 }
 
+/// The points that `run_copy` takes out of the run at a time.
+const POINTS_AT_A_TIME: usize = 64;
+
 pub unsafe extern "C" fn run_copy(
     run: u64,
     branch: u32,
@@ -466,13 +469,29 @@ pub unsafe extern "C" fn run_copy(
         let buf = unsafe { f64_out(buf, buf_len, "buf") }?;
         // One lock hold decides between rows and points, so a worker that turns the branch
         // flat cannot land between two reads.
-        let points = if what == 0 {
-            match h.run.read_points(branch as usize, start, count) {
+        if what == 1 {
+            let specials = h.run.specials_range(branch as usize, start, count);
+            for (row, s) in buf.chunks_exact_mut(stride).zip(&specials) {
+                pack_row_aux(h.kind, &s.point, h.n, h.naux, row);
+            }
+            *out_rows = specials.len().min(count);
+            return Ok(());
+        }
+        // The points come a block at a time: a copy of all the points of a long branch
+        // would take as much memory again, which a run that stopped for memory lacks.
+        let mut rows = buf.chunks_exact_mut(stride);
+        let mut done = 0;
+        loop {
+            let at = start.saturating_add(done);
+            let block = (count - done).min(POINTS_AT_A_TIME);
+            let points = match h.run.read_points(branch as usize, at, block) {
                 BranchRead::Rows(rs) => {
                     // An IVP or ITER branch keeps flat rows of [alpha, x, aux] (SPEC 8af-1).
+                    // The first read already says so.
                     if rs != stride {
                         return Err(Error::Internal(format!(
-                            "run_copy: the engine rows have {rs} values, the handle expects {stride}"
+                            "run_copy: the engine rows have {rs} values, the handle expects \
+                             {stride}"
                         )));
                     }
                     *out_rows = h
@@ -482,18 +501,17 @@ pub unsafe extern "C" fn run_copy(
                     return Ok(());
                 }
                 BranchRead::Points(points) => points,
+            };
+            // The points come first, so that no row is passed over.
+            for (point, row) in points.iter().zip(rows.by_ref()) {
+                pack_row_aux(h.kind, point, h.n, h.naux, row);
             }
-        } else {
-            h.run
-                .specials_range(branch as usize, start, count)
-                .into_iter()
-                .map(|s| s.point)
-                .collect()
-        };
-        for (row, point) in buf.chunks_exact_mut(stride).zip(&points) {
-            pack_row_aux(h.kind, point, h.n, h.naux, row);
+            done += points.len();
+            if points.is_empty() || done >= count {
+                break;
+            }
         }
-        *out_rows = points.len().min(count);
+        *out_rows = done.min(count);
         Ok(())
     })
 }

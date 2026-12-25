@@ -654,14 +654,22 @@ placed = zeros(0, 4);
 sides = ["left" "left" "right" "right" repmat("left", 1, 8)];
 ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
 up = [0 0 0 0 1:8];
+% The pixels of the corners of the axes, the same for every label. With a
+% limit at Inf, or with a second y axis, ax.XLim and ax.YLim do not tell
+% where the corners are: the box of the axes is taken then.
 xl = ax.XLim;
 yl = ax.YLim;
-for k = 1:numel(labels)
-    t = labels(k);
-    mark = t.UserData;
-    if numel(mark) ~= 2 || ~all(isfinite(mark))
-        continue
-    end
+% Only the labels that hold their point can be placed.
+labels = labels(arrayfun(@(t) numel(t.UserData) == 2 && all(isfinite(t.UserData)), labels));
+if isempty(labels)
+    return
+end
+% Pixel positions in an axes start at 1.
+low = [0 0];
+high = box(3:4) + 1;
+corners = isscalar(ax.YAxis) && all(isfinite([xl yl]));
+if corners
+    t = labels(1);
     t.Units = "data";
     t.Position = [xl(1) yl(1) 0];
     t.Units = "pixels";
@@ -670,14 +678,23 @@ for k = 1:numel(labels)
     t.Position = [xl(2) yl(2) 0];
     t.Units = "pixels";
     high = t.Position(1:2);
+end
+for k = 1:numel(labels)
+    t = labels(k);
+    mark = t.UserData;
     t.Units = "data";
     t.Position = [mark(:).' 0];
     % The label of a mark outside the axes is clipped with it.
-    if ~flat || mark(1) < xl(1) || mark(1) > xl(2) || mark(2) < yl(1) || mark(2) > yl(2)
+    if ~flat || (corners && (mark(1) < xl(1) || mark(1) > xl(2) ...
+            || mark(2) < yl(1) || mark(2) > yl(2)))
         continue
     end
     t.Units = "pixels";
     at = t.Position(1:2);
+    if ~corners && any(at < low | at > high)
+        t.Units = "data";
+        continue
+    end
     for c = 1:numel(up)
         t.HorizontalAlignment = sides(c);
         t.VerticalAlignment = ends(c);
@@ -685,8 +702,10 @@ for k = 1:numel(labels)
         % Kept inside the axes: a label outside them is not drawn.
         p = min(max(at + off, min(low, high)), max(low, high));
         t.Position = [p(1), p(2), 0];
-        p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
-        t.Position = [p(1), p(2), 0];
+        if up(c) > 0
+            p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
+            t.Position = [p(1), p(2), 0];
+        end
         box = t.Extent;
         if isempty(placed) || all(box(1) + box(3) + 4 <= placed(:, 1) ...
                 | box(1) >= placed(:, 1) + placed(:, 3) + 4 ...

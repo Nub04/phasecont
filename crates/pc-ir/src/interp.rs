@@ -14,7 +14,7 @@
 use crate::delays::{self, DelaySlot, Names, SlotKey};
 use crate::entry::{EntryKind, Slot};
 use crate::lower::IrModel;
-use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_cancel};
+use crate::machine::{EvalError, MAX_ACTIVE_CALLS, poll_calls};
 use crate::math;
 use pc_ode::{BinaryOp, Expr, Ident, Model, ModelInfo, Stmt, StmtKind, UnaryOp, Value};
 use std::borrow::Cow;
@@ -1328,9 +1328,7 @@ impl<'a, S: Scalar> Machine<'a, S> {
                         });
                     }
                     self.active += 1;
-                    if poll_cancel(&mut self.polled) {
-                        return Err(EvalError::Cancelled);
-                    }
+                    poll_calls(&mut self.polled, &def.name)?;
                 }
                 let base = self.vals.len().saturating_sub(def.params.len());
                 if def.recursive {

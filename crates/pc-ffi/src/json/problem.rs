@@ -1741,7 +1741,10 @@ pub fn parse_options(v: &Value) -> Result<Options, String> {
     for (key, val) in map {
         let path = format!("options.{key}");
         match key.as_str() {
-            "h0" => o.h0 = positive(val, &path)?,
+            "h0" => {
+                o.h0 = positive(val, &path)?;
+                o.h0_given = true;
+            }
             "hmin" => o.hmin = positive(val, &path)?,
             "hmax" => o.hmax = positive(val, &path)?,
             "tol_x" => o.tol_x = positive(val, &path)?,

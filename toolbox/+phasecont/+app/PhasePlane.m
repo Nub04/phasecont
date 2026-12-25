@@ -382,10 +382,6 @@ classdef PhasePlane < handle
         DragFrom = []
         % The slider rows of a session file, until the strip is there.
         SessionRows = []
-        % The slider rows that the values of a session give, before the file's
-        % own rows; empty for a model that was opened. saveSession writes the
-        % rows that differ from them.
-        SliderBase = []
         % The 3D view that was left last, as struct(Name, Range, View), for
         % the 3D tab to bring back; empty when there is none.
         Last3D = []
@@ -2066,12 +2062,24 @@ classdef PhasePlane < handle
             % setZAxis of a script leaves them off.
             if app.ZIndex == 0 && name ~= app.NoZ
                 app.rememberNullclines();
-            elseif app.ZIndex > 0 && name == app.NoZ ...
-                    && bitand(app.Marks, app.Nulls3DBit) ~= 0
-                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
+            back = app.ZIndex > 0 && name == app.NoZ ...
+                && bitand(app.Marks, app.Nulls3DBit) ~= 0;
+            if back
                 app.NullclinesOn = true;
             end
-            app.setZAxis(name);
+            try
+                app.setZAxis(name);
+            catch err
+                % The 3D view stays, and so do its nullclines off.
+                if back
+                    app.NullclinesOn = false;
+                end
+                rethrow(err);
+            end
+            if back
+                app.Marks = bitand(app.Marks, bitcmp(app.Nulls3DBit));
+            end
         end
 
         function comeBack3D(app, last)
@@ -2661,10 +2669,8 @@ classdef PhasePlane < handle
 
         function takeSessionRows(app)
             % The slider rows of the session file that was just read.
-            app.SliderBase = [];
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
                 app.Sliders.sync();
-                app.SliderBase = app.Sliders.rows();
             end
             if ~isempty(app.SessionRows) && ~isempty(app.Sliders) && isvalid(app.Sliders)
                 app.Sliders.setRows(app.SessionRows);
@@ -3109,11 +3115,29 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            % As in the list, a coordinate at rounding level of the window
+            % As in the list, a coordinate at rounding level of its axis
             % shows as 0.
             u = pt.U(:).';
-            u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            u(abs(u) <= app.roundingLevel()) = 0;
             text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
+        end
+
+        function tiny = roundingLevel(app)
+            % For each variable, what is rounding noise: 1e-12 of the length
+            % of its axis, and of the longer of x and y for one without an
+            % axis or in polar, cylindrical and spherical coordinates.
+            w = app.Window;
+            tiny = repmat(max(w(2) - w(1), w(4) - w(3)), 1, numel(app.Model.Variables));
+            if app.Coordinates == "euclidean"
+                tiny(app.XIndex) = w(2) - w(1);
+                if ~app.oneAxis()
+                    tiny(app.YIndex) = w(4) - w(3);
+                end
+                if app.ZIndex > 0
+                    tiny(app.ZIndex) = diff(app.ZWindow);
+                end
+            end
+            tiny = 1e-12 * tiny;
         end
 
         function drawSelection(app)
@@ -3592,13 +3616,10 @@ classdef PhasePlane < handle
                 f.clickMode = char(app.ClickMode);
             end
             if ~isempty(app.Sliders) && isvalid(app.Sliders)
-                init = app.modelStart();
                 rows = app.Sliders.rows();
-                base = app.SliderBase;
-                if isempty(base)
-                    base = app.Sliders.openedRows(init(1));
-                end
-                if ~isequaln(rows, base)
+                % Opening the file gives a row the range of the value in
+                % the file, so any other range is written.
+                if ~isequaln(rows, app.Sliders.openedRows())
                     f.sliders = struct("target", cellstr(rows.Codes).', ...
                         "from", num2cell(rows.Ranges(:, 1)), "to", num2cell(rows.Ranges(:, 2)));
                 end
@@ -6662,6 +6683,10 @@ classdef PhasePlane < handle
             % Zoom by COUNT notches of the wheel (below 0 zooms in) about
             % the point [x y] of the axes. The limits move at once; the
             % window follows when the wheel rests.
+            if ~isempty(app.Pan)
+                % A drag of the window is under way.
+                return
+            end
             ax = app.Axes;
             f = app.WheelStep ^ count;
             xl = point(1) + (ax.XLim - point(1)) * f;
@@ -6711,7 +6736,13 @@ classdef PhasePlane < handle
             % The title of a pop-out: the model and its parameter values, so
             % that two copies can be told apart.
             lines = equationsOf(app.Model);
-            if lines == ""
+            if strlength(lines) > 78
+                % One equation to a line, each cut at the width of the plot.
+                lines = split(lines, ",   ");
+                long = strlength(lines) > 78;
+                lines(long) = extractBefore(lines(long), 76) + "...";
+            end
+            if isequal(lines, "") || numel(lines) > 8
                 [~, stem, ext] = fileparts(app.Model.File);
                 lines = "Model: " + stem + ext;
             end
@@ -6842,14 +6873,18 @@ classdef PhasePlane < handle
 
         function yes = notIsolated(app)
             % True when so many of the equilibria have a zero eigenvalue (a
-            % multiplier 1 on a map) that they lie on a line of them.
+            % multiplier 1 on a map) that they lie on a line of them. Zero is
+            % judged by the other eigenvalues of the point, so that the unit
+            % of time of the model does not count.
             count = 0;
             for pt = app.AutoEquilibria
                 ev = pt.Eigenvalues;
+                least = 0;
                 if app.Model.IsMap
                     ev = ev - 1;
+                    least = 1;
                 end
-                count = count + any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
+                count = count + any(abs(ev) <= 1e-6 * max([least; abs(pt.Eigenvalues(:))]));
             end
             yes = count >= app.LineCount;
         end
@@ -6942,6 +6977,8 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            % A drag whose release has not come yet ends here.
+            app.endPan();
             % Only a plain left press starts a run: a double click sends a
             % second press, and the other buttons move the window.
             how = string(app.Figure.SelectionType);
@@ -7518,28 +7555,39 @@ classdef PhasePlane < handle
         function onParamEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Parameter(row));
+            if app.refusedComma(ev, name)
+                return
+            end
             app.guard(@() app.editParameter(name, ev.NewData));
         end
 
         function onSliceEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Slice(row));
+            if app.refusedComma(ev, name)
+                return
+            end
             value = ev.NewData;
             if ischar(value) || isstring(value)
                 value = str2double(value);
             end
-            % A column of numbers reads "0,5" as 5 itself; EditData holds
-            % what was typed.
+            app.guard(@() app.takeSlice(name, value));
+        end
+
+        function tf = refusedComma(app, ev, name)
+            % True when the text typed into a table cell holds a comma,
+            % which is then said. A column of numbers reads "0,5" as 5
+            % itself; guard puts the old value back. EditData holds what
+            % was typed.
             typed = ev.NewData;
             if isprop(ev, "EditData") || isfield(ev, "EditData")
                 typed = ev.EditData;
             end
-            if (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","))
+            tf = (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","));
+            if tf
                 app.guard(@() error("phasecont:app:badValue", ...
                     "Type %s with a point for decimals, not a comma.", name));
-                return
             end
-            app.guard(@() app.takeSlice(name, value));
         end
 
         function takeSlice(app, name, value)
@@ -7573,13 +7621,10 @@ classdef PhasePlane < handle
         end
 
         function openAsked(app, file)
-            % Opens FILE after the Studio asked about branches that are not
-            % in a saved session.
-            ok = app.Studio.mayDiscard("The diagram has branches that are not " ...
-                + "in a saved session. Open the file and discard them?");
-            if ok && isvalid(app)
-                app.openSession(file);
-            end
+            % Opens FILE as the Open button of the window does: it asks
+            % about branches that are not in a saved session, and says so
+            % when FILE is not a session.
+            app.Studio.openAsked(file);
         end
     end
 

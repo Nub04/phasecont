@@ -32,8 +32,10 @@ function R = scanModel(source, options)
 %                      U+202E, U+2066 to U+2069)
 %     SCAN003 warning  zero-width or direction mark (U+200B to U+200F, U+FEFF
 %                      anywhere but the first character) that is not on a
-%                      plain comment line. One finding: the count, the
-%                      distinct code points and the first line
+%                      plain comment line, or a line separator (U+0085, U+2028,
+%                      U+2029) on any line: an editor may show a line there
+%                      that the engine does not read as one. One finding: the
+%                      count, the distinct code points and the first line
 %     SCAN004 info     count of other non-ASCII characters. For a file that
 %                      is not valid UTF-8 the row also says so: the bytes
 %                      that do not fit are replaced, the model loads and
@@ -57,7 +59,8 @@ function R = scanModel(source, options)
 %                      error. The row gives the first error, or the error of
 %                      the line or token limit when there is one
 %     SCAN011 warning  more than 1000 states
-%     SCAN012 info     the same marks on a '#' comment line (first non-blank
+%     SCAN012 info     the zero-width and direction marks of SCAN003, not the line
+%                      separators, on a '#' comment line (first non-blank
 %                      character '#', not an #include line, before the done
 %                      line, previous line without a backslash). One
 %                      finding, like SCAN003
@@ -141,6 +144,7 @@ c = char(text);
 NL = uint8(1);      % a line break
 BIDI = uint8(2);    % a bidirectional control (SCAN002)
 ZERO = uint8(4);    % a zero-width or direction mark (SCAN003, SCAN012)
+SEP = uint8(8);     % U+0085, U+2028 or U+2029 (SCAN003)
 % The engine's lexer ends a line at LF, at CRLF and at a CR that no LF
 % follows, so a lone CR is a line break here too.
 lf = c == 10;
@@ -149,6 +153,7 @@ lf = [];
 flags = bitor(flags, bitshift(uint8(c == 1564 | (c >= 8234 & c <= 8238) | ...
     (c >= 8294 & c <= 8297)), 1));
 flags = bitor(flags, bitshift(uint8((c >= 8203 & c <= 8207) | c == 65279), 2));
+flags = bitor(flags, bitshift(uint8(c == 133 | c == 8232 | c == 8233), 3));
 % The lexer skips a U+FEFF at the very start of the text, so the patterns
 % that look at the start of a line see a blank there, and it is no mark.
 bomAtStart = ~isempty(c) && c(1) == 65279;
@@ -201,9 +206,10 @@ end
 bump("SCAN002", numel(hits) - min(numel(hits), maxShown));
 % SCAN003 and SCAN012: one finding each, with the count, the distinct code
 % points and the first line. A mark on a '#' comment line is info (SCAN012).
+% A line separator always warns: the text after it may look like a line.
 % Everything else stays a warning: when unsure, warn. All of it is vectorised
 % over the text; no loop runs over characters or lines.
-hits = find(bitand(flags, ZERO));
+hits = find(bitand(flags, bitor(ZERO, SEP)));
 if ~isempty(hits)
     hl = linesOf(nl, hits);
     % A '#' line: the first character that is not a blank (space, tab, CR;
@@ -231,7 +237,8 @@ if ~isempty(hits)
     % after any line with a backslash warns.
     bsLines = unique(linesOf(nl, find(c == 92)));
     afterBackslash = ismember(hl - 1, bsLines);
-    inComment = isHash & ~include & beforeDone & ~afterBackslash;
+    inComment = isHash & ~include & beforeDone & ~afterBackslash & ...
+        bitand(flags(hits), SEP) == 0;
     describe(hits(inComment), "SCAN012", ...
         "on comment lines", "; comments do not change the model");
     describe(hits(~inComment), "SCAN003", ...
@@ -240,7 +247,8 @@ if ~isempty(hits)
 end
 
 % SCAN004: code points, so a surrogate pair counts once.
-nOther = nnz(c > 127 & bitand(flags, bitor(BIDI, ZERO)) == 0 & c ~= 65279 & ...
+nOther = nnz(c > 127 & bitand(flags, bitor(bitor(BIDI, ZERO), SEP)) == 0 & ...
+    c ~= 65279 & ...
     ~(c >= 56320 & c <= 57343));
 flags = [];
 if nOther > 0
@@ -533,6 +541,18 @@ end
             dNoun = "zero-width or direction mark";
         else
             dNoun = "zero-width or direction marks";
+        end
+        nSep = nnz(bitand(flags(pos), SEP));
+        if nSep > 0
+            if nSep < dN
+                dNoun = "marks and line separators";
+            elseif dN == 1
+                dNoun = "line separator";
+            else
+                dNoun = "line separators";
+            end
+            tail = "; an editor may show what follows a line separator as " + ...
+                "a line of its own, but the engine does not end a line there";
         end
         dFirst = lineAt(pos(1));
         add(rid, dFirst, sprintf("%d %s %s (%s), the first on line %d%s.", ...
