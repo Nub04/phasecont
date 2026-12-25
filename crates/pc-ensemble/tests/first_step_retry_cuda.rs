@@ -182,7 +182,7 @@ fn a_trial_point_with_a_nan_keeps_the_step_it_had() {
     );
     assert!(f1[2].is_nan() && f1[3].is_infinite(), "{f1:?}");
     // The first step when the trial point gives no second derivative.
-    let h1 = (0.01 / norm(&f0)).powf(0.2);
+    let h1 = pc_ir::hostmath::powf(0.01 / norm(&f0), 0.2);
     assert!(h1 < 100.0 * h0);
 
     let m = build_model(src);
