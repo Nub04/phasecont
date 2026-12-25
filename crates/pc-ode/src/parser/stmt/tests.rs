@@ -2267,3 +2267,29 @@ fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
         })
     );
 }
+
+#[test]
+fn a_plus_before_an_index_value_is_dropped_as_in_xppaut() {
+    // XPPAUT 8.5.2 reads `+[j]` in a list and in an array line as `[j]`
+    // (measured 2026-12-24).
+    for (text, plain) in [
+        ("x[1..2](0)=+[j]", "x[1..2](0)=[j]"),
+        ("par a[1..2]=+[j]", "par a[1..2]=[j]"),
+        ("init x[1..2]=+[j]", "init x[1..2]=[j]"),
+        ("number n[1..2]=+[j]", "number n[1..2]=[j]"),
+    ] {
+        assert_eq!(clean(text), clean(plain), "{text}");
+    }
+    // After a plain `(0)=`, and in an array line that a comment follows, XPPAUT
+    // starts at 0. The other forms PhaseCont refuses as it does `+ 3`.
+    for text in [
+        "x(0)=+[j]",
+        "x[1..2](0)=+[j] # c",
+        "x[1..2](0)=+ [j]",
+        "x[1..2](0)=+[j]+1",
+        "par a[1..2]=+ [j]",
+        "par a[1..2]=++[j]",
+    ] {
+        assert!(!codes(text).is_empty(), "{text}");
+    }
+}
