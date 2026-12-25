@@ -1,0 +1,272 @@
+//! Folds of planar cycles where the parameter is flat to rounding (SPEC §7). On the flat part
+//! of a canard the parameter part of the tangent is rounding noise, so its sign cannot place
+//! the fold. The multiplier that is not 1 is D = exp(T int_0^1 tr f_u dtau) there, and the
+//! zero of ln D can.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::codim2::nontrivial;
+use super::continuation::{Scaled, unscale_point};
+use super::interpolate;
+use super::problem::{CycleProblem, PLANAR_TOL, far_side};
+use crate::branch::{Branch, Extras, Options, Point, SpecialPoint};
+use crate::palc::{Corrected, correct, tangent_or_kernel};
+use crate::problem::Problem;
+use crate::tests_fn;
+
+/// ln D at which the search for its zero stops.
+const AT_ZERO: f64 = 1e-10;
+
+/// A point is placed when ln D there is at most this part of its smaller value at the two
+/// ends: a larger one means that the values do not come down to a zero.
+const ROOT_PART: f64 = 1e-2;
+
+/// The LPC points between the points `a` and `b` of `branch` for each `(a, b)` of `folds`
+/// where ln D has a zero that can be trusted. A step that fails is left alone, and the
+/// warning on folds names it. The points are not yet in the branch: [`add_flat_folds`]
+/// puts them there once the coefficients of the other points are computed.
+pub(super) fn locate_flat_folds(
+    p: &mut Scaled<CycleProblem<'_>>,
+    branch: &Branch,
+    folds: &[(usize, usize)],
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Vec<SpecialPoint> {
+    let found = folds.iter().filter_map(|&(a, b)| {
+        let (pa, pb) = (&branch.points[a], &branch.points[b]);
+        let point = zero_of_log_d(p, pa, pb, opts, cancel)?;
+        Some(SpecialPoint {
+            label: "LPC".to_string(),
+            index: b,
+            point,
+            extras: Extras::default(),
+        })
+    });
+    found.collect()
+}
+
+/// Puts the points of [`locate_flat_folds`] into `branch`, in the order of the branch, each
+/// with a warning on the coefficient that it does not get. On a coarse mesh the normal form
+/// at such a point was off in size and in sign, where alpha was right to 7 digits.
+pub(super) fn add_flat_folds(branch: &mut Branch, found: Vec<SpecialPoint>) {
+    for fold in found {
+        let ntst = fold.point.mesh.len().saturating_sub(1);
+        branch.warnings.push(format!(
+            "LPC point at alpha = {}: no normal form coefficient: the parameter is flat to \
+             rounding there, so the point is placed from the multiplier, and a coefficient \
+             computed on NTST {ntst} is not reliable; run with NTST {} or more",
+            fold.point.alpha,
+            2 * ntst
+        ));
+        let at = branch.specials.partition_point(|s| s.index <= fold.index);
+        branch.specials.insert(at, fold);
+    }
+}
+
+/// The point between `pa` and `pb`, two points of a branch with their original unknowns,
+/// where ln D is zero. The orbits between them are corrected on the hyperplanes across the
+/// chord from `pa` to `pb`, on the mesh of `pb` and with `pa` as the reference of the phase,
+/// as the step between them saw it.
+fn zero_of_log_d(
+    p: &mut Scaled<CycleProblem<'_>>,
+    pa: &Point,
+    pb: &Point,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Option<Point> {
+    let (n, k, s) = (p.inner.states(), p.k, p.s);
+    let first = if pa.mesh == pb.mesh {
+        pa.u[..k].to_vec()
+    } else {
+        let basis = p.inner.basis();
+        interpolate(basis, n, &pa.mesh, &pb.mesh, basis.m(), &pa.u[..k]).ok()?
+    };
+    p.inner.set_mesh(pb.mesh.clone(), &first);
+    let unknowns = |profile: &[f64], pt: &Point| {
+        let mut x = profile.to_vec();
+        x.extend([pt.u[k], pt.alpha]);
+        p.scale(&mut x);
+        x
+    };
+    let xa = unknowns(&first, pa);
+    let xb = unknowns(&pb.u[..k], pb);
+    let mut v: Vec<f64> = xb.iter().zip(&xa).map(|(b, a)| b - a).collect();
+    let h = v.iter().map(|d| d * d).sum::<f64>().sqrt();
+    if !(h.is_finite() && h > 0.0) {
+        return None;
+    }
+    v.iter_mut().for_each(|d| *d /= h);
+    let log_d = |p: &mut Scaled<CycleProblem<'_>>, x: &[f64]| {
+        let mut y = x.to_vec();
+        y[..k].iter_mut().for_each(|v| *v /= s);
+        p.inner.trace_log(&y).ok()
+    };
+    let (ga, gb) = (log_d(p, &xa)?, log_d(p, &xb)?);
+    // Around a vertical family D is 1, and what is computed for ln D is the error of the
+    // mesh, which changes sign too. One end has to be further from 1 than a planar
+    // multiplier is trusted to.
+    if !(ga * gb < 0.0 && ga.abs().max(gb.abs()) >= PLANAR_TOL) {
+        return None;
+    }
+    // Illinois regula falsi, as for the other special points.
+    let (mut lo, mut hi, mut flo, mut fhi) = (0.0, h, ga, gb);
+    let mut side = 0_i8;
+    let mut best: Option<(f64, f64, Vec<f64>, usize)> = None;
+    for _ in 0..opts.max_locate {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut at = (lo * fhi - hi * flo) / (fhi - flo);
+        if !(at > lo && at < hi) {
+            at = 0.5 * (lo + hi);
+        }
+        let guess = xa.iter().zip(&v).map(|(x, d)| x + at * d).collect();
+        let Corrected::Done { x, iters } = correct(p, &xa, &v, at, guess, opts, cancel) else {
+            break;
+        };
+        let g = log_d(p, &x)?;
+        if best.as_ref().is_none_or(|(b, ..)| g.abs() < *b) {
+            best = Some((g.abs(), at, x, iters));
+        }
+        if g.abs() <= AT_ZERO {
+            break;
+        }
+        if (g > 0.0) == (fhi > 0.0) {
+            (hi, fhi) = (at, g);
+            if side == -1 {
+                flo /= 2.0;
+            }
+            side = -1;
+        } else {
+            (lo, flo) = (at, g);
+            if side == 1 {
+                fhi /= 2.0;
+            }
+            side = 1;
+        }
+        if hi - lo <= 1e-13 * h {
+            break;
+        }
+    }
+    let (g, at, x, iters) = best?;
+    if g > ROOT_PART * ga.abs().min(gb.abs()) {
+        return None;
+    }
+    let (tangent, det) = tangent_or_kernel(p, &x, &v).ok()?;
+    let r = tests_fn::evaluate(p, &x, &tangent, det, opts, &mut Vec::new()).ok()?;
+    let last = x.len() - 1;
+    let mut point = Point {
+        u: x[..last].to_vec(),
+        alpha: x[last],
+        tangent,
+        eigenvalues: r.eigenvalues,
+        tests: r.tests,
+        codim2: r.codim2,
+        h: at,
+        newton_iters: iters,
+        mesh: p.mesh(),
+    };
+    unscale_point(&mut point, k, s);
+    Some(point)
+}
+
+/// Takes the normal form coefficient from each LPC point of `branch`, a planar model without
+/// jumps and kinks, whose multiplier is not 1 to within `PLANAR_TOL`: at a fold of cycles it
+/// passes 1, so what is left is the error of the mesh. On the meshes measured, a coefficient
+/// that was off by more than 5 per cent, up to the wrong sign, came with such a multiplier.
+/// A point whose multiplier stays below 1/2, or above 2, on both sides may itself be false,
+/// and the warning says so.
+pub(super) fn check_fold_coefficients(branch: &mut Branch) {
+    let points = &branch.points;
+    let side = |i: usize| points.get(i).map_or(0, |p| far_side(&p.eigenvalues, 2.0));
+    for fold in branch.specials.iter_mut().filter(|s| s.label == "LPC") {
+        let mu = nontrivial(&fold.point.eigenvalues);
+        let Some(&(re, im)) = mu.first() else {
+            continue;
+        };
+        if (re - 1.0).hypot(im) <= PLANAR_TOL {
+            continue;
+        }
+        let before = fold.index.checked_sub(1).map_or(0, side);
+        let doubt = if before != 0 && before == side(fold.index) {
+            ". The multiplier stays below 0.5, or above 2, on both sides of the point, so this \
+             LPC point may itself be false"
+        } else {
+            ""
+        };
+        if fold.extras.coefficient.take().is_none() && doubt.is_empty() {
+            continue;
+        }
+        fold.extras.coefficient2 = None;
+        fold.extras.normalization = None;
+        branch.warnings.push(format!(
+            "LPC point at alpha = {}: no normal form coefficient: at a fold of cycles a \
+             multiplier besides the trivial one passes 1, and here it is {re:.3}, so the point \
+             is not accurate enough for one, as on a mesh that is too coarse or with a \
+             parameter far from 0; increase NTST or NCOL{doubt}",
+            fold.point.alpha
+        ));
+    }
+}
+
+/// Where the parameter does not change along a branch of cycles, to the tolerance of the
+/// corrector, the test of the tangent changes sign with rounding and each search for an LPC
+/// point fails. One line says so in place of a warning per step.
+pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
+    let failed =
+        |w: &String| w.starts_with("could not locate LPC ") || w.starts_with("the search for LPC ");
+    let Some(first) = branch.points.first().map(|p| p.alpha) else {
+        return;
+    };
+    let spread = branch
+        .points
+        .iter()
+        .fold(0.0_f64, |m, p| m.max((p.alpha - first).abs()));
+    let unchanged = spread <= 10.0 * tol_x * (1.0 + first.abs());
+    if !(unchanged && branch.warnings.iter().any(failed)) {
+        return;
+    }
+    let at = branch.warnings.iter().position(failed).unwrap_or(0);
+    branch.warnings.retain(|w| !failed(w));
+    branch.warnings.insert(
+        at,
+        format!(
+            "the parameter does not change along the branch (it stays within {spread:.1e} of \
+             {first}), as where all these orbits exist at one parameter value, so no LPC point \
+             can be located on it"
+        ),
+    );
+}
+
+/// Warns on each LPC point up to which the parameter has not moved from its value at the
+/// start of the branch, while every point had a multiplier besides the trivial one within
+/// `PLANAR_TOL` of 1, as on a centre family. There a coarse mesh makes such points. The point
+/// stays: a fold less deep than this cannot be told apart. On the way to a fold of isolated
+/// cycles the multiplier leaves 1, in whatever units the parameter is.
+pub(super) fn vertical_fold_warnings(branch: &mut Branch, tol_x: f64) {
+    let Some(start) = branch.points.first().map(|p| p.alpha) else {
+        return;
+    };
+    let within = 1e3 * tol_x * (1.0 + start.abs());
+    let neutral = |p: &Point| {
+        let near = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1) <= PLANAR_TOL;
+        nontrivial(&p.eigenvalues).iter().any(near)
+    };
+    for fold in branch.specials.iter().filter(|s| s.label == "LPC") {
+        let before = &branch.points[..fold.index.min(branch.points.len())];
+        let moved = before
+            .iter()
+            .fold((fold.point.alpha - start).abs(), |m, p| {
+                m.max((p.alpha - start).abs())
+            });
+        if moved <= within && before.iter().all(neutral) && neutral(&fold.point) {
+            branch.warnings.push(format!(
+                "LPC point at alpha = {}: the parameter has moved by at most {moved:.1e} from \
+                 the start of the branch up to here, so the branch is vertical to that \
+                 accuracy, as where all these orbits exist at one parameter value, and the \
+                 point may come from the error of the mesh alone",
+                fold.point.alpha
+            ));
+        }
+    }
+}

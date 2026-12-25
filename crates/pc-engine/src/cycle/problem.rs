@@ -171,6 +171,8 @@ pub struct CycleProblem<'a> {
     /// Set by `crossing_ok` for `noise_bracket`: the larger of the LPC tests at the two ends
     /// of the step.
     lpc_size: std::cell::Cell<f64>,
+    /// Set by `noise_bracket` when it drops a step for a multiplier far from 1.
+    pub(super) far_dropped: std::cell::Cell<bool>,
 }
 
 /// `CycleProblem::modes`: a corrector may not pass through zero amplitude.
@@ -212,6 +214,23 @@ const LPC_FLOOR_AT_ONE: f64 = 1e-3;
 /// and next to a Hopf point, are not known better. Next to Hopf points they are computed
 /// off 1 by up to 4e-9 (the Selkov model with its time scaled by 1000).
 const UNIT_ROUNDING: f64 = 1.0 / (1_u32 << 26) as f64;
+
+/// A sign change of the LPC test of a smooth planar cycle where the multiplier that is not 1
+/// is below 1 / FAR at both ends of the step, or above FAR at both, comes from the mesh: at a
+/// fold it passes 1. The farthest such values met at a fold that is one were 2e-9 and 3e-8
+/// (FitzHugh-Nagumo in fast time on 40 intervals); on a van der Pol canard without a fold
+/// three of four false points are beyond 1e13.
+const FAR: f64 = 1e13;
+
+/// -1 where the multiplier besides the trivial one of a planar cycle is more than the factor
+/// `far` below 1, 1 where it is more than `far` above 1, else 0.
+pub(super) fn far_side(eigs: &[(f64, f64)], far: f64) -> i8 {
+    match nontrivial(eigs).first() {
+        Some(&(mu, _)) if mu * far < 1.0 => -1,
+        Some(&(mu, _)) if mu > far => 1,
+        _ => 0,
+    }
+}
 
 /// 2^-29, about 1.9e-9: a multiplier this close to 1 has no side, whatever the trivial one.
 const NEAR_ONE: f64 = 1.0 / (1_u32 << 29) as f64;
@@ -494,6 +513,7 @@ impl<'a> CycleProblem<'a> {
             last: Vec::new(),
             gated: std::collections::HashSet::new(),
             lpc_size: std::cell::Cell::new(0.0),
+            far_dropped: std::cell::Cell::new(false),
             largest: 0.0,
         };
         problem.set_reference(&setup.profile);
@@ -1007,6 +1027,11 @@ impl<'a> CycleProblem<'a> {
     /// collocation blocks would not do: on the long intervals that an adapted mesh puts on
     /// the slow part of a canard their product is off by a factor of 30.
     fn trace_det(&mut self, x: &[f64]) -> Result<f64, EngineError> {
+        Ok(pc_ir::hostmath::exp(self.trace_log(x)?))
+    }
+
+    /// ln D of [`CycleProblem::trace_det`], T int tr F_u.
+    pub(super) fn trace_log(&mut self, x: &[f64]) -> Result<f64, EngineError> {
         let (n, m) = (self.model.n(), self.basis.m());
         let period = self.read_extras(x);
         self.fill_evals(x, HAVE_J)?;
@@ -1024,7 +1049,7 @@ impl<'a> CycleProblem<'a> {
                 log += h * self.basis.weights()[i] * trace;
             }
         }
-        Ok(pc_ir::hostmath::exp(period * log))
+        Ok(period * log)
     }
 
     /// For each row of the residual at x, sum_j |J_ij x_j| without the alpha column: the
@@ -1287,6 +1312,13 @@ impl Problem for CycleProblem<'_> {
         };
         if i != 0 {
             return false;
+        }
+        if self.modes & (GATE | ROUGH) == GATE && self.states() == 2 {
+            let side = far_side(a, FAR);
+            if side != 0 && side == far_side(b, FAR) {
+                self.far_dropped.set(true);
+                return true;
+            }
         }
         let size = self.lpc_size.get();
         if a.is_empty() || b.is_empty() {
