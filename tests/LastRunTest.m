@@ -555,6 +555,31 @@ classdef LastRunTest < matlab.unittest.TestCase
                 Dt = 0.1, Backend = "cpu");
             testCase.verifyEqual(size(e.X0), [2 2]);
         end
+
+        % ---- memory that runs out while the rows are copied ----
+
+        function memoryThatRunsOutInAPullNamesTheSettings(testCase)
+            lost = {MException("MATLAB:nomem", "Out of memory."), ...
+                MException("MATLAB:array:SizeLimitExceeded", "Too large."), ...
+                MException("MATLAB:unexpectedCPPexception", "%s", ...
+                "Unexpected Standard exception from MEX file." + newline ...
+                + "What() is: bad allocation")};
+            st = struct("stride", 3, "branches", struct("points", 5, "specials", []));
+            for k = 1:numel(lost)
+                run = struct("copy", @(varargin) raise(lost{k}, varargin{:}));
+                rows = phasecont.internal.RunRows(false);
+                testCase.says(@() rows.pull(run, st), "phasecont:run:memory", "Lower MaxSteps");
+                testCase.says(@() phasecont.internal.RunRows(false).collect(run, st), ...
+                    "phasecont:run:memory", "use Thin");
+            end
+            other = {MException("phasecont:engine:badHandle", "gone"), ...
+                MException("MATLAB:unexpectedCPPexception", "%s", "What() is: vector too long")};
+            for k = 1:numel(other)
+                run = struct("copy", @(varargin) raise(other{k}, varargin{:}));
+                rows = phasecont.internal.RunRows(false);
+                testCase.verifyError(@() rows.pull(run, st), other{k}.identifier);
+            end
+        end
     end
 end
 
@@ -576,4 +601,8 @@ function v = optionOf(args, name)
 % The values of the option NAME in the arguments of a call.
 v = args(1 + find(cellfun(@(c) (ischar(c) || isstring(c)) && isscalar(string(c)) ...
     && strcmpi(c, name), args)));
+end
+
+function varargout = raise(err, varargin) %#ok<STOUT>
+throw(err);
 end

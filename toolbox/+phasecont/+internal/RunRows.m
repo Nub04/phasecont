@@ -35,7 +35,35 @@ classdef RunRows < handle
             obj.Live = live;
         end
 
-        function pts = pull(obj, run, st, budget)
+        function pts = pull(obj, run, st, varargin)
+            % PTS = pull(ROWS, RUN, ST, BUDGET) is copyNew; memory that runs
+            % out here is phasecont:run:memory (memoryError).
+            try
+                pts = obj.copyNew(run, st, varargin{:});
+            catch err
+                told = phasecont.internal.memoryError(err);
+                if told.identifier == "phasecont:run:memory"
+                    throw(told);
+                end
+                rethrow(err);
+            end
+        end
+
+        function out = collect(obj, run, st)
+            % OUT = collect(ROWS, RUN, ST) is joinAll, with the same words for
+            % memory that runs out.
+            try
+                out = obj.joinAll(run, st);
+            catch err
+                told = phasecont.internal.memoryError(err);
+                if told.identifier == "phasecont:run:memory"
+                    throw(told);
+                end
+                rethrow(err);
+            end
+        end
+
+        function pts = copyNew(obj, run, st, budget)
             % Copies the rows that arrived since the last pull. PTS is the
             % cell of joined rows when live is on, and empty otherwise.
             % BUDGET (seconds, default Inf) bounds the time of the pull:
@@ -138,7 +166,7 @@ classdef RunRows < handle
             end
         end
 
-        function out = collect(obj, run, st)
+        function out = joinAll(obj, run, st)
             % The result of a run that has stopped, after its last pull: a
             % struct with Status, Json, Points, Specials and Stride (see
             % runLoop). The engine handle is freed here, once the special
