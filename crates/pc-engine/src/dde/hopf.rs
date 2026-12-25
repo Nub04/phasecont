@@ -1303,8 +1303,16 @@ fn run_hopf(
                     continue;
                 }
                 let p = prob.declared(s.alpha[0], s.alpha[1]);
-                match special_coefficients(prob.m, s, &p) {
-                    Ok(v) => s.coefficients = v,
+                match coefficients_of(prob.m, s, &p) {
+                    Ok((v, rounding)) => {
+                        s.coefficients = v;
+                        warnings.extend(rounding.into_iter().map(|words| {
+                            format!(
+                                "coefficients: at the {} special at index {}, {words}",
+                                s.label, s.index
+                            )
+                        }));
+                    }
                     Err(e) if e.is_call_limit() => {
                         crate::branch::end_with_error(&mut stop, &mut warnings, e);
                         break 'post;
@@ -1383,10 +1391,24 @@ pub fn special_coefficients(
     special: &DdeHopfSpecial,
     p: &[f64],
 ) -> Result<Vec<(&'static str, f64)>, EngineError> {
-    let mut out: Vec<(&'static str, f64)> = Vec::new();
+    coefficients_of(m, special, p).map(|(values, _)| values)
+}
+
+/// The names and values of [`special_coefficients`].
+type Coefficients = Vec<(&'static str, f64)>;
+
+/// [`special_coefficients`] with the warnings for the coefficients that are made of rounding.
+fn coefficients_of(
+    m: &mut DdeModel,
+    special: &DdeHopfSpecial,
+    p: &[f64],
+) -> Result<(Coefficients, Vec<String>), EngineError> {
+    let mut out: Coefficients = Vec::new();
+    let rounding;
     match special.label {
         "ZH" => {
             let z = zero_hopf(m, &special.x, p, special.kappa.sqrt())?;
+            rounding = z.rounding_warnings();
             for (re, im, c) in [
                 ("g200_re", "g200_im", z.g200),
                 ("g110_re", "g110_im", z.g110),
@@ -1413,6 +1435,7 @@ pub fn special_coefficients(
             })?;
             let w1 = special.kappa.sqrt();
             let h = hopf_hopf(m, &special.x, p, w1.max(w2), w1.min(w2))?;
+            rounding = h.rounding_warnings();
             out.push(("omega_large", h.omega1));
             out.push(("omega_small", h.omega2));
             for (re, im, c) in [
@@ -1438,7 +1461,7 @@ pub fn special_coefficients(
             )));
         }
     }
-    Ok(out)
+    Ok((out, rounding))
 }
 
 /// The warning of a branch for a special that `special_coefficients` refused.

@@ -179,6 +179,13 @@ impl<'a> Ctx<'a> {
         self
     }
 
+    /// The moduli of the components of the point, in the coordinates of the vectors.
+    pub(super) fn point_moduli(&self) -> Vec<f64> {
+        (0..self.x.len())
+            .map(|i| self.x[i].abs() / self.d.as_ref().map_or(1.0, |d| d[i]))
+            .collect()
+    }
+
     /// `D v`.
     fn states<'v>(&self, v: &'v [C]) -> Cow<'v, [C]> {
         match &self.d {

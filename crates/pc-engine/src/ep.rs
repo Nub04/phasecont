@@ -458,6 +458,18 @@ pub fn equilibrium_degenerate(
     newton_equilibrium(model, setup, opts, true, None)
 }
 
+/// What Newton's method does at a Jacobian that the plain pivot test calls singular.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnSingular {
+    /// The error.
+    Fail,
+    /// The degenerate accept of [`equilibrium_degenerate`].
+    Accept,
+    /// The scaled retry of [`Lu::new`], and the error only where that finds the matrix singular
+    /// too (SPEC section 5): the delay equilibria.
+    Rescale,
+}
+
 /// The equilibrium that a run starts from: [`equilibrium`] with the cap of the start (see
 /// `Options::start_newton`), ended by `cancel`, and with the likely causes of a singular
 /// Jacobian in the message.
@@ -465,6 +477,7 @@ pub(crate) fn start_equilibrium(
     model: &mut dyn ModelEval,
     setup: &EpSetup,
     opts: &Options,
+    on_singular: OnSingular,
     cancel: &AtomicBool,
 ) -> Result<Vec<f64>, EngineError> {
     let changed = opts.max_newton != Options::default().max_newton;
@@ -477,7 +490,7 @@ pub(crate) fn start_equilibrium(
         max_newton: cap,
         ..opts.clone()
     };
-    newton_equilibrium(model, setup, &opts, false, Some(cancel)).map_err(|e| match e {
+    newton(model, setup, &opts, on_singular, Some(cancel)).map_err(|e| match e {
         EngineError::Singular(_) => EngineError::Singular(
             "the Jacobian is singular in the Newton iteration for the first point; likely \
              causes are a start value where the equations are flat, so that Newton cannot \
@@ -495,6 +508,22 @@ pub(crate) fn newton_equilibrium(
     setup: &EpSetup,
     opts: &Options,
     accept_degenerate: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<f64>, EngineError> {
+    let on_singular = if accept_degenerate {
+        OnSingular::Accept
+    } else {
+        OnSingular::Fail
+    };
+    newton(model, setup, opts, on_singular, cancel)
+}
+
+/// The iteration of [`newton_equilibrium`].
+pub(crate) fn newton(
+    model: &mut dyn ModelEval,
+    setup: &EpSetup,
+    opts: &Options,
+    on_singular: OnSingular,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<f64>, EngineError> {
     check_setup(model, setup, false)?;
@@ -523,12 +552,12 @@ pub(crate) fn newton_equilibrium(
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
         // The search keeps the plain pivot test: its rule for a singular Jacobian is
-        // stated on it (SPEC 8ai-2).
+        // stated on it (SPEC 8ai-2). A delay model has no such search and tries once more.
         let lu = match Lu::new_unscaled(&jac, n) {
             Ok(lu) => lu,
             // See `equilibrium_degenerate` for the rule.
             Err(LinalgError::Singular)
-                if accept_degenerate
+                if on_singular == OnSingular::Accept
                     && finite
                     && (f.iter().all(|v| *v == 0.0)
                         || (steps >= 2
@@ -538,6 +567,7 @@ pub(crate) fn newton_equilibrium(
             {
                 return finite_state(u);
             }
+            Err(LinalgError::Singular) if on_singular == OnSingular::Rescale => Lu::new(&jac, n)?,
             Err(e) => return Err(e.into()),
         };
         before = fmax;
@@ -605,7 +635,7 @@ pub fn continue_ep(
         check_setup(model, setup, true)?;
         setup.u0.clone()
     } else {
-        start_equilibrium(model, setup, opts, cancel)?
+        start_equilibrium(model, setup, opts, OnSingular::Fail, cancel)?
     };
     let mut start = setup.clone();
     start.u0 = u.clone();

@@ -638,7 +638,10 @@ null_residual_hopf, null_residual_zero, omega, s, s_product and theta, in alphab
 order. Each g is [real, imaginary]. s_product is g200 g011, s is its sign (0 if it is
 exactly 0), theta is Re g110 / Re g200 and e is the combination of the coefficients of the
 paper, section 6.2.1 of arXiv 1903.08276. theta is null where Re g200 is 0, and e is null
-where it is not a finite number. The critical eigenvectors have a 2-norm of 1 and the sign
+where it is not a finite number. A real part of g200, g110 or g011 below 1e-10 of the terms
+it is added up from counts as 0 in s_product, s, theta and e, and a warning on standard
+error names it. A warning also names one that may be nothing but rounding; the numbers are
+then printed as computed. The critical eigenvectors have a 2-norm of 1 and the sign
 of the real one is fixed by a rule of this program, so g200, g110 and g011 are fixed only up
 to that sign. The coefficients g210, g111 and g021 depend on the coordinates; g200, g110,
 g011, g300, s_product, theta and e do not. null_residual_zero and null_residual_hopf are the
@@ -684,7 +687,10 @@ the equation of z1 (g2100, g1011) and of z2 |z1|^2 and z2 |z2|^2 in the equation
 Re g2100 Re g0021, sign is its sign (0 if it is exactly 0), theta is Re g1011 / Re g0021 and
 delta is Re g1110 / Re g2100, the numbers that section 8.3 of arXiv 1903.08276 (with its
 supplement S3.2) uses to sort a point into a case. theta and delta are null where the
-denominator is 0. A negative product is the difficult case. theta,
+denominator is 0. A real part below 1e-10 of the terms it is added up from counts as 0 in
+product, sign, theta, delta and case, and a warning on standard error names it. A warning
+also names one that may be nothing but rounding; the numbers are then printed as computed.
+A negative product is the difficult case. theta,
 delta and the sign of product do not depend on the scale of the eigenvectors, but the g
 values and product do. null_residual_1 and null_residual_2 are the
 relative sizes of Delta(i omega1) q1 and Delta(i omega2) q2, and a value above 1e-4 means
