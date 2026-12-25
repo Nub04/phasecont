@@ -77,7 +77,7 @@ pub const EXPRESSION_TOO_DEEP: Code = Code(17);
 ///
 /// An expression that would go past this limit or past [`MAX_CHAIN`] gets one
 /// [`EXPRESSION_TOO_DEEP`] error and the rest of it is skipped.
-const MAX_DEPTH: usize = 200;
+pub const MAX_DEPTH: usize = 200;
 
 /// The highest tree the parser builds. A leaf has height 1 and every node adds
 /// one level, so a chain of `n` terms is `n` levels high. XPPAUT 8.5.2 reads a

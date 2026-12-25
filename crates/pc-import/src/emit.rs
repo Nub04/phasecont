@@ -7,6 +7,8 @@
 
 use std::collections::HashSet;
 
+use pc_ode::parser::expr::{EXPRESSION_TOO_DEEP, MAX_DEPTH};
+
 use crate::error::{ImportError, Kind, Result};
 use crate::expr::Expr;
 use crate::names::{Namer, TIME, formal_index};
@@ -221,10 +223,32 @@ pub fn emit(m: &OdeModel) -> Result<Imported> {
         guard(&out)?;
     }
     out.push_str("done\n");
+    readable(&out)?;
 
     let mut warnings = namer.take_warnings();
     warnings.extend(long_lines(&out));
     Ok(Imported { ode: out, warnings })
+}
+
+/// Refuses a formula that the reader would refuse as nested too deeply. Each level takes at
+/// least one byte, so only a line longer than the limit can be one, and no other is parsed.
+fn readable(ode: &str) -> Result<()> {
+    for line in ode.lines().filter(|l| l.len() > MAX_DEPTH) {
+        let (_, diagnostics) = pc_ode::parse(line, pc_ode::FileId(0));
+        if diagnostics.iter().any(|d| d.code == EXPRESSION_TOO_DEEP) {
+            let head = line.split(['=', '\'', '(']).next().unwrap_or(line);
+            return Err(ImportError::new(
+                Kind::TooLarge,
+                format!(
+                    "the formula of `{}` is nested more than {MAX_DEPTH} levels deep, more \
+                     than PhaseCont reads in an `.ode` file; this comes from many `if` blocks \
+                     with `return` in a row, or from brackets inside brackets; use fewer of them",
+                    head.chars().take(40).collect::<String>()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The longest line, without its line break, that XPPAUT 8.5.2 reads (measured 2026-12-24).
