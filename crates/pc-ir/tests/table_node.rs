@@ -1,5 +1,5 @@
-//! The segment that a table lookup takes at a node (docs/language.md: the slope at an
-//! interior node is the slope of the segment to the right).
+//! The segment that a table lookup takes at a node (crates/pc-ode/docs/language.md: the
+//! slope at an interior node is the slope of the segment to the right).
 
 use pc_ir::math::{table, table_slope};
 

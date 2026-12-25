@@ -375,8 +375,9 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     // saturates, so a negative `t` and a NaN give segment 0.
     let top = npts.saturating_sub(2);
     let i = (t as usize).min(top);
-    // A node takes the segment to its right (docs/language.md), but `t` can be rounded to just
-    // below the node's number. Only there is `x` compared with the node without rounding.
+    // A node takes the segment to its right (crates/pc-ode/docs/language.md), but `t` can be
+    // rounded to just below the node's number. Only there is `x` compared with the node without
+    // rounding.
     if t >= (i as i64).wrapping_add(1) as f64 * NEAR_NODE && i < top {
         return segment_next_to_node(data, x, i);
     }
