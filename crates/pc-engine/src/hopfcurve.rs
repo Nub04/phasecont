@@ -46,7 +46,7 @@
 
 use crate::branch::{Branch, Options, Point};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
-use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent};
+use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::model::ModelEval;
@@ -601,7 +601,13 @@ pub fn continue_hopf_curve(
              Hopf point"
         )));
     }
-    let tangent = start_tangent(&mut problem, &x)?;
+    let n = problem.m.n;
+    let tangent = start_tangent_in_any_units(&mut problem, &x, n, &|a| {
+        // The size of the terms of M / S, from the start.
+        let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
+        let square = matmul(&a, &a, n).into_iter().fold(0.0_f64, f64::max);
+        square / scale + x[n + 1].abs()
+    })?;
     // The points are reported in kappa while the run is under way, as at its end.
     let mut report = |p: &Point| {
         if scale == 1.0 {

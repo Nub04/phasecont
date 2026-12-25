@@ -242,6 +242,66 @@ pub(crate) fn start_tangent(p: &mut dyn Problem, x: &[f64]) -> Result<Vec<f64>, 
     pc_linalg::room(m, m + 1)?;
     let mut jac = vec![0.0; m * (m + 1)];
     p.jacobian(x, &mut jac)?;
+    null_tangent(jac, m)
+}
+
+/// The power of two with the exponent of `v`, for a normal `v > 0`; else 1.
+fn power_of_two(v: f64) -> f64 {
+    if v.is_normal() && v > 0.0 {
+        f64::from_bits(v.to_bits() & (0x7ff << 52))
+    } else {
+        1.0
+    }
+}
+
+/// `start_tangent`, and for a start that it refuses, once more with every equation divided
+/// by the size of its terms (SPEC section 6, "Start tangent in any units"). The equations
+/// of a curve have different units: with states and time in large units their rows differ
+/// by more than `RANK_TOL` however regular the curve is. A start that `start_tangent`
+/// takes keeps every bit of its tangent.
+///
+/// The first `n` equations are those of the state, exact derivatives: their size is that of
+/// the row itself, with each entry times the size of its unknown. The remaining equations
+/// come out of the bordered system, and a row of them can be rounding noise where it
+/// vanishes identically. Their size is that of the matrix of the bordered system,
+/// `bordered_size` of the state Jacobian `A`, so noise stays small and such a start stays
+/// refused.
+pub(crate) fn start_tangent_in_any_units(
+    p: &mut dyn Problem,
+    x: &[f64],
+    n: usize,
+    bordered_size: &dyn Fn(&[f64]) -> f64,
+) -> Result<Vec<f64>, EngineError> {
+    let refused = match start_tangent(p, x) {
+        Err(e @ EngineError::BadProblem(_)) => e,
+        done => return done,
+    };
+    let mut again = || -> Result<Vec<f64>, EngineError> {
+        let m = p.dim() - 1;
+        let Some(a) = p.state_jacobian(x)? else {
+            return start_tangent(p, x);
+        };
+        let size = power_of_two(bordered_size(&a));
+        let mut jac = vec![0.0; m * (m + 1)];
+        p.jacobian(x, &mut jac)?;
+        let unit: Vec<f64> = x.iter().map(|v| power_of_two(v.abs())).collect();
+        for i in 0..m {
+            let row = if i < n {
+                let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
+                power_of_two(top)
+            } else {
+                size
+            };
+            jac[i..].iter_mut().step_by(m).for_each(|v| *v /= row);
+        }
+        null_tangent(jac, m)
+    };
+    // A second failure says nothing new about the start.
+    again().map_err(|_| refused)
+}
+
+/// The tangent of `start_tangent` from the `m` by `m + 1` curve Jacobian `jac`.
+fn null_tangent(mut jac: Vec<f64>, m: usize) -> Result<Vec<f64>, EngineError> {
     let mut col = vec![1.0; m + 1];
     for (j, c) in col.iter_mut().enumerate() {
         let nrm = norm(&jac[j * m..(j + 1) * m]);
@@ -282,4 +342,72 @@ pub(crate) fn start_tangent(p: &mut dyn Problem, x: &[f64]) -> Result<Vec<f64>, 
         }
     }
     Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A curve problem with two state equations, one bordered equation and a fixed
+    /// Jacobian, 3 by 4, column-major.
+    struct Fixed {
+        jac: [f64; 12],
+    }
+
+    impl Problem for Fixed {
+        fn dim(&self) -> usize {
+            4
+        }
+
+        fn residual(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.fill(0.0);
+            Ok(())
+        }
+
+        fn jacobian(&mut self, _x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&self.jac);
+            Ok(())
+        }
+
+        fn state_jacobian(&mut self, _x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
+            Ok(Some(vec![0.0; 4]))
+        }
+    }
+
+    /// The Jacobian from its rows: two state rows times `state`, then `bordered`.
+    fn fixed(state: f64, bordered: [f64; 4]) -> Fixed {
+        let rows = [
+            [state, 2.0 * state, 0.0, state],
+            [0.0, state, state, -state],
+            bordered,
+        ];
+        let mut jac = [0.0; 12];
+        for (i, row) in rows.iter().enumerate() {
+            for (j, v) in row.iter().enumerate() {
+                jac[i + 3 * j] = *v;
+            }
+        }
+        Fixed { jac }
+    }
+
+    #[test]
+    fn rows_of_different_units_have_a_tangent_and_a_row_of_noise_does_not() {
+        let x = [1.0, 1.0, 1.0, 1.0];
+        let size = |_: &[f64]| 1.0;
+        // Regular: the state rows are in units a million million times larger.
+        let mut p = fixed(1e12, [1.0, -1.0, 2.0, 1.0]);
+        assert!(start_tangent(&mut p, &x).is_err());
+        let t = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap();
+        let by_hand = start_tangent(&mut fixed(1.0, [1.0, -1.0, 2.0, 1.0]), &x).unwrap();
+        for (a, b) in t.iter().zip(&by_hand) {
+            assert!((a - b).abs() < 1e-12, "{t:?} {by_hand:?}");
+        }
+        // A bordered row that is rounding noise for terms of the size 1 is no equation,
+        // whatever its direction and whatever the units of the state rows.
+        for state in [1.0, 1e12] {
+            let mut p = fixed(state, [3e-17, -1e-17, 2e-17, 5e-17]);
+            let e = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap_err();
+            assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
+        }
+    }
 }
