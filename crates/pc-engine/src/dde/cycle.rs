@@ -756,16 +756,7 @@ impl Problem for DdeCycleProblem<'_> {
         if x.len() < self.dim || v.len() < self.dim {
             return false;
         }
-        // The delays in units of the period, for the monitor to see where the orbit is read.
-        let (period, mut p) = (x[k], self.params.clone());
-        p[self.free] = x[k + 1];
-        let delays: Vec<f64> = self
-            .m
-            .delays
-            .iter()
-            .map(|d| time_of(d, &p) / period)
-            .collect();
-        let Some(new) = new_mesh_floored(&self.basis, self.n, &self.mesh, &x[..k], &delays) else {
+        let Some(new) = new_mesh_floored(&self.basis, self.n, &self.mesh, &x[..k]) else {
             return false;
         };
         let m = self.basis.m();
