@@ -112,6 +112,20 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(map.Plane.Status, "Found 1 fixed point in the window.");
         end
 
+        function oneStepValueAndBranchAreSaidInTheSingular(testCase)
+            map = testCase.open("x(t+1)=0.5*x" + newline + "done" + newline);
+            map.Plane.setT(1);
+            map.Plane.addTrajectory(0.5, 0.5);
+            testCase.verifySubstring(map.Plane.Status, "for 1 step.");
+            st = testCase.open("par a=0" + newline + "x'=a-x" + newline + "done" + newline);
+            testCase.verifySubstring(said(@() st.Plane.moveTo("a", 1, [1; 2])), "needs 1 value,");
+            testCase.verifySubstring(said(@() st.exportLatex(tempname, Branch = 1)), "has 0 branches,");
+            root = fileparts(fileparts(mfilename("fullpath")));
+            st.openSession(fullfile(root, "tests", "+fixtures", "ml_small.pcsession.json"));
+            testCase.assertNumElements(st.Runner.Branches, 1);
+            testCase.verifySubstring(said(@() st.exportLatex(tempname, Branch = 2)), "has 1 branch,");
+        end
+
         function aSearchThatConvergesFromNoStartSaysThatItCanMiss(testCase)
             st = testCase.open(testCase.None);
             testCase.verifySubstring(st.Plane.Status, "can miss equilibria; a smaller window helps");

@@ -393,8 +393,12 @@ classdef Studio < handle
                     "Choose a branch of the diagram or Model = true; there is nothing to export.");
             end
             if k > numel(list)
+                noun = "branches";
+                if isscalar(list)
+                    noun = "branch";
+                end
                 error("phasecont:app:badOption", ...
-                    "The diagram has %d branches, so branch %d does not exist.", numel(list), k);
+                    "The diagram has %d %s, so branch %d does not exist.", numel(list), noun, k);
             end
             if options.Model && isempty(app.Model)
                 error("phasecont:app:badOption", "The window has no model to export.");

@@ -562,7 +562,7 @@ classdef PhasePlane < handle
             n = numel(app.Model.Variables);
             if numel(u) ~= n || (~isempty(orbit) && size(orbit, 2) ~= n)
                 error("phasecont:app:badState", ...
-                    "The state needs %d values, one per variable.", n);
+                    "The state needs %s, one per variable.", counted(n, "value", "values"));
             end
             app.requireStudioIdle();
             app.DragFrom = [];
@@ -2389,10 +2389,11 @@ classdef PhasePlane < handle
             app.Items{end+1} = tr;
             app.drawItem(tr);
             if app.View == "cobweb"
-                msg = sprintf("Iterated from x = %.4g for %d steps.", x0(1), N);
+                msg = sprintf("Iterated from x = %.4g", x0(1));
             else
-                msg = sprintf("Iterated from (%.4g, %.4g) for %d steps.", x0(app.XIndex), x0(app.YIndex), N);
+                msg = sprintf("Iterated from (%.4g, %.4g)", x0(app.XIndex), x0(app.YIndex));
             end
+            msg = msg + " for " + counted(N, "step", "steps") + ".";
             if tr.Stop ~= "End"
                 % The reason goes first: the sentence on the stop ends the line.
                 if tr.Stop == "Error"
