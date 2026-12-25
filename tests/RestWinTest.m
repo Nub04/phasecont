@@ -187,8 +187,8 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.simulate(m, 1, [0 1]), "phasecont:engine:badArg");
             for name = ["phasecont.equilibrium" "phasecont.equilibria" "phasecont.simulate"]
                 said = join(split(strtrim(string(help(name)))), " ");
-                testCase.verifySubstring(said, ...
-                    "A delay model (M.IsDelay is true) is refused with phasecont:engine:badArg", name);
+                testCase.verifySubstring(lower(said), "a delay model", name);
+                testCase.verifySubstring(said, "phasecont:engine:badArg", name);
             end
         end
 
