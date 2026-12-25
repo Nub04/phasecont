@@ -36,6 +36,67 @@ const EXCEPTIONAL_EVERY: usize = 10;
 /// rounded it by as much already.
 const STALLED_AFTER: usize = 2 * EXCEPTIONAL_EVERY;
 
+/// Balancing is applied where its scales differ by this many powers of 2 or more.
+const UNBALANCED: i32 = 8;
+
+/// Scales every factor of `a` by one diagonal D of powers of 2, to `D^-1 F D`, so that the
+/// states come to units in which the rows and columns of the factors have like sizes. The
+/// orthogonal steps keep a factor to eps of its norm, so a state in small units would take
+/// the digits of the others. The rule is the one of EISPACK's balanc (Parlett and Reinsch
+/// 1969) with radix 2, on the largest modulus of each entry over the factors. The product
+/// has the same eigenvalues.
+fn balance(a: &mut [f64], n: usize, w: &mut Vec<f64>, d: &mut Vec<i32>) {
+    w.clear();
+    w.resize(n * n, 0.0);
+    d.clear();
+    d.resize(n, 0);
+    for f in a.chunks_exact(n * n) {
+        for (m, v) in w.iter_mut().zip(f) {
+            *m = m.max(v.abs());
+        }
+    }
+    let mut again = true;
+    while again {
+        again = false;
+        for i in 0..n {
+            let (mut c, mut r) = (0.0, 0.0);
+            for j in (0..n).filter(|&j| j != i) {
+                c += w[i * n + j];
+                r += w[j * n + i];
+            }
+            if c == 0.0 || r == 0.0 || !(c + r).is_finite() {
+                continue;
+            }
+            let (sum, mut e) = (c + r, 0);
+            while c < r / 2.0 {
+                (c, e) = (c * 4.0, e + 1);
+            }
+            while c >= r * 2.0 {
+                (c, e) = (c / 4.0, e - 1);
+            }
+            if times_pow2(c + r, -e) < 0.95 * sum {
+                d[i] += e;
+                again = true;
+                for j in (0..n).filter(|&j| j != i) {
+                    w[i * n + j] = times_pow2(w[i * n + j], e);
+                    w[j * n + i] = times_pow2(w[j * n + i], -e);
+                }
+            }
+        }
+    }
+    let (low, high) = d.iter().fold((0, 0), |(l, h), &e| (e.min(l), e.max(h)));
+    if high - low < UNBALANCED {
+        return;
+    }
+    for f in a.chunks_exact_mut(n * n) {
+        for (column, &dc) in f.chunks_exact_mut(n).zip(d.iter()) {
+            for (v, &dr) in column.iter_mut().zip(d.iter()) {
+                *v = times_pow2(*v, dc - dr);
+            }
+        }
+    }
+}
+
 /// The eigenvalues of `F_{N-1} ... F_0` as (re, im), sorted by re descending and then im
 /// descending, complex pairs as exact conjugates. `factors` holds the n by n column-major
 /// matrices F_0, F_1, ... one after another. `NotFinite` when a factor or an eigenvalue is
@@ -54,6 +115,7 @@ pub fn product_eigenvalues(factors: &[f64], n: usize) -> Result<Vec<(f64, f64)>,
     a.try_reserve_exact(factors.len())
         .map_err(|_| LinalgError::OutOfMemory)?;
     a.extend_from_slice(factors);
+    balance(&mut a, n, &mut Vec::new(), &mut Vec::new());
     let mut p = Periodic {
         a,
         n,
@@ -582,6 +644,32 @@ mod tests {
 
     /// A multiplier that is there three times beside larger ones: its block is a multiple
     /// of the identity up to rounding, which no step splits.
+    #[test]
+    fn a_state_in_small_units_keeps_its_multipliers() {
+        // 30 factors D H diag(1.1, 1, 0.5) H D^-1 with H a reflector and D the units of
+        // the states, so that the entries of one factor lie 18 orders of magnitude apart.
+        let v = [1.0_f64, 2.0, -1.5];
+        let vv: f64 = v.iter().map(|x| x * x).sum();
+        let h = |i: usize, j: usize| f64::from(u8::from(i == j)) - 2.0 * v[i] * v[j] / vv;
+        let units = [1e-9, 1.0, 1e3];
+        let mut f = Vec::new();
+        for j in 0..3 {
+            for i in 0..3 {
+                let s: f64 = [1.1, 1.0, 0.5]
+                    .iter()
+                    .enumerate()
+                    .map(|(k, l)| h(i, k) * l * h(k, j))
+                    .sum();
+                f.push(units[i] * s / units[j]);
+            }
+        }
+        let factors = f.repeat(30);
+        let found = product_eigenvalues(&factors, 3).unwrap();
+        for (e, want) in found.iter().zip([1.1_f64.powi(30), 1.0, 0.5_f64.powi(30)]) {
+            assert!((e.0 / want - 1.0).abs() < 1e-9 && e.1 == 0.0, "{found:?}");
+        }
+    }
+
     #[test]
     fn equal_multipliers_end() {
         use Mu::*;
