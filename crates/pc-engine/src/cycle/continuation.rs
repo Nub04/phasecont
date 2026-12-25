@@ -216,6 +216,7 @@ pub fn continue_cycle(
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
     let far_dropped = p.inner.far_dropped.get();
+    let states = p.inner.states();
     // Across a jump or a kink D is not accurate enough to place a point.
     let mut flat = Vec::new();
     if planar && !rough {
@@ -247,6 +248,9 @@ pub fn continue_cycle(
     }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
+    if ncol == 2 && !rough {
+        coarse_mesh_warning(&mut branch, states);
+    }
     vertical_warning(&mut branch, opts.tol_x);
     vertical_fold_warnings(&mut branch, opts.tol_x);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
@@ -967,6 +971,34 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
         branch.warnings.push(
             "the orbit has shrunk to zero amplitude, as at a Hopf point, where the family of \
              periodic orbits ends; the branch stops at the last point before it"
+                .into(),
+        );
+    }
+}
+
+/// Above this [`jump_estimate`] a mesh of two collocation points is too coarse. On ten models
+/// with a known period the estimate was at most 0.73 where the period was right to 1e-4 and
+/// at least 3.7 where it was off by 1 per cent or more. With three or more collocation
+/// points no such limit separates the two, since the period converges faster than the orbit.
+const COARSE: f64 = 1.5;
+
+/// Warns once where the mesh of a smooth cycle branch of two collocation points is too
+/// coarse for some orbit of it.
+fn coarse_mesh_warning(branch: &mut Branch, states: usize) {
+    let Ok(basis) = CollocationBasis::new(2) else {
+        return;
+    };
+    let coarse = branch.points.iter().any(|p| {
+        let profile = p.u.len().saturating_sub(1);
+        p.mesh.len() > 2
+            && profile == (2 * (p.mesh.len() - 1) + 1) * states
+            && mesh::jump_estimate(&basis, states, &p.mesh, &p.u[..profile]) > COARSE
+    });
+    if coarse {
+        branch.warnings.push(
+            "the mesh is too coarse for NCOL 2: the jumps of the second derivative of the \
+             orbit between its intervals are so large that the orbit and its period may be \
+             wrong by a percent or more; increase NTST or NCOL"
                 .into(),
         );
     }
