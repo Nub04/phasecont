@@ -360,18 +360,6 @@ fn reaches(x: f64, lo: f64, hi: f64, npts: usize, k: usize) -> bool {
         .is_none_or(|e| *e > 0.0)
 }
 
-/// The segment of an `x` whose quotient lies just under the number of node `i + 1`, or above
-/// it at the last node: `i + 1` where `x` is at or above that node, else `i`.
-#[cold]
-#[inline(never)]
-fn at_next_node(data: &[f64], x: f64, i: usize) -> usize {
-    let next = i.saturating_add(1);
-    match (data.get(1), data.get(2), table_npts(data)) {
-        (Some(&lo), Some(&hi), Some(npts)) if hi > lo && reaches(x, lo, hi, npts, next) => next,
-        _ => i,
-    }
-}
-
 /// Segment index, node position, step and the two end values for `x`.
 #[inline]
 fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
@@ -384,20 +372,38 @@ fn table_segment(data: &[f64], x: f64) -> Option<(f64, f64, f64, f64)> {
     }
     let t = (x - lo) / dx;
     let raw = libm::floor(t);
-    let mut i = if raw.is_nan() {
-        0
-    } else {
-        raw.clamp(0.0, npts.saturating_sub(2) as f64) as usize
-    };
+    // The segment as a float; a NaN stays NaN here and becomes segment 0.
+    let top = npts.saturating_sub(2) as f64;
+    let k = raw.clamp(0.0, top);
     // A node takes the segment to its right (docs/language.md), but `t` can be rounded to just
     // below the node's number. Only there is `x` compared with the node without rounding.
-    if t >= (i as f64 + 1.0) * NEAR_NODE && i < npts.saturating_sub(2) {
-        i = at_next_node(data, x, i);
+    if t >= (k + 1.0) * NEAR_NODE && k < top {
+        return segment_next_to_node(data, x, k as usize);
     }
+    segment(data, lo, dx, k as usize)
+}
+
+/// Node position, step and the two end values of segment `i`.
+#[inline]
+fn segment(data: &[f64], lo: f64, dx: f64, i: usize) -> Option<(f64, f64, f64, f64)> {
     let xi = lo + i as f64 * dx;
     let y0 = *data.get(3usize.saturating_add(i))?;
     let y1 = *data.get(4usize.saturating_add(i))?;
     Some((xi, dx, y0, y1))
+}
+
+/// [`table_segment`] for an `x` whose quotient lies just under the number of node `i + 1`:
+/// segment `i + 1` where `x` is at or above that node, else `i`.
+#[cold]
+#[inline(never)]
+fn segment_next_to_node(data: &[f64], x: f64, i: usize) -> Option<(f64, f64, f64, f64)> {
+    let npts = table_npts(data)?;
+    let lo = *data.get(1)?;
+    let hi = *data.get(2)?;
+    let dx = (hi - lo) / npts.saturating_sub(1) as f64;
+    let next = i.saturating_add(1);
+    let above = hi > lo && reaches(x, lo, hi, npts, next);
+    segment(data, lo, dx, if above { next } else { i })
 }
 
 /// Piecewise linear lookup. The end segments extrapolate outside `[lo, hi]`.
