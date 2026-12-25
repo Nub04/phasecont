@@ -104,8 +104,9 @@ function r = fit(m, x0, P, t, Y, options)
 %   gradient test can do so too: GradTol is compared with J'*f as it is, so it
 %   is met early by data of small size, such as 1e-6. Then the fit warns
 %   phasecont:fit:stoppedShort and names the parameter; the estimates are as
-%   they are. A smaller StepTol or GradTol lets the fit go on, and a model
-%   with observed variables of similar size avoids it.
+%   they are. A smaller StepTol or GradTol can let the fit go on. Where the
+%   warning stays, rescale the model and the data so that the observed
+%   variables are of similar size.
 %
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an
@@ -441,9 +442,10 @@ if any(late) && ~(v.Stop == "step" && any(coarse) && ~sizesApart(ctx))
     moved = "The fit stopped on its " + v.Stop + " test, but the data still move " ...
         + strjoin(v.Fit(late), ", ");
     if v.Stop == "step"
-        said = moved + ": the estimate may be far from the best one. Observed variables " ...
-            + "of very different size do this. Set a smaller StepTol, such as 1e-14, or " ...
-            + "rescale them in the model, and fit again.";
+        said = moved + ". Set a smaller StepTol, such as 1e-14, and fit again. If the " ...
+            + "warning stays, rescale the model and the data so that the observed " ...
+            + "variables are of similar size. The estimate may be far from the best one: " ...
+            + "observed variables of very different size can do this.";
     else
         % What to do comes first: the status line of Studio shows the start.
         said = moved + ". Set a much smaller GradTol, such as 1e-30, or rescale the model " ...

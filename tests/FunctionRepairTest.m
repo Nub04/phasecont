@@ -276,7 +276,20 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
                 testCase.verifyEqual(r.Estimate(2), 2.5, "RelTol", 1e-2, "case " + i);
                 testCase.verifySubstring(strjoin(r.Warnings), ...
                     "its " + test + " test, but the data still move c", "case " + i);
+                if test == "step"
+                    testCase.verifySubstring(strjoin(r.Warnings), ...
+                        "If the warning stays, rescale the model and the data", "case " + i);
+                end
             end
+            % A smaller StepTol is enough for states 1e7 apart.
+            small = [1e5; 1e-2];
+            far = (0.5:0.5:3).';
+            fit = @(stepTol) phasecont.fit(m, small, [1; 1], far, small.' .* exp(-far * [0.5 2]), ...
+                Fit = ["a" "c"], Observe = ["x" "y"], T0 = 0, Dt = 0.01, FdStep = 1e-7, ...
+                FdScale = 1, Tau = 1e-3, GradTol = 1e-8, StepTol = stepTol, MaxIter = 200);
+            testCase.verifyWarning(@() fit(1e-8), "phasecont:fit:stoppedShort");
+            r = testCase.verifyWarningFree(@() fit(1e-14));
+            testCase.verifyEqual(r.Estimate, [0.5; 2], "RelTol", 1e-6);
             % What the warnings say works: a smaller GradTol, or a model
             % whose states are of one size.
             Y = [exp(-t) 1e-6 * exp(-2 * t)];
