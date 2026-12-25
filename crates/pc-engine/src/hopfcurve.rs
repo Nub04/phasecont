@@ -46,7 +46,9 @@
 
 use crate::branch::{Branch, Extras, Options, Point, SpecialPoint, StopReason};
 use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
-use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units};
+use crate::curve2::{
+    BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units, warn_coarse_units,
+};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
 use crate::locate::detect_tests;
@@ -1038,12 +1040,14 @@ pub fn continue_hopf_curve(
     let n = problem.m.n;
     // The frequency at the start, the rate of the curve.
     let rate = (scale * x[n + 1]).abs().sqrt();
-    let tangent = start_tangent_in_any_units(&mut problem, &x, n, rate, &|a| {
-        // The size of the terms of M / S, from the start.
+    // The size of the terms of M / S, from the moduli of A, and of k at the point.
+    let terms = |x: &[f64], a: &[f64]| {
         let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
         let square = matmul(&a, &a, n).into_iter().fold(0.0_f64, f64::max);
         square / scale + x[n + 1].abs()
-    })?;
+    };
+    let (tangent, any_units) =
+        start_tangent_in_any_units(&mut problem, &x, n, rate, &|a| terms(&x, a))?;
     // The points are reported in kappa while the run is under way, as at its end.
     let mut report = |p: &Point| {
         if scale == 1.0 {
@@ -1063,6 +1067,10 @@ pub fn continue_hopf_curve(
         cancel,
         &mut report,
     )?;
+    if any_units {
+        let rate = |x: &[f64]| (scale * x[n + 1]).abs().sqrt();
+        warn_coarse_units(&mut problem, &mut branch, n, &rate, &terms, opts);
+    }
     drop_pole_warnings(&mut branch);
     let class = l1_classes(&branch.points, GH, &problem.gh_noise);
     gh_beside_pole(

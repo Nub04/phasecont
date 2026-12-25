@@ -270,3 +270,97 @@ fn a_map_state_equation_that_is_noise_stays_refused_in_every_unit() {
         }
     }
 }
+
+/// The options of a run in units `s`: the steps follow the size of the states.
+fn options_for(s: f64) -> Options {
+    Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * s.max(1.0),
+        h0: 0.01 * s.max(1.0),
+        max_steps: 20,
+        ..Options::default()
+    }
+}
+
+/// The Brusselator with `x` in units `s`, `y` in units `1000 s`, a third state at zero and
+/// the time divided by `t`. Returns the branch and the largest relative error of its points.
+fn brusselator_apart(s: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let sy = 1000.0 * s;
+    let src = format!(
+        "par a=1, b=2\nx'={t:e}*(a-(b+1)*(x/{s:e})+(x/{s:e})^2*(y/{sy:e}))*{s:e}\n\
+         y'={t:e}*(b*(x/{s:e})-(x/{s:e})^2*(y/{sy:e}))*{sy:e}\nz'={t:e}*(-z+0*x)\ndone\n"
+    );
+    let setup = CurveSetup::new([1, 0], vec![1.0, 2.0], vec![s, 2.0 * sy, 0.0]);
+    let br = hopf(&src, &setup, &options_for(s))?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, b, kappa, a) = (p.u[0], p.u[1], p.u[3], p.u[4], p.alpha);
+        err = err
+            .max((b - 1.0 - a * a).abs())
+            .max((x / (s * a) - 1.0).abs())
+            .max((y * a / (sy * b) - 1.0).abs())
+            .max((kappa / (t * a).powi(2) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// The `NS` curve of the delayed logistic map with `x` in units `s` and `y` in units `1/s`.
+fn delayed_logistic_apart(s: f64) -> Result<(Branch, f64), EngineError> {
+    let is = 1.0 / s;
+    let mut m = model(&format!(
+        "par a=2, d=0\nx(t+1)=(a*(x/{s:e})*(1-y/{is:e})+d*(y/{is:e}))*{s:e}\n\
+         y(t+1)=(x/{s:e})*{is:e}\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5 * s, 0.5 * is]);
+    let cancel = AtomicBool::new(false);
+    let br = continue_map_ns_curve(&mut *m, &setup, &options_for(s), &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, a, kappa, d) = (p.u[0] / s, p.u[1] * s, p.u[2], p.u[3], p.alpha);
+        err = err
+            .max((a - 2.0).abs())
+            .max((x - 0.5 * (1.0 + d)).abs())
+            .max((y - 0.5 * (1.0 + d)).abs())
+            .max((kappa - 0.5 * (1.0 - d)).abs());
+    }
+    Ok((br, err))
+}
+
+/// A start that the plain rank test refuses and the test in the units of each equation takes
+/// can still be followed badly, because `tol_x` and `tol_f` are absolute. Such a run is
+/// refused or it says so and names the units. A run that is right says nothing.
+#[test]
+fn a_start_in_units_far_from_one_is_right_or_names_the_units() {
+    let names_units = |br: &Branch| br.warnings.iter().any(|w| w.contains("units"));
+    let bad = [
+        ("s=1 t=1e-6", brusselator_apart(1.0, 1e-6)),
+        ("s=1e-12 t=1e-3", brusselator_apart(1e-12, 1e-3)),
+        ("s=1e12 t=1", brusselator_apart(1e12, 1.0)),
+        ("map s=1e-12", delayed_logistic_apart(1e-12)),
+    ];
+    for (name, run) in bad {
+        if let Ok((br, err)) = run {
+            assert!(
+                (br.points.len() == 21 && err < 1e-6) || names_units(&br),
+                "{name}: {} points, {:?}, error {err:e}, {:?}",
+                br.points.len(),
+                br.stop,
+                br.warnings
+            );
+        }
+    }
+    let good = [
+        ("s=1 t=1", brusselator_apart(1.0, 1.0)),
+        ("s=1e3 t=1e3", brusselator_apart(1e3, 1e3)),
+        ("s=1e6 t=1", brusselator_apart(1e6, 1.0)),
+        ("s=1e9 t=1e9", brusselator_apart(1e9, 1e9)),
+        ("map s=1", delayed_logistic_apart(1.0)),
+        ("map s=1e3", delayed_logistic_apart(1e3)),
+    ];
+    for (name, run) in good {
+        let (br, err) = run.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(br.points.len(), 21, "{name}: {:?}", br.stop);
+        assert!(err < 1e-8, "{name}: error {err:e}");
+        assert!(br.warnings.is_empty(), "{name}: {:?}", br.warnings);
+    }
+}
