@@ -8,7 +8,9 @@
 
 use super::eq::{Collapsed, check_params, linearize, stability};
 use super::lyap::matrix_size;
-use super::roots::{CharRoot, Missed, RootOptions, RootSet, missed_unstable_roots};
+use super::roots::{
+    CharRoot, LinearDde, Missed, RootOptions, RootSet, characteristic_roots, missed_unstable_roots,
+};
 use crate::branch::{Options, StopReason};
 use crate::ep::{EpProblem, EpSetup, rounding_warning, start_equilibrium};
 use crate::error::EngineError;
@@ -22,7 +24,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// A pair of roots that crosses with `|Im| <= OMEGA_MIN * matrix_size` is reported as a real
 /// crossing, where `matrix_size` is the size of the matrices of the linearization there (the
 /// floor follows the time scale of the model, as the Hopf and Lyapunov floors do). When the
-/// linearization fails the floor is `OMEGA_MIN` itself.
+/// linearization fails the floor is `OMEGA_MIN` itself. Where the equations fall into groups
+/// that do not act on each other in both directions, a pair of one group is judged against the
+/// size of that group ([`Ctx::pair_of_a_group`]).
 const OMEGA_MIN: f64 = 1e-8;
 /// The same floor in a step that has an `LP` or a `BP`. Two roots that are both zero there come
 /// out of the root finder apart by about the square root of the rounding error, so a pair below
@@ -135,6 +139,53 @@ fn bisect_crossings(
     out
 }
 
+/// The strongly connected groups of the pattern of `B = |A_0| + sum_j |A_j|`: two states are in
+/// one group when each acts on the other, directly or through others. `det Delta` is the product
+/// of the determinants of the groups, so every root is a root of one of them.
+fn coupled_groups(lin: &LinearDde) -> Vec<Vec<usize>> {
+    let n = lin.dim;
+    let words = n.div_ceil(64);
+    // Bit j of row i: state j acts on state i.
+    let mut reach = vec![0_u64; n * words];
+    for m in std::iter::once(&lin.a0).chain(lin.delays.iter().map(|(_, a)| a)) {
+        for (k, _) in m.iter().enumerate().filter(|(_, v)| **v != 0.0) {
+            reach[k / n * words + k % n / 64] |= 1 << (k % n % 64);
+        }
+    }
+    let has = |reach: &[u64], i: usize, j: usize| reach[i * words + j / 64] >> (j % 64) & 1 == 1;
+    // The transitive closure (Warshall), one row of bits at a time.
+    for k in 0..n {
+        for i in 0..n {
+            if has(&reach, i, k) {
+                for w in 0..words {
+                    reach[i * words + w] |= reach[k * words + w];
+                }
+            }
+        }
+    }
+    let both = |i: usize, j: usize| i == j || (has(&reach, i, j) && has(&reach, j, i));
+    (0..n)
+        .filter(|&i| (0..i).all(|j| !both(i, j)))
+        .map(|i| (i..n).filter(|&j| both(i, j)).collect())
+        .collect()
+}
+
+/// The equations of the states `group` alone.
+fn block(lin: &LinearDde, group: &[usize]) -> LinearDde {
+    let n = lin.dim;
+    let part = |a: &[f64]| -> Vec<f64> {
+        group
+            .iter()
+            .flat_map(|&i| group.iter().map(move |&j| a[i * n + j]))
+            .collect()
+    };
+    LinearDde {
+        dim: group.len(),
+        a0: part(&lin.a0),
+        delays: lin.delays.iter().map(|(t, a)| (*t, part(a))).collect(),
+    }
+}
+
 /// Roots with `Re > 0`.
 fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
@@ -243,6 +294,49 @@ impl Ctx<'_> {
             Err(e) if e.is_call_limit() => Err(e),
             _ => Ok(1.0),
         }
+    }
+
+    /// Whether the pair `r`, which is below the floor of the whole linearization at `x`, is a
+    /// pair of one group of coupled equations and above the floor of that group: `factor` times
+    /// the size of the group's own matrices, or `factor` where that is zero. False when all the
+    /// equations are one group, and when the linearization fails.
+    fn pair_of_a_group(
+        &mut self,
+        x: &[f64],
+        r: CharRoot,
+        factor: f64,
+    ) -> Result<bool, EngineError> {
+        let n = x.len() - 1;
+        let mut p = self.setup.params.clone();
+        p[self.setup.free] = x[n];
+        let lin = match linearize(self.m, &x[..n], &p) {
+            Ok(lin) => lin,
+            Err(e) if e.is_call_limit() => return Err(e),
+            Err(_) => return Ok(false),
+        };
+        let groups = coupled_groups(&lin);
+        if groups.len() < 2 {
+            return Ok(false);
+        }
+        let w = r.im.abs();
+        for group in &groups {
+            let own = block(&lin, group);
+            let size = matrix_size(&own);
+            let floor = factor * if size > 0.0 { size } else { 1.0 };
+            if w <= floor {
+                continue;
+            }
+            // The same root among those of the group alone: nearer to it than to the real axis.
+            let set = characteristic_roots(&own, self.roots)?;
+            if set
+                .roots
+                .iter()
+                .any(|m| m.im.abs() > floor && (m.re - r.re).hypot(m.im.abs() - w) <= 0.5 * w)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `X(h)`: the solution of `G = 0` on the hyperplane `v^T (X - xk) = h`, or `None` when
@@ -583,14 +677,19 @@ pub fn continue_equilibrium(
             // A fold or a branch point lies in this step or at its start.
             let at_fold = explained || (at_start && b.lo <= near);
             let size = ctx.omega_scale(&x_end)?;
-            let floor = size
-                * if at_fold {
-                    DOUBLE_ZERO_OMEGA_MIN
-                } else {
-                    OMEGA_MIN
-                };
-            match lead {
-                Some(r) if r.im.abs() > floor => {
+            let factor = if at_fold {
+                DOUBLE_ZERO_OMEGA_MIN
+            } else {
+                OMEGA_MIN
+            };
+            // The pair at `+-i omega` that crosses, when the lead root is one.
+            let pair = match lead {
+                Some(r) if r.im.abs() > size * factor => Some(r),
+                Some(r) if r.im != 0.0 => ctx.pair_of_a_group(&x_end, r, factor)?.then_some(r),
+                _ => None,
+            };
+            match pair {
+                Some(r) => {
                     let n = x_end.len() - 1;
                     found.push((
                         k,
