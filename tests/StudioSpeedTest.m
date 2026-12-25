@@ -1,9 +1,8 @@
 classdef StudioSpeedTest < matlab.unittest.TestCase
     % Tests what the window must not do: read a session file again, write a
-    % table that holds what it would get, draw the diagram again for a seed
-    % that changes nothing on it, or search twice when the 3D view comes
-    % back. No test has a time limit; the profiler counts the calls. The
-    % windows are hidden.
+    % table that holds what it would get, or draw the diagram again for a
+    % seed that changes nothing on it. No test has a time limit; the profiler
+    % counts the calls. The windows are hidden.
 
     properties
         Temp
