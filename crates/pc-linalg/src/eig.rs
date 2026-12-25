@@ -65,13 +65,10 @@ fn norm2(values: impl Iterator<Item = f64> + Clone) -> f64 {
 /// matrix until its eigenvectors have no accurate digit.
 ///
 /// A matrix is used as it is, with the same bits of its eigenvalues as before, unless a row
-/// and its column are [`UNEVEN`], its largest entry stands off the diagonal (balancing keeps
-/// the diagonal) and the balanced matrix has no larger entry than it.
+/// and its column are [`UNEVEN`], a step is taken and the balanced matrix has no larger entry
+/// than it. The largest entry may stand on the diagonal, which balancing keeps: the rate of a
+/// fast state there says nothing about the units of the others.
 fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
-    let size = largest(a.iter().copied());
-    if size <= largest(a.iter().step_by(n.saturating_add(1)).copied()) {
-        return None;
-    }
     let uneven = (0..n).any(|i| {
         let column = largest(a[n * i..n * i + n].iter().copied());
         let row = largest(a[i..].iter().step_by(n).copied());
@@ -124,7 +121,9 @@ fn balanced(a: &[f64], n: usize) -> Option<Balanced> {
             break;
         }
     }
-    (largest(b.iter().copied()) <= size).then_some(Balanced { b, e })
+    let kept =
+        e.iter().any(|&k| k != 0) && largest(b.iter().copied()) <= largest(a.iter().copied());
+    kept.then_some(Balanced { b, e })
 }
 
 fn decompose(a: &[f64], n: usize) -> Result<Eigen<f64>, LinalgError> {
