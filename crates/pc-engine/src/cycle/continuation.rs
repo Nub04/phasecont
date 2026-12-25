@@ -772,9 +772,15 @@ fn gate_warnings(
                 count - none
             )
         };
+        // A planar point is also checked for its second multiplier, against the determinant.
+        let second = if planar {
+            ", or the other one does not match exp of the integral of the trace"
+        } else {
+            ""
+        };
         let head = format!(
             "at {count} of {total} points the monodromy matrix cannot give the Floquet \
-             multipliers (no trivial Floquet multiplier within {off} of 1)"
+             multipliers (no trivial Floquet multiplier within {off} of 1{second})"
         );
         let why = if jumps == 0 {
             mesh_reason(branch, true)
