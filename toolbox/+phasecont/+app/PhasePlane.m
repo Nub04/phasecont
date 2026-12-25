@@ -127,10 +127,11 @@ classdef PhasePlane < handle
     % equilibria on screen with a margin of 5%. A run that has not settled,
     % or that stopped early, counts only until it leaves a box ten times as
     % wide as the window the model opens with, widened to the start of every
-    % run, every clicked point and the state that a diagram click marked. An
-    % equilibrium of the search counts when it lies outside the margin of the
-    % rest, and not at all when the equilibria are a line of them: each window
-    % holds other ones. So a second press keeps the window.
+    % run, every clicked point and the state that a diagram click marked. The
+    % data and the curve of the Fit tab count too. An equilibrium of the search
+    % counts when it lies outside the margin of the rest, and not at all when
+    % the equilibria are a line of them: each window holds other ones. So a
+    % second press keeps the window.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
