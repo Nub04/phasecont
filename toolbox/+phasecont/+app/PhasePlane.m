@@ -129,9 +129,9 @@ classdef PhasePlane < handle
     % wide as the window the model opens with, widened to the start of every
     % run, every clicked point and the state that a diagram click marked. The
     % data and the curve of the Fit tab count too. An equilibrium of the search
-    % counts when it lies outside the margin of the rest, and not at all when
-    % the equilibria are a line of them: each window holds other ones. So a
-    % second press keeps the window.
+    % counts when it lies outside the margin of the rest. A point of a line of
+    % equilibria does not count: each window holds other ones. So a second
+    % press keeps the window.
     %
     % Phase line. An ODE with one variable draws x across and x' up: the
     % graph of the right-hand side (not for a model that uses t), the zero
@@ -2904,15 +2904,19 @@ classdef PhasePlane < handle
             loose = loose(keep);
         end
 
-        function E = foundRows(app, d)
+        function E = foundRows(app, d, noLine)
             % The equilibria that the search found, one row each, in the
-            % first D coordinates of the axes.
+            % first D coordinates of the axes; with NOLINE without those
+            % that have a zero eigenvalue, the points of a line.
             E = zeros(0, d);
             idx = app.plottedIndices();
             if app.oneAxis()
                 idx = app.XIndex;
             end
             for pt = app.AutoEquilibria
+                if noLine && app.zeroRate(pt)
+                    continue
+                end
                 Q = app.toDisplay(pt.U(idx).');
                 E = [E; Q(:, 1:d)]; %#ok<AGROW>
             end
@@ -2947,12 +2951,9 @@ classdef PhasePlane < handle
             % points is in sight already and does not widen the window. The
             % search finds others in every window: counting those would move
             % the window on the next press.
-            E = app.foundRows(size(P, 2));
-            if app.notIsolated()
-                % A line of equilibria runs through every window: counted,
-                % it would widen the window at each press.
-                E = E([], :);
-            end
+            % A line of equilibria runs through every window: its points,
+            % counted, would widen the window at each press.
+            E = app.foundRows(size(P, 2), app.notIsolated());
             if ~isempty(P)
                 out = false(size(E, 1), 1);
                 for k = 1:size(P, 2)
@@ -7163,13 +7164,19 @@ classdef PhasePlane < handle
             % multiplier 1 on a map) that they lie on a line of them.
             count = 0;
             for pt = app.AutoEquilibria
-                ev = pt.Eigenvalues;
-                if app.Model.IsMap
-                    ev = ev - 1;
-                end
-                count = count + any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
+                count = count + app.zeroRate(pt);
             end
             yes = count >= app.LineCount;
+        end
+
+        function yes = zeroRate(app, pt)
+            % True when the equilibrium PT has a zero eigenvalue (a fixed
+            % point of a map a multiplier 1).
+            ev = pt.Eigenvalues;
+            if app.Model.IsMap
+                ev = ev - 1;
+            end
+            yes = any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
         end
 
         function [pos, side, stand] = nameSpot(app, anchor)

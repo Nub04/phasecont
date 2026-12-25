@@ -45,6 +45,20 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, w);
         end
 
+        function aPointBesideALineOfEquilibriaIsStillFramed(testCase)
+            % x = 0 is a line of equilibria, (1, 0) a node of its own.
+            text = "x'=x*(x-1)" + newline + "y'=x*y" + newline + "init x=-0.5,y=1" ...
+                + newline + "done" + newline;
+            p = testCase.open(text);
+            p.setWindow([-2 2 -2 2]);
+            p.fitWindow();
+            w = p.Window;
+            testCase.verifyGreaterThanOrEqual(w(2), 1);
+            testCase.verifyLessThanOrEqual(diff(w(3:4)), 2);
+            p.fitWindow();
+            testCase.verifyEqual(p.Window, w);
+        end
+
         function aSmallHiddenVariableIsMeasuredByItsOwnStartValue(testCase)
             % 2e-13 is not rounding residue for a variable that starts there.
             text = "x'=1-x" + newline + "y'=1-y" + newline + "z'=2e-13-z" + newline ...
