@@ -478,6 +478,9 @@ classdef PhasePlane < handle
         WidenedBit = uint8(32)
         % Bit of Marks: the nullclines were on when the user went to the 3D view.
         Nulls3DBit = uint8(64)
+        % Bit of Marks: the user gave the y range of the phase line, which a
+        % zoom then keeps.
+        YGivenBit = uint8(128)
         % Bits that say what a run of Items was.
         OpeningBit = uint8(1)
         InitialBit = uint8(2)
@@ -952,6 +955,9 @@ classdef PhasePlane < handle
             if window(1) >= window(2) || window(3) >= window(4)
                 error("phasecont:app:badWindow", ...
                     "The view needs xlo < xhi and ylo < yhi.");
+            end
+            if app.View == "line" && ~isequal(window(3:4), app.Window(3:4))
+                app.Marks = bitor(app.Marks, app.YGivenBit);
             end
             app.Window = window;
             app.refreshControls();
@@ -1609,7 +1615,8 @@ classdef PhasePlane < handle
             app.FieldOn = false;
             app.NullclinesOn = false;
             app.EquilibriaOn = app.autoApplicable();
-            app.Marks = bitand(app.Marks, bitcmp(bitor(app.DroppedBit, app.WidenedBit)));
+            app.Marks = bitand(app.Marks, bitcmp(bitor(app.YGivenBit, ...
+                bitor(app.DroppedBit, app.WidenedBit))));
 
             % Show the parameters the stored runs used.
             drawn = app.Items(cellfun(@(c) isa(c, "phasecont.Trajectory") ...
@@ -2671,6 +2678,7 @@ classdef PhasePlane < handle
                 end
                 app.Sliders.setRows(rows);
             end
+            app.noteLineRange();
             app.SessionRows = [];
         end
 
@@ -5766,6 +5774,7 @@ classdef PhasePlane < handle
             if ~isvalid(app)
                 return
             end
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             if ~contains(app.Status, "Equilibrium search failed")
                 if ~isempty(app.AutoEquilibria)
                     % The wider window has points: the search did not miss all.
@@ -5803,7 +5812,7 @@ classdef PhasePlane < handle
             % A toggle that this model could not have is on for the next,
             % as it is in the opening picture.
             bits = bitand(app.Marks, bitor(app.PendingBit, bitor(app.DroppedBit, ...
-                bitor(app.WidenedBit, app.Nulls3DBit))));
+                bitor(app.WidenedBit, bitor(app.Nulls3DBit, app.YGivenBit)))));
             s.Opened = app.Opened.Window;
             could = m.Autonomous && ~m.IsDelay;
             if app.FieldOn || ~could || app.View ~= "ode"
@@ -5919,7 +5928,8 @@ classdef PhasePlane < handle
                 && ~app.oneAxis() && app.ZIndex == 0;
             app.EquilibriaOn = bitand(s.Bits, app.EquilibriaBit) ~= 0 && app.autoApplicable() ...
                 && ~m.IsDelay;
-            app.Marks = bitand(s.Bits, bitor(app.PendingBit, bitor(app.DroppedBit, app.Nulls3DBit)));
+            app.Marks = bitand(s.Bits, bitor(app.PendingBit, bitor(app.DroppedBit, ...
+                bitor(app.Nulls3DBit, app.YGivenBit))));
             % Reset goes on to give the window the user saw at the opening.
             % After new start values that is decided below, from the run.
             widened = bitand(s.Bits, app.WidenedBit) ~= 0 && sameAxes && same(["xlo" "xhi" "ylo" "yhi"]);
@@ -6147,6 +6157,7 @@ classdef PhasePlane < handle
             else
                 app.Window = app.defaultWindow(app.XIndex, app.YIndex);
             end
+            app.noteLineRange();
             if app.ZIndex > 0
                 app.ZWindow = app.defaultZWindow(app.ZIndex);
             end
@@ -6587,6 +6598,7 @@ classdef PhasePlane < handle
             end
             app.setStatus("The window is fitted to the runs and equilibria.");
             app.setWindow(w);
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
         end
 
         function g = stripGrid(app)
@@ -6752,6 +6764,18 @@ classdef PhasePlane < handle
                 if ~isempty(run) && run == tr
                     color = h.Color;
                     return
+                end
+            end
+        end
+
+        function noteLineRange(app)
+            % After a window that came from a session or from Reset: its y
+            % range is one the user gave unless it is that of its x range.
+            app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
+            if app.View == "line"
+                yr = app.lineRange(app.Window(1:2));
+                if any(abs(app.Window(3:4) - yr) > 1e-9 * diff(yr))
+                    app.Marks = bitor(app.Marks, app.YGivenBit);
                 end
             end
         end
@@ -7059,8 +7083,19 @@ classdef PhasePlane < handle
 
         function takeAxes(app)
             window = [app.Axes.XLim app.Axes.YLim];
-            if ~isequal(window, app.Window)
-                app.guard(@() app.takeWindow(window));
+            if isequal(window, app.Window)
+                return
+            end
+            % The phase line computes its y range again for the new x range,
+            % unless the user or the model gave one.
+            own = app.View == "line" && bitand(app.Marks, app.YGivenBit) == 0 ...
+                && isempty(rangeFrom(app.Model.Options, "ylo", "yhi", strings(0, 1)));
+            if own
+                window(3:4) = app.lineRange(window(1:2));
+            end
+            app.guard(@() app.takeWindow(window));
+            if own && isvalid(app)
+                app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             end
         end
 

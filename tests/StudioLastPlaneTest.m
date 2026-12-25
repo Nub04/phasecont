@@ -172,6 +172,27 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.colorOfRun(q, 2), next);
         end
 
+        function aZoomOfThePhaseLineComputesItsYRangeAgain(testCase)
+            [~, p] = testCase.open(testCase.Line);
+            y = @() get(findobj(p.Axes, "Tag", "pc-line-graph"), "YData");
+            p.editParameter("a", 2);
+            testCase.zoom(p, 8, [0 0]);
+            testCase.verifyLessThanOrEqual(p.Window(3), min(y()));
+            testCase.verifyGreaterThanOrEqual(p.Window(4), max(y()));
+            testCase.verifyEqual(p.Axes.YLim, p.Window(3:4));
+            % A y range that the user gave stays.
+            p.setWindow([-1 2 -3 3]);
+            testCase.zoom(p, 2, [0 0]);
+            testCase.verifyEqual(p.Window(3:4), [-3 3]);
+        end
+
+        function aZoomOfThePhaseLineKeepsTheYRangeOfTheModel(testCase)
+            [~, p] = testCase.open("x'=x*(1-x)" + newline + "init x=0.2" + newline ...
+                + "@ ylo=-2, yhi=2" + newline + "done" + newline);
+            testCase.zoom(p, 4, [0 0]);
+            testCase.verifyEqual(p.Window(3:4), [-2 2]);
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;
