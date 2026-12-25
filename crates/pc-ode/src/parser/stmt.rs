@@ -2411,8 +2411,9 @@ impl StmtParser<'_> {
 
     /// True when `name`, just read, is `dy[2]` of a `dy[2]/dt=` left side,
     /// with the current token at the `/`. A constant index is read anywhere
-    /// (XPPAUT 8.2.2, measured on `dy[2]/dt=`), and `[j]`, `[j+n]`, `[j-n]` or
-    /// `[j*n]` inside a `%[..]` block with no space before the `/`, as XPPAUT 8.5.2 reads them there.
+    /// (XPPAUT 8.2.2, measured on `dy[2]/dt=`). A range `[i1..i2]` with no space before the
+    /// `/` is read as on a primed line, and so are `[j]`, `[j+n]`, `[j-n]` and `[j*n]`
+    /// inside a `%[..]` block, all as XPPAUT 8.5.2 reads them.
     fn ddt_fixed_index(&self, name: &Ident) -> bool {
         let mut chars = name.key().chars();
         let starts_d =
@@ -2421,9 +2422,10 @@ impl StmtParser<'_> {
         starts_d
             && match name.index.as_deref() {
                 Some(Index::Fixed { .. }) => true,
-                Some(Index::Var { .. }) => {
-                    // With a space before the `/`, XPPAUT reads the first word as `done`.
-                    self.in_block
+                Some(index @ (Index::Range { .. } | Index::Var { .. })) => {
+                    // With a space before the `/`, XPPAUT reads the first word as `done` or
+                    // refuses the file.
+                    (matches!(index, Index::Range { .. }) || self.in_block)
                         && !self.text[self.prev_end(0)..self.span_at(0).start()].contains(' ')
                 }
                 _ => false,

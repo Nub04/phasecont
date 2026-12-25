@@ -1,7 +1,7 @@
 # dy-range: Does the range line dy[1..2]/dt declare the derivatives of y1 and y2 (XPPAUT 8.2.2)?
 # xpp: s@2=1
 # states: 2
-# pc: ODE0019,ODE0044,ODE0039
+# pc: ok
 dy[1..2]/dt=-y[j]
 y1(0)=1
 y2(0)=1

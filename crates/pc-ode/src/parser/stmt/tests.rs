@@ -862,7 +862,7 @@ fn constant_index_on_a_left_side() {
     assert_eq!(name.span, sp(1, 5));
     // Other index forms are not read on `dx/dt=`.
     assert_eq!(codes("dy[j]/dt=1"), vec![UNRECOGNIZED_STATEMENT]);
-    assert_eq!(codes("dy[1..2]/dt=1"), vec![UNRECOGNIZED_STATEMENT]);
+    assert_eq!(clean("dy[1..2]/dt=1").len(), 1);
 }
 
 #[test]
@@ -2310,4 +2310,11 @@ fn other_text_in_brackets_after_a_derivative_stays_an_error() {
     for text in ["x(t)'=-x", "dx(t)/dt=-x"] {
         assert_ne!(codes(text), Vec::<Code>::new(), "{text}");
     }
+}
+
+#[test]
+fn a_blank_before_the_slash_of_a_range_derivative_stays_an_error() {
+    // XPPAUT 8.5.2 refuses the file (measured 2026-12-24).
+    assert_eq!(codes("dy[1..2] /dt=1"), vec![UNRECOGNIZED_STATEMENT]);
+    assert_eq!(clean("dy[1..2]/dt=1").len(), 1);
 }

@@ -997,3 +997,27 @@ fn load_keeps_the_pass_order_at_many_equal_starts() {
         assert_eq!(pair, [(at, PRECEDENCE), (at, UNDEFINED_NAME)], "line {i}");
     }
 }
+
+#[test]
+fn a_range_on_a_d_dt_line_expands_as_on_a_primed_line() {
+    // XPPAUT 8.5.2 runs `dy[1..2]/dt=-y[j]*[j]` (measured 2026-12-24).
+    for (text, copies) in [
+        ("dy[1..2]/dt=-y[j]*[j]", "dy1/dt=-y1*1\ndy2/dt=-y2*2"),
+        ("dy[3..1]/dt=-y[j]", "dy3/dt=-y3\ndy2/dt=-y2\ndy1/dt=-y1"),
+        ("DY[2..2]/DT(t)=[j]", "dY2/dt=2"),
+    ] {
+        assert_eq!(plain(&clean(text)), flat(copies), "{text}");
+    }
+}
+
+#[test]
+fn a_range_on_a_d_dt_line_keeps_the_array_errors() {
+    for (text, code) in [
+        // XPPAUT 8.5.2 refuses both with a duplicate name.
+        ("%[1..2]\ndy[1..2]/dt=1\n%", RANGE_IN_BLOCK),
+        ("dy[1..2]/dt=x[1..2]", MULTIPLE_RANGES),
+    ] {
+        let (_, diags) = run(text);
+        assert_eq!(codes(&diags), vec![code], "{text}");
+    }
+}
