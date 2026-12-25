@@ -49,6 +49,7 @@ use crate::codim2::{BT_NORMALIZATION, bt_coefficients, real_zero_sums};
 use crate::curve2::{BorderedCache, CurveSetup, Model2, dot, norm, start_tangent_in_any_units};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, note_missing};
+use crate::locate::detect_tests;
 use crate::model::ModelEval;
 use crate::normal::{
     GH_NORMALIZATION, double_hopf_at, first_lyapunov_sized, note_zero_hopf, second_lyapunov_at,
@@ -449,6 +450,166 @@ fn gh_between(
     Ok((hi, best))
 }
 
+/// The sign of the determinant that passes zero at a `ZH` point, on one step, from the
+/// point of the curve and its eigenvalues.
+type StepSign = dyn Fn(&[f64], &[(f64, f64)]) -> f64;
+
+/// `l1 r` in place of `l1`, where `r` has the sign change of a `ZH` point. `l1` holds the
+/// inverse of `A` (on a delay curve of `Delta(0)`) once, so it has a simple pole where the
+/// determinant passes zero, and its product with the determinant is continuous there (SPEC
+/// section 6, "`GH` beside a zero-Hopf point").
+struct PoleFree<'a> {
+    inner: &'a mut dyn Problem,
+    gh: usize,
+    r: &'a StepSign,
+}
+
+impl Problem for PoleFree<'_> {
+    fn dim(&self) -> usize {
+        self.inner.dim()
+    }
+
+    fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        self.inner.residual(x, out)
+    }
+
+    fn jacobian(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+        self.inner.jacobian(x, out)
+    }
+
+    fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
+        self.inner.state_jacobian(x)
+    }
+
+    fn ep_tests(&self) -> bool {
+        self.inner.ep_tests()
+    }
+
+    fn codim2_labels(&self) -> &'static [&'static str] {
+        self.inner.codim2_labels()
+    }
+
+    fn codim2_tests(
+        &mut self,
+        x: &[f64],
+        tangent: &[f64],
+        eigs: &[(f64, f64)],
+    ) -> Result<Vec<f64>, EngineError> {
+        let mut tests = self.inner.codim2_tests(x, tangent, eigs)?;
+        tests[self.gh] *= (self.r)(&tests, eigs);
+        Ok(tests)
+    }
+}
+
+/// `r` of `PoleFree` on one step, from the codim-2 values and the eigenvalues of a point.
+pub(crate) type OnStep = Box<StepSign>;
+
+/// Finds the `GH` points that share a step with a `ZH` point, where `l1` keeps its sign: the
+/// pole and a zero of `l1` in one step leave no sign change. `l1 r` then changes sign, where
+/// `r_from(p)` gives `r` on the step that starts at the point `p`. A step on which `l1`
+/// itself changes sign is left to the search on `l1`. A search that fails, as beside a second
+/// pole of `l1` (a 1:2 resonance), leaves the warning that `GH` could not be located.
+pub(crate) fn gh_beside_pole(
+    p: &mut dyn Problem,
+    gh: usize,
+    class: &[u8],
+    r_from: &dyn Fn(&Point) -> OnStep,
+    branch: &mut Branch,
+    opts: &Options,
+    cancel: &AtomicBool,
+) {
+    let steps: Vec<usize> = branch
+        .specials
+        .iter()
+        .filter(|s| s.label == "ZH" && s.index > 0)
+        .map(|s| s.index)
+        .collect();
+    for index in steps {
+        let k = index - 1;
+        let signed = |i: usize| class[i] & (L1_NEGATIVE | L1_POSITIVE);
+        if signed(k) == 0
+            || signed(k) != signed(index)
+            || branch
+                .specials
+                .iter()
+                .any(|s| s.label == "GH" && s.index == index)
+        {
+            continue;
+        }
+        let r = r_from(&branch.points[k]);
+        let ends = [&branch.points[k], &branch.points[index]].map(|p| {
+            let mut q = p.clone();
+            q.codim2[gh] *= r(&q.codim2, &q.eigenvalues);
+            q
+        });
+        let (a, b) = (ends[0].codim2[gh], ends[1].codim2[gh]);
+        if !((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
+            continue;
+        }
+        let from = &branch.points[k];
+        let xk: Vec<f64> = from.u.iter().copied().chain([from.alpha]).collect();
+        // A problem that keeps vectors of the last evaluation takes those of this step.
+        if let Err(e) = p.codim2_tests(&xk, &from.tangent, &from.eigenvalues) {
+            branch.end_with_error(e);
+            return;
+        }
+        let (mut warnings, mut found) = (Vec::new(), Vec::new());
+        let searched = detect_tests(
+            &mut PoleFree {
+                inner: &mut *p,
+                gh,
+                r: &*r,
+            },
+            &xk,
+            &from.tangent,
+            branch.points[index].h,
+            &ends,
+            opts,
+            cancel,
+            &mut warnings,
+            &mut found,
+            1 << (3 + gh),
+        );
+        if let Err(stop) = searched {
+            branch.stop = stop;
+            return;
+        }
+        let Some(mut sp) = found.into_iter().next() else {
+            branch.warnings.push(format!(
+                "could not locate GH between points {k} and {index}"
+            ));
+            continue;
+        };
+        // The point carries l1 and not the product.
+        let x: Vec<f64> = sp.point.u.iter().copied().chain([sp.point.alpha]).collect();
+        match p.codim2_tests(&x, &sp.point.tangent, &sp.point.eigenvalues) {
+            Ok(tests) => sp.point.codim2 = tests,
+            Err(e) => {
+                branch.end_with_error(e);
+                return;
+            }
+        }
+        sp.index = index;
+        // Before the ZH point of the step when it lies before it.
+        let from = &branch.points[k];
+        let along = |p: &Point| {
+            let x = p.u.iter().copied().chain([p.alpha]);
+            x.zip(from.u.iter().copied().chain([from.alpha]))
+                .zip(&from.tangent)
+                .map(|((a, b), v)| (a - b) * v)
+                .sum::<f64>()
+        };
+        let at = branch
+            .specials
+            .iter()
+            .position(|s| {
+                s.index > index || (s.index == index && along(&s.point) > along(&sp.point))
+            })
+            .unwrap_or(branch.specials.len());
+        branch.specials.insert(at, sp);
+    }
+}
+
 /// The smallest `kappa` at the start that is scaled.
 const KAPPA_SCALE_MIN: f64 = 1024.0;
 
@@ -824,6 +985,30 @@ impl Problem for HopfCurveProblem<'_> {
     }
 }
 
+/// `det A` on the step that starts at `from`, from the eigenvalues, divided by the moduli at
+/// `from` of all of them but the smallest, so that the product neither overflows nor
+/// underflows on a large model.
+fn det_from(from: &Point) -> OnStep {
+    let mut logs: Vec<f64> = from
+        .eigenvalues
+        .iter()
+        .map(|&(re, im)| re.hypot(im).ln())
+        .collect();
+    logs.sort_by(f64::total_cmp);
+    let others: f64 = logs.iter().skip(1).sum();
+    Box::new(move |_, eigs| {
+        let mut log = -others;
+        let mut negative = false;
+        for &(re, im) in eigs {
+            log += re.hypot(im).ln();
+            // A conjugate pair has a positive product.
+            negative ^= im == 0.0 && re < 0.0;
+        }
+        let det = pc_ir::hostmath::exp(log);
+        if negative { -det } else { det }
+    })
+}
+
 /// Follows the Hopf curve through the Hopf point of `setup` in the parameters `setup.free`.
 /// `Options::bounds` bound `a2`, the second parameter. The first tangent points to
 /// increasing `u[0]` (see `start_tangent`); `Options::direction` -1 reverses it. Codim-2
@@ -880,6 +1065,15 @@ pub fn continue_hopf_curve(
     )?;
     drop_pole_warnings(&mut branch);
     let class = l1_classes(&branch.points, GH, &problem.gh_noise);
+    gh_beside_pole(
+        &mut problem,
+        GH,
+        &class,
+        &det_from,
+        &mut branch,
+        opts,
+        cancel,
+    );
     settle_gh(&mut problem, GH, &class, &mut branch, opts, cancel);
     for p in &mut branch.points {
         to_kappa(p, scale);

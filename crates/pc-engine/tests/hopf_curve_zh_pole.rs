@@ -93,3 +93,37 @@ fn a_large_regular_part_of_l1_leaves_no_warning_at_the_pole() {
         }
     }
 }
+
+/// A `GH` point in the same step as the `ZH` point: `l1` has the pole and the zero there and
+/// keeps its sign, so the zero is found on `l1 det A`, which is continuous.
+#[test]
+fn a_gh_point_in_the_step_of_the_zero_hopf_point_is_found() {
+    for (sigma, start) in [(50.0, -0.5), (-50.0, 0.5), (200.0, -0.47), (200.0, 0.37)] {
+        for hmax in [0.1, 0.05, 0.013] {
+            let br = curve(sigma, start, hmax);
+            let at = format!("sigma = {sigma}, start = {start}, hmax = {hmax}");
+            assert!(passes_zero(&br), "{at}: {:?}", br.stop);
+            let mut found = labels(&br);
+            found.sort_unstable();
+            assert_eq!(found, ["GH", "ZH"], "{at}: {:?}", br.warnings);
+            let gh = br.specials.iter().find(|s| s.label == "GH").unwrap();
+            let zh = br.specials.iter().find(|s| s.label == "ZH").unwrap();
+            let (a, l1) = (gh.point.alpha, gh.point.codim2[0]);
+            assert!((a + 0.5 / sigma).abs() < 1e-8, "{at}: a = {a}");
+            assert!(l1.abs() < 1e-6, "{at}: a = {a}, l1 = {l1}");
+            assert!(gh.extras.coefficient.is_some(), "{at}: no l2");
+            assert!(
+                gh.index == zh.index || gh.index.abs_diff(zh.index) == 1,
+                "{at}"
+            );
+            // The specials stand in the order of the curve.
+            let order: Vec<f64> = br.specials.iter().map(|s| s.point.alpha).collect();
+            let up = start < 0.0;
+            assert!(
+                order.windows(2).all(|w| (w[0] < w[1]) == up),
+                "{at}: {order:?}"
+            );
+            assert_eq!(br.warnings, [] as [String; 0], "{at}");
+        }
+    }
+}

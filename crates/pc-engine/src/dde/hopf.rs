@@ -54,7 +54,9 @@ use crate::branch::{Options, Point, StopReason};
 use crate::curve2::start_tangent;
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, keep_call_limit, missing_reason};
-use crate::hopfcurve::{L1Noise, drop_pole_warnings, l1_classes, settle_gh};
+use crate::hopfcurve::{
+    L1Noise, OnStep, drop_pole_warnings, gh_beside_pole, l1_classes, settle_gh,
+};
 use crate::model::DdeModel;
 use crate::palc::run_branch;
 use crate::problem::Problem;
@@ -596,8 +598,18 @@ fn off_scale(kappa: f64) -> bool {
 /// converged, after it has failed the tolerances.
 const NOISE: f64 = 64.0;
 
+/// The index of `ZH`, `det Delta(0)`, among the codim-2 tests.
+const ZH: usize = 1;
+
 /// The index of `GH` among the codim-2 tests of a run with `l1`.
 const GH: usize = 2;
+
+/// `det Delta(0)`, the `ZH` test, on the step that starts at `from`, in units of its value
+/// there.
+fn det_from(from: &Point) -> OnStep {
+    let unit = from.codim2[ZH].abs().recip();
+    Box::new(move |tests, _| tests[ZH] * unit)
+}
 
 /// The system of `HopfProblem` with the frequency measured in a power of two `r` near its
 /// start value (SPEC section 8f, "Large frequencies"). The unknowns are `kappa / S` with
@@ -1201,6 +1213,15 @@ fn run_hopf(
     drop_pole_warnings(&mut branch);
     if lyapunov {
         let class = l1_classes(&branch.points, GH, &system.gh);
+        gh_beside_pole(
+            &mut system,
+            GH,
+            &class,
+            &det_from,
+            &mut branch,
+            opts,
+            cancel,
+        );
         settle_gh(&mut system, GH, &class, &mut branch, opts, cancel);
     }
     rounding_warning(
