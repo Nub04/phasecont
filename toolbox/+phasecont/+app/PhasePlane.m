@@ -5074,6 +5074,25 @@ classdef PhasePlane < handle
                 ButtonPushedFcn = @(~, ~) app.onSave());
             ui.Open = uibutton(buttons, Text = "Open", Tooltip = "Open session", ...
                 ButtonPushedFcn = @(~, ~) app.onOpen());
+            % What the button row above the plot, the start row under it and
+            % the toolbar show already has no second control in sight here:
+            % T, Direction field, Nullclines, Clear and Save. A script can
+            % still set a hidden control and run its callback. The list
+            % Direction stays, since the button Backward does not give the
+            % direction Backward. Open stays where the toolbar cannot open.
+            ui.TLabel.Visible = "off";
+            ui.TRow.Visible = "off";
+            checks.Visible = "off";
+            ui.Clear.Visible = "off";
+            ui.Save.Visible = "off";
+            left.RowHeight([3 10]) = {0};
+            open = findobj(app.Studio.Figure, "Tag", "pc-tool-open");
+            if open.Enable == "on"
+                ui.Open.Visible = "off";
+                left.RowHeight{18} = 0;
+            else
+                buttons.ColumnWidth = {0, 0, "1x"};
+            end
             ui.Note = uilabel(textGrid, Text = "", WordWrap = "on", VerticalAlignment = "top");
             ui.Note.Layout.Row = 1;
             ui.Status = uilabel(textGrid, Text = "", WordWrap = "on", VerticalAlignment = "top", ...
@@ -6785,11 +6804,12 @@ classdef PhasePlane < handle
             statusH = textHeight(app.Status, chars, 34);
             app.Ui.TextGrid.RowHeight = {noteH, statusH};
             % The text area takes what it needs, but never so much that the
-            % controls lose their rows: it gets the height the plane leaves
-            % less the controls (at least MinTextHeight) and scrolls itself
-            % when its text is longer.
+            % controls lose their rows: it gets the height the plane panel
+            % leaves less the controls (at least MinTextHeight) and scrolls
+            % itself when its text is longer. The Points list stands beside
+            % this column, not under it, so its height is not taken off.
             want = noteH + statusH + app.Ui.TextGrid.RowSpacing;
-            room = app.Studio.controlRoom() - app.controlsNeed() - app.Ui.ColumnGrid.RowSpacing;
+            room = app.Studio.Figure.Position(4) - 158 - app.controlsNeed() - app.Ui.ColumnGrid.RowSpacing;
             app.Ui.ColumnGrid.RowHeight = {"1x", min(want, max(app.MinTextHeight, room))};
         end
     end

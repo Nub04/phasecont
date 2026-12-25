@@ -106,6 +106,45 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             testCase.verifyEqual(c.Type, "unstable spiral");
         end
 
+        % ---- the settings column ----
+
+        function theSettingsColumnShowsNothingThatTheRowsShow(testCase)
+            st = testCase.window(testCase.Lorenz3D);
+            st.Figure.Position(3:4) = [1100 700];
+            st.applyLayout();
+            st.setSettingsOpen(true);
+            drawnow
+            p = st.Plane;
+            column = p.controlGrid();
+            for text = ["Direction field" "Nullclines"]
+                box = findall(column, "Type", "uicheckbox", "-and", "Text", text);
+                testCase.verifyFalse(inSight(box, column), text);
+            end
+            for text = ["Clear" "Save" "Open"]
+                button = findall(column, "Type", "uibutton", "-and", "Text", text);
+                testCase.verifyFalse(inSight(button, column), text);
+            end
+            testCase.verifyFalse(inSight(testCase.one(st, "pc-t-field"), column), "T");
+            % The list Direction stays: Backward alone is no button.
+            list = findall(column, "Type", "uidropdown");
+            backward = arrayfun(@(h) any(strcmp(h.Items, 'Backward')), list);
+            testCase.verifyTrue(inSight(list(backward), column), "Direction");
+            % The note has no scroll bar.
+            whole = column.Parent;
+            text = whole.Children(arrayfun(@(h) h.Layout.Row == 2, whole.Children));
+            testCase.verifyGreaterThanOrEqual(whole.RowHeight{2}, ...
+                sum([text.RowHeight{:}]) + text.RowSpacing);
+            % A script still works a hidden control.
+            T = str2double(testCase.one(st, "pc-t-field").Value);
+            b = testCase.one(st, "pc-t-double");
+            b.ButtonPushedFcn(b, struct());
+            testCase.verifyEqual(p.T, 2 * T);
+            box = findall(column, "Type", "uicheckbox", "-and", "Text", "Nullclines");
+            box.Value = true;
+            box.ValueChangedFcn(box, struct());
+            testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-nullcline"));
+        end
+
         % ---- a 3D file of XPPAUT ----
 
         function aThreeDFileOpensWithItsBox(testCase)
