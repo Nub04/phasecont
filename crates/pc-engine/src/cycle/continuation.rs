@@ -937,38 +937,47 @@ pub(crate) fn zero_amplitude_warning(branch: &mut Branch, modes: u8) {
     }
 }
 
-/// The warning on the points where a multiplier is in doubt (the module `fast`). `doubted`
-/// holds their (alpha, T) bits, with the multiplier.
+/// The warnings on the points where a multiplier is in doubt (the module `fast`). `doubted`
+/// holds their (alpha, T) bits, with the multiplier. A large one has its own text, and it
+/// must not stand for a point where the stability itself is in doubt.
 fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>) {
-    let mut found = branch.points.iter().filter_map(|pt| {
-        let period = pt.u.last().copied().unwrap_or(f64::NAN);
-        doubted.get(&(pt.alpha.to_bits(), period.to_bits()))
-    });
-    let Some(&(re, im)) = found.next() else {
-        return;
-    };
-    let count = 1 + found.count();
     let total = branch.points.len();
-    let first = if im == 0.0 {
-        format!("{re:.3e}")
-    } else {
-        format!("a pair of modulus {:.3e}", re.hypot(im))
-    };
-    if re.hypot(im) > 1.0 / SMALL {
-        branch.warnings.push(format!(
-            "at {count} of {total} points a large Floquet multiplier is wrong (the first is the \
-             one shown as {first}): along its direction the Jacobian grows much faster than \
-             that number says, so a mesh interval is too long for it. Increase NTST; it lies \
-             far outside the unit circle either way, and its size does not spoil the others"
-        ));
-        return;
+    for large in [false, true] {
+        let mut found = branch
+            .points
+            .iter()
+            .filter_map(|pt| {
+                let period = pt.u.last().copied().unwrap_or(f64::NAN);
+                doubted.get(&(pt.alpha.to_bits(), period.to_bits()))
+            })
+            .filter(|z| (z.0.hypot(z.1) > 1.0 / SMALL) == large);
+        let Some(&(re, im)) = found.next() else {
+            continue;
+        };
+        let count = 1 + found.count();
+        let first = if im == 0.0 {
+            format!("{re:.3e}")
+        } else {
+            format!("a pair of modulus {:.3e}", re.hypot(im))
+        };
+        branch.warnings.push(if large {
+            format!(
+                "at {count} of {total} points a large Floquet multiplier is wrong (the first is \
+                 the one shown as {first}): along its direction the Jacobian grows much faster \
+                 than that number says, so a mesh interval is too long for it. Increase NTST; \
+                 it lies far outside the unit circle either way, and its size does not spoil the \
+                 others"
+            )
+        } else {
+            format!(
+                "at {count} of {total} points a Floquet multiplier is wrong (the first is the \
+                 one shown as {first}): along its direction the Jacobian grows or decays much \
+                 faster than that number says, so a mesh interval is too long for it. Increase \
+                 NTST, which may need to be many times larger, and do not read the stability \
+                 from that multiplier"
+            )
+        });
     }
-    branch.warnings.push(format!(
-        "at {count} of {total} points a Floquet multiplier is wrong (the first is the one shown \
-         as {first}): along its direction the Jacobian grows or decays much faster than that \
-         number says, so a mesh interval is too long for it. Increase NTST, which may need to \
-         be many times larger, and do not read the stability from that multiplier"
-    ));
 }
 
 /// The warnings on what `GATE` changed: the points whose multipliers are not those of the
@@ -1329,6 +1338,35 @@ mod tests {
             stop: StopReason::MaxSteps,
             warnings: Vec::new(),
         }
+    }
+
+    /// The large multiplier at one point and a small one at a later point are two different
+    /// findings: the text for the large one says that the stability can still be read.
+    #[test]
+    fn a_wrong_large_multiplier_does_not_hide_a_wrong_small_one() {
+        let ok: &[(f64, f64)] = &[(1.0, 0.0), (0.3, 0.0)];
+        let mut b = branch_of(&[ok, ok, ok]);
+        let mut doubted = HashMap::new();
+        for (i, mu) in [(2.5e13, 0.0), (0.97, 0.0), (3e13, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            b.points[i].alpha = i as f64;
+            doubted.insert(((i as f64).to_bits(), 0.0_f64.to_bits()), mu);
+        }
+        doubt_warning(&mut b, &doubted);
+        let w = &b.warnings;
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            w[0].starts_with("at 1 of 3 points a Floquet multiplier is wrong"),
+            "{w:?}"
+        );
+        assert!(w[0].contains("shown as 9.700e-1"), "{w:?}");
+        assert!(
+            w[1].starts_with("at 2 of 3 points a large Floquet multiplier is wrong"),
+            "{w:?}"
+        );
+        assert!(w[1].contains("shown as 2.500e13"), "{w:?}");
     }
 
     #[test]
