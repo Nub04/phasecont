@@ -729,7 +729,8 @@ fn a_branch_point_stays_where_constants_cancel_in_a_stiff_coupling() {
 #[test]
 fn a_broken_branch_point_is_none_where_eps_times_the_row_exceeds_what_broke_it() {
     // 16 eps times the row of F_x is 7e-7 here, more than d. The floor of an equation is
-    // measured by its terms, so the answer does not depend on the unit of the states.
+    // measured by its terms, so its rounding part does not depend on the unit of the states.
+    // tol_f is absolute, so a residual within tol_f still counts as zero.
     for nl in ["r*x-x^3", "r*x-x^2"] {
         let src = format!("par r=-1\nx'=1e-7+{nl}+1e8*(y-x)\ny'=1e8*(x-y)\ndone\n");
         let o = Options {
