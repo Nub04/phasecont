@@ -748,3 +748,29 @@ fn a_broken_branch_point_is_none_where_eps_times_the_row_exceeds_what_broke_it()
         assert!((last - 1.0).abs() < 1e-3, "{nl}: ends at x = {last}");
     }
 }
+
+/// A computed point lands on the branch point, where the sign of the determinant is that of
+/// rounding, so both steps beside it find it: it is one point.
+#[test]
+fn a_branch_point_that_a_step_lands_on_is_reported_once() {
+    for (c, x0) in [(1e8, 1.0 - 0.13e-8), (1e12, 1.0 - 0.13e-12)] {
+        let src = format!("par r=-0.1\nx'=(r-0.03)*(x-1)-{c:e}*(x-1)^2\ndone\n");
+        let b = flow(&src, -0.1, Some(&[x0]), &[], &opts(-0.1, 0.17));
+        // The defaults of the sweep that showed it.
+        let o = Options {
+            hmax: 0.01,
+            max_steps: 400,
+            ..opts(-0.1, 0.17)
+        };
+        let b2 = flow(&src, -0.1, Some(&[x0]), &[], &o);
+        for (b, what) in [(b, "default steps"), (b2, "hmax 0.01")] {
+            let bp = specials(&b).iter().filter(|s| s.0 == "BP").count();
+            assert!(
+                bp <= 1,
+                "c = {c:e}, {what}: {:?} {:?}",
+                specials(&b),
+                b.warnings
+            );
+        }
+    }
+}

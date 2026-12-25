@@ -1083,6 +1083,7 @@ pub fn refine_specials(
     }
     // `refine_each` clears the label of a special that is none.
     branch.specials.retain(|sp| !sp.label.is_empty());
+    one_of_each_branch_point(branch);
 }
 
 fn refine_each(
@@ -1231,5 +1232,39 @@ fn first(mut v: Vec<Vec<f64>>) -> Result<Vec<f64>, EngineError> {
         Err(EngineError::Singular("no null vector".into()))
     } else {
         Ok(v.swap_remove(0))
+    }
+}
+
+/// Two BP points of neighbouring steps this close, relative to `1 + |x|`, are one point.
+const SAME_BP: f64 = 1e-9;
+
+/// Where a computed point lands on a branch point, the sign of `psi_BP` there is that of
+/// rounding, and both steps beside it find the point. One of the two is kept, a refined one
+/// if there is one, and a warning that names the other goes with it.
+fn one_of_each_branch_point(branch: &mut Branch) {
+    let mut i = 1;
+    while i < branch.specials.len() {
+        let (a, b) = (&branch.specials[i - 1], &branch.specials[i]);
+        let size = a
+            .point
+            .u
+            .iter()
+            .fold(a.point.alpha.abs(), |m, x| m.max(x.abs()));
+        let apart = (a.point.u.iter().zip(&b.point.u))
+            .fold((a.point.alpha - b.point.alpha).abs(), |m, (x, y)| {
+                m.max((x - y).abs())
+            });
+        if a.label == "BP"
+            && b.label == "BP"
+            && b.index == a.index + 1
+            && apart <= SAME_BP * (1.0 + size)
+        {
+            let second = !a.extras.refined && b.extras.refined;
+            let gone = branch.specials.remove(if second { i - 1 } else { i });
+            let msg = format!("could not refine BP near point {}", gone.index);
+            branch.warnings.retain(|w| *w != msg);
+        } else {
+            i += 1;
+        }
     }
 }
