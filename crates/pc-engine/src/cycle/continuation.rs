@@ -548,8 +548,12 @@ const MAY_TURN: f64 = 0.4;
 /// [`Onset::off_law`] up to which no turn lies between the Hopf point and the orbit.
 const ON_LAW: f64 = 0.1;
 
-/// Most smaller orbits that are solved to see what lies before the first one.
+/// Most halvings of the amplitude that are solved to see what lies before the first orbit.
 const PROBES: usize = 10;
+
+/// 2^(-1/3) and 2^(-2/3): two more orbits within each halving, so that two folds less than a
+/// factor 2 apart in amplitude do not hide each other.
+const BETWEEN: [f64; 2] = [0.7937005259840998, 0.6299605249474366];
 
 /// Says what the branch leaves out before its first orbit. That orbit has the amplitude
 /// `Options::h0` in the units of the states, so for a model in small units it can lie beyond
@@ -582,7 +586,22 @@ fn onset_warning(
     let mut turned = false;
     let mut advice = "give a smaller H0".to_string();
     let mut o = first;
+    let turns = |m: Onset| m.slope * first.slope < 0.0 && (m.eps * m.slope).abs() > noise;
+    let mut solve = |eps: f64| {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let probe = Options {
+            h0: eps,
+            ..opts.clone()
+        };
+        let found = hopf_start(model, h, &probe, cancel, &mut Vec::new());
+        found.ok().map(|(_, onset)| onset)
+    };
     for _ in 0..PROBES {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         // The law puts an orbit outside the bounds at a quarter of the room.
         let part = if outside(o) {
             0.25 * room(o) / o.shift.abs()
@@ -594,18 +613,14 @@ fn onset_warning(
         } else {
             0.5
         };
-        let probe = Options {
-            h0: cut * o.eps,
-            ..opts.clone()
-        };
-        if cancel.load(Ordering::Relaxed) {
-            return None;
+        if cut == 0.5 && !turned {
+            turned = BETWEEN.iter().any(|f| solve(f * o.eps).is_some_and(turns));
         }
-        match hopf_start(model, h, &probe, cancel, &mut Vec::new()) {
-            Ok((_, smaller)) => o = smaller,
-            Err(_) => break,
+        match solve(cut * o.eps) {
+            Some(smaller) => o = smaller,
+            None => break,
         }
-        turned |= o.slope * first.slope < 0.0 && (o.eps * o.slope).abs() > noise;
+        turned |= turns(o);
         if !outside(o) && o.off_law(noise) <= ON_LAW {
             advice += &format!(", such as {}", one_digit(o.eps));
             break;
