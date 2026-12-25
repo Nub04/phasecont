@@ -198,3 +198,72 @@ fn a_map_start_without_a_unique_tangent_stays_refused_in_every_unit() {
         assert!(e.contains(DEFICIENT), "NS, s = {s:e}: {e}");
     }
 }
+
+/// A third equation that is zero in exact arithmetic gives a line of equilibria, so no start
+/// has a unique tangent. Its derivatives are zero or rounding noise: the row of a state
+/// equation is not divided by itself alone, or the noise would count as an equation.
+#[test]
+fn a_state_equation_that_is_noise_stays_refused_in_every_unit() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    for s in [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9] {
+        for t in [1.0, 1e3, 1e6] {
+            let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+            for z in [
+                format!("{x}*{y}/{y}-{x}"),
+                format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
+                format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
+            ] {
+                let src = format!(
+                    "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
+                     y'={t:e}*(b*{x}-{x}^2*{y})*{s:e}\nz'={t:e}*({z})\ndone\n"
+                );
+                let u0 = vec![1.3 * s, 2.69 / 1.3 * s, 0.7];
+                let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+                let e = hopf(&src, &setup, &opts)
+                    .map(|b| b.points.len())
+                    .expect_err(&format!("s = {s:e}, t = {t:e}, z' = {z}"))
+                    .to_string();
+                assert!(
+                    e.contains(DEFICIENT)
+                        || e.contains("is not on the Hopf curve")
+                        || e.contains("is not a Hopf point"),
+                    "s = {s:e}, t = {t:e}, z' = {z}: {e}"
+                );
+            }
+        }
+    }
+}
+
+/// The same on a map curve: `z(t+1) - z` is zero in exact arithmetic.
+#[test]
+fn a_map_state_equation_that_is_noise_stays_refused_in_every_unit() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    for s in [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9] {
+        let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+        for z in [
+            format!("({x}*0.7)*({y}+0.3)/({y}+0.3)-{x}*0.7"),
+            format!("({x}+0.37)^3-{x}^3-1.11*{x}^2-0.4107*{x}-0.050653"),
+            format!("1/(1/({x}*0.3))-{x}*0.3"),
+        ] {
+            let mut m = model(&format!(
+                "par a=2, d=0\nx(t+1)=a*x*(1-y/{s:e})+d*y\ny(t+1)=x\nz(t+1)=z+{z}\ndone\n"
+            ));
+            let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5 * s, 0.5 * s, 0.7]);
+            let e = continue_map_ns_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+                .map(|b| b.points.len())
+                .expect_err(&format!("s = {s:e}, z = {z}"))
+                .to_string();
+            assert!(
+                e.contains(DEFICIENT) || e.contains("did not converge"),
+                "s = {s:e}, z = {z}: {e}"
+            );
+        }
+    }
+}

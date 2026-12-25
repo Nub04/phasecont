@@ -799,7 +799,7 @@ fn follow(
             )));
         }
     };
-    let tangent = start_tangent_in_any_units(problem, &x, n, &|a| size(&x, a))?;
+    let tangent = start_tangent_in_any_units(problem, &x, n, 1.0, &|a| size(&x, a))?;
     run_branch(problem, &x, Some(&tangent), opts, false, cancel, on_point)
 }
 

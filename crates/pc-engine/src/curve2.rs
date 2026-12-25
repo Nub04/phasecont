@@ -260,8 +260,11 @@ fn power_of_two(v: f64) -> f64 {
 /// by more than `RANK_TOL` however regular the curve is. A start that `start_tangent`
 /// takes keeps every bit of its tangent.
 ///
-/// The first `n` equations are those of the state, exact derivatives: their size is that of
-/// the row itself, with each entry times the size of its unknown. The remaining equations
+/// The first `n` equations are those of the state. Their size is that of the row itself,
+/// with each entry times the size of its unknown, and at least the size of the state times
+/// `rate`, the rate of the curve (the frequency on a Hopf curve, 1 for a map): a state
+/// equation that is zero in exact arithmetic leaves rounding noise in its derivatives, and
+/// noise divided by itself would count as an equation. The remaining equations
 /// come out of the bordered system, and a row of them can be rounding noise where it
 /// vanishes identically. Their size is that of the matrix of the bordered system,
 /// `bordered_size` of the state Jacobian `A`, so noise stays small and such a start stays
@@ -270,6 +273,7 @@ pub(crate) fn start_tangent_in_any_units(
     p: &mut dyn Problem,
     x: &[f64],
     n: usize,
+    rate: f64,
     bordered_size: &dyn Fn(&[f64]) -> f64,
 ) -> Result<Vec<f64>, EngineError> {
     let refused = match start_tangent(p, x) {
@@ -288,7 +292,7 @@ pub(crate) fn start_tangent_in_any_units(
         for i in 0..m {
             let row = if i < n {
                 let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
-                power_of_two(top)
+                power_of_two(top.max(unit[i] * rate))
             } else {
                 size
             };
@@ -397,16 +401,24 @@ mod tests {
         // Regular: the state rows are in units a million million times larger.
         let mut p = fixed(1e12, [1.0, -1.0, 2.0, 1.0]);
         assert!(start_tangent(&mut p, &x).is_err());
-        let t = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap();
+        let t = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap();
         let by_hand = start_tangent(&mut fixed(1.0, [1.0, -1.0, 2.0, 1.0]), &x).unwrap();
         for (a, b) in t.iter().zip(&by_hand) {
             assert!((a - b).abs() < 1e-12, "{t:?} {by_hand:?}");
         }
+        // A state row that is rounding noise for states and a rate of the size 1 is no
+        // equation: it is not divided by itself.
+        let mut p = fixed(1e12, [1.0, -1.0, 2.0, 1.0]);
+        for j in 0..4 {
+            p.jac[1 + 3 * j] = [3e-17, -1e-17, 2e-17, 5e-17][j];
+        }
+        let e = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap_err();
+        assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
         // A bordered row that is rounding noise for terms of the size 1 is no equation,
         // whatever its direction and whatever the units of the state rows.
         for state in [1.0, 1e12] {
             let mut p = fixed(state, [3e-17, -1e-17, 2e-17, 5e-17]);
-            let e = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap_err();
+            let e = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap_err();
             assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
         }
     }

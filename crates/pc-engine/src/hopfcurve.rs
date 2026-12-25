@@ -602,7 +602,9 @@ pub fn continue_hopf_curve(
         )));
     }
     let n = problem.m.n;
-    let tangent = start_tangent_in_any_units(&mut problem, &x, n, &|a| {
+    // The frequency at the start, the rate of the curve.
+    let rate = (scale * x[n + 1]).abs().sqrt();
+    let tangent = start_tangent_in_any_units(&mut problem, &x, n, rate, &|a| {
         // The size of the terms of M / S, from the start.
         let a: Vec<f64> = a.iter().map(|v| v.abs()).collect();
         let square = matmul(&a, &a, n).into_iter().fold(0.0_f64, f64::max);
