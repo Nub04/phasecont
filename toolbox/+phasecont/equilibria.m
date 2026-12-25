@@ -148,16 +148,18 @@ K = size(X0, 2);
 conv = status == 0;
 group = zeros(1, K);
 reps = zeros(1, 0);
-% R holds the point of each group, so one start is compared with every group
-% in one operation. The first group within its distance in every state wins,
-% as in a loop over the groups in order.
+% R holds the point of each group and lim its merge distance in each state, so
+% one start is compared with every group in one operation. The first group within
+% lim in every state wins, as in a loop over the groups in order.
 R = zeros(n, 0);
+lim = zeros(n, 0);
 for j = find(conv)
     u = U(:, j);
-    g = find(all(abs(R - u) <= mt * max(1, abs(R)), 1), 1);
+    g = find(all(abs(R - u) <= lim, 1), 1);
     if isempty(g)
         reps(end + 1) = j; %#ok<AGROW>
         R(:, end + 1) = u; %#ok<AGROW>
+        lim(:, end + 1) = mt * max(1, abs(u)); %#ok<AGROW>
         group(j) = numel(reps);
     else
         group(j) = g;
