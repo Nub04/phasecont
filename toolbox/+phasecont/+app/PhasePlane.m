@@ -6609,6 +6609,10 @@ classdef PhasePlane < handle
             % Zoom by COUNT notches of the wheel (below 0 zooms in) about
             % the point [x y] of the axes. The limits move at once; the
             % window follows when the wheel rests.
+            if ~isempty(app.Pan)
+                % A drag of the window is under way.
+                return
+            end
             ax = app.Axes;
             f = app.WheelStep ^ count;
             xl = point(1) + (ax.XLim - point(1)) * f;
@@ -6893,6 +6897,8 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            % A drag whose release has not come yet ends here.
+            app.endPan();
             % Only a plain left press starts a run: a double click sends a
             % second press, and the other buttons move the window.
             how = string(app.Figure.SelectionType);

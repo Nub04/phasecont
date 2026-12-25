@@ -42,6 +42,24 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "x = 5e+05, y = 4e-07");
         end
 
+        function theWheelWaitsUntilADragOfTheWindowEnds(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            p.setWindow([-2 2 -1 1]);
+            testCase.press(p, "alt");
+            p.zoomAt(-1, [1 0.5]);
+            testCase.verifyEqual([p.Axes.XLim p.Axes.YLim], [-2 2 -1 1]);
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+        end
+
+        function aSecondButtonDuringADragLeavesNoMouseCallback(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            testCase.press(p, "alt");
+            testCase.press(p, "extend");
+            p.Figure.WindowButtonUpFcn(p.Figure, struct());
+            testCase.verifyEmpty(p.Figure.WindowButtonMotionFcn);
+            testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
+        end
+
     end
 
     methods (Access = private)
