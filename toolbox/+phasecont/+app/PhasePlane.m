@@ -6771,14 +6771,18 @@ classdef PhasePlane < handle
 
         function yes = notIsolated(app)
             % True when so many of the equilibria have a zero eigenvalue (a
-            % multiplier 1 on a map) that they lie on a line of them.
+            % multiplier 1 on a map) that they lie on a line of them. Zero is
+            % judged by the other eigenvalues of the point, so that the unit
+            % of time of the model does not count.
             count = 0;
             for pt = app.AutoEquilibria
                 ev = pt.Eigenvalues;
+                least = 0;
                 if app.Model.IsMap
                     ev = ev - 1;
+                    least = 1;
                 end
-                count = count + any(abs(ev) <= 1e-6 * max([1; abs(pt.Eigenvalues(:))]));
+                count = count + any(abs(ev) <= 1e-6 * max([least; abs(pt.Eigenvalues(:))]));
             end
             yes = count >= app.LineCount;
         end

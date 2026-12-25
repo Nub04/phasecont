@@ -22,6 +22,18 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyTrue(logical(button.Value), "they come back with the 2D view");
         end
 
+        function singlePointsOfSlowRatesAreNotCalledALine(testCase)
+            [~, p] = testCase.open(["x'=1e-7*sin(x)" "y'=-1e-7*y" "init x=1,y=1"]);
+            p.setWindow([-10 10 -2 2]);
+            testCase.assertGreaterThanOrEqual(numel(p.AutoEquilibria), 5);
+            testCase.verifyFalse(contains(p.Status, "not isolated"), p.Status);
+        end
+
+        function aLineOfSlowRatesIsStillCalledALine(testCase)
+            [~, p] = testCase.open(["x'=1e-7*x*(1-x-y)" "y'=1e-7*y*(1-x-y)" "init x=0.3,y=0.2"]);
+            testCase.verifySubstring(p.Status, "not isolated");
+        end
+
     end
 
     methods (Access = private)
