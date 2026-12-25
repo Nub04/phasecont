@@ -231,5 +231,49 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             text = string(fileread(fullfile(root, "README.md")));
             testCase.verifyFalse(contains(text, "status line warns that this LP point"));
         end
+
+        % ---- 5: the dialog of Open file for a .m function ----
+
+        function theDialogNamesTheFieldThatIsShort(testCase)
+            st = testCase.window();
+            file = testCase.lv();
+            said = testCase.dialogError(st, file, {'', '', ''});
+            testCase.verifySubstring(said, "Initial values holds 0 values and the function reads 2");
+            testCase.verifySubstring(said, "Parameters holds 0 values and the function reads 2");
+            testCase.verifyFalse(contains(said, "past the"), said);
+            said = testCase.dialogError(st, file, {'2 0.5', '', ''});
+            testCase.verifySubstring(said, "Parameters holds 0 values and the function reads 2");
+            testCase.verifyFalse(contains(said, "Initial values"), said);
+            said = testCase.dialogError(st, file, {'1', '', 'a=1, b=2'});
+            testCase.verifySubstring(said, "Initial values holds 1 value and the function reads 2");
+            testCase.verifyFalse(contains(said, "Parameters"), said);
+            said = testCase.dialogError(st, file, {'2 0.5', '', 'a=1'});
+            testCase.verifySubstring(said, "Parameters holds 1 value and the function reads 2");
+            said = testCase.dialogError(st, file, {'2 0.5', 'u', 'a=1, b=2'});
+            testCase.verifySubstring(said, "State names holds 1 name and the function reads 2");
+        end
+
+        function theDialogTakesBrackets(testCase)
+            st = testCase.window();
+            st.Editor.openMatlabFile(testCase.lv(), {'[2; 0.5]', '[u v]', '[a=1, b=2]'});
+            testCase.verifySubstring(st.Editor.Status, "OK: 2 variable(s) (u, v), 2 parameter(s).");
+        end
+
+        function theDialogOpensAgainWithTheEarlierAnswers(testCase)
+            st = testCase.window();
+            file = testCase.lv();
+            testCase.verifyEqual(st.Editor.matlabDefaults(file), {'', '', ''});
+            testCase.dialogError(st, file, {'1', '', 'a=1, b=2'});
+            testCase.verifyEqual(st.Editor.matlabDefaults(file), {'1', '', 'a=1, b=2'});
+            testCase.verifyEqual(st.Editor.matlabDefaults(testCase.Temp + "/other.m"), {'', '', ''});
+        end
+
+        function anErrorOfTheFunctionItselfKeepsItsWords(testCase)
+            st = testCase.window();
+            file = testCase.Temp + "/own.m";
+            writelines(["function dx = own(t, x)"; "a = [1 2];"; "dx = a(3)*x(1);"; "end"], file);
+            said = testCase.dialogError(st, file, {'1', '', ''});
+            testCase.verifySubstring(said, "`a(3)` is past the 2 elements");
+        end
     end
 end

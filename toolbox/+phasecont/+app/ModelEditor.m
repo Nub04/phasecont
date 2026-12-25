@@ -124,6 +124,8 @@ classdef ModelEditor < handle
         % What the Equations boxes and the Table tab held at the last check
         % that built them: text or rows that differ never built.
         Built (1,1) struct = struct("Equations", [], "Table", [])
+        % The .m file of the last dialog of Open file and what was typed.
+        Answered (1,1) struct = struct("File", "", "Answer", {{'', '', ''}})
     end
 
     properties (Constant, Access = private)
@@ -1256,8 +1258,8 @@ classdef ModelEditor < handle
             answer = inputdlg({ ...
                 "Initial values, one per state (numbers separated by spaces or commas)", ...
                 "State names (optional, separated by spaces or commas)", ...
-                "Parameters (optional, name = value, name = value)"}, ...
-                "Open MATLAB function", [1 70]);
+                "Parameters (name = value, name = value; leave empty only if the function reads none)"}, ...
+                "Open MATLAB function", [1 70], app.matlabDefaults(file));
             figure(app.Figure);
             if isempty(answer)
                 return
@@ -1269,7 +1271,8 @@ classdef ModelEditor < handle
             % openMatlabFile(app, FILE, ANSWER) reads the MATLAB function
             % FILE with the three answers of the dialog of openAsked.
             % Each word is read as the value box of the editor reads it.
-            words = splitWords(answer{1});
+            app.Answered = struct("File", file, "Answer", {reshape(cellstr(string(answer)), 1, [])});
+            words = splitWords(unbracket(answer{1}));
             init = zeros(numel(words), 1);
             for k = 1:numel(words)
                 try
@@ -1286,9 +1289,27 @@ classdef ModelEditor < handle
                 end
                 init(k) = v;
             end
-            names = splitWords(answer{2});
-            par = parseAssignments(string(answer{3}), "Parameters");
-            app.openFile(file, Init = init, Params = par, StateNames = names);
+            names = splitWords(unbracket(answer{2}));
+            par = parseAssignments(unbracket(answer{3}), "Parameters");
+            try
+                app.openFile(file, Init = init, Params = par, StateNames = names);
+            catch err
+                said = shortFields(err.message, file, ...
+                    [numel(init) numel(names) numel(fieldnames(par))]);
+                if said == ""
+                    rethrow(err);
+                end
+                phasecont.internal.displayError(err.identifier, "%s", said);
+            end
+        end
+
+        function answer = matlabDefaults(app, file)
+            % answer = matlabDefaults(app, FILE) is what the dialog of Open
+            % file holds for FILE: the answers typed for it last, else none.
+            answer = {'', '', ''};
+            if app.Answered.File == string(file)
+                answer = app.Answered.Answer;
+            end
         end
     end
 
@@ -1416,6 +1437,72 @@ if isempty(text)
 end
 lines = splitlines(join(text, newline));
 c = cellstr(lines);
+end
+
+function text = unbracket(text)
+% An answer of the dialog without the [ ] around it, as a matrix is typed.
+text = strtrim(string(text));
+in = regexp(text, '^\[(.*)\]$', "tokens", "once");
+if ~isempty(in)
+    text = strtrim(replace(string(in{1}), ";", ","));
+end
+end
+
+function said = shortFields(message, file, given)
+% The fields of the dialog of Open file that hold fewer values than the
+% function of FILE reads, from the MESSAGE of the import; "" when MESSAGE
+% says something else. GIVEN counts the initial values, the state names and
+% the parameters that were given.
+said = "";
+tok = regexp(message, '`([A-Za-z]\w*)\((\d+)\)` is (?:past the|read, but only)', "tokens", "once");
+if isempty(tok)
+    return
+end
+code = regexprep(splitlines(phasecont.internal.readText(file)), '%.*$', '');
+code = strjoin(code, newline);
+args = regexp(code, '(?<![\w])function\s[^\n(]*\(([^)]*)\)', "tokens", "once");
+if isempty(args)
+    return
+end
+args = strtrim(split(string(args{1}), ","));
+% The second argument is the state, the third the parameters.
+read = [0 0];
+atLeast = ["" ""];
+for k = 1:min(2, numel(args) - 1)
+    name = char(args(k + 1));
+    n = str2double(string(regexp(code, ['(?<![\w.])' name '\((\d+)\)'], "tokens")));
+    read(k) = max([n(:); 0]);
+    if string(tok{1}) == args(k + 1)
+        read(k) = max(read(k), str2double(tok{2}));
+    end
+    % An index that is no number can read further than the numbers say.
+    used = regexp(code, ['(?<![\w.])' name '\((?!\d+\))'], "once");
+    if ~isempty(used)
+        atLeast(k) = "at least ";
+    end
+end
+if ~any(string(tok{1}) == args(2:min(3, numel(args))))
+    return
+end
+field = ["Initial values" "State names" "Parameters"];
+one = ["value" "name" "value"];
+need = [read(1) read(1) read(2)];
+least = [atLeast(1) atLeast(1) atLeast(2)];
+how = ["Give one value per state." ...
+    "Give one name per state, or leave the field empty." ...
+    "Give them as name = value, name = value, in the order the function reads them."];
+for k = 1:3
+    % No state names at all is fine.
+    if given(k) >= need(k) || (k == 2 && given(k) == 0)
+        continue
+    end
+    what = one(k);
+    if given(k) ~= 1
+        what = what + "s";
+    end
+    said = strtrim(said + " " + field(k) + " holds " + given(k) + " " + what ...
+        + " and the function reads " + least(k) + need(k) + ". " + how(k));
+end
 end
 
 function w = splitWords(text)
