@@ -1060,7 +1060,7 @@ classdef PhasePlane < handle
             app.T = double(value);
             app.refreshControls();
             % The T box of the Ensemble tab follows.
-            app.tellPanels("slice");
+            app.tellPanels("values");
         end
 
         function setDirection(app, direction)
@@ -2571,6 +2571,9 @@ classdef PhasePlane < handle
             % Tell the Ensemble and Fit panels of the window that the plane
             % changed (Studio.planeChanged). The answer is the sentence for
             % the status line, with " " in front, or "".
+            % KIND "values" (a start value of a plotted variable, or T) only
+            % brings the boxes of those panels up to date: no mark is drawn
+            % again and no result is dropped.
             note = "";
             if ~isempty(app.Studio) && isvalid(app.Studio)
                 note = app.Studio.planeChanged(kind);
@@ -5627,6 +5630,8 @@ classdef PhasePlane < handle
                 app.redrawBackground();
                 app.tellPanels("slice");
                 app.updateEquilibria(false);
+            else
+                app.tellPanels("values");
             end
         end
 
@@ -6237,6 +6242,8 @@ classdef PhasePlane < handle
                 app.updateEquilibria(false);
                 % The value can be the one a click was waiting for.
                 app.updateColorLine();
+            else
+                app.tellPanels("values");
             end
             missing = find(isnan(app.Slice));
             if ~isempty(missing)
@@ -6272,7 +6279,7 @@ classdef PhasePlane < handle
             end
             app.T = value;
             app.showValues();
-            app.tellPanels("slice");
+            app.tellPanels("values");
             budget = app.DragBudget;
             if release
                 budget = Inf;

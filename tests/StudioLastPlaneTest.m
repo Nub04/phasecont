@@ -255,6 +255,28 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             p.editT([]);
             testCase.verifyEqual(p.Status, "No N is set.");
         end
+
+        function theBoxesOfFitAndEnsembleFollowThePlane(testCase)
+            [st, p] = testCase.open(testCase.Forced);
+            x0 = testCase.one(st, "pc-fit-x0");
+            t = testCase.one(st, "pc-ens-t");
+            p.setStart("x", 3);
+            testCase.verifyEqual(string(x0.Value), "3 1");
+            p.setT(100);
+            testCase.verifyEqual(string(t.Value), "100");
+            testCase.enter(st, "pc-slider-target-1", 's:y');
+            testCase.enter(st, "pc-slider-value-1", 1.5);
+            testCase.verifyEqual(string(x0.Value), "3 1.5");
+            testCase.enter(st, "pc-slider-target-1", 't');
+            testCase.enter(st, "pc-slider-value-1", 40);
+            testCase.verifyEqual(string(t.Value), "40");
+            st.saveSession(testCase.file("boxes"));
+            p.setStart("x", 2);
+            p.setT(7);
+            st.openSession(testCase.file("boxes"));
+            testCase.verifyEqual(string(testCase.one(st, "pc-fit-x0").Value), "3 1.5");
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "40");
+        end
     end
 
     methods
