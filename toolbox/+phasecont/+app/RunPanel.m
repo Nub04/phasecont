@@ -3822,7 +3822,12 @@ classdef RunPanel < handle
             text = sprintf("Period %.6g, %s from %.4g to %.4g", br.Period(k), name, min(y), max(y));
             if ~obj.Model.IsDelay
                 words = ["unstable" "stable"];
-                text = text + ", " + words(1 + br.Stable(k));
+                if neutralCycle(br.Eigenvalues(k, :))
+                    text = text + ", neutral to rounding: this cycle is one of a " ...
+                        + "family, so stable or unstable cannot be told";
+                else
+                    text = text + ", " + words(1 + br.Stable(k));
+                end
             end
             text = text + ".";
         end
@@ -4189,6 +4194,17 @@ if abs(a - bounds(1)) < abs(a - bounds(2))
     value = bounds(1);
 end
 text = sprintf(" (%s reached %s = %.6g)", br.Free(end), side, value);
+end
+
+function tf = neutralCycle(mu)
+% True when a multiplier beside the trivial one (the one closest to 1) is at
+% 1 to rounding and none lies outside the unit circle. To rounding is within
+% the band of the search for special points (SPEC section 5):
+% max(1e-7, 10 |trivial - 1|).
+[~, k] = min(abs(mu - 1));
+band = max(1e-7, 10 * abs(mu(k) - 1));
+rest = mu([1:k-1, k+1:end]);
+tf = all(isfinite(mu)) && any(abs(rest - 1) <= band) && all(abs(rest) <= 1 + band);
 end
 
 function tf = sameDrawing(a, b)

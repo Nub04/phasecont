@@ -401,6 +401,36 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
                 testCase.option(first, "Direction"));
             testCase.verifyEqual(testCase.option(r.LastCall, "Direction"), -1);
         end
+
+        function aNeutralCycleIsNotCalledStableOrUnstable(testCase)
+            said = "neutral to rounding: this cycle is one of a family, " ...
+                + "so stable or unstable cannot be told.";
+            [st, r] = testCase.cycleBranch(testCase.VdP, "mu", [-0.5 0.5], 30);
+            for i = [2 10 25]
+                r.pickPoint(numel(r.Branches), i);
+                testCase.verifySubstring(st.Status, said, "van der Pol point " + i);
+                testCase.verifyFalse(contains(st.Status, ", stable."), st.Status);
+                testCase.verifyFalse(contains(st.Status, ", unstable."), st.Status);
+            end
+            [st, r] = testCase.cycleBranch(testCase.Pendulum, "b", [-0.2 0.2], 20);
+            for i = [3 10 20]
+                r.pickPoint(numel(r.Branches), i);
+                testCase.verifySubstring(st.Status, said, "pendulum point " + i);
+            end
+        end
+
+        function aWeaklyStableCycleKeepsItsWord(testCase)
+            [st, r] = testCase.cycleBranch(testCase.Hopf, "mu", [-1 0.5], 20);
+            br = r.Branches{end};
+            other = arrayfun(@(k) min(abs(br.Eigenvalues(k, :))), 1:numel(br.Alpha));
+            % Points whose other multiplier is close below 1.
+            weak = find(other > 0.99 & other < 0.99999 & br.Stable(:).');
+            testCase.assertNotEmpty(weak);
+            for i = weak
+                r.pickPoint(numel(r.Branches), i);
+                testCase.verifySubstring(st.Status, ", stable.", "multiplier " + other(i));
+            end
+        end
     end
 
     methods
