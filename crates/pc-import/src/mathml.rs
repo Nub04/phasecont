@@ -174,15 +174,16 @@ impl Conv<'_> {
             && base != "10"
         {
             let number: Vec<&str> = parts.iter().map(|p| p.trim()).collect();
-            return Err(err(
-                n,
-                Kind::Unsupported,
+            let number = number.join(" <sep/> ");
+            let message = if base.is_empty() {
+                format!("the number `{number}` has an empty `base` attribute; remove the attribute")
+            } else {
                 format!(
-                    "the number `{}` is written in base {base}, and only base 10 is read; write \
-                     its value in base 10 and remove the `base` attribute",
-                    number.join(" <sep/> ")
-                ),
-            ));
+                    "the number `{number}` is written in base {base}, and only base 10 is read; \
+                     write its value in base 10 and remove the `base` attribute"
+                )
+            };
+            return Err(err(n, Kind::Unsupported, message));
         }
         let value = match (kind, parts.as_slice()) {
             ("real" | "integer", [v]) => parse(v)?,

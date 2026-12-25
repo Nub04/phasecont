@@ -120,6 +120,18 @@ fn a_number_in_another_base_is_refused() {
             assert!(e.message.contains(&want), "{cn}: {want}: {e}");
         }
     }
+    // no base given at all: the message must still read as a sentence
+    for base in ["", "  "] {
+        let cn = format!("<cn base=\"{base}\">101</cn>");
+        let e = from_sbml(doc("", &law(&cn), "").as_bytes()).unwrap_err();
+        assert!(e.message.contains("empty `base`"), "{e}");
+    }
+    // other spellings are refused, never read as base 10
+    for base in ["010", "10.0", "0x10", "ten"] {
+        let cn = format!("<cn base=\"{base}\">101</cn>");
+        let e = from_sbml(doc("", &law(&cn), "").as_bytes()).unwrap_err();
+        assert!(e.message.contains(&format!("base {base}")), "{e}");
+    }
     let plain = from_sbml(doc("", &law("<cn type=\"integer\">101</cn>"), "").as_bytes()).unwrap();
     for base in ["10", " 10 "] {
         let cn = format!("<cn type=\"integer\" base=\"{base}\">101</cn>");
