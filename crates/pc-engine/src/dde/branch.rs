@@ -186,6 +186,17 @@ fn block(lin: &LinearDde, group: &[usize]) -> LinearDde {
     }
 }
 
+/// The roots of one group of coupled equations, or `None` to leave the group out: where the
+/// eigenvalue solve fails on a group, the crossing is judged without it. A full memory, a
+/// cancel and a recursion cap end the run, as they do for the whole linearization.
+fn group_roots(found: Result<RootSet, EngineError>) -> Result<Option<RootSet>, EngineError> {
+    match found {
+        Ok(set) => Ok(Some(set)),
+        Err(EngineError::Singular(_) | EngineError::NotFinite(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Roots with `Re > 0`.
 fn count(set: &RootSet) -> usize {
     set.roots.iter().filter(|r| r.re > 0.0).count()
@@ -311,7 +322,7 @@ impl Ctx<'_> {
         p[self.setup.free] = x[n];
         let lin = match linearize(self.m, &x[..n], &p) {
             Ok(lin) => lin,
-            Err(e) if e.is_call_limit() => return Err(e),
+            Err(e) if e.is_call_limit() || e == EngineError::Cancelled => return Err(e),
             Err(_) => return Ok(false),
         };
         let groups = coupled_groups(&lin);
@@ -327,7 +338,10 @@ impl Ctx<'_> {
                 continue;
             }
             // The same root among those of the group alone: nearer to it than to the real axis.
-            let set = characteristic_roots(&own, self.roots)?;
+            self.check_cancel()?;
+            let Some(set) = group_roots(characteristic_roots(&own, self.roots))? else {
+                continue;
+            };
             if set
                 .roots
                 .iter()
@@ -827,6 +841,51 @@ mod tests {
     /// The count is the number of `jumps` at or below `h`.
     fn jumps_trial(jumps: Vec<f64>) -> impl FnMut(f64) -> Option<usize> {
         move |h| Some(jumps.iter().filter(|&&j| j <= h).count())
+    }
+
+    // A search that fails on one group leaves that group out; a cancel and a full memory end the
+    // run, as a recursion cap does.
+    #[test]
+    fn a_failed_search_on_a_group_ends_the_run_only_when_it_must() {
+        for numeric in [
+            EngineError::Singular("no convergence".into()),
+            EngineError::NotFinite("a linear algebra result".into()),
+        ] {
+            assert!(matches!(group_roots(Err(numeric)), Ok(None)));
+        }
+        for ends in [
+            EngineError::Cancelled,
+            EngineError::BadProblem("not enough memory".into()),
+            EngineError::CallLimit("a call".into()),
+        ] {
+            assert_eq!(group_roots(Err(ends.clone())), Err(ends));
+        }
+    }
+
+    // More states than one word of bits: a ring of 70 is one group, and a state that only drives
+    // it is another.
+    #[test]
+    fn groups_of_more_states_than_a_word_holds() {
+        let n = 71;
+        let mut a0 = vec![0.0; n * n];
+        for i in 0..70 {
+            a0[i * n + (i + 1) % 70] = 1.0;
+        }
+        a0[3 * n + 70] = 1.0;
+        let mut lin = LinearDde {
+            dim: n,
+            a0,
+            delays: Vec::new(),
+        };
+        assert_eq!(
+            coupled_groups(&lin),
+            [(0..70).collect::<Vec<_>>(), vec![70]]
+        );
+        // An entry of a delayed matrix couples as one of A_0 does.
+        let mut back = vec![0.0; n * n];
+        back[70 * n + 5] = 1e-300;
+        lin.delays.push((1.0, back));
+        assert_eq!(coupled_groups(&lin), [(0..71).collect::<Vec<_>>()]);
     }
 
     #[test]
