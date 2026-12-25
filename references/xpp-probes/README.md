@@ -45,7 +45,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `array-value-name` | What does a name in a formula on an array line give (XPPAUT 8.5.2)? | `a`, `2*a`, `n`, `d`, `f(2)` with `par a=4`, `number n=5`, `!d=a*2`, `f(u)=u+1` | 4 8 5 8 3 | ODE0023 error, write the number | PhaseCont choice |
 | `array-value-other-lines` | Is `2+1` worked out in a block, after `init` and after a plain `x(0)=` (XPPAUT 8.5.2)? | `x[j](0)=2+1` in `%[1..1]`, `init y=2+1`, `z(0)=2+1` | 2 2 2 | ODE0023 error, value must be a number literal | PhaseCont choice |
 | `array-value-signs` | Which signs and blanks are read before a number on an array line (XPPAUT 8.5.2)? | `- 2`, `+ 2`, `++2`, `+-2`, `--2`, `-+2` | -2 2 2 -2 2 -2 | no diagnostic; same values | matches |
-| `array-value-zero` | Which formulas does XPPAUT 8.5.2 read as 0 on an array line? | `2pi`, `2(3)`, `2sqrt(2)`, `ceil(2.5)`, `2,`, `(2` | 0 0 0 0 0 0 | ODE0013 warning and ODE0023 error, ODE0009 error for `(2` | PhaseCont choice |
+| `array-value-zero` | Which formulas does XPPAUT 8.5.2 read as 0 on an array line? | `2pi`, `2(3)`, `2sqrt(2)`, `ceil(2.5)`, `2,`, `(2`, `2*[J]`, `-[J]` | 0 0 0 0 0 0 0 0 | ODE0013 warning and ODE0023 error, ODE0009 error for `(2` | PhaseCont choice |
 | `array-bare-index` | Does a bare [j+1] in an expression expand to an integer? | `aux w[1..2]=[j+1]` | w1=2 w2=3 | no diagnostic; computes w1=2 w2=3 | matches |
 | `array-block` | Does a %[1..2] block copy its body per index? | `%[1..2]` block with `y[j]` and `[j]` | v1=1 v2=2 | no diagnostic; computes v1=1 v2=2 | matches |
 | `array-range` | Does x[1..3]'=-x[j] with x[1..3](0)=[j] declare three states? | `x[1..3]'=-x[j]`, `x[1..3](0)=[j]`, `aux v=x3+10` | 13 | no diagnostic; computes 13 | matches |

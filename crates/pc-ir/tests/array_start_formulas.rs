@@ -196,6 +196,14 @@ fn what_xppaut_reads_as_zero_stays_an_error() {
         "{2}",
         "max(1,2,3)",
         "sin()",
+        "2*[J]",
+        "[J]+1",
+        "-[J]",
+        "- [J]",
+        "+ [J]",
+        "sin([J])",
+        "[j]+[J]",
+        "2*[J+1]",
     ] {
         refusal(value);
     }

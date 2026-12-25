@@ -1566,7 +1566,18 @@ impl StmtParser<'_> {
         let mut rest = vec![expr];
         while let Some(e) = rest.pop() {
             match e {
-                Expr::Num { .. } | Expr::Index(_) | Expr::Error { .. } => {}
+                Expr::Num { .. } | Expr::Error { .. } => {}
+                Expr::Index(index) => {
+                    // `[J]` is read as `[j]` elsewhere; XPPAUT 8.5.2 reads it as 0.
+                    let form = self.quote(index.span());
+                    if form.contains('J') {
+                        let message = format!(
+                            "XPPAUT 8.5.2 reads `{form}` as 0 in a formula; write `j` in lower \
+                             case"
+                        );
+                        return Some((BAD_VALUE, index.span(), message));
+                    }
+                }
                 Expr::Name(id) => {
                     if id.index.is_some() || *id.key() != *"pi" {
                         return Some(name_fault(id));
