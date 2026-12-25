@@ -316,7 +316,8 @@ fn singular_at(p: &mut dyn Problem, pt: &Point) -> Result<Option<Vec<f64>>, Stop
 /// Whether the critical pair `a`, `b` of psi_H at `pt` is a pair off the real axis (SPEC
 /// section 5). A pair above the floor of `conjugate_pair` is one. Below it, as in slow units
 /// of time, the pair has to be told from rounding noise: it is there at the other points of
-/// the step too, and the Jacobian is farther than rounding from a singular one.
+/// the step too, and the Jacobian is farther than rounding from a singular one, or is singular
+/// for a separate zero eigenvalue beside the pair, as at a zero-Hopf point.
 fn hopf_pair(
     p: &mut dyn Problem,
     pt: &Point,
@@ -333,7 +334,11 @@ fn hopf_pair(
     {
         return Ok(false);
     }
-    Ok(singular_at(p, pt)?.is_some_and(|s| !zero_to_rounding(s[s.len() - 1], s[0])))
+    let apart = pt
+        .eigenvalues
+        .iter()
+        .any(|z| z.0.hypot(z.1) <= ZERO_PAIR * w);
+    Ok(singular_at(p, pt)?.is_some_and(|s| apart || !zero_to_rounding(s[s.len() - 1], s[0])))
 }
 
 fn special(label: &str, index: usize, point: Point) -> SpecialPoint {

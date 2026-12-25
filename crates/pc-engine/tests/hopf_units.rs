@@ -324,3 +324,18 @@ fn a_slow_hopf_point_is_not_told_of_two_zeros() {
         assert_eq!(told_of_two_zeros(&b), 0, "omega = {w:e}: {:?}", b.warnings);
     }
 }
+
+/// At a zero-Hopf point the Jacobian is singular for the zero eigenvalue, not for the pair.
+#[test]
+fn a_zero_hopf_point_keeps_the_label_h_in_every_unit_of_time() {
+    for k in UNITS {
+        let src = format!(
+            "par al=-1\nx'={k:e}*(al*x-0.3*y-x*(x^2+y^2))\ny'={k:e}*(0.3*x+al*y-y*(x^2+y^2))\n\
+             z'={k:e}*(al*z-z^3)\ndone\n"
+        );
+        let b = equilibria(&src, &[0.0, 0.0, 0.0]);
+        let found = labels(&b);
+        assert!(found.contains(&"H"), "k = {k:e}: {found:?}");
+        assert!(!found.contains(&"NSA"), "k = {k:e}: {found:?}");
+    }
+}
