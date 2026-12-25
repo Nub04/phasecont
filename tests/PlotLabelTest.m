@@ -99,6 +99,24 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             plot(testCase.twoPoints([1 1 1.00001], [1 1.0001 1], ["LP" "NS" "PD"]), Parent = ax);
             drawnow
             testCase.verifyApart(ax, 6);
+
+            % Two marks some pixels apart in a row, where one label would
+            % end where the other begins.
+            for side = [-1 1]
+                for d = 12:2:28
+                    ax = testCase.newAxes();
+                    xlim(ax, [0 3]);
+                    ylim(ax, [0 3]);
+                    p = getpixelposition(ax);
+                    plot(testCase.twoPoints([1.5 1.5], [1.5, 1.5 + side*3*d/p(3)], ...
+                        ["BP" "H"]), Parent = ax);
+                    drawnow
+                    marks = findobj(ax, "Tag", "pc-special");
+                    testCase.assertEqual(abs(diff([marks.XData])) / diff(ax.XLim) * p(3), ...
+                        d, AbsTol = 1);
+                    testCase.verifyApart(ax, 3);
+                end
+            end
         end
 
         function labelsThatMeetAfterAZoomMoveApart(testCase)
