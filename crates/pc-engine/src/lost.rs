@@ -252,7 +252,7 @@ impl Search<'_> {
             self.xk.to_vec()
         };
         let (mut warnings, mut specials) = (Vec::new(), Vec::new());
-        detect_tests(
+        let searched = detect_tests(
             p,
             &from,
             self.v,
@@ -263,7 +263,15 @@ impl Search<'_> {
             &mut warnings,
             &mut specials,
             u64::MAX,
-        )?;
+        );
+        // A part whose tests fail has no points: the step then keeps what it had.
+        match searched {
+            Ok(()) => {}
+            Err(r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_)))) => {
+                return Err(r);
+            }
+            Err(_) => return Ok(Vec::new()),
+        }
         let ends = (
             count(self.kind, &a.eigenvalues),
             count(self.kind, &b.eigenvalues),
@@ -632,5 +640,54 @@ mod tests {
         let mut p = Jump { midpoints: 0 };
         assert_eq!(search(&mut p, true), Err(StopReason::Cancelled));
         assert_eq!(p.midpoints, 0);
+    }
+
+    /// An equilibrium problem whose residual is not finite where the check of a BP bracket
+    /// for noise takes its Newton step.
+    struct NotFiniteCheck;
+
+    impl Problem for NotFiniteCheck {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Err(EngineError::NotFinite("residual".into()))
+        }
+        fn jacobian(&mut self, _: &[f64], _: &mut [f64]) -> Result<(), EngineError> {
+            Err(EngineError::NotFinite("jacobian".into()))
+        }
+        fn may_stay_singular(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_half_whose_tests_fail_has_no_points_and_does_not_end_the_run() {
+        let point = |u: f64, bp: f64| Point {
+            u: vec![u],
+            alpha: 0.0,
+            tangent: vec![1.0, 0.0],
+            eigenvalues: vec![(-1.0, 0.0)],
+            tests: [1.0, bp, 1.0],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let points = [point(0.0, 1.0), point(0.1, -1.0)];
+        let (opts, cancel) = (Options::default(), AtomicBool::new(false));
+        let search = Search {
+            kind: Spectrum::Flow,
+            xk: &[0.0, 0.0],
+            v: &[1.0, 0.0],
+            h: 0.1,
+            points: &points,
+            opts: &opts,
+            cancel: &cancel,
+            left: MAX_MIDPOINTS,
+            found: Vec::new(),
+        };
+        let found = search.detect(&mut NotFiniteCheck, (0.0, &points[0]), (1.0, &points[1]));
+        assert!(matches!(&found, Ok(f) if f.is_empty()), "{:?}", found.err());
     }
 }
