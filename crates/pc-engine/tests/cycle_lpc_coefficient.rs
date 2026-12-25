@@ -8,7 +8,7 @@ use pc_engine::{
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::sync::atomic::AtomicBool;
 
-fn run(src: &str, params: &[f64], u0: [f64; 2], max_steps: usize) -> Branch {
+fn run(src: &str, params: &[f64], u0: [f64; 2], max_steps: usize, ntst: usize) -> Branch {
     let mut map = SourceMap::new();
     let top = map.add("m.ode", src.to_string());
     let l = load_source(top, &mut map, &mut MapLoader::new());
@@ -18,11 +18,11 @@ fn run(src: &str, params: &[f64], u0: [f64; 2], max_steps: usize) -> Branch {
         free: 0,
         params: params.to_vec(),
         u0: u0.to_vec(),
-        ntst: 40,
+        ntst,
         ncol: 4,
     };
     let opts = Options {
-        bounds: (0.0, 2.0),
+        bounds: (params[0] - 0.4, params[0] + 1.6),
         max_steps,
         hmax: 0.1,
         ..Options::default()
@@ -49,6 +49,7 @@ fn a_fold_whose_multiplier_is_far_from_one_gets_no_coefficient() {
         &[0.3312813374547458, 0.7, 0.8, 12.5],
         [-0.967470929795828, -0.3343386622447825],
         150,
+        40,
     );
     let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
     assert_eq!(folds.len(), 2, "{:?}", b.warnings);
@@ -77,6 +78,7 @@ fn a_fold_whose_multiplier_is_one_keeps_its_coefficient() {
         &[0.3892469763346809, 0.7, 0.8, 5.0],
         [-0.916515138991168, -0.27064392373896],
         400,
+        40,
     );
     let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
     assert_eq!(folds.len(), 2, "{:?}", b.warnings);
@@ -84,4 +86,27 @@ fn a_fold_whose_multiplier_is_one_keeps_its_coefficient() {
         let c = fold.extras.coefficient.expect("a coefficient");
         assert!((c - 0.594037).abs() < 1e-4, "{c}");
     }
+}
+
+/// The same model with its parameter counted from -100000, where the last place of the
+/// parameter is 1.5e-11. On 80 intervals the mesh is not what is wrong, so the warning names
+/// the parameter too.
+#[test]
+fn a_parameter_far_from_zero_is_named_beside_the_mesh() {
+    let src = "par p=0, a=0.7, b=0.8, tau=12.5\nv'=v-v^3/3-w+(p-100000)\n\
+               w'=(v+a-b*w)/tau\ndone\n";
+    let b = run(
+        src,
+        &[100000.33128133746, 0.7, 0.8, 12.5],
+        [-0.967470929795828, -0.3343386622447825],
+        480,
+        80,
+    );
+    let said = b
+        .warnings
+        .iter()
+        .filter(|w| w.contains("no normal form coefficient"))
+        .collect::<Vec<_>>();
+    assert_eq!(said.len(), 1, "{:?}", b.warnings);
+    assert!(said[0].contains("a parameter far from 0"), "{}", said[0]);
 }

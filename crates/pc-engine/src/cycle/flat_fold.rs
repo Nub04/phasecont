@@ -201,8 +201,9 @@ pub(super) fn check_fold_coefficients(branch: &mut Branch) {
         fold.extras.normalization = None;
         branch.warnings.push(format!(
             "LPC point at alpha = {}: no normal form coefficient: at a fold of cycles a \
-             multiplier besides the trivial one passes 1, and here it is {re:.3}, so the \
-             mesh is too coarse to trust the coefficient; increase NTST or NCOL{doubt}",
+             multiplier besides the trivial one passes 1, and here it is {re:.3}, so the point \
+             is not accurate enough for one, as on a mesh that is too coarse or with a \
+             parameter far from 0; increase NTST or NCOL{doubt}",
             fold.point.alpha
         ));
     }
