@@ -3053,11 +3053,29 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            % As in the list, a coordinate at rounding level of the window
+            % As in the list, a coordinate at rounding level of its axis
             % shows as 0.
             u = pt.U(:).';
-            u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            u(abs(u) <= app.roundingLevel()) = 0;
             text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
+        end
+
+        function tiny = roundingLevel(app)
+            % For each variable, what is rounding noise: 1e-12 of the length
+            % of its axis, and of the longer of x and y for one without an
+            % axis or in polar, cylindrical and spherical coordinates.
+            w = app.Window;
+            tiny = repmat(max(w(2) - w(1), w(4) - w(3)), 1, numel(app.Model.Variables));
+            if app.Coordinates == "euclidean"
+                tiny(app.XIndex) = w(2) - w(1);
+                if ~app.oneAxis()
+                    tiny(app.YIndex) = w(4) - w(3);
+                end
+                if app.ZIndex > 0
+                    tiny(app.ZIndex) = diff(app.ZWindow);
+                end
+            end
+            tiny = 1e-12 * tiny;
         end
 
         function drawSelection(app)

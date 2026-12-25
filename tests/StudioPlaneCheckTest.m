@@ -34,6 +34,14 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "not isolated");
         end
 
+        function aPickRoundsEachCoordinateByItsOwnAxis(testCase)
+            [~, p] = testCase.open(["x'=x-500000" "y'=y-4e-7" "init x=1,y=0"]);
+            p.setWindow([0 1e6 0 1e-6]);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "x = 5e+05, y = 4e-07");
+        end
+
     end
 
     methods (Access = private)
