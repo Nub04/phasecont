@@ -1654,9 +1654,12 @@ classdef PhasePlane < handle
             iy = 2;
             hx = [];
             hy = [];
+            % @ xp = t is XPP's plot against time, which the Time tab shows:
+            % it names no axis of the plane and there is nothing to tell.
+            timePlot = isfield(o, "xp") && strcmpi(o.xp, "t");
             if isfield(o, "xp")
                 hx = find(strcmpi(vars, o.xp), 1);
-                if isempty(hx)
+                if isempty(hx) && ~timePlot
                     notes(end+1, 1) = "@ xp = " + o.xp + " is not a variable.";
                 end
             end
@@ -1676,8 +1679,10 @@ classdef PhasePlane < handle
                 % Either the names agree or one name is missing. Move y to
                 % the first variable that is not x.
                 iy = find((1:numel(vars)) ~= ix, 1);
-                notes(end+1, 1) = "The axes from @ xp and @ yp coincide; plotting " ...
-                    + vars(iy) + " on the y axis.";
+                if ~timePlot
+                    notes(end+1, 1) = "The axes from @ xp and @ yp coincide; plotting " ...
+                        + vars(iy) + " on the y axis.";
+                end
             end
         end
 

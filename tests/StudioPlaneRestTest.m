@@ -74,6 +74,15 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "9");
         end
 
+        function aTimePlotFileIsNotSaidToNameNoVariable(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            st = testCase.open(string(fileread(fullfile(root, "toolbox", "examples", "fitzhugh_nagumo.ode"))));
+            notes = strjoin(st.Plane.Notes, " ");
+            testCase.verifyFalse(contains(notes, "is not a variable"), notes);
+            testCase.verifyFalse(contains(notes, "coincide"), notes);
+            testCase.verifyEqual([st.Plane.XIndex st.Plane.YIndex], [1 2]);
+        end
+
         function aNewTKeepsTheMarksOfAnEnsemble(testCase)
             % The marks do not depend on T: a step of the slider of T
             % must not draw them again.
