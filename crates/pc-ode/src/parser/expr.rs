@@ -83,12 +83,12 @@ pub const MAX_DEPTH: usize = 200;
 /// one level, so a chain of `n` terms is `n` levels high. XPPAUT 8.5.2 reads a
 /// flat sum of 500 terms (measured 2026-12-24).
 ///
-/// The reader, the check, the array expansion, the writer and the fallback
-/// evaluator walk such a chain in a loop. What still recurses once for each
-/// level is the derived `Clone`, `Drop`, `PartialEq` and `Debug` of the tree and
-/// the lowering of `pc-ir`. In a release build `Clone` takes the most of those
-/// that run, 204 bytes a level, and `Debug` 436 (measured 2026-12-24), so 1 MB
-/// of stack holds more than four times this height.
+/// The parser, the check, the writer and the fallback evaluator walk such a
+/// chain in a loop. What still recurses once for each level is the array
+/// expansion, the derived `Clone`, `Drop`, `PartialEq` and `Debug` of the tree
+/// and the lowering of `pc-ir`. In a release build `Clone` takes the most of
+/// those that run, 204 bytes a level, and `Debug` 436 (measured 2026-12-24), so
+/// 1 MB of stack holds more than four times this height.
 const MAX_CHAIN: usize = 600;
 
 /// The level of an operator whose left chain adds no nesting, or 0.
