@@ -338,8 +338,12 @@ classdef Studio < handle
                 app.setStatus("The session holds no run, so nothing was replayed.");
                 return
             end
-            app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
-                numel(res), nPass, nSame) + failedRuns(res));
+            runs = "runs";
+            if isscalar(res)
+                runs = "run";
+            end
+            app.setStatus(sprintf("Replayed %d %s: %d passed, %d identical bit for bit.", ...
+                numel(res), runs, nPass, nSame) + failedRuns(res));
         end
 
         function txt = scriptText(app)

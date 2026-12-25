@@ -290,6 +290,16 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Loaded 1 trajectory and 0 equilibria.");
         end
 
+        function oneReplayedRunIsSaidInTheSingular(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.addTrajectory(0.5, 0.5);
+            file = testCase.temp("run.json");
+            st.saveSession(file);
+            res = st.replaySession(file);
+            testCase.assertNumElements(res, 1);
+            testCase.verifySubstring(st.Status, "Replayed 1 run: 1 passed");
+        end
+
         function oneBranchIsSaidInTheSingular(testCase)
             st = testCase.open(testCase.Hopf);
             r = st.Runner;
