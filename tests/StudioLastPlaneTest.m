@@ -193,6 +193,22 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window(3:4), [-2 2]);
         end
 
+        function diagramSaysThatTheSearchIsOff(testCase)
+            [st, p] = testCase.open("par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline + "done" + newline);
+            p.showEquilibria(false);
+            p.diagramFrom("a", [0 2]);
+            testCase.verifyEqual(st.Status, "Turn on Find equilibria (under More), then press Diagram.");
+        end
+
+        function diagramNamesTheMissingStartValue(testCase)
+            [st, p] = testCase.open("par a=1" + newline + "x'=a-x" + newline + "y'=-y" + newline ...
+                + "z'=-z" + newline + "done" + newline);
+            p.setStart("z", []);
+            testCase.assertEmpty(p.AutoEquilibria);
+            p.diagramFrom("a", [0 2]);
+            testCase.verifySubstring(st.Status, "value for z");
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;

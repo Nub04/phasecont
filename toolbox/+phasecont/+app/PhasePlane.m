@@ -6306,7 +6306,9 @@ classdef PhasePlane < handle
             end
             % With none in the window, look further out: one is the start.
             found = phasecont.Point.empty;
-            if app.EquilibriaOn && isempty(pt) && isempty(app.AutoEquilibria) && isempty(app.AutoSingular)
+            missing = app.missingText();
+            if app.EquilibriaOn && missing == "" && isempty(pt) && isempty(app.AutoEquilibria) ...
+                    && isempty(app.AutoSingular)
                 found = app.searchAround();
                 if isscalar(found)
                     pt = found;
@@ -6319,7 +6321,12 @@ classdef PhasePlane < handle
                 one = "fixed point";
                 many = "fixed points";
             end
-            if isempty(pt) && numel(found) > 1
+            if isempty(pt) && ~app.EquilibriaOn
+                % No search was made: say why, not that there is none.
+                text = "Turn on Find " + many + " (under More), then press Diagram.";
+            elseif isempty(pt) && missing ~= "" && isempty(app.AutoEquilibria)
+                text = missing + " Then press Diagram.";
+            elseif isempty(pt) && numel(found) > 1
                 text = sprintf("There is no %s in the window, and the box ten times as large holds %d %s. Widen the window, pick one in the Points list, then press Diagram.", one, numel(found), many);
             elseif isempty(pt) && isempty(app.AutoEquilibria)
                 text = "There is no " + one + " in the window to start the diagram from. " ...
