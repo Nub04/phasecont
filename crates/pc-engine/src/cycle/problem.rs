@@ -950,7 +950,11 @@ impl<'a> CycleProblem<'a> {
     /// The multipliers that a point of a cycle branch gets (SPEC §7): the monodromy matrix
     /// `mono` as it is when they can be trusted, diag(1, D) for a planar cycle where they
     /// cannot, with D of `trace_det`, and `None` otherwise.
-    fn gate(&mut self, x: &[f64], mono: Vec<f64>) -> Result<Option<Vec<f64>>, EngineError> {
+    pub(super) fn gate(
+        &mut self,
+        x: &[f64],
+        mono: Vec<f64>,
+    ) -> Result<Option<Vec<f64>>, EngineError> {
         let n = self.model.n();
         let Ok(eigs) = eigenvalues(&mono, n) else {
             return Ok(Some(mono));

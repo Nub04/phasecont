@@ -96,3 +96,78 @@ fn a_given_first_step_is_not_replaced() {
     let e = run(1e4, opts).expect_err("H0 = 0.009 is far too small for these states");
     assert!(matches!(e, EngineError::NewtonFailed { .. }), "{e}");
 }
+
+/// The Hopf normal form in (x - c)/s and (y - c)/s: the equilibrium is at (c, c) and the
+/// cycles are circles of radius s sqrt(-mu/k). The size of the states, c, says nothing
+/// about the size of the cycles when c is far above s. `extra` adds a slow third state.
+fn shifted(c: f64, s: f64, k: f64, extra: bool) -> Result<Branch, EngineError> {
+    let slow = if extra { "z'=-0.01*(z-c)\n" } else { "" };
+    let src = format!(
+        "par mu=0, c={c:e}, s={s:e}, k={k:e}\nU=(x-c)/s\nV=(y-c)/s\n\
+         x'=s*(mu*U-V+k*U*(U^2+V^2))\ny'=s*(U+mu*V+k*V*(U^2+V^2))\n{slow}done\n"
+    );
+    let mut map = SourceMap::new();
+    let top = map.add("nf.ode", src);
+    let l = load(top, &mut map, &mut MapLoader::new());
+    let mut m = build(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let n = if extra { 3 } else { 2 };
+    let start = CycleStart::Hopf(HopfStart {
+        free: 0,
+        params: vec![0.0, c, s, k],
+        u0: vec![c; n],
+        ntst: 20,
+        ncol: 4,
+    });
+    let opts = Options {
+        bounds: (-1.0, 1.0),
+        max_steps: 5,
+        ..Options::default()
+    };
+    continue_cycle(
+        m.as_mut(),
+        &start,
+        &opts,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+}
+
+/// An orbit far from the Hopf point is not taken as the first cycle of the branch: the
+/// multipliers of a cycle next to it are near those of the equilibrium.
+#[test]
+fn a_far_orbit_is_not_taken_as_the_first_cycle() {
+    for (c, s, k, extra) in [
+        (1e6, 1e4, -1.0, false),
+        (1e9, 1e3, 1.0, false),
+        (1e9, 1e5, -1.0, false),
+        (1e6, 1e4, -1.0, true),
+    ] {
+        let what = format!("c = {c:e}, s = {s:e}, k = {k}, extra = {extra}");
+        match shifted(c, s, k, extra) {
+            Err(EngineError::NewtonFailed { .. } | EngineError::Singular(_)) => {}
+            Err(e) => panic!("{what}: {e}"),
+            Ok(b) => panic!(
+                "{what}: {} points from mu = {}",
+                b.points.len(),
+                b.points[0].alpha
+            ),
+        }
+    }
+}
+
+/// Where the cycles are of the size of the states the second try still starts, also beside
+/// a slow state.
+#[test]
+fn a_near_orbit_of_the_size_of_the_states_is_taken() {
+    for extra in [false, true] {
+        let s = if extra { 1e6 } else { 1e4 };
+        let b = shifted(s, s, -1.0, extra).unwrap_or_else(|e| panic!("{extra}: {e}"));
+        let mu = b.points[0].alpha;
+        assert!(mu > 0.0 && mu < 1e-2, "{extra}: mu = {mu}");
+        assert!(
+            b.warnings.iter().any(|w| w.contains("first amplitude")),
+            "{extra}: {:?}",
+            b.warnings
+        );
+    }
+}
