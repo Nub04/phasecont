@@ -211,27 +211,30 @@ fn a_state_equation_that_is_noise_stays_refused_in_every_unit() {
     for s in [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9] {
         for t in [1.0, 1e3, 1e6] {
             let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
-            for z in [
-                format!("{x}*{y}/{y}-{x}"),
-                format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
-                format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
-            ] {
-                let src = format!(
-                    "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
+            // The free state can start at any value, also a tiny one.
+            for z0 in [0.0, 1e-30, 1e-12, 0.7] {
+                for z in [
+                    format!("{x}*{y}/{y}-{x}"),
+                    format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
+                    format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
+                ] {
+                    let src = format!(
+                        "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
                      y'={t:e}*(b*{x}-{x}^2*{y})*{s:e}\nz'={t:e}*({z})\ndone\n"
-                );
-                let u0 = vec![1.3 * s, 2.69 / 1.3 * s, 0.7];
-                let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
-                let e = hopf(&src, &setup, &opts)
-                    .map(|b| b.points.len())
-                    .expect_err(&format!("s = {s:e}, t = {t:e}, z' = {z}"))
-                    .to_string();
-                assert!(
-                    e.contains(DEFICIENT)
-                        || e.contains("is not on the Hopf curve")
-                        || e.contains("is not a Hopf point"),
-                    "s = {s:e}, t = {t:e}, z' = {z}: {e}"
-                );
+                    );
+                    let u0 = vec![1.3 * s, 2.69 / 1.3 * s, z0];
+                    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+                    let e = hopf(&src, &setup, &opts)
+                        .map(|b| b.points.len())
+                        .expect_err(&format!("s = {s:e}, t = {t:e}, z0 = {z0:e}, z' = {z}"))
+                        .to_string();
+                    assert!(
+                        e.contains(DEFICIENT)
+                            || e.contains("is not on the Hopf curve")
+                            || e.contains("is not a Hopf point"),
+                        "s = {s:e}, t = {t:e}, z' = {z}: {e}"
+                    );
+                }
             }
         }
     }

@@ -261,8 +261,9 @@ fn power_of_two(v: f64) -> f64 {
 /// takes keeps every bit of its tangent.
 ///
 /// The first `n` equations are those of the state. Their size is that of the row itself,
-/// with each entry times the size of its unknown, and at least the size of the state times
-/// `rate`, the rate of the curve (the frequency on a Hopf curve, 1 for a map): a state
+/// with each entry times the size of its unknown, and at least `rate` times the size of
+/// its states (its own, and at least that of the smallest state that enters it), where
+/// `rate` is the rate of the curve (the frequency on a Hopf curve, 1 for a map): a state
 /// equation that is zero in exact arithmetic leaves rounding noise in its derivatives, and
 /// noise divided by itself would count as an equation. The remaining equations
 /// come out of the bordered system, and a row of them can be rounding noise where it
@@ -292,7 +293,17 @@ pub(crate) fn start_tangent_in_any_units(
         for i in 0..m {
             let row = if i < n {
                 let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
-                power_of_two(top.max(unit[i] * rate))
+                // The size of the states in this equation: its own, and at least that of
+                // the smallest state that enters it.
+                let least = (0..n)
+                    .filter(|&j| jac[i + m * j] != 0.0)
+                    .fold(f64::INFINITY, |least, j| least.min(unit[j]));
+                let size = if least.is_finite() {
+                    unit[i].max(least)
+                } else {
+                    unit[i]
+                };
+                power_of_two(top.max(size * rate))
             } else {
                 size
             };
