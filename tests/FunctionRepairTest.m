@@ -162,5 +162,32 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyError(@() plot(br, Var = "nope"), "phasecont:model:unknownVariable");
             testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
         end
+
+        % ---- bad input of scanModel ----
+
+        function scanModelRefusesNoInputAndTwoInputs(testCase)
+            none = "Give a file name or Text = model text.";
+            both = "Give a file or Text, not both.";
+            file = fullfile(testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture).Folder, "a.ode");
+            writelines("x'=-x", file);
+            cases = {
+                {}, none
+                {""}, none
+                {''}, none
+                {string(missing)}, none
+                {"Text", missing}, none
+                {"", "Text", missing}, none
+                {file, "Text", "x'=-x"}, both
+                {"nofile.ode", "Text", "x'=-x"}, both
+                {"s.json", "Text", "x'=-x"}, both
+                {file, "Text", ""}, both
+                };
+            for k = 1:size(cases, 1)
+                a = cases{k, 1};
+                err = testCase.errorOf(@() phasecont.scanModel(a{:}));
+                testCase.verifyEqual(string(err.identifier), "phasecont:scan:badInput", "case " + k);
+                testCase.verifyEqual(string(err.message), cases{k, 2}, "case " + k);
+            end
+        end
     end
 end
