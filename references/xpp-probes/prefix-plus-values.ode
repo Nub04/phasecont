@@ -1,4 +1,5 @@
 # prefix-plus-values: Is a + before a number value read (par, number, init, table range)?
+# states: 2
 # xpp: 3421
 # pc: ok
 par a=+3

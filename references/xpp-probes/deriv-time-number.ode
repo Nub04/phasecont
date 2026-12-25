@@ -1,0 +1,8 @@
+# deriv-time-number: What does XPPAUT do with a number in the brackets of x'(2)=?
+# xpp: v@3=0.25
+# pc: ODE0020,ODE0044,ODE0039
+# ruling: XPPAUT drops any text in the brackets. PhaseCont drops one letter only (language.md, Statement details).
+x'(2)=-x
+init x=1
+aux v=x
+@ total=1,dt=0.5,meth=euler

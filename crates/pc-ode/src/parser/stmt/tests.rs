@@ -862,7 +862,7 @@ fn constant_index_on_a_left_side() {
     assert_eq!(name.span, sp(1, 5));
     // Other index forms are not read on `dx/dt=`.
     assert_eq!(codes("dy[j]/dt=1"), vec![UNRECOGNIZED_STATEMENT]);
-    assert_eq!(codes("dy[1..2]/dt=1"), vec![UNRECOGNIZED_STATEMENT]);
+    assert_eq!(clean("dy[1..2]/dt=1").len(), 1);
 }
 
 #[test]
@@ -2266,4 +2266,131 @@ fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
             replacement: String::new(),
         })
     );
+}
+
+#[test]
+fn a_letter_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
+    // XPPAUT 8.5.2 runs `x'(t)=-x` and `dx/dt(t)=-x` as `x'=-x` (measured
+    // 2026-12-24).
+    for (text, plain) in [
+        ("x'(t)=-x", "x'=-x"),
+        ("X'(T)=-x", "X'=-x"),
+        ("x' ( t ) = -x", "x'=-x"),
+        ("x'(s)=-x", "x'=-x"),
+        ("dx/dt(t)=-x", "dx/dt=-x"),
+        ("dx/dt( s )=-x", "dx/dt=-x"),
+        ("dy[2]/dt(t)=-y2", "dy[2]/dt=-y2"),
+        ("y[2]'(t)=-y2", "y[2]'=-y2"),
+    ] {
+        assert_eq!(clean(text), clean(plain), "{text}");
+    }
+    assert_eq!(
+        clean("%[1..2]\ndy[j]/dt(t)=-y[j]\nx[j]'(t)=1\n%"),
+        clean("%[1..2]\ndy[j]/dt=-y[j]\nx[j]'=1\n%")
+    );
+}
+
+#[test]
+fn other_text_in_brackets_after_a_derivative_stays_an_error() {
+    for text in [
+        "x'(2)=-x",
+        "x'(foo)=-x",
+        "x'()=-x",
+        "x'(t+1)=-x",
+        "x'(t,s)=-x",
+        "x'(t) -x",
+        "x'(t)(t)=-x",
+    ] {
+        assert_eq!(codes(text), vec![MALFORMED_STATEMENT], "{text}");
+    }
+    for text in ["dx/dt(2)=-x", "dx/dt(foo)=-x", "dy[2]/dt(2)=-y2"] {
+        assert_eq!(codes(text), vec![UNRECOGNIZED_STATEMENT], "{text}");
+    }
+    // XPPAUT refuses these two as well: it reads `x(t)` as a Volterra equation.
+    for text in ["x(t)'=-x", "dx(t)/dt=-x"] {
+        assert_ne!(codes(text), Vec::<Code>::new(), "{text}");
+    }
+}
+
+#[test]
+fn a_blank_before_the_slash_of_a_range_derivative_stays_an_error() {
+    // XPPAUT 8.5.2 refuses the file (measured 2026-12-24).
+    assert_eq!(codes("dy[1..2] /dt=1"), vec![UNRECOGNIZED_STATEMENT]);
+    assert_eq!(clean("dy[1..2]/dt=1").len(), 1);
+}
+
+#[test]
+fn a_blank_after_the_index_of_a_function_array_stays_an_error() {
+    // XPPAUT 8.5.2 refuses `f[1..2] (u)=u` (measured 2026-12-24).
+    check_one(
+        "f[1..2] (u)=u",
+        MALFORMED_STATEMENT,
+        (7, 8),
+        Some(((7, 8), "")),
+    );
+}
+
+#[test]
+fn the_writer_keeps_function_arrays_and_range_derivatives() {
+    let text = "f[1..3](u)=u*[j]\ndy[1..2]/dt=-y[j]\ndz[3..1]/dt=1\n%[1..2]\ng[j](u)=u\n\
+                dw[j]/dt=1\n%\n";
+    let (model, diags) = parse_all(text);
+    assert!(diags.is_empty(), "{diags:#?}");
+    let written = crate::writer::write(&model);
+    assert_eq!(written, text);
+    assert_eq!(stmts(&written), stmts(text));
+}
+
+#[test]
+fn an_option_in_the_comment_of_an_options_line_warns() {
+    // XPPAUT 8.5.2 reads the words of this comment as options (measured
+    // 2026-12-24): `# meth=discrete` makes it iterate a map.
+    for (text, word) in [
+        ("@ total=1 # meth=discrete", "meth=discrete"),
+        ("@ total=1 # see total=4 here", "total=4"),
+        ("@ total=1 # # TOTAL=4", "TOTAL=4"),
+        ("@ total=1 # a,total=4,b", "total=4"),
+        ("@ total=1 # total=abc dt=1", "total=abc"),
+        ("@ total=1,# dt=.5, total=4", "dt=.5"),
+        ("@ total=1 # a total=4\tb", "total=4\tb"),
+    ] {
+        check_one(text, COMMENT_OPTION, at(text, word), None);
+        let d = one(text);
+        assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
+        let kinds: Vec<StmtKind> = stmts(text).into_iter().map(|s| s.kind).collect();
+        assert!(
+            matches!(&kinds[..], [StmtKind::Options { entries }] if entries.len() == 1),
+            "{text:?}: {kinds:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_that_xppaut_reads_no_option_in_gives_nothing() {
+    for text in [
+        "@ total=1 # a note",
+        "@ total=1 #total=4",
+        "@ dt=.5#total=4",
+        "@ total=1 # total = 4",
+        "@ total=1 # total= 4",
+        "@ total=1 # total =4",
+        "@ total=1 # (total=4)",
+        "@ total=1 # a;total=4",
+        "@ total=1 # total:4",
+        "@ total=1 # k=4",
+        "@ total=1 # a\ttotal=4",
+        "@ total=1\n# total=4",
+    ] {
+        clean(text);
+    }
+    assert_eq!(codes("x'=1 # total=4"), vec![DROPPED_COMMENT]);
+    assert_eq!(codes(" @ total=1 # total=4"), vec![XPPAUT_DROPS]);
+    // The first line of a file is exempt from the backslash rule, so these have
+    // one line in front.
+    let text = "x'=1\n@ total=1 # note \\\n,dt=0.5,meth=euler";
+    assert_eq!(codes(text), vec![BACKSLASH_COMMENT]);
+    let text = "x'=1\n@ total=1 # total=4 \\\n,dt=0.5";
+    let mut both = codes(text);
+    both.sort_by_key(|c| c.0);
+    assert_eq!(both, vec![BACKSLASH_COMMENT, COMMENT_OPTION]);
 }

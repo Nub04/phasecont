@@ -411,7 +411,6 @@ fn a_percent_comment_gets_a_hint() {
 #[test]
 fn textbook_derivatives_get_a_hint() {
     for (line, hint) in [
-        ("y'(t)=-y", "without `(t)`"),
         ("y''=-y", "two first-order equations"),
         ("dy(t)/dt=-y", "without `(t)`"),
     ] {
@@ -427,7 +426,7 @@ fn textbook_derivatives_get_a_hint() {
 
 #[test]
 fn a_function_array_is_refused_with_advice_that_loads() {
-    let all = diags("f[1..3](u)=u*[j]\nx[1..3]'=f[j](1)\ndone\n");
+    let all = diags("f[j](u)=u*[j]\nx[1..3]'=f(1,[j])\ndone\n");
     assert!(
         all.iter()
             .any(|d| d.message.contains("pass the index as an argument")),

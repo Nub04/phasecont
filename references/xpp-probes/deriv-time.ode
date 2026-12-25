@@ -1,0 +1,9 @@
+# deriv-time: Are `x'(t)=` and `dx/dt(s)=` read as `x'=` and `dx/dt=`?
+# xpp: v@3=22.75
+# states: 2
+# pc: ok
+x'(t)=-x
+dy/dt(s)=y
+init x=1,y=1
+aux v=x+10*y
+@ total=1,dt=0.5,meth=euler

@@ -272,6 +272,17 @@ fn occurrences(kind: &StmtKind) -> (Vec<Occurrence>, u128) {
     let mut kind = kind.clone();
     let mut found = Vec::new();
     let mut weight = 1;
+    // `visit` leaves the name of a function alone; its range or `[j]` counts here.
+    if let StmtKind::Function { name, .. } = &kind
+        && let Some(index) = &name.index
+        && !matches!(**index, Index::Fixed { .. })
+    {
+        found.push(Occurrence {
+            index: (**index).clone(),
+            text: format!("{}{}", name.text, index_text(index)),
+            span: name.span,
+        });
+    }
     visit(&mut kind, &mut |slot| {
         weight += 1;
         match slot {
@@ -355,13 +366,13 @@ fn refused_fixed(kind: &StmtKind) -> Option<&Ident> {
         .find(|id| matches!(id.index.as_deref(), Some(Index::Fixed { .. })))
 }
 
-/// True for a function whose name has an index other than `[n]`; the
+/// True for a function whose name has a `[j]` form. Outside an array block the
 /// parser reported it.
-fn function_with_bad_index(kind: &StmtKind) -> bool {
+fn function_with_var_index(kind: &StmtKind) -> bool {
     matches!(
         kind,
         StmtKind::Function { name, .. }
-            if name.index.as_deref().is_some_and(|i| !matches!(i, Index::Fixed { .. }))
+            if matches!(name.index.as_deref(), Some(Index::Var { .. }))
     )
 }
 
@@ -500,8 +511,8 @@ impl Expander {
             } => self.block(*start, *end, *range_span, body),
             // The parser reported it; keep it as written.
             StmtKind::BadBlock { .. } => self.out.push(stmt.clone()),
-            // The parser reported the index on a function name.
-            kind if function_with_bad_index(kind) => self.suppress(stmt),
+            // The parser reported a `[j]` on a function name outside a block.
+            kind if function_with_var_index(kind) => self.suppress(stmt),
             _ => {
                 if !self.line(stmt) {
                     self.suppress(stmt);
@@ -612,13 +623,8 @@ impl Expander {
             match &stmt.kind {
                 // The include pass reported it.
                 StmtKind::Include { .. } => continue,
-                // The parser reported nested and bad blocks, and an index on
-                // a function name.
+                // The parser reported nested and bad blocks.
                 StmtKind::Block { .. } | StmtKind::BadBlock { .. } => {
-                    self.suppress(stmt);
-                    continue;
-                }
-                kind if function_with_bad_index(kind) => {
                     self.suppress(stmt);
                     continue;
                 }
