@@ -14,7 +14,9 @@ fn from_text(src: &str) -> Box<dyn ModelEval> {
     build(&l.expanded, &l.info, Evaluator::Jit).expect("builds")
 }
 
-/// The Brusselator with both states times `s`, from its Hopf point at b = 2.
+/// The Brusselator with both states times `s`, from its Hopf point at b = 2. A run with the
+/// default H0 takes a first amplitude of the size of the states when it has to (the tests of
+/// `hopf_scale`), so the failures here are runs that give an H0 of their own.
 fn run(s: f64, h0: Option<f64>) -> Result<usize, EngineError> {
     let src = format!("par a=1, b=3, s={s}\nx'=s*a-(b+1)*x+x^2*y/s^2\ny'=b*x-x^2*y/s^2\ndone\n");
     let mut m = from_text(&src);
@@ -46,7 +48,7 @@ const HINT: &str =
 
 #[test]
 fn large_states_name_h0_and_rescaling() {
-    let e = run(1e5, None).expect_err("the start fails");
+    let e = run(1e5, Some(0.009)).expect_err("the start fails");
     assert!(matches!(e, EngineError::NewtonFailed { .. }), "{e:?}");
     let t = e.to_string();
     assert!(
@@ -58,7 +60,7 @@ fn large_states_name_h0_and_rescaling() {
 
 #[test]
 fn small_states_name_h0_and_rescaling() {
-    let e = run(1e-6, None).expect_err("the start fails");
+    let e = run(1e-6, Some(0.009)).expect_err("the start fails");
     let t = e.to_string();
     assert!(t.contains(HINT), "{t}");
 }
