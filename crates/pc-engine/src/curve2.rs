@@ -332,17 +332,15 @@ pub(crate) fn warn_coarse_units(
         let Ok(Some(a)) = at else {
             continue;
         };
-        // A value that is zero up to the rounding of the largest unknown, as a state at an
+        // A state that is zero up to the rounding of the largest unknown, as one at an
         // equilibrium in the origin, has no size of its own and counts as 0 does.
         let big = x.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
-        let zeroed = |&v: &f64| {
+        let mut sizes = x.clone();
+        for v in sizes.iter_mut().take(n) {
             if v.abs() <= f64::EPSILON * big {
-                0.0
-            } else {
-                v
+                *v = 0.0;
             }
-        };
-        let sizes: Vec<f64> = x.iter().map(zeroed).collect();
+        }
         let rows = row_sizes(&jac, &sizes, n, rate(&x), bordered_size(&x, &a));
         for (f, row) in f.iter().zip(&rows) {
             worst = worst.max(f.abs() / row);
@@ -356,6 +354,8 @@ pub(crate) fn warn_coarse_units(
         format!(
             "a point of this curve misses an equation by {worst:.0e} times the size of its terms"
         )
+    } else if lost && branch.points.len() == 1 {
+        "the curve could not be followed beyond its first point".to_string()
     } else if lost {
         format!(
             "the curve could not be followed beyond {} points",

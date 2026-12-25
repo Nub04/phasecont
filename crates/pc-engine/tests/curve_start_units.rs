@@ -392,3 +392,15 @@ fn states_that_are_zero_to_rounding_give_no_warning_about_units() {
         br.warnings
     );
 }
+
+/// A curve that stops at its first point says so in the singular.
+#[test]
+fn a_curve_that_stops_at_its_first_point_is_said_in_the_singular() {
+    let (br, _) = delayed_logistic_apart(1e-12).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 1, "{:?}", br.stop);
+    assert!(
+        br.warnings.iter().any(|w| w.contains("first point")),
+        "{:?}",
+        br.warnings
+    );
+}
