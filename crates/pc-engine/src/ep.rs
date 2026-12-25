@@ -522,9 +522,15 @@ pub(crate) fn newton_equilibrium(
         model.eval(&EntryKind::JacU, &u, &p, &[], &mut jac)?;
         let finite = f.iter().all(|v| v.is_finite());
         let fmax = f.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        // The search keeps the plain pivot test: its rule for a singular Jacobian is
-        // stated on it (SPEC 8ai-2).
-        let lu = match Lu::new_unscaled(&jac, n) {
+        // A solve that starts a run takes the scaled retry, so that rates of very different
+        // size are no singular matrix. The search that a front end labels keeps the plain
+        // pivot test: its accept rule below is stated on it (SPEC 8ai-2).
+        let factored = if accept_degenerate {
+            Lu::new_unscaled(&jac, n)
+        } else {
+            Lu::new(&jac, n)
+        };
+        let lu = match factored {
             Ok(lu) => lu,
             // See `equilibrium_degenerate` for the rule.
             Err(LinalgError::Singular)
