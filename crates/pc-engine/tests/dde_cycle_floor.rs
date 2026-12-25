@@ -80,3 +80,23 @@ fn an_adapted_mesh_keeps_the_flat_stretch_of_a_relaxation_orbit() {
         assert!(least > 0.0, "every {every}: smallest x {least:e}");
     }
 }
+
+#[test]
+fn an_adapted_mesh_also_follows_the_delayed_orbit() {
+    // The spike of the orbit is read one delay later, where the orbit itself is flat. A mesh
+    // that follows the orbit alone gives that place few points, and the period is then off by
+    // 0.7 with every = 1 and by 0.3 with every = 3, far more than on a fixed mesh.
+    let reference = run(80, None).points.pop().unwrap().period;
+    for every in [1, 3] {
+        for (ntst, bound) in [(20, 0.01), (40, 1e-4)] {
+            let p = run(ntst, Some(every)).points.pop().unwrap();
+            let error = (p.period - reference).abs();
+            assert!((p.alpha - 3.0).abs() < 1e-12);
+            assert!(
+                error <= bound,
+                "ntst {ntst}, every {every}: T = {}, off by {error:e}",
+                p.period
+            );
+        }
+    }
+}
