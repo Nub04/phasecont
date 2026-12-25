@@ -225,3 +225,38 @@ fn a_double_root_of_two_equal_units_is_listed_twice() {
         assert_eq!(set.roots.len(), listed, "{:?}", set.roots);
     }
 }
+
+// With a delay of 297 the scale of the residual is about 1e16 left of the axis, so an iterate
+// there passes the residual bound without being a root. Only a place with two zeros is taken
+// from before the end of a run.
+#[test]
+fn an_earlier_iterate_that_is_no_root_is_not_listed() {
+    let p = LinearDde {
+        dim: 3,
+        a0: vec![
+            -1.02717, 1.02206, -0.688023, 0.0, 0.0, 0.0, -1.59162, -1.29741, 0.0,
+        ],
+        delays: vec![
+            (
+                296.889,
+                vec![1.73675, 0.0, 0.0, 0.917506, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                2.58387,
+                vec![0.061603, 0.0, 0.0, 0.514047, 0.0, 0.0, -0.71779, 0.0, 0.0],
+            ),
+        ],
+    };
+    let set = run(&p, 14, -0.3);
+    // det Delta has no zero within 0.1 of these two places.
+    let (re, im) = (-0.127861230419, 0.226636538759);
+    for want in [im, -im] {
+        assert!(
+            set.roots
+                .iter()
+                .all(|r| (r.re - re).hypot(r.im - want) > 0.05),
+            "{:?}",
+            set.roots
+        );
+    }
+}

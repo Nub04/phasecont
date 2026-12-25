@@ -689,6 +689,17 @@ fn circle_count(p: &LinearDde, centre: C, radius: f64, budget: usize) -> Option<
     None
 }
 
+/// Whether two circles about `lam`, those of `count_multiple` for one root, both hold two zeros
+/// of `det Delta` or more. The residual alone does not say that an iterate is a root: its scale
+/// grows with `exp(-Re lambda tau)`.
+fn two_zeros_at(p: &LinearDde, lam: C, floor: f64, tau_max: f64) -> bool {
+    let r = MULTIPLE_TOL * (floor.min(1.0 / tau_max) + lam.abs());
+    let budget = (CIRCLE_SAMPLES + 2 * CIRCLE_SAMPLES_PER_COPY)
+        .min(usize::try_from(CIRCLE_WORK / (p.dim as u64).pow(3)).unwrap_or(usize::MAX));
+    let count = |margin: f64| circle_count(p, lam, margin, budget);
+    count(0.5 * r).is_some_and(|zeros| zeros >= 2 && count(r) == Some(zeros))
+}
+
 /// Sets `times` where more than one start ended at a place to the number of zeros of
 /// `det Delta` there, and never above the number of those starts (SPEC section 8c,
 /// "Multiple roots"). How many starts end at a root does not say its multiplicity: the
@@ -867,7 +878,9 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
             continue;
         }
         match refine_marked(p, &norms, C::new(re, im)) {
-            Some((lam, rho, earlier)) if rho <= RESIDUAL_BOUND => {
+            Some((lam, rho, earlier))
+                if rho <= RESIDUAL_BOUND && (!earlier || two_zeros_at(p, lam, floor, tau_max)) =>
+            {
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
