@@ -151,3 +151,34 @@ fn a_zero_row_or_column_and_huge_entries_do_not_break_it() {
     assert!((vr[0] - 1.0).abs() < 1e-14 && vi[0] == 0.0, "{vr:?}");
     assert!((vr[1] * 1e300 - 1.0).abs() < 1e-13, "{vr:?}");
 }
+
+/// Every eigenvector leaves a residual no larger than rounding of the largest entry.
+fn check_residuals(a: &[f64], n: usize) {
+    let size = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    for lam in eigenvalues(a, n).unwrap() {
+        let (vr, vi) = eigvec(a, n, lam).unwrap();
+        let res = residual(a, n, lam, &vr, &vi);
+        assert!(res < 1e-12 * size, "{lam:?}: residual {res}, {vr:?}");
+    }
+}
+
+/// Rates from 1e-6 to 1e5 with three couplings. No state acts on the second or the fourth
+/// alone, so balancing can shrink the coupling of the fourth without bound, and the vectors
+/// scaled back from that carry the rounding of the balanced matrix times that factor.
+#[test]
+fn a_decoupled_state_does_not_spoil_the_eigenvectors() {
+    check_residuals(
+        &mat([
+            [-1.0495058870571404e-06, 0.0, -0.921_844_177_278_619_4, 0.0],
+            [0.0, -41_506.190_347_140_15, 0.0, 0.0],
+            [-39.008_430_126_984_21, 0.0, -127.629_301_333_570_54, 0.0],
+            [
+                0.0,
+                -163_465.143_770_299_42,
+                -0.097_628_395_732_138_93,
+                -6.659_074_132_476_728e-6,
+            ],
+        ]),
+        4,
+    );
+}

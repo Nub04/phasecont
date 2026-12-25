@@ -194,25 +194,21 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<(f64, f64)>, LinalgError> 
     Ok(ev)
 }
 
-/// Eigenvector `(re, im)` of the eigenvalue closest to `target`, scaled to complex 2-norm 1.
-///
-/// The phase is fixed so that the component of largest modulus is real and positive.
-pub fn eigvec(
-    a: &[f64],
+/// An eigenvalue as (re, im) and its eigenvector as (re, im).
+type Pair = ((f64, f64), (Vec<f64>, Vec<f64>));
+
+/// The vector of a balanced matrix is taken without a second look when its largest residual
+/// on `a` is at most this many times `n` epsilon of the largest entry of `a`.
+const SETTLED: f64 = 8.0;
+
+/// The eigenvector of `evd` for the eigenvalue closest to `target`, moved back by `back`,
+/// scaled to complex 2-norm 1 and with its component of largest modulus real and positive.
+fn closest(
+    evd: &Eigen<f64>,
     n: usize,
     target: (f64, f64),
-) -> Result<(Vec<f64>, Vec<f64>), LinalgError> {
-    if n == 0 || !target.0.is_finite() || !target.1.is_finite() {
-        check(a, n, n)?;
-        return Err(if n == 0 {
-            LinalgError::BadShape
-        } else {
-            LinalgError::NotFinite
-        });
-    }
-    check(a, n, n)?;
-    let own = balanced(a, n);
-    let evd = decompose(own.as_ref().map_or(a, |o| &o.b), n)?;
+    back: Option<&Balanced>,
+) -> Result<Pair, LinalgError> {
     let s = evd.S().column_vector();
     let mut k = 0;
     let mut best = f64::INFINITY;
@@ -226,7 +222,7 @@ pub fn eigvec(
     let u = evd.U();
     let mut re: Vec<f64> = (0..n).map(|i| u[(i, k)].re).collect();
     let mut im: Vec<f64> = (0..n).map(|i| u[(i, k)].im).collect();
-    if let Some(own) = &own {
+    if let Some(own) = back {
         own.back(&mut re, &mut im);
     }
     let norm = re
@@ -251,7 +247,63 @@ pub fn eigvec(
     }
     // The pivot component is real up to rounding; make that exact.
     im[p] = 0.0;
-    Ok((re, im))
+    Ok(((s[k].re, s[k].im), (re, im)))
+}
+
+/// The largest component of `A v - lambda v`.
+fn residual(a: &[f64], n: usize, lam: (f64, f64), (re, im): &(Vec<f64>, Vec<f64>)) -> f64 {
+    largest((0..n).map(|i| {
+        let (mut r, mut q) = (
+            lam.1 * im[i] - lam.0 * re[i],
+            -lam.0 * im[i] - lam.1 * re[i],
+        );
+        for ((v, w), &x) in re.iter().zip(im).zip(a[i..].iter().step_by(n)) {
+            r += x * v;
+            q += x * w;
+        }
+        r.hypot(q)
+    }))
+}
+
+/// Eigenvector `(re, im)` of the eigenvalue closest to `target`, scaled to complex 2-norm 1.
+///
+/// The phase is fixed so that the component of largest modulus is real and positive.
+///
+/// The vector of a balanced matrix, moved back, carries the rounding of that matrix times the
+/// scales, which have no bound where the matrix is reducible. So its residual on `a` is
+/// measured, and where it is not at rounding level the vector of `a` as it stands is computed
+/// too and the one with the smaller residual is returned.
+pub fn eigvec(
+    a: &[f64],
+    n: usize,
+    target: (f64, f64),
+) -> Result<(Vec<f64>, Vec<f64>), LinalgError> {
+    if n == 0 || !target.0.is_finite() || !target.1.is_finite() {
+        check(a, n, n)?;
+        return Err(if n == 0 {
+            LinalgError::BadShape
+        } else {
+            LinalgError::NotFinite
+        });
+    }
+    check(a, n, n)?;
+    let Some(own) = balanced(a, n) else {
+        return Ok(closest(&decompose(a, n)?, n, target, None)?.1);
+    };
+    let limit = SETTLED * n as f64 * f64::EPSILON * largest(a.iter().copied());
+    // A defective eigenvalue can leave the balanced matrix without a finite vector.
+    let first = decompose(&own.b, n).and_then(|evd| closest(&evd, n, target, Some(&own)));
+    let Ok((lambda, v)) = first else {
+        return Ok(closest(&decompose(a, n)?, n, target, None)?.1);
+    };
+    let left = residual(a, n, lambda, &v);
+    if left <= limit {
+        return Ok(v);
+    }
+    match decompose(a, n).and_then(|evd| closest(&evd, n, lambda, None)) {
+        Ok((_, plain)) if residual(a, n, lambda, &plain) < left => Ok(plain),
+        _ => Ok(v),
+    }
 }
 
 #[cfg(test)]
