@@ -15,7 +15,7 @@ use crate::error::EngineError;
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::{DdeModel, ModelEval};
-use crate::palc::{Corrected, correct, run_branch};
+use crate::palc::{Corrected, correct, keep_room, run_branch};
 use pc_ir::DelayTime;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -394,11 +394,16 @@ pub fn continue_equilibrium(
     // Counting the first point here reports a bad `n` before the run starts.
     let first = ctx.roots_at(&x0, "point 0")?;
 
+    // The roots of every point are found after the branch and take three matrices of this
+    // order, which the points of the branch must leave free.
+    let order = ctx.roots.n.saturating_add(1).saturating_mul(x0.len() - 1);
+    let roots_room = keep_room(order.saturating_mul(order).saturating_mul(3))?;
     let mut branch = {
         let mut c = Collapsed { m: &mut *ctx.m };
         let mut problem = EpProblem::new(&mut c, &start)?;
         run_branch(&mut problem, &x0, None, &opts, false, cancel, &mut |_| {})?
     };
+    drop(roots_room);
     // `run_branch` keeps the points before a cancel. This function returns no partial branch,
     // and the loops below see the flag only when there are two points or more.
     if branch.stop == StopReason::Cancelled {

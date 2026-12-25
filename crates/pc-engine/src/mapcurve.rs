@@ -329,6 +329,10 @@ impl<'a> MapLpPdProblem<'a> {
 }
 
 impl Problem for MapLpPdProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        4
+    }
+
     fn dim(&self) -> usize {
         self.m.n + 2
     }
@@ -597,6 +601,10 @@ impl<'a> MapNsProblem<'a> {
 }
 
 impl Problem for MapNsProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        11
+    }
+
     fn dim(&self) -> usize {
         self.m.n + 3
     }

@@ -1112,6 +1112,10 @@ impl<P> Scaled<P> {
 }
 
 impl<P: Problem> Problem for Scaled<P> {
+    fn step_blocks(&self) -> usize {
+        self.inner.step_blocks()
+    }
+
     fn dim(&self) -> usize {
         self.inner.dim()
     }

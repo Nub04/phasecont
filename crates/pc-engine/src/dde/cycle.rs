@@ -573,6 +573,10 @@ impl<'a> DdeCycleProblem<'a> {
 }
 
 impl Problem for DdeCycleProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        2
+    }
+
     fn dim(&self) -> usize {
         self.dim
     }

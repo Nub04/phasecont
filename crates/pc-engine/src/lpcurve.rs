@@ -154,6 +154,10 @@ impl<'a> LpCurveProblem<'a> {
 }
 
 impl Problem for LpCurveProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        4
+    }
+
     fn dim(&self) -> usize {
         self.m.n + 2
     }

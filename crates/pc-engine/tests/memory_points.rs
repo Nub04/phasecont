@@ -6,9 +6,10 @@ mod common;
 
 use common::load;
 use pc_engine::{
-    Branch, CycleStart, DdeCycleSetup, DdeCycleStart, DdeHopfCycle, EpSetup, Evaluator, HopfStart,
-    ModelEval, Options, RootOptions, StopReason, build, build_dde, continue_cycle, continue_ep,
-    dde_continue_cycle_from_hopf, dde_continue_equilibrium, dde_hopf_cycle,
+    Branch, CurveSetup, CycleStart, DdeCycleSetup, DdeCycleStart, DdeHopfCycle, EpSetup, Evaluator,
+    HopfStart, ModelEval, Options, Point, RootOptions, StopReason, build, build_dde,
+    continue_cycle, continue_ep, continue_hopf_curve, dde_continue_cycle_from_hopf,
+    dde_continue_equilibrium, dde_hopf_cycle,
 };
 use pc_ode::{MapLoader, SourceMap, load as load_source};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -260,4 +261,106 @@ fn a_long_delay_cycle_branch_keeps_its_points() {
         assert_eq!(a.period.to_bits(), b.period.to_bits());
         assert_eq!(a.profile, b.profile);
     }
+}
+
+/// `name` with `n` further states that hang on each other, so that a step takes several
+/// blocks of `n` by `n` numbers.
+fn with_chain(head: &str, n: usize) -> String {
+    let mut s = head.to_string();
+    for i in 0..n {
+        let next = if i + 1 < n {
+            format!("+0.5*z{}", i + 1)
+        } else {
+            String::new()
+        };
+        s += &format!("z{i}'=-(1+0.01*{i})*z{i}{next}\n");
+    }
+    s + "done\n"
+}
+
+/// Runs `run` with every room from `from` to `to` bytes in steps of `by`. No room may end
+/// the process, and the largest must give the whole branch.
+fn every_room(from: usize, to: usize, by: usize, run: &mut dyn FnMut() -> Option<usize>) {
+    let whole = run().expect("a branch without a cap");
+    let mut last = None;
+    for room in (from..=to).step_by(by) {
+        last = capped(room, &mut *run);
+    }
+    assert_eq!(last, Some(whole), "the largest room does not fit");
+}
+
+#[test]
+fn a_step_of_a_large_equilibrium_problem_ends_with_an_error_not_the_process() {
+    let mut m = from_text(&with_chain("par a=0\nx'=a-x\n", 260));
+    let setup = EpSetup::new(0, vec![0.0], vec![0.0; 261]);
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 2,
+        ..Options::default()
+    };
+    every_room(5 << 18, 6 << 20, 1 << 18, &mut || {
+        let cancel = AtomicBool::new(false);
+        let b = continue_ep(m.as_mut(), &setup, &opts, &cancel, &mut |_| {}).ok()?;
+        (b.stop == StopReason::MaxSteps).then_some(b.points.len())
+    });
+}
+
+/// A Hopf curve takes some ten blocks of the size of its Jacobian at each step, after many
+/// points as well as after few. The run keeps a copy of each point, as a caller does that reads
+/// a run while it runs.
+#[test]
+fn a_step_of_a_large_hopf_curve_ends_with_an_error_not_the_process() {
+    let head = "par mu=0,w=1\nx'=mu*x-w*y-x*(x*x+y*y)\ny'=w*x+mu*y-y*(x*x+y*y)\n";
+    let mut m = from_text(&with_chain(head, 138));
+    let setup = CurveSetup::new([0, 1], vec![0.0, 1.0], vec![0.0; 140]);
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 100,
+        ..Options::default()
+    };
+    every_room(2 << 20, 5 << 20, 3 << 20, &mut || {
+        let cancel = AtomicBool::new(false);
+        let mut copy = Vec::new();
+        let mut keep = |p: &Point| copy.push(p.clone());
+        let b = continue_hopf_curve(m.as_mut(), &setup, &opts, &cancel, &mut keep).ok()?;
+        (b.stop == StopReason::MaxSteps).then_some(b.points.len())
+    });
+}
+
+/// The roots of each point are found after the branch, so the points must leave the memory
+/// for their matrices.
+#[test]
+fn a_long_delay_branch_of_a_large_model_keeps_the_room_for_its_roots() {
+    let mut t = "par r=1.3, tau=1\nx'=r*x*(1-delay(x,tau))\n".to_string();
+    for i in 1..150 {
+        t += &format!("z{i}'=-z{i}+0.1*delay(x,tau)\n");
+    }
+    t += "done\n";
+    let mut map = SourceMap::new();
+    let top = map.add("t.ode", t);
+    let l = load_source(top, &mut map, &mut MapLoader::new());
+    let mut m = build_dde(&l.expanded, &l.info, Evaluator::Jit).expect("builds");
+    let mut u = vec![0.1; 150];
+    u[0] = 1.0;
+    let setup = EpSetup::new(0, vec![1.3, 1.0], u);
+    let opts = Options {
+        hmax: 1e-4,
+        h0: 1e-4,
+        max_steps: 10_000_000,
+        bounds: (1.2, 1.5),
+        ..Options::default()
+    };
+    let roots = RootOptions { n: 2, re_min: -0.1 };
+    // The first run of a thread also takes its buffers for matrix products.
+    let warm = Options {
+        max_steps: 2,
+        ..opts.clone()
+    };
+    dde_continue_equilibrium(&mut m, &setup, &roots, &warm, &AtomicBool::new(false))
+        .expect("a branch");
+    let b = capped(6 << 20, || {
+        dde_continue_equilibrium(&mut m, &setup, &roots, &opts, &AtomicBool::new(false))
+    })
+    .expect("a branch");
+    ended_for_memory(&b.stop, b.points.len(), &b.warnings, 10);
 }

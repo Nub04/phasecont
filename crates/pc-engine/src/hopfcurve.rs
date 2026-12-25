@@ -425,6 +425,10 @@ impl<'a> HopfCurveProblem<'a> {
 }
 
 impl Problem for HopfCurveProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        10
+    }
+
     fn dim(&self) -> usize {
         self.m.n + 3
     }

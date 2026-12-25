@@ -488,6 +488,10 @@ impl HopfProblem<'_> {
 }
 
 impl Problem for HopfProblem<'_> {
+    fn step_blocks(&self) -> usize {
+        11
+    }
+
     fn dim(&self) -> usize {
         3 * self.n + 3
     }
@@ -635,6 +639,10 @@ impl<'a, 'm> ScaledHopf<'a, 'm> {
 }
 
 impl Problem for ScaledHopf<'_, '_> {
+    fn step_blocks(&self) -> usize {
+        self.inner.step_blocks()
+    }
+
     fn dim(&self) -> usize {
         self.inner.dim()
     }
@@ -687,6 +695,10 @@ impl Problem for ScaledHopf<'_, '_> {
 struct EvenRows<'a>(&'a mut dyn Problem);
 
 impl Problem for EvenRows<'_> {
+    fn step_blocks(&self) -> usize {
+        self.0.step_blocks()
+    }
+
     fn dim(&self) -> usize {
         self.0.dim()
     }
