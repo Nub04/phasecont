@@ -327,6 +327,31 @@ classdef LastRunTest < matlab.unittest.TestCase
             ed.openFile(good);
             testCase.verifyEqual(st.Plane.userRunCount(), 0, ed.Status);
         end
+
+        % ---- the boxes of the Ensemble and Fit tabs ----
+
+        function anEditOfTheModelKeepsTheEnsembleAndFitBoxes(testCase)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setEquations(["x' = -x"; "y' = -y"]);
+            testCase.assertTrue(ed.check(), ed.Status);
+            st.Ensembler.setGrid(5);
+            st.Ensembler.setT(7);
+            st.Ensembler.setRtol(1e-4);
+            st.Fitter.setData("mydata");
+            st.Fitter.setFit("x");
+            st.Fitter.setX0([3 4]);
+            st.Fitter.setOptions("T0 = 0, Dt = 0.5");
+            tags = ["pc-fit-data-field" "pc-fit-names" "pc-fit-x0" "pc-fit-options"];
+            was = arrayfun(@(t) string(testCase.one(st, t).Value), tags);
+            old = st.Ensembler;
+            boxes = ensembleTexts(st);
+            ed.setEquations(["x' = -2*x"; "y' = -y"]);
+            testCase.assertTrue(ed.check(), ed.Status);
+            testCase.assertNotSameHandle(st.Ensembler, old);
+            testCase.verifyEqual(arrayfun(@(t) string(testCase.one(st, t).Value), tags), was);
+            testCase.verifyEqual(ensembleTexts(st), boxes);
+        end
     end
 end
 

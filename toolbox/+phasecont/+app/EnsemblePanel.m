@@ -417,6 +417,27 @@ classdef EnsemblePanel < handle
                 id = obj.Current.EngineId;
             end
         end
+
+        function s = boxState(obj)
+            % What the boxes hold and which of them are still filled in, for
+            % the panel of the same model after an edit (Studio.openEdited).
+            s = struct("Filled", obj.Filled);
+            for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
+                    "Backend" "Device" "More" "Show"]
+                s.(name) = obj.Ui.(name).Value;
+            end
+        end
+
+        function takeBoxState(obj, s)
+            % Put what boxState read into the boxes. A result is not kept.
+            for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
+                    "Backend" "Device" "More" "Show"]
+                obj.Ui.(name).Value = s.(name);
+            end
+            obj.Filled = s.Filled;
+            % A T that the panel filled in is that of the plane.
+            obj.refreshT();
+        end
     end
 
     methods (Access = private)

@@ -262,6 +262,24 @@ classdef FitPanel < handle
     end
 
     methods (Hidden)
+        function s = boxState(obj)
+            % What the boxes hold and whether X0 is still filled in, for the
+            % panel of the same model after an edit (Studio.openEdited).
+            s = struct("Flags", bitand(obj.Flags, obj.X0Bit));
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                s.(name) = obj.Ui.(name).Value;
+            end
+        end
+
+        function takeBoxState(obj, s)
+            % Put what boxState read into the boxes. A result is not kept.
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                obj.Ui.(name).Value = s.(name);
+            end
+            obj.Flags = bitor(bitand(obj.Flags, bitcmp(obj.X0Bit)), s.Flags);
+            obj.refreshX0();
+        end
+
         function useEstimates(obj)
             % useEstimates(obj) sets the parameters of the plane to the
             % estimates. The table and the fitted curve stay.

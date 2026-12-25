@@ -745,8 +745,24 @@ classdef Studio < handle
             old = app.Plane;
             if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
                 state = old.editState();
+                % The boxes of the Ensemble and Fit tabs go to the new ones.
+                panels = {app.Ensembler, app.Fitter};
+                boxes = cell(1, 2);
+                for k = 1:2
+                    if ~isempty(panels{k}) && isvalid(panels{k})
+                        boxes{k} = panels{k}.boxState();
+                    end
+                end
                 pp = app.replacePlane(m);
                 pp.takeEditState(state);
+                if isvalid(app)
+                    panels = {app.Ensembler, app.Fitter};
+                    for k = 1:2
+                        if ~isempty(boxes{k}) && ~isempty(panels{k}) && isvalid(panels{k})
+                            panels{k}.takeBoxState(boxes{k});
+                        end
+                    end
+                end
                 % A callback of the recompute can have closed the window or
                 % opened another model.
                 if isvalid(app) && isvalid(pp)
