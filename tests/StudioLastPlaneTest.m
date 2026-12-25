@@ -1,0 +1,126 @@
+classdef StudioLastPlaneTest < matlab.unittest.TestCase
+    % Faults that the last review found in the phase plane and its sliders
+    % (release 1.1.1). The windows are hidden.
+
+    properties (Constant)
+        Cubic = "par r=1" + newline + "x'=r*x-x^3" + newline + "init x=0.5" + newline + "done" + newline
+        Forced = "par a=1" + newline + "x'=y" + newline + "y'=a-x-y" + newline ...
+            + "init x=1,y=1" + newline + "done" + newline
+        Damped = "par d=0.2" + newline + "x'=y" + newline + "y'=-x-d*y" + newline ...
+            + "init x=1,y=0" + newline + "done" + newline
+        Logistic = "par r=2.5" + newline + "x(t+1)=r*x*(1-x)" + newline + "init x=0.2" + newline + "done" + newline
+        Line = "par a=1" + newline + "x'=a*x*(1-x)" + newline + "init x=0.2" + newline + "done" + newline
+    end
+
+    properties
+        Temp
+    end
+
+    methods (TestClassSetup)
+        function addToolbox(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "tests")));
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fullfile(root, "toolbox")));
+            f = testCase.applyFixture(fixtures.BinFixture);
+            testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
+                "pckern has not been built (run buildtool mex)");
+        end
+    end
+
+    methods (TestMethodSetup)
+        function temporaryFolder(testCase)
+            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            testCase.Temp = t.Folder;
+        end
+    end
+
+    methods
+        function m = model(testCase, text)
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+        end
+
+        function [st, p] = open(testCase, text)
+            % The window of openModel, which draws no run.
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.openModel(testCase.model(text));
+            p = st.Plane;
+        end
+
+        function h = one(testCase, st, tag)
+            h = findobj(st.Figure, "Tag", tag);
+            testCase.assertNumElements(h, 1, "one control " + tag);
+        end
+
+        function enter(testCase, st, tag, value)
+            f = testCase.one(st, tag);
+            f.Value = value;
+            if ~isempty(f.ValueChangedFcn)
+                f.ValueChangedFcn(f, struct());
+            end
+        end
+
+        function push(testCase, st, tag)
+            b = testCase.one(st, tag);
+            b.ButtonPushedFcn(b, struct());
+        end
+
+        function c = colorOfRun(testCase, p, k)
+            % The color of the first line of the run that is item K.
+            c = p.runColor(p.Items{k});
+            testCase.assertNotEmpty(c, "run " + k + " is drawn");
+        end
+
+        function zoom(testCase, p, count, point)
+            % A turn of the wheel, and the wait until it rests.
+            before = p.Window;
+            p.zoomAt(count, point);
+            for k = 1:150
+                pause(0.2);
+                if ~isequal(p.Window, before)
+                    return
+                end
+            end
+            testCase.assertFail("the window did not follow the wheel");
+        end
+
+        function f = file(testCase, name)
+            f = fullfile(testCase.Temp, name + ".pcsession.json");
+        end
+    end
+
+    methods (Test)
+        function aDecimalCommaInTheParameterTableIsRefused(testCase)
+            [st, p] = testCase.open(testCase.Cubic);
+            tbl = findobj(st.Panels.Parameters, "Type", "uitable");
+            testCase.assertNumElements(tbl, 1);
+            tbl.CellEditCallback(tbl, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
+            testCase.verifyEqual(p.Params, 1);
+            testCase.verifyEqual(tbl.Data.Value, 1);
+            testCase.verifyEqual(p.Status, "Type r with a point for decimals, not a comma.");
+            tbl.CellEditCallback(tbl, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
+            testCase.verifyEqual(p.Params, 0.5);
+        end
+    end
+
+    methods
+        function resize(~, st, w, h)
+            % A hidden window lays out in passes: wait until it stops.
+            st.Figure.Position = [20 40 w h];
+            st.applyLayout();
+            drawnow;
+            tabs = findobj(st.Figure, "Tag", "pc-plane-tabs");
+            last = NaN;
+            for k = 1:20
+                pause(0.05);
+                drawnow;
+                now_ = getpixelposition(tabs, true);
+                if k > 3 && isequal(now_, last)
+                    break
+                end
+                last = now_;
+            end
+        end
+    end
+end

@@ -7518,7 +7518,7 @@ classdef PhasePlane < handle
         function onParamEdited(app, src, ev)
             row = ev.Indices(1);
             name = string(src.Data.Parameter(row));
-            app.guard(@() app.editParameter(name, ev.NewData));
+            app.guard(@() app.editParameter(name, withPoint(ev, ev.NewData, name)));
         end
 
         function onSliceEdited(app, src, ev)
@@ -7528,18 +7528,7 @@ classdef PhasePlane < handle
             if ischar(value) || isstring(value)
                 value = str2double(value);
             end
-            % A column of numbers reads "0,5" as 5 itself; EditData holds
-            % what was typed.
-            typed = ev.NewData;
-            if isprop(ev, "EditData") || isfield(ev, "EditData")
-                typed = ev.EditData;
-            end
-            if (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","))
-                app.guard(@() error("phasecont:app:badValue", ...
-                    "Type %s with a point for decimals, not a comma.", name));
-                return
-            end
-            app.guard(@() app.takeSlice(name, value));
+            app.guard(@() app.takeSlice(name, withPoint(ev, value, name)));
         end
 
         function takeSlice(app, name, value)
@@ -7583,6 +7572,19 @@ classdef PhasePlane < handle
         end
     end
 
+end
+
+function value = withPoint(ev, value, name)
+% VALUE of a cell edit of NAME, refused when it was typed with a comma: a
+% column of numbers reads "0,5" as 5 itself, and EditData holds what was typed.
+typed = ev.NewData;
+if isprop(ev, "EditData") || isfield(ev, "EditData")
+    typed = ev.EditData;
+end
+if (ischar(typed) || isstring(typed)) && any(contains(string(typed), ","))
+    error("phasecont:app:badValue", ...
+        "Type %s with a point for decimals, not a comma.", name);
+end
 end
 
 function tf = holds(list, item)
