@@ -104,11 +104,13 @@ fn a_gh_point_lost_in_rounding_is_said() {
     assert!(b.specials.iter().any(|s| s.label == "GH"));
     assert!(b.warnings.is_empty(), "{:?}", b.warnings);
     // The values beside the point are zero to rounding, the ones far from it are not.
+    let mut said = 0;
     for k in [2e5, 3e5, 5e5] {
         let b = bautin(k);
         if b.specials.iter().any(|s| s.label == "GH") {
             continue;
         }
+        said += 1;
         let [warning] = &b.warnings[..] else {
             panic!("k = {k:e}: {:?}", b.warnings);
         };
@@ -124,4 +126,5 @@ fn a_gh_point_lost_in_rounding_is_said() {
             "k = {k:e}: {warning}"
         );
     }
+    assert!(said > 0, "no curve of the list loses the point");
 }
