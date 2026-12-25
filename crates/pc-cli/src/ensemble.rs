@@ -392,12 +392,16 @@ fn no_room(case: &BenchCase, members: usize) -> String {
         CaseKind::VdpDp5 => 3,
         CaseKind::L96(n) => n,
     };
-    let bytes = members as u128 * values as u128 * 8;
+    let bytes = (members as u128 * values as u128 * 8) as f64;
+    let (size, unit) = if bytes < 1e9 {
+        (bytes / 1e6, "MB")
+    } else {
+        (bytes / 1e9, "GB")
+    };
     format!(
         "the benchmark case {} with {members} members does not fit in memory: their starting \
-         values alone need {:.1} GB; use fewer members (--members)",
-        case.name,
-        bytes as f64 / 1e9
+         values alone need {size:.1} {unit}; use fewer members (--members)",
+        case.name
     )
 }
 
@@ -588,4 +592,22 @@ pub fn bench(sizes: &[usize], names: &[String]) -> ExitCode {
         "rows": rows,
     });
     out(&to_text(&report), 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_size_that_does_not_fit_is_never_written_as_zero() {
+        for (name, members, size) in [
+            ("vdp-rk4", 200_000, "3.2 MB"),
+            ("vdp-dp5", 3_000_000, "72.0 MB"),
+            ("l96-8", 100_000_000, "6.4 GB"),
+            ("l96-40", 100_000_000, "32.0 GB"),
+        ] {
+            let why = no_room(&bench_case(name), members);
+            assert!(why.contains(&format!("alone need {size};")), "{why}");
+        }
+    }
 }
