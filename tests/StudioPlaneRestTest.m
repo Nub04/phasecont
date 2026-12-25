@@ -151,6 +151,18 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(st.Plane.Status, "converged from no start"), st.Plane.Status);
         end
 
+        function aModelThatIsOpenedSaysThatItsSearchCanMiss(testCase)
+            % No equilibrium: the opening picture draws its run and says it.
+            st = testCase.open(testCase.Line2);
+            m = testCase.model("x'=2-sin(x)" + newline + "y'=-y" + newline + "init y=1" + newline + "done" + newline);
+            st.openEdited(m, true);
+            testCase.assertNotEmpty(st.Plane.Items);
+            testCase.verifyEqual(count(st.Plane.Status, "can miss equilibria"), 1, st.Plane.Status);
+            testCase.verifyEqual(st.Status, st.Plane.Status);
+            st.openEdited(testCase.model(testCase.Line2), true);
+            testCase.verifyFalse(contains(st.Status, "can miss"), st.Status);
+        end
+
         function aCircleOfEquilibriaIsSaidOnce(testCase)
             st = testCase.open("x'=x*(1-x^2-y^2)" + newline + "y'=y*(1-x^2-y^2)" + newline + "done" + newline);
             testCase.verifySubstring(st.Plane.Status, "not isolated");

@@ -357,6 +357,9 @@ classdef PhasePlane < handle
         GuideShown (1,1) logical = false
         % True when the last search found the polar axis to be a line of equilibria.
         AxisLine (1,1) logical = false
+        % The sentence of the last search when it converged from no start,
+        % else "".
+        Missed (1,1) string = ""
         % The display points where the last search could not evaluate the model (NaN or Inf).
         UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
@@ -2961,13 +2964,15 @@ classdef PhasePlane < handle
             % The sentence of a missed search is about the window searched
             % last: one of an earlier search goes.
             said = withoutMissed(app.Status);
+            app.Missed = "";
             if noStart && isempty(app.AutoSingular)
                 what = "equilibria";
                 if app.View == "map"
                     what = "fixed points";
                 end
-                said = strtrim(said + " Newton's method converged from no start. The search " ...
-                    + "can miss " + what + "; a smaller window helps.");
+                app.Missed = "Newton's method converged from no start. The search " ...
+                    + "can miss " + what + "; a smaller window helps.";
+                said = strtrim(said + " " + app.Missed);
             end
             if said ~= app.Status
                 app.setStatus(said);
@@ -5681,10 +5686,11 @@ classdef PhasePlane < handle
                     said(end+1) = "Click in the plot to start a run.";
                 end
             else
-                said = [app.Status, said];
+                said = [withoutMissed(app.Status), said];
             end
             if app.autoApplicable() && app.EquilibriaOn && isempty(off)
                 said(end+1) = app.searchText();
+                said(end+1) = app.Missed;
             end
             app.setStatus(strjoin(said(said ~= ""), " "));
             app.sayNoRun();
@@ -5734,11 +5740,8 @@ classdef PhasePlane < handle
                 return
             end
             if ~contains(app.Status, "Equilibrium search failed")
-                if ~contains(app.Status, "converged from no start")
-                    % The search of the wider window did not miss all.
-                    said = withoutMissed(said);
-                end
-                app.setStatus(said);
+                % The sentence on a missed search is that of the wider window.
+                app.setStatus(strtrim(withoutMissed(said) + " " + app.Missed));
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);
             app.Opened.Window = app.Window;
