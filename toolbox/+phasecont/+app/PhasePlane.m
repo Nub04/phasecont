@@ -6103,6 +6103,7 @@ classdef PhasePlane < handle
                 return
             end
             said = app.Status;
+            had = app.searchText();
             app.setWindow(w);
             if ~isvalid(app)
                 return
@@ -6110,7 +6111,12 @@ classdef PhasePlane < handle
             app.Marks = bitand(app.Marks, bitcmp(app.YGivenBit));
             if ~contains(app.Status, "Equilibrium search failed")
                 % The sentence on a missed search is that of the wider window.
-                app.setStatus(strtrim(withoutMissed(said) + " " + app.Missed));
+                % The sentence on the list fits the window shown now.
+                now = app.searchText();
+                if app.Missed ~= ""
+                    now = "";
+                end
+                app.setStatus(strtrim(strrep(withoutMissed(said), had, now) + " " + app.Missed));
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);
             app.Opened.Window = app.Window;

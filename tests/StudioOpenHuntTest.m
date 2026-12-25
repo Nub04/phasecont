@@ -180,5 +180,16 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.typeBox(st, "i", ["x = 30"; "y = 0"]);
             testCase.verifyEqual(st.Plane.Window, w);
         end
+
+        % ---- 2: the sentence fits the window of the end ----
+
+        function theSentenceFitsTheWindowAtTheEndOfTheOpening(testCase)
+            st = testCase.typedInOrder(testCase.boxes(testCase.Bautin, "", ...
+                ["x = -4.955e-9"; "y = -1.234e-7"]), "ie", false);
+            t = testCase.one(st, "pc-auto-table");
+            testCase.assertNotEmpty(t.Data);
+            testCase.verifyFalse(contains(st.Status, "found no"), st.Status);
+            testCase.verifySubstring(st.Status, "Points lists the equilibria inside the window.");
+        end
     end
 end
