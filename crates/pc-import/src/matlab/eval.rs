@@ -1322,6 +1322,8 @@ impl<'a> Interp<'a> {
         let mut cur = name;
         for _ in 0..8 {
             match self.sup.get(cur)? {
+                // A handle to `sin` while the variable sin holds another one: the function.
+                Supplied::Alias(t) if self.captured_over_builtin(t) => return None,
                 Supplied::Alias(t) => cur = t,
                 other => return Some(other),
             }
@@ -1346,20 +1348,21 @@ impl<'a> Interp<'a> {
         if self.srcs[f.src].handle.is_none() {
             return Ok(false);
         }
-        if let Some(Supplied::Anon(i)) = self.sup.get(name) {
-            // The text of that handle was written before the variable held it.
-            return Ok(*i != f.src);
-        }
-        // A function of your own under the handle: every handle text calls it, as before.
-        if self.find_func(f.src, name).is_some() {
-            return Ok(true);
+        // The text of an anonymous handle was written before the variable held it.
+        let own = match self.sup.get(name) {
+            Some(Supplied::Anon(i)) => Some(*i),
+            _ => None,
+        };
+        if own == Some(f.src) {
+            return Ok(false);
         }
         // The request does not say which handle captured a handle. One user of the name is it.
         let shared = match self.shared_names.get(name) {
             Some(s) => *s,
             None => {
-                let users = self.srcs.iter().filter(|s| {
-                    !s.caps.vars.iter().any(|c| c.name == name)
+                let users = self.srcs.iter().enumerate().filter(|(i, s)| {
+                    own != Some(*i)
+                        && !s.caps.vars.iter().any(|c| c.name == name)
                         && s.handle.as_ref().is_some_and(|a| uses_name(a, name))
                 });
                 let s = users.take(2).count() > 1;
@@ -1382,24 +1385,6 @@ impl<'a> Interp<'a> {
         Ok(true)
     }
 
-    /// A handle names a function, never a variable: a target that is itself the name of a captured
-    /// handle could mean either, so it is refused.
-    fn check_target(&self, f: &Frame, at: usize, name: &str, target: &str) -> Result<()> {
-        if target != name && self.captured_over_builtin(target) {
-            return Err(self.e(
-                f,
-                at,
-                Kind::Unsupported,
-                format!(
-                    "`{name}` is a captured handle to `{target}`, and `{target}` is a captured \
-                     variable too; which of the two is meant cannot be told here. Rename the \
-                     variable `{target}`"
-                ),
-            ));
-        }
-        Ok(())
-    }
-
     /// `name(args)` where `name` is a built-in and the source sees a handle captured under it.
     fn call_captured(
         &mut self,
@@ -1416,9 +1401,11 @@ impl<'a> Interp<'a> {
             return self.call_value(f, ex, v, args, nargout);
         };
         let target = target.clone();
-        self.check_target(f, ex.at, name, &target)?;
         let vals = self.eval_args(f, args)?;
-        if let Some(fr) = self.find_func(f.src, &target) {
+        // A target that is itself a captured name means the function, so nothing supplied.
+        if !self.captured_over_builtin(&target)
+            && let Some(fr) = self.find_func(f.src, &target)
+        {
             return self.call_user(f, ex, name, fr, vals, nargout);
         }
         let builtin = if is_known_builtin(&target) {
@@ -1447,7 +1434,12 @@ impl<'a> Interp<'a> {
         let mut cur = name;
         for _ in 0..8 {
             match self.sup.get(cur) {
-                Some(Supplied::Alias(t)) => cur = t,
+                Some(Supplied::Alias(t)) => {
+                    cur = t;
+                    if self.captured_over_builtin(cur) {
+                        break;
+                    }
+                }
                 Some(_) => return None,
                 None => break,
             }
@@ -2110,9 +2102,17 @@ impl<'a> Interp<'a> {
     }
 
     fn func_value(&mut self, f: &Frame, at: usize, name: &str) -> Result<V> {
-        if (self.srcs[f.src].handle.is_some() || !self.captured_over_builtin(name))
-            && let Some(v) = self.supplied_value(name)
-        {
+        if self.captured_over_builtin(name) {
+            // `@sin` names the function sin, whatever the variable sin holds.
+            if self.srcs[f.src].handle.is_some() {
+                return Ok(V::Clo(Rc::new(Closure {
+                    target: Target::Builtin(name.into()),
+                    env: HashMap::new(),
+                    src: f.src,
+                    caps: f.caps.clone(),
+                })));
+            }
+        } else if let Some(v) = self.supplied_value(name) {
             return Ok(v);
         }
         let alias = self
@@ -2486,9 +2486,6 @@ impl<'a> Interp<'a> {
         let captured = self.captured_over_builtin(name);
         if captured && self.sees_capture(f, base.at, name)? {
             return self.call_captured(f, ex, name, args, nargout);
-        }
-        if !captured && let Some(Supplied::Alias(t)) = self.sup.get(name) {
-            self.check_target(f, base.at, name, t)?;
         }
         if !captured && let Some(Supplied::Anon(_)) = self.sup_resolve(name) {
             let v = self
@@ -2897,6 +2894,7 @@ impl<'a> Interp<'a> {
         for _ in 0..8 {
             match self.sup.get(&cur)? {
                 Supplied::File(i) => return Some(FRef { src: *i, idx: 0 }),
+                Supplied::Alias(t) if self.captured_over_builtin(t) => return None,
                 Supplied::Alias(t) => cur = t.clone(),
                 Supplied::Anon(_) => return None,
             }

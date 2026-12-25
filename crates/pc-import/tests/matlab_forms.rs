@@ -600,32 +600,22 @@ fn a_handle_under_a_built_in_name_that_cannot_be_followed_is_refused() {
     // two handles call the name, and the request does not say which of them captured it
     let f = [alias("sin", "cos"), anon("g", "@(x) sin(x)")];
     refused("@(t,x) g(x) + sin(x)", &f, &["`sin`", "rename"]);
-    // two names that point at each other
-    let f = [alias("sin", "cos"), alias("cos", "tan")];
-    refused("@(t,x) sin(x) + cos(x)", &f, &["`sin`", "`cos`", "rename"]);
-    let f = [alias("g", "sin"), alias("sin", "cos")];
-    refused("@(t,x) g(x) + sin(x)", &f, &["`g`", "`sin`", "rename"]);
     // the handle read as a value
     let f = [alias("pi", "cos")];
     refused("@(t,x) pi*x", &f, &["`pi`"]);
 }
 
-/// A function of the user's own under the name of a built-in was followed before, and is as it
-/// was: by every handle text, with the same warning.
+/// A function of the user's own under the name of a built-in was followed before, and still is,
+/// with the same warning.
 #[test]
 fn a_function_of_your_own_under_a_built_in_name_imports_as_before() {
     let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
-    let warning = ["`sin` is your own function `twice.m`, not MATLAB's `sin`"];
-    let one = [alias("sin", "twice"), twice.clone()];
-    let two = [alias("sin", "twice"), twice, anon("g", "@(x) sin(x)")];
-    for (text, f, want) in [
-        ("@(t,x) sin(x)", &one[..], [4.0, 6.0]),
-        ("@(t,x) g(x) + sin(x)", &two[..], [8.0, 12.0]),
-    ] {
-        let imp = with(text, f).unwrap_or_else(|e| panic!("{e}\n{text}"));
-        assert_eq!(imp.warnings, warning, "{text}");
-        assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), want, "{text}");
-    }
+    let imp = with("@(t,x) sin(x)", &[alias("sin", "twice"), twice]).unwrap();
+    assert_eq!(
+        imp.warnings,
+        ["`sin` is your own function `twice.m`, not MATLAB's `sin`"]
+    );
+    assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), [4.0, 6.0]);
 }
 
 #[test]
@@ -634,11 +624,11 @@ fn what_a_captured_name_did_before_stays() {
     let f = [alias("sin", "sin"), anon("g", "@(x) sin(x)")];
     let same = [sin(2.0) * 2.0, sin(3.0) * 2.0];
     assert_eq!(at_2_3("@(t,x) g(x) + sin(x)", &f), same);
-    // an anonymous handle, called by one handle or by two
+    // an anonymous handle, called by the text or by a handle of it
     let f = [anon("abs", "@(x) x.^2")];
     assert_eq!(at_2_3("@(t,x) abs(x)", &f), [4.0, 9.0]);
     let f = [anon("abs", "@(x) x.^2"), anon("g", "@(x) abs(x)")];
-    assert_eq!(at_2_3("@(t,x) g(x) + abs(x)", &f), [8.0, 18.0]);
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), [4.0, 9.0]);
     // a number
     let t = "@(t,x) exp*x + exp(1)";
     let captures = [("exp".to_string(), vec![2.0])];
@@ -652,4 +642,69 @@ fn what_a_captured_name_did_before_stays() {
     assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), [6.0, 8.0]);
     // the name as an input of the function itself
     assert_eq!(at_2_3("@(t,sin) sin(1)*sin", &[]), [4.0, 6.0]);
+}
+
+/// `@name` is a handle to the function, and so is a captured handle: MATLAB never reads a variable
+/// of that name for either.
+#[test]
+fn a_handle_names_the_function_and_not_the_captured_variable() {
+    let apply = file("apply", "function y = apply(g, x)\ny = g(x);\nend\n");
+    let square = anon("sin", "@(y) y.^2");
+    let sin_x = [sin(2.0), sin(3.0)];
+    // `@sin` in the text, while the variable sin holds another handle
+    let text = "@(t,x) sin(x) + apply(@sin, x)";
+    let f = [square.clone(), apply.clone()];
+    assert_eq!(at_2_3(text, &f), [4.0 + sin(2.0), 9.0 + sin(3.0)]);
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let f = [alias("sin", "twice"), twice, apply.clone()];
+    assert_eq!(at_2_3(text, &f), [4.0 + sin(2.0), 6.0 + sin(3.0)]);
+    let f = [
+        anon("abs", "@(x) abs(x) + 1"),
+        anon("g", "@(x) apply(@abs, x)"),
+        apply.clone(),
+    ];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), [2.0, 3.0]);
+    // a captured handle g = @sin beside a variable sin
+    let f = [alias("g", "sin"), square.clone()];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), sin_x);
+    assert_eq!(
+        at_2_3("@(t,x) g(x) + sin(x)", &f),
+        [4.0 + sin(2.0), 9.0 + sin(3.0)]
+    );
+    let f = [alias("g", "sin"), alias("sin", "cos")];
+    let want = [sin(2.0) + cos(2.0), sin(3.0) + cos(3.0)];
+    assert_eq!(at_2_3("@(t,x) g(x) + sin(x)", &f), want);
+    // two captured handles that name each other's function
+    let f = [alias("sin", "cos"), alias("cos", "sin")];
+    let want = [cos(2.0) + 2.0 * sin(2.0), cos(3.0) + 2.0 * sin(3.0)];
+    assert_eq!(at_2_3("@(t,x) sin(x) + 2*cos(x)", &f), want);
+    // passed on as a value, such a handle is refused, never computed with the variable
+    for variable in [square.clone(), alias("sin", "cos")] {
+        let f = [alias("g", "sin"), variable, apply.clone()];
+        let got = with("@(t,x) apply(g, x)", &f);
+        assert!(got.is_err(), "{}", got.unwrap().ode);
+    }
+}
+
+/// Two handle texts use a name that one of them captured. The others mean the built-in, and the
+/// request does not say which is which.
+#[test]
+fn a_captured_name_that_two_handle_texts_use_is_refused() {
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let cases = [
+        vec![anon("abs", "@(x) x.^2"), anon("g", "@(x) abs(x)")],
+        vec![alias("abs", "twice"), twice, anon("g", "@(x) abs(x)")],
+    ];
+    for f in cases {
+        let got = with("@(t,x) g(x) + abs(x)", &f);
+        let e = match got {
+            Ok(imp) => panic!("imported\n{}", imp.ode),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("`abs`") && e.message.contains("Rename"),
+            "{e}"
+        );
+    }
 }
