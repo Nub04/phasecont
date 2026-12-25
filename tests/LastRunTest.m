@@ -352,6 +352,26 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(arrayfun(@(t) string(testCase.one(st, t).Value), tags), was);
             testCase.verifyEqual(ensembleTexts(st), boxes);
         end
+
+        % ---- a fit that lies outside the window ----
+
+        function aFitOutsideTheWindowSaysSo(testCase)
+            st = testCase.open(testCase.Decay);
+            t = (0.5:0.5:3).';
+            assignin("base", "pcLastFit", [t 100 * exp(-0.5 * t) exp(-2 * t)]);
+            testCase.addTeardown(@() evalin("base", "clear pcLastFit"));
+            f = st.Fitter;
+            f.setData("pcLastFit");
+            f.setFit(["a" "c"]);
+            f.setObserve(["x" "y"]);
+            f.setX0([100 1]);
+            f.run();
+            testCase.verifySubstring(st.Status, "outside the window: press Fit");
+            assignin("base", "pcLastFit", [t exp(-0.5 * t) exp(-2 * t)]);
+            f.setX0([1 1]);
+            f.run();
+            testCase.verifyFalse(contains(st.Status, "outside the window"), st.Status);
+        end
     end
 end
 
