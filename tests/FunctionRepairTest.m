@@ -178,6 +178,28 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-4);
         end
 
+        function everyStartHasTheWarningsOfAFitFromItAlone(testCase)
+            % The runs of the two checks are one call for all starts.
+            two = testCase.model(testCase.Two);
+            product = testCase.model("par a=1, b=1" + newline + "x'=-a*b*x" + newline + ...
+                "init x=1" + newline + "done" + newline);
+            t = (0.1:0.1:3).';
+            jobs = {two, [1; 1], exp(-t), ["a" "c"], {"Rtol", 1e-6, "Atol", 1e-9}, [1.3 1.25; 3.3 3.1], "do not depend on c "
+                product, 1, exp(-0.5 * t), ["a" "b"], {"Dt", 0.01}, [100 90; 0.01 0.006], "a, b apart"};
+            for k = 1:size(jobs, 1)
+                [m, x0, Y, names, method, starts, text] = jobs{k, :};
+                args = [{"Observe", "x"}, method];
+                testCase.quiet("phasecont:fit:notIdentifiable");
+                all = testCase.fitOf(m, x0, [], t, Y, names, args{:}, "Starts", starts);
+                for i = 1:size(starts, 2)
+                    one = testCase.fitOf(m, x0, [], t, Y, names, args{:}, "Starts", starts(:, i));
+                    testCase.verifyEqual(all.Starts(i).Warnings, one.Warnings);
+                    testCase.verifyEqual(all.Starts(i).Estimate, one.Estimate);
+                    testCase.verifySubstring(one.Warnings, text);
+                end
+            end
+        end
+
         % ---- only a combination is fixed ----
 
         function aProductIsNamedWhenTheFactorsDifferInSize(testCase)

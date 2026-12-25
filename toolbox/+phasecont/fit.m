@@ -337,7 +337,10 @@ results = cell(1, K);
 ids = cell(1, K);
 for k = 1:K
     results{k} = resultFields(S{k}, ctx, obsNames, t, nObs);
-    [results{k}.Warnings, ids{k}] = fitWarnings(results{k}, ctx, stepTol);
+end
+[dead, weak] = dataChecks(ctx, results);
+for k = 1:K
+    [results{k}.Warnings, ids{k}] = fitWarnings(results{k}, dead{k}, weak{k}, ctx, stepTol);
 end
 failed = cellfun(@(s) s.stop == "failed", S);
 if ~given
@@ -380,18 +383,18 @@ for k = 1:numel(texts)
 end
 end
 
-function [texts, ids] = fitWarnings(v, ctx, stepTol)
-% What to warn about the result fields V: parameters that the data do not
-% depend on or cannot tell apart, or else a parameter that a stop on the step
-% test left far from where the data point. The last is judged by the undamped
-% Gauss-Newton move from the estimate, the least squares solution of J*d = -f
-% with the columns of J at length 1. At a minimum it is about zero; here the
-% damping, sized by the largest column, kept a step short.
+function [texts, ids] = fitWarnings(v, dead, weak, ctx, stepTol)
+% What to warn about the result fields V: the parameters DEAD that the data
+% do not depend on and WEAK that they cannot tell apart, or else a parameter
+% that a stop on the step test left far from where the data point. The last
+% is judged by the undamped Gauss-Newton move from the estimate, the least
+% squares solution of J*d = -f with the columns of J at length 1. At a
+% minimum it is about zero; here the damping, sized by the largest column,
+% kept a step short.
 largeMove = 0.01;   % of abs(q) + StepTol
 texts = strings(0, 1);
 ids = strings(0, 1);
 J = v.Jacobian;
-dead = deadParameters(ctx, v);
 if any(dead)
     one = ["estimate is" "it"];
     if nnz(dead) > 1
@@ -399,14 +402,6 @@ if any(dead)
     end
     texts = "The data do not depend on " + strjoin(v.Fit(dead), ", ") + " here, so the " ...
         + one(1) + " arbitrary. Leave " + one(2) + " out of Fit and fit again.";
-end
-% A column that is only noise takes no part in the test of the others.
-weak = false(size(dead));
-if ~isempty(J)
-    [weak(~dead), ratio] = phasecont.internal.weakParameters(J(:, ~dead));
-    if ~any(weak)
-        weak = weakAtOwnSize(ctx, v, ~dead, ratio);
-    end
 end
 if any(weak)
     texts(end+1, 1) = "The data cannot tell " + strjoin(v.Fit(weak), ", ") + " apart here: only a " ...
@@ -439,7 +434,15 @@ if any(late)
 end
 end
 
-function dead = deadParameters(ctx, v)
+function [dead, weak] = dataChecks(ctx, results)
+% The parameters of every start that the data do not depend on, and those
+% they cannot tell apart. The runs that the two checks need are one ensemble
+% call each for all starts, so that many starts cost little more than one.
+dead = deadParameters(ctx, results);
+weak = sameEffect(ctx, results, dead);
+end
+
+function dead = deadParameters(ctx, results)
 % Parameters without effect on the data. With Dt their column is exactly zero,
 % which is an error. With Rtol and Atol it can be solver noise, since a change
 % of any parameter changes the steps. A parameter with a small column is moved
@@ -451,58 +454,103 @@ move = 0.01;      % of max(abs(q), FdScale)
 steps = 4000;     % of Runge-Kutta 4 from T0 to the last time
 margin = 100;     % times the tolerances, between the two curves
 nf = numel(ctx.fitNames);
-dead = false(nf, 1);
-if v.Stop == "failed" || isempty(v.Jacobian) || any(strcmp(ctx.method(1:2:end), 'Dt'))
+K = numel(results);
+dead = repmat({false(nf, 1)}, 1, K);
+if any(strcmp(ctx.method(1:2:end), 'Dt'))
     return
 end
-sizes = max(abs(v.Estimate), ctx.fdScale);
-low = find(vecnorm(v.Jacobian).' .* sizes <= small * norm(v.Fitted(:)));
-if isempty(low)
-    return
+low = cell(1, K);
+blocks = cell(1, K);
+for k = 1:K
+    v = results{k};
+    if v.Stop == "failed" || isempty(v.Jacobian)
+        continue
+    end
+    sizes = max(abs(v.Estimate), ctx.fdScale);
+    low{k} = find(vecnorm(v.Jacobian).' .* sizes <= small * norm(v.Fitted(:)));
+    if isempty(low{k})
+        continue
+    end
+    blocks{k} = repmat(v.P, 1, numel(low{k}) + 1);
+    for i = 1:numel(low{k})
+        j = low{k}(i);
+        blocks{k}(ctx.fitIdx(j), i + 1) = v.Estimate(j) + move * sizes(j);
+    end
 end
-pm = repmat(v.P, 1, numel(low) + 1);
-for i = 1:numel(low)
-    j = low(i);
-    pm(ctx.fitIdx(j), i + 1) = v.Estimate(j) + move * sizes(j);
+pm = [blocks{:}];
+if isempty(pm)
+    return
 end
 res = phasecont.ensemble(ctx.m, repmat(ctx.x0, 1, size(pm, 2)), pm, ctx.tspan, ...
     "Backend", "cpu", "Precision", "double", ...
     "Dt", (ctx.tspan(end) - ctx.tspan(1)) / steps);
-if res.Status(1) ~= "ok"
-    return
-end
-base = observed(res, 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx));
 tol = cell2struct(ctx.method(2:2:end), ctx.method(1:2:end), 2);
-if ~all(max(abs(base - v.Fitted), [], 1) ...
-        <= margin * (double(tol.Rtol) * max(abs(v.Fitted), [], 1) + double(tol.Atol)))
-    return
-end
-for i = 1:numel(low)
-    dead(low(i)) = res.Status(i + 1) == "ok" ...
-        && isequal(observed(res, i + 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx)), base);
+nObs = numel(ctx.obsIdx);
+at = 0;           % members of the starts before this one
+for k = find(~cellfun(@isempty, blocks))
+    offset = at;
+    at = at + size(blocks{k}, 2);
+    if res.Status(offset + 1) ~= "ok"
+        continue
+    end
+    base = observed(res, offset + 1, ctx.obsIdx, ctx.nTimes, nObs);
+    fitted = results{k}.Fitted;
+    if ~all(max(abs(base - fitted), [], 1) ...
+            <= margin * (double(tol.Rtol) * max(abs(fitted), [], 1) + double(tol.Atol)))
+        continue
+    end
+    for i = 1:numel(low{k})
+        dead{k}(low{k}(i)) = res.Status(offset + i + 1) == "ok" ...
+            && isequal(observed(res, offset + i + 1, ctx.obsIdx, ctx.nTimes, nObs), base);
+    end
 end
 end
 
-function weak = weakAtOwnSize(ctx, v, used, ratio)
-% The test of weakParameters with a step of each parameter's own size. The step
-% of the fit is FdStep*max(abs(q), FdScale): for a parameter far below FdScale
-% it is long, and the curve in that column hides that two columns are one.
-% USED marks the parameters to test, RATIO is the ratio of the fit's columns.
+function weak = sameEffect(ctx, results, dead)
+% The test of weakParameters for every start, without the dead columns, which
+% are only noise. The step of the fit is FdStep*max(abs(q), FdScale): for a
+% parameter far below FdScale it is long, and the curve in that column hides
+% that two columns are one. There the columns are taken once more with a step
+% of each parameter's own size.
 margin = 100;     % times FdStep*FdScale/abs(q), the error that the step can give
-weak = false(size(used));
-q = v.Estimate;
-long = used & abs(q) < ctx.fdScale & q + ctx.fdStep * abs(q) ~= q;
-if v.Stop == "failed" || nnz(used) < 2 || ~any(long) ...
-        || ~(ratio < margin * ctx.fdStep * max(ctx.fdScale(long) ./ abs(q(long))))
+K = numel(results);
+nf = numel(ctx.fitNames);
+weak = repmat({false(nf, 1)}, 1, K);
+again = false(1, K);
+blocks = cell(1, K);
+etas = cell(1, K);
+for k = 1:K
+    v = results{k};
+    used = ~dead{k};
+    if isempty(v.Jacobian)
+        continue
+    end
+    [weak{k}(used), ratio] = phasecont.internal.weakParameters(v.Jacobian(:, used));
+    q = v.Estimate;
+    long = used & abs(q) < ctx.fdScale & q + ctx.fdStep * abs(q) ~= q;
+    if any(weak{k}) || v.Stop == "failed" || nnz(used) < 2 || ~any(long) ...
+            || ~(ratio < margin * ctx.fdStep * max(ctx.fdScale(long) ./ abs(q(long))))
+        continue
+    end
+    own = ctx;
+    own.fdScale(long) = abs(q(long));
+    [blocks{k}, etas{k}] = perturb(own, q);
+    again(k) = true;
+end
+if ~any(again)
     return
 end
-ctx.fdScale(long) = abs(q(long));
-[pm, eta] = perturb(ctx, q);
+pm = [blocks{again}];
 res = phasecont.ensemble(ctx.m, repmat(ctx.x0, 1, size(pm, 2)), pm, ctx.tspan, ...
     "Backend", "cpu", "Precision", "double", ctx.method{:});
-ev = unpack(ctx, res, 0, eta);
-if ev.ok0 && all(ev.okJ)
-    weak(used) = phasecont.internal.weakParameters(ev.J(:, used));
+at = 0;           % members of the starts before this one
+for k = find(again)
+    ev = unpack(ctx, res, at, etas{k});
+    at = at + nf + 1;
+    used = ~dead{k};
+    if ev.ok0 && all(ev.okJ)
+        weak{k}(used) = phasecont.internal.weakParameters(ev.J(:, used));
+    end
 end
 end
 
