@@ -398,6 +398,60 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(contains(out, "Pass "), out);
             testCase.verifySubstring(out, "Lyapunov = true under More");
         end
+
+        % ---- states of large size ----
+
+        function theDiagramButtonCrossesTheRangeOfALargeModel(testCase)
+            st = testCase.open(testCase.Sir);
+            r = st.Runner;
+            pt = phasecont.equilibrium(st.Model, [6e6; 666666]);
+            r.follow(pt, "beta", [0.15 0.5]);
+            testCase.assertTrue(r.waitRun(120));
+            alpha = cellfun(@(b) [min(b.Alpha) max(b.Alpha)], r.Branches(:), UniformOutput = false);
+            alpha = cell2mat(alpha);
+            testCase.verifyNumElements(r.Branches, 2, st.Status);
+            testCase.verifyEqual(min(alpha(:, 1)), 0.15, st.Status, AbsTol = 1e-6);
+            testCase.verifyEqual(max(alpha(:, 2)), 0.5, st.Status, AbsTol = 1e-6);
+            testCase.verifySubstring(st.Status, "Hmax = ");
+            testCase.verifySubstring(st.scriptText(), "Hmax = ");
+        end
+
+        function aRunOfALargeModelNamesTheHmaxToType(testCase)
+            st = testCase.open(testCase.Sir);
+            r = st.Runner;
+            pt = phasecont.equilibrium(st.Model, [6e6; 666666]);
+            r.setSeed(pt);
+            r.setFree("beta");
+            r.setBounds([0.15 0.5]);
+            testCase.runIt(st);
+            said = regexp(st.Status, "Hmax = [0-9.e+]+", "match", "once");
+            testCase.assertNotEqual(string(said), "", st.Status);
+            testCase.verifyEqual(r.Branches{1}.Stop, "MaxSteps");
+            r.setMore(said);
+            testCase.runIt(st);
+            testCase.verifyEqual(r.Branches{2}.Stop, "Bounds", st.Status);
+            % An Hmax that the user gave is not replaced and not advised.
+            r.setMore("Hmax = 0.1");
+            testCase.runIt(st);
+            testCase.verifyFalse(contains(st.Status, "type Hmax"), st.Status);
+        end
+
+        function aModelOfSizeOneKeepsItsRun(testCase)
+            st = testCase.open(testCase.Cross);
+            r = st.Runner;
+            pt = phasecont.equilibrium(st.Model, [0; 0]);
+            r.follow(pt, "m", [-1 1]);
+            testCase.assertTrue(r.waitRun(90));
+            testCase.verifyFalse(any(cellfun(@(c) ischar(c) && strcmpi(c, "Hmax"), r.LastCall)));
+            testCase.verifyFalse(contains(st.Status, "Hmax"), st.Status);
+            % A run that a small Steps cut short gets no advice on Hmax when
+            % Hmax would not be larger than the steps it took.
+            r.setState([0 0]);
+            r.setBounds([-1 1]);
+            r.setSteps(3);
+            testCase.runIt(st);
+            testCase.verifyFalse(contains(st.Status, "Hmax"), st.Status);
+        end
     end
 end
 

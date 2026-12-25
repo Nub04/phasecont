@@ -272,6 +272,8 @@ classdef RunPanel < handle
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
+        % The largest step of continuation when More names no Hmax.
+        DefaultHmax = 0.1
     end
 
     methods
@@ -647,8 +649,9 @@ classdef RunPanel < handle
             % the cancel and end the run, and its status must come last.
             obj.Queue = [];
             if ~isempty(obj.Pressing)
-                % A cancelled press replaces nothing.
+                % A cancelled press replaces nothing and runs nothing again.
                 obj.Pressing.Old = zeros(1, 0);
+                obj.Pressing.Stopped = true;
             end
             run = obj.Current;
             obj.setStatus("Cancelling the run.");
@@ -1114,7 +1117,8 @@ classdef RunPanel < handle
                 old = obj.LastPress.Runs;
             end
             obj.Pressing = struct("Free", name, "Runs", zeros(1, 0), "Old", old, ...
-                "Default", strtrim(string(obj.Ui.Steps.Value)) == "", "Halves", uint8(0));
+                "Default", strtrim(string(obj.Ui.Steps.Value)) == "", "Halves", uint8(0), ...
+                "Held", [], "Stopped", false);
             try
                 obj.startWith(1, bounds);
             catch err
@@ -2292,18 +2296,25 @@ classdef RunPanel < handle
             delete(run);
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
-            obj.RunCount = obj.RunCount + 1;
-            for k = 1:numel(br)
-                obj.Branches{end+1} = br(k);
-                obj.BranchCalls{end+1} = call;
-                obj.BranchRuns(end+1) = obj.RunCount;
-            end
-            if ~isempty(br)
-                obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
-                if ~isempty(obj.Pressing)
-                    obj.Pressing.Runs(end+1) = obj.RunCount;
+            again = "";
+            if ~isempty(obj.Pressing)
+                held = obj.Pressing.Held;
+                if ~isempty(held)
+                    % A half of Diagram that ran again: the longer branch
+                    % of the two is the one that stays.
+                    obj.Pressing.Held = [];
+                    if isempty(br) || reachOf(br) <= reachOf(held.Br)
+                        br = held.Br;
+                        call = held.Call;
+                    else
+                        again = sprintf("Run again with Hmax = %.2g, as the first try " ...
+                            + "stayed near its start.", held.Hmax);
+                    end
+                elseif state ~= "cancelled" && ~obj.Pressing.Stopped && obj.runAgain(br, call)
+                    return
                 end
             end
+            obj.keepRun(br, call);
             obj.PickedBranch = 0;
             % The two halves of one press of the button Diagram: the first
             % has the other direction still queued.
@@ -2333,6 +2344,7 @@ classdef RunPanel < handle
             if ~isempty(press)
                 said = obj.halfToSay(said, br, call, press.Halves, first);
             end
+            said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
             obj.Earlier = "";
@@ -2348,14 +2360,94 @@ classdef RunPanel < handle
             end
         end
 
-        function startWith(obj, direction, bounds)
+        function keepRun(obj, br, call)
+            % The branches BR of one run, made by CALL, go into the diagram.
+            obj.RunCount = obj.RunCount + 1;
+            for k = 1:numel(br)
+                obj.Branches{end+1} = br(k);
+                obj.BranchCalls{end+1} = call;
+                obj.BranchRuns(end+1) = obj.RunCount;
+            end
+            if ~isempty(br)
+                obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
+                if ~isempty(obj.Pressing)
+                    obj.Pressing.Runs(end+1) = obj.RunCount;
+                end
+            end
+        end
+
+        function h = longerStep(obj, br, call)
+            % The Hmax with which a run that used up its steps would cross
+            % the rest of From to To in 500 steps, two digits; else 0. It is
+            % given for one branch that covered less than a tenth of the way
+            % from its start to the bound ahead, with no Hmax of the user,
+            % and only when it is larger than the steps the run was taking
+            % and than the default Hmax. The slope of the free parameter
+            % along the branch comes from its last steps.
+            h = 0;
+            names = lower(string(call(3:2:end)));
+            at = find(names == "bounds", 1);
+            if ~isscalar(br) || br.Stop ~= "MaxSteps" || isempty(at) ...
+                    || any(startsWith("hmax", names)) || size(br.Alpha, 1) < 2
+                return
+            end
+            bounds = call{2 * at + 2};
+            % A curve has From and To on its second free parameter.
+            a = br.Alpha(:, end);
+            n = numel(a);
+            k = min(10, n - 1);
+            way = sign(a(n) - a(n - k));
+            if way == 0
+                return
+            end
+            to = bounds(1 + (way > 0));
+            asked = way * (to - a(1));
+            if asked <= 0 || way * (a(n) - a(1)) >= asked / 10
+                return
+            end
+            steps = br.StepSize(n - k + 1:n);
+            slope = sum(abs(diff(a(n - k:n)))) / sum(steps);
+            v = round(way * (to - a(n)) / slope / 500, 2, "significant");
+            if isfinite(v) && v > max([steps; obj.DefaultHmax])
+                h = v;
+            end
+        end
+
+        function tf = runAgain(obj, br, call)
+            % A half of Diagram that covered little of its range runs once
+            % more with the larger step, in place of BR. TF is true when
+            % that run started; BR waits in Pressing.Held until it ends.
+            tf = false;
+            h = obj.longerStep(br, call);
+            if h == 0
+                return
+            end
+            names = lower(string(call(3:2:end)));
+            direction = call{2 * find(names == "direction", 1) + 2};
+            bounds = call{2 * find(names == "bounds", 1) + 2};
+            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h);
+            obj.Busy = false;
+            obj.Studio.setBusy(false);
+            try
+                obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                tf = true;
+            catch
+                % It could not start: the short branch stays.
+                obj.Pressing.Held = [];
+            end
+        end
+
+        function startWith(obj, direction, bounds, more)
             % One run of the button Diagram. Its direction, bounds and, with
-            % Steps empty, DiagramSteps are in the boxes, and More is empty,
-            % only while start reads them.
+            % Steps empty, DiagramSteps are in the boxes, and More holds
+            % only MORE, only while start reads them.
+            if nargin < 4
+                more = "";
+            end
             boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps, obj.Ui.More};
             kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
-            obj.setMore("");
+            obj.setMore(more);
             obj.setDirection(direction);
             obj.setBounds(bounds);
             if strtrim(string(obj.Ui.Steps.Value)) == ""
@@ -2379,6 +2471,16 @@ classdef RunPanel < handle
             obj.Queue = [];
             obj.Earlier = "";
             obj.Took = "";
+            if ~isempty(obj.Pressing) && ~isempty(obj.Pressing.Held) ...
+                    && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                % The second try failed: the short branch stays.
+                held = obj.Pressing.Held;
+                obj.Pressing.Held = [];
+                obj.keepRun(held.Br, held.Call);
+                obj.Studio.diagramChanged();
+                obj.refreshViews();
+                obj.drawAll();
+            end
             if ~isempty(obj.Pressing)
                 % The branches that stand stay; the next press replaces them.
                 obj.LastPress = struct("Free", obj.Pressing.Free, ...
@@ -2451,6 +2553,11 @@ classdef RunPanel < handle
                         if ~isempty(obj.Queue) || obj.Earlier ~= ""
                             hint = "raise Steps and press Diagram again";
                         end
+                    end
+                    h = obj.longerStep(br(k), call);
+                    if h > 0 && isempty(obj.Queue) && obj.Earlier == ""
+                        hint = sprintf("its steps are small beside the states of this " ...
+                            + "model: type Hmax = %.2g under More and click Start", h);
                     end
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
                         countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
@@ -3686,6 +3793,15 @@ function text = article(type)
 text = "A";
 if any(type == ["H" "LP" "LPC" "NS"])
     text = "An";
+end
+end
+
+function d = reachOf(br)
+% How far the free parameter of BR gets from its start; -Inf for no branch.
+d = -Inf;
+if ~isempty(br)
+    a = br(1).Alpha(:, end);
+    d = max(abs(a - a(1)));
 end
 end
 
