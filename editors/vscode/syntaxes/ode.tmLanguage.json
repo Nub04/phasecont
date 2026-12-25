@@ -170,8 +170,8 @@
       "captures": { "1": { "name": "keyword.control.declaration.ode" } }
     },
     "word-statement": {
-      "comment": "These keywords need the full word.",
-      "match": "(?i)^[ \\t]*(number|set|options|only|special|solv|export|volt|hom_bcs)(?=[ \\t]|$)(?![ \\t]*=)",
+      "comment": "These keywords need the full word, except solv, which is read from its first two letters.",
+      "match": "(?i)^[ \\t]*(number|set|options|only|special|so[A-Za-z0-9_.]*|export|volt|hom_bcs)(?=[ \\t]|$)(?![ \\t]*=)",
       "captures": { "1": { "name": "keyword.control.declaration.ode" } }
     },
     "ode-left-side": {
