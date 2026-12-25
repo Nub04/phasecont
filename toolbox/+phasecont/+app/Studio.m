@@ -1254,7 +1254,7 @@ classdef Studio < handle
         function note = planeChanged(app, kind)
             % NOTE = planeChanged(app, KIND) tells the Ensemble, Fit and Run
             % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
-            % axis), "slice", "T" (the length of the runs: the marks do not
+            % axis), "slice", "values" (T or a start value: the marks do not
             % depend on it, so the panels only bring their boxes up to
             % date), "params" (a parameter value), "drag" (the
             % parameter value of a step of a slider drag) or "clear". The

@@ -333,13 +333,13 @@ classdef EnsemblePanel < handle
             % the marks and the table follow them), "coordinates" (the plane
             % takes another coordinate system: the marks are drawn in it,
             % `phasecont.app.PhasePlane.toDisplay`), "slice" (the plotted
-            % coordinates did not move: redraw only), "T" (the T box
-            % follows, the marks stay), "params" (the marks
-            % were computed with the old values: drop them) or "clear" (the
-            % items were cleared: drop the marks). NOTE is a sentence for the
-            % status line, or "" when nothing visible changed. A running
-            % ensemble is not touched: its marks are drawn when it ends, in
-            % the plane as it is then.
+            % coordinates did not move: redraw only), "values" (T or a
+            % start value: the T box follows, the marks stay), "params"
+            % (the marks were computed with the old values: drop them) or
+            % "clear" (the items were cleared: drop the marks). NOTE is a
+            % sentence for the status line, or "" when nothing visible
+            % changed. A running ensemble is not touched: its marks are drawn
+            % when it ends, in the plane as it is then.
             note = "";
             if obj.Busy
                 return

@@ -129,7 +129,11 @@ classdef SliderStrip < handle
                 return
             end
             if ~isequal(obj.Model, obj.Plane.Model)
+                several = numel(obj.Codes) > 1;
                 obj.reset();
+                if several
+                    obj.fitHeight();
+                end
                 return
             end
             for k = 1:numel(obj.Codes)
@@ -143,14 +147,23 @@ classdef SliderStrip < handle
             end
         end
 
-        function s = openedRows(obj)
-            % The rows that a window opened with the values of now starts
-            % with, as rows() gives them: one row on the first target, over
-            % the range of its value. A session file keeps the rows only
-            % when they differ from these.
-            code = obj.targets();
-            code = code(1);
-            s = struct("Codes", code, "Ranges", obj.rangeFor(code, obj.valueOf(code)));
+        function s = openedRows(obj, first)
+            % The rows of a window that opens the model with the values of
+            % now, as rows() gives them: one row on the first target, over
+            % the range of the model's own value, wider when the value of
+            % now lies outside it. FIRST is the initial value of the first
+            % state, for a model without parameters.
+            codes = obj.targets();
+            v = first;
+            if startsWith(codes(1), "p:")
+                v = obj.Model.ParameterValues(1);
+            end
+            r = obj.rangeFor(codes(1), v);
+            held = obj.valueOf(codes(1));
+            if isfinite(held)
+                r = [min(r(1), held), max(r(2), held)];
+            end
+            s = struct("Codes", codes(1), "Ranges", r);
         end
 
         function reopen(obj)
@@ -399,6 +412,11 @@ classdef SliderStrip < handle
 
         function resize(obj)
             obj.build();
+            obj.fitHeight();
+        end
+
+        function fitHeight(obj)
+            % The strip row of the plane is as high as the rows.
             g = obj.Plane.stripGrid();
             n = numel(obj.Codes);
             g.RowHeight{obj.Grid.Layout.Row} = n * obj.RowHeight + (n - 1) * obj.RowSpacing;

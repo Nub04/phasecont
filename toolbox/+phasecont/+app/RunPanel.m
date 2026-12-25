@@ -76,7 +76,8 @@ classdef RunPanel < handle
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
     %   Only a plain left click picks: a drag or a right click does
-    %   nothing, a double click picks once, and a click on a label is a
+    %   nothing, a double click picks once and draws the whole diagram again
+    %   after a zoom, and a click on a label is a
     %   click on its point.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
@@ -3270,9 +3271,13 @@ classdef RunPanel < handle
 
         function onAxesClick(obj, ev)
             % A plain left press; releaseDiagram decides whether it was a
-            % click. A right, middle or double click does nothing.
+            % click. A right or middle click does nothing, and a double click
+            % draws the whole diagram again after a zoom.
             fig = ancestor(obj.Ui.Axes, "figure");
             if string(fig.SelectionType) ~= "normal"
+                if string(fig.SelectionType) == "open" && ~obj.Busy
+                    obj.drawAll();
+                end
                 return
             end
             if isprop(ev, "IntersectionPoint") || isfield(ev, "IntersectionPoint")
