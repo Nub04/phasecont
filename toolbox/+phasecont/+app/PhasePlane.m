@@ -6239,7 +6239,21 @@ classdef PhasePlane < handle
                     + missingMessage(app.Model.Variables(missing)));
                 return
             end
-            app.rerunInitial();
+            if app.Model.IsDelay
+                app.setStatus(sprintf("Start value %s = %.6g. ", name, value) ...
+                    + "A delay model: start runs in the Run tab.");
+                return
+            end
+            try
+                app.rerunInitial();
+            catch err
+                % A map with no N has no run to make; the words of a click.
+                if err.identifier ~= "phasecont:app:missingTime" || ~app.Model.IsMap
+                    rethrow(err);
+                end
+                app.setStatus(sprintf("Start value %s = %.6g. ", name, value) ...
+                    + "Enter the number of iterates N first.");
+            end
         end
 
         function dragT(app, value, release)

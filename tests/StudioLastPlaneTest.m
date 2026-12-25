@@ -209,6 +209,21 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "value for z");
         end
 
+        function theStartSliderOfAMapWithoutNAsksForN(testCase)
+            [st, p] = testCase.open(testCase.Logistic);
+            testCase.enter(st, "pc-slider-target-1", 's:x');
+            testCase.enter(st, "pc-slider-value-1", 0.7);
+            testCase.verifyEqual(p.Status, "Start value x = 0.7. Enter the number of iterates N first.");
+        end
+
+        function theStartSliderOfADelayModelPointsToTheRunTab(testCase)
+            [st, p] = testCase.open("par a=1" + newline + "x'=-a*delay(x,1)" + newline ...
+                + "init x=1" + newline + "done" + newline);
+            testCase.enter(st, "pc-slider-target-1", 's:x');
+            testCase.enter(st, "pc-slider-value-1", 0.7);
+            testCase.verifyEqual(p.Status, "Start value x = 0.7. A delay model: start runs in the Run tab.");
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;
