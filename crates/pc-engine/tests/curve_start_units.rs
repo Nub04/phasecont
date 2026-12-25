@@ -364,3 +364,31 @@ fn a_start_in_units_far_from_one_is_right_or_names_the_units() {
         assert!(br.warnings.is_empty(), "{name}: {:?}", br.warnings);
     }
 }
+
+/// A state that is zero up to rounding, as at an equilibrium in the origin, has no size of its
+/// own: it gives no warning about units on a curve that is right. The start of this model is
+/// one that only the second rank test takes, because of its large nonlinear terms.
+#[test]
+fn states_that_are_zero_to_rounding_give_no_warning_about_units() {
+    let src = "par b1=0, b2=-0.5, k=1e7\np1=4*z1+3*z2\np2=z1+z2\nq=p2-k*p1^2\nr2=p1^2+q^2\n\
+               g1=b1*p1-q+b2*p1*r2+p1*r2^2\ng2=p1+b1*q+b2*q*r2+q*r2^2+2*k*p1*g1\n\
+               z1'=g1-3*g2\nz2'=-g1+4*g2\ndone\n";
+    let setup = CurveSetup::new([1, 0], vec![0.0, -0.52, 1e7], vec![0.0, 0.0]);
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 60,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 61, "{:?}", br.stop);
+    for p in &br.points {
+        assert!(p.u[0].abs() < 1e-12 && p.u[1].abs() < 1e-12, "{:?}", p.u);
+        assert!((p.u[3] - 1.0).abs() < 1e-8, "{:?}", p.u);
+    }
+    assert!(
+        br.warnings.iter().all(|w| !w.contains("units")),
+        "{:?}",
+        br.warnings
+    );
+}

@@ -332,7 +332,18 @@ pub(crate) fn warn_coarse_units(
         let Ok(Some(a)) = at else {
             continue;
         };
-        let rows = row_sizes(&jac, &x, n, rate(&x), bordered_size(&x, &a));
+        // A value that is zero up to the rounding of the largest unknown, as a state at an
+        // equilibrium in the origin, has no size of its own and counts as 0 does.
+        let big = x.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
+        let zeroed = |&v: &f64| {
+            if v.abs() <= f64::EPSILON * big {
+                0.0
+            } else {
+                v
+            }
+        };
+        let sizes: Vec<f64> = x.iter().map(zeroed).collect();
+        let rows = row_sizes(&jac, &sizes, n, rate(&x), bordered_size(&x, &a));
         for (f, row) in f.iter().zip(&rows) {
             worst = worst.max(f.abs() / row);
         }
