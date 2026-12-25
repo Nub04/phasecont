@@ -104,3 +104,27 @@ fn an_lpc_on_a_vertical_branch_says_that_it_is_vertical() {
         b.warnings
     );
 }
+
+/// The fold of the Bautin form r' = r (mu + r^2 - r^4) at mu = -1/4, with mu = 1e8 p. In this
+/// unit the parameter moves by 2.5e-9 up to the fold. The multiplier leaves 1 on the way,
+/// which it does not on a family of closed orbits, so the branch is not vertical there.
+#[test]
+fn a_fold_in_a_parameter_of_a_small_unit_is_not_called_vertical() {
+    let src = "par p=0\nmu=100000000*p\nr2=x*x+y*y\ng=mu+r2-r2*r2\nx'=x*g-y\ny'=y*g+x\ndone\n";
+    let start = HopfStart {
+        free: 0,
+        params: vec![0.0],
+        u0: vec![0.0, 0.0],
+        ntst: 40,
+        ncol: 4,
+    };
+    let b = run(src, start, (-6e-8, 1e-8), 0.2, 60);
+    let folds: Vec<_> = b.specials.iter().filter(|s| s.label == "LPC").collect();
+    assert_eq!(folds.len(), 1, "{:?}", b.warnings);
+    assert!((folds[0].point.alpha + 2.5e-9).abs() < 1e-11);
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("vertical")),
+        "{:?}",
+        b.warnings
+    );
+}

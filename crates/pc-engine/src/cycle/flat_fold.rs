@@ -238,20 +238,27 @@ pub(crate) fn vertical_warning(branch: &mut Branch, tol_x: f64) {
 }
 
 /// Warns on each LPC point up to which the parameter has not moved from its value at the
-/// start of the branch. So it is on a vertical branch, as of a centre family, where a coarse
-/// mesh makes such points. The point stays: a fold less deep than this cannot be told apart.
+/// start of the branch, while every point had a multiplier besides the trivial one within
+/// `PLANAR_TOL` of 1, as on a centre family. There a coarse mesh makes such points. The point
+/// stays: a fold less deep than this cannot be told apart. On the way to a fold of isolated
+/// cycles the multiplier leaves 1, in whatever units the parameter is.
 pub(super) fn vertical_fold_warnings(branch: &mut Branch, tol_x: f64) {
     let Some(start) = branch.points.first().map(|p| p.alpha) else {
         return;
     };
     let within = 1e3 * tol_x * (1.0 + start.abs());
+    let neutral = |p: &Point| {
+        let near = |m: &(f64, f64)| (m.0 - 1.0).hypot(m.1) <= PLANAR_TOL;
+        nontrivial(&p.eigenvalues).iter().any(near)
+    };
     for fold in branch.specials.iter().filter(|s| s.label == "LPC") {
-        let moved = branch.points[..fold.index.min(branch.points.len())]
+        let before = &branch.points[..fold.index.min(branch.points.len())];
+        let moved = before
             .iter()
             .fold((fold.point.alpha - start).abs(), |m, p| {
                 m.max((p.alpha - start).abs())
             });
-        if moved <= within {
+        if moved <= within && before.iter().all(neutral) && neutral(&fold.point) {
             branch.warnings.push(format!(
                 "LPC point at alpha = {}: the parameter has moved by at most {moved:.1e} from \
                  the start of the branch up to here, so the branch is vertical to that \
