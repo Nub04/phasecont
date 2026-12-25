@@ -217,6 +217,28 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "m.ode is not a session file.");
         end
 
+        function bothOpenButtonsSayThatAModelFileIsNotASession(testCase)
+            st = testCase.open(testCase.Hopf);
+            f = testCase.write("m.ode", "x'=-x" + newline + "done" + newline);
+            % No dialog comes up: a uigetfile of this test names the file.
+            [folder, name, ext] = fileparts(f);
+            stand = testCase.write("uigetfile.m", ...
+                "function [f, d] = uigetfile(varargin)" + newline ...
+                + "f = '" + name + ext + "';" + newline ...
+                + "d = ['" + folder + "' filesep];" + newline + "end" + newline);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fileparts(stand)));
+            % The Open button of the LaTeX tab opens a .tex file, so it is not meant.
+            buttons = [findall(st.Figure, "Tag", "pc-tool-open"); ...
+                findall(st.Figure, "-isa", "matlab.ui.control.Button", "Tooltip", "Open session")];
+            testCase.assertNumElements(buttons, 2, "one in the top bar, one in the settings");
+            for b = reshape(buttons, 1, [])
+                st.setStatus("");
+                b.ButtonPushedFcn(b, struct());
+                testCase.verifySubstring(st.Status, "m.ode is not a session file.", b.Tooltip);
+            end
+            testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+        end
+
         function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)
             st = testCase.open(testCase.Line2);
             r = st.Runner;

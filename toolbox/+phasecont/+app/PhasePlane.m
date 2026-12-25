@@ -7619,13 +7619,10 @@ classdef PhasePlane < handle
         end
 
         function openAsked(app, file)
-            % Opens FILE after the Studio asked about branches that are not
-            % in a saved session.
-            ok = app.Studio.mayDiscard("The diagram has branches that are not " ...
-                + "in a saved session. Open the file and discard them?");
-            if ok && isvalid(app)
-                app.openSession(file);
-            end
+            % Opens FILE as the Open button of the window does: it asks
+            % about branches that are not in a saved session, and says so
+            % when FILE is not a session.
+            app.Studio.openAsked(file);
         end
     end
 
