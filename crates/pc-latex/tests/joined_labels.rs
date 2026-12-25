@@ -108,3 +108,18 @@ fn the_same_place_goes_with_the_range_of_the_figure() {
     ]));
     assert_eq!(starting(&tex, "\\node").len(), 2, "{tex}");
 }
+
+#[test]
+fn a_blanked_label_leaves_no_comma() {
+    for labels in [["", "GH"], ["GH", ""]] {
+        let tex = figure(json!([
+            {"label": labels[0], "x": 0.5, "y": 0.5},
+            {"label": labels[1], "x": 0.5, "y": 0.5}
+        ]));
+        assert_eq!(
+            starting(&tex, "\\node"),
+            ["\\node[above right] at (axis cs:0.5,0.5) {GH};"],
+            "{tex}"
+        );
+    }
+}

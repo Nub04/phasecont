@@ -70,7 +70,8 @@ fn joined_labels(
             .find(|f| (f.0 - x).abs() <= dx && (f.1 - y).abs() <= dy);
         match near {
             Some(f) => {
-                if !f.3.contains(&m.label.as_str()) {
+                // A label that was blanked leaves no comma behind.
+                if !m.label.is_empty() && !f.3.contains(&m.label.as_str()) {
                     f.3.push(&m.label);
                 }
             }
@@ -79,7 +80,11 @@ fn joined_labels(
     }
     let mut out = vec![None; marks.len()];
     for (_, _, i, names) in firsts {
-        let names: Vec<String> = names.into_iter().map(label).collect();
+        let names: Vec<String> = names
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .map(label)
+            .collect();
         out[i] = Some(names.join(", "));
     }
     out
