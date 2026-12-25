@@ -550,10 +550,12 @@ classdef Studio < handle
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
                 - gap - column - side - 24 >= app.MinAxesWidth);
             if beside && live && isvalid(app.Plane.Model) ...
-                    && numel(app.Plane.Model.Variables) > 2
+                    && numel(app.Plane.Model.Variables) > 2 ...
+                    && app.Plane.Model.Autonomous && ~app.Plane.Model.IsDelay
                 % With three variables or more a cell of the Type column of
                 % the Points list holds more than the type: the column takes
-                % up to 420 pixels while the plane keeps 600.
+                % up to 420 pixels while the plane keeps 600. A model that
+                % uses t and a delay model have no list there.
                 column = max(column, min(420, ...
                     w - left - right - 2 * gap - gap - side * open - 600));
             end

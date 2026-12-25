@@ -218,6 +218,12 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(pointsColumn(two, [1400 800]), 240);
         end
 
+        function aModelWithoutAPointsListKeepsTheNarrowColumn(testCase)
+            % A model that uses t has no search: the list stays empty.
+            st = testCase.open("x'=y" + newline + "y'=z" + newline + "z'=-x+cos(t)" + newline + "done" + newline);
+            testCase.verifyEqual(pointsColumn(st, [1400 800]), 240);
+        end
+
         function aModelOpenedLaterGetsItsColumnAtOnce(testCase)
             st = testCase.open(testCase.Line2);
             testCase.verifyEqual(pointsColumn(st, [1400 800]), 240);
