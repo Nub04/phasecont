@@ -1179,10 +1179,10 @@ impl<P: Problem> Problem for Scaled<P> {
 
     fn refine_eigenvalues(
         &mut self,
-        x: &[f64],
+        _x: &[f64],
         eigs: &mut [(f64, f64)],
     ) -> Result<(), EngineError> {
-        self.load(x);
+        // The same x as in `state_jacobian`, so `xp` holds it: no second scaling.
         self.inner.refine_eigenvalues(&self.xp, eigs)
     }
 
