@@ -5087,7 +5087,11 @@ classdef PhasePlane < handle
             ui.Save.Visible = "off";
             left.RowHeight([3 10]) = {0};
             open = findobj(app.Studio.Figure, "Tag", "pc-tool-open");
-            if open.Enable == "on"
+            if app.OwnsStudio
+                buttons.ColumnWidth = {0, 0, "1x"};
+                open.Visible = "off";
+                open.Parent.ColumnWidth{1} = 0;
+            elseif open.Enable == "on"
                 ui.Open.Visible = "off";
                 left.RowHeight{18} = 0;
             else

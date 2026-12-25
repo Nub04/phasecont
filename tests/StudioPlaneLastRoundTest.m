@@ -145,6 +145,21 @@ classdef StudioPlaneLastRoundTest < matlab.unittest.TestCase
             testCase.verifyNotEmpty(findobj(p.Axes, "Tag", "pc-nullcline"));
         end
 
+        % ---- the Open button of a plane's own window ----
+
+        function theOwnWindowOfAPlaneShowsNoGrayOpenButton(testCase)
+            p = phasecont.app.PhasePlane(testCase.model(testCase.Damped), Visible = "off");
+            testCase.addTeardown(@() delete(p));
+            open = findobj(p.Figure, "Tag", "pc-tool-open");
+            testCase.verifyEqual(string(open.Visible), "off");
+            testCase.verifyEqual(string(findobj(p.Figure, "Tag", "pc-tool-save-session").Visible), "on");
+            % The Open button of the column is the one that works here.
+            column = p.controlGrid();
+            testCase.verifyTrue(inSight(findall(column, "Type", "uibutton", "-and", "Text", "Open"), column));
+            st = testCase.window(testCase.Damped);
+            testCase.verifyEqual(string(testCase.one(st, "pc-tool-open").Visible), "on");
+        end
+
         % ---- a 3D file of XPPAUT ----
 
         function aThreeDFileOpensWithItsBox(testCase)
