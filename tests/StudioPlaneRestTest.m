@@ -74,6 +74,22 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "9");
         end
 
+        function aNewTKeepsTheMarksOfAnEnsemble(testCase)
+            % The marks do not depend on T: a step of the slider of T
+            % must not draw them again.
+            st = testCase.open(testCase.Line2);
+            e = st.Ensembler;
+            e.setGrid(3);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            marks = findobj(st.Plane.Axes, "-regexp", "Tag", "^pc-ensemble-");
+            testCase.assertNotEmpty(marks);
+            st.Plane.dragT(9, false);
+            st.Plane.setT(7);
+            testCase.verifyTrue(all(isvalid(marks)));
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "7");
+        end
+
         function onePointIsSaidInTheSingular(testCase)
             st = testCase.open(testCase.Line2);
             st.Plane.showEquilibria(false);
