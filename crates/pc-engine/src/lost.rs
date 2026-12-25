@@ -1,12 +1,20 @@
-//! The warning for special points that a branch may have missed (SPEC section 5).
+//! Special points that share a step, and the warning for those still missing (SPEC
+//! section 5).
 //!
 //! A sign test sees an odd number of zeros per step, and a factor of a product test that is
-//! zero on the whole branch hides every other zero of it. So after a run the number of
-//! unstable eigenvalues (flows) or of multipliers outside the unit circle (maps, cycles) at
-//! the two ends of each step is compared with what the special points reported on the step
-//! explain. Only warnings come of it: no point, label or number changes.
+//! zero on the whole branch hides every other zero of it. So the number of unstable
+//! eigenvalues (flows) or of multipliers outside the unit circle (maps, cycles) at the two
+//! ends of a step is compared with what the special points found on the step explain.
+//! Where more values changed sides, `search_again` halves the step at corrected midpoints and
+//! runs the tests on the parts; the branch gets no point and keeps its steps. After the run
+//! `lost_points` warns about the steps that are still not explained.
 
-use crate::palc::num;
+use crate::branch::{Options, Point, SpecialPoint, StopReason};
+use crate::error::EngineError;
+use crate::locate::detect_tests;
+use crate::palc::{Corrected, correct, make_point, num, tangent_or_kernel};
+use crate::problem::Problem;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A value this close to the imaginary axis or the unit circle, relative to
 /// `max(1, |lambda|)`, is on neither side. Measured: rounding leaves the real parts of
@@ -119,6 +127,307 @@ fn explains(label: &str) -> usize {
 /// `v` with six significant digits, for a message.
 fn short(v: f64) -> String {
     num(format!("{v:.5e}").parse().unwrap_or(v))
+}
+
+/// The most that could have changed sides between two points, with every neutral value on
+/// the side that gives the larger number.
+fn possible_change(a: Count, b: Count) -> usize {
+    let up = (b.unstable + b.neutral).saturating_sub(a.unstable);
+    let down = (a.unstable + a.neutral).saturating_sub(b.unstable);
+    up.max(down)
+}
+
+/// The least number of values that changed sides from `a` to `b`; 0 where a point has no
+/// counts.
+fn changed(kind: Spectrum, a: &Point, b: &Point) -> usize {
+    match (count(kind, &a.eigenvalues), count(kind, &b.eigenvalues)) {
+        (Some(a), Some(b)) => certain_change(a, b),
+        _ => 0,
+    }
+}
+
+/// The most values that one zero of one test moves across, the two of an H or NS point.
+const MOST_PER_ZERO: usize = 2;
+
+/// Whether more values certainly changed sides from `a` to `b` than the points with these
+/// labels explain.
+fn unexplained<'a>(
+    kind: Spectrum,
+    a: &Point,
+    b: &Point,
+    labels: impl Iterator<Item = &'a str>,
+) -> bool {
+    changed(kind, a, b) > labels.map(explains).sum()
+}
+
+/// Halvings of a step at most when it is searched again. Two zeros of one test that are
+/// closer than 2^-`MAX_HALVINGS` of the step count as one.
+const MAX_HALVINGS: u32 = 8;
+/// Midpoints that the second search of one step corrects at most.
+const MAX_MIDPOINTS: u32 = 32;
+
+/// A special point of a step and where on it, from 0 at the start of the step to 1 at its end.
+struct Found {
+    s: f64,
+    sp: SpecialPoint,
+    unfinished: bool,
+}
+
+/// The second search of the last step of `points`, which starts at `xk` with the tangent `v`
+/// and has the length `h`.
+struct Search<'a> {
+    kind: Spectrum,
+    xk: &'a [f64],
+    v: &'a [f64],
+    h: f64,
+    points: &'a [Point],
+    opts: &'a Options,
+    cancel: &'a AtomicBool,
+    /// Midpoints that may still be corrected.
+    left: u32,
+    found: Vec<Found>,
+}
+
+fn unknowns(pt: &Point) -> Vec<f64> {
+    pt.u.iter().copied().chain([pt.alpha]).collect()
+}
+
+impl Search<'_> {
+    /// Where `pt` lies on the step.
+    fn place(&self, pt: &Point) -> f64 {
+        let along: f64 = unknowns(pt)
+            .iter()
+            .zip(self.xk.iter().zip(self.v))
+            .map(|(x, (x0, v))| (x - x0) * v)
+            .sum();
+        along / self.h
+    }
+
+    /// The point of the curve at `s`, with its tests; `None` when it cannot be computed.
+    fn midpoint(&self, p: &mut dyn Problem, s: f64) -> Result<Option<Point>, StopReason> {
+        let hh = s * self.h;
+        let start = self
+            .xk
+            .iter()
+            .zip(self.v)
+            .map(|(x, v)| x + hh * v)
+            .collect();
+        let (x, iters) = match correct(p, self.xk, self.v, hh, start, self.opts, self.cancel) {
+            Corrected::Done { x, iters } => (x, iters),
+            Corrected::Stop(StopReason::Cancelled) => return Err(StopReason::Cancelled),
+            Corrected::Stop(r @ StopReason::Error(EngineError::CallLimit(_))) => return Err(r),
+            Corrected::Failed | Corrected::Stop(_) => return Ok(None),
+        };
+        let mut unused = Vec::new();
+        let built = tangent_or_kernel(p, &x, self.v)
+            .and_then(|(t, d)| make_point(p, &x, t, d, hh, iters, self.opts, &mut unused));
+        match built {
+            Ok(pt) => Ok(Some(pt)),
+            Err(EngineError::Cancelled) => Err(StopReason::Cancelled),
+            Err(e) if e.is_call_limit() => Err(StopReason::Error(e)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The special points that the tests find on the part of the step from `a` to `b`.
+    fn detect(
+        &self,
+        p: &mut dyn Problem,
+        (sa, a): (f64, &Point),
+        (sb, b): (f64, &Point),
+    ) -> Result<Vec<Found>, StopReason> {
+        let k = self.points.len() - 2;
+        // The point before the part, so that only a part at the start of the run is treated as
+        // the start.
+        let before = if sa > 0.0 {
+            self.points.get(k)
+        } else {
+            k.checked_sub(1).and_then(|j| self.points.get(j))
+        };
+        let part: Vec<Point> = before.into_iter().chain([a, b]).cloned().collect();
+        let start = part.len() - 2;
+        let from = if sa > 0.0 {
+            unknowns(a)
+        } else {
+            self.xk.to_vec()
+        };
+        let (mut warnings, mut specials) = (Vec::new(), Vec::new());
+        detect_tests(
+            p,
+            &from,
+            self.v,
+            (sb - sa) * self.h,
+            &part,
+            self.opts,
+            self.cancel,
+            &mut warnings,
+            &mut specials,
+            u64::MAX,
+        )?;
+        let ends = (
+            count(self.kind, &a.eigenvalues),
+            count(self.kind, &b.eigenvalues),
+        );
+        // A test can change its sign from rounding alone on a short part, so a point that
+        // moves values across needs ends between which they can have moved.
+        let possible = match ends {
+            (Some(a), Some(b)) => possible_change(a, b),
+            _ => 0,
+        };
+        let found = specials
+            .into_iter()
+            .filter(|sp| explains(&sp.label) <= possible)
+            .map(|mut sp| {
+                let unfinished = warnings.contains(&format!(
+                    "the search for {} between points {start} and {} did not converge",
+                    sp.label,
+                    start + 1
+                ));
+                sp.index = if sa == 0.0 && sp.index <= start {
+                    k
+                } else {
+                    k + 1
+                };
+                let s = self.place(&sp.point);
+                sp.point.h = s * self.h;
+                Found { s, sp, unfinished }
+            })
+            .collect();
+        Ok(found)
+    }
+
+    /// Cuts the part from `a` to `b` in two and keeps what the tests find on the halves,
+    /// halving again where a half is not explained. False when the middle point cannot be
+    /// computed or no midpoint is left.
+    fn halve(
+        &mut self,
+        p: &mut dyn Problem,
+        a: (f64, &Point),
+        b: (f64, &Point),
+        depth: u32,
+    ) -> Result<bool, StopReason> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(StopReason::Cancelled);
+        }
+        if self.left == 0 {
+            return Ok(false);
+        }
+        self.left -= 1;
+        let s = 0.5 * (a.0 + b.0);
+        let Some(m) = self.midpoint(p, s)? else {
+            return Ok(false);
+        };
+        for (lo, hi) in [(a, (s, &m)), ((s, &m), b)] {
+            let deeper = depth + 1 < MAX_HALVINGS;
+            // More than one pair cannot be the zero of one test, so such a half is cut before
+            // it is searched: what a search would find there is found again on its halves.
+            let many = changed(self.kind, lo.1, hi.1) > MOST_PER_ZERO;
+            if deeper && many && self.halve(p, lo, hi, depth + 1)? {
+                continue;
+            }
+            let found = self.detect(p, lo, hi)?;
+            let labels = found.iter().map(|f| f.sp.label.as_str());
+            if deeper
+                && !many
+                && unexplained(self.kind, lo.1, hi.1, labels)
+                && self.halve(p, lo, hi, depth + 1)?
+            {
+                continue;
+            }
+            self.found.extend(found);
+        }
+        Ok(true)
+    }
+}
+
+/// Looks again at the last step of `points` where the special points found on it, those of
+/// `specials` from `first.1` on, do not explain how many values changed sides: the step
+/// from `xk` with tangent `v` and length `h` is halved at corrected midpoints and the tests
+/// are run on the parts. Where the parts find what the whole step found and more values that
+/// moved across, their points replace those of the whole step. `first.0` is where the
+/// warnings of the step begin. Only a cancel or a recursion cap error is an `Err`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_again(
+    kind: Spectrum,
+    p: &mut dyn Problem,
+    (xk, v, h): (&[f64], &[f64], f64),
+    points: &[Point],
+    opts: &Options,
+    cancel: &AtomicBool,
+    warnings: &mut Vec<String>,
+    specials: &mut Vec<SpecialPoint>,
+    first: (usize, usize),
+) -> Result<(), StopReason> {
+    let Some(k) = points.len().checked_sub(2) else {
+        return Ok(());
+    };
+    let (a, b) = (&points[k], &points[k + 1]);
+    let labels = specials[first.1..].iter().map(|s| s.label.as_str());
+    if !unexplained(kind, a, b, labels) {
+        return Ok(());
+    }
+    let mut search = Search {
+        kind,
+        xk,
+        v,
+        h,
+        points,
+        opts,
+        cancel,
+        left: MAX_MIDPOINTS,
+        found: Vec::new(),
+    };
+    search.halve(p, (0.0, a), (1.0, b), 0)?;
+    // The points of the parts in the order of the branch. A zero on the border of two parts,
+    // or at the start of the step, may be found twice.
+    let gap = 0.5_f64.powi(MAX_HALVINGS as i32);
+    let at_start: Vec<(String, f64)> = specials[..first.1]
+        .iter()
+        .rev()
+        .take_while(|sp| sp.index >= k)
+        .map(|sp| (sp.label.clone(), search.place(&sp.point)))
+        .collect();
+    let mut step: Vec<Found> = Vec::new();
+    for f in search.found.drain(..) {
+        let same = |label: &str, s: f64| label == f.sp.label && (s - f.s).abs() <= gap;
+        if !at_start.iter().any(|o| same(&o.0, o.1)) && !step.iter().any(|o| same(&o.sp.label, o.s))
+        {
+            step.push(f);
+        }
+    }
+    // The parts replace the search of the whole step only when they have a point of every
+    // label it had, as often, and explain more. Its points may stand for one another (an H
+    // whose position the refinement still has to move), so the two lists are not mixed.
+    let whole = &specials[first.1..];
+    let lacks = whole.iter().any(|w| {
+        step.iter().filter(|f| f.sp.label == w.label).count()
+            < whole.iter().filter(|x| x.label == w.label).count()
+    });
+    let explained: usize = whole.iter().map(|w| explains(&w.label)).sum();
+    if lacks || step.iter().map(|f| explains(&f.sp.label)).sum::<usize>() <= explained {
+        return Ok(());
+    }
+    specials.truncate(first.1);
+    // The searches of the whole step that failed or gave up no longer describe these points.
+    let between = format!("between points {k} and {}", k + 1);
+    for label in step.iter().map(|f| f.sp.label.as_str()) {
+        let failed = format!("could not locate {label} {between}");
+        let unfinished = format!("the search for {label} {between} did not converge");
+        let mut i = 0;
+        warnings.retain(|w| {
+            i += 1;
+            i <= first.0 || (*w != failed && *w != unfinished)
+        });
+    }
+    for f in step.iter().filter(|f| f.unfinished) {
+        let w = format!("the search for {} {between} did not converge", f.sp.label);
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
+    step.sort_by(|x, y| x.s.total_cmp(&y.s));
+    specials.extend(step.into_iter().map(|f| f.sp));
+    Ok(())
 }
 
 /// The warnings for the steps whose certain change is larger than the special points on them
@@ -257,5 +566,71 @@ mod tests {
         assert_eq!(short(3.087808e-16), "3.08781e-16");
         assert_eq!(short(-0.024171628), "-0.0241716");
         assert_eq!(short(0.0), "0");
+    }
+
+    /// The line u = 0 with one eigenvalue that jumps across the axis at alpha = 0.3, so that
+    /// no test sees it and every part that holds the jump stays unexplained.
+    struct Jump {
+        midpoints: u32,
+    }
+
+    impl Problem for Jump {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, x: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out[0] = x[0];
+            Ok(())
+        }
+        fn jacobian(&mut self, _: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.copy_from_slice(&[1.0, 0.0]);
+            Ok(())
+        }
+        fn state_jacobian(&mut self, x: &[f64]) -> Result<Option<Vec<f64>>, EngineError> {
+            self.midpoints += 1;
+            Ok(Some(vec![if x[1] < 0.3 { -1.0 } else { 1.0 }]))
+        }
+    }
+
+    fn search(p: &mut Jump, cancel: bool) -> Result<usize, StopReason> {
+        let point = |alpha: f64, re: f64| Point {
+            u: vec![0.0],
+            alpha,
+            tangent: vec![0.0, 1.0],
+            eigenvalues: vec![(re, 0.0)],
+            tests: [1.0; 3],
+            codim2: Vec::new(),
+            h: 1.0,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let points = [point(0.0, -1.0), point(1.0, 1.0)];
+        let (mut warnings, mut specials) = (Vec::new(), Vec::new());
+        search_again(
+            Spectrum::Flow,
+            p,
+            (&[0.0, 0.0], &[0.0, 1.0], 1.0),
+            &points,
+            &Options::default(),
+            &AtomicBool::new(cancel),
+            &mut warnings,
+            &mut specials,
+            (0, 0),
+        )?;
+        Ok(specials.len() + warnings.len())
+    }
+
+    #[test]
+    fn a_step_is_halved_at_most_eight_times() {
+        let mut p = Jump { midpoints: 0 };
+        assert_eq!(search(&mut p, false), Ok(0));
+        assert_eq!(p.midpoints, MAX_HALVINGS);
+    }
+
+    #[test]
+    fn a_cancel_is_read_before_a_midpoint() {
+        let mut p = Jump { midpoints: 0 };
+        assert_eq!(search(&mut p, true), Err(StopReason::Cancelled));
+        assert_eq!(p.midpoints, 0);
     }
 }

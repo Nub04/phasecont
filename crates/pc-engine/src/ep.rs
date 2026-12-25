@@ -10,7 +10,7 @@ use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
 use crate::normal::{SITTING_TOL, attach_map_coefficients};
-use crate::palc::{NOT_FINITE_STOP, residual_at_floor, run_branch, step_at_floor};
+use crate::palc::{NOT_FINITE_STOP, residual_at_floor, run_branch_with, step_at_floor};
 use crate::problem::Problem;
 use crate::refine::{
     branch_point_between, branch_point_on, broken_branch_point, refine_specials, refined_hopf,
@@ -637,12 +637,13 @@ pub fn continue_ep(
     if special {
         tangent0 = Some(special_tangent(&mut problem, &x)?);
     }
-    let mut branch = run_branch(
+    let mut branch = run_branch_with(
         &mut problem,
         &x,
         tangent0.as_deref(),
         opts,
         setup.start_is_special,
+        lost_kind(map, opts),
         cancel,
         on_point,
     )?;
@@ -720,18 +721,24 @@ pub(crate) fn rounding_warning(
     }
 }
 
-/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch. A run
-/// that does not look for every kind of point is not checked.
-fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+/// What the values of an equilibrium or fixed point branch are, for the steps whose special
+/// points do not explain the change; `None` for a run that does not look for every kind of
+/// point, which is not checked.
+fn lost_kind(map: bool, opts: &Options) -> Option<Spectrum> {
     let third = if map {
         opts.detect_pd && opts.detect_ns
     } else {
         opts.detect_h
     };
-    if !(opts.detect_lp && opts.detect_bp && third) {
-        return;
-    }
     let kind = if map { Spectrum::Map } else { Spectrum::Flow };
+    (opts.detect_lp && opts.detect_bp && third).then_some(kind)
+}
+
+/// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch.
+fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+    let Some(kind) = lost_kind(map, opts) else {
+        return;
+    };
     let points: Vec<_> = branch
         .points
         .iter()
