@@ -45,6 +45,18 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEqual(p.Window, w);
         end
 
+        function aSmallHiddenVariableIsMeasuredByItsOwnStartValue(testCase)
+            % 2e-13 is not rounding residue for a variable that starts there.
+            text = "x'=1-x" + newline + "y'=1-y" + newline + "z'=2e-13-z" + newline ...
+                + "init x=1,y=1,z=2e-13" + newline + "done" + newline;
+            p = testCase.open(text);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            tbl = findobj(p.Figure, "Tag", "pc-auto-table");
+            testCase.verifySubstring(tbl.Data{1, 3}, 'z = 2e-13;');
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "z = 2e-13");
+        end
+
         function fitFramesTheDenseCurveOfTheFitTab(testCase)
             % The Fit tab says to press Fit when its line lies outside.
             p = testCase.open(testCase.Forced);

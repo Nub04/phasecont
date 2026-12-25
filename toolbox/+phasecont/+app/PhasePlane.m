@@ -3312,10 +3312,13 @@ classdef PhasePlane < handle
 
         function u = hiddenZero(app, u, idx)
             % U, values of the variables IDX that are not plotted, with
-            % rounding residue as 0: at most 1e-12 of max(1, |start value|).
-            % The window of the plotted variables says nothing about them.
+            % rounding residue as 0: at most 1e-12 of the size of the start
+            % value, or of 1 where that is 0 or not given. The window of the
+            % plotted variables says nothing about them.
             init = app.modelStart();
-            u(abs(u(:)) <= 1e-12 * max(1, abs(init(idx(:))))) = 0;
+            s = abs(init(idx(:)));
+            s(~(s > 0)) = 1;
+            u(abs(u(:)) <= 1e-12 * s) = 0;
         end
 
         function drawSelection(app)
