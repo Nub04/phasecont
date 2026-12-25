@@ -901,6 +901,30 @@ classdef ScanModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(R.Verdict, "warnings");
         end
 
+        function aLineSeparatorIsFlaggedInCodeAndInComments(testCase)
+            % An editor shows what follows U+0085, U+2028 or U+2029 as a line
+            % of its own; the engine reads it as part of the line before.
+            for sep = [133 8232 8233]
+                inComment = "# a" + char(sep) + "par a=5" + newline + ...
+                    testCase.Lorenz;
+                R = phasecont.scanModel(Text = inComment);
+                row = testCase.rule(R, "SCAN003");
+                testCase.assertEqual(height(row), 1, "U+" + dec2hex(sep, 4));
+                testCase.verifyEqual(row.Line, 1);
+                testCase.verifyEqual(row.Tier, "warning");
+                testCase.verifySubstring(row.Message, sprintf("U+%04X", sep));
+                testCase.verifySubstring(row.Message, "line of its own");
+                testCase.verifyEmpty(testCase.rule(R, "SCAN012"));
+                testCase.verifyEmpty(testCase.rule(R, "SCAN004"));
+                testCase.verifyEqual(R.Verdict, "warnings");
+                R = phasecont.scanModel(Text = "# b" + char(8203) + newline + ...
+                    testCase.Lorenz + "z" + char(sep) + newline);
+                testCase.verifySubstring(testCase.rule(R, "SCAN003").Message, ...
+                    sprintf("U+%04X", sep));
+                testCase.verifySubstring(testCase.rule(R, "SCAN012").Message, "U+200B");
+            end
+        end
+
         function theArabicLetterMarkIsABidiControl(testCase)
             R = phasecont.scanModel(Text = "# a" + char(1564) + newline + ...
                 testCase.Lorenz);
