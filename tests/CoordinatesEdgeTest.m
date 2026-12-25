@@ -121,6 +121,29 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             end
         end
 
+        function theBoxOfACylinderIsAsTallAsItIsWide(testCase)
+            % A long z range must not draw the box as a thin stick.
+            for h = [0.01 1 200]
+                app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=1" + newline ...
+                    + "z'=-z", "r=0.5,theta=1,z=0", Coordinates = "cylindrical");
+                app.setZWindow([0 h]);
+                ax = app.Axes;
+                span = [diff(ax.XLim) diff(ax.YLim) diff(ax.ZLim)] ./ ax.DataAspectRatio;
+                testCase.verifyEqual(span(3), max(span(1:2)), "RelTol", 1e-9, "h = " + h);
+                testCase.verifyEqual(ax.DataAspectRatio(1), ax.DataAspectRatio(2));
+            end
+        end
+
+        function theHintNamesTheHeightOnce(testCase)
+            for system = ["cylindrical" "spherical"]
+                app = testCase.makeApp("r'=r*(1-r)" + newline + "u'=1" + newline ...
+                    + "z'=-z", "r=0.5,u=1,z=0.5", Coordinates = system);
+                h = string(findall(ancestor(app.Axes, "figure"), "Tag", "pc-color-line").Text);
+                testCase.verifySubstring(h, "click to start a run on z = ");
+                testCase.verifyEqual(count(extractAfter(h, "a run on"), "="), 1, h);
+            end
+        end
+
         function pointsThatDifferInAnUnplottedVariableAreAllListed(testCase)
             % r' = r (1 - r), theta' = sin(theta), z' = sin(3 z) + r - 1 in the
             % polar plane: at each of (1, 0) and (-1, 0) every z = k pi / 3 is

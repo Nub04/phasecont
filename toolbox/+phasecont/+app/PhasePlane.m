@@ -2067,7 +2067,9 @@ classdef PhasePlane < handle
             elseif isMap
                 parts(end+1) = "click to iterate from a point";
             elseif z > 0
-                parts(end+1) = sprintf("click to start a run on %s = %.4g", app.axisLabel(3), app.planeZ());
+                % The label of the axis can be "z = rho cos(phi)": the name.
+                parts(end+1) = sprintf("click to start a run on %s = %.4g", ...
+                    extractBefore(app.axisLabel(3) + " = ", " = "), app.planeZ());
             else
                 parts(end+1) = "click to start a run";
             end
@@ -2253,9 +2255,10 @@ classdef PhasePlane < handle
                 case "spherical"
                     ax.DataAspectRatio = [1 1 1];
                 otherwise
-                    % One unit of z as long as the x range over the z range
-                    % makes the box as tall as it is wide.
-                    ax.DataAspectRatio = [1 1 max(w(2) - w(1), w(4) - w(3)) / (app.ZWindow(2) - app.ZWindow(1))];
+                    % As many units of z as the z range over the x range on
+                    % the length of one unit of x: the box is as tall as it
+                    % is wide.
+                    ax.DataAspectRatio = [1 1 (app.ZWindow(2) - app.ZWindow(1)) / max(w(2) - w(1), w(4) - w(3))];
             end
             ax.PlotBoxAspectRatioMode = "auto";
             app.AspectSet = true;
