@@ -32,6 +32,15 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.addTeardown(@() delete(m));
         end
 
+        function [m, Y] = pulse(testCase, s, w, t)
+            % x' = -x + 2 while the pulse from s to s + w is on, x(0) = 1.
+            e = s + w;
+            m = testCase.model("par a=2" + newline + "x'=-x+a*heav(t-" + compose("%.17g", s) ...
+                + ")*heav(" + compose("%.17g", e) + "-t)" + newline + "init x=1" + newline ...
+                + "done" + newline);
+            Y = exp(-t) + 2 * (exp(-max(t - e, 0)) - exp(-max(t - s, 0)));
+        end
+
         function quiet(testCase, id)
             saved = warning("query", id);
             warning("off", id);
@@ -159,9 +168,14 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             t = (0.1:0.1:3).';
             % The closed form of the pulse from 1 to 1.001, with a = 1 and c = 2.
             Y = exp(-t) + 2 * (exp(-max(t - 1.001, 0)) - exp(-max(t - 1, 0)));
-            r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
-                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12));
+            % The fit ends at c = 1.7 here, where the data still move it.
+            testCase.quiet("phasecont:fit:inaccurate");
+            r = testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
+                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-9, "Atol", 1e-12);
             testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
+            testCase.verifyGreaterThan(abs(r.Estimate(2) - 2), 0.2);
+            testCase.verifySubstring(strjoin(r.Warnings), "still moves c");
+            testCase.verifyFalse(contains(strjoin(r.Warnings), "do not depend"));
         end
 
         function aPulseThatFixedStepsStepOverIsNotCalledWithoutEffect(testCase)
@@ -176,6 +190,71 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
                 t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-12, "Atol", 1e-15));
             testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-4);
+        end
+
+        function aPulseThatLeavesTheHeightWrongIsSaid(testCase)
+            % The solver sees the jump of a short pulse at one stage of a
+            % step, so the fit ended far from the height, without a word.
+            t = (0.1:0.1:3).';
+            cases = [5e-5 1e-6; 1e-3 1e-10; 5e-5 1e-4];   % width, Rtol
+            for i = 1:size(cases, 1)
+                [m, Y] = testCase.pulse(1, cases(i, 1), t);
+                rtol = cases(i, 2);
+                fit = @(a, tol) testCase.fitOf(m, 1, struct(a = a), t, Y, "a", ...
+                    "Observe", "x", "Rtol", tol, "Atol", tol * 1e-3);
+                testCase.quiet("phasecont:fit:stoppedShort");
+                r = testCase.verifyWarning(@() fit(1.5, rtol), "phasecont:fit:inaccurate");
+                testCase.verifyGreaterThan(abs(r.Estimate - 2), 0.2, "case " + i);
+                % What the warning says to do ends at the height.
+                for k = 1:4
+                    said = regexp(strjoin(r.Warnings), "Set Rtol = ([^ ]+) and Atol = ", ...
+                        "tokens", "once");
+                    if isempty(said)
+                        break
+                    end
+                    rtol = str2double(said{1});
+                    lastwarn("");
+                    r = fit(r.Estimate, rtol);
+                end
+                testCase.verifyEmpty(r.Warnings, "case " + i);
+                testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-2, "case " + i);
+            end
+        end
+
+        function aPulseThatIsSteppedOverSaysToGiveDt(testCase)
+            t = (0.1:0.1:3).';
+            [m, Y] = testCase.pulse(1.00013, 3e-4, t);
+            fit = @(varargin) testCase.fitOf(m, 1, struct(a = 1.5), t, Y, "a", "Observe", "x", varargin{:});
+            err = testCase.errorOf(@() fit("Rtol", 1e-6, "Atol", 1e-9));
+            testCase.verifyEqual(string(err.identifier), "phasecont:fit:unidentifiable");
+            testCase.verifySubstring(err.message, "give Dt instead");
+            r = testCase.verifyWarningFree(@() fit("Dt", 3e-5, "MaxSteps", 2e5));
+            testCase.verifyEqual(r.Estimate, 2, "RelTol", 1e-3);
+        end
+
+        function goodFitsOfModelsWithASwitchStaySilent(testCase)
+            t = (0.25:0.25:6).';
+            switches = ["heav(t-1)", "heav(sin(2*t))", "heav(t-1)*heav(1.5-t)", ...
+                "if(mod(t,2)<1)then(1)else(0)", "heav(t-1.2345)"];
+            for i = 1:numel(switches)
+                m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*" + switches(i) ...
+                    + newline + "init x=1" + newline + "done" + newline);
+                R = phasecont.ensemble(m, 1, m.ParameterValues, [0; t].', "Backend", "cpu", ...
+                    "Precision", "double", "Rtol", 1e-12, "Atol", 1e-14);
+                Y = reshape(R.States(1, end - numel(t) + 1:end, 1), [], 1);
+                for noise = [0 0.01]
+                    rng(i);
+                    data = Y + noise * randn(size(Y));
+                    for rtol = [1e-4 1e-8]
+                        for start = [1.5 1.5; 1 2].'
+                            testCase.verifyWarningFree(@() testCase.fitOf(m, 1, ...
+                                struct(a = start(1), c = start(2)), t, data, ["a" "c"], ...
+                                "Observe", "x", "Rtol", rtol, "Atol", rtol * 1e-3), ...
+                                switches(i) + " noise " + noise + " rtol " + rtol);
+                        end
+                    end
+                end
+            end
         end
 
         function everyStartHasTheWarningsOfAFitFromItAlone(testCase)
