@@ -305,7 +305,7 @@ pub(crate) fn settle_gh(
         let left = first.checked_sub(1).filter(|&j| class[j] != 0);
         let right = (end < n && class[end] != 0).then_some(end);
         // The special points of the steps from point `lo` to point `hi`.
-        let (lo, hi) = (left.unwrap_or(0), end.min(n - 1));
+        let (lo, hi) = (first.saturating_sub(1), end.min(n - 1));
         let within = |s: &SpecialPoint, a: usize, b: usize| s.index > a && s.index <= b;
         // The last point with a sign, and the next one of the other sign.
         let l1 = |i: usize| branch.points[i].codim2[gh];
@@ -1263,5 +1263,68 @@ mod tests {
         let v = orthonormalize(&[3.0, 0.0, 1.0, 2.0], 2, "Hopf").unwrap();
         assert_eq!(v, vec![1.0, 0.0, 0.0, 1.0]);
         assert!(orthonormalize(&[1.0, 0.0, 2.0, 0.0], 2, "Hopf").is_err());
+    }
+
+    /// A curve of which `settle_gh` must not need another point.
+    struct NoSearch;
+
+    impl Problem for NoSearch {
+        fn dim(&self) -> usize {
+            2
+        }
+
+        fn residual(&mut self, _x: &[f64], _out: &mut [f64]) -> Result<(), EngineError> {
+            panic!("a GH point was searched for")
+        }
+
+        fn jacobian(&mut self, _x: &[f64], _out: &mut [f64]) -> Result<(), EngineError> {
+            panic!("a GH point was searched for")
+        }
+
+        fn codim2_tests(
+            &mut self,
+            _x: &[f64],
+            _tangent: &[f64],
+            _eigs: &[(f64, f64)],
+        ) -> Result<Vec<f64>, EngineError> {
+            panic!("a GH point was searched for")
+        }
+    }
+
+    #[test]
+    fn a_stretch_of_small_l1_after_a_point_without_one_does_not_reach_back() {
+        // Point 2 has no l1, and points 3 and 4 are zero to rounding. The change of sign
+        // from point 0 to point 1 is none of this stretch: the run has judged it.
+        let l1 = [1.0, -1.0, f64::NAN, 1e-30, 2e-30, 1.0];
+        let point = |&l: &f64| Point {
+            u: vec![0.0],
+            alpha: 0.0,
+            tangent: vec![1.0, 0.0],
+            eigenvalues: Vec::new(),
+            tests: [f64::NAN; 3],
+            codim2: vec![l],
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let warned = "could not locate GH between points 0 and 1".to_string();
+        let mut branch = Branch {
+            points: l1.iter().map(point).collect(),
+            specials: Vec::new(),
+            stop: StopReason::Bounds,
+            warnings: vec![warned.clone()],
+        };
+        let class = [L1_POSITIVE, L1_NEGATIVE, 0, L1_NOISE, L1_NOISE, L1_POSITIVE];
+        let cancel = AtomicBool::new(false);
+        settle_gh(
+            &mut NoSearch,
+            0,
+            &class,
+            &mut branch,
+            &Options::default(),
+            &cancel,
+        );
+        assert!(branch.specials.is_empty(), "{:?}", branch.specials);
+        assert_eq!(branch.warnings, [warned]);
     }
 }
