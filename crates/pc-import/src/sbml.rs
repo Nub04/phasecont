@@ -306,6 +306,112 @@ fn xml_error(e: &roxmltree::Error) -> ImportError {
     }
 }
 
+/// Most namespace declarations open at one element, and most attributes of one element. The
+/// XML parser does work that grows faster than the file with either number.
+const MAX_OPEN_XMLNS: usize = 1000;
+const MAX_ATTRIBUTES: usize = 10_000;
+
+/// One pass over the tags that refuses a file over those limits, before the parser runs. Text in
+/// comments, CDATA sections, processing instructions and quoted values does not count. Where the
+/// XML is broken the pass stops and the parser says what is wrong.
+fn check_tags(text: &str) -> Result<()> {
+    let b = text.as_bytes();
+    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r');
+    // The end of `mark` in the text from `from`.
+    let past = |from: usize, mark: &str| text[from..].find(mark).map(|i| from + i + mark.len());
+    // `open` holds (depth, declarations) of the open elements that declare any.
+    let (mut open, mut depth, mut declared) = (Vec::<(usize, usize)>::new(), 0usize, 0usize);
+    let mut at = 0;
+    while let Some(tag) = past(at, "<") {
+        let start = tag - 1;
+        let rest = &text[start..];
+        let next = if rest.starts_with("<!--") {
+            past(start + 4, "-->")
+        } else if rest.starts_with("<![CDATA[") {
+            past(start + 9, "]]>")
+        } else if rest.starts_with("<?") {
+            past(start + 2, "?>")
+        } else if rest.starts_with("<!") {
+            None
+        } else if rest.starts_with("</") {
+            if let Some(&(d, n)) = open.last()
+                && d == depth
+            {
+                declared -= n;
+                open.pop();
+            }
+            depth = depth.saturating_sub(1);
+            past(tag, ">")
+        } else {
+            let skip = |mut j: usize, keep: &dyn Fn(u8) -> bool| {
+                while j < b.len() && keep(b[j]) {
+                    j += 1;
+                }
+                j
+            };
+            let in_name = |c: u8| !space(c) && !matches!(c, b'/' | b'>' | b'=');
+            let mut j = skip(tag, &in_name);
+            let (mut attributes, mut namespaces) = (0usize, 0usize);
+            let next = loop {
+                j = skip(j, &space);
+                match b.get(j) {
+                    Some(b'>') => break Some((j + 1, false)),
+                    Some(b'/') if b.get(j + 1) == Some(&b'>') => break Some((j + 2, true)),
+                    _ => {}
+                }
+                let name_end = skip(j, &in_name);
+                let name = &b[j..name_end];
+                j = skip(name_end, &space);
+                if name.is_empty() || b.get(j) != Some(&b'=') {
+                    break None;
+                }
+                j = skip(j + 1, &space);
+                let Some(&quote @ (b'"' | b'\'')) = b.get(j) else {
+                    break None;
+                };
+                let Some(close) = text[j + 1..].find(char::from(quote)) else {
+                    break None;
+                };
+                j += close + 2;
+                attributes += 1;
+                namespaces += usize::from(name == b"xmlns" || name.starts_with(b"xmlns:"));
+            };
+            let refuse = |message: String| {
+                let (l, c) = line_col(text, start);
+                Err(ImportError::at(Kind::TooLarge, message, l, c))
+            };
+            if attributes > MAX_ATTRIBUTES {
+                return refuse(format!(
+                    "an element has {attributes} attributes; the importer reads at most \
+                     {MAX_ATTRIBUTES} on one element"
+                ));
+            }
+            if declared + namespaces > MAX_OPEN_XMLNS {
+                return refuse(format!(
+                    "{} XML namespace declarations are open at this element; the importer reads \
+                     at most {MAX_OPEN_XMLNS}",
+                    declared + namespaces
+                ));
+            }
+            next.map(|(end, empty)| {
+                if !empty {
+                    depth += 1;
+                    if namespaces > 0 {
+                        open.push((depth, namespaces));
+                        declared += namespaces;
+                    }
+                }
+                end
+            })
+        };
+        let Some(next) = next else {
+            break;
+        };
+        at = next;
+    }
+    Ok(())
+}
+
 /// Translates an SBML file (UTF-8 bytes) to `.ode` text.
 pub fn from_sbml(bytes: &[u8]) -> Result<Imported> {
     if bytes.len() > MAX_XML {
@@ -324,6 +430,7 @@ pub fn from_sbml(bytes: &[u8]) -> Result<Imported> {
         )
     })?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    check_tags(text)?;
     let opts = ParsingOptions {
         allow_dtd: false,
         nodes_limit: NODES_LIMIT,
