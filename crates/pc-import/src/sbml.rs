@@ -311,26 +311,49 @@ fn xml_error(e: &roxmltree::Error) -> ImportError {
 const MAX_OPEN_XMLNS: usize = 1000;
 const MAX_ATTRIBUTES: usize = 10_000;
 
+/// The end of the next `c` from `from`; `find` of a `char` is a memchr.
+fn past_byte(text: &str, from: usize, c: u8) -> Option<usize> {
+    text[from..].find(char::from(c)).map(|i| from + i + 1)
+}
+
+/// The end of the next `mark` from `from`. Every mark ends in `>`, so this is a memchr for it,
+/// which costs less per short tag than a search for the whole mark.
+fn past(text: &str, from: usize, mark: &str) -> Option<usize> {
+    let mut at = from;
+    loop {
+        at = past_byte(text, at, b'>')?;
+        if text.as_bytes()[from..at].ends_with(mark.as_bytes()) {
+            return Some(at);
+        }
+    }
+}
+
+/// The first position from `j` whose byte `keep` refuses.
+fn skip(b: &[u8], mut j: usize, keep: impl Fn(u8) -> bool) -> usize {
+    while j < b.len() && keep(b[j]) {
+        j += 1;
+    }
+    j
+}
+
 /// One pass over the tags that refuses a file over those limits, before the parser runs. Text in
 /// comments, CDATA sections, processing instructions and quoted values does not count. Where the
 /// XML is broken the pass stops and the parser says what is wrong.
 fn check_tags(text: &str) -> Result<()> {
     let b = text.as_bytes();
     let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r');
-    // The end of `mark` in the text from `from`.
-    let past = |from: usize, mark: &str| text[from..].find(mark).map(|i| from + i + mark.len());
     // `open` holds (depth, declarations) of the open elements that declare any.
     let (mut open, mut depth, mut declared) = (Vec::<(usize, usize)>::new(), 0usize, 0usize);
     let mut at = 0;
-    while let Some(tag) = past(at, "<") {
+    while let Some(tag) = past_byte(text, at, b'<') {
         let start = tag - 1;
         let rest = &text[start..];
         let next = if rest.starts_with("<!--") {
-            past(start + 4, "-->")
+            past(text, start + 4, "-->")
         } else if rest.starts_with("<![CDATA[") {
-            past(start + 9, "]]>")
+            past(text, start + 9, "]]>")
         } else if rest.starts_with("<?") {
-            past(start + 2, "?>")
+            past(text, start + 2, "?>")
         } else if rest.starts_with("<!") {
             None
         } else if rest.starts_with("</") {
@@ -341,38 +364,34 @@ fn check_tags(text: &str) -> Result<()> {
                 open.pop();
             }
             depth = depth.saturating_sub(1);
-            past(tag, ">")
+            past_byte(text, tag, b'>')
         } else {
-            let skip = |mut j: usize, keep: &dyn Fn(u8) -> bool| {
-                while j < b.len() && keep(b[j]) {
-                    j += 1;
-                }
-                j
-            };
             let in_name = |c: u8| !space(c) && !matches!(c, b'/' | b'>' | b'=');
-            let mut j = skip(tag, &in_name);
+            let mut j = skip(b, tag, in_name);
             let (mut attributes, mut namespaces) = (0usize, 0usize);
             let next = loop {
-                j = skip(j, &space);
+                j = skip(b, j, space);
                 match b.get(j) {
                     Some(b'>') => break Some((j + 1, false)),
                     Some(b'/') if b.get(j + 1) == Some(&b'>') => break Some((j + 2, true)),
                     _ => {}
                 }
-                let name_end = skip(j, &in_name);
+                let name_end = skip(b, j, in_name);
                 let name = &b[j..name_end];
-                j = skip(name_end, &space);
+                j = skip(b, name_end, space);
                 if name.is_empty() || b.get(j) != Some(&b'=') {
                     break None;
                 }
-                j = skip(j + 1, &space);
+                j = skip(b, j + 1, space);
                 let Some(&quote @ (b'"' | b'\'')) = b.get(j) else {
                     break None;
                 };
-                let Some(close) = text[j + 1..].find(char::from(quote)) else {
+                // A byte loop: the values are short.
+                let close = skip(b, j + 1, |c| c != quote);
+                if close == b.len() {
                     break None;
-                };
-                j += close + 2;
+                }
+                j = close + 1;
                 attributes += 1;
                 namespaces += usize::from(name == b"xmlns" || name.starts_with(b"xmlns:"));
             };
