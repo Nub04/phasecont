@@ -116,8 +116,11 @@ classdef ModelEditor < handle
         Appended (1,3) double = [Inf 0 0]
         Typed (1,1) struct = struct("names", strings(0, 1), ...
             "values", zeros(0, 1), "lines", zeros(0, 1))
-        % True from Open file until the plane has taken the file's model.
+        % True from the check that built a file of Open file until the
+        % plane has taken its model.
         Fresh (1,1) logical = false
+        % True from Open file until a check succeeds.
+        FilePending (1,1) logical = false
         % What the Equations boxes and the Table tab held at the last check
         % that built them: text or rows that differ never built.
         Built (1,1) struct = struct("Equations", [], "Table", [])
@@ -306,8 +309,9 @@ classdef ModelEditor < handle
             app.setSource(ode);
             app.selectTab("Source");
             % Another file is another model: the plane does not keep what
-            % it showed for the one before.
-            app.Fresh = true;
+            % it showed for the one before. That holds once the file has
+            % built (checkTab), not for a file that fails.
+            app.FilePending = true;
             if app.check() && problem == "notUtf8"
                 app.setStatus(app.Status + " Warning: the file is not valid UTF-8; " ...
                     + "the bytes that do not fit were replaced.");
@@ -403,6 +407,7 @@ classdef ModelEditor < handle
             before = app.Source;
             app.Model = m;
             app.Fresh = false;
+            app.FilePending = false;
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
@@ -497,6 +502,11 @@ classdef ModelEditor < handle
             app.emptyOtherTabs(app.Tab, before);
             if app.Tab ~= "Source"
                 app.Built.(app.Tab) = app.tabContent(app.Tab);
+            end
+            if app.FilePending
+                % Only the check of the file's own text takes the file.
+                app.Fresh = app.Tab == "Source";
+                app.FilePending = false;
             end
             if app.Tab ~= "Source"
                 % The Source tab follows the model, so a Check there keeps it.

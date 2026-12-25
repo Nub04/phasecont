@@ -299,6 +299,34 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyEqual(height(states.Data), 1);
             testCase.verifySubstring(ed.Status, "not the open model");
         end
+
+        % ---- a file that does not build ----
+
+        function aBrokenFileKeepsTheRunsOfTheModel(testCase)
+            folder = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
+            bad = string(fullfile(folder.Folder, "bad.ode"));
+            writelines(["x' = y +"; "done"], bad);
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setEquations(["x' = y"; "y' = -x"]);
+            testCase.assertTrue(ed.check(), ed.Status);
+            st.Plane.addTrajectory(0.5, 0);
+            n = st.Plane.userRunCount();
+            testCase.assertEqual(n, 1);
+            ed.openFile(bad);
+            ed.openPhasePlane(Visible = "off");
+            testCase.verifyEqual(st.Plane.userRunCount(), n, "Open in plane");
+            ed.openFile(bad);
+            ed.selectTab("Equations");
+            ed.setEquations(["x' = 2*y"; "y' = -x"]);
+            testCase.assertTrue(ed.check(), ed.Status);
+            testCase.verifyEqual(st.Plane.userRunCount(), n, "an edit");
+            % A file that builds is another model.
+            good = string(fullfile(folder.Folder, "good.ode"));
+            writelines(["x'=y"; "y'=-3*x"; "done"], good);
+            ed.openFile(good);
+            testCase.verifyEqual(st.Plane.userRunCount(), 0, ed.Status);
+        end
     end
 end
 
