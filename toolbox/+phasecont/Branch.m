@@ -656,20 +656,24 @@ ends = ["bottom" "top" "bottom" "top" repmat("bottom", 1, 8)];
 up = [0 0 0 0 1:8];
 xl = ax.XLim;
 yl = ax.YLim;
+% Only the labels that hold their point can be placed.
+labels = labels(arrayfun(@(t) numel(t.UserData) == 2 && all(isfinite(t.UserData)), labels));
+if isempty(labels)
+    return
+end
+% The pixels of the corners of the axes, the same for every label.
+t = labels(1);
+t.Units = "data";
+t.Position = [xl(1) yl(1) 0];
+t.Units = "pixels";
+low = t.Position(1:2);
+t.Units = "data";
+t.Position = [xl(2) yl(2) 0];
+t.Units = "pixels";
+high = t.Position(1:2);
 for k = 1:numel(labels)
     t = labels(k);
     mark = t.UserData;
-    if numel(mark) ~= 2 || ~all(isfinite(mark))
-        continue
-    end
-    t.Units = "data";
-    t.Position = [xl(1) yl(1) 0];
-    t.Units = "pixels";
-    low = t.Position(1:2);
-    t.Units = "data";
-    t.Position = [xl(2) yl(2) 0];
-    t.Units = "pixels";
-    high = t.Position(1:2);
     t.Units = "data";
     t.Position = [mark(:).' 0];
     % The label of a mark outside the axes is clipped with it.
@@ -685,8 +689,10 @@ for k = 1:numel(labels)
         % Kept inside the axes: a label outside them is not drawn.
         p = min(max(at + off, min(low, high)), max(low, high));
         t.Position = [p(1), p(2), 0];
-        p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
-        t.Position = [p(1), p(2), 0];
+        if up(c) > 0
+            p(2) = min(p(2) + up(c) * t.Extent(4), max(low(2), high(2)));
+            t.Position = [p(1), p(2), 0];
+        end
         box = t.Extent;
         if isempty(placed) || all(box(1) + box(3) + 4 <= placed(:, 1) ...
                 | box(1) >= placed(:, 1) + placed(:, 3) + 4 ...
