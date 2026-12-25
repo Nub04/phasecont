@@ -76,14 +76,15 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    data. Of a `.mat` file the Fit panel takes only real, full arrays of
    numbers, which it finds in the bytes of the file before it loads anything.
    From a version 7.3 file it reads them without `load`, and every other
-   variable stays unread. From an older file it gives `load` their names; it
-   refuses such a file when it also holds a table, a string, another object, a
-   figure or a function handle, since MATLAB reads their data when it loads
-   any variable. It refuses a file that does not read as a MAT-file. This
-   holds for the Fit panel only, and MATLAB, not PhaseCont, reads the numbers
-   of an older file, so the check is no reason to open a file you do not
-   trust. A saved PhaseCont object in a `.mat` file that you load yourself
-   builds no model from a file or network path named in that file.
+   variable stays unread. From an older file it gives `load` their names.
+   When such a file also holds a table, a string, another object, a figure or
+   a function handle, `load` gets a temporary copy of the file that holds the
+   numbers alone, since MATLAB reads the data of those when it opens the
+   file. It refuses a file that does not read as a MAT-file. This holds for
+   the Fit panel only, and MATLAB, not PhaseCont, reads the numbers of an
+   older file, so the check is no reason to open a file you do not trust. A
+   saved PhaseCont object in a `.mat` file that you load yourself builds no
+   model from a file or network path named in that file.
 
 ## MATLAB current folder
 

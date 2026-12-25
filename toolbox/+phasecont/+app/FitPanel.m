@@ -19,10 +19,8 @@ classdef FitPanel < handle
     %             name in Observe, in that order. A table works like a matrix.
     %             A file is read with readmatrix (.csv, .txt, .dat, .xlsx),
     %             or is a .mat file with one variable of real, full numbers.
-    %             Save the numbers alone (of a table: table2array). A file
-    %             of an older version than 7.3 that also holds a table, a
-    %             string, another object, a figure or a function handle is
-    %             refused.
+    %             Its other variables are not loaded. Save the numbers of a
+    %             table with table2array.
     %             A .mat file can run code when MATLAB loads it, so take a
     %             .mat file only from someone you trust, or use a .csv file
     %   Fit       the parameters to fit, names separated by commas or spaces
@@ -720,7 +718,7 @@ classdef FitPanel < handle
             ui = struct();
             ui.Data = wide(g, 1, "Data", "pc-fit-data-field", ...
                 "A workspace variable or a file: times in column 1, one column per observed variable. " + ...
-                "Of a .mat file only plain numbers are loaded; save them alone. " + ...
+                "Of a .mat file only plain numbers are loaded. " + ...
                 "A .mat file can run code when MATLAB loads it, so take one only from someone you trust, or use a .csv file");
             lbl(g, 2, 1, "Fit");
             ui.Fit = uieditfield(g, "text", Tag = "pc-fit-names", Placeholder = "a, b", ...

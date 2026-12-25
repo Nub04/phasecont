@@ -15,8 +15,8 @@ function [S, other] = matNumbers(file)
 %
 % A level 5 file can carry data of objects beside its variables (a table, a
 % string, a figure, a function handle). MATLAB reads that data when it opens
-% the file, whatever it is then asked to load, so a file that has it gives no
-% numbers: it raises with the names to leave out.
+% the file, whatever it is then asked to load. So load gets a temporary copy
+% of such a file that holds its header and the proven numbers alone.
 %
 % A file that does not read as one of these raises phasecont:app:badOption.
 
@@ -38,26 +38,59 @@ if H5F.is_hdf5(file) > 0
     end
     return
 end
-[names, other, objects] = walk(file);
+[names, other, objects, spans] = walk(file);
 S = struct();
-if ~isempty(names) && objects
-    phasecont.internal.displayError("phasecont:app:badOption", "%s", ...
-        "The .mat file also holds objects or function handles (see " ...
-        + strjoin([other.Name], ", ") + "), and MATLAB reads their data even " ...
-        + "when it loads only numbers. Save the numbers alone: save data.mat " ...
-        + strjoin(string(names), " "));
+if isempty(names)
+    return
 end
-if ~isempty(names)
-    % load raises, or warns and leaves a variable out, when its values
-    % are damaged.
-    try
-        S = load(file, "-mat", names{:});
-    catch
-        refuse("a variable cannot be read");
-    end
-    if numel(fieldnames(S)) ~= numel(names)
-        refuse("a variable cannot be read");
-    end
+from = file;
+wanted = names;
+if objects
+    from = [tempname '.pcfit.mat'];
+    removeCopy = onCleanup(@() removeFile(from));
+    copyNumbers(file, spans, from);
+    wanted = {};
+end
+% load raises, or warns and leaves a variable out, when its values are
+% damaged.
+try
+    S = load(from, "-mat", wanted{:});
+catch
+    refuse("a variable cannot be read");
+end
+if numel(fieldnames(S)) ~= numel(names)
+    refuse("a variable cannot be read");
+end
+end
+
+function copyNumbers(file, spans, copy)
+% Writes COPY: the elements of FILE at SPANS, one row [start length] each,
+% behind the header of FILE without its place of the data of objects. A level
+% 4 file has no header.
+from = fopen(file, "r");
+if from < 0
+    refuse("it cannot be opened");
+end
+closeFrom = onCleanup(@() fclose(from));
+to = fopen(copy, "w");
+if to < 0
+    refuse("a temporary copy of it cannot be written");
+end
+closeTo = onCleanup(@() fclose(to));
+head = fread(from, [1 128], "*uint8");
+if numel(head) == 128 && all(head(1:4) ~= 0)
+    head(117:124) = 0;
+    fwrite(to, head, "uint8");
+end
+for k = 1:size(spans, 1)
+    fseek(from, spans(k, 1), "bof");
+    fwrite(to, fread(from, [1 spans(k, 2)], "*uint8"), "uint8");
+end
+end
+
+function removeFile(file)
+if isfile(file)
+    delete(file);
 end
 end
 
@@ -75,9 +108,9 @@ end
 
 % ---- Level 4 and 5 ----
 
-function [names, other, objects] = walk(file)
-% The names of the numbers of a level 4 or 5 file, the other variables, and
-% whether the file carries data of objects.
+function [names, other, objects, spans] = walk(file)
+% The names of the numbers of a level 4 or 5 file, the other variables,
+% whether the file carries data of objects, and where each number lies.
 objects = false;
 fid = fopen(file, "r");
 if fid < 0
@@ -89,7 +122,7 @@ total = ftell(fid);
 frewind(fid);
 head = fread(fid, [1 128], "*uint8");
 if numel(head) >= 4 && any(head(1:4) == 0)
-    [names, other] = walk4(fid, total);   % as MATLAB tells a level 4 file
+    [names, other, spans] = walk4(fid, total);   % as MATLAB tells a level 4 file
     return
 end
 if numel(head) < 128
@@ -116,6 +149,7 @@ objects = subsystem ~= 0;
 names = {};
 other = struct("Name", {}, "Kind", {}, "Class", {});
 seen = strings(1, 0);
+spans = zeros(0, 2);
 foundSubsystem = subsystem == 0;
 position = 128;
 while position < total
@@ -160,6 +194,7 @@ while position < total
         seen(end+1) = name; %#ok<AGROW>
         if kind == "number"
             names{end+1} = char(name); %#ok<AGROW>
+            spans(end+1, :) = [position, 8 + bytes]; %#ok<AGROW>
         else
             other(end+1) = struct("Name", name, "Kind", kind, "Class", class); %#ok<AGROW>
         end
@@ -311,12 +346,13 @@ else
 end
 end
 
-function [names, other] = walk4(fid, total)
+function [names, other, spans] = walk4(fid, total)
 % A level 4 file: each variable is five int32 (type, rows, columns, imaginary
 % part, length of the name), the name and the values.
 names = {};
 other = struct("Name", {}, "Kind", {}, "Class", {});
 seen = strings(1, 0);
+spans = zeros(0, 2);
 position = 0;
 sizes = [8 4 4 2 2 1];   % bytes of a value, by the precision digit
 while position < total
@@ -354,6 +390,7 @@ while position < total
     seen(end+1) = name; %#ok<AGROW>
     if digits(4) == 0 && head(4) == 0
         names{end+1} = char(name); %#ok<AGROW>
+        spans(end+1, :) = [position, bytes]; %#ok<AGROW>
     else
         kinds = ["complex" "other" "sparse"];
         kind = kinds(max(digits(4), 0) + 1);

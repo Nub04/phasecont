@@ -111,7 +111,7 @@ classdef FitDataFileTest < matlab.unittest.TestCase
 
         function anOlderFileIsReadAsBefore(testCase)
             file = testCase.Folder + "/old.mat";
-            data = [0 1; 1 2]; note = 'text';
+            data = [0 1; 1 2]; note = "text";
             save(file, "data", "note", "-v7");
             [t, Y] = phasecont.app.FitPanel.readData(file);
             testCase.verifyEqual(t, [0; 1]);

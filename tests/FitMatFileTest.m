@@ -155,12 +155,16 @@ classdef FitMatFileTest < matlab.unittest.TestCase
         end
 
         function nothingBesideTheNumbersRuns(testCase)
-            % An older file that carries data of objects is refused whole,
-            % with the call that saves the numbers alone.
+            % The figure, the objects and the function handle of an older
+            % file are left out; its matrix is used.
             for version = ["-v7" "-v6"]
                 file = testCase.withCode(version);
-                testCase.verifyRefused(file, "Save the numbers alone: save data.mat D");
+                [t, Y] = phasecont.app.FitPanel.readData(file);
                 testCase.verifyNothingRan(version);
+                testCase.verifyEqual([t Y], [0 1; 1 2; 2 4], version);
+                S = phasecont.app.FitPanel.loadData(file);
+                testCase.verifyNothingRan(version);
+                testCase.verifyEqual(string(fieldnames(S)), "D", version);
             end
         end
 
@@ -183,19 +187,41 @@ classdef FitMatFileTest < matlab.unittest.TestCase
             end
         end
 
-        function aTableBesideAMatrix(testCase)
-            % Version 7.3 uses the matrix. An older file carries the data of
-            % the table, which MATLAB would read, and is refused.
+        function aTableAndTextBesideAMatrix(testCase)
+            % What save data.mat leaves when the workspace also holds a
+            % table and a string.
             T = table([0; 1], [1; 2]);
+            s = "text";
             D = [5 6; 7 8];
             file = testCase.Folder + "/both.mat";
-            save(file, "T", "D", "-v7.3");
-            [t, Y] = phasecont.app.FitPanel.readData(file);
-            testCase.verifyEqual([t Y], D);
-            for version = ["-v7" "-v6"]
-                save(file, "T", "D", version);
-                testCase.verifyRefused(file, "(see T)");
-                testCase.verifyRefused(file, "save data.mat D");
+            for version = ["-v7" "-v6" "-v7.3"]
+                save(file, "T", "s", "D", version);
+                [t, Y] = phasecont.app.FitPanel.readData(file);
+                testCase.verifyEqual([t Y], D, version);
+            end
+        end
+
+        function theCopyOfTheNumbersIsRemoved(testCase)
+            % An older file with data of objects is loaded through a copy
+            % that holds its numbers alone.
+            copies = @() numel(dir(fullfile(tempdir, "*.pcfit.mat")));
+            before = copies();
+            T = table([1; 2]);
+            D = [0 1; 1 2];
+            file = testCase.Folder + "/copy.mat";
+            save(file, "T", "D", "-v7");
+            phasecont.app.FitPanel.readData(file);
+            testCase.verifyEqual(copies(), before);
+        end
+
+        function aHandMadeFileThatNamesDataOfObjectsIsRead(testCase)
+            x = matrix(6, 0, [2 2], 'D', 9, typecast([0 1 1 2], "uint8"));
+            objects = matrix(9, 0, [1 8], '', 2, zeros(1, 8, "uint8"));
+            for bytes = {x, packed(x)}
+                file = testCase.put("named.mat", ...
+                    [headerAt(256, 128 + numel(bytes{1})) bytes{1} objects]);
+                [t, Y] = phasecont.app.FitPanel.readData(file);
+                testCase.verifyEqual([t Y], [0 1; 1 2]);
             end
         end
 
