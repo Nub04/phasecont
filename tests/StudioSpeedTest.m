@@ -1,8 +1,8 @@
 classdef StudioSpeedTest < matlab.unittest.TestCase
     % Tests of the work that the window leaves out: it does not write a table
     % that holds what it would get, nor draw the diagram again for a seed that
-    % changes nothing on it, and it takes the extremes of a cycle without a
-    % copy. No test has a time limit; the windows are hidden.
+    % changes nothing on it, and a session block needs no slow base64 encode.
+    % No test has a time limit; the windows are hidden.
 
     methods (TestClassSetup)
         function addToolbox(testCase)
