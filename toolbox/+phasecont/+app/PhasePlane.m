@@ -331,6 +331,8 @@ classdef PhasePlane < handle
         % press in the 3D view; a click is a press and a release that
         % stay put, and a drag rotates.
         Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
+        % The listeners on the chosen tab of the views around the plane.
+        ViewListeners = event.listener.empty
         % The listeners on the axes limits and the timer that waits for a
         % mouse zoom to settle (3D view).
         LimListeners = event.listener.empty
@@ -637,6 +639,7 @@ classdef PhasePlane < handle
                 app.Studio = st;
                 st.setModel(m);
                 app.buildUi();
+                app.watchViews();
                 st.attachRunner();
                 if owns
                     app.handBranches(string(source));
@@ -1381,6 +1384,7 @@ classdef PhasePlane < handle
 
         function delete(app)
             % Close the window and free a model that the app loaded itself.
+            delete(app.ViewListeners);
             app.stopLimWatch();
             app.dropMouse();
             app.dropWidgets();
@@ -1853,10 +1857,35 @@ classdef PhasePlane < handle
         end
 
         function tf = wheelZooms(app)
-            % True while the 2D plot of a model with a window shows.
+            % True while the 2D plot of a model with a window shows: its
+            % tab is chosen, and so is every tab around the plane.
             tabs = app.Ui.Tabs;
             tf = tabs.SelectedTab ~= app.Ui.TimeTab && tabs.SelectedTab ~= app.Ui.Grid3.Parent ...
                 && app.ZIndex == 0 && app.View ~= "delay";
+            tab = ancestor(tabs, "uitab");
+            while tf && ~isempty(tab)
+                tf = isequal(tab.Parent.SelectedTab, tab);
+                tab = ancestor(tab.Parent, "uitab");
+            end
+        end
+
+        function watchViews(app)
+            % A wheel callback of a figure stops the zoom of every axes in
+            % it, so it is set only while the plane shows: the line under
+            % the plot is made again when a view around the plane changes.
+            tab = ancestor(app.Ui.Tabs, "uitab");
+            while ~isempty(tab)
+                app.ViewListeners(end+1) = addlistener(tab.Parent, "SelectedTab", ...
+                    "PostSet", @(~, ~) app.onView());
+                tab = ancestor(tab.Parent, "uitab");
+            end
+        end
+
+        function onView(app)
+            % A tab group also changes while the window is being closed.
+            if isvalid(app) && isvalid(app.Figure) && ~app.Figure.BeingDeleted && isvalid(app.Ui.Tabs)
+                app.updateColorLine();
+            end
         end
 
         function parts = colorParts(app)

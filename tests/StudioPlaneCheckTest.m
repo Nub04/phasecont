@@ -60,6 +60,17 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
         end
 
+        function theWheelOfThePlaneLeavesTheOtherViewsTheirZoom(testCase)
+            [st, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            testCase.assertNotEmpty(p.Figure.WindowScrollWheelFcn);
+            % A wheel callback of the window stops the zoom of every axes.
+            st.show("Diagram");
+            testCase.verifyEmpty(p.Figure.WindowScrollWheelFcn);
+            views = findobj(st.Figure, "Tag", "pc-view-tabs");
+            views.SelectedTab = findobj(views, "Tag", "pc-view-workspace");
+            testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);
+        end
+
         function aValueWithDecimalsHasRoomInThePointsList(testCase)
             [st, p] = testCase.open(["x'=1.5*x-x*y" "y'=x*y-3*y" "init x=1,y=1"]);
             p.setWindow([-1 6 -1 4]);
