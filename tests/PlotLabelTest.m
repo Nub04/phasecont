@@ -50,6 +50,26 @@ classdef PlotLabelTest < matlab.unittest.TestCase
             set(tx, "Units", "data");
         end
 
+        function verifyBesideMarks(testCase, ax, names)
+            % The anchor of each label named stands a few pixels off the
+            % point that the label holds, whatever the limits of AX say.
+            for name = names
+                t = findobj(ax, "Tag", "pc-label", "String", name);
+                testCase.assertNumElements(t, 1);
+                kept = t.Position;
+                t.Units = "pixels";
+                at = t.Position(1:2);
+                t.Units = "data";
+                t.Position = [t.UserData 0];
+                t.Units = "pixels";
+                off = at - t.Position(1:2);
+                t.Units = "data";
+                t.Position = kept;
+                testCase.verifyTrue(abs(off(1)) >= 3 && abs(off(1)) <= 9 ...
+                    && abs(off(2)) >= 1 && abs(off(2)) <= 6, name + " " + mat2str(off, 3));
+            end
+        end
+
         function ax = newAxes(testCase)
             fig = figure(Visible = "off");
             testCase.addTeardown(@() close(fig, "force"));
@@ -157,6 +177,28 @@ classdef PlotLabelTest < matlab.unittest.TestCase
                 testCase.verifyGreaterThanOrEqual(t.Position(1:2), [1 1], t.String);
                 testCase.verifyLessThanOrEqual(t.Position(1:2), [2 2], t.String);
             end
+        end
+
+        function aLimitAtInfKeepsTheLabelsAtTheirMarks(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 2 3], [1 2 3], ["BP" "H" "LP"]), Parent = ax);
+            drawnow
+            xlim(ax, [1.5 Inf]);
+            drawnow
+            testCase.verifyBesideMarks(ax, "H");
+            ylim(ax, [-Inf Inf]);
+            drawnow
+            testCase.verifyBesideMarks(ax, "H");
+        end
+
+        function aSecondYAxisKeepsTheLabelsAtTheirMarks(testCase)
+            ax = testCase.newAxes();
+            plot(testCase.twoPoints([1 2 3], [1 2 3], ["BP" "H" "LP"]), Parent = ax);
+            drawnow
+            yyaxis(ax, "right");
+            plot(ax, [1 3], [1000 2000]);
+            drawnow
+            testCase.verifyBesideMarks(ax, ["BP" "H"]);
         end
 
         function aFailedLivePlotKeepsTheAxes(testCase)

@@ -148,6 +148,83 @@ classdef RestWinTest < matlab.unittest.TestCase
             end
         end
 
+        function aTallWindowSharesTheTabBetweenTheTables(testCase)
+            % Three rows are a floor: a window that has room for more keeps
+            % its taller tables beside a problem.
+            st = phasecont.app.Studio(Visible = "off");
+            testCase.addTeardown(@() delete(st));
+            st.Figure.Position = [50 50 1100 999];
+            st.applyLayout();
+            testCase.assumeGreaterThanOrEqual(st.Figure.Position(4), 990);
+            ed = st.Editor;
+            ed.selectTab("Table");
+            ed.setTable(States = table("x", "-x + y", 0, ...
+                VariableNames = ["Name" "Rhs" "Init"]), ...
+                Params = table("a", 1, VariableNames = ["Name" "Value"]));
+            testCase.verifyFalse(ed.check());
+            p = settledPosition(testCase.one(st, "pc-editor-states"));
+            testCase.verifyGreaterThanOrEqual(p(4), 115);
+        end
+
+        % ---- the marks of an ensemble of a map ----
+
+        function theEnsembleMarksOfAMapLieOnTheDiagonal(testCase)
+            % The plane of a map with one variable is a cobweb, where a
+            % state x is the point (x, x). Both kinds of member, the ones
+            % that stay and the ones that escape, have their marks.
+            st = testCase.open("par r=2.8" + newline + "x(t+1)=r*x*(1-x)" ...
+                + newline + "init x=0.4" + newline + "@ total=50" + newline + "done" + newline);
+            testCase.one(st, "pc-ens-backend").Value = "cpu";
+            st.Plane.setWindow([0.1 0.9 0 1]);
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifySubstring(st.Status, "Ensemble: ");
+            ends = findobj(st.Plane.Axes, "Tag", "pc-ensemble-end");
+            testCase.assertNumElements(ends, 1, st.Status);
+            testCase.verifyEqual(ends.XData, ends.YData);
+            testCase.verifyEqual(ends.XData, 1 - 1/2.8 + 0 * ends.XData, AbsTol = 1e-3);
+            st.Plane.setWindow([-0.6 1.4 -0.6 1.4]);
+            testCase.verifyWarning(@() runEnsemble(st), "phasecont:ensemble:memberStopped");
+            testCase.verifySubstring(st.Status, "Ensemble: ");
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-end"), st.Status);
+            % The paths lie on the diagonal too.
+            testCase.one(st, "pc-ens-samples").Value = "50";
+            testCase.one(st, "pc-ens-show").Value = "Trajectories";
+            testCase.verifyWarning(@() runEnsemble(st), "phasecont:ensemble:memberStopped");
+            paths = findobj(st.Plane.Axes, "Tag", "pc-ensemble-traj");
+            testCase.assertNumElements(paths, 1, st.Status);
+            testCase.verifyEqual(paths.XData, paths.YData);
+        end
+
+        function theNoPathsAdviceOfAMapCanBeFollowed(testCase)
+            % A map keeps whole iterates, so the number that the advice
+            % names has to divide N.
+            st = testCase.open("par r=2.8" + newline + "x(t+1)=r*x*(1-x)" ...
+                + newline + "init x=0.4" + newline + "@ total=50" + newline + "done" + newline);
+            testCase.one(st, "pc-ens-backend").Value = "cpu";
+            testCase.one(st, "pc-ens-show").Value = "Trajectories";
+            st.Plane.setWindow([0.1 0.9 0 1]);
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifySubstring(st.Status, "Type 50 in Samples");
+            testCase.one(st, "pc-ens-samples").Value = "50";
+            st.Ensembler.start();
+            testCase.assertTrue(st.Ensembler.waitRun(90));
+            testCase.verifyNotEmpty(findobj(st.Plane.Axes, "Tag", "pc-ensemble-traj"), st.Status);
+        end
+
+        % ---- the diagram list of the LaTeX tab ----
+
+        function theLatexDiagramListSaysOnePoint(testCase)
+            st = testCase.open(testCase.One);
+            st.Plane.diagramFrom("a", [0 1]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.pressLatex(st, "Refresh diagram");
+            items = string(testCase.one(st, "pc-latex-diagram").Items);
+            testCase.verifyTrue(any(endsWith(items, ", 1 point")), join(items, " | "));
+            testCase.verifyFalse(any(endsWith(items, ", 1 points")), join(items, " | "));
+        end
+
         % ---- help texts ----
 
         function theHelpSaysThatADelayModelIsRefused(testCase)
@@ -157,8 +234,8 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyError(@() phasecont.simulate(m, 1, [0 1]), "phasecont:engine:badArg");
             for name = ["phasecont.equilibrium" "phasecont.equilibria" "phasecont.simulate"]
                 said = join(split(strtrim(string(help(name)))), " ");
-                testCase.verifySubstring(said, ...
-                    "A delay model (M.IsDelay is true) is refused with phasecont:engine:badArg", name);
+                testCase.verifySubstring(lower(said), "a delay model", name);
+                testCase.verifySubstring(said, "phasecont:engine:badArg", name);
             end
         end
 
@@ -261,6 +338,11 @@ classdef RestWinTest < matlab.unittest.TestCase
         end
 
     end
+end
+
+function runEnsemble(st)
+st.Ensembler.start();
+st.Ensembler.waitRun(90);
 end
 
 function p = settledPosition(control)

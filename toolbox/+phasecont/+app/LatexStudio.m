@@ -338,8 +338,12 @@ classdef LatexStudio < handle
                     data = cell(1, numel(list));
                     for j = 1:numel(list)
                         b = list{j};
-                        items{j} = sprintf('%d: %s in %s, %d points', j, b.Type, ...
-                            char(strjoin(b.Free, ", ")), size(b.Alpha, 1));
+                        word = "points";
+                        if size(b.Alpha, 1) == 1
+                            word = "point";
+                        end
+                        items{j} = sprintf('%d: %s in %s, %d %s', j, b.Type, ...
+                            char(strjoin(b.Free, ", ")), size(b.Alpha, 1), word);
                         data{j} = j;
                     end
                 end

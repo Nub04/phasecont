@@ -1188,7 +1188,7 @@ classdef RunPanel < handle
                 if st.State ~= "running"
                     obj.finishRun();
                 else
-                    obj.Ui.Progress.Text = sprintf('%d points', st.Points);
+                    obj.Ui.Progress.Text = char(countPoints(st.Points));
                     obj.setStatus(obj.runText(st.Points));
                 end
             catch err

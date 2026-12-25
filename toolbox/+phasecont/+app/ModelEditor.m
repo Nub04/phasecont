@@ -368,7 +368,8 @@ classdef ModelEditor < handle
                 return
             end
             rows = {"1x", "1x", "1x"};
-            if ~isempty(app.Diagnostics) && app.Figure.Position(4) < 1000
+            % A taller window leaves each table more than three rows.
+            if ~isempty(app.Diagnostics) && app.Figure.Position(4) < 933
                 % A header and three rows.
                 rows = {102, 102, 102};
             end
