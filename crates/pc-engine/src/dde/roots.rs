@@ -287,6 +287,19 @@ fn assemble(p: &LinearDde, read: &[usize], nodes: &Nodes, n: usize) -> Vec<f64> 
     a
 }
 
+/// `(D_ik)` for `i, k >= 1`, column-major. Its eigenvalues are those of `A_n` that
+/// [`assemble`] leaves out, `d - r` times each. They approximate no root, but Newton carries
+/// some of them to a root that no eigenvalue of `B_n` is near when `n` is small.
+fn node_matrix(nodes: &Nodes, n: usize) -> Vec<f64> {
+    let mut a = vec![0.0; n * n];
+    for k in 1..=n {
+        for i in 1..=n {
+            a[(k - 1) * n + i - 1] = nodes.diff(i, k);
+        }
+    }
+    a
+}
+
 /// `Delta(lambda)` and `Delta'(lambda)`, row-major.
 fn delta(p: &LinearDde, lam: C) -> (Vec<C>, Vec<C>) {
     let d = p.dim;
@@ -776,24 +789,36 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
     let norms = frobenius_norms(p);
     let floor = tolerance_floor(&norms);
-    let ev = if root_bound(p) * tau_max < NO_DELAY {
+    // The starts are the eigenvalues of `A_n`, the matrix with nodes for every state: those of
+    // `ev` once and those of `rest` `copies` times.
+    let copies = p.dim - read.len();
+    let (ev, rest) = if root_bound(p) * tau_max < NO_DELAY {
         // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
         // roots, which are those of the equation without delays.
         pc_linalg::room(p.dim, p.dim)?;
-        eigenvalues(&without_delays(p), p.dim)?
+        (eigenvalues(&without_delays(p), p.dim)?, Vec::new())
     } else {
         // Each large matrix is asked for right before it is made: `vec!` ends the process
         // where the memory does not give it. The first one is held beside the second.
         pc_linalg::room(o.n + 1, o.n + 1)?;
         let nodes = Nodes::chebyshev(o.n, tau_max);
         pc_linalg::room(order, order)?;
-        eigenvalues(&assemble(p, &read, &nodes, o.n), order)?
+        let ev = eigenvalues(&assemble(p, &read, &nodes, o.n), order)?;
+        let rest = if copies == 0 {
+            Vec::new()
+        } else {
+            pc_linalg::room(o.n, o.n)?;
+            eigenvalues(&node_matrix(&nodes, o.n), o.n)?
+        };
+        (ev, rest)
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
-    // Each root with its residual and the eigenvalue it was refined from.
-    let mut found: Vec<(C, f64, C)> = Vec::new();
+    // Each root with its residual, the eigenvalue it was refined from and how often that
+    // eigenvalue stands in the spectrum of `A_n`.
+    let mut found: Vec<(C, f64, C, usize)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
-    for &(re, im) in &ev {
+    let ones = ev.iter().map(|&e| (e, 1));
+    for ((re, im), weight) in ones.chain(rest.iter().map(|&e| (e, copies))) {
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
@@ -802,14 +827,14 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
-                    found.push((lam, rho, C::new(re, im)));
+                    found.push((lam, rho, C::new(re, im), weight));
                 }
             }
             _ => {
                 if re >= o.re_min {
-                    unrefined.push((re, im));
+                    unrefined.extend(std::iter::repeat_n((re, im), weight));
                     if im > 0.0 {
-                        unrefined.push((re, -im));
+                        unrefined.extend(std::iter::repeat_n((re, -im), weight));
                     }
                 }
             }
@@ -818,7 +843,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     // Two starts can refine to the same root. Keep the one with the smaller residual.
     found.sort_by(|x, y| x.1.total_cmp(&y.1));
     let mut kept: Vec<Kept> = Vec::new();
-    for (lam, rho, start) in found {
+    for (lam, rho, start, weight) in found {
         let tol = DEDUPE_TOL * (floor + lam.abs());
         let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
             Some(i) => i,
@@ -843,7 +868,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         k.spread = k.spread.max((lam - k.root).abs());
         let away = (start - k.root).abs();
         // A start above the axis stands for its conjugate too.
-        let stands_for = 1 + usize::from(!k.pair && start.im > 0.0);
+        let stands_for = weight * (1 + usize::from(!k.pair && start.im > 0.0));
         k.landed += stands_for;
         if away <= MULTIPLE_TOL * (floor + k.root.abs()) && (!k.pair || away <= k.root.im) {
             k.times += stands_for;

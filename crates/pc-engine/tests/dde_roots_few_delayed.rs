@@ -124,3 +124,25 @@ fn the_limit_counts_nodes_only_for_the_states_read_delayed() {
     // No state is read with a delay: n stays bounded.
     refused(&ring(2, 0.0, 0.0), usize::MAX);
 }
+
+// At n = 2 no eigenvalue of the matrix with nodes for `x` alone is near the second pair. The
+// eigenvalues of the node matrix are starts too, and one of them leads Newton there.
+#[test]
+fn a_root_that_only_the_node_matrix_leads_to_is_kept() {
+    let p = LinearDde {
+        dim: 2,
+        a0: vec![-0.0884065, -1.87976, -1.58106, -0.313139],
+        delays: vec![(4.2351, vec![0.30178, 0.0, 1.29507, 0.0])],
+    };
+    let set = run(&p, 2, -0.8);
+    assert_eq!(set.roots.len(), 4, "{:?}", set.roots);
+    let (re, im) = (-0.17356703546994195, 1.444693372950528);
+    for want in [im, -im] {
+        let near = set
+            .roots
+            .iter()
+            .filter(|r| (r.re - re).hypot(r.im - want) <= 1e-10)
+            .count();
+        assert_eq!(near, 1, "root {re} + {want} i in {:?}", set.roots);
+    }
+}
