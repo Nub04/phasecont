@@ -1022,7 +1022,7 @@ n = numel(bytes);
 text = repmat('=', 1, 4 * ceil(n / 3));
 % A part at a time, so that the integers in between stay small. A part holds
 % whole groups of 3 bytes.
-part = 3 * 2^18;
+part = 3 * 2^14;
 for first = 0:part:n-1
     b = reshape(bytes(first+1:min(first + part, n)), 1, []);
     pad = mod(-numel(b), 3);
