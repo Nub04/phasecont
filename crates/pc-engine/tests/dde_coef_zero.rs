@@ -195,3 +195,27 @@ fn a_zero_coefficient_in_mixed_coordinates_is_read_as_0_or_named() {
         }
     }
 }
+
+// `Re g110` cancels here and `g200` is small, so `e` multiplies what is left of `g110` by about
+// 1e10: a `g110` that counts as 0 does so in `e` too.
+#[test]
+fn a_g110_that_counts_as_0_does_so_in_e() {
+    let t = PI / 2.0;
+    let (x, y) = ("((u-0.5*v)/1.15)", "((v+0.3*u)/1.15)");
+    let fx = format!("(1e-9)*{x}^2+(-7)*{x}^3+(-1)*{y}^2+7.3*{x}*{y}+0.7*{x}*{y}^2");
+    let fy = format!(
+        "-(delay(v,{t})+0.3*delay(u,{t}))/1.15+0.4*{x}^2*{y}+0.3*{x}^3+0.2*{y}^3+0.9*{x}^2"
+    );
+    let src = format!("u'={fx}+0.5*({fy})\nv'={fy}-0.3*({fx})\ndone\n");
+    let r = zh(&src, 0.0, 1.0);
+    assert_eq!((r.zeroed, r.doubted), (2, 0), "{:?}", r.g110);
+    assert_ne!(r.g110[0], 0.0, "the test needs a remainder");
+    assert_eq!(r.theta, Some(0.0));
+    // e = Re[g210 + g110 (Re g021 / g011 - 3/2 g300 / g200 + g111 / (2 g011)) - g021 g200 / g011]
+    // with g200 and g011 real and Re g110 = 0.
+    assert_eq!((r.g200[1], r.g011[1]), (0.0, 0.0));
+    let inner_im = -1.5 * r.g300[1] / r.g200[0] + r.g111[1] / (2.0 * r.g011[0]);
+    let want = r.g210[0] - r.g110[1] * inner_im - r.g021[0] * r.g200[0] / r.g011[0];
+    let e = r.e.expect("e");
+    assert!((e - want).abs() <= 1e-12 * want.abs(), "{e} {want}");
+}

@@ -151,9 +151,14 @@ fn zero_hopf_scaled(
     let e = if zero(0b101) {
         None
     } else {
+        let g110 = if zero(0b010) {
+            C::new(0.0, g.g110.im)
+        } else {
+            g.g110
+        };
         let inner = C::new(g.g021.re, 0.0).div(g.g011) - g.g300.div(g.g200).scale(1.5)
             + g.g111.div(g.g011.scale(2.0));
-        let t = g.g210 + g.g110 * inner - (g.g021 * g.g200).div(g.g011);
+        let t = g.g210 + g110 * inner - (g.g021 * g.g200).div(g.g011);
         t.re.is_finite().then_some(t.re)
     };
     let pair = |c: C| [c.re, c.im];
