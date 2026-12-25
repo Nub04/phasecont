@@ -416,6 +416,22 @@ classdef FitMatFileTest < matlab.unittest.TestCase
             testCase.verifyRefused(far, "keeps its values in another file");
         end
 
+        function manyVariablesAreReadSoon(testCase)
+            % load takes about half a minute for 5000 names.
+            s = struct();
+            for k = 1:5000
+                s.("v" + k) = k;
+            end
+            file = testCase.Folder + "/many.mat";
+            for version = ["-v7" "-v6"]
+                save(file, "-struct", "s", version);
+                tic
+                S = phasecont.app.FitPanel.loadData(file);
+                testCase.verifyLessThan(toc, 15, version);
+                testCase.verifyEqual(cell2mat(struct2cell(S)).', 1:5000, version);
+            end
+        end
+
         function theTimeOfALargeFileStaysSmall(testCase)
             % A file of a million rows is read by load itself; the walk
             % reads a few bytes of it.

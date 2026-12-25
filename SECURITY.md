@@ -76,7 +76,8 @@ handled as vulnerabilities, but a way around a stated mitigation is.
    data. Of a `.mat` file the Fit panel takes only real, full arrays of
    numbers, which it finds in the bytes of the file before it loads anything.
    From a version 7.3 file it reads them without `load`, and every other
-   variable stays unread. From an older file it gives `load` their names.
+   variable stays unread. From an older file it gives `load` the name of the
+   number, or for more than one a temporary copy that holds them alone.
    When such a file also holds a table, a string, another object, a figure or
    a function handle, `load` gets a temporary copy of the file that holds the
    numbers alone, since MATLAB reads the data of those when it opens the

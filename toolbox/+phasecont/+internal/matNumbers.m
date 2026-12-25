@@ -45,7 +45,9 @@ if isempty(names)
 end
 from = file;
 wanted = names;
-if objects
+% load takes a long time for many names (half a minute for 5000). A copy
+% that holds the numbers alone is loaded whole.
+if objects || numel(names) > 1
     from = [tempname '.pcfit.mat'];
     removeCopy = onCleanup(@() removeFile(from));
     copyNumbers(file, spans, from);
