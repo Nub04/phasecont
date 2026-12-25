@@ -9,6 +9,7 @@ mod dense;
 mod eig;
 mod invariant;
 mod null;
+mod periodic;
 mod scale;
 
 pub use block::solve_shifted;
@@ -20,3 +21,4 @@ pub use invariant::{
     sign_function,
 };
 pub use null::{SvdNull, null_left, null_right, singular_values, svd_null};
+pub use periodic::product_eigenvalues;
