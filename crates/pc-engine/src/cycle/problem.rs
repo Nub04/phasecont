@@ -26,7 +26,7 @@ use super::codim2::{
 };
 use super::fast::Orbit;
 use super::mesh;
-use super::normal::{CycleBifurcation, normal_form};
+use super::normal::{CycleBifurcation, GOLDEN, normal_form, weyl};
 use crate::branch::Options;
 use crate::error::EngineError;
 use crate::model::ModelEval;
@@ -36,6 +36,7 @@ use pc_linalg::{
     BlockSystem, CondenseShape, Condenser, LinalgError, Lu, eigenvalues, eigvec,
     product_eigenvalues,
 };
+use std::f64::consts::SQRT_2;
 
 /// Where and along which parameter a periodic orbit is computed.
 #[derive(Clone, Debug)]
@@ -219,6 +220,10 @@ const LARGE_ENTRY: f64 = 67_108_864.0;
 /// of its size, or of 1 over the largest modulus for one below that, so that no product
 /// mu_i mu_j moves by more than 2^-26 of 1. PhaseCont value.
 const AGREE: f64 = 1.0 / 67_108_864.0;
+
+/// How far from -1 the multiplier and from antiperiodic the eigenfunction of a PD start may
+/// be before a large matrix sends them to `antiperiodic`.
+const PD_END: f64 = 1e-3;
 
 fn large_entry(mono: &[f64]) -> bool {
     mono.iter().any(|v| v.abs() >= LARGE_ENTRY)
@@ -1240,10 +1245,40 @@ impl<'a> CycleProblem<'a> {
     /// multiplier. It solves the linearized collocation equations with T and the extras held,
     /// from the eigenvector w of the monodromy matrix with 2-norm 1 at tau = 0, so it ends
     /// at mu w. `BadProblem` when that multiplier is not real.
+    ///
+    /// A matrix with a large entry holds neither mu nor w, and a solve from tau = 0 lets their
+    /// errors grow along the cycle. So mu comes from the intervals then, and where the
+    /// eigenfunction of the above is not antiperiodic it comes from `antiperiodic`.
     pub(crate) fn pd_eigenfunction(&mut self, x: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
         let n = self.model.n();
         let mono = self.monodromy(x)?;
-        let eigs = eigenvalues(&mono, n)?;
+        if !large_entry(&mono) {
+            return self.eigenfunction_from_start(&mono);
+        }
+        // Read before the solve below factors the blocks anew.
+        let intervals = self.interval_multipliers();
+        let found = self.eigenfunction_from_start(&mono);
+        let holds = found.as_ref().is_ok_and(|(psi, mu)| {
+            let end = &psi[psi.len() - n..];
+            let off = |(a, b): (&f64, &f64)| (a - mu * b).abs() <= PD_END;
+            (mu + 1.0).abs() <= PD_END && end.iter().zip(psi).all(off)
+        });
+        let dist = |z: &(f64, f64)| (z.0 + 1.0).hypot(z.1);
+        let mu = intervals.and_then(|v| v.into_iter().min_by(|a, b| dist(a).total_cmp(&dist(b))));
+        match mu {
+            // The product is off by the rounding of its largest entry, in mu as well.
+            Some((re, 0.0)) => match found {
+                Ok((psi, _)) if holds => Ok((psi, re)),
+                found => self.antiperiodic().map(|psi| (psi, re)).or(found),
+            },
+            _ => found,
+        }
+    }
+
+    /// `pd_eigenfunction` for the matrix `mono` of the blocks, run from tau = 0.
+    fn eigenfunction_from_start(&mut self, mono: &[f64]) -> Result<(Vec<f64>, f64), EngineError> {
+        let n = self.model.n();
+        let eigs = eigenvalues(mono, n)?;
         let dist = |z: &(f64, f64)| (z.0 + 1.0).hypot(z.1);
         let Some(&(re, im)) = eigs.iter().min_by(|a, b| dist(a).total_cmp(&dist(b))) else {
             return Err(EngineError::BadProblem("the model has no variables".into()));
@@ -1254,7 +1289,7 @@ impl<'a> CycleProblem<'a> {
                  from a PD point"
             )));
         }
-        let (w, _) = eigvec(&mono, n, (re, 0.0))?;
+        let (w, _) = eigvec(mono, n, (re, 0.0))?;
         let (dim, k, ext) = (self.dim(), self.k(), self.profile_len());
         let mut bc = try_zeros(boundary_len(n, k))?;
         for c in 0..n {
@@ -1277,6 +1312,45 @@ impl<'a> CycleProblem<'a> {
         self.condenser.solve(&sys, &rhs, &mut sol, self.parallel)?;
         sol.truncate(ext);
         Ok((sol, re))
+    }
+
+    /// The solution of the linearized collocation equations with T and the extras held and
+    /// v(1) = -v(0), for a multiplier -1 of the blocks: the bordered problem with a generic
+    /// column in the periodicity rows and a generic row, as in `normal`. Unlike a solve from
+    /// tau = 0 it does not amplify along a large multiplier.
+    fn antiperiodic(&mut self) -> Result<Vec<f64>, EngineError> {
+        let (n, m, k) = (self.model.n(), self.basis.m(), self.k());
+        let shape = CondenseShape::new(n, m, self.ntst, 1)?;
+        let ext = self.profile_len();
+        // Each interval block without its columns of the extras but one column of zeros.
+        let kept = n * m * (n * (m + 1));
+        let wide = kept + n * m * k;
+        let mut blocks = try_zeros(self.ntst.checked_mul(kept + n * m))?;
+        for (to, from) in blocks
+            .chunks_exact_mut(kept + n * m)
+            .zip(self.blocks.chunks_exact(wide))
+        {
+            to[..kept].copy_from_slice(&from[..kept]);
+        }
+        let mut bc = try_zeros(boundary_len(n, 1))?;
+        for c in 0..n {
+            bc[c + n * c] = 1.0;
+            bc[c + n * (n + c)] = 1.0;
+        }
+        bc[2 * n * n..].copy_from_slice(&weyl(n, SQRT_2));
+        let mut border = weyl(ext, GOLDEN);
+        border.push(0.0);
+        let mut rhs = try_zeros(Some(ext + 1))?;
+        rhs[ext] = 1.0;
+        let mut sol = try_zeros(Some(ext + 1))?;
+        let sys = BlockSystem {
+            blocks: &blocks,
+            bc: &bc,
+            border: &border,
+        };
+        Condenser::new(shape)?.solve(&sys, &rhs, &mut sol, self.parallel)?;
+        sol.truncate(ext);
+        Ok(sol)
     }
 }
 

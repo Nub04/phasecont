@@ -5,7 +5,7 @@ mod common;
 
 use common::load_in;
 use pc_engine::{
-    Branch, CycleSetup, CycleStart, Evaluator, HopfStart, Options, build, continue_cycle,
+    Branch, CycleSetup, CycleStart, Evaluator, HopfStart, Options, PdStart, build, continue_cycle,
 };
 use pc_ir::hostmath::exp;
 use std::f64::consts::PI;
@@ -172,5 +172,117 @@ fn a_multiplier_of_zero_beside_three_on_the_unit_circle_is_found() {
                 .fold(f64::INFINITY, f64::min);
             assert!(near <= tol, "al={}: {want} in {:?}", p.alpha, p.eigenvalues);
         }
+    }
+}
+
+/// At a PD point beside a multiplier of 8e81 the eigenfunction of -1 cannot be run forward
+/// from its value at 0. The period-doubled branch still starts there.
+#[test]
+fn a_period_doubled_branch_starts_beside_a_large_multiplier() {
+    let b = coupled();
+    let pd = b
+        .specials
+        .iter()
+        .find(|s| s.label == "PD")
+        .expect("a PD point");
+    let (model, info) = load_in("tests/models-cycles", "spread_coupled");
+    let mut model = build(&model, &info, Evaluator::Jit).unwrap();
+    let params = [pd.point.alpha, -100.0];
+    let start = CycleStart::Pd(PdStart::from_point(0, &params, &pd.point, 80, 4));
+    let opts = Options {
+        bounds: (0.1, 0.45),
+        hmax: 0.05,
+        max_steps: 6,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    let b = continue_cycle(model.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+    assert!(
+        b.points.len() > 3,
+        "{} points: {:?}",
+        b.points.len(),
+        b.warnings
+    );
+    for p in &b.points {
+        let period = p.u.last().unwrap();
+        assert!(
+            (period - 2.0 * PI).abs() < 1e-3,
+            "al={}: T = {period}",
+            p.alpha
+        );
+    }
+    let size = |i: usize| {
+        let u = &b.points[i].u;
+        u[..u.len() - 1]
+            .chunks_exact(5)
+            .map(|c| c[2].abs())
+            .fold(0.0, f64::max)
+    };
+    assert!(size(2) > 2.0 * size(0), "{} {}", size(0), size(2));
+}
+
+/// Where the large multiplier reaches the eigenvector of -1, the matrix holds neither that
+/// multiplier nor the eigenvector. A PD point is not reported as none, and the doubled
+/// branch is the same one at every size of the large multiplier.
+#[test]
+fn a_pd_start_does_not_take_the_rounding_of_a_large_multiplier() {
+    let cancel = AtomicBool::new(false);
+    let (model, info) = load_in("tests/models-cycles", "spread_turned");
+    let mut model = build(&model, &info, Evaluator::Jit).unwrap();
+    for k in [-8.0, -10.0, -20.0] {
+        let r = 0.2_f64.sqrt();
+        let profile = (0..=160)
+            .flat_map(|i| {
+                let t = 2.0 * PI * f64::from(i) / 160.0;
+                [r * t.cos(), r * t.sin(), 0.0, 0.0, 0.0]
+            })
+            .collect();
+        let start = CycleStart::Orbit(CycleSetup {
+            free: 0,
+            params: vec![0.2, k],
+            ntst: 40,
+            ncol: 4,
+            profile,
+            period: PI,
+        });
+        let opts = Options {
+            bounds: (0.1, 0.35),
+            hmax: 0.02,
+            max_steps: 200,
+            ..Options::default()
+        };
+        let b = continue_cycle(model.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+        let pd = b
+            .specials
+            .iter()
+            .find(|s| s.label == "PD")
+            .expect("a PD point");
+        let start = CycleStart::Pd(PdStart::from_point(
+            0,
+            &[pd.point.alpha, k],
+            &pd.point,
+            80,
+            4,
+        ));
+        let opts = Options {
+            bounds: (0.1, 0.45),
+            hmax: 0.05,
+            max_steps: 4,
+            ..Options::default()
+        };
+        let b = continue_cycle(model.as_mut(), &start, &opts, &cancel, &mut |_| ()).unwrap();
+        assert!(
+            !b.warnings.iter().any(|w| w.contains("not a PD point")),
+            "k={k}: {:?}",
+            b.warnings
+        );
+        let first = &b.points[0];
+        let period = first.u.last().unwrap();
+        assert!((period - 2.0 * PI).abs() < 1e-3, "k={k}: T = {period}");
+        assert!(
+            (first.alpha - 0.250_039_852_274).abs() < 1e-9,
+            "k={k}: al = {}",
+            first.alpha
+        );
     }
 }

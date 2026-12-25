@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::f64::consts::{PI, SQRT_2};
 
 /// The steps of the two Weyl sequences that give the generic borders, as on an NS curve.
-const GOLDEN: f64 = 0.618_033_988_749_894_9;
+pub(super) const GOLDEN: f64 = 0.618_033_988_749_894_9;
 
 /// A bifurcation of a limit cycle that has a normal form coefficient.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +234,7 @@ struct Lin<'a> {
 
 /// The first `len` values of the Weyl sequence of `step`, in [-1/2, 1/2): a border with a
 /// part along any fixed vector.
-fn weyl(len: usize, step: f64) -> Vec<f64> {
+pub(super) fn weyl(len: usize, step: f64) -> Vec<f64> {
     (1..=len).map(|q| (q as f64 * step).fract() - 0.5).collect()
 }
 
