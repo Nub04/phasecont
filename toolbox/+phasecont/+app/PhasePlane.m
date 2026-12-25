@@ -3107,11 +3107,23 @@ classdef PhasePlane < handle
 
         function text = pointText(app, pt)
             % The state of PT as "x = 1.5, y = 0" with 4 significant digits.
-            % As in the list, a coordinate at rounding level of the window
-            % shows as 0.
+            % As in the list, a plotted coordinate at rounding level of the
+            % window shows as 0, and another one at rounding level of its own
+            % start value.
             u = pt.U(:).';
+            others = setdiff(1:numel(u), app.plottedIndices());
+            hidden = app.hiddenZero(u(others), others);
             u(abs(u) <= 1e-12 * max(diff(app.Window(1:2)), diff(app.Window(3:4)))) = 0;
+            u(others) = hidden;
             text = strjoin(app.Model.Variables(:).' + " = " + compose("%.4g", u), ", ");
+        end
+
+        function u = hiddenZero(app, u, idx)
+            % U, values of the variables IDX that are not plotted, with
+            % rounding residue as 0: at most 1e-12 of max(1, |start value|).
+            % The window of the plotted variables says nothing about them.
+            init = app.modelStart();
+            u(abs(u(:)) <= 1e-12 * max(1, abs(init(idx(:))))) = 0;
         end
 
         function drawSelection(app)
@@ -3267,8 +3279,7 @@ classdef PhasePlane < handle
                 if ~isempty(others)
                     % The coordinates that are not plotted, so that a point
                     % such as (0, 0, 3) is not read as (0, 0) at the slice.
-                    u = pt.U(others);
-                    u(abs(u) <= max(tiny(1:2))) = 0;
+                    u = app.hiddenZero(pt.U(others), others);
                     type = strjoin(app.Model.Variables(others) ...
                     + " = " + compose("%.4g", u.'), ", ") + "; " + type;
                 end

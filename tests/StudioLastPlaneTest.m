@@ -120,6 +120,17 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             end
         end
 
+        function aHiddenVariableIsNotRoundedByThePlottedWindow(testCase)
+            text = "x'=5e8-x" + newline + "y'=5e8-y" + newline + "z'=1e-4-z" + newline ...
+                + "init x=5e8,y=5e8,z=0" + newline + "done" + newline;
+            [st, p] = testCase.open(text);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            tbl = testCase.one(st, "pc-auto-table");
+            testCase.verifySubstring(tbl.Data{1, 3}, 'z = 0.0001;');
+            p.selectPoint(1);
+            testCase.verifySubstring(p.Status, "z = 0.0001");
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;
