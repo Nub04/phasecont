@@ -238,6 +238,8 @@ const ZERO_PAIR: f64 = 1e-8;
 /// Whether the two critical eigenvalues `a`, `b` at `pt` are zero at once with two independent
 /// null vectors, as where several branches meet. One Jordan block, as at a Bogdanov-Takens
 /// point, has one null vector: its second smallest singular value does not fall on the step.
+/// An exact conjugate pair whose imaginary part is above the rounding of the Jacobian is a
+/// pair off the real axis, however slow, and no two zeros.
 fn two_zeros(
     p: &mut dyn Problem,
     pt: &Point,
@@ -258,7 +260,10 @@ fn two_zeros(
             beside = beside.max(s[s.len() - 1]);
         }
     }
-    Ok(singular_at(p, pt)?.is_some_and(|s| s[s.len() - 2] <= ZERO_PAIR * beside))
+    Ok(singular_at(p, pt)?.is_some_and(|s| {
+        let slow_pair = a.0 == b.0 && a.1 == -b.1 && !zero_to_rounding(a.1, s[0]);
+        !slow_pair && s[s.len() - 2] <= ZERO_PAIR * beside
+    }))
 }
 
 /// [`label`] of a zero of test `t` at the point `pt`, `ends` the other points of its step. A

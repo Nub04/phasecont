@@ -292,3 +292,35 @@ fn a_badly_scaled_bogdanov_takens_point_is_not_told_of_two_zeros() {
         }
     }
 }
+
+/// A pair `+-i w` with `w` far below the size of the step is still one pair, not two zero
+/// eigenvalues: in a wide parameter window, and beside a faster mode with long steps.
+#[test]
+fn a_slow_hopf_point_is_not_told_of_two_zeros() {
+    for (w, third, half, hmax, h0) in [
+        (1e-11, "z'=-z\n", 1.0, 0.3, 0.01),
+        (5e-8, "", 100.0, 10.0, 7.0),
+    ] {
+        let src = format!(
+            "par al=-{half}\nx'=al*x-{w:e}*y-x*(x^2+y^2)\ny'={w:e}*x+al*y-y*(x^2+y^2)\n{third}done\n"
+        );
+        let mut m = model(&src);
+        let opts = Options {
+            bounds: (-1.05 * half, 1.05 * half),
+            hmax,
+            h0,
+            ..Options::default()
+        };
+        let u0 = vec![0.0; if third.is_empty() { 2 } else { 3 }];
+        let b = continue_ep(
+            &mut *m,
+            &EpSetup::new(0, vec![-half], u0),
+            &opts,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        one_hopf(&b, w, &format!("omega = {w:e}"));
+        assert_eq!(told_of_two_zeros(&b), 0, "omega = {w:e}: {:?}", b.warnings);
+    }
+}
