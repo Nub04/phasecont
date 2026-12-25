@@ -97,6 +97,8 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `decl-init-t` | What does x(0)=t+2 declare? | `x(0)=t+2` | 10 | ODE0023 error, value must be a number literal | PhaseCont choice |
 | `decl-number-expr` | What does number z=1+1 declare? | `number z=1+1` | 1 | ODE0023 error, value must be a number literal | PhaseCont choice |
 | `decl-par-expr` | What does par a=1+1 declare? | `par a=1+1` | 1 | ODE0023 error, value must be a number literal | PhaseCont choice |
+| `deriv-time` | Are `x'(t)=` and `dx/dt(s)=` read as `x'=` and `dx/dt=`? | `x'(t)=-x`, `dy/dt(s)=y`, `aux v=x+10*y` | v@3=22.75 (8.5.2) | no diagnostic; computes v@3=22.75 | matches |
+| `deriv-time-number` | What does XPPAUT do with a number in the brackets of `x'(2)=`? | `x'(2)=-x` | 0.25 (8.5.2) | ODE0020 error | PhaseCont choice |
 | `derived-func-state` | What does a derived parameter get from a function that reads a state? | `!d=g(1)`, `g(u)=u*a+x` | 5 (the initial value of x) | ODE0053 error | PhaseCont choice |
 | `derived-later` | Can an aux read a derived parameter defined on a later line? | `aux v=d`, then `!d=a+1` | 4 | no diagnostic; computes 4 | matches |
 | `derived-state` | What does a derived parameter read from a state? | `!d=a*x` | 6 (the initial value of x) | ODE0053 error | PhaseCont choice |

@@ -2267,3 +2267,47 @@ fn a_plus_in_a_start_value_says_that_xppaut_starts_at_zero() {
         })
     );
 }
+
+#[test]
+fn a_letter_in_brackets_after_a_derivative_is_dropped_as_in_xppaut() {
+    // XPPAUT 8.5.2 runs `x'(t)=-x` and `dx/dt(t)=-x` as `x'=-x` (measured
+    // 2026-12-24).
+    for (text, plain) in [
+        ("x'(t)=-x", "x'=-x"),
+        ("X'(T)=-x", "X'=-x"),
+        ("x' ( t ) = -x", "x'=-x"),
+        ("x'(s)=-x", "x'=-x"),
+        ("dx/dt(t)=-x", "dx/dt=-x"),
+        ("dx/dt( s )=-x", "dx/dt=-x"),
+        ("dy[2]/dt(t)=-y2", "dy[2]/dt=-y2"),
+        ("y[2]'(t)=-y2", "y[2]'=-y2"),
+    ] {
+        assert_eq!(clean(text), clean(plain), "{text}");
+    }
+    assert_eq!(
+        clean("%[1..2]\ndy[j]/dt(t)=-y[j]\nx[j]'(t)=1\n%"),
+        clean("%[1..2]\ndy[j]/dt=-y[j]\nx[j]'=1\n%")
+    );
+}
+
+#[test]
+fn other_text_in_brackets_after_a_derivative_stays_an_error() {
+    for text in [
+        "x'(2)=-x",
+        "x'(foo)=-x",
+        "x'()=-x",
+        "x'(t+1)=-x",
+        "x'(t,s)=-x",
+        "x'(t) -x",
+        "x'(t)(t)=-x",
+    ] {
+        assert_eq!(codes(text), vec![MALFORMED_STATEMENT], "{text}");
+    }
+    for text in ["dx/dt(2)=-x", "dx/dt(foo)=-x", "dy[2]/dt(2)=-y2"] {
+        assert_eq!(codes(text), vec![UNRECOGNIZED_STATEMENT], "{text}");
+    }
+    // XPPAUT refuses these two as well: it reads `x(t)` as a Volterra equation.
+    for text in ["x(t)'=-x", "dx(t)/dt=-x"] {
+        assert_ne!(codes(text), Vec::<Code>::new(), "{text}");
+    }
+}

@@ -411,7 +411,6 @@ fn a_percent_comment_gets_a_hint() {
 #[test]
 fn textbook_derivatives_get_a_hint() {
     for (line, hint) in [
-        ("y'(t)=-y", "without `(t)`"),
         ("y''=-y", "two first-order equations"),
         ("dy(t)/dt=-y", "without `(t)`"),
     ] {

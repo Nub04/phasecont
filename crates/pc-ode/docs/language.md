@@ -150,6 +150,7 @@ These rules fix what the parser does where the manual is silent. Each rule says 
   - A user function has at least one parameter (PhaseCont choice).
   - Neither its name nor its parameters carry an index (PhaseCont choice).
   - The left side `x(t)=` is a Volterra equation (manual).
+- Derivatives. `x'(t)=` and `dx/dt(t)=` are read as `x'=` and `dx/dt=`, with any one letter in the brackets, as XPPAUT 8.5.2 reads them (measured 2026-12-24, probe `deriv-time`). XPPAUT drops any text there; a number or a longer name stays an error here (PhaseCont choice, probe `deriv-time-number`). `x(t)'=` and `dx(t)/dt=` are not derivatives in XPPAUT either, so they stay as they are.
 - `done`.
   - Text after `done` is not read, so it gives no diagnostic, but a comment right after `done` gets the warning ODE0085 like any other trailing comment.
   - `done` inside an array block also ends the block, which is reported as unclosed (PhaseCont choice).
