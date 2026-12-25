@@ -772,8 +772,38 @@ fn lost_kind(map: bool, opts: &Options) -> Option<Spectrum> {
     (opts.detect_lp && opts.detect_bp && third).then_some(kind)
 }
 
+/// A step on which a state ends this part of its own size away from where the predictor put
+/// it, and `JUMP_MISS` times farther than the predictor moved it, may have landed on another
+/// part of the curve. That is so with states far below 1, where the arclength is that of
+/// the parameter alone.
+const JUMP_SIZE: f64 = 0.5;
+const JUMP_MISS: f64 = 10.0;
+
+/// The first such step of the branch, as the index of its first point. A miss within 100
+/// `tol_x` counts as none.
+fn state_jump(points: &[Point], tol_x: f64) -> Option<usize> {
+    points.windows(2).position(|w| {
+        let (a, b) = (&w[0], &w[1]);
+        a.u.iter().zip(&b.u).zip(&a.tangent).any(|((x0, x1), v)| {
+            let moved = b.h * v;
+            let miss = (x1 - x0 - moved).abs();
+            miss > JUMP_SIZE * x0.abs().max(x1.abs())
+                && miss > JUMP_MISS * moved.abs()
+                && miss > 100.0 * tol_x
+        })
+    })
+}
+
 /// Adds the warnings of `lost::lost_points` to an equilibrium or fixed point branch.
 fn lost_warnings(branch: &mut Branch, map: bool, opts: &Options, skip_first: bool) {
+    if let Some(k) = state_jump(&branch.points, opts.tol_x) {
+        branch.warnings.push(format!(
+            "a state moved far more than the step predicted between points {k} and {}, so the \
+             run may have jumped to another part of the curve; check the points there with a \
+             smaller Hmax, or with the states in larger units",
+            k + 1
+        ));
+    }
     let Some(kind) = lost_kind(map, opts) else {
         return;
     };
