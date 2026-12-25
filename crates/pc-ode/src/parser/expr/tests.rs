@@ -457,16 +457,43 @@ fn a_plus_after_an_operator_is_dropped() {
 }
 
 #[test]
-fn a_leading_unary_plus_is_an_error_and_is_ignored() {
-    check_one("+x", UNARY_PLUS, (0, 1), Some(((0, 1), "")));
-    assert_eq!(tree("+x"), v("x"));
-    assert_eq!(codes("(+x)"), vec![UNARY_PLUS]);
-    assert_eq!(codes("f(1,+x)"), vec![UNARY_PLUS]);
-    assert_eq!(codes("not +x"), vec![UNARY_PLUS]);
-    assert_eq!(codes("++x"), vec![UNARY_PLUS, UNARY_PLUS]);
-    // A `-` after an ignored leading `+` is still at the start.
-    check_one("+-x", UNARY_PLUS, (0, 1), Some(((0, 1), "")));
-    assert_eq!(tree("+-x"), neg(v("x")));
+fn a_leading_plus_is_dropped_as_in_xppaut() {
+    // XPPAUT 8.5.2 reads a `+` in each of these places and drops it
+    // (measured 2026-12-24).
+    for (text, meaning) in [
+        ("+x", "x"),
+        ("+ x", "x"),
+        ("(+x)", "x"),
+        ("2+(+x)", "2+x"),
+        ("f(1,+x)", "f(1,x)"),
+        ("f(+1,x)", "f(1,x)"),
+        ("++x", "x"),
+        ("+++x", "x"),
+        ("+-x", "-x"),
+        ("+-+x", "-x"),
+        ("+x^2", "x^2"),
+        ("+(x)", "x"),
+        ("+sin(x)", "sin(x)"),
+        ("not(+x)", "not(x)"),
+        ("+not(0)", "not(0)"),
+        ("if(+x>0)then(+1)else(+2)", "if(x>0)then(1)else(2)"),
+        ("(+(+x))", "x"),
+    ] {
+        assert_eq!(clean(text), clean(meaning), "{text}");
+    }
+}
+
+#[test]
+fn a_plus_right_after_not_stays_an_error() {
+    // XPPAUT 8.5.2 refuses `not +x` (`Illegal syntax`).
+    check_one("not +x", UNARY_PLUS, (4, 5), Some(((4, 5), "")));
+    assert!(one("not +x").message.contains("after `not`"));
+    assert_eq!(codes("not ++x"), vec![UNARY_PLUS, UNARY_PLUS]);
+    assert_eq!(codes("NOT +x"), vec![UNARY_PLUS]);
+    // What is not a formula stays an error.
+    for text in ["+", "(+)", "x+", "+*2", "x*+*2"] {
+        assert!(!codes(text).is_empty(), "{text}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -895,7 +922,7 @@ fn unexpected_tokens() {
 
 #[test]
 fn one_expression_reports_every_independent_mistake() {
-    let text = "2*not 3 + (a!=b) + (+c) + 2 x";
+    let text = "2*not 3 + (a!=b) + (not +c) + 2 x";
     assert_eq!(
         codes(text),
         vec![MISPLACED_PREFIX, BANG_OPERATOR, UNARY_PLUS, BLANK_IN_TOKEN]
@@ -1386,7 +1413,7 @@ fn applying_a_fix_it_removes_the_diagnostic() {
         ("2 x", imp(n("2"), v("x"))),
         ("x * * 2", bin(B::StarStar, v("x"), n("2"))),
         ("3< =3", bin(B::Le, n("3"), n("3"))),
-        ("+x", v("x")),
+        ("not +x", not(v("x"))),
         ("a=b", bin(B::Eq, v("a"), v("b"))),
         ("2x", bin(B::Mul, n("2"), v("x"))),
         ("2*x>1", bin(B::Mul, n("2"), bin(B::Gt, v("x"), n("1")))),
@@ -1426,7 +1453,7 @@ fn a_plus_after_the_equals_of_a_statement_is_a_leading_plus() {
     let (e, _, diags) = slice("x=+1", 2);
     assert_eq!(e, n("1"));
     let got: Vec<Code> = diags.iter().map(|d| d.code).collect();
-    assert_eq!(got, vec![UNARY_PLUS]);
+    assert!(got.is_empty(), "{diags:#?}");
     let (_, _, diags) = slice("x=1*+1", 2);
     assert!(diags.is_empty(), "{diags:#?}");
 }

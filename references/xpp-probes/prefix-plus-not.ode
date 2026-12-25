@@ -1,0 +1,7 @@
+# prefix-plus-not: Is a + read right after not?
+# xpp: error
+# pc: ODE0011
+x'=0
+x(0)=3
+aux v=not +x
+@ total=0,dt=1

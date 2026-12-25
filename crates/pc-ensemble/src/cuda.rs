@@ -1223,15 +1223,7 @@ fn compile_kernel(
             let started = Instant::now();
             let image = compile_image(src, p, cc, job.math)?;
             let nvrtc = started.elapsed();
-            let load = |step: &'static str| {
-                move |e: DriverError| EnsembleError::GpuCompile(drv_text(step, &e))
-            };
-            let module = entry.ctx.load_module(image).map_err(load("load_module"))?;
-            let f = module.load_function(ENTRY).map_err(load("load_function"))?;
-            let keys = match src.contains(KEYS) {
-                true => Some(module.load_function(KEYS).map_err(load("load_function"))?),
-                false => None,
-            };
+            let (f, keys) = load_kernel(&entry.ctx, image, src.contains(KEYS))?;
             Ok(Kernel {
                 f,
                 keys,
@@ -1239,6 +1231,24 @@ fn compile_kernel(
                 spent: Arc::new(AtomicU64::new(0)),
             })
         })
+}
+
+/// Loads the compiled `image` and looks up its entry point, with `with_keys` the key
+/// kernel too.
+fn load_kernel(
+    ctx: &Arc<CudaContext>,
+    image: Ptx,
+    with_keys: bool,
+) -> Result<(CudaFunction, Option<CudaFunction>), EnsembleError> {
+    let load =
+        |step: &'static str| move |e: DriverError| EnsembleError::GpuLoad(drv_text(step, &e));
+    let module = ctx.load_module(image).map_err(load("load_module"))?;
+    let f = module.load_function(ENTRY).map_err(load("load_function"))?;
+    let keys = match with_keys {
+        true => Some(module.load_function(KEYS).map_err(load("load_function"))?),
+        false => None,
+    };
+    Ok((f, keys))
 }
 
 /// The members of one batch of `job`. The free memory bounds them. The private layout takes
@@ -2168,5 +2178,47 @@ mod tests {
             assert_ne!(driver_version(), Err(NOT_ON_MACOS.to_owned()));
             assert_ne!(nvrtc_version(), Err(NOT_ON_MACOS.to_owned()));
         }
+    }
+
+    #[test]
+    fn a_kernel_that_does_not_load_says_that_the_load_failed() {
+        // A module load or a symbol lookup that fails is no compile failure.
+        let ready = ensure_nvrtc().and_then(|()| {
+            guard(|| CudaContext::new(0))
+                .and_then(|c| c.map_err(|e| drv_text("create context", &e)))
+        });
+        let ctx = match ready {
+            Ok(ctx) => ctx,
+            Err(why) => {
+                let required = std::env::var("PC_REQUIRE_GPU")
+                    .map(|v| v.split(',').any(|b| b.trim() == "cuda"))
+                    .unwrap_or(false);
+                assert!(!required, "PC_REQUIRE_GPU names cuda, but: {why}");
+                eprintln!("SKIPPED: no CUDA device ({why})");
+                return;
+            }
+        };
+        let said = |image: Ptx, step: &str| {
+            let Err(error) = load_kernel(&ctx, image, false) else {
+                panic!("{step}: the module loaded");
+            };
+            let text = error.to_string();
+            assert!(
+                text.starts_with("GPU kernel load failed: ") && text.contains(step),
+                "{text}"
+            );
+            assert!(text.contains("CUDA_ERROR_"), "{text}");
+        };
+        said(Ptx::from_binary(b"not a module\0".to_vec()), "load_module");
+        // A module without the entry point: the symbol lookup fails.
+        let other = CompileOptions {
+            options: options("compute_80", Math::Exact),
+            ..Default::default()
+        };
+        let src = "extern \"C\" __global__ void another(double *a) { a[0] = 1.0; }";
+        said(
+            compile_ptx_with_opts(src, other).expect("compile"),
+            "load_function",
+        );
     }
 }

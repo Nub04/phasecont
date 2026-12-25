@@ -1,0 +1,7 @@
+# prefix-plus-x0: What does x(0)=+1 give as the start value of x?
+# xpp: 0
+# pc: ODE0023
+x'=0
+x(0)=+1
+aux v=x
+@ total=0,dt=1

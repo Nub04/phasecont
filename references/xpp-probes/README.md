@@ -88,7 +88,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `backslash-text` | What does XPPAUT 8.2.2 do with text after a backslash (`\5`)? | `x'=1+\5` then `2` | v@3=3 (continues, drops the `5`) | ODE0075 warning quoting `5`; computes v@3=3 | matches |
 | `backslash-text-comment` | What does XPPAUT 8.2.2 do with a comment after a backslash? | `x'=1+\ # five` then `2` | v@3=3 | ODE0075 warning that calls the text a comment; computes v@3=3 | matches |
 | `backslash-text-crlf` | Does a CRLF file behave like an LF file for text after a backslash? | the `backslash-text` file with CRLF line ends | v@3=3 | ODE0075 warning; computes v@3=3 | matches |
-| `backslash-trailing-comment-at` | What does a trailing `#` comment ending in a backslash do on an `@` line? | `@ total=1 # note \` then `,dt=0.5,meth=euler` | error | ODE0076 warning; the `@` line reads `@ total=1` | PhaseCont choice |
+| `backslash-trailing-comment-at` | What does a trailing `#` comment ending in a backslash do on an `@` line? | `@ total=1 # note \` then `,dt=0.5,meth=euler` | 3 rows: `dt=0.5` and `meth=euler` of the next line apply (8.5.2; 8.2.2 gave an error) | ODE0076 warning; the `@` line reads `@ total=1` | PhaseCont choice |
 | `backslash-trailing-comment-par` | What does a trailing `#` comment ending in a backslash do on a par line? | `par a=1 # note \` then `x'=a`, `x'=2` | v@3=2 (`x'=a` joins the par line) | ODE0076 warning; computes v@3=2 | matches |
 | `cont-aux` | Does a backslash continue an aux line? | `aux v=1+\` then `2` | 3 | no diagnostic; computes 3 | matches |
 | `cont-ode` | Does a backslash continue an ODE line (not line 1)? | `x'=0+\` then `0` | 13 | no diagnostic; computes 13 | matches |
@@ -313,7 +313,11 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `prefix-not-not` | What does a doubled not compute (not not 0)? | `not not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-not-start` | Is not at the start of a formula accepted (not 0)? | `not 0` | 1 | no diagnostic; computes 1 | matches |
 | `prefix-paren-neg` | Is prefix minus after ( accepted (2*(-3))? | `2*(-3)` | -6 | no diagnostic; computes -6 | matches |
-| `prefix-plus` | Is a unary plus accepted (+2)? | `+2` | error (no output) | ODE0011 error, unary `+` | matches |
+| `prefix-plus` | Is a unary plus accepted (+2)? | `+2` | 2 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 2 | matches |
+| `prefix-plus-not` | Is a + read right after not? | `not +x` | error | ODE0011 error, `+` right after `not` | matches |
+| `prefix-plus-par-double` | What does par a=++3 give? | `par a=++3` | 0 | ODE0023 error | PhaseCont choice |
+| `prefix-plus-values` | Is a + before a number value read? | `par a=+3`, `number b=+4`, `init y=+2`, `table f % +3 +1 +3 t^2` | 3421 (8.5.2) | no diagnostic; computes 3421 | matches |
+| `prefix-plus-x0` | What does x(0)=+1 give as the start value? | `x(0)=+1` | 0 | ODE0023 error with a fix-it that deletes the + | PhaseCont choice |
 | `prefix-pow-neg` | Is prefix minus after ^ accepted (2^-1)? | `2^-1` | 0.5 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 0.5 | matches |
 | `prefix-pow-not` | What does not after ^ compute (2^not 0)? | `2^not 0` | 1 | ODE0010 error, prefix only at the start, after `(` or `,`; fix-it adds parentheses | PhaseCont choice |
 | `prefix-sign-compare` | Does a minus after ^ take the comparison that follows? | `2^-a<3` | 0.5 (8.5.2) | ODE0014 warning; computes 0.5 | matches |
