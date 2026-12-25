@@ -7,11 +7,11 @@ use std::process::Command;
 
 #[test]
 fn a_benchmark_too_large_for_memory_says_what_it_needs() {
-    // The starting states of 100000000 members: 40 and 2 values of 8 bytes each, under a
-    // limit of about 1.4 GB.
-    for (case, gigabytes) in [("l96-40", "32.0 GB"), ("vdp-rk4", "1.6 GB")] {
+    // The starting states of 100000000 members: 40 and 8 values of 8 bytes each, under a
+    // limit of 4000000 KiB.
+    for (case, gigabytes) in [("l96-40", "32.0 GB"), ("l96-8", "6.4 GB")] {
         let out = Command::new("sh")
-            .args(["-c", "ulimit -v 1400000 && exec \"$0\" \"$@\""])
+            .args(["-c", "ulimit -v 4000000 && exec \"$0\" \"$@\""])
             .arg(env!("CARGO_BIN_EXE_pc-cli"))
             .args([
                 "ensemble",
