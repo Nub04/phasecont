@@ -105,6 +105,37 @@ classdef CoordinatesEdgeTest < matlab.unittest.TestCase
             testCase.verifyEqual(app.AutoSingular.Display, [0 0 0], AbsTol = 1e-9);
         end
 
+        function aLargeHeightDoesNotMergeThePointsOfAPlane(testCase)
+            % r' = r (r - 0.3) (1 - r), theta' = sin(theta), z' = 2e6 - z: the
+            % equilibria off the axis are x = +-0.3 and x = +-1 with y = 0
+            % at the height 2e6. The height is no part of the radius: the
+            % starts of the search lie at radii inside the window, and the
+            % point on the axis does not cover its neighbours.
+            for h = ["2e6" "200" "1"]
+                app = testCase.makeApp("r'=r*(r-0.3)*(1-r)" + newline + "theta'=sin(theta)" + newline + ...
+                    "z'=" + h + "-z", "r=0.5,theta=1,z=" + h, Coordinates = "cylindrical");
+                app.showEquilibria(true);
+                U = [app.AutoEquilibria.U];
+                testCase.assertSize(U, [3 4], h);
+                testCase.verifyEqual(sort(U(1, :) .* cos(U(2, :))), [-1 -0.3 0.3 1], h, AbsTol = 1e-6);
+            end
+        end
+
+        function pointsThatDifferInAnUnplottedVariableAreAllListed(testCase)
+            % r' = r (1 - r), theta' = sin(theta), z' = sin(3 z) + r - 1 in the
+            % polar plane: at each of (1, 0) and (-1, 0) every z = k pi / 3 is
+            % an equilibrium. Newton's method from z = 0.6, where 3 cos(3 z)
+            % is near 0, ends at different ones for different r.
+            app = testCase.makeApp("r'=r*(1-r)" + newline + "theta'=sin(theta)" + newline + ...
+                "z'=sin(3*z)+r-1", "r=0.5,theta=1,z=0.6", Coordinates = "polar");
+            app.showEquilibria(true);
+            U = [app.AutoEquilibria.U];
+            testCase.verifyEqual(abs(U(1, :)), ones(1, size(U, 2)), AbsTol = 1e-6);
+            Z = round(U(3, cos(U(2, :)) > 0), 6);
+            testCase.verifyGreaterThan(numel(Z), 1);
+            testCase.verifyNumElements(unique(Z), numel(Z));
+        end
+
         function theNullclineOnTheSeamIsDrawn(testCase)
             % theta' = sin(theta) is zero at theta = 0 and theta = pi. The
             % branch theta = pi is the negative x axis, up to the corner

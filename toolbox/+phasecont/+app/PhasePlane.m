@@ -4140,11 +4140,12 @@ classdef PhasePlane < handle
         end
 
         function R = cornerRadius(app)
-            % The largest distance from the origin to a point of the display
-            % box (2D or 3D).
+            % The largest radius of the coordinate system in the display box:
+            % the distance from the origin, or from the axis of a cylinder,
+            % where the height is a coordinate of its own.
             w = app.Window;
             v = [max(abs(w(1:2))), max(abs(w(3:4)))];
-            if app.ZIndex > 0
+            if app.ZIndex > 0 && app.Coordinates ~= "cylindrical"
                 v(3) = max(abs(app.ZWindow));
             end
             R = norm(v);
@@ -4218,11 +4219,21 @@ classdef PhasePlane < handle
             inr = Qm(keep, azCol) > -pi & Qm(keep, azCol) <= pi;
             [~, ord] = sort(double(~inr));
             keep = keep(ord);
+            % Two points are one when they meet in the display, where the
+            % coordinates that come from one radius share a scale, and in
+            % every variable that is not plotted.
+            scale = repmat(max(abs(P), [], 2), 1, size(P, 2));
+            if sys == "cylindrical"
+                scale = [repmat(max(abs(P(:, 1:2)), [], 2), 1, 2), abs(P(:, 3))];
+            end
+            rest = U(app.offAxes(), :).';
+            Q = [P, rest];
+            tol = 1e-6 * max(1, [scale, abs(rest)]);
             chosen = zeros(1, 0);
             for i = keep.'
                 dup = false;
                 for j = chosen
-                    if max(abs(P(i, :) - P(j, :))) <= 1e-6 * max(1, max(abs(P(i, :))))
+                    if all(abs(Q(i, :) - Q(j, :)) <= tol(i, :))
                         dup = true;
                         break
                     end
@@ -4286,14 +4297,17 @@ classdef PhasePlane < handle
             U = [app.AutoEquilibria.U];
             cm = phasecont.internal.coordMap;
             P = cm.forward(app.Coordinates, app.Convention, U(idx, :).');
-            tol = 1e-6 * max(1, app.cornerRadius());
+            tol = repmat(1e-6 * max(1, app.cornerRadius()), 1, numel(idx));
+            if app.Coordinates == "cylindrical"
+                tol(3) = 1e-6 * max(1, max(abs(app.ZWindow)));
+            end
             % A point of the singular set itself (r = 0, rho = 0, the polar
             % axis) is left to the analysis of the singular set.
             covered = cm.singular(app.Coordinates, app.Convention, U(idx, :).', app.singularTol()).';
             if ~isempty(app.AutoSingular)
                 where = reshape([app.AutoSingular.Display], numel(idx), []).';
                 for k = 1:size(where, 1)
-                    covered = covered | (max(abs(P - where(k, :)), [], 2) <= tol).';
+                    covered = covered | all(abs(P - where(k, :)) <= tol, 2).';
                 end
             end
             app.AutoEquilibria = app.AutoEquilibria(~covered);
