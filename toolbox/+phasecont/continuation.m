@@ -333,6 +333,9 @@ arguments
     options.NCOL = []
     options.Index = []
     options.MaxSteps = []
+    options.MaxS = []
+    options.MaxSt = []
+    options.MaxSte = []
     options.MaxStep = []   % refused with a hint
     options.Direction = []
     options.Bounds = []
@@ -381,6 +384,7 @@ if ~isempty(options.MaxStep)
         "MaxStep is not an option of continuation. Hmax is the largest " + ...
         "step length and MaxSteps the number of steps.");
 end
+options = phasecont.internal.maxStepsAlias(options, "phasecont:model:badOption");
 type = upper(string(options.Type));
 if ~isscalar(type) || ~ismember(type, ["EP" "LP" "H" "LC" "LPC" "PD" "NS" "HOM"])
     error("phasecont:model:badOption", ...
@@ -1181,8 +1185,13 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
         p = m.paramVector(params);
     end
 else
-    error("phasecont:model:badStart", ...
-        "START must be a phasecont.Point or a real state vector.");
+    how = "";
+    if isnumeric(start) && ~isempty(start) && ~isvector(start)
+        how = " Write the state as one row or one column with " + n ...
+            + " numbers, not as a matrix.";
+    end
+    error("phasecont:model:badStart", "%s", ...
+        "START must be a phasecont.Point or a real state vector." + how);
 end
 end
 

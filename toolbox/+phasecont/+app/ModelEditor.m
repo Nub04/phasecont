@@ -76,7 +76,7 @@ classdef ModelEditor < handle
     properties (SetAccess = private)
         % The last model that built without a diagnostic, or empty. Its Init
         % is NaN at a state whose initial value was not given.
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % The .ode text of Model.
         Source (1,1) string = ""
         Diagnostics (:,1) struct = repmat(struct("Line", NaN, "Column", NaN, ...
@@ -116,8 +116,19 @@ classdef ModelEditor < handle
         Appended (1,3) double = [Inf 0 0]
         Typed (1,1) struct = struct("names", strings(0, 1), ...
             "values", zeros(0, 1), "lines", zeros(0, 1))
-        % True from Open file until the plane has taken the file's model.
+        % True from the check that built a file of Open file until the
+        % plane has taken its model.
         Fresh (1,1) logical = false
+        % True from Open file until a check succeeds.
+        FilePending (1,1) logical = false
+        % What the Equations boxes and the Table tab held at the last check
+        % that built them: text or rows that differ never built.
+        Built (1,1) struct = struct("Equations", [], "Table", [])
+    end
+
+    properties (Constant, Access = private)
+        EquationsBit = uint8(1)
+        TableBit = uint8(2)
     end
 
     methods
@@ -298,8 +309,9 @@ classdef ModelEditor < handle
             app.setSource(ode);
             app.selectTab("Source");
             % Another file is another model: the plane does not keep what
-            % it showed for the one before.
-            app.Fresh = true;
+            % it showed for the one before. That holds once the file has
+            % built (checkTab), not for a file that fails.
+            app.FilePending = true;
             if app.check() && problem == "notUtf8"
                 app.setStatus(app.Status + " Warning: the file is not valid UTF-8; " ...
                     + "the bytes that do not fit were replaced.");
@@ -368,7 +380,8 @@ classdef ModelEditor < handle
                 return
             end
             rows = {"1x", "1x", "1x"};
-            if ~isempty(app.Diagnostics) && app.Figure.Position(4) < 1000
+            % A taller window leaves each table more than three rows.
+            if ~isempty(app.Diagnostics) && app.Figure.Position(4) < 933
                 % A header and three rows.
                 rows = {102, 102, 102};
             end
@@ -395,13 +408,22 @@ classdef ModelEditor < handle
             before = app.Source;
             app.Model = m;
             app.Fresh = false;
+            app.FilePending = false;
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
-            app.emptyOtherTabs("Source", before);
+            % Text that never built is not thrown away: it is in no model.
+            kept = app.unbuilt();
+            app.emptyOtherTabs("Source", before, kept);
             app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = "Showing the source of " + app.SourceName + ".";
+            if app.Source ~= before && bitand(kept, app.EquationsBit)
+                status = status + " The Equations tab keeps your text, which is not the open model.";
+            end
+            if app.Source ~= before && bitand(kept, app.TableBit)
+                status = status + " The Table tab keeps your rows, which are not the open model.";
+            end
             open = m.Variables(isnan(m.Init));
             if ~isempty(open)
                 status = status + " No initial value for " + join(open, ", ") ...
@@ -479,6 +501,14 @@ classdef ModelEditor < handle
             app.Model = m;
             app.Source = m.Source;
             app.emptyOtherTabs(app.Tab, before);
+            if app.Tab ~= "Source"
+                app.Built.(app.Tab) = app.tabContent(app.Tab);
+            end
+            if app.FilePending
+                % Only the check of the file's own text takes the file.
+                app.Fresh = app.Tab == "Source";
+                app.FilePending = false;
+            end
             if app.Tab ~= "Source"
                 % The Source tab follows the model, so a Check there keeps it.
                 app.setSource(m.Source);
@@ -759,14 +789,42 @@ classdef ModelEditor < handle
             end
         end
 
-        function emptyOtherTabs(app, holder, before)
+        function t = tabContent(app, tab)
+            % What the Equations boxes or the Table tab hold now.
+            ui = app.Ui;
+            if tab == "Equations"
+                t = {app.lines(ui.Eq), app.lines(ui.Par), app.lines(ui.Ini)};
+            else
+                t = {ui.States.Data, ui.Params.Data, ui.Aux.Data};
+            end
+        end
+
+        function bits = unbuilt(app)
+            % EquationsBit and TableBit for the tabs that hold something
+            % that no check has built into a model.
+            bits = uint8(0);
+            now = app.tabContent("Equations");
+            if any(strtrim(vertcat(now{:})) ~= "") && ~isequaln(now, app.Built.Equations)
+                bits = bitor(bits, app.EquationsBit);
+            end
+            now = app.tabContent("Table");
+            if any(cellfun(@hasValue, now)) && ~isequaln(now, app.Built.Table)
+                bits = bitor(bits, app.TableBit);
+            end
+        end
+
+        function emptyOtherTabs(app, holder, before, kept)
             % The Equations and Table tabs that do not hold the model of
             % the window are emptied, and say which model is open, so Check
             % on them cannot bring back an older one. HOLDER is the tab that
             % holds it, BEFORE the .ode text of the model before. The same
-            % text is the same model, and nothing changes.
+            % text is the same model, and nothing changes. KEPT holds the
+            % bits of unbuilt for the tabs to leave as they are.
             if app.Source == before
                 return
+            end
+            if nargin < 4
+                kept = uint8(0);
             end
             if holder == "Source"
                 open = "the open model is " + app.SourceName + ". Its text is on the Source tab.";
@@ -777,14 +835,16 @@ classdef ModelEditor < handle
             ui = app.Ui;
             if holder == "Equations"
                 ui.Eq.Placeholder = '';
-            else
+            elseif ~bitand(kept, app.EquationsBit)
                 ui.Eq.Value = {''};
                 ui.Par.Value = {''};
                 ui.Ini.Value = {''};
                 ui.Eq.Placeholder = char(note);
             end
             keep = holder == "Table";
-            if ~keep
+            if bitand(kept, app.TableBit) && ~keep
+                ui.TableNote.Text = 'These rows are not the open model.';
+            elseif ~keep
                 for key = ["States" "Params" "Aux"]
                     ui.(key).Data = cell(0, numel(ui.(key).ColumnName));
                     app.Selected.(key) = [];
@@ -1208,7 +1268,8 @@ classdef ModelEditor < handle
             init = zeros(numel(words), 1);
             for k = 1:numel(words)
                 try
-                    [~, v] = phasecont.internal.readAssignments("v = " + words(k), ...
+                    [~, v] = phasecont.internal.readAssignments( ...
+                        "v = " + regexprep(words(k), "^\+", ""), ...
                         "Initial values", false);
                 catch
                     v = [];
@@ -1233,6 +1294,22 @@ classdef ModelEditor < handle
                 app.setStatus(sprintf("%d problem(s). No model yet. Correct " ...
                     + "them, then click Check.", numel(app.Diagnostics)));
                 return
+            end
+            st = app.Studio;
+            if ~isempty(app.Model) && ~isempty(st) && isvalid(st) ...
+                    && ~isempty(st.Plane) && isvalid(st.Plane)
+                % The button replaces no plane that already shows this
+                % model, and asks before unsaved branches go.
+                if st.Plane.Model.Source == app.Model.Source
+                    app.guard(@() st.show("Plane"));
+                    return
+                end
+                if app.holdsUnsaved() && ~app.mayReplace()
+                    return
+                end
+                if ~isvalid(app)
+                    return
+                end
             end
             app.guard(@() app.openPhasePlane());
         end
@@ -1271,6 +1348,22 @@ end
 
 function d = emptyDiagnostics()
 d = repmat(struct("Line", NaN, "Column", NaN, "Message", "", "Id", ""), 0, 1);
+end
+
+function tf = hasValue(data)
+% True when a table of the Table tab holds more than blank cells.
+tf = false;
+if ~iscell(data)
+    data = table2cell(data);
+end
+for k = 1:numel(data)
+    v = data{k};
+    if isnumeric(v)
+        tf = tf || any(isfinite(v(:)));
+    else
+        tf = tf || any(strtrim(string(v)) ~= "");
+    end
+end
 end
 
 function place(component, row, col)
@@ -1549,10 +1642,16 @@ for k = 1:numel(lines)
         "tokens", "once");
     states = [states reshape(string(tok), 1, [])]; %#ok<AGROW>
 end
+declared = [states(:); reshape(string(params), [], 1)];
 for k = 1:strlength(name) - 1
     first = extractBefore(name, k + 1);
     rest = extractAfter(name, k);
-    if any(strcmpi(params, first)) && any(strcmpi([states(:); params(:)], rest))
+    if any(first == ["sin" "cos" "tan" "exp" "log" "sqrt" "abs" "sinh" "cosh" "tanh" "ln"]) ...
+            && any(strcmpi(declared, rest))
+        hint = "To call the function write " + first + "(" + rest + ").";
+        return
+    end
+    if any(strcmpi(declared, first)) && any(strcmpi(declared, rest))
         hint = "To multiply write " + first + "*" + rest + ".";
         return
     end

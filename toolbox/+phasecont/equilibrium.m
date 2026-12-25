@@ -5,9 +5,6 @@ function pt = equilibrium(m, x0, options)
 %   Label "EP", its eigenvalues and the parameters used. PT.Stable is true
 %   when every eigenvalue has negative real part.
 %
-%   A delay model (M.IsDelay is true) is refused with
-%   phasecont:engine:badArg: phasecont.continuation follows its equilibria.
-%
 %   On a map (M.IsMap is true) it solves F(x, p) = x for a fixed point, and
 %   PT.Eigenvalues holds the multipliers, the eigenvalues of the Jacobian of
 %   F. PT.Stable is true when every multiplier has modulus below 1.

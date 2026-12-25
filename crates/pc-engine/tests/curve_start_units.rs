@@ -198,3 +198,209 @@ fn a_map_start_without_a_unique_tangent_stays_refused_in_every_unit() {
         assert!(e.contains(DEFICIENT), "NS, s = {s:e}: {e}");
     }
 }
+
+/// A third equation that is zero in exact arithmetic gives a line of equilibria, so no start
+/// has a unique tangent. Its derivatives are zero or rounding noise: the row of a state
+/// equation is not divided by itself alone, or the noise would count as an equation.
+#[test]
+fn a_state_equation_that_is_noise_stays_refused_in_every_unit() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    for s in [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9] {
+        for t in [1.0, 1e3, 1e6] {
+            let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+            // The free state can start at any value, also a tiny one.
+            for z0 in [0.0, 1e-30, 1e-12, 0.7] {
+                for z in [
+                    format!("{x}*{y}/{y}-{x}"),
+                    format!("({x}+{y})^2-{x}^2-2*{x}*{y}-{y}^2"),
+                    format!("{x}*sin({y})^2+{x}*cos({y})^2-{x}"),
+                ] {
+                    let src = format!(
+                        "par a=1.3, b=2.69\nx'={t:e}*(a-(b+1)*{x}+{x}^2*{y})*{s:e}\n\
+                     y'={t:e}*(b*{x}-{x}^2*{y})*{s:e}\nz'={t:e}*({z})\ndone\n"
+                    );
+                    let u0 = vec![1.3 * s, 2.69 / 1.3 * s, z0];
+                    let setup = CurveSetup::new([1, 0], vec![1.3, 2.69], u0);
+                    let e = hopf(&src, &setup, &opts)
+                        .map(|b| b.points.len())
+                        .expect_err(&format!("s = {s:e}, t = {t:e}, z0 = {z0:e}, z' = {z}"))
+                        .to_string();
+                    assert!(
+                        e.contains(DEFICIENT)
+                            || e.contains("is not on the Hopf curve")
+                            || e.contains("is not a Hopf point"),
+                        "s = {s:e}, t = {t:e}, z' = {z}: {e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The same on a map curve: `z(t+1) - z` is zero in exact arithmetic.
+#[test]
+fn a_map_state_equation_that_is_noise_stays_refused_in_every_unit() {
+    let opts = Options {
+        max_steps: 10,
+        ..Options::default()
+    };
+    let cancel = AtomicBool::new(false);
+    for s in [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9] {
+        let (x, y) = (format!("(x/{s:e})"), format!("(y/{s:e})"));
+        for z in [
+            format!("({x}*0.7)*({y}+0.3)/({y}+0.3)-{x}*0.7"),
+            format!("({x}+0.37)^3-{x}^3-1.11*{x}^2-0.4107*{x}-0.050653"),
+            format!("1/(1/({x}*0.3))-{x}*0.3"),
+        ] {
+            let mut m = model(&format!(
+                "par a=2, d=0\nx(t+1)=a*x*(1-y/{s:e})+d*y\ny(t+1)=x\nz(t+1)=z+{z}\ndone\n"
+            ));
+            let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5 * s, 0.5 * s, 0.7]);
+            let e = continue_map_ns_curve(&mut *m, &setup, &opts, &cancel, &mut |_| {})
+                .map(|b| b.points.len())
+                .expect_err(&format!("s = {s:e}, z = {z}"))
+                .to_string();
+            assert!(
+                e.contains(DEFICIENT) || e.contains("did not converge"),
+                "s = {s:e}, z = {z}: {e}"
+            );
+        }
+    }
+}
+
+/// The options of a run in units `s`: the steps follow the size of the states.
+fn options_for(s: f64) -> Options {
+    Options {
+        bounds: (-50.0, 50.0),
+        hmax: 0.1 * s.max(1.0),
+        h0: 0.01 * s.max(1.0),
+        max_steps: 20,
+        ..Options::default()
+    }
+}
+
+/// The Brusselator with `x` in units `s`, `y` in units `1000 s`, a third state at zero and
+/// the time divided by `t`. Returns the branch and the largest relative error of its points.
+fn brusselator_apart(s: f64, t: f64) -> Result<(Branch, f64), EngineError> {
+    let sy = 1000.0 * s;
+    let src = format!(
+        "par a=1, b=2\nx'={t:e}*(a-(b+1)*(x/{s:e})+(x/{s:e})^2*(y/{sy:e}))*{s:e}\n\
+         y'={t:e}*(b*(x/{s:e})-(x/{s:e})^2*(y/{sy:e}))*{sy:e}\nz'={t:e}*(-z+0*x)\ndone\n"
+    );
+    let setup = CurveSetup::new([1, 0], vec![1.0, 2.0], vec![s, 2.0 * sy, 0.0]);
+    let br = hopf(&src, &setup, &options_for(s))?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, b, kappa, a) = (p.u[0], p.u[1], p.u[3], p.u[4], p.alpha);
+        err = err
+            .max((b - 1.0 - a * a).abs())
+            .max((x / (s * a) - 1.0).abs())
+            .max((y * a / (sy * b) - 1.0).abs())
+            .max((kappa / (t * a).powi(2) - 1.0).abs());
+    }
+    Ok((br, err))
+}
+
+/// The `NS` curve of the delayed logistic map with `x` in units `s` and `y` in units `1/s`.
+fn delayed_logistic_apart(s: f64) -> Result<(Branch, f64), EngineError> {
+    let is = 1.0 / s;
+    let mut m = model(&format!(
+        "par a=2, d=0\nx(t+1)=(a*(x/{s:e})*(1-y/{is:e})+d*(y/{is:e}))*{s:e}\n\
+         y(t+1)=(x/{s:e})*{is:e}\ndone\n"
+    ));
+    let setup = CurveSetup::new([0, 1], vec![2.0, 0.0], vec![0.5 * s, 0.5 * is]);
+    let cancel = AtomicBool::new(false);
+    let br = continue_map_ns_curve(&mut *m, &setup, &options_for(s), &cancel, &mut |_| {})?;
+    let mut err = 0.0_f64;
+    for p in &br.points {
+        let (x, y, a, kappa, d) = (p.u[0] / s, p.u[1] * s, p.u[2], p.u[3], p.alpha);
+        err = err
+            .max((a - 2.0).abs())
+            .max((x - 0.5 * (1.0 + d)).abs())
+            .max((y - 0.5 * (1.0 + d)).abs())
+            .max((kappa - 0.5 * (1.0 - d)).abs());
+    }
+    Ok((br, err))
+}
+
+/// A start that the plain rank test refuses and the test in the units of each equation takes
+/// can still be followed badly, because `tol_x` and `tol_f` are absolute. Such a run is
+/// refused or it says so and names the units. A run that is right says nothing.
+#[test]
+fn a_start_in_units_far_from_one_is_right_or_names_the_units() {
+    let names_units = |br: &Branch| br.warnings.iter().any(|w| w.contains("units"));
+    let bad = [
+        ("s=1 t=1e-6", brusselator_apart(1.0, 1e-6)),
+        ("s=1e-12 t=1e-3", brusselator_apart(1e-12, 1e-3)),
+        ("s=1e12 t=1", brusselator_apart(1e12, 1.0)),
+        ("map s=1e-12", delayed_logistic_apart(1e-12)),
+    ];
+    for (name, run) in bad {
+        if let Ok((br, err)) = run {
+            assert!(
+                (br.points.len() == 21 && err < 1e-6) || names_units(&br),
+                "{name}: {} points, {:?}, error {err:e}, {:?}",
+                br.points.len(),
+                br.stop,
+                br.warnings
+            );
+        }
+    }
+    let good = [
+        ("s=1 t=1", brusselator_apart(1.0, 1.0)),
+        ("s=1e3 t=1e3", brusselator_apart(1e3, 1e3)),
+        ("s=1e6 t=1", brusselator_apart(1e6, 1.0)),
+        ("s=1e9 t=1e9", brusselator_apart(1e9, 1e9)),
+        ("map s=1", delayed_logistic_apart(1.0)),
+        ("map s=1e3", delayed_logistic_apart(1e3)),
+    ];
+    for (name, run) in good {
+        let (br, err) = run.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(br.points.len(), 21, "{name}: {:?}", br.stop);
+        assert!(err < 1e-8, "{name}: error {err:e}");
+        assert!(br.warnings.is_empty(), "{name}: {:?}", br.warnings);
+    }
+}
+
+/// A state that is zero up to rounding, as at an equilibrium in the origin, has no size of its
+/// own: it gives no warning about units on a curve that is right. The start of this model is
+/// one that only the second rank test takes, because of its large nonlinear terms.
+#[test]
+fn states_that_are_zero_to_rounding_give_no_warning_about_units() {
+    let src = "par b1=0, b2=-0.5, k=1e7\np1=4*z1+3*z2\np2=z1+z2\nq=p2-k*p1^2\nr2=p1^2+q^2\n\
+               g1=b1*p1-q+b2*p1*r2+p1*r2^2\ng2=p1+b1*q+b2*q*r2+q*r2^2+2*k*p1*g1\n\
+               z1'=g1-3*g2\nz2'=-g1+4*g2\ndone\n";
+    let setup = CurveSetup::new([1, 0], vec![0.0, -0.52, 1e7], vec![0.0, 0.0]);
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 60,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    let br = hopf(src, &setup, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 61, "{:?}", br.stop);
+    for p in &br.points {
+        assert!(p.u[0].abs() < 1e-12 && p.u[1].abs() < 1e-12, "{:?}", p.u);
+        assert!((p.u[3] - 1.0).abs() < 1e-8, "{:?}", p.u);
+    }
+    assert!(
+        br.warnings.iter().all(|w| !w.contains("units")),
+        "{:?}",
+        br.warnings
+    );
+}
+
+/// A curve that stops at its first point says so in the singular.
+#[test]
+fn a_curve_that_stops_at_its_first_point_is_said_in_the_singular() {
+    let (br, _) = delayed_logistic_apart(1e-12).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(br.points.len(), 1, "{:?}", br.stop);
+    assert!(
+        br.warnings.iter().any(|w| w.contains("first point")),
+        "{:?}",
+        br.warnings
+    );
+}

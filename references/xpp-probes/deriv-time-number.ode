@@ -1,0 +1,10 @@
+# deriv-time-number: What does XPPAUT do with a number or a longer name in the brackets of x'(2)=?
+# xpp: v@3=10.25
+# states: 2
+# pc: ok
+# ruling: XPPAUT drops any text in the brackets; PhaseCont drops a name or a number (language.md, Statement details).
+x'(2)=-x
+dy/dt(time)=1
+init x=1
+aux v=x+10*y
+@ total=1,dt=0.5,meth=euler

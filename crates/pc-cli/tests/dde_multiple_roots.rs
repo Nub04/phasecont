@@ -12,7 +12,10 @@ use serde_json::Value;
 const MODEL: &str = "par c=0.0004, k=1e8\nx'=-k*x\ny'=c*y\nz'=-0.0005*z-1e-9*delay(z,1000)\ndone\n";
 
 fn answer(command: &str, params: &str, problem: &str) -> Value {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dde_multiple_roots");
+    // A folder per command: the tests run at the same time and write the same model file.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("dde_multiple_roots")
+        .join(command);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("units.ode"), MODEL).unwrap();
     let file = format!("{command}-{params}.json");

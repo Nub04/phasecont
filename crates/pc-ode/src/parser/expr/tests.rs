@@ -1168,7 +1168,7 @@ fn long_chains_and_deep_nesting_are_capped() {
         let (e, diags) = parse(text);
         let head = &text[..20];
         assert_eq!(too_deep_count(&diags), 1, "{head:?}");
-        assert!(height(&e) <= MAX_DEPTH, "{head:?}: {}", height(&e));
+        assert!(height(&e) <= MAX_CHAIN, "{head:?}: {}", height(&e));
         let copy = e.clone();
         let stripped = e.strip_spans();
         drop(stripped);
@@ -1179,15 +1179,15 @@ fn long_chains_and_deep_nesting_are_capped() {
 
 #[test]
 fn the_depth_limit_is_exact_for_a_chain() {
-    let text = vec!["x"; MAX_DEPTH].join("+");
+    let text = vec!["x"; MAX_CHAIN].join("+");
     let e = clean(&text);
-    assert_eq!(height(&e), MAX_DEPTH);
-    let text = vec!["x"; MAX_DEPTH + 1].join("+");
+    assert_eq!(height(&e), MAX_CHAIN);
+    let text = vec!["x"; MAX_CHAIN + 1].join("+");
     let (e, diags) = parse(&text);
     assert_eq!(codes(&text), vec![EXPRESSION_TOO_DEEP]);
-    assert_eq!(height(&e), MAX_DEPTH);
+    assert_eq!(height(&e), MAX_CHAIN);
     // The diagnostic points at the operator that would go too deep.
-    let at = 2 * MAX_DEPTH - 1;
+    let at = 2 * MAX_CHAIN - 1;
     assert_eq!(diags[0].span, sp(at, at + 1));
 }
 
@@ -1202,7 +1202,7 @@ fn moderate_nesting_is_fine() {
 fn mistakes_after_a_too_deep_part_are_not_lost_on_other_lines() {
     // The cap ends the expression, but a slice parser on the next line
     // starts fresh.
-    let text = format!("{}\ny+1", vec!["x"; 300].join("+"));
+    let text = format!("{}\ny+1", vec!["x"; MAX_CHAIN + 100].join("+"));
     let (tokens, _) = lex(F, &text);
     let (_, at, diags) = slice(&text, 0);
     assert_eq!(too_deep_count(&diags), 1);
@@ -1456,4 +1456,61 @@ fn a_plus_after_the_equals_of_a_statement_is_a_leading_plus() {
     assert!(got.is_empty(), "{diags:#?}");
     let (_, _, diags) = slice("x=1*+1", 2);
     assert!(diags.is_empty(), "{diags:#?}");
+}
+
+#[test]
+fn a_long_sum_or_product_is_not_nesting() {
+    // XPPAUT 8.5.2 reads a flat sum of 500 terms (measured 2026-12-24).
+    for n in [200, 201, 300, 500, MAX_CHAIN] {
+        for op in ["+", "-", "*", "/", "&", "|"] {
+            let text = vec!["x"; n].join(op);
+            assert_eq!(height(&clean(&text)), n, "{n} {op}");
+        }
+    }
+    // The tree is the left chain as before.
+    let e = clean("a-b+c-d");
+    assert_eq!(e.strip_spans(), clean("((a-b)+c)-d").strip_spans());
+    // A sum whose terms are products, with a sign in front.
+    let text = format!("-{}", vec!["a*x"; 500].join("+"));
+    assert_eq!(height(&clean(&text)), 502);
+    // Brackets still count, also around a chain: 198 levels and the sum in them.
+    let calls = |n: usize| {
+        let sum = vec!["x"; 400].join("+");
+        format!("{}{sum}{}", "f(".repeat(n), ")".repeat(n))
+    };
+    clean(&calls(198));
+    assert_eq!(too_deep_count(&parse(&calls(199)).1), 1);
+}
+
+#[test]
+fn nesting_to_the_right_is_still_counted() {
+    // Each bracket on the right of an operator is one level more.
+    let right = |n: usize| format!("{}x{}", "x+(".repeat(n), ")".repeat(n));
+    clean(&right(MAX_DEPTH - 1));
+    assert_eq!(codes(&right(MAX_DEPTH)), vec![EXPRESSION_TOO_DEEP]);
+    // A chain of powers or comparisons groups to the left and still counts.
+    for op in ["^", "<"] {
+        let text = vec!["x"; MAX_DEPTH + 1].join(op);
+        assert_eq!(too_deep_count(&parse(&text).1), 1, "{op}");
+    }
+    // A chain that changes its level counts one level for each change.
+    let mut text = "x".to_string();
+    for _ in 0..MAX_DEPTH {
+        text = format!("({text}+x)*x");
+    }
+    assert_eq!(too_deep_count(&parse(&text).1), 1);
+}
+
+#[test]
+fn the_chain_limit_says_its_number() {
+    let text = vec!["x"; MAX_CHAIN + 1].join("+");
+    let (_, diags) = parse(&text);
+    assert_eq!(too_deep_count(&diags), 1);
+    assert!(
+        diags[0]
+            .message
+            .contains(&format!("more than {MAX_CHAIN} levels")),
+        "{}",
+        diags[0].message
+    );
 }

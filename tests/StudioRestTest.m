@@ -100,13 +100,32 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.assertNumElements(t, 1);
             edit = t.CellEditCallback;
             % A column of numbers reads 0,5 as 5 and keeps what was typed.
+            t.Data.Value(1) = 5;
             edit(t, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0);
+            testCase.verifyEqual(t.Data.Value(1), 0, "the cell keeps what was refused");
             testCase.verifySubstring(st.Status, "point for decimals");
             edit(t, struct("Indices", [1 2], "NewData", '0,5', "EditData", '0,5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0);
             edit(t, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
             testCase.verifyEqual(st.Plane.Slice(3), 0.5);
+        end
+
+        function aCommaInTheParameterTableIsRefused(testCase)
+            st = testCase.open(testCase.Three);
+            tables = findall(st.Figure, "Type", "uitable");
+            t = tables(arrayfun(@(h) istable(h.Data) ...
+                && any(string(h.Data.Properties.VariableNames) == "Parameter"), tables));
+            testCase.assertNumElements(t, 1);
+            edit = t.CellEditCallback;
+            t.Data.Value(1) = 5;
+            edit(t, struct("Indices", [1 2], "NewData", 5, "EditData", '0,5'));
+            testCase.verifyEqual(st.Plane.Params(1), 1);
+            testCase.verifyEqual(t.Data.Value(1), 1, "the cell keeps what was refused");
+            testCase.verifySubstring(st.Status, "Type a with a point for decimals, not a comma.");
+            t.Data.Value(1) = 0.5;
+            edit(t, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
+            testCase.verifyEqual(st.Plane.Params(1), 0.5);
         end
 
         function theDialogForAFunctionFileReadsArithmetic(testCase)
@@ -117,6 +136,9 @@ classdef StudioRestTest < matlab.unittest.TestCase
             st.Editor.openMatlabFile(f, {'1/3, pi', 'x y', 'a = 2'});
             testCase.assertNotEmpty(st.Editor.Model, st.Status);
             testCase.verifyEqual(st.Editor.Model.Init(:), [1/3; pi]);
+            % A plus sign in front was taken before and still is.
+            st.Editor.openMatlabFile(f, {'+1, -2', 'x y', 'a = 2'});
+            testCase.verifyEqual(st.Editor.Model.Init(:), [1; -2], st.Status);
             testCase.verifyError(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''}), ...
                 "phasecont:app:badAssignment");
             testCase.verifySubstring(said(@() st.Editor.openMatlabFile(f, {'1 two', 'x y', ''})), ...
@@ -178,6 +200,25 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(noTime(again), noTime(file));
         end
 
+        function aReopenedSessionKeepsTheSliderRange(testCase)
+            % The range of a slider is the range of the button Diagram.
+            text = "par a=1" + newline + "x'=a-x" + newline + "done" + newline;
+            st = testCase.open(text);
+            range = @(w) [testCase.one(w, "pc-slider-from-1").Value, ...
+                testCase.one(w, "pc-slider-to-1").Value];
+            before = range(st);
+            st.Plane.setParameter("a", 0.75);
+            testCase.assertEqual(range(st), before);
+            file = testCase.temp("range.json");
+            st.Plane.saveSession(file);
+            st2 = testCase.window();
+            st2.openSession(file);
+            testCase.verifyEqual(range(st2), before);
+            again = testCase.temp("range2.json");
+            st2.Plane.saveSession(again);
+            testCase.verifyEqual(noTime(again), noTime(file));
+        end
+
         function runSettingsThatCannotBeReadAreSaid(testCase)
             st = testCase.open(testCase.Hopf);
             file = testCase.temp("bad.json");
@@ -211,6 +252,32 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "not a session");
             testCase.verifySubstring(st.Status, "Open file");
             testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
+            % The button passes a path of chars, as uigetfile gives it.
+            st.setStatus("");
+            testCase.verifyWarningFree(@() st.openAsked(char(f)));
+            testCase.verifySubstring(st.Status, "m.ode is not a session file.");
+        end
+
+        function bothOpenButtonsSayThatAModelFileIsNotASession(testCase)
+            st = testCase.open(testCase.Hopf);
+            f = testCase.write("m.ode", "x'=-x" + newline + "done" + newline);
+            % No dialog comes up: a uigetfile of this test names the file.
+            [folder, name, ext] = fileparts(f);
+            stand = testCase.write("uigetfile.m", ...
+                "function [f, d] = uigetfile(varargin)" + newline ...
+                + "f = '" + name + ext + "';" + newline ...
+                + "d = ['" + folder + "' filesep];" + newline + "end" + newline);
+            testCase.applyFixture(matlab.unittest.fixtures.PathFixture(fileparts(stand)));
+            % The Open button of the LaTeX tab opens a .tex file, so it is not meant.
+            buttons = [findall(st.Figure, "Tag", "pc-tool-open"); ...
+                findall(st.Figure, "-isa", "matlab.ui.control.Button", "Tooltip", "Open session")];
+            testCase.assertNumElements(buttons, 2, "one in the top bar, one in the settings");
+            for b = reshape(buttons, 1, [])
+                st.setStatus("");
+                b.ButtonPushedFcn(b, struct());
+                testCase.verifySubstring(st.Status, "m.ode is not a session file.", b.Tooltip);
+            end
+            testCase.verifyEqual(st.Model.Variables, ["x" "y"]);
         end
 
         function aClickOutsideTheWindowOfThePlaneIsSaid(testCase)
@@ -240,6 +307,16 @@ classdef StudioRestTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "Cleared 1 item.");
             st.openSession(file);
             testCase.verifySubstring(st.Status, "Loaded 1 trajectory and 0 equilibria.");
+        end
+
+        function oneReplayedRunIsSaidInTheSingular(testCase)
+            st = testCase.open(testCase.Line2);
+            st.Plane.addTrajectory(0.5, 0.5);
+            file = testCase.temp("run.json");
+            st.saveSession(file);
+            res = st.replaySession(file);
+            testCase.assertNumElements(res, 1);
+            testCase.verifySubstring(st.Status, "Replayed 1 run: 1 passed");
         end
 
         function oneBranchIsSaidInTheSingular(testCase)

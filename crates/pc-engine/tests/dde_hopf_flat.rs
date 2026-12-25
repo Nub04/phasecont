@@ -71,3 +71,53 @@ fn a_first_lyapunov_coefficient_that_is_zero_everywhere_makes_no_gh() {
         }
     }
 }
+
+/// The Bautin form in the coordinates `x`, `y + k x^2`, whose `GH` point is at `b2 = 0`, beside
+/// a delayed equation of its own. `l1` has the sign of `b2`. A large `k` makes the terms of
+/// `l1` cancel, and the values beside the `GH` point fall below their rounding.
+fn bautin(k: f64) -> DdeHopfBranch {
+    let src = format!(
+        "par b1=0, b2=-0.5, k={k:e}\nx2=y-k*x^2\nr2=x^2+x2^2\n\
+         f1=b1*x-x2+b2*x*r2+x*r2^2\nx'=f1\ny'=x+b1*x2+b2*x2*r2+x2*r2^2+2*k*x*f1\n\
+         w'=-w+0.5*delay(w,1)\ndone\n"
+    );
+    let setup = DdeHopfSetup {
+        free: [0, 1],
+        params: vec![0.0, -0.52, k],
+        x0: vec![0.0, 0.0, 0.0],
+        omega: 1.0,
+    };
+    let opts = Options {
+        hmax: 0.05,
+        max_steps: 60,
+        bounds: (-1.0, 1.0),
+        ..Options::default()
+    };
+    dde_continue_hopf_with_lyapunov(&mut dde(&src), &setup, &opts, &AtomicBool::new(false))
+        .unwrap_or_else(|e| panic!("k = {k:e}: {e}"))
+}
+
+/// The values beside the `GH` point are zero to rounding, the ones far from it are not: the
+/// stretch lies between a negative and a positive value and holds the one `GH` point.
+#[test]
+fn a_gh_point_among_values_that_are_zero_to_rounding_is_kept() {
+    for (k, near) in [
+        (10.0, 1e-8),
+        (1.5e5, 1e-3),
+        (2e5, 1e-3),
+        (5e5, 1e-2),
+        (1e6, 1e-1),
+        (3e6, 5e-1),
+    ] {
+        let b = bautin(k);
+        let found: Vec<_> = b.specials.iter().filter(|s| s.label == "GH").collect();
+        let [gh] = found[..] else {
+            panic!("k = {k:e}: {} GH, {:?}", found.len(), b.warnings);
+        };
+        // alpha[1] is b2, and the true point is at b2 = 0.
+        assert!(gh.alpha[1].abs() < near, "k = {k:e}: b2 = {}", gh.alpha[1]);
+        let (before, after) = (&b.points[gh.index - 1], &b.points[gh.index]);
+        assert!(before.alpha[1] <= gh.alpha[1] && gh.alpha[1] <= after.alpha[1]);
+        assert!(b.warnings.is_empty(), "k = {k:e}: {:?}", b.warnings);
+    }
+}

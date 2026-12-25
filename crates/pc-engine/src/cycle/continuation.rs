@@ -11,13 +11,17 @@
 use super::basis::CollocationBasis;
 use super::codim2::nontrivial;
 use super::fast::SMALL;
+use super::flat_fold::{
+    add_flat_folds, check_fold_coefficients, false_turn, locate_flat_folds, vertical_fold_warnings,
+    vertical_warning,
+};
 use super::mesh;
 use super::normal;
 use super::problem::{
     CROSSED, CycleProblem, CycleSetup, ENDS_AT_ZERO, GATE, LPC_FLOOR, ROUGH, SHRUNK, check_dims,
     side_of_one, trivial_error, try_zeros,
 };
-use crate::branch::{Branch, Options, Point, StopReason};
+use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::ep::rounding_warning;
 use crate::error::{EngineError, NO_FIRST_ORBIT, TRY_H0};
 use crate::jumps;
@@ -212,7 +216,16 @@ pub fn continue_cycle(
     zero_amplitude_warning(&mut branch, p.inner.modes());
     let planar = p.inner.states() == 2;
     let off = p.inner.trivial_bound();
-    gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off);
+    let far_dropped = p.inner.far_dropped.get();
+    let states = p.inner.states();
+    // Across a jump or a kink D is not accurate enough to place a point.
+    let mut flat = Vec::new();
+    if planar && !rough {
+        let folds = flat_folds(&branch);
+        p.inner.set_modes(GATE);
+        flat = locate_flat_folds(&mut p, &branch, &folds, opts, cancel);
+    }
+    gate_warnings(&mut branch, &p.inner.gated, planar, jumps, off, &flat);
     doubt_warning(&mut branch, &p.inner.doubted);
     let (free, params, ncol) = match start {
         CycleStart::Orbit(s) => (s.free, &s.params, s.ncol),
@@ -223,8 +236,25 @@ pub fn continue_cycle(
     if let Err(e) = normal::attach_coefficients(model, &mut branch, free, params, ncol) {
         branch.end_with_error(e);
     }
+    if planar && !rough {
+        check_fold_coefficients(&mut branch);
+    }
+    add_flat_folds(&mut branch, flat);
+    if far_dropped && false_turn(&branch) {
+        branch.warnings.push(
+            "no LPC point is placed where the multiplier that passes 1 at a fold of cycles stays \
+             below 1e-13, or above 1e13, on both sides: such a sign change of the fold test \
+             comes from the error of the mesh; increase NTST or NCOL"
+                .into(),
+        );
+    }
     floquet_warning_for(&mut branch, 1, jumps, true);
     lost_warnings(&mut branch);
+    if ncol == 2 && !rough {
+        coarse_mesh_warning(&mut branch, states);
+    }
+    vertical_warning(&mut branch, opts.tol_x);
+    vertical_fold_warnings(&mut branch, opts.tol_x);
     if let (CycleStart::Hopf(h), Some(first)) = (start, onset) {
         branch
             .warnings
@@ -475,7 +505,9 @@ fn hopf_start<'a>(
     {
         again(&mut p.inner, eps)?;
         match branch_off(&mut p, &x0, &dir, eps, opts, cancel, &mut again) {
-            Ok(v) => {
+            // The size of the states is only a guess at the size of the cycles: an orbit
+            // far from the Hopf point is not the first one of the branch.
+            Ok(v) if near_hopf(&mut p, &v.0, &eigs, period) => {
                 warnings.push(format!(
                     "no first cycle was found with the first amplitude H0 = {}, so it was \
                      taken as {}, a hundredth of the size of the states; for states far \
@@ -487,6 +519,7 @@ fn hopf_start<'a>(
             }
             // The first error says what to try.
             Err(EngineError::NewtonFailed { .. } | EngineError::Singular(_)) => {}
+            Ok(_) => {}
             Err(e) => return Err(e),
         }
     }
@@ -538,8 +571,12 @@ const MAY_TURN: f64 = 0.4;
 /// [`Onset::off_law`] up to which no turn lies between the Hopf point and the orbit.
 const ON_LAW: f64 = 0.1;
 
-/// Most smaller orbits that are solved to see what lies before the first one.
+/// Most halvings of the amplitude that are solved to see what lies before the first orbit.
 const PROBES: usize = 10;
+
+/// 2^(-1/3) and 2^(-2/3): two more orbits within each halving, so that two folds less than a
+/// factor 2 apart in amplitude do not hide each other.
+const BETWEEN: [f64; 2] = [0.7937005259840998, 0.6299605249474366];
 
 /// Says what the branch leaves out before its first orbit. That orbit has the amplitude
 /// `Options::h0` in the units of the states, so for a model in small units it can lie beyond
@@ -572,7 +609,22 @@ fn onset_warning(
     let mut turned = false;
     let mut advice = "give a smaller H0".to_string();
     let mut o = first;
+    let turns = |m: Onset| m.slope * first.slope < 0.0 && (m.eps * m.slope).abs() > noise;
+    let mut solve = |eps: f64| {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let probe = Options {
+            h0: eps,
+            ..opts.clone()
+        };
+        let found = hopf_start(model, h, &probe, cancel, &mut Vec::new());
+        found.ok().map(|(_, onset)| onset)
+    };
     for _ in 0..PROBES {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         // The law puts an orbit outside the bounds at a quarter of the room.
         let part = if outside(o) {
             0.25 * room(o) / o.shift.abs()
@@ -584,18 +636,14 @@ fn onset_warning(
         } else {
             0.5
         };
-        let probe = Options {
-            h0: cut * o.eps,
-            ..opts.clone()
-        };
-        if cancel.load(Ordering::Relaxed) {
-            return None;
+        if cut == 0.5 && !turned {
+            turned = BETWEEN.iter().any(|f| solve(f * o.eps).is_some_and(turns));
         }
-        match hopf_start(model, h, &probe, cancel, &mut Vec::new()) {
-            Ok((_, smaller)) => o = smaller,
-            Err(_) => break,
+        match solve(cut * o.eps) {
+            Some(smaller) => o = smaller,
+            None => break,
         }
-        turned |= o.slope * first.slope < 0.0 && (o.eps * o.slope).abs() > noise;
+        turned |= turns(o);
         if !outside(o) && o.off_law(noise) <= ON_LAW {
             advice += &format!(", such as {}", one_digit(o.eps));
             break;
@@ -717,6 +765,34 @@ fn pd_start<'a>(
     let mut p = p;
     let (x, t) = branch_off(&mut p, &x0, &dir, opts.h0, opts, cancel, |_, _| Ok(()))?;
     Ok((p, x, t))
+}
+
+/// How far from 1 a multiplier may be and still count as near 1 in [`near_hopf`].
+const NEAR_ONE: f64 = 0.5;
+
+/// Whether the orbit `x` is near the Hopf point by its multipliers. There they are
+/// exp(lambda T) for the eigenvalues lambda of the equilibrium, T = `period`, with 1 for
+/// each of the critical pair, so at least as many of the orbit must be near 1 as of those.
+/// The count does not depend on the units of the states or of the parameters.
+fn near_hopf(p: &mut Scaled<CycleProblem>, x: &[f64], eigs: &[(f64, f64)], period: f64) -> bool {
+    let near = |re: f64, im: f64| (re - 1.0).hypot(im) < NEAR_ONE;
+    let there = eigs
+        .iter()
+        .filter(|(re, im)| {
+            let (sn, cs) = (im * period).sin_cos();
+            let size = pc_ir::hostmath::exp(re * period);
+            near(size * cs, size * sn)
+        })
+        .count();
+    let Ok(Some(mono)) = p.state_jacobian(x) else {
+        return false;
+    };
+    // As at a point of the branch: multipliers that the matrix cannot give are not used.
+    let Ok(Some(mono)) = p.inner.gate(&p.xp, mono) else {
+        return false;
+    };
+    eigenvalues(&mono, eigs.len())
+        .is_ok_and(|m| m.iter().filter(|m| near(m.0, m.1)).count() >= there)
 }
 
 /// The first amplitude that goes with the size of the states that oscillate: [`FIRST_PART`]
@@ -980,6 +1056,34 @@ fn doubt_warning(branch: &mut Branch, doubted: &HashMap<(u64, u64), (f64, f64)>)
     }
 }
 
+/// Above this [`jump_estimate`] a mesh of two collocation points is too coarse. On ten models
+/// with a known period the estimate was at most 0.73 where the period was right to 1e-4 and
+/// at least 3.7 where it was off by 1 per cent or more. With three or more collocation
+/// points no such limit separates the two, since the period converges faster than the orbit.
+const COARSE: f64 = 1.5;
+
+/// Warns once where the mesh of a smooth cycle branch of two collocation points is too
+/// coarse for some orbit of it.
+fn coarse_mesh_warning(branch: &mut Branch, states: usize) {
+    let Ok(basis) = CollocationBasis::new(2) else {
+        return;
+    };
+    let coarse = branch.points.iter().any(|p| {
+        let profile = p.u.len().saturating_sub(1);
+        p.mesh.len() > 2
+            && profile == (2 * (p.mesh.len() - 1) + 1) * states
+            && mesh::jump_estimate(&basis, states, &p.mesh, &p.u[..profile]) > COARSE
+    });
+    if coarse {
+        branch.warnings.push(
+            "the mesh is too coarse for NCOL 2: the jumps of the second derivative of the \
+             orbit between its intervals are so large that the orbit and its period may be \
+             wrong by a percent or more; increase NTST or NCOL"
+                .into(),
+        );
+    }
+}
+
 /// The warnings on what `GATE` changed: the points whose multipliers are not those of the
 /// monodromy matrix, and on a planar cycle the folds that the flat LPC test cannot place.
 /// `jumps` holds the jumping operations of the model (see the module `jumps`).
@@ -989,6 +1093,7 @@ fn gate_warnings(
     planar: bool,
     jumps: u8,
     off: f64,
+    placed: &[SpecialPoint],
 ) {
     let key = |pt: &Point| {
         let period = pt.u.last().copied().unwrap_or(f64::NAN);
@@ -1046,36 +1151,46 @@ fn gate_warnings(
     if !planar {
         return;
     }
-    // A planar fold of cycles is where the other multiplier passes 1.
-    let side = |pt: &Point| {
-        let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
-        let mu = nontrivial(&pt.eigenvalues);
-        match mu.first() {
-            Some(m) if flat => side_of_one(m.0, trivial_error(&pt.eigenvalues)),
-            _ => None,
-        }
-    };
-    let folds: Vec<usize> = (1..branch.points.len())
-        .filter(|&i| {
-            matches!(
-                (side(&branch.points[i - 1]), side(&branch.points[i])),
-                (Some(a), Some(b)) if a != b
-            )
-        })
-        .filter(|&i| {
-            !branch
-                .specials
-                .iter()
-                .any(|s| s.label == "LPC" && s.index.abs_diff(i) <= 1)
-        })
-        .collect();
+    let mut folds = flat_folds(branch);
+    folds.retain(|&(_, b)| !placed.iter().any(|s| s.index == b));
     branch.warnings.extend(fold_warning(&folds));
 }
 
-/// The warning on the folds that no LPC point marks, each given by the second of the two
-/// points around it: up to three are named, more are counted as well.
-fn fold_warning(folds: &[usize]) -> Option<String> {
-    let pair = |i: &usize| format!("between points {} and {i}", i - 1);
+/// The places of a planar branch where the other multiplier passes 1 while the parameter is
+/// flat to rounding and no LPC point is near, each given by the two points around it. They
+/// are neighbours, or have between them one flat point whose multiplier counts as 1 to
+/// rounding and so has no side.
+fn flat_folds(branch: &Branch) -> Vec<(usize, usize)> {
+    // `None` where the parameter is not flat, `Some(None)` where it is and there is no side.
+    let side = |pt: &Point| {
+        let flat = pt.codim2.first().is_some_and(|v| v.abs() <= LPC_FLOOR);
+        let mu = nontrivial(&pt.eigenvalues);
+        let m = mu.first().filter(|_| flat)?;
+        Some(side_of_one(m.0, trivial_error(&pt.eigenvalues)))
+    };
+    let sides: Vec<_> = branch.points.iter().map(side).collect();
+    (1..sides.len())
+        .filter_map(|b| {
+            let to = sides[b]??;
+            let a = match sides[b - 1]? {
+                Some(_) => b - 1,
+                None => b.checked_sub(2)?,
+            };
+            (sides[a]?? != to).then_some((a, b))
+        })
+        .filter(|&(a, b)| {
+            !branch
+                .specials
+                .iter()
+                .any(|s| s.label == "LPC" && s.index >= a && s.index <= b + 1)
+        })
+        .collect()
+}
+
+/// The warning on the folds that no LPC point marks, each given by the two points around it:
+/// up to three are named, more are counted as well.
+fn fold_warning(folds: &[(usize, usize)]) -> Option<String> {
+    let pair = |&(a, b): &(usize, usize)| format!("between points {a} and {b}");
     let flat = "but the parameter is flat to rounding there";
     let named: Vec<String> = folds.iter().take(3).map(pair).collect();
     let list = match named.as_slice() {
@@ -1294,27 +1409,29 @@ mod tests {
 
     #[test]
     fn the_fold_warning_names_up_to_three_folds_and_counts_the_rest() {
-        let of = |f: &[usize]| fold_warning(f).unwrap_or_default();
+        let of = |f: &[(usize, usize)]| fold_warning(f).unwrap_or_default();
         assert_eq!(fold_warning(&[]), None);
         assert_eq!(
-            of(&[42]),
+            of(&[(41, 42)]),
             "a fold of cycles lies between points 41 and 42 (the multiplier passes 1), but \
              the parameter is flat to rounding there, so no LPC point is placed"
         );
         assert_eq!(
-            of(&[2, 7]),
+            of(&[(1, 2), (6, 7)]),
             "folds of cycles lie between points 1 and 2 and between points 6 and 7 (the \
              multiplier passes 1 there), but the parameter is flat to rounding there, so no \
              LPC points are placed"
         );
-        assert!(of(&[2, 7, 9]).starts_with(
+        assert!(of(&[(1, 2), (6, 7), (8, 9)]).starts_with(
             "folds of cycles lie between points 1 and 2, between points 6 and 7 and between \
              points 8 and 9 ("
         ));
-        assert!(of(&[2, 7, 9, 12, 20]).starts_with(
-            "5 folds of cycles, the first three between points 1 and 2, between points 6 and \
+        assert!(
+            of(&[(1, 2), (6, 7), (8, 9), (11, 12), (19, 20)]).starts_with(
+                "5 folds of cycles, the first three between points 1 and 2, between points 6 and \
              7 and between points 8 and 9 ("
-        ));
+            )
+        );
     }
 
     fn branch_of(mults: &[&[(f64, f64)]]) -> Branch {
@@ -1367,6 +1484,31 @@ mod tests {
             "{w:?}"
         );
         assert!(w[1].contains("shown as 2.500e13"), "{w:?}");
+    }
+
+    #[test]
+    fn a_fold_is_seen_across_one_flat_point_whose_multiplier_is_one() {
+        let of = |mults: &[f64]| {
+            let at: Vec<[(f64, f64); 2]> = mults.iter().map(|&m| [(1.0, 0.0), (m, 0.0)]).collect();
+            let mut b = branch_of(&at.iter().map(|m| &m[..]).collect::<Vec<_>>());
+            b.points.iter_mut().for_each(|p| p.codim2 = vec![1e-9]);
+            flat_folds(&b)
+        };
+        assert_eq!(of(&[0.5, 1.5]), [(0, 1)]);
+        // A point whose multiplier is 1 to rounding has no side, and hid the fold.
+        assert_eq!(of(&[0.5, 1.0 + 1e-12, 1.5]), [(0, 2)]);
+        assert_eq!(of(&[0.5, 1.0 + 1e-12, 0.5]), []);
+        assert_eq!(of(&[0.5, 1.0, 1.0, 1.5]), []);
+        // A point whose parameter is not flat is not stepped over.
+        let at = [
+            [(1.0, 0.0), (0.5, 0.0)],
+            [(1.0, 0.0), (1.0, 0.0)],
+            [(1.0, 0.0), (1.5, 0.0)],
+        ];
+        let mut b = branch_of(&[&at[0], &at[1], &at[2]]);
+        b.points.iter_mut().for_each(|p| p.codim2 = vec![1e-9]);
+        b.points[1].codim2 = vec![0.1];
+        assert_eq!(flat_folds(&b), []);
     }
 
     #[test]

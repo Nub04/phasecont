@@ -1,0 +1,9 @@
+# comment-options: Does XPPAUT read the words of a comment on an @ line as options? Measured on XPPAUT 8.5.2.
+# xpp: v@4=8
+# pc: ODE0088
+# ruling: XPPAUT 8.5.2 reads meth=discrete in the comment and iterates a map, so x doubles at each step. PhaseCont drops the comment and integrates the ODE; the warning names the words (language.md, Statement details).
+x'=2*x
+x(0)=1
+aux v=x
+@ total=3 # meth=discrete
+done

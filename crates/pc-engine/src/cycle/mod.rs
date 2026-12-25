@@ -7,6 +7,7 @@ mod codim2;
 mod continuation;
 mod curve;
 mod fast;
+mod flat_fold;
 mod hom;
 mod hom_adjoint;
 mod lpc;
@@ -28,6 +29,7 @@ pub(crate) use codim2::{
 pub use continuation::{CycleStart, HopfStart, PdStart, continue_cycle};
 pub(crate) use continuation::{switched, zero_amplitude_warning};
 pub use curve::CycleCurveStart;
+pub(crate) use flat_fold::vertical_warning;
 pub use hom::{HOM_CURVE_LABELS, HomProblem, HomStart, HomStartKind, continue_hom_curve};
 pub use hom_adjoint::{
     AdjointResidual, AdjointSetup, AdjointSolution, InclinationFlips, adjoint_residual,

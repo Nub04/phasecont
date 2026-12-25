@@ -41,7 +41,10 @@ classdef Studio < handle
     %   left    Model (tabs Equations, Table, Source), Parameters, Slice
     %   middle  Plane (a row of buttons, the sliders and the case bar, tabs
     %           2D, 3D and Time, the start row), and beside it a column of
-    %           240 pixels with the tabs T-D and Closed orbits over Points
+    %           240 pixels (up to 420 with three variables or more while the
+    %           plane keeps 600, unless the model uses t or has a delay) with
+    %           the tabs T-D and Closed orbits over
+    %           Points
     %   right   Diagram, and a tab group with Run, Ensemble and Fit
     %
     % The settings of the plane (axes, window, coordinates, grid, click
@@ -96,11 +99,11 @@ classdef Studio < handle
 
     % A window is of its session: none of it is saved with the object.
     properties (SetAccess = private, Transient)
-        Figure matlab.ui.Figure
+        Figure {mustBeA(Figure, "matlab.ui.Figure"), mustBeScalarOrEmpty} = matlab.ui.Figure.empty
         Theme (1,1) string = "auto"
         Panels (1,1) struct = struct()
         Status (1,1) string = ""
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Editor = []
         Plane = []
         Latex = []
@@ -247,8 +250,8 @@ classdef Studio < handle
         function pp = openModel(app, m)
             % PP = openModel(app, M) makes M the model of the window and
             % opens the phase plane on it. The plane that was open is closed.
-            % A model the plane cannot show (a delay model with one variable,
-            % say) raises the error of phasecont.app.PhasePlane; then a plane
+            % A model the plane cannot show (a map with one variable that uses
+            % t, say) raises the error of phasecont.app.PhasePlane; then a plane
             % that was open stays, with its model and the diagram.
             arguments
                 app
@@ -338,8 +341,12 @@ classdef Studio < handle
                 app.setStatus("The session holds no run, so nothing was replayed.");
                 return
             end
-            app.setStatus(sprintf("Replayed %d runs: %d passed, %d identical bit for bit.", ...
-                numel(res), nPass, nSame) + failedRuns(res));
+            runs = "runs";
+            if isscalar(res)
+                runs = "run";
+            end
+            app.setStatus(sprintf("Replayed %d %s: %d passed, %d identical bit for bit.", ...
+                numel(res), runs, nPass, nSame) + failedRuns(res));
         end
 
         function txt = scriptText(app)
@@ -399,8 +406,12 @@ classdef Studio < handle
                     "Choose a branch of the diagram or Model = true; there is nothing to export.");
             end
             if k > numel(list)
+                noun = "branches";
+                if isscalar(list)
+                    noun = "branch";
+                end
                 error("phasecont:app:badOption", ...
-                    "The diagram has %d branches, so branch %d does not exist.", numel(list), k);
+                    "The diagram has %d %s, so branch %d does not exist.", numel(list), noun, k);
             end
             if options.Model && isempty(app.Model)
                 error("phasecont:app:badOption", "The window has no model to export.");
@@ -555,10 +566,13 @@ classdef Studio < handle
             % when the window has no room for both.
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
                 - gap - column - side - 24 >= app.MinAxesWidth);
-            if beside && live && numel(app.Plane.Model.Variables) > 2
+            if beside && live && isvalid(app.Plane.Model) ...
+                    && numel(app.Plane.Model.Variables) > 2 ...
+                    && app.Plane.Model.Autonomous && ~app.Plane.Model.IsDelay
                 % With three variables or more a cell of the Type column of
                 % the Points list holds more than the type: the column takes
-                % up to 420 pixels while the plane keeps 600.
+                % up to 420 pixels while the plane keeps 600. A model that
+                % uses t and a delay model have no list there.
                 column = max(column, min(420, ...
                     w - left - right - 2 * gap - gap - side * open - 600));
             end
@@ -745,8 +759,24 @@ classdef Studio < handle
             old = app.Plane;
             if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
                 state = old.editState();
+                % The boxes of the Ensemble and Fit tabs go to the new ones.
+                panels = {app.Ensembler, app.Fitter};
+                boxes = cell(1, 2);
+                for k = 1:2
+                    if ~isempty(panels{k}) && isvalid(panels{k})
+                        boxes{k} = panels{k}.boxState();
+                    end
+                end
                 pp = app.replacePlane(m);
                 pp.takeEditState(state);
+                if isvalid(app)
+                    panels = {app.Ensembler, app.Fitter};
+                    for k = 1:2
+                        if ~isempty(boxes{k}) && ~isempty(panels{k}) && isvalid(panels{k})
+                            panels{k}.takeBoxState(boxes{k});
+                        end
+                    end
+                end
                 % A callback of the recompute can have closed the window or
                 % opened another model.
                 if isvalid(app) && isvalid(pp)
@@ -821,6 +851,8 @@ classdef Studio < handle
             % openAsked(app, FILE) is openSession for the Open buttons: it
             % asks first when unsaved branches would go. A file that is not
             % a session is answered with the button that opens models.
+            % The buttons pass chars, which + would add up as numbers.
+            file = string(file);
             [~, name, ext] = fileparts(file);
             if startsOtherThanObject(file)
                 app.setStatus(name + ext + " is not a session file. Open takes " ...
@@ -1222,7 +1254,9 @@ classdef Studio < handle
         function note = planeChanged(app, kind)
             % NOTE = planeChanged(app, KIND) tells the Ensemble, Fit and Run
             % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
-            % axis), "slice", "params" (a parameter value), "drag" (the
+            % axis), "slice", "values" (T or a start value: the marks do not
+            % depend on it, so the panels only bring their boxes up to
+            % date), "params" (a parameter value), "drag" (the
             % parameter value of a step of a slider drag) or "clear". The
             % panels redraw or drop their marks, the Run panel solves or
             % clears its seed (on "params"), and the answer is the sentence
@@ -1431,10 +1465,10 @@ classdef Studio < handle
             removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 % The plane and the diagram that stand must not go for a
-                % model that is then refused. The plane refuses only a delay
-                % model with one variable and a map that uses t: ask it
-                % first, in a hidden window of its own.
-                if isscalar(m.Variables) && (m.IsDelay || (m.IsMap && ~m.Autonomous))
+                % model that is then refused. The plane refuses only a map
+                % with one variable that uses t: ask it first, in a hidden
+                % window of its own.
+                if isscalar(m.Variables) && m.IsMap && ~m.Autonomous
                     delete(phasecont.app.PhasePlane(m, Visible = "off"));
                 end
                 removed = app.Plane.userRunCount();
@@ -2181,6 +2215,9 @@ for k = failed(1:min(3, end))
         why = "its special points differ";
     elseif ~r.StopMatch
         why = "it stops for another reason";
+    elseif all(r.Rows.Stored == 0)
+        % A run cancelled before its first point.
+        why = "it stored no points to compare";
     else
         why = sprintf("its numbers differ by %.2g", r.MaxRelDiff);
     end

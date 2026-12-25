@@ -76,7 +76,8 @@ classdef RunPanel < handle
     %   special points of the other branches appear as marks. A run that
     %   ends shows its own view.
     %   Only a plain left click picks: a drag or a right click does
-    %   nothing, a double click picks once, and a click on a label is a
+    %   nothing, a double click picks once and draws the whole diagram again
+    %   after a zoom, and a click on a label is a
     %   click on its point.
     %   Clicking a point sets every parameter in the plane to its values at
     %   that point (the free ones and the others of the branch; the status
@@ -94,8 +95,12 @@ classdef RunPanel < handle
     %   plane runs both directions of an equilibrium branch here, with at
     %   most 5000 steps when Steps is empty; a second press for the same
     %   parameter replaces the branches of the last one when nothing was
-    %   started from them and none is in a saved session. The button Clear
-    %   asks when a branch is not saved; clearDiagram does not ask.
+    %   started from them and none is in a saved session. The button takes
+    %   the options of More that a run of equilibria takes (Hmax, H0 and so
+    %   on) and the status line names them; From, To and Steps of their own
+    %   boxes win, and the options of other run types are left out. The
+    %   button Clear asks when a branch is not saved; clearDiagram does not
+    %   ask.
     %
     % The seed and a change of the parameters
     %   When a parameter of the plane changes (table, box, slider, case,
@@ -131,9 +136,9 @@ classdef RunPanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         % The point the next run starts from, or empty.
-        Seed phasecont.Point {mustBeScalarOrEmpty} = phasecont.Point.empty
+        Seed {mustBeA(Seed, "phasecont.Point"), mustBeScalarOrEmpty} = phasecont.Point.empty
         Type (1,1) string = "EP"
         Free (1,1) string = ""
         % The second free parameter of a curve type, "" for none.
@@ -242,8 +247,11 @@ classdef RunPanel < handle
         LastPress (1,1) struct = struct("Free", "", "Runs", zeros(1, 0), "Used", false)
         % The press of the button Diagram that goes: its parameter, the run
         % numbers it made, those of the last press that its branches
-        % replace, and whether it took DiagramSteps; or [].
+        % replace, whether it took DiagramSteps, and what it takes of More;
+        % or [].
         Pressing = []
+        % The options of More of that press, while start reads them.
+        RowMore (1,:) cell = cell(1, 0)
         % The run number of the diagram branch the seed was picked from, or 0.
         SeedRun (1,1) double = 0
         % A left button press on the diagram, the data point and the pointer
@@ -272,6 +280,12 @@ classdef RunPanel < handle
         % MaxSteps of a run of the button Diagram while Steps is empty
         % (owner, 2026-12-23).
         DiagramSteps = 5000
+        % The largest step of continuation when More names no Hmax.
+        DefaultHmax = 0.1
+        % A run whose last steps move the parameter at less than this part
+        % of the rate of the run as a whole has stalled, and a larger step
+        % is no help to it.
+        StallRatio = 0.5
     end
 
     methods
@@ -399,6 +413,7 @@ classdef RunPanel < handle
             end
             obj.Free = name;
             obj.Ui.Free.Value = char(name);
+            obj.freeChanged();
         end
 
         function setFree2(obj, name)
@@ -576,7 +591,7 @@ classdef RunPanel < handle
             if sw ~= ""
                 args = [args, {"Switch", char(sw)}];
             end
-            args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value))];
+            args = [args, phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value)), obj.RowMore];
         end
 
         % ---- runs ----
@@ -646,8 +661,9 @@ classdef RunPanel < handle
             % the cancel and end the run, and its status must come last.
             obj.Queue = [];
             if ~isempty(obj.Pressing)
-                % A cancelled press replaces nothing.
+                % A cancelled press replaces nothing and runs nothing again.
                 obj.Pressing.Old = zeros(1, 0);
+                obj.Pressing.Stopped = true;
             end
             run = obj.Current;
             obj.setStatus("Cancelling the run.");
@@ -764,8 +780,12 @@ classdef RunPanel < handle
             obj.checkBranch(branch);
             sp = obj.Branches{branch}.Specials;
             if k > numel(sp)
+                word = "points";
+                if isscalar(sp)
+                    word = "point";
+                end
                 error("phasecont:app:badPoint", ...
-                    "Branch %d has %d special points, not %d.", branch, numel(sp), k);
+                    "Branch %d has %d special %s, not %d.", branch, numel(sp), word, k);
             end
             obj.applyPick(struct("Branch", branch, "Index", sp(k).Index, "Special", k, ...
                 "Label", sp(k).Label));
@@ -793,7 +813,7 @@ classdef RunPanel < handle
             obj.PickedBranch = 0;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.SeedRun = 0;
@@ -843,7 +863,7 @@ classdef RunPanel < handle
             obj.View = "branches";
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.DiagramFree = "";
             obj.SeedRun = 0;
             obj.refreshViews();
@@ -1093,13 +1113,17 @@ classdef RunPanel < handle
             % row). The Run tab shows the type and the free parameter of
             % what runs. From, To, Direction, Steps and More keep what they
             % held: the button passes its own bounds and direction to its two
-            % runs, takes no option of More, and a number typed in Steps
-            % holds for both; without one each run takes up to DiagramSteps
-            % steps. Switch is emptied. cancel ends both runs.
+            % runs, and a number typed in Steps holds for both; without one each
+            % run takes up to DiagramSteps steps. The options of More that a
+            % run of equilibria takes go into both runs (diagramMore), and the
+            % status says which. Switch is emptied. cancel ends both runs.
             % A second press for the same parameter replaces the branches of
             % the last one when both its runs end and nothing was started
             % from them and none of them is saved in a session.
             obj.requireIdle();
+            % Read before anything changes: an unreadable More stops here.
+            [more, said] = diagramMore(string(obj.Ui.More.Value), ...
+                strtrim(string(obj.Ui.Steps.Value)) ~= "");
             obj.setSeed(pt);
             obj.setType("EP");
             obj.setFree(name);
@@ -1113,7 +1137,9 @@ classdef RunPanel < handle
                 old = obj.LastPress.Runs;
             end
             obj.Pressing = struct("Free", name, "Runs", zeros(1, 0), "Old", old, ...
-                "Default", strtrim(string(obj.Ui.Steps.Value)) == "", "Halves", uint8(0));
+                "Default", strtrim(string(obj.Ui.Steps.Value)) == "" ...
+                    && ~any(strcmp(more(1:2:end), 'MaxSteps')), "Halves", uint8(0), ...
+                "Held", [], "Stopped", false, "More", {more}, "Said", said);
             try
                 obj.startWith(1, bounds);
             catch err
@@ -1188,7 +1214,7 @@ classdef RunPanel < handle
                 if st.State ~= "running"
                     obj.finishRun();
                 else
-                    obj.Ui.Progress.Text = sprintf('%d points', st.Points);
+                    obj.Ui.Progress.Text = char(countPoints(st.Points));
                     obj.setStatus(obj.runText(st.Points));
                 end
             catch err
@@ -1343,7 +1369,7 @@ classdef RunPanel < handle
             % the status says them: those that differ only in their points
             % are one line with a count, and the advice about the mesh comes
             % first.
-            list = unique(string(list(:)), "stable");
+            list = unique(phasecont.app.RunPanel.windowWords(list(:)), "stable");
             where = "\s*(between points \d+ and \d+|near point \d+|at alpha = [^:;,]+)";
             keys = regexprep(list, where, " #");
             out = strings(0, 1);
@@ -1361,6 +1387,13 @@ classdef RunPanel < handle
                 "^(.*); the mesh is too coarse, increase NTST or NCOL(.*)$", ...
                 "Increase NTST or NCOL, the mesh is too coarse: $1$2");
             out = [out(advice); out(~advice)];
+        end
+
+        function list = windowWords(list)
+            % The warnings of a branch as the window says them: where the
+            % function names one of its options, the window names the box.
+            list = replace(string(list), "Pass Lyapunov=true to compute them.", ...
+                "To compute them, type Lyapunov = true under More and press Start.");
         end
 
         function args = mergePairs(args, extra)
@@ -1524,18 +1557,40 @@ classdef RunPanel < handle
         function clearStart(obj)
             % Forget what the next run starts from: the seed, the cycle
             % branch of a HOM run, the run to repeat with a switch and the
-            % State box. The Switch box is emptied when a click had filled it.
-            hadPending = ~isempty(obj.Pending);
+            % State box.
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
             obj.SeedRun = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.Ui.State.Value = '';
-            if hadPending
-                obj.Ui.Switch.Value = '';
-            end
             obj.Ui.Index.Value = '';
+        end
+
+        function dropPending(obj)
+            % Forget the run to repeat with a switch. The Switch box that
+            % the click filled is emptied with it; a Switch typed with no
+            % such run stays.
+            if ~isempty(obj.Pending)
+                obj.Ui.Switch.Value = '';
+                obj.Pending = [];
+            end
+        end
+
+        function freeChanged(obj)
+            % A switch label counts the points of the run that was clicked,
+            % so another Free takes the switch back.
+            if isempty(obj.Pending) || obj.Pending.Free == obj.Free
+                return
+            end
+            label = obj.Pending.Switch;
+            obj.dropPending();
+            obj.SeedAt = double.empty(1, 0);
+            obj.SeedP = double.empty(1, 0);
+            obj.showSeed();
+            obj.drawAll();
+            obj.setStatus("Free changed, so the switch at " + label + " was dropped: " ...
+                + "it belongs to the run of the point you clicked. Click that point again to switch there.");
         end
 
         function stateEdited(obj)
@@ -1546,7 +1601,7 @@ classdef RunPanel < handle
             obj.Seed = phasecont.Point.empty;
             obj.SeedBranch = 0;
             obj.SeedIndex = 0;
-            obj.Pending = [];
+            obj.dropPending();
             obj.SeedAt = double.empty(1, 0);
             obj.SeedP = double.empty(1, 0);
             obj.offerTypes([]);
@@ -1602,6 +1657,20 @@ classdef RunPanel < handle
                     args = dropPair(args, "MaxSteps");
                     if now(4) ~= ""
                         args = [args, {"MaxSteps", obj.number(now(4), "Steps")}];
+                    end
+                end
+                if string(obj.Ui.More.Value) ~= obj.Pending.More
+                    % A box that was emptied, or that still holds one of the
+                    % options the click wrote, was edited: what is gone from it
+                    % is left out of the run. A box with only other options,
+                    % such as SwitchDirection, adds them to those of the run.
+                    old = phasecont.app.RunPanel.parseMore(obj.Pending.More);
+                    names = lower(string(extra(3:2:end)));
+                    had = lower(string(old(1:2:end)));
+                    if isempty(names) || any(ismember(setdiff(had, "switchdirection"), names))
+                        for k = 1:2:numel(old)
+                            args = dropPair(args, old{k});
+                        end
                     end
                 end
                 args = phasecont.app.RunPanel.mergePairs(args, extra);
@@ -1764,7 +1833,8 @@ classdef RunPanel < handle
                 br = obj.Branches{k};
                 if ~isempty(br.Warnings)
                     lines = [lines; sprintf("Branch %d (%s in %s):", k, br.Type, ...
-                        strjoin(br.Free, ", ")); br.Warnings(:); ""]; %#ok<AGROW>
+                        strjoin(br.Free, ", ")); ...
+                        phasecont.app.RunPanel.windowWords(br.Warnings(:)); ""]; %#ok<AGROW>
                 end
             end
             fig = obj.Studio.Figure;
@@ -1918,6 +1988,8 @@ classdef RunPanel < handle
             if ~obj.Busy
                 box.Enable = matlab.lang.OnOffSwitchState(~isempty(keys) || numel(names) > 1);
             end
+            % The y axis of a parameter plane is a parameter.
+            obj.Ui.YBox.Enable = matlab.lang.OnOffSwitchState(obj.View == "branches");
         end
 
         function checkBranch(obj, k)
@@ -2251,18 +2323,25 @@ classdef RunPanel < handle
             delete(run);
             delete(obj.Live(isgraphics(obj.Live)));
             obj.Live = gobjects(0, 1);
-            obj.RunCount = obj.RunCount + 1;
-            for k = 1:numel(br)
-                obj.Branches{end+1} = br(k);
-                obj.BranchCalls{end+1} = call;
-                obj.BranchRuns(end+1) = obj.RunCount;
-            end
-            if ~isempty(br)
-                obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
-                if ~isempty(obj.Pressing)
-                    obj.Pressing.Runs(end+1) = obj.RunCount;
+            again = "";
+            if ~isempty(obj.Pressing)
+                held = obj.Pressing.Held;
+                if ~isempty(held)
+                    % A half of Diagram that ran again: the longer branch
+                    % of the two is the one that stays.
+                    obj.Pressing.Held = [];
+                    if isempty(br) || reachOf(br) <= reachOf(held.Br)
+                        br = held.Br;
+                        call = held.Call;
+                    else
+                        again = sprintf("Ran again with Hmax = %.2g, as the first try " ...
+                            + "stayed near its start.", held.Hmax);
+                    end
+                elseif state ~= "cancelled" && ~obj.Pressing.Stopped && obj.runAgain(br, call)
+                    return
                 end
             end
+            obj.keepRun(br, call);
             obj.PickedBranch = 0;
             % The two halves of one press of the button Diagram: the first
             % has the other direction still queued.
@@ -2292,8 +2371,13 @@ classdef RunPanel < handle
             if ~isempty(press)
                 said = obj.halfToSay(said, br, call, press.Halves, first);
             end
+            said = strip(said + " " + again);
             text = strip(strip(obj.Took + " " + obj.Earlier) + " " + said);
             text = strip(text + " " + replaced);
+            if ~isempty(press) && ~first
+                % In front: the line is cut where the window ends.
+                text = strip(press.Said + " " + text);
+            end
             obj.Earlier = "";
             obj.Took = "";
             obj.setStatus(text);
@@ -2307,20 +2391,113 @@ classdef RunPanel < handle
             end
         end
 
-        function startWith(obj, direction, bounds)
+        function keepRun(obj, br, call)
+            % The branches BR of one run, made by CALL, go into the diagram.
+            obj.RunCount = obj.RunCount + 1;
+            for k = 1:numel(br)
+                obj.Branches{end+1} = br(k);
+                obj.BranchCalls{end+1} = call;
+                obj.BranchRuns(end+1) = obj.RunCount;
+            end
+            if ~isempty(br)
+                obj.Flags = bitor(obj.Flags, obj.UnsavedBit);
+                if ~isempty(obj.Pressing)
+                    obj.Pressing.Runs(end+1) = obj.RunCount;
+                end
+            end
+        end
+
+        function h = longerStep(obj, br, call)
+            % The Hmax with which a run that used up its steps would cross
+            % the rest of From to To in 500 steps, two digits; else 0. It is
+            % given for one branch that covered less than a tenth of the way
+            % from its start to the bound ahead, with no Hmax of the user,
+            % and only when it is larger than the steps the run was taking
+            % and than the default Hmax. The slope of the free parameter
+            % along the branch comes from its last steps. A run that stalled,
+            % as near a homoclinic orbit or an asymptote, gets none: its last
+            % steps move the parameter far more slowly than the run did before.
+            h = 0;
+            names = lower(string(call(3:2:end)));
+            at = find(names == "bounds", 1);
+            if ~isscalar(br) || br.Stop ~= "MaxSteps" || isempty(at) ...
+                    || any(startsWith("hmax", names)) || size(br.Alpha, 1) < 2
+                return
+            end
+            bounds = call{2 * at + 2};
+            % A curve has From and To on its second free parameter.
+            a = br.Alpha(:, end);
+            n = numel(a);
+            k = min(10, n - 1);
+            way = sign(a(n) - a(n - k));
+            if way == 0
+                return
+            end
+            to = bounds(1 + (way > 0));
+            asked = way * (to - a(1));
+            if asked <= 0 || way * (a(n) - a(1)) >= asked / 10
+                return
+            end
+            steps = br.StepSize(n - k + 1:n);
+            slope = sum(abs(diff(a(n - k:n)))) / sum(steps);
+            whole = sum(abs(diff(a))) / sum(br.StepSize(2:n));
+            if ~(slope >= obj.StallRatio * whole)
+                return
+            end
+            v = round(way * (to - a(n)) / slope / 500, 2, "significant");
+            if isfinite(v) && v > max([steps; obj.DefaultHmax])
+                h = v;
+            end
+        end
+
+        function tf = runAgain(obj, br, call)
+            % A half of Diagram that covered little of its range runs once
+            % more with the larger step, in place of BR. TF is true when
+            % that run started; BR waits in Pressing.Held until it ends.
+            tf = false;
+            h = obj.longerStep(br, call);
+            if h == 0
+                return
+            end
+            names = lower(string(call(3:2:end)));
+            direction = call{2 * find(names == "direction", 1) + 2};
+            bounds = call{2 * find(names == "bounds", 1) + 2};
+            obj.Pressing.Held = struct("Br", br, "Call", {call}, "Hmax", h);
+            obj.Busy = false;
+            obj.Studio.setBusy(false);
+            try
+                obj.startWith(direction, bounds, sprintf("Hmax = %.2g", h));
+                tf = true;
+            catch
+                % It could not start: the short branch stays.
+                obj.Pressing.Held = [];
+            end
+        end
+
+        function startWith(obj, direction, bounds, more)
             % One run of the button Diagram. Its direction, bounds and, with
-            % Steps empty, DiagramSteps are in the boxes, and More is empty,
-            % only while start reads them.
+            % Steps empty, DiagramSteps are in the boxes, More holds only MORE
+            % and RowMore what the press takes of More, only while start reads
+            % them.
+            if nargin < 4
+                more = "";
+            end
             boxes = {obj.Ui.From, obj.Ui.To, obj.Ui.Direction, obj.Ui.Steps, obj.Ui.More};
             kept = cellfun(@(h) h.Value, boxes, UniformOutput = false);
             back = onCleanup(@() putBack(boxes, kept));
-            obj.setMore("");
+            obj.RowMore = obj.Pressing.More;
+            read = onCleanup(@() obj.dropRowMore());
+            obj.setMore(more);
             obj.setDirection(direction);
             obj.setBounds(bounds);
-            if strtrim(string(obj.Ui.Steps.Value)) == ""
+            if strtrim(string(obj.Ui.Steps.Value)) == "" && ~any(strcmp(obj.RowMore(1:2:end), 'MaxSteps'))
                 obj.setSteps(obj.DiagramSteps);
             end
             obj.start();
+        end
+
+        function dropRowMore(obj)
+            obj.RowMore = cell(1, 0);
         end
 
         function failRun(obj, err)
@@ -2338,6 +2515,16 @@ classdef RunPanel < handle
             obj.Queue = [];
             obj.Earlier = "";
             obj.Took = "";
+            if ~isempty(obj.Pressing) && ~isempty(obj.Pressing.Held) ...
+                    && ~isempty(obj.Studio) && isvalid(obj.Studio)
+                % The second try failed: the short branch stays.
+                held = obj.Pressing.Held;
+                obj.Pressing.Held = [];
+                obj.keepRun(held.Br, held.Call);
+                obj.Studio.diagramChanged();
+                obj.refreshViews();
+                obj.drawAll();
+            end
             if ~isempty(obj.Pressing)
                 % The branches that stand stay; the next press replaces them.
                 obj.LastPress = struct("Free", obj.Pressing.Free, ...
@@ -2410,6 +2597,11 @@ classdef RunPanel < handle
                         if ~isempty(obj.Queue) || obj.Earlier ~= ""
                             hint = "raise Steps and press Diagram again";
                         end
+                    end
+                    h = obj.longerStep(br(k), call);
+                    if h > 0 && isempty(obj.Queue) && obj.Earlier == ""
+                        hint = sprintf("its steps are small beside the states of this " ...
+                            + "model: type Hmax = %.2g under More and click Start", h);
                     end
                     parts(end+1) = sprintf("%s: %s, %s, stopped after %d steps; %s", what, ...
                         countPoints(size(br(k).Alpha, 1)), spec, size(br(k).Alpha, 1) - 1, hint); %#ok<AGROW>
@@ -3079,9 +3271,13 @@ classdef RunPanel < handle
 
         function onAxesClick(obj, ev)
             % A plain left press; releaseDiagram decides whether it was a
-            % click. A right, middle or double click does nothing.
+            % click. A right or middle click does nothing, and a double click
+            % draws the whole diagram again after a zoom.
             fig = ancestor(obj.Ui.Axes, "figure");
             if string(fig.SelectionType) ~= "normal"
+                if string(fig.SelectionType) == "open" && ~obj.Busy
+                    obj.drawAll();
+                end
                 return
             end
             if isprop(ev, "IntersectionPoint") || isfield(ev, "IntersectionPoint")
@@ -3253,9 +3449,16 @@ classdef RunPanel < handle
                 count = sum(string({br.Specials(1:hit.Special).Label}) == label);
                 obj.clearStart();
                 obj.Pending = struct("Call", {call}, "Switch", label + count, ...
-                    "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4));
+                    "Branch", hit.Branch, "Run", obj.BranchRuns(hit.Branch), "Boxes", strings(1, 4), ...
+                    "More", "", "Free", obj.Free);
+                % While the boxes are filled, no change of Free drops it.
+                waiting = obj.Pending;
+                obj.Pending = [];
                 obj.fillFromCall(call);
+                obj.Pending = waiting;
                 obj.Pending.Boxes = obj.boxTexts();
+                obj.Pending.More = string(obj.Ui.More.Value);
+                obj.Pending.Free = obj.Free;
                 obj.Ui.Switch.Value = char(label + count);
                 obj.offerTypes(types);
                 obj.showSeed();
@@ -3264,6 +3467,21 @@ classdef RunPanel < handle
                 if label == "BPC"
                     msg = msg + " Add SwitchDirection = 1 or -1 to More.";
                 end
+            elseif special && any(label == ["BP" "BPC"]) && ~isempty(types)
+                % A branch of a session file has no stored run to repeat,
+                % and a branch point is no start: no seed.
+                obj.SeedAt = double.empty(1, 0);
+                obj.SeedP = double.empty(1, 0);
+                % Nothing picked before stays either: Start would run an
+                % earlier switch, or an earlier equilibrium seed solved
+                % again at these values, onto the branch point itself.
+                obj.clearStart();
+                obj.offerTypes([]);
+                obj.fillState();
+                obj.showSeed();
+                msg = msg + " " + label + " point: a session file does not keep how this " ...
+                    + "branch was run, so no switch can start here. Run it again from a " ...
+                    + "point before the " + label + ", then click the new " + label + ".";
             elseif isempty(types)
                 note = "";
                 if special
@@ -3453,6 +3671,62 @@ classdef RunPanel < handle
     end
 end
 
+function [args, said] = diagramMore(text, stepsTyped)
+% The options of the box More that a run of the button Diagram takes, as the
+% cell ARGS of names and values, and the sentence SAID on them, or "". A
+% name is read as continuation reads it: any case, and the start of a name
+% that only one option has. Left out are the options of other run types and
+% those that the button sets itself.
+known = ["Type" "Free" "NTST" "NCOL" "Index" "MaxSteps" "MaxStep" "Direction" ...
+    "Bounds" "H0" "Hmin" "Hmax" "TolX" "TolF" "MaxNewton" "Detect" "Switch" ...
+    "SwitchDirection" "Plot" "Var" "Params" "InclinationFlips" "MeshAdapt" ...
+    "Period" "Roots" "Omega" "Lyapunov" "Coefficients" "Eps" "Floquet" "Iterate"];
+left = ["Type" "Free" "Direction" "Bounds" "Switch" "SwitchDirection" "NTST" ...
+    "NCOL" "Index" "InclinationFlips" "MeshAdapt" "Period" "Omega" "Eps" ...
+    "Floquet" "Lyapunov" "Coefficients"];
+if stepsTyped
+    left(end+1) = "MaxSteps";
+end
+typed = phasecont.app.RunPanel.parseMore(text);
+args = cell(1, 0);
+out = strings(1, 0);
+for k = 1:2:numel(typed)
+    name = string(typed{k});
+    hit = known(strcmpi(known, name));
+    if isempty(hit)
+        hit = known(startsWith(known, name, IgnoreCase = true));
+    end
+    if isscalar(hit)
+        name = hit;
+    end
+    v = typed{k+1};
+    if any(name == left) || (name == "Detect" && any(strcmpi(string(v), "BPC")))
+        out(end+1) = name; %#ok<AGROW>
+    else
+        args = phasecont.app.RunPanel.mergePairs(args, {char(name), v});
+    end
+end
+used = strings(1, numel(args) / 2);
+for k = 1:numel(used)
+    v = args{2*k};
+    if isnumeric(v) && isscalar(v)
+        used(k) = args{2*k-1} + " = " + string(phasecont.app.RunPanel.numText(v));
+    else
+        used(k) = phasecont.app.RunPanel.pairText(string(args{2*k-1}), v);
+    end
+end
+used = used(used ~= "");
+said = "";
+if ~isempty(used)
+    said = "From More, Diagram used " + strjoin(used, ", ") + ".";
+    if ~isempty(out)
+        said = said + " It left out " + strjoin(out, ", ") + ".";
+    end
+elseif ~isempty(out)
+    said = "Diagram left out " + strjoin(out, ", ") + " of More.";
+end
+end
+
 function putBack(boxes, values)
 % The values that the boxes held before a run of the button Diagram.
 for k = 1:numel(boxes)
@@ -3626,6 +3900,15 @@ function text = article(type)
 text = "A";
 if any(type == ["H" "LP" "LPC" "NS"])
     text = "An";
+end
+end
+
+function d = reachOf(br)
+% How far the free parameter of BR gets from its start; -Inf for no branch.
+d = -Inf;
+if ~isempty(br)
+    a = br(1).Alpha(:, end);
+    d = max(abs(a - a(1)));
 end
 end
 

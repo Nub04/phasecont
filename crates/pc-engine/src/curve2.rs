@@ -6,6 +6,7 @@
 //! `Point.u` is `(state, a1)` and `Point.alpha` is `a2`, and `Options::bounds` applies to
 //! `a2`.
 
+use crate::branch::{Branch, Options, StopReason};
 use crate::error::EngineError;
 use crate::model::ModelEval;
 use crate::normal::At;
@@ -260,8 +261,12 @@ fn power_of_two(v: f64) -> f64 {
 /// by more than `RANK_TOL` however regular the curve is. A start that `start_tangent`
 /// takes keeps every bit of its tangent.
 ///
-/// The first `n` equations are those of the state, exact derivatives: their size is that of
-/// the row itself, with each entry times the size of its unknown. The remaining equations
+/// The first `n` equations are those of the state. Their size is that of the row itself,
+/// with each entry times the size of its unknown, and at least `rate` times the size of
+/// its states (its own, and at least that of the smallest state that enters it), where
+/// `rate` is the rate of the curve (the frequency on a Hopf curve, 1 for a map): a state
+/// equation that is zero in exact arithmetic leaves rounding noise in its derivatives, and
+/// noise divided by itself would count as an equation. The remaining equations
 /// come out of the bordered system, and a row of them can be rounding noise where it
 /// vanishes identically. Their size is that of the matrix of the bordered system,
 /// `bordered_size` of the state Jacobian `A`, so noise stays small and such a start stays
@@ -270,34 +275,128 @@ pub(crate) fn start_tangent_in_any_units(
     p: &mut dyn Problem,
     x: &[f64],
     n: usize,
+    rate: f64,
     bordered_size: &dyn Fn(&[f64]) -> f64,
-) -> Result<Vec<f64>, EngineError> {
+) -> Result<(Vec<f64>, bool), EngineError> {
     let refused = match start_tangent(p, x) {
         Err(e @ EngineError::BadProblem(_)) => e,
-        done => return done,
+        done => return done.map(|t| (t, false)),
     };
     let mut again = || -> Result<Vec<f64>, EngineError> {
         let m = p.dim() - 1;
         let Some(a) = p.state_jacobian(x)? else {
             return start_tangent(p, x);
         };
-        let size = power_of_two(bordered_size(&a));
         let mut jac = vec![0.0; m * (m + 1)];
         p.jacobian(x, &mut jac)?;
-        let unit: Vec<f64> = x.iter().map(|v| power_of_two(v.abs())).collect();
-        for i in 0..m {
-            let row = if i < n {
-                let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
-                power_of_two(top)
-            } else {
-                size
-            };
+        let rows = row_sizes(&jac, x, n, rate, bordered_size(&a));
+        for (i, row) in rows.iter().enumerate() {
             jac[i..].iter_mut().step_by(m).for_each(|v| *v /= row);
         }
         null_tangent(jac, m)
     };
     // A second failure says nothing new about the start.
-    again().map_err(|_| refused)
+    again().map(|t| (t, true)).map_err(|_| refused)
+}
+
+/// A point of a curve that misses one of its equations by more than this part of the size of
+/// its terms is not on the curve to the accuracy that a point of a regular start has.
+const COARSE: f64 = 1e-8;
+
+/// For a curve whose start only the second test of [`start_tangent_in_any_units`] took: its
+/// equations have very different units, and `tol_x` and `tol_f`, which are absolute, can be
+/// far too coarse for some of them. Adds a warning that names the units where a point misses
+/// an equation by more than `COARSE` of its terms, or where the curve could not be followed.
+/// `n`, `rate` and `bordered_size` are those of the start test, taken at each point. A start
+/// that the plain test takes is not looked at.
+pub(crate) fn warn_coarse_units(
+    p: &mut dyn Problem,
+    branch: &mut Branch,
+    n: usize,
+    rate: &dyn Fn(&[f64]) -> f64,
+    bordered_size: &dyn Fn(&[f64], &[f64]) -> f64,
+    opts: &Options,
+) {
+    let m = p.dim() - 1;
+    let mut f = vec![0.0; m];
+    let mut jac = vec![0.0; m * (m + 1)];
+    let mut worst = 0.0_f64;
+    for point in &branch.points {
+        let x: Vec<f64> = point.u.iter().copied().chain([point.alpha]).collect();
+        // A problem that keeps vectors of the last evaluation takes those of this point.
+        let at = p
+            .codim2_tests(&x, &point.tangent, &point.eigenvalues)
+            .and_then(|_| p.residual(&x, &mut f))
+            .and_then(|()| p.jacobian(&x, &mut jac))
+            .and_then(|()| p.state_jacobian(&x));
+        let Ok(Some(a)) = at else {
+            continue;
+        };
+        // A state that is zero up to the rounding of the largest unknown, as one at an
+        // equilibrium in the origin, has no size of its own and counts as 0 does.
+        let big = x.iter().fold(0.0_f64, |big, v| big.max(v.abs()));
+        let mut sizes = x.clone();
+        for v in sizes.iter_mut().take(n) {
+            if v.abs() <= f64::EPSILON * big {
+                *v = 0.0;
+            }
+        }
+        let rows = row_sizes(&jac, &sizes, n, rate(&x), bordered_size(&x, &a));
+        for (f, row) in f.iter().zip(&rows) {
+            worst = worst.max(f.abs() / row);
+        }
+    }
+    let lost = matches!(
+        branch.stop,
+        StopReason::Singular | StopReason::StepTooSmall | StopReason::Error(_)
+    );
+    let found = if worst > COARSE {
+        format!(
+            "a point of this curve misses an equation by {worst:.0e} times the size of its terms"
+        )
+    } else if lost && branch.points.len() == 1 {
+        "the curve could not be followed beyond its first point".to_string()
+    } else if lost {
+        format!(
+            "the curve could not be followed beyond {} points",
+            branch.points.len()
+        )
+    } else {
+        return;
+    };
+    branch.warnings.push(format!(
+        "{found}: the states or the time of this model are in units far from 1, where tol_x = \
+         {:e} and tol_f = {:e} are too coarse; measure the states and the time in units nearer \
+         to 1, or lower tol_x and tol_f",
+        opts.tol_x, opts.tol_f
+    ));
+}
+
+/// The size of the terms of every equation at `x`, rounded to powers of two, from the curve
+/// Jacobian `jac` (column-major). See [`start_tangent_in_any_units`].
+fn row_sizes(jac: &[f64], x: &[f64], n: usize, rate: f64, bordered: f64) -> Vec<f64> {
+    let m = x.len() - 1;
+    let size = power_of_two(bordered);
+    let unit: Vec<f64> = x.iter().map(|v| power_of_two(v.abs())).collect();
+    (0..m)
+        .map(|i| {
+            if i >= n {
+                return size;
+            }
+            let top = (0..=m).fold(0.0_f64, |t, j| t.max((jac[i + m * j] * unit[j]).abs()));
+            // The size of the states in this equation: its own, and at least that of
+            // the smallest state that enters it.
+            let least = (0..n)
+                .filter(|&j| jac[i + m * j] != 0.0)
+                .fold(f64::INFINITY, |least, j| least.min(unit[j]));
+            let states = if least.is_finite() {
+                unit[i].max(least)
+            } else {
+                unit[i]
+            };
+            power_of_two(top.max(states * rate))
+        })
+        .collect()
 }
 
 /// The tangent of `start_tangent` from the `m` by `m + 1` curve Jacobian `jac`.
@@ -397,16 +496,26 @@ mod tests {
         // Regular: the state rows are in units a million million times larger.
         let mut p = fixed(1e12, [1.0, -1.0, 2.0, 1.0]);
         assert!(start_tangent(&mut p, &x).is_err());
-        let t = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap();
+        let t = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size)
+            .unwrap()
+            .0;
         let by_hand = start_tangent(&mut fixed(1.0, [1.0, -1.0, 2.0, 1.0]), &x).unwrap();
         for (a, b) in t.iter().zip(&by_hand) {
             assert!((a - b).abs() < 1e-12, "{t:?} {by_hand:?}");
         }
+        // A state row that is rounding noise for states and a rate of the size 1 is no
+        // equation: it is not divided by itself.
+        let mut p = fixed(1e12, [1.0, -1.0, 2.0, 1.0]);
+        for j in 0..4 {
+            p.jac[1 + 3 * j] = [3e-17, -1e-17, 2e-17, 5e-17][j];
+        }
+        let e = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap_err();
+        assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
         // A bordered row that is rounding noise for terms of the size 1 is no equation,
         // whatever its direction and whatever the units of the state rows.
         for state in [1.0, 1e12] {
             let mut p = fixed(state, [3e-17, -1e-17, 2e-17, 5e-17]);
-            let e = start_tangent_in_any_units(&mut p, &x, 2, &size).unwrap_err();
+            let e = start_tangent_in_any_units(&mut p, &x, 2, 1.0, &size).unwrap_err();
             assert_eq!(e, start_tangent(&mut p, &x).unwrap_err());
         }
     }

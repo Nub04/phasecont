@@ -1,4 +1,4 @@
-function weak = weakParameters(J)
+function [weak, ratio] = weakParameters(J)
 % WEAKPARAMETERS Which parameters of a fit the data cannot tell apart.
 %
 %   WEAK = phasecont.internal.weakParameters(J) takes the Jacobian of a fit,
@@ -9,10 +9,14 @@ function weak = weakParameters(J)
 %   weight is at least a tenth of the largest one. All false when J is
 %   empty, has one column, a zero column or a value that is not finite.
 %
+%   [WEAK, RATIO] = ... also returns the smallest singular value over the
+%   largest, NaN in those cases.
+%
 %   Internal use.
 
 nf = size(J, 2);
 weak = false(nf, 1);
+ratio = NaN;
 if nf < 2 || isempty(J) || ~all(isfinite(J), "all") || any(vecnorm(J) == 0)
     return
 end
@@ -26,6 +30,7 @@ else
     [~, s, V] = svd(A, "vector");
     s(end+1:nf, 1) = 0;
 end
+ratio = s(end) / s(1);
 for k = find(s < 1e-6 * s(1)).'
     weak = weak | abs(V(:, k)) >= 0.1 * max(abs(V(:, k)));
 end

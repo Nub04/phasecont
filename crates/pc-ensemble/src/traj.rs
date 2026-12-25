@@ -1056,21 +1056,38 @@ fn initial_step<T: Real>(ctx: &Ctx<T>, par: &Dp5Par<T>, wk: &mut Work<T>) -> T {
     } else {
         (dny / dnf).sqrt() * co.c001
     };
-    let h = h.fmin(par.hmax);
-    for i in 0..n {
-        wk.yt[i] = wk.y[i] + h * wk.k[i];
-    }
+    let mut h = h.fmin(par.hmax);
     let t0 = ctx.t0;
-    {
-        let (k0, rest) = wk.k.split_at_mut(n);
-        let _ = k0;
-        eval_at(ctx, wk.yt, t0 + h, wk.vals, &mut rest[..n]);
-    }
-    let mut s2 = T::ZERO;
-    for i in 0..n {
-        let d = (wk.k[n + i] - wk.k[i]) / sk(wk.y[i]);
-        s2 = s2 + d * d;
-    }
+    let tend = ctx.times[ctx.times.len() - 1];
+    let mut at = t0 + h;
+    // An infinite value at the trial point would give a step of 0. The point is then repeated
+    // as in `pc_engine::integrate`: cut to end at the last time when it reaches past it, then
+    // a fifth as long each time until it is finite. A NaN there keeps the step it gives.
+    let mut again = false;
+    let s2 = loop {
+        for i in 0..n {
+            wk.yt[i] = wk.y[i] + h * wk.k[i];
+        }
+        eval_at(ctx, wk.yt, at, wk.vals, &mut wk.k[n..2 * n]);
+        let mut s2 = T::ZERO;
+        for i in 0..n {
+            let d = (wk.k[n + i] - wk.k[i]) / sk(wk.y[i]);
+            s2 = s2 + d * d;
+        }
+        again |= overflowed(s2);
+        if !again || all_finite(&wk.k[n..2 * n]) || wk.vals.failed() {
+            break s2;
+        }
+        // `fifth` has the value of the engine's factor for a failed trial.
+        (h, at) = if h > tend - t0 {
+            (tend - t0, tend)
+        } else {
+            (h * co.fifth, t0 + h * co.fifth)
+        };
+        if !(h.is_finite() && co.tenth * h.abs() > t0.abs() * co.uround) {
+            return T::ZERO;
+        }
+    };
     let root_s2 = if overflowed(s2) {
         scaled_norm(n, |i| (wk.k[n + i] - wk.k[i]) / sk(wk.y[i]))
     } else {

@@ -515,6 +515,12 @@ pub const CODES: &[(Code, Severity, &str)] = &[
         Severity::Warning,
         "a table formula that reads a state, whose initial value the table keeps",
     ),
+    // Statement parser: a comment that XPPAUT reads words of.
+    (
+        Code(88),
+        Severity::Warning,
+        "a comment on an `@` line that XPPAUT 8.5.2 reads an option in",
+    ),
 ];
 
 #[cfg(test)]

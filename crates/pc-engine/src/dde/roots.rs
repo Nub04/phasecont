@@ -10,7 +10,8 @@ use crate::error::EngineError;
 use pc_linalg::{LinalgError, Lu, eigenvalues};
 use std::ops::{Add, Mul, Neg, Sub};
 
-/// Largest `d (n + 1)`, the order of the pseudospectral matrix.
+/// Largest order `d + r n` of the pseudospectral matrix, `r` the number of states that a
+/// delayed term reads.
 const MAX_ORDER: usize = 4000;
 /// Newton steps per start.
 const NEWTON_STEPS: usize = 30;
@@ -176,7 +177,8 @@ fn check_matrix(name: &str, a: &[f64], d: usize) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn validate(p: &LinearDde, o: &RootOptions) -> Result<usize, EngineError> {
+/// Checks the input and returns the states that a delayed term reads.
+fn validate(p: &LinearDde, o: &RootOptions) -> Result<Vec<usize>, EngineError> {
     let d = p.dim;
     if d == 0 {
         return Err(bad("dim must be at least 1"));
@@ -197,27 +199,67 @@ fn validate(p: &LinearDde, o: &RootOptions) -> Result<usize, EngineError> {
     if o.n == 0 {
         return Err(bad("n must be at least 1"));
     }
-    let order =
-        o.n.checked_add(1)
-            .and_then(|m| m.checked_mul(d))
-            .filter(|&m| m <= MAX_ORDER)
-            .ok_or_else(|| bad(format!("dim * (n + 1) must be at most {MAX_ORDER}")))?;
+    let read = delayed_states(p);
+    let r = read.len();
+    // One node block stays counted where nothing is read delayed, so that n stays bounded.
+    o.n.checked_mul(r.max(1))
+        .and_then(|m| m.checked_add(d))
+        .filter(|&m| m <= MAX_ORDER)
+        .ok_or_else(|| {
+            bad(if r == d {
+                format!("dim * (n + 1) must be at most {MAX_ORDER}")
+            } else {
+                let sum = if r == 0 {
+                    format!("the number of states ({d}) plus n")
+                } else {
+                    format!(
+                        "the number of states ({d}) plus n times the number of states read \
+                         with a delay ({r})"
+                    )
+                };
+                // With more states than this no n passes.
+                let hint = if d + r.max(1) <= MAX_ORDER {
+                    "; use a smaller n"
+                } else {
+                    ""
+                };
+                format!("{sum} must be at most {MAX_ORDER}{hint}")
+            })
+        })?;
     if !o.re_min.is_finite() {
         return Err(bad("re_min must be finite"));
     }
+    let order = d + r * o.n;
     pc_linalg::room(order, order)?;
-    Ok(order)
+    Ok(read)
 }
 
-/// The pseudospectral matrix `A_n` of order `d (n + 1)`, column-major.
-fn assemble(p: &LinearDde, nodes: &Nodes, n: usize) -> Vec<f64> {
+/// The states that a delayed term reads: the columns that are not zero in some `A_j`. Only
+/// these need history nodes.
+fn delayed_states(p: &LinearDde) -> Vec<usize> {
     let d = p.dim;
-    let order = d * (n + 1);
+    (0..d)
+        .filter(|&c| {
+            p.delays
+                .iter()
+                .any(|(_, a)| a.iter().skip(c).step_by(d).any(|v| *v != 0.0))
+        })
+        .collect()
+}
+
+/// The pseudospectral matrix `B_n` of order `d + r n`, column-major, where `read` holds the
+/// `r` states of [`delayed_states`] (SPEC section 8c, "States that no delayed term reads").
+/// The first `d` places are `x(t)`, then each node `k >= 1` has the `r` states that are read.
+/// With `r = d` it is the matrix `A_n` of the block form.
+fn assemble(p: &LinearDde, read: &[usize], nodes: &Nodes, n: usize) -> Vec<f64> {
+    let d = p.dim;
+    let r = read.len();
+    let order = d + r * n;
     let mut a = vec![0.0; order * order];
     // Row block 0: A_0 on the first block column plus the interpolated delay terms.
-    for (r, row) in p.a0.chunks(d).enumerate() {
-        for (c, v) in row.iter().enumerate() {
-            a[c * order + r] += v;
+    for (row, line) in p.a0.chunks(d).enumerate() {
+        for (c, v) in line.iter().enumerate() {
+            a[c * order + row] += v;
         }
     }
     for (tau, aj) in &p.delays {
@@ -226,20 +268,44 @@ fn assemble(p: &LinearDde, nodes: &Nodes, n: usize) -> Vec<f64> {
             if *lk == 0.0 {
                 continue;
             }
-            for (r, row) in aj.chunks(d).enumerate() {
-                for (c, v) in row.iter().enumerate() {
-                    a[(k * d + c) * order + r] += lk * v;
+            for (row, line) in aj.chunks(d).enumerate() {
+                if k == 0 {
+                    for (c, v) in line.iter().enumerate() {
+                        a[c * order + row] += lk * v;
+                    }
+                } else {
+                    for (m, &c) in read.iter().enumerate() {
+                        a[(d + (k - 1) * r + m) * order + row] += lk * line[c];
+                    }
                 }
             }
         }
     }
-    // Row blocks i >= 1: the differentiation matrix times the identity.
+    // Row blocks i >= 1: the differentiation matrix times the identity. The sample at the
+    // node 0 is the state itself.
     for i in 1..=n {
-        for k in 0..=n {
+        let first = d + (i - 1) * r;
+        for (m, &c) in read.iter().enumerate() {
+            a[c * order + first + m] = nodes.diff(i, 0);
+        }
+        for k in 1..=n {
             let dik = nodes.diff(i, k);
-            for r in 0..d {
-                a[(k * d + r) * order + i * d + r] = dik;
+            for m in 0..r {
+                a[(d + (k - 1) * r + m) * order + first + m] = dik;
             }
+        }
+    }
+    a
+}
+
+/// `(D_ik)` for `i, k >= 1`, column-major. Its eigenvalues are those of `A_n` that
+/// [`assemble`] leaves out, `d - r` times each. They approximate no root, but Newton carries
+/// some of them to a root that no eigenvalue of `B_n` is near when `n` is small.
+fn node_matrix(nodes: &Nodes, n: usize) -> Vec<f64> {
+    let mut a = vec![0.0; n * n];
+    for k in 1..=n {
+        for i in 1..=n {
+            a[(k - 1) * n + i - 1] = nodes.diff(i, k);
         }
     }
     a
@@ -319,14 +385,44 @@ fn mat_vec(m: &[C], v: &[C], d: usize) -> Vec<C> {
 /// iterate then has a residual near omega^2, which can be below the acceptance bound, so the
 /// start is run again from `start.re + i max(|start.re|, sqrt(eps)(1 + |start|))` and the
 /// result with the smaller residual is kept.
+///
+/// A run that ends above the acceptance bound gives the iterate with the smallest residual at
+/// or below the bound, where it had one: at a double root the Jacobian is singular, and the step
+/// after the one that found the root can leave it.
+#[cfg(test)]
 fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> {
-    let (lam, rho, settled) = newton(p, norms, start)?;
+    refine_marked(p, norms, start).map(|(lam, rho, _)| (lam, rho))
+}
+
+/// [`refine`] with a flag that says that the root is an earlier iterate of a run that ended
+/// above the bound.
+fn refine_marked(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
+    let (mut best, mut second) = (None, None);
+    match last_iterate(p, norms, start, &mut best, &mut second) {
+        Some((lam, rho)) if rho <= RESIDUAL_BOUND => Some((lam, rho, false)),
+        out => match best.or(second) {
+            Some((lam, rho)) => Some((lam, rho, true)),
+            None => out.map(|(lam, rho)| (lam, rho, false)),
+        },
+    }
+}
+
+/// The result of [`refine`] by the last iterates alone; `best` and `second` take the best
+/// iterate of the first and of the second run.
+fn last_iterate(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    start: C,
+    best: &mut Option<(C, f64)>,
+    second: &mut Option<(C, f64)>,
+) -> Option<(C, f64)> {
+    let (lam, rho, settled) = newton(p, norms, start, best)?;
     if start.im == 0.0 && !settled {
         let off = start
             .re
             .abs()
             .max(f64::EPSILON.sqrt() * (tolerance_floor(norms) + start.abs()));
-        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off))
+        if let Some((other, r, _)) = newton(p, norms, C::new(start.re, off), second)
             && (r < rho || !rho.is_finite())
         {
             return Some((other, r));
@@ -338,8 +434,13 @@ fn refine(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64)> 
 /// One Newton run of [`refine`]: the last iterate, its scaled residual and whether a step
 /// met the step tolerance. `None` when no start vector can be computed or an iterate is not
 /// finite. A Jacobian that cannot be factored ends the iteration, and the residual then
-/// decides.
-fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, bool)> {
+/// decides. `best` takes the iterate with the smallest residual that is at or below the bound.
+fn newton(
+    p: &LinearDde,
+    norms: &(f64, Vec<f64>),
+    start: C,
+    best: &mut Option<(C, f64)>,
+) -> Option<(C, f64, bool)> {
     let d = p.dim;
     let real = start.im == 0.0;
     let floor = tolerance_floor(norms);
@@ -372,6 +473,10 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         let (dl, dp) = delta(p, lam);
         let dv = mat_vec(&dl, &v, d);
         let dpv = mat_vec(&dp, &v, d);
+        let rho = scaled_residual(p, norms, lam, &dv, &v);
+        if rho <= RESIDUAL_BOUND && best.is_none_or(|(_, least)| rho < least) {
+            *best = Some((lam, rho));
+        }
         let chv = (0..d).fold(C::ZERO, |acc, i| acc + c[i].conj() * v[i]);
         let mut j = vec![C::ZERO; k * k];
         for r in 0..d {
@@ -414,14 +519,19 @@ fn newton(p: &LinearDde, norms: &(f64, Vec<f64>), start: C) -> Option<(C, f64, b
         }
     }
     let (dl, _) = delta(p, lam);
-    let top = norm2(&mat_vec(&dl, &v, d));
+    let rho = scaled_residual(p, norms, lam, &mat_vec(&dl, &v, d), &v);
+    Some((lam, rho, settled))
+}
+
+/// `|Delta(lambda) v| / (|v| s(lambda))`, where `dv` is `Delta(lambda) v`.
+fn scaled_residual(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, dv: &[C], v: &[C]) -> f64 {
+    let top = norm2(dv);
     // An exact null vector has the residual 0 also where the scale s(lambda) is 0.
-    let rho = if top == 0.0 {
+    if top == 0.0 {
         0.0
     } else {
-        top / (norm2(&v) * scale(p, norms, lam))
-    };
-    Some((lam, rho, settled))
+        top / (norm2(v) * scale(p, norms, lam))
+    }
 }
 
 /// A factorization of a real square matrix for one Newton or inverse iteration step. These
@@ -590,6 +700,17 @@ fn circle_count(p: &LinearDde, centre: C, radius: f64, budget: usize) -> Option<
     None
 }
 
+/// Whether two circles about `lam`, those of `count_multiple` for one root, both hold two zeros
+/// of `det Delta` or more. The residual alone does not say that an iterate is a root: its scale
+/// grows with `exp(-Re lambda tau)`.
+fn two_zeros_at(p: &LinearDde, lam: C, floor: f64, tau_max: f64) -> bool {
+    let r = MULTIPLE_TOL * (floor.min(1.0 / tau_max) + lam.abs());
+    let budget = (CIRCLE_SAMPLES + 2 * CIRCLE_SAMPLES_PER_COPY)
+        .min(usize::try_from(CIRCLE_WORK / (p.dim as u64).pow(3)).unwrap_or(usize::MAX));
+    let count = |margin: f64| circle_count(p, lam, margin, budget);
+    count(0.5 * r).is_some_and(|zeros| zeros >= 2 && count(r) == Some(zeros))
+}
+
 /// Sets `times` where more than one start ended at a place to the number of zeros of
 /// `det Delta` there, and never above the number of those starts (SPEC section 8c,
 /// "Multiple roots"). How many starts end at a root does not say its multiplicity: the
@@ -712,7 +833,8 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
 
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
-    let order = validate(p, o)?;
+    let read = validate(p, o)?;
+    let order = p.dim + read.len() * o.n;
     let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
     if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
         // det Delta = lambda^d.
@@ -733,49 +855,64 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
     let tau_max = p.delays.iter().fold(0.0_f64, |m, (t, _)| m.max(*t));
     let norms = frobenius_norms(p);
     let floor = tolerance_floor(&norms);
-    let ev = if root_bound(p) * tau_max < NO_DELAY {
+    // The starts are the eigenvalues of `A_n`, the matrix with nodes for every state: those of
+    // `ev` once and those of `rest` `copies` times.
+    let copies = p.dim - read.len();
+    let (ev, rest) = if root_bound(p) * tau_max < NO_DELAY {
         // The rounding of the pseudospectral matrix, of size 1/tau_max, would hide the
         // roots, which are those of the equation without delays.
         pc_linalg::room(p.dim, p.dim)?;
-        eigenvalues(&without_delays(p), p.dim)?
+        (eigenvalues(&without_delays(p), p.dim)?, Vec::new())
     } else {
         // Each large matrix is asked for right before it is made: `vec!` ends the process
         // where the memory does not give it. The first one is held beside the second.
         pc_linalg::room(o.n + 1, o.n + 1)?;
         let nodes = Nodes::chebyshev(o.n, tau_max);
         pc_linalg::room(order, order)?;
-        eigenvalues(&assemble(p, &nodes, o.n), order)?
+        let ev = eigenvalues(&assemble(p, &read, &nodes, o.n), order)?;
+        let rest = if copies == 0 {
+            Vec::new()
+        } else {
+            pc_linalg::room(o.n, o.n)?;
+            eigenvalues(&node_matrix(&nodes, o.n), o.n)?
+        };
+        (ev, rest)
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
-    // Each root with its residual and the eigenvalue it was refined from.
-    let mut found: Vec<(C, f64, C)> = Vec::new();
+    // Each root with its residual, the eigenvalue it was refined from, how often that
+    // eigenvalue stands in the spectrum of `A_n` and the flag of `refine_marked`.
+    let mut found: Vec<(C, f64, C, usize, bool)> = Vec::new();
     let mut unrefined: Vec<(f64, f64)> = Vec::new();
-    for &(re, im) in &ev {
+    let ones = ev.iter().map(|&e| (e, 1));
+    for ((re, im), weight) in ones.chain(rest.iter().map(|&e| (e, copies))) {
         if im < 0.0 || re < o.re_min - slack {
             continue;
         }
-        match refine(p, &norms, C::new(re, im)) {
-            Some((lam, rho)) if rho <= RESIDUAL_BOUND => {
+        match refine_marked(p, &norms, C::new(re, im)) {
+            Some((lam, rho, earlier))
+                if rho <= RESIDUAL_BOUND && (!earlier || two_zeros_at(p, lam, floor, tau_max)) =>
+            {
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
                     let lam = if lam.im < 0.0 { lam.conj() } else { lam };
-                    found.push((lam, rho, C::new(re, im)));
+                    found.push((lam, rho, C::new(re, im), weight, earlier));
                 }
             }
             _ => {
                 if re >= o.re_min {
-                    unrefined.push((re, im));
+                    unrefined.extend(std::iter::repeat_n((re, im), weight));
                     if im > 0.0 {
-                        unrefined.push((re, -im));
+                        unrefined.extend(std::iter::repeat_n((re, -im), weight));
                     }
                 }
             }
         }
     }
-    // Two starts can refine to the same root. Keep the one with the smaller residual.
-    found.sort_by(|x, y| x.1.total_cmp(&y.1));
+    // Two starts can refine to the same root. Keep the one with the smaller residual, and an
+    // earlier iterate only where no run ended at the root.
+    found.sort_by(|x, y| x.4.cmp(&y.4).then(x.1.total_cmp(&y.1)));
     let mut kept: Vec<Kept> = Vec::new();
-    for (lam, rho, start) in found {
+    for (lam, rho, start, weight, _) in found {
         let tol = DEDUPE_TOL * (floor + lam.abs());
         let at = match kept.iter().position(|k| (lam - k.root).abs() <= tol) {
             Some(i) => i,
@@ -800,7 +937,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         k.spread = k.spread.max((lam - k.root).abs());
         let away = (start - k.root).abs();
         // A start above the axis stands for its conjugate too.
-        let stands_for = 1 + usize::from(!k.pair && start.im > 0.0);
+        let stands_for = weight * (1 + usize::from(!k.pair && start.im > 0.0));
         k.landed += stands_for;
         if away <= MULTIPLE_TOL * (floor + k.root.abs()) && (!k.pair || away <= k.root.im) {
             k.times += stands_for;

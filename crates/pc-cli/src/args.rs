@@ -320,9 +320,9 @@ options:
   -h, --help     print this help
 
 exit codes: 0 the ensemble ran (members that did not finish are reported in
-status), 1 the model does not load or the engine refuses the job, 2 usage error
-or a bad job file (the message names the key), 3 the backend is not built in or
-has no such device
+status), 1 the model does not load, the engine refuses the job or --bench does
+not fit in memory, 2 usage error or a bad job file (the message names the key),
+3 the backend is not built in or has no such device
 ";
 
 pub const PARSE_HELP: &str = "\
@@ -474,7 +474,8 @@ The problem file is a JSON object, and every key is required:
   dim     number of states d, at least 1
   a0      the matrix A0 as d*d numbers, row by row
   delays  array of {\"tau\": delay > 0, \"a\": the matrix A_j as d*d numbers}
-  n       number of Chebyshev intervals, at least 1, with d (n + 1) <= 4000
+  n       number of Chebyshev intervals, at least 1, with d + r n <= 4000,
+          where r is the number of states that a delayed term reads
   re_min  smallest real part to report
 
 The output is {\"n\", \"roots\": [{\"re\", \"im\", \"residual\"}], \"unrefined\":
@@ -507,7 +508,7 @@ The problem file is a JSON object, and every key is required:
           of the model file
   x0      start values of Newton's method, one per state
   n       number of Chebyshev intervals for the roots, at least 1, with
-          d (n + 1) <= 4000
+          d + r n <= 4000, where r is the number of states read with a delay
   re_min  smallest real part to report
 
 The output is {\"x\", \"residual\", \"delays\", \"roots\", \"unrefined\"}. \"x\" is the
@@ -545,7 +546,7 @@ The problem file is a JSON object. Every key but options is required:
            allowed, and then options.bounds must give a lower bound above 0
   x0       start values of Newton's method at the start value of free, one per state
   n        number of Chebyshev intervals for the roots, at least 1, with
-           d (n + 1) <= 4000
+           d + r n <= 4000, where r is the number of states read with a delay
   re_min   smallest real part to look for, below 0
   options  optional; the keys of the cont problem files: h0, hmin, hmax, max_steps,
            tol_x, tol_f, max_newton, direction, bounds and detect.lp, detect.bp.
@@ -637,7 +638,10 @@ null_residual_hopf, null_residual_zero, omega, s, s_product and theta, in alphab
 order. Each g is [real, imaginary]. s_product is g200 g011, s is its sign (0 if it is
 exactly 0), theta is Re g110 / Re g200 and e is the combination of the coefficients of the
 paper, section 6.2.1 of arXiv 1903.08276. theta is null where Re g200 is 0, and e is null
-where it is not a finite number. The critical eigenvectors have a 2-norm of 1 and the sign
+where it is not a finite number. A real part of g200, g110 or g011 below 1e-10 of the terms
+it is added up from counts as 0 in s_product, s, theta and e, and a warning on standard
+error names it. A warning also names one that may be nothing but rounding; the numbers are
+then printed as computed. The critical eigenvectors have a 2-norm of 1 and the sign
 of the real one is fixed by a rule of this program, so g200, g110 and g011 are fixed only up
 to that sign. The coefficients g210, g111 and g021 depend on the coordinates; g200, g110,
 g011, g300, s_product, theta and e do not. null_residual_zero and null_residual_hopf are the
@@ -683,7 +687,10 @@ the equation of z1 (g2100, g1011) and of z2 |z1|^2 and z2 |z2|^2 in the equation
 Re g2100 Re g0021, sign is its sign (0 if it is exactly 0), theta is Re g1011 / Re g0021 and
 delta is Re g1110 / Re g2100, the numbers that section 8.3 of arXiv 1903.08276 (with its
 supplement S3.2) uses to sort a point into a case. theta and delta are null where the
-denominator is 0. A negative product is the difficult case. theta,
+denominator is 0. A real part below 1e-10 of the terms it is added up from counts as 0 in
+product, sign, theta, delta and case, and a warning on standard error names it. A warning
+also names one that may be nothing but rounding; the numbers are then printed as computed.
+A negative product is the difficult case. theta,
 delta and the sign of product do not depend on the scale of the eigenvectors, but the g
 values and product do. null_residual_1 and null_residual_2 are the
 relative sizes of Delta(i omega1) q1 and Delta(i omega2) q2, and a value above 1e-4 means

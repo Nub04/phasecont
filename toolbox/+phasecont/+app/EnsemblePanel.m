@@ -79,7 +79,7 @@ classdef EnsemblePanel < handle
     end
 
     properties (SetAccess = private)
-        Model phasecont.Model {mustBeScalarOrEmpty} = phasecont.Model.empty
+        Model {mustBeA(Model, "phasecont.Model"), mustBeScalarOrEmpty} = phasecont.Model.empty
         Busy (1,1) logical = false
         % The EnsembleResult of the last run, or empty.
         Result = []
@@ -333,12 +333,13 @@ classdef EnsemblePanel < handle
             % the marks and the table follow them), "coordinates" (the plane
             % takes another coordinate system: the marks are drawn in it,
             % `phasecont.app.PhasePlane.toDisplay`), "slice" (the plotted
-            % coordinates did not move: redraw only), "params" (the marks
-            % were computed with the old values: drop them) or "clear" (the
-            % items were cleared: drop the marks). NOTE is a sentence for the
-            % status line, or "" when nothing visible changed. A running
-            % ensemble is not touched: its marks are drawn when it ends, in
-            % the plane as it is then.
+            % coordinates did not move: redraw only), "values" (T or a
+            % start value: the T box follows, the marks stay), "params"
+            % (the marks were computed with the old values: drop them) or
+            % "clear" (the items were cleared: drop the marks). NOTE is a
+            % sentence for the status line, or "" when nothing visible
+            % changed. A running ensemble is not touched: its marks are drawn
+            % when it ends, in the plane as it is then.
             note = "";
             if obj.Busy
                 return
@@ -416,6 +417,27 @@ classdef EnsemblePanel < handle
             if ~isempty(obj.Current) && isvalid(obj.Current)
                 id = obj.Current.EngineId;
             end
+        end
+
+        function s = boxState(obj)
+            % What the boxes hold and which of them are still filled in, for
+            % the panel of the same model after an edit (Studio.openEdited).
+            s = struct("Filled", obj.Filled);
+            for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
+                    "Backend" "Device" "More" "Show"]
+                s.(name) = obj.Ui.(name).Value;
+            end
+        end
+
+        function takeBoxState(obj, s)
+            % Put what boxState read into the boxes. A result is not kept.
+            for name = ["Grid" "T" "Samples" "Precision" "Dt" "Rtol" "Atol" ...
+                    "Backend" "Device" "More" "Show"]
+                obj.Ui.(name).Value = s.(name);
+            end
+            obj.Filled = s.Filled;
+            % A T that the panel filled in is that of the plane.
+            obj.refreshT();
         end
     end
 
@@ -698,7 +720,7 @@ classdef EnsemblePanel < handle
         function showChanged(obj)
             obj.draw();
             if obj.noPaths()
-                obj.setStatus(obj.NoPaths);
+                obj.setStatus(obj.noPathsText());
             end
         end
 
@@ -709,6 +731,23 @@ classdef EnsemblePanel < handle
             if contains(text, "tolerance too tight")
                 text = text + " Raise Rtol, or choose double in Prec.";
             end
+        end
+
+        function t = noPathsText(obj)
+            % The advice for a run that has no path. A map keeps whole
+            % iterates only, so the number of samples has to divide N: the
+            % largest such number up to 200, or else N itself.
+            t = obj.NoPaths;
+            if ~obj.Model.IsMap
+                return
+            end
+            n = obj.Result.Times(end);
+            d = 1:min(n, 200);
+            s = max(d(mod(n, d) == 0));
+            if s == 1
+                s = n;
+            end
+            t = replace(t, "200", sprintf("%.0f", s));
         end
 
         function t = droppedText(obj)
@@ -769,7 +808,7 @@ classdef EnsemblePanel < handle
                 text = text + " Single precision is for screening: refine in double precision before continuation.";
             end
             if obj.noPaths()
-                text = text + " " + obj.NoPaths;
+                text = text + " " + obj.noPathsText();
             end
             if obj.showLine()
                 text = text + " The marks are on the phase line.";
@@ -807,10 +846,9 @@ classdef EnsemblePanel < handle
             if isempty(res)
                 return
             end
-            idx = unique([plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)], "stable");
-            if plane.XIndex ~= plane.YIndex
-                idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
-            end
+            % A plane with one variable names it twice: a map puts a state x
+            % on the diagonal of its cobweb, at (x, x).
+            idx = [plane.XIndex plane.YIndex plane.ZIndex(plane.ZIndex > 0)];
             ok = res.Status == "ok";
             if string(obj.Ui.Show.Value) == "End states"
                 F = res.Final;
