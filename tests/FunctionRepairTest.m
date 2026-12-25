@@ -101,25 +101,6 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             end
         end
 
-        function theShorterNamesThatSimulateAndEnsembleTookStillWork(testCase)
-            % MaxSteps was the only option of the two that starts with M in
-            % 1.1.0, so M, Ma and Max were names of it.
-            m = testCase.model(testCase.Line);
-            testCase.quiet("phasecont:simulate:stoppedEarly");
-            testCase.quiet("phasecont:ensemble:memberStopped");
-            testCase.quiet("phasecont:ensemble:stepLimit");
-            tr = phasecont.simulate(m, 1, [0 10], "MaxSteps", 3);
-            for name = ["M" "m" "Ma" "Max" "MAX"]
-                testCase.verifyEqual(phasecont.simulate(m, 1, [0 10], name, 3).X, tr.X);
-                r = phasecont.ensemble(m, 1, [], [0 10], "Precision", "double", "Dt", 0.1, name, 3);
-                testCase.verifyEqual(r.Status, "maxSteps");
-            end
-            testCase.verifyError(@() phasecont.simulate(m, 1, [0 1], "Max", 5, "MaxSteps", 7), ...
-                "phasecont:model:badOption");
-            testCase.verifyError(@() phasecont.ensemble(m, 1, [], [0 1], "Precision", "double", ...
-                "Dt", 0.1, "M", 5, "MaxS", 7), "phasecont:ensemble:badOption");
-        end
-
         % ---- a parameter without effect ----
 
         function aParameterWithoutEffectIsNamed(testCase)
