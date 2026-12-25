@@ -70,11 +70,7 @@ function r = ensemble(m, x0, p, tspan, options)
 %     Hmax        largest step length for Rtol/Atol, positive; Inf means no
 %                 cap. The default is no cap, and for a model that uses t
 %                 (TSPAN(end) - TSPAN(1))/2000, so that a short pulse is not
-%                 stepped over, as in phasecont.simulate. A member can end
-%                 "notFinite" at t0 where only the trial point of the
-%                 automatic first step gives Inf or NaN: simulate tries a
-%                 shorter first step there, and ensemble does not. Give a
-%                 smaller Hmax, or use Dt.
+%                 stepped over, as in phasecont.simulate.
 %     MaxSteps    most steps of one trajectory, a positive integer; [] means
 %                 100000 (default). A trajectory that needs more stops with
 %                 Status "maxSteps". With Dt the number of steps is known
