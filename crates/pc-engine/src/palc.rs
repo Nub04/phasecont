@@ -8,6 +8,7 @@
 use crate::branch::{Branch, Options, Point, SpecialPoint, StopReason};
 use crate::error::EngineError;
 use crate::locate::detect_tests;
+use crate::lost::{self, Spectrum};
 use crate::problem::Problem;
 use crate::tests_fn;
 use pc_linalg::{null_right, singular_values};
@@ -355,7 +356,7 @@ fn kernel_tangent(p: &mut dyn Problem, x: &[f64], prev: &[f64]) -> Result<Vec<f6
 /// Builds an accepted point with its eigenvalues and test values. `det` is the determinant
 /// of the bordered tangent solve at `x`.
 #[allow(clippy::too_many_arguments)]
-fn make_point(
+pub(crate) fn make_point(
     p: &mut dyn Problem,
     x: &[f64],
     v: Vec<f64>,
@@ -665,16 +666,42 @@ fn step_options_message(opts: &Options) -> String {
     }
 }
 
-/// [`continue_branch`] with the flag of `EpSetup::start_is_special`: when set, no special
-/// point is looked for on the first step. With `tangent0` the first tangent is that vector
-/// (normalized, times the sign of `opts.direction`) instead of the bordered solve; this is
-/// how a run leaves a branch point on the other branch.
+/// [`run_branch_with`] for a run that does not search a step again.
 pub(crate) fn run_branch(
     p: &mut dyn Problem,
     x0: &[f64],
     tangent0: Option<&[f64]>,
     opts: &Options,
     start_is_special: bool,
+    cancel: &AtomicBool,
+    on_point: &mut dyn FnMut(&Point),
+) -> Result<Branch, EngineError> {
+    run_branch_with(
+        p,
+        x0,
+        tangent0,
+        opts,
+        start_is_special,
+        None,
+        cancel,
+        on_point,
+    )
+}
+
+/// [`continue_branch`] with the flag of `EpSetup::start_is_special`: when set, no special
+/// point is looked for on the first step. With `tangent0` the first tangent is that vector
+/// (normalized, times the sign of `opts.direction`) instead of the bordered solve; this is
+/// how a run leaves a branch point on the other branch.
+/// With `spectrum` a step whose change its special points do not explain is searched again
+/// (`lost::search_again`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_branch_with(
+    p: &mut dyn Problem,
+    x0: &[f64],
+    tangent0: Option<&[f64]>,
+    opts: &Options,
+    start_is_special: bool,
+    spectrum: Option<Spectrum>,
     cancel: &AtomicBool,
     on_point: &mut dyn FnMut(&Point),
 ) -> Result<Branch, EngineError> {
@@ -880,6 +907,22 @@ pub(crate) fn run_branch(
                         Err(r) => found = Err(r),
                     }
                 }
+                if let Some(kind) = spectrum
+                    && found.is_ok()
+                    && !(start_is_special && points.len() == 2)
+                {
+                    found = lost::search_again(
+                        kind,
+                        p,
+                        (&x, &v, l.s * h),
+                        &points,
+                        opts,
+                        cancel,
+                        &mut warnings,
+                        &mut specials,
+                        kept,
+                    );
+                }
                 if doubt {
                     warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);
                 }
@@ -943,6 +986,22 @@ pub(crate) fn run_branch(
                     Ok(true) => doubt = true,
                     Err(r) => found = Err(r),
                 }
+            }
+            if let Some(kind) = spectrum
+                && found.is_ok()
+                && !(start_is_special && points.len() == 2)
+            {
+                found = lost::search_again(
+                    kind,
+                    p,
+                    (&x, &v, h),
+                    &points,
+                    opts,
+                    cancel,
+                    &mut warnings,
+                    &mut specials,
+                    kept,
+                );
             }
             if doubt {
                 warn_doubt(&mut warnings, &mut doubted, points.len() - 1, opts);

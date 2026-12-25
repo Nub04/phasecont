@@ -22,7 +22,7 @@ use crate::error::EngineError;
 use crate::jumps;
 use crate::lost::{self, Spectrum};
 use crate::model::ModelEval;
-use crate::palc::{Corrected, correct, run_branch, tangent_or_kernel};
+use crate::palc::{Corrected, correct, run_branch_with, tangent_or_kernel};
 use crate::problem::Problem;
 use pc_ir::EntryKind;
 use pc_linalg::{eigenvalues, eigvec};
@@ -166,12 +166,13 @@ pub fn continue_cycle(
         unscale_point(&mut q, k, s);
         on_point(&q);
     };
-    let mut branch = run_branch(
+    let mut branch = run_branch_with(
         &mut p,
         &x0,
         tangent.as_deref(),
         &run_opts,
         false,
+        Some(Spectrum::Cycle),
         cancel,
         &mut seen,
     )
