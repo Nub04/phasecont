@@ -1655,11 +1655,17 @@ classdef RunPanel < handle
                     end
                 end
                 if string(obj.Ui.More.Value) ~= obj.Pending.More
-                    % What the click wrote in More and the user took out
-                    % does not go into the run either.
+                    % A box that was emptied, or that still holds one of the
+                    % options the click wrote, was edited: what is gone from it
+                    % is left out of the run. A box with only other options,
+                    % such as SwitchDirection, adds them to those of the run.
                     old = phasecont.app.RunPanel.parseMore(obj.Pending.More);
-                    for k = 1:2:numel(old)
-                        args = dropPair(args, old{k});
+                    names = lower(string(extra(3:2:end)));
+                    had = lower(string(old(1:2:end)));
+                    if isempty(names) || any(ismember(setdiff(had, "switchdirection"), names))
+                        for k = 1:2:numel(old)
+                            args = dropPair(args, old{k});
+                        end
                     end
                 end
                 args = phasecont.app.RunPanel.mergePairs(args, extra);

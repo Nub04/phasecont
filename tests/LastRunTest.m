@@ -233,6 +233,30 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(any(names == "Hmax"), strjoin(names));
         end
 
+        function otherOptionsInMoreLeaveTheSwitchRunItsOwn(testCase)
+            st = testCase.open(testCase.Cross);
+            r = st.Runner;
+            r.setState([0 0]);
+            r.setFree("m");
+            r.setBounds([-1 1]);
+            r.setMore("Hmax = 0.02, MaxNewton = 30");
+            testCase.runIt(st);
+            k = testCase.special(st, 1, "BP");
+            % Only another option: it is added to those of the run.
+            r.pickSpecial(1, k);
+            r.setMore("H0 = 0.01");
+            testCase.runIt(st);
+            names = string(r.LastCall(3:2:end));
+            testCase.verifyTrue(all(ismember(["Hmax" "MaxNewton" "H0"], names)), strjoin(names));
+            % One of the two deleted: it does not go into the run.
+            r.pickSpecial(1, k);
+            r.setMore("MaxNewton = 30");
+            testCase.runIt(st);
+            names = string(r.LastCall(3:2:end));
+            testCase.verifyTrue(any(names == "MaxNewton"), strjoin(names));
+            testCase.verifyFalse(any(names == "Hmax"), strjoin(names));
+        end
+
         function aChangedFreeDropsTheSwitchRun(testCase)
             st = testCase.crossing();
             r = st.Runner;
