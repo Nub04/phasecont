@@ -60,6 +60,21 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
         end
 
+        function theTitleOfAPopOutOfALongModelIsBroken(testCase)
+            [~, p] = testCase.open([ ...
+                "membrane'=(current-sodium*(membrane-50)-potassium*(membrane+77))/capacity" ...
+                "sodium'=(na_open-sodium)/na_time" ...
+                "potassium'=(k_open-potassium)/k_time" ...
+                "par current=10,capacity=1,na_open=0.5,na_time=1" ...
+                "par k_open=0.5,k_time=1"]);
+            fig = p.popOut();
+            testCase.addTeardown(@() delete(fig));
+            ax = findobj(fig, "Type", "axes");
+            lines = string(ax.Title.String);
+            testCase.verifyLessThanOrEqual(max(strlength(lines)), 81, strjoin(lines, newline));
+            testCase.verifyTrue(any(startsWith(lines, "sodium' =")), strjoin(lines, newline));
+        end
+
     end
 
     methods (Access = private)

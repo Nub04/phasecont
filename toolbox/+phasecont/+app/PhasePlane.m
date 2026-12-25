@@ -6662,7 +6662,13 @@ classdef PhasePlane < handle
             % The title of a pop-out: the model and its parameter values, so
             % that two copies can be told apart.
             lines = equationsOf(app.Model);
-            if lines == ""
+            if strlength(lines) > 78
+                % One equation to a line, each cut at the width of the plot.
+                lines = split(lines, ",   ");
+                long = strlength(lines) > 78;
+                lines(long) = extractBefore(lines(long), 76) + "...";
+            end
+            if isequal(lines, "") || numel(lines) > 8
                 [~, stem, ext] = fileparts(app.Model.File);
                 lines = "Model: " + stem + ext;
             end
