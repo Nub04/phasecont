@@ -1635,8 +1635,11 @@ classdef Studio < handle
             % The close button of the window FIG. delete(app) never asks.
             if ~phasecont.internal.sessionMark(app.Mark)
                 % A window read from a file, as savefig writes it: only a
-                % picture, which closes.
-                delete(fig);
+                % picture, which closes. Only a figure is deleted: delete of
+                % a text would remove a file.
+                if nargin > 1 && isa(fig, "matlab.ui.Figure")
+                    delete(fig);
+                end
                 return
             end
             try
