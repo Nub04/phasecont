@@ -10,7 +10,8 @@ use crate::error::EngineError;
 use pc_linalg::{LinalgError, Lu, eigenvalues};
 use std::ops::{Add, Mul, Neg, Sub};
 
-/// Largest `d (n + 1)`, the order of the pseudospectral matrix.
+/// Largest order `d + r n` of the pseudospectral matrix, `r` the number of states that a
+/// delayed term reads.
 const MAX_ORDER: usize = 4000;
 /// Newton steps per start.
 const NEWTON_STEPS: usize = 30;
@@ -176,7 +177,8 @@ fn check_matrix(name: &str, a: &[f64], d: usize) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn validate(p: &LinearDde, o: &RootOptions) -> Result<usize, EngineError> {
+/// Checks the input and returns the states that a delayed term reads.
+fn validate(p: &LinearDde, o: &RootOptions) -> Result<Vec<usize>, EngineError> {
     let d = p.dim;
     if d == 0 {
         return Err(bad("dim must be at least 1"));
@@ -197,27 +199,56 @@ fn validate(p: &LinearDde, o: &RootOptions) -> Result<usize, EngineError> {
     if o.n == 0 {
         return Err(bad("n must be at least 1"));
     }
-    let order =
-        o.n.checked_add(1)
-            .and_then(|m| m.checked_mul(d))
-            .filter(|&m| m <= MAX_ORDER)
-            .ok_or_else(|| bad(format!("dim * (n + 1) must be at most {MAX_ORDER}")))?;
+    let read = delayed_states(p);
+    let r = read.len();
+    // One node block stays counted where nothing is read delayed, so that n stays bounded.
+    o.n.checked_mul(r.max(1))
+        .and_then(|m| m.checked_add(d))
+        .filter(|&m| m <= MAX_ORDER)
+        .ok_or_else(|| {
+            bad(if r == d {
+                format!("dim * (n + 1) must be at most {MAX_ORDER}")
+            } else {
+                format!(
+                    "the number of states ({d}) plus n times the number of states read with a \
+                     delay ({r}) must be at most {MAX_ORDER}; use a smaller n"
+                )
+            })
+        })?;
     if !o.re_min.is_finite() {
         return Err(bad("re_min must be finite"));
     }
+    let order = d + r * o.n;
     pc_linalg::room(order, order)?;
-    Ok(order)
+    Ok(read)
 }
 
-/// The pseudospectral matrix `A_n` of order `d (n + 1)`, column-major.
-fn assemble(p: &LinearDde, nodes: &Nodes, n: usize) -> Vec<f64> {
+/// The states that a delayed term reads: the columns that are not zero in some `A_j`. Only
+/// these need history nodes.
+fn delayed_states(p: &LinearDde) -> Vec<usize> {
     let d = p.dim;
-    let order = d * (n + 1);
+    (0..d)
+        .filter(|&c| {
+            p.delays
+                .iter()
+                .any(|(_, a)| a.iter().skip(c).step_by(d).any(|v| *v != 0.0))
+        })
+        .collect()
+}
+
+/// The pseudospectral matrix `B_n` of order `d + r n`, column-major, where `read` holds the
+/// `r` states of [`delayed_states`] (SPEC section 8c, "States that no delayed term reads").
+/// The first `d` places are `x(t)`, then each node `k >= 1` has the `r` states that are read.
+/// With `r = d` it is the matrix `A_n` of the block form.
+fn assemble(p: &LinearDde, read: &[usize], nodes: &Nodes, n: usize) -> Vec<f64> {
+    let d = p.dim;
+    let r = read.len();
+    let order = d + r * n;
     let mut a = vec![0.0; order * order];
     // Row block 0: A_0 on the first block column plus the interpolated delay terms.
-    for (r, row) in p.a0.chunks(d).enumerate() {
-        for (c, v) in row.iter().enumerate() {
-            a[c * order + r] += v;
+    for (row, line) in p.a0.chunks(d).enumerate() {
+        for (c, v) in line.iter().enumerate() {
+            a[c * order + row] += v;
         }
     }
     for (tau, aj) in &p.delays {
@@ -226,19 +257,30 @@ fn assemble(p: &LinearDde, nodes: &Nodes, n: usize) -> Vec<f64> {
             if *lk == 0.0 {
                 continue;
             }
-            for (r, row) in aj.chunks(d).enumerate() {
-                for (c, v) in row.iter().enumerate() {
-                    a[(k * d + c) * order + r] += lk * v;
+            for (row, line) in aj.chunks(d).enumerate() {
+                if k == 0 {
+                    for (c, v) in line.iter().enumerate() {
+                        a[c * order + row] += lk * v;
+                    }
+                } else {
+                    for (m, &c) in read.iter().enumerate() {
+                        a[(d + (k - 1) * r + m) * order + row] += lk * line[c];
+                    }
                 }
             }
         }
     }
-    // Row blocks i >= 1: the differentiation matrix times the identity.
+    // Row blocks i >= 1: the differentiation matrix times the identity. The sample at the
+    // node 0 is the state itself.
     for i in 1..=n {
-        for k in 0..=n {
+        let first = d + (i - 1) * r;
+        for (m, &c) in read.iter().enumerate() {
+            a[c * order + first + m] = nodes.diff(i, 0);
+        }
+        for k in 1..=n {
             let dik = nodes.diff(i, k);
-            for r in 0..d {
-                a[(k * d + r) * order + i * d + r] = dik;
+            for m in 0..r {
+                a[(d + (k - 1) * r + m) * order + first + m] = dik;
             }
         }
     }
@@ -712,7 +754,8 @@ fn count_multiple(p: &LinearDde, kept: &mut [Kept], floor: f64, tau_max: f64) {
 
 /// Finds the characteristic roots of `p` with `Re lambda >= o.re_min` (SPEC section 8c).
 pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, EngineError> {
-    let order = validate(p, o)?;
+    let read = validate(p, o)?;
+    let order = p.dim + read.len() * o.n;
     let zero = |a: &[f64]| a.iter().all(|v| *v == 0.0);
     if zero(&p.a0) && p.delays.iter().all(|(_, a)| zero(a)) {
         // det Delta = lambda^d.
@@ -744,7 +787,7 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         pc_linalg::room(o.n + 1, o.n + 1)?;
         let nodes = Nodes::chebyshev(o.n, tau_max);
         pc_linalg::room(order, order)?;
-        eigenvalues(&assemble(p, &nodes, o.n), order)?
+        eigenvalues(&assemble(p, &read, &nodes, o.n), order)?
     };
     let slack = START_SLACK * (floor + o.re_min.abs());
     // Each root with its residual and the eigenvalue it was refined from.
