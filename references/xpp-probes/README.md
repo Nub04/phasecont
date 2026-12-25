@@ -321,6 +321,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `prefix-not-start` | Is not at the start of a formula accepted (not 0)? | `not 0` | 1 | no diagnostic; computes 1 | matches |
 | `prefix-paren-neg` | Is prefix minus after ( accepted (2*(-3))? | `2*(-3)` | -6 | no diagnostic; computes -6 | matches |
 | `prefix-plus` | Is a unary plus accepted (+2)? | `+2` | 2 (8.5.2; 8.2.2 gave an error) | no diagnostic; computes 2 | matches |
+| `prefix-plus-index` | Is a + before a bare index value read? | `par a[1..2]=+[j]`, `x[1..2](0)=+[j+2]` | 1234 (8.5.2) | no diagnostic; computes 1234 | matches |
 | `prefix-plus-not` | Is a + read right after not? | `not +x` | error | ODE0011 error, `+` right after `not` | matches |
 | `prefix-plus-par-double` | What does par a=++3 give? | `par a=++3` | 0 | ODE0023 error | PhaseCont choice |
 | `prefix-plus-values` | Is a + before a number value read? | `par a=+3`, `number b=+4`, `init y=+2`, `table f % +3 +1 +3 t^2` | 3421 (8.5.2) | no diagnostic; computes 3421 | matches |

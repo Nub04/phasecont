@@ -1342,7 +1342,7 @@ impl StmtParser<'_> {
     }
 
     /// A value: an optionally negative number literal or a bare index form.
-    /// With `plus` one `+` attached to the number is read and dropped, as
+    /// With `plus` one `+` attached to either is read and dropped, as
     /// XPPAUT 8.5.2 does in every value place but `x(0)=`.
     /// In a list (`to_line_end` false) the value ends at a comma, a blank,
     /// a comment or the line end; after `x(0)=` it runs to the comment or
@@ -1357,6 +1357,14 @@ impl StmtParser<'_> {
         let first = self.pos;
         let start = self.span_at(0).start();
         let mut value = None;
+        // XPPAUT 8.5.2 reads `+[j]` as `[j]` where it reads `+3` as 3.
+        if plus
+            && *self.kind(0) == TokenKind::Plus
+            && *self.kind(1) == TokenKind::LBracket
+            && !self.blank_at(1)
+        {
+            self.advance();
+        }
         if *self.kind(0) == TokenKind::LBracket {
             let before = self.diags.len();
             match self.index() {

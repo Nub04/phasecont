@@ -120,7 +120,7 @@ XPPAUT 8.5.2 drops or refuses the forms below (measured 2026-12-23). PhaseCont r
 ### Values
 
 - A value in a `par`, `number` or `init` list, and the right side of `x(0)=`, is a signed numeric literal. Inside an array template it may also be a bare index form (`x[j](0)=[j]`). Anything else is an error (measured: XPPAUT reads only a leading number, so `par a=1+1` gives 1 and `x(0)=t+2` gives 0).
-- One `+` attached to the number is read and dropped in a `par`, `number` or `init` list, in the three numbers of a `table` line, in the sign of a `global` line and in an array line such as `x[1..3](0)=+2` (measured 2026-12-24: XPPAUT 8.5.2 reads them; probe `prefix-plus-values`). In a `par`, `number` or `init` list XPPAUT reads `++3`, `+-3` and `+ 3` as 0, and they stay errors in PhaseCont (probe `prefix-plus-par-double`). After a plain `x(0)=`, XPPAUT reads `+1` as a formula and starts `x` at 0, so PhaseCont refuses it and offers to delete the `+` (probe `prefix-plus-x0`).
+- One `+` attached to the number is read and dropped in a `par`, `number` or `init` list, in the three numbers of a `table` line, in the sign of a `global` line and in an array line such as `x[1..3](0)=+2` (measured 2026-12-24: XPPAUT 8.5.2 reads them; probe `prefix-plus-values`). The same holds for `+[j]` in a list and in an array line (probe `prefix-plus-index`). In a `par`, `number` or `init` list XPPAUT reads `++3`, `+-3` and `+ 3` as 0, and they stay errors in PhaseCont (probe `prefix-plus-par-double`). After a plain `x(0)=`, XPPAUT reads `+1` as a formula and starts `x` at 0, so PhaseCont refuses it and offers to delete the `+` (probe `prefix-plus-x0`).
 - A bare name in a `par` list (`par a`) declares the parameter with value 0 (manual).
 
 ### Statement details
