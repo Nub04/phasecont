@@ -139,9 +139,7 @@ pub fn format_number(value: f64) -> String {
 fn stmt(out: &mut String, s: &Stmt) {
     match &s.kind {
         StmtKind::Ode { name, form, rhs } => {
-            // No range is read after `d`: `dy[2]/dt=`, and `dz[j]/dt=` in a block.
-            let ddt_ok = !matches!(name.index.as_deref(), Some(Index::Range { .. }));
-            if *form == OdeForm::Ddt && ddt_ok {
+            if *form == OdeForm::Ddt {
                 out.push('d');
                 out.push_str(&ident(name));
                 out.push_str("/dt=");

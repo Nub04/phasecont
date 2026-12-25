@@ -2332,12 +2332,13 @@ fn a_blank_after_the_index_of_a_function_array_stays_an_error() {
 
 #[test]
 fn the_writer_keeps_function_arrays_and_range_derivatives() {
-    let text = "f[1..3](u)=u*[j]\ndy[1..2]/dt=-y[j]\n%[1..2]\ng[j](u)=u\n%\n";
+    let text = "f[1..3](u)=u*[j]\ndy[1..2]/dt=-y[j]\ndz[3..1]/dt=1\n%[1..2]\ng[j](u)=u\n\
+                dw[j]/dt=1\n%\n";
     let (model, diags) = parse_all(text);
     assert!(diags.is_empty(), "{diags:#?}");
     let written = crate::writer::write(&model);
-    // The writer keeps the primed form.
-    assert_eq!(written, text.replace("dy[1..2]/dt", "y[1..2]'"));
+    assert_eq!(written, text);
+    assert_eq!(stmts(&written), stmts(text));
 }
 
 #[test]
