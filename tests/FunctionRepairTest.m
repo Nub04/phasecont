@@ -164,6 +164,20 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifyEqual(r.Estimate(1), 1, "RelTol", 1e-2);
         end
 
+        function aPulseThatFixedStepsStepOverIsNotCalledWithoutEffect(testCase)
+            % c acts through a pulse of 2e-4 between two nodes of the
+            % fixed-step run; the solver of the fit sees it and finds c.
+            s = 1.00013;
+            w = 2e-4;
+            m = testCase.model("par a=1, c=2" + newline + "x'=-a*x+c*heav(t-1.00013)*heav(1.00033-t)" ...
+                + newline + "init x=1" + newline + "done" + newline);
+            t = (0.1:0.1:3).';
+            Y = exp(-t) + 2 * (exp(-max(t - (s + w), 0)) - exp(-max(t - s, 0)));
+            r = testCase.verifyWarningFree(@() testCase.fitOf(m, 1, struct(a = 1.3, c = 1.5), ...
+                t, Y, ["a" "c"], "Observe", "x", "Rtol", 1e-12, "Atol", 1e-15));
+            testCase.verifyEqual(r.Estimate, [1; 2], "RelTol", 1e-4);
+        end
+
         % ---- only a combination is fixed ----
 
         function aProductIsNamedWhenTheFactorsDifferInSize(testCase)

@@ -98,7 +98,9 @@ function r = fit(m, x0, P, t, Y, options)
 %   parameter with a column below 1e-3 of the data is then moved by a
 %   hundredth and run with Runge-Kutta 4 at 4000 steps; when the observed
 %   values keep every bit, the fit warns phasecont:fit:notIdentifiable and
-%   says that the data do not depend on it.
+%   says that the data do not depend on it. It says so only where those
+%   fixed steps give the curve of the fit within 100 times Rtol and Atol,
+%   since they can step over a short event.
 %
 %   A stop on the step test can leave a parameter unmoved when the observed
 %   variables differ very much in size, such as 1e7 to 1. Then the fit warns
@@ -442,9 +444,12 @@ function dead = deadParameters(ctx, v)
 % which is an error. With Rtol and Atol it can be solver noise, since a change
 % of any parameter changes the steps. A parameter with a small column is moved
 % and run with fixed steps: without effect, the observed values keep every bit.
+% Fixed steps can step over a short event, so the run at the estimate must also
+% give the curve of the fit.
 small = 1e-3;     % of the data: a larger column is left as it is
 move = 0.01;      % of max(abs(q), FdScale)
 steps = 4000;     % of Runge-Kutta 4 from T0 to the last time
+margin = 100;     % times the tolerances, between the two curves
 nf = numel(ctx.fitNames);
 dead = false(nf, 1);
 if v.Stop == "failed" || isempty(v.Jacobian) || any(strcmp(ctx.method(1:2:end), 'Dt'))
@@ -467,6 +472,11 @@ if res.Status(1) ~= "ok"
     return
 end
 base = observed(res, 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx));
+tol = cell2struct(ctx.method(2:2:end), ctx.method(1:2:end), 2);
+if ~all(max(abs(base - v.Fitted), [], 1) ...
+        <= margin * (double(tol.Rtol) * max(abs(v.Fitted), [], 1) + double(tol.Atol)))
+    return
+end
 for i = 1:numel(low)
     dead(low(i)) = res.Status(i + 1) == "ok" ...
         && isequal(observed(res, i + 1, ctx.obsIdx, ctx.nTimes, numel(ctx.obsIdx)), base);
