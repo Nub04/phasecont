@@ -131,6 +131,20 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifySubstring(p.Status, "z = 0.0001");
         end
 
+        function aColumnHoldsANumberNextToAWholeOne(testCase)
+            text = "x'=0.9999999999999999-x" + newline + "y'=-1.0000000000000002-y" ...
+                + newline + "done" + newline;
+            [st, p] = testCase.open(text);
+            p.setWindow([-2 2 -2 2]);
+            testCase.assertNumElements(p.AutoEquilibria, 1);
+            testCase.assertNotEqual(p.AutoEquilibria.U, [1; -1]);
+            testCase.assertEqual(p.AutoEquilibria.U, [1; -1], AbsTol = 1e-12);
+            tbl = testCase.one(st, "pc-auto-table");
+            % "1.0000" and "-1.0000" are 6 and 7 characters.
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{1}, 7 * 6 + 12);
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 7 * 7 + 12);
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;

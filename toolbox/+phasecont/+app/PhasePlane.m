@@ -3307,7 +3307,14 @@ classdef PhasePlane < handle
                             v = 0;
                             data{j, c} = v;
                         end
-                        long = max(long, strlength(compose("%.5g", v)));
+                        text = compose("%.5g", v);
+                        n = strlength(text);
+                        % "short g" writes a value next to a whole one with
+                        % four zeros after the point ("1.0000").
+                        if v ~= round(v) && ~contains(text, [".", "e"])
+                            n = n + 5;
+                        end
+                        long = max(long, n);
                     end
                 end
                 widths{c} = max(34, 7 * long + 12);
