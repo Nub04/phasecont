@@ -277,6 +277,9 @@ filled in.
   method      {\"type\": \"rk4\", \"dt\": X}, a largest fixed step, or
               {\"type\": \"dp5\", \"rtol\": X, \"atol\": X, \"hmax\": X or null}
               for an ODE; {\"type\": \"iter\"} for a map, with whole-number times
+              With hmax null nothing limits the step of dp5, so a short pulse in
+              a model that uses t can be stepped over; the MATLAB functions take
+              at most (t1 - t0)/2000 there.
   x0          one array of initial states per member
   params      {\"shared\": [..]} for one set, or {\"per_member\": [[..], ..]}
   output      \"final\", or {\"samples\": [t, ..]} (increasing, in (t0, t1], last = t1)
