@@ -190,5 +190,48 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
                 end
             end
         end
+
+        function theBlocksOfASessionNeedNoSlowEncode(testCase)
+            % matlab.net.base64encode takes seconds on the arrays of a large
+            % run, so neither writing nor reading a block calls it. The text
+            % of a block is the one it would write.
+            codec = @phasecont.internal.sessionCodec.encode;
+            s = cell(1, 8);
+            profile("off");
+            profile("clear");
+            profile("on");
+            stop = onCleanup(@() profile("off"));
+            for n = 1:numel(s)
+                s{n} = codec((1:n) * pi);
+                testCase.verifyEqual(phasecont.internal.sessionCodec.decode(s{n}), (1:n) * pi);
+            end
+            profile("off");
+            info = profile("info");
+            names = string({info.FunctionTable.FunctionName});
+            testCase.verifyEqual(nnz(endsWith(names, "base64encode")), 0);
+            for n = 1:numel(s)
+                want = matlab.net.base64encode(typecast((1:n) * pi, "uint8"));
+                testCase.verifyEqual(s{n}.f64le, string(want));
+            end
+        end
+
+        function aBlockThatIsNotWrittenThatWayIsRefused(testCase)
+            % Only the text that an encode writes is read: full padding, the
+            % alphabet, nothing else, and no bit set behind the last byte.
+            good = phasecont.internal.sessionCodec.encode(1);
+            text = char(good.f64le);
+            testCase.assertEqual(text(end), '=');
+            last = text(end-1);
+            alphabet = ['A':'Z' 'a':'z' '0':'9' '+/'];
+            other = alphabet(find(alphabet == last) + 1);
+            damaged = {text(1:end-1), [text(1:4) ' ' text(5:end)], [text newline], ...
+                [text(1:end-2) other '='], ['=' text(2:end)], [char(1000) text(2:end)], ...
+                ['-' text(2:end)], [text 'A==='], [text text]};
+            for k = 1:numel(damaged)
+                s = struct("shape", [1 1], "f64le", damaged{k});
+                testCase.verifyError(@() phasecont.internal.sessionCodec.decode(s), ...
+                    "phasecont:session:badFile", "damaged text " + k);
+            end
+        end
     end
 end

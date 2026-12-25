@@ -39,7 +39,7 @@ classdef sessionCodec
                 b = phasecont.internal.gateway("codec", "encode", a);
                 if numel(b) < 8*numel(a)
                     s = struct("shape", [r c], ...
-                        "xor1", string(matlab.net.base64encode(b)));
+                        "xor1", string(base64Text(b)));
                     coded = true;
                     return
                 end
@@ -48,7 +48,7 @@ classdef sessionCodec
             if isempty(bytes)
                 text = "";
             else
-                text = string(matlab.net.base64encode(bytes));
+                text = string(base64Text(bytes));
             end
             s = struct("shape", [r c], "f64le", text);
         end
@@ -942,18 +942,12 @@ classdef sessionCodec
             end
             % RFC 4648 as the Rust reader takes it: only the alphabet, full
             % padding and zero trailing bits. base64decode is more lenient,
-            % so the text must survive an encode of the decoded bytes.
-            try
-                bytes = matlab.net.base64decode(text);
-                canonical = isequal(char(matlab.net.base64encode(bytes)), text);
-            catch
-                canonical = false;
-            end
-            if ~canonical
+            % so the text is checked before it is decoded.
+            if ~isCanonicalBase64(text)
                 phasecont.internal.displayError("phasecont:session:badFile", ...
                     "The ""%s"" of an array block is not valid base64.", key);
             end
-            bytes = reshape(bytes, 1, []);
+            bytes = reshape(matlab.net.base64decode(text), 1, []);
         end
 
         function a = decodeXor1(s, version)
@@ -1017,4 +1011,43 @@ if ispc && isfile(target)
     end
 end
 [done, why] = movefile(part, target);
+end
+
+function text = base64Text(bytes)
+% The base64 text (RFC 4648 with padding) of BYTES, as
+% matlab.net.base64encode writes it. That function takes seconds on the
+% arrays of a large run.
+pad = mod(-numel(bytes), 3);
+b = reshape(uint32([reshape(bytes, 1, []), zeros(1, pad, "uint8")]), 3, []);
+v = bitor(bitor(bitshift(b(1, :), 16), bitshift(b(2, :), 8)), b(3, :));
+alphabet = base64Alphabet();
+text = alphabet([bitshift(v, -18); bitand(bitshift(v, -12), 63); ...
+    bitand(bitshift(v, -6), 63); bitand(v, 63)] + 1);
+text = reshape(text, 1, []);
+text(end-pad+1:end) = '=';
+end
+
+function tf = isCanonicalBase64(text)
+% True when TEXT, which is not empty, is what an encode of some bytes writes.
+n = numel(text);
+tf = isrow(text) && mod(n, 4) == 0;
+if ~tf
+    return
+end
+% The value of each character plus 1; 0 for one outside the alphabet, and
+% for every character past 255.
+six = zeros(1, 256, "uint8");
+six(double(base64Alphabet()) + 1) = 1:64;
+pad = (text(n) == '=') + (text(n) == '=' && text(n-1) == '=');
+v = six(min(uint16(text(1:n-pad)), 255) + 1);
+tf = all(v);
+if tf && pad > 0
+    % The last character before one "=" has 2 bits behind the last byte,
+    % before two it has 4: they are zero.
+    tf = bitand(v(end) - 1, uint8(3 + 12 * (pad == 2))) == 0;
+end
+end
+
+function a = base64Alphabet()
+a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 end
