@@ -111,3 +111,20 @@ fn the_internal_checks_of_a_run_count_members_from_1() {
     let text = c.mark(8..12).expect_err("past the end").to_string();
     assert!(text.contains("members 9 to 12"), "{text}");
 }
+
+#[test]
+fn a_part_outside_the_result_is_named_by_its_members() {
+    let m = build_model(DECAY);
+    let x0 = [1.0; 10];
+    let j = job(&m, 10, &x0, &[1.0], 1.0, RK4, Precision::Double);
+    let mut whole = run(&j);
+    let part = run(&job(&m, 4, &x0[..4], &[1.0], 1.0, RK4, Precision::Double));
+    let text = whole
+        .place(8..12, part)
+        .expect_err("past the end")
+        .to_string();
+    assert!(
+        text.contains("members 9 to 12 are not a range of the 10 members"),
+        "{text}"
+    );
+}
