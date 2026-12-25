@@ -473,7 +473,9 @@ fn hopf_start<'a>(
     {
         again(&mut p.inner, eps)?;
         match branch_off(&mut p, &x0, &dir, eps, opts, cancel, &mut again) {
-            Ok(v) => {
+            // The size of the states is only a guess at the size of the cycles: an orbit
+            // far from the Hopf point is not the first one of the branch.
+            Ok(v) if near_hopf(&mut p, &v.0, &eigs, period) => {
                 warnings.push(format!(
                     "no first cycle was found with the first amplitude H0 = {}, so it was \
                      taken as {}, a hundredth of the size of the states; for states far \
@@ -485,6 +487,7 @@ fn hopf_start<'a>(
             }
             // The first error says what to try.
             Err(EngineError::NewtonFailed { .. } | EngineError::Singular(_)) => {}
+            Ok(_) => {}
             Err(e) => return Err(e),
         }
     }
@@ -715,6 +718,34 @@ fn pd_start<'a>(
     let mut p = p;
     let (x, t) = branch_off(&mut p, &x0, &dir, opts.h0, opts, cancel, |_, _| Ok(()))?;
     Ok((p, x, t))
+}
+
+/// How far from 1 a multiplier may be and still count as near 1 in [`near_hopf`].
+const NEAR_ONE: f64 = 0.5;
+
+/// Whether the orbit `x` is near the Hopf point by its multipliers. There they are
+/// exp(lambda T) for the eigenvalues lambda of the equilibrium, T = `period`, with 1 for
+/// each of the critical pair, so at least as many of the orbit must be near 1 as of those.
+/// The count does not depend on the units of the states or of the parameters.
+fn near_hopf(p: &mut Scaled<CycleProblem>, x: &[f64], eigs: &[(f64, f64)], period: f64) -> bool {
+    let near = |re: f64, im: f64| (re - 1.0).hypot(im) < NEAR_ONE;
+    let there = eigs
+        .iter()
+        .filter(|(re, im)| {
+            let (sn, cs) = (im * period).sin_cos();
+            let size = (re * period).exp();
+            near(size * cs, size * sn)
+        })
+        .count();
+    let Ok(Some(mono)) = p.state_jacobian(x) else {
+        return false;
+    };
+    // As at a point of the branch: multipliers that the matrix cannot give are not used.
+    let Ok(Some(mono)) = p.inner.gate(&p.xp, mono) else {
+        return false;
+    };
+    eigenvalues(&mono, eigs.len())
+        .is_ok_and(|m| m.iter().filter(|m| near(m.0, m.1)).count() >= there)
 }
 
 /// The first amplitude that goes with the size of the states that oscillate: [`FIRST_PART`]
