@@ -221,22 +221,74 @@ fn label(p: &dyn Problem, t: usize, eigs: &[(f64, f64)], left: Without) -> Optio
     }
 }
 
+/// What `label_at` finds at a zero of a test.
+enum Zero {
+    Named(&'static str),
+    /// No pair is behind the zero of psi_H, or the problem drops its codim-2 zero.
+    Nameless,
+    /// Two eigenvalues are zero at once: no point, and the warning is given.
+    TwoZeros,
+}
+
+/// Two critical eigenvalues are zero together where their modulus is at most this part of the
+/// largest at the other points of the step, and the second smallest singular value of the
+/// Jacobian at most this part of the smallest one there.
+const ZERO_PAIR: f64 = 1e-8;
+
+/// Whether the two critical eigenvalues `a`, `b` at `pt` are zero at once with two independent
+/// null vectors, as where several branches meet. One Jordan block, as at a Bogdanov-Takens
+/// point, has one null vector: its second smallest singular value does not fall on the step.
+fn two_zeros(
+    p: &mut dyn Problem,
+    pt: &Point,
+    ends: &[&Point],
+    [a, b]: Pair,
+) -> Result<bool, StopReason> {
+    let modulus = |z: &(f64, f64)| z.0.hypot(z.1);
+    let size = ends
+        .iter()
+        .flat_map(|e| &e.eigenvalues)
+        .fold(0.0_f64, |m, z| m.max(modulus(z)));
+    if modulus(&a).max(modulus(&b)) > ZERO_PAIR * size {
+        return Ok(false);
+    }
+    let mut beside = 0.0_f64;
+    for e in ends {
+        if let Some(s) = singular_at(p, e)? {
+            beside = beside.max(s[s.len() - 1]);
+        }
+    }
+    Ok(singular_at(p, pt)?.is_some_and(|s| s[s.len() - 2] <= ZERO_PAIR * beside))
+}
+
 /// [`label`] of a zero of test `t` at the point `pt`, `ends` the other points of its step. A
-/// zero of psi_H is judged with the Jacobian there too (`hopf_pair`).
+/// zero of psi_H is judged with the Jacobian there too (`two_zeros`, `hopf_pair`). Two zero
+/// eigenvalues at once add a warning that names `near`, the point of the branch.
 fn label_at(
     p: &mut dyn Problem,
     t: usize,
     pt: &Point,
     ends: &[&Point],
     left: Without,
-) -> Result<Option<&'static str>, StopReason> {
+    near: usize,
+    warnings: &mut Vec<String>,
+) -> Result<Zero, StopReason> {
+    let named = |l: Option<&'static str>| l.map_or(Zero::Nameless, Zero::Named);
     if t != H {
-        return Ok(label(&*p, t, &pt.eigenvalues, left));
+        return Ok(named(label(&*p, t, &pt.eigenvalues, left)));
     }
     let Some(pair) = tests_fn::critical_values(&pt.eigenvalues, left.pairs) else {
-        return Ok(None);
+        return Ok(Zero::Nameless);
     };
-    Ok(Some(if hopf_pair(p, pt, ends, pair)? {
+    if two_zeros(p, pt, ends, pair)? {
+        warnings.push(format!(
+            "two eigenvalues are zero at once near point {near}, so a branch point where \
+             several branches meet is possible; to look for them, start a run from an \
+             equilibrium beside it, or add a small coupling to the model"
+        ));
+        return Ok(Zero::TwoZeros);
+    }
+    Ok(Zero::Named(if hopf_pair(p, pt, ends, pair)? {
         "H"
     } else {
         "NSA"
@@ -758,7 +810,7 @@ fn detect_inner(
             && a != 0.0
             && b != 0.0
             && a.abs() <= ROUND_END * b.abs()
-            && let Some(l) = label_at(p, t, pk, &[pk1], without)?
+            && let Zero::Named(l) = label_at(p, t, pk, &[pk1], without, k, warnings)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
             continue;
@@ -767,7 +819,7 @@ fn detect_inner(
             && a == 0.0
             && !b.is_nan()
             && b != 0.0
-            && let Some(l) = label_at(p, t, pk, &[pk1], without)?
+            && let Zero::Named(l) = label_at(p, t, pk, &[pk1], without, k, warnings)?
         {
             found.push((0.0, special(l, 0, pk.clone())));
         }
@@ -776,7 +828,7 @@ fn detect_inner(
             continue;
         }
         if b == 0.0 {
-            if let Some(l) = label_at(p, t, pk1, &[pk], without)? {
+            if let Zero::Named(l) = label_at(p, t, pk1, &[pk], without, k + 1, warnings)? {
                 found.push((1.0, special(l, k + 1, pk1.clone())));
             }
         } else if opposite(a, b) {
@@ -800,16 +852,21 @@ fn detect_inner(
             // The bisection may have gone to another zero of the step than the one that the
             // earlier trials closed in on. A Hopf point that the defining system reaches
             // from the trial it left is one more point of this step. It is not sought where
-            // the search found an H and one pair of eigenvalues crossed the axis.
+            // the search found an H and one pair of eigenvalues crossed the axis, or two zero
+            // eigenvalues.
             let unstable = |pt: &Point| pt.eigenvalues.iter().filter(|e| e.0 > 0.0).count();
             // What the located point is; both places below ask.
             let name = match &located {
-                Some((_, pt, _)) => label_at(p, t, pt, &[pk, pk1], without)?,
-                None => None,
+                Some((_, pt, _)) => label_at(p, t, pt, &[pk, pk1], without, k + 1, warnings)?,
+                None => Zero::Nameless,
             };
             if t == H
                 && let Some(from) = left
-                && !(unstable(pk).abs_diff(unstable(pk1)) == 2 && name == Some("H"))
+                && match name {
+                    Zero::TwoZeros => false,
+                    Zero::Named("H") => unstable(pk).abs_diff(unstable(pk1)) != 2,
+                    _ => true,
+                }
                 && let Some(x) = p
                     .hopf_from(&from, sitting, opts, cancel)
                     .map_err(classify)?
@@ -819,7 +876,7 @@ fn detect_inner(
             }
             match located {
                 Some((s, pt, unfinished)) => match name {
-                    Some(l) => {
+                    Zero::Named(l) => {
                         // A codim-2 point is polished unless that changes what it is.
                         let polished = if t >= 3 {
                             refine_zero(p, &st, t, how, &pt, opts, cancel, scratch)?
@@ -843,8 +900,10 @@ fn detect_inner(
                     }
                     // A codim-2 zero that its problem drops is no bifurcation, and the
                     // search did not fail.
-                    None if t >= 3 => {}
-                    None => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
+                    Zero::Nameless if t >= 3 => {}
+                    Zero::Nameless => warn(warnings, &*p, t, &pt.eigenvalues, k, without),
+                    // The warning is given.
+                    Zero::TwoZeros => {}
                 },
                 // A step that lands on a zero, or starts on one, leaves a value at rounding
                 // level there, and no trial can pass the pole guard against it. That end of

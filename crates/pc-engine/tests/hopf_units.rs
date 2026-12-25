@@ -1,6 +1,6 @@
 //! The zeros of psi_H in slow and fast units of time and beside double zero eigenvalues
-//! (SPEC section 5): a Hopf point keeps its label in every unit, and rounding noise is no Hopf
-//! point.
+//! (SPEC section 5): a Hopf point keeps its label in every unit, rounding noise is no Hopf
+//! point, and two zero eigenvalues at once are told and not called a neutral saddle.
 
 use pc_engine::{Branch, EpSetup, Evaluator, ModelEval, Options, build, continue_ep};
 use pc_ode::{MapLoader, SourceMap, load as load_source};
@@ -126,6 +126,7 @@ fn noise_at_a_bogdanov_takens_point_is_no_hopf_point() {
                     b.specials,
                     b.warnings
                 );
+                assert_eq!(told_of_two_zeros(&b), 0, "k = {k:e}: {:?}", b.warnings);
             }
         }
     }
@@ -194,6 +195,100 @@ fn a_hopf_point_close_to_a_bogdanov_takens_point_keeps_its_label() {
             assert_eq!(h.len(), 1, "k = {k:e}, omega = {omega:e}: {:?}", b.specials);
             let w = h[0].extras.omega.unwrap_or(f64::NAN);
             assert!((w / (k * omega) - 1.0).abs() < 1e-3, "omega {w:e}");
+        }
+    }
+}
+
+fn told_of_two_zeros(b: &Branch) -> usize {
+    b.warnings
+        .iter()
+        .filter(|w| w.contains("two eigenvalues are zero at once"))
+        .count()
+}
+
+#[test]
+fn two_uncoupled_pitchforks_are_told_and_not_called_a_neutral_saddle() {
+    for k in [1e-9, 1.0, 1e9] {
+        for (f, g) in [("al*z1-z1^3", "al*z2-z2^3"), ("al*z1-z1^3", "2*al*z2-z2^3")] {
+            for mix in MIXES {
+                let b = equilibria(&mix.source(k, f, g), &[0.0, 0.0]);
+                assert!(
+                    !labels(&b).contains(&"NSA") && !labels(&b).contains(&"H"),
+                    "k = {k:e}: {:?}",
+                    b.specials
+                );
+                assert_eq!(told_of_two_zeros(&b), 1, "k = {k:e}: {:?}", b.warnings);
+            }
+        }
+    }
+}
+
+/// Three identical cells in a ring: the eigenvalues at 0 are `al` and twice `al - 0.3`.
+#[test]
+fn a_ring_of_identical_cells_is_told_of_its_double_zero() {
+    for k in [1e-9, 1.0, 1e9] {
+        let cell =
+            |x: &str, a: &str, b: &str| format!("{x}'={k:e}*(al*{x}-{x}^3+0.1*({a}+{b}-2*{x}))\n");
+        let src = format!(
+            "par al=-1\n{}{}{}done\n",
+            cell("x", "y", "z"),
+            cell("y", "x", "z"),
+            cell("z", "x", "y")
+        );
+        let b = equilibria(&src, &[0.0, 0.0, 0.0]);
+        assert!(!labels(&b).contains(&"H"), "k = {k:e}: {:?}", b.specials);
+        for s in &b.specials {
+            assert!(
+                s.label != "NSA" || (s.point.alpha - 0.3).abs() > 0.01,
+                "k = {k:e}: NSA at {}",
+                s.point.alpha
+            );
+        }
+        assert_eq!(told_of_two_zeros(&b), 1, "k = {k:e}: {:?}", b.warnings);
+    }
+}
+
+/// The same beside a fast mode, which sets the size of the Jacobian.
+#[test]
+fn a_fast_mode_does_not_hide_the_two_zeros_or_make_them_of_a_jordan_block() {
+    let src = "par al=-1\nx'=al*x-x^3\ny'=al*y-y^3\nw'=-1e9*w\ndone\n";
+    let b = equilibria(src, &[0.0, 0.0, 0.0]);
+    assert_eq!(
+        told_of_two_zeros(&b),
+        1,
+        "{:?} {:?}",
+        b.specials,
+        b.warnings
+    );
+    let src = "par al=-1\nx'=y\ny'=al+x^2-x*y\nw'=-1e9*w\ndone\n";
+    let b = equilibria(src, &[1.0, 0.0, 0.0]);
+    assert_eq!(
+        told_of_two_zeros(&b),
+        0,
+        "{:?} {:?}",
+        b.specials,
+        b.warnings
+    );
+}
+
+/// One Jordan block with a coupling far below the other entries, or far above, is not two
+/// independent zeros.
+#[test]
+fn a_badly_scaled_bogdanov_takens_point_is_not_told_of_two_zeros() {
+    for k in [1e-9, 1.0, 1e9] {
+        for (f, g, u0) in [
+            ("1e-9*y", "al+x^2-x*y", vec![1.0, 0.0]),
+            ("y/1e6", "1e6*(al+x^2-x*y/1e6)", vec![1.0, 0.0]),
+            ("1e6*y", "(al+x^2-x*y*1e6)/1e6", vec![1.0, 0.0]),
+            (
+                "y",
+                "(al-0.1/3)+(x-0.7)^2-(x-0.7)*y",
+                vec![0.7 + 31f64.sqrt() / 30f64.sqrt(), 0.0],
+            ),
+        ] {
+            let src = format!("par al=-1\nx'={k:e}*({f})\ny'={k:e}*({g})\ndone\n");
+            let b = equilibria(&src, &u0);
+            assert_eq!(told_of_two_zeros(&b), 0, "k = {k:e}, {f}: {:?}", b.warnings);
         }
     }
 }
