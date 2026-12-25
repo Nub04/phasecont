@@ -129,7 +129,11 @@ classdef SliderStrip < handle
                 return
             end
             if ~isequal(obj.Model, obj.Plane.Model)
+                several = numel(obj.Codes) > 1;
                 obj.reset();
+                if several
+                    obj.fitHeight();
+                end
                 return
             end
             for k = 1:numel(obj.Codes)
@@ -402,6 +406,11 @@ classdef SliderStrip < handle
 
         function resize(obj)
             obj.build();
+            obj.fitHeight();
+        end
+
+        function fitHeight(obj)
+            % The strip row of the plane is as high as the rows.
             g = obj.Plane.stripGrid();
             n = numel(obj.Codes);
             g.RowHeight{obj.Grid.Layout.Row} = n * obj.RowHeight + (n - 1) * obj.RowSpacing;

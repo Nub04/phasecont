@@ -102,6 +102,19 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             tbl.CellEditCallback(tbl, struct("Indices", [1 2], "NewData", 0.5, "EditData", '0.5'));
             testCase.verifyEqual(p.Params, 0.5);
         end
+
+        function openSessionFitsTheHeightOfTheSliderRows(testCase)
+            [st, ~] = testCase.open(testCase.Forced);
+            grid = testCase.one(st, "pc-plane-tabs").Parent;
+            one = grid.RowHeight{2};
+            st.saveSession(testCase.file("plain"));
+            testCase.push(st, "pc-slider-add");
+            testCase.push(st, "pc-slider-add");
+            testCase.assertNotEqual(grid.RowHeight{2}, one);
+            st.openSession(testCase.file("plain"));
+            grid = testCase.one(st, "pc-plane-tabs").Parent;
+            testCase.verifyEqual(grid.RowHeight{2}, one);
+        end
     end
 
     methods
