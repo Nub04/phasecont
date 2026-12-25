@@ -125,5 +125,42 @@ classdef FunctionRepairTest < matlab.unittest.TestCase
             testCase.verifySubstring(err.message, "phasecont.continuation");
             testCase.verifyFalse(contains(err.message, "entry is for"), err.message);
         end
+
+        % ---- a wrong Var in Branch.plot ----
+
+        function aWrongVarLeavesTheAxesAsTheyWere(testCase)
+            m = testCase.model("par a=0, b=1" + newline + "x'=a+b*x-x^3" + newline + ...
+                "init x=1.3" + newline + "done" + newline);
+            eq = phasecont.equilibrium(m, 1.3);
+            br = phasecont.continuation(m, eq, "Free", "a", "Direction", -1, "Bounds", [-1 1]);
+            lp = br.Specials(string({br.Specials.Label}) == "LP");
+            testCase.assertNotEmpty(lp);
+            curve = phasecont.continuation(m, lp(1), "Type", "LP", "Free", ["a" "b"], "MaxSteps", 5);
+            f = figure(Visible = "off");
+            testCase.addTeardown(@() close(f));
+            ax = axes(f);
+            h = plot(ax, 1:3);
+            old = groot().CurrentFigure;
+            set(groot, "CurrentFigure", f);
+            testCase.addTeardown(@() set(groot, "CurrentFigure", old));
+            cases = {br, "nope", "phasecont:model:unknownVariable"
+                [br br], 7, "phasecont:model:unknownVariable"
+                [br curve], "x", "phasecont:model:badOption"};
+            for k = 1:size(cases, 1)
+                testCase.verifyError(@() plot(cases{k, 1}, Var = cases{k, 2}), cases{k, 3});
+                testCase.verifyTrue(isvalid(h), "the axes were cleared");
+                testCase.verifyNumElements(ax.Children, 1);
+                testCase.verifyError(@() plot(cases{k, 1}, Var = cases{k, 2}, Parent = ax), cases{k, 3});
+                testCase.verifyNumElements(ax.Children, 1);
+            end
+        end
+
+        function aWrongVarOpensNoFigure(testCase)
+            m = testCase.model(testCase.Line);
+            br = phasecont.continuation(m, phasecont.equilibrium(m, 2), "Free", "a", "MaxSteps", 3);
+            before = numel(findall(groot, "Type", "figure"));
+            testCase.verifyError(@() plot(br, Var = "nope"), "phasecont:model:unknownVariable");
+            testCase.verifyEqual(numel(findall(groot, "Type", "figure")), before);
+        end
     end
 end
