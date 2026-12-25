@@ -400,10 +400,20 @@ fn follow(
     idx: usize,
 ) -> Result<Branch, EngineError> {
     shared.lock().branches.push(placeholder());
+    // Set once the streamed list cannot grow. The list stays the points from the start.
+    let mut full = false;
     let on_point = &mut |p: &Point| {
+        if full {
+            return;
+        }
         // Copy before the guard exists, so the lock covers only the push.
         let streamed = p.without_tangent();
-        shared.lock().branches[idx].points.push(streamed);
+        let mut g = shared.lock();
+        let points = &mut g.branches[idx].points;
+        match points.try_reserve(1) {
+            Ok(()) => points.push(streamed),
+            Err(_) => full = true,
+        }
     };
     let b = match kind {
         RunKind::Ep => continue_ep(model, setup, opts, &shared.cancel, on_point),
@@ -916,7 +926,10 @@ fn body_dde_cycle(shared: &Shared, spec: RunSpec) -> RunState {
 fn dde_cycle_branch(b: &DdeCycleBranch) -> Branch {
     use crate::dde::DdeCyclePoint;
     let point = |p: &DdeCyclePoint| {
-        let mut u = p.profile.clone();
+        // The exact size: a push on a full copy takes twice the memory, which a run that
+        // stopped for memory does not have.
+        let mut u = Vec::with_capacity(p.profile.len() + 1);
+        u.extend_from_slice(&p.profile);
         u.push(p.period);
         Point {
             u,
@@ -993,7 +1006,8 @@ fn body_dde_hopf(
 /// (SPEC 8s, slice 3) for a `ZH` or `HH` special of a run with that option.
 fn dde_hopf_branch(b: DdeHopfBranch) -> Branch {
     let point = |alpha: [f64; 2], x: &[f64], kappa: f64, l1: f64, hh: f64| {
-        let mut u = x.to_vec();
+        let mut u = Vec::with_capacity(x.len() + 2);
+        u.extend_from_slice(x);
         u.push(alpha[0]);
         u.push(kappa);
         Point {
@@ -1011,7 +1025,7 @@ fn dde_hopf_branch(b: DdeHopfBranch) -> Branch {
     Branch {
         points: b
             .points
-            .iter()
+            .into_iter()
             .map(|p| {
                 point(
                     p.alpha,

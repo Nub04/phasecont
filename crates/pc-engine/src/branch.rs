@@ -143,6 +143,9 @@ pub(crate) const START_NEWTON: usize = 50;
 pub struct Options {
     /// First step length.
     pub h0: f64,
+    /// Set by a front end that was given H0, so that a Hopf start takes no other first
+    /// amplitude. An H0 that differs from the default counts as given too.
+    pub h0_given: bool,
     pub hmin: f64,
     pub hmax: f64,
     /// Accepted steps before the run stops with `MaxSteps`.
@@ -182,6 +185,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             h0: 0.01,
+            h0_given: false,
             hmin: 1e-8,
             hmax: 0.1,
             max_steps: 1000,

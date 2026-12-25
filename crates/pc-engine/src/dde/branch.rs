@@ -409,11 +409,14 @@ pub fn continue_equilibrium(
     jumps::warn_branch(&mut branch, mask, false);
     let mut warnings = branch.warnings.clone();
 
+    // The states move out of the points and then into the delay points at the end, so that
+    // a run which stopped for memory needs no second copy of them.
     let states: Vec<Vec<f64>> = branch
         .points
-        .iter()
+        .iter_mut()
         .map(|p| {
-            let mut x = p.u.clone();
+            let mut x = std::mem::take(&mut p.u);
+            x.reserve_exact(1);
             x.push(p.alpha);
             x
         })
@@ -700,14 +703,14 @@ pub fn continue_equilibrium(
     }
 
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    let points = branch
-        .points
-        .iter()
+    let points = states
+        .into_iter()
         .zip(&counts)
-        .map(|(p, &unstable)| DdePoint {
-            alpha: p.alpha,
-            x: p.u.clone(),
-            unstable,
+        .map(|(mut x, &unstable)| {
+            let n = x.len() - 1;
+            let alpha = x[n];
+            x.truncate(n);
+            DdePoint { alpha, x, unstable }
         })
         .collect();
     Ok(DdeBranch {

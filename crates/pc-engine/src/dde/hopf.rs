@@ -1285,7 +1285,8 @@ fn run_hopf(
             ));
         }
     }
-    let points: Vec<DdeHopfPoint> = branch.points.iter().map(point_of).collect();
+    // Each point is freed as it is taken over, for a run that stopped for memory.
+    let points: Vec<DdeHopfPoint> = branch.points.into_iter().map(|p| point_of(&p)).collect();
     if lyapunov {
         let refused: Vec<usize> = (0..points.len())
             .filter(|&i| points[i].l1.is_none() && points[i].omega.is_some())
