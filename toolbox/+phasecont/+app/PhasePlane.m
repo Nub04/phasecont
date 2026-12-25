@@ -346,6 +346,8 @@ classdef PhasePlane < handle
         % press in the 3D view; a click is a press and a release that
         % stay put, and a drag rotates.
         Press struct = struct("Ray", zeros(2, 3), "Pixel", [0 0])
+        % The listeners on the chosen tab of the views around the plane.
+        ViewListeners = event.listener.empty
         % The listeners on the axes limits and the timer that waits for a
         % mouse zoom to settle (3D view).
         LimListeners = event.listener.empty
@@ -650,6 +652,7 @@ classdef PhasePlane < handle
                 app.Studio = st;
                 st.setModel(m);
                 app.buildUi();
+                app.watchViews();
                 st.attachRunner();
                 if owns
                     app.handBranches(string(source));
@@ -1414,6 +1417,7 @@ classdef PhasePlane < handle
                 return   % read from a MAT-file: nothing here is live
             end
             % Close the window and free a model that the app loaded itself.
+            delete(app.ViewListeners);
             app.stopLimWatch();
             app.dropMouse();
             app.dropWidgets();
@@ -1886,10 +1890,35 @@ classdef PhasePlane < handle
         end
 
         function tf = wheelZooms(app)
-            % True while the 2D plot of a model with a window shows.
+            % True while the 2D plot of a model with a window shows: its
+            % tab is chosen, and so is every tab around the plane.
             tabs = app.Ui.Tabs;
             tf = tabs.SelectedTab ~= app.Ui.TimeTab && tabs.SelectedTab ~= app.Ui.Grid3.Parent ...
                 && app.ZIndex == 0 && app.View ~= "delay";
+            tab = ancestor(tabs, "uitab");
+            while tf && ~isempty(tab)
+                tf = isequal(tab.Parent.SelectedTab, tab);
+                tab = ancestor(tab.Parent, "uitab");
+            end
+        end
+
+        function watchViews(app)
+            % A wheel callback of a figure stops the zoom of every axes in
+            % it, so it is set only while the plane shows: the line under
+            % the plot is made again when a view around the plane changes.
+            tab = ancestor(app.Ui.Tabs, "uitab");
+            while ~isempty(tab)
+                app.ViewListeners(end+1) = addlistener(tab.Parent, "SelectedTab", ...
+                    "PostSet", @(~, ~) app.onView());
+                tab = ancestor(tab.Parent, "uitab");
+            end
+        end
+
+        function onView(app)
+            % A tab group also changes while the window is being closed.
+            if isvalid(app) && isvalid(app.Figure) && ~app.Figure.BeingDeleted && isvalid(app.Ui.Tabs)
+                app.updateColorLine();
+            end
         end
 
         function parts = colorParts(app)
@@ -3322,7 +3351,7 @@ classdef PhasePlane < handle
                             v = 0;
                             data{j, c} = v;
                         end
-                        long = max(long, strlength(compose("%.5g", v)));
+                        long = max(long, listLength(v));
                     end
                 end
                 widths{c} = max(34, 7 * long + 12);
@@ -4362,12 +4391,15 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
+            old = numel(app.Axes.Children);
             app.drawShapes(it);
             if isa(it, "phasecont.Trajectory")
                 % The Time tab gives a run the color it has here: each new
-                % line of a run keeps the run.
-                for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
-                    if ~isappdata(h, "pcRun")
+                % line of a run keeps the run. The newest children come
+                % first; only those are read, not every line of every run.
+                made = app.Axes.Children;
+                for h = reshape(made(1:numel(made) - old), 1, [])
+                    if any(strcmp(h.Tag, {'pc-trajectory', 'pc-cobweb'}))
                         setappdata(h, "pcRun", it);
                     end
                 end
@@ -6922,16 +6954,23 @@ classdef PhasePlane < handle
                 stand = "bottom";
             end
             pos = anchor + shift .* [2 * (side == "left") - 1, 2 * (stand == "bottom") - 1];
+            % The type label is under its point only near the upper edge (see
+            % labelSpot), and only a label on the side of the name is in its
+            % way. Most names are settled here, without a search for the
+            % label: a line of equilibria has hundreds of each.
+            nearTop = (ax.YLim(2) - anchor(2)) / diff(ax.YLim) * ip(4) < app.LabelOffset + app.LabelPixels;
+            if (stand == "bottom") == nearTop
+                return
+            end
             word = "";
             for t = findobj(ax, "Tag", "pc-auto-label").'
                 if isequal(t.UserData, anchor)
                     word = string(t.String);
                 end
             end
-            [~, typeSide, typeStand] = app.labelSpot(anchor, word);
-            % The type label is right of its point for "left" and over it
-            % for "bottom".
-            if (side == "left") ~= (typeSide == "left") || (stand == "bottom") ~= (typeStand == "bottom")
+            [~, typeSide] = app.labelSpot(anchor, word);
+            % The type label is right of its point for "left".
+            if (side == "left") ~= (typeSide == "left")
                 return
             end
             if side == "left" && stand == "bottom"
@@ -7992,6 +8031,20 @@ for k = 1:2
     drop = gap & [false; gap(1:end-1)];
     xy(drop, :) = [];
     out{k} = xy;
+end
+end
+
+function n = listLength(v)
+% The characters of V in a "short g" column of a table: a whole number
+% below 1e5 as it is, a smaller or larger one with an exponent
+% (4.0000e-07), any other with four decimals (1.5000).
+a = abs(v);
+if v == round(v) && a < 1e5
+    n = strlength(compose("%d", v));
+elseif a >= 1e5 || a < 1e-2
+    n = strlength(compose("%.4e", v));
+else
+    n = strlength(compose("%.4f", v));
 end
 end
 

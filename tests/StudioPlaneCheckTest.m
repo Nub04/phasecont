@@ -60,6 +60,51 @@ classdef StudioPlaneCheckTest < matlab.unittest.TestCase
             testCase.verifyEmpty(p.Figure.WindowButtonUpFcn);
         end
 
+        function everyRunLineKeepsItsRunThroughARedraw(testCase)
+            [~, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            p.addTrajectory(0.5, 0.5);
+            p.addTrajectory(-1, 0.2);
+            p.refreshTheme();
+            lines = findobj(p.Axes, "Tag", "pc-trajectory");
+            testCase.assertNumElements(lines, numel(p.Items));
+            for h = reshape(lines, 1, [])
+                run = getappdata(h, "pcRun");
+                testCase.assertClass(run, "phasecont.Trajectory");
+                testCase.verifyEqual([h.XData(1) h.YData(1)], run.X(1, :));
+            end
+        end
+
+        function theWheelOfThePlaneLeavesTheOtherViewsTheirZoom(testCase)
+            [st, p] = testCase.open(["x'=y" "y'=-x-0.2*y" "init x=1,y=0"]);
+            testCase.assertNotEmpty(p.Figure.WindowScrollWheelFcn);
+            % A wheel callback of the window stops the zoom of every axes.
+            st.show("Diagram");
+            testCase.verifyEmpty(p.Figure.WindowScrollWheelFcn);
+            views = findobj(st.Figure, "Tag", "pc-view-tabs");
+            views.SelectedTab = findobj(views, "Tag", "pc-view-workspace");
+            testCase.verifyNotEmpty(p.Figure.WindowScrollWheelFcn);
+        end
+
+        function aValueWithDecimalsHasRoomInThePointsList(testCase)
+            [st, p] = testCase.open(["x'=1.5*x-x*y" "y'=x*y-3*y" "init x=1,y=1"]);
+            p.setWindow([-1 6 -1 4]);
+            tbl = findobj(st.Figure, "Tag", "pc-auto-table");
+            testCase.assertEqual(size(tbl.Data, 1), 2);
+            testCase.assertTrue(any(abs([tbl.Data{:, 2}] - 1.5) < 1e-9));
+            % The list shows 1.5 as 1.5000, six characters.
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 50);
+        end
+
+        function anExponentHasRoomInThePointsList(testCase)
+            [st, p] = testCase.open(["x'=x-250000.5" "y'=y-4e-7" "init x=1,y=0"]);
+            p.setWindow([0 5e5 0 1e-6]);
+            tbl = findobj(st.Figure, "Tag", "pc-auto-table");
+            testCase.assertEqual(size(tbl.Data, 1), 1);
+            % The list shows these as 2.5000e+05 and 4.0000e-07.
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{1}, 75);
+            testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 75);
+        end
+
         function theTitleOfAPopOutOfALongModelIsBroken(testCase)
             [~, p] = testCase.open([ ...
                 "membrane'=(current-sodium*(membrane-50)-potassium*(membrane+77))/capacity" ...
