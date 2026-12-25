@@ -118,6 +118,14 @@ classdef ModelEditor < handle
             "values", zeros(0, 1), "lines", zeros(0, 1))
         % True from Open file until the plane has taken the file's model.
         Fresh (1,1) logical = false
+        % What the Equations boxes and the Table tab held at the last check
+        % that built them: text or rows that differ never built.
+        Built (1,1) struct = struct("Equations", [], "Table", [])
+    end
+
+    properties (Constant, Access = private)
+        EquationsBit = uint8(1)
+        TableBit = uint8(2)
     end
 
     methods
@@ -398,10 +406,18 @@ classdef ModelEditor < handle
             app.Source = m.Source;
             app.setSource(m.Source);
             app.selectTab("Source");
-            app.emptyOtherTabs("Source", before);
+            % Text that never built is not thrown away: it is in no model.
+            kept = app.unbuilt();
+            app.emptyOtherTabs("Source", before, kept);
             app.Diagnostics = warningsOf(m);
             app.showDiagnostics();
             status = "Showing the source of " + app.SourceName + ".";
+            if app.Source ~= before && bitand(kept, app.EquationsBit)
+                status = status + " The Equations tab keeps your text, which is not the open model.";
+            end
+            if app.Source ~= before && bitand(kept, app.TableBit)
+                status = status + " The Table tab keeps your rows, which are not the open model.";
+            end
             open = m.Variables(isnan(m.Init));
             if ~isempty(open)
                 status = status + " No initial value for " + join(open, ", ") ...
@@ -479,6 +495,9 @@ classdef ModelEditor < handle
             app.Model = m;
             app.Source = m.Source;
             app.emptyOtherTabs(app.Tab, before);
+            if app.Tab ~= "Source"
+                app.Built.(app.Tab) = app.tabContent(app.Tab);
+            end
             if app.Tab ~= "Source"
                 % The Source tab follows the model, so a Check there keeps it.
                 app.setSource(m.Source);
@@ -759,14 +778,42 @@ classdef ModelEditor < handle
             end
         end
 
-        function emptyOtherTabs(app, holder, before)
+        function t = tabContent(app, tab)
+            % What the Equations boxes or the Table tab hold now.
+            ui = app.Ui;
+            if tab == "Equations"
+                t = {app.lines(ui.Eq), app.lines(ui.Par), app.lines(ui.Ini)};
+            else
+                t = {ui.States.Data, ui.Params.Data, ui.Aux.Data};
+            end
+        end
+
+        function bits = unbuilt(app)
+            % EquationsBit and TableBit for the tabs that hold something
+            % that no check has built into a model.
+            bits = uint8(0);
+            now = app.tabContent("Equations");
+            if any(strtrim(vertcat(now{:})) ~= "") && ~isequaln(now, app.Built.Equations)
+                bits = bitor(bits, app.EquationsBit);
+            end
+            now = app.tabContent("Table");
+            if any(cellfun(@hasValue, now)) && ~isequaln(now, app.Built.Table)
+                bits = bitor(bits, app.TableBit);
+            end
+        end
+
+        function emptyOtherTabs(app, holder, before, kept)
             % The Equations and Table tabs that do not hold the model of
             % the window are emptied, and say which model is open, so Check
             % on them cannot bring back an older one. HOLDER is the tab that
             % holds it, BEFORE the .ode text of the model before. The same
-            % text is the same model, and nothing changes.
+            % text is the same model, and nothing changes. KEPT holds the
+            % bits of unbuilt for the tabs to leave as they are.
             if app.Source == before
                 return
+            end
+            if nargin < 4
+                kept = uint8(0);
             end
             if holder == "Source"
                 open = "the open model is " + app.SourceName + ". Its text is on the Source tab.";
@@ -777,14 +824,16 @@ classdef ModelEditor < handle
             ui = app.Ui;
             if holder == "Equations"
                 ui.Eq.Placeholder = '';
-            else
+            elseif ~bitand(kept, app.EquationsBit)
                 ui.Eq.Value = {''};
                 ui.Par.Value = {''};
                 ui.Ini.Value = {''};
                 ui.Eq.Placeholder = char(note);
             end
             keep = holder == "Table";
-            if ~keep
+            if bitand(kept, app.TableBit) && ~keep
+                ui.TableNote.Text = 'These rows are not the open model.';
+            elseif ~keep
                 for key = ["States" "Params" "Aux"]
                     ui.(key).Data = cell(0, numel(ui.(key).ColumnName));
                     app.Selected.(key) = [];
@@ -1287,6 +1336,22 @@ end
 
 function d = emptyDiagnostics()
 d = repmat(struct("Line", NaN, "Column", NaN, "Message", "", "Id", ""), 0, 1);
+end
+
+function tf = hasValue(data)
+% True when a table of the Table tab holds more than blank cells.
+tf = false;
+if ~iscell(data)
+    data = table2cell(data);
+end
+for k = 1:numel(data)
+    v = data{k};
+    if isnumeric(v)
+        tf = tf || any(isfinite(v(:)));
+    else
+        tf = tf || any(strtrim(string(v)) ~= "");
+    end
+end
 end
 
 function place(component, row, col)

@@ -276,6 +276,29 @@ classdef LastRunTest < matlab.unittest.TestCase
             testCase.verifyFalse(app.check());
             testCase.verifySubstring(app.Diagnostics(1).Message, "write sin(x).");
         end
+
+        % ---- text that never built ----
+
+        function textThatNeverBuiltStaysWhenAnotherModelComes(testCase)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setEquations("x' = -k*x");
+            testCase.assertFalse(ed.check());
+            st.openModel(testCase.model(testCase.Decay));
+            eq = testCase.one(st, "pc-editor-eq");
+            testCase.verifyEqual(string(eq.Value{1}), "x' = -k*x");
+            testCase.verifySubstring(ed.Status, "not the open model");
+        end
+
+        function tableRowsThatNeverBuiltStayWhenAnotherModelComes(testCase)
+            st = testCase.window();
+            ed = st.Editor;
+            ed.setTable(States = table("z", "-z", 1, VariableNames = ["Name" "Rhs" "Init"]));
+            st.openModel(testCase.model(testCase.Decay));
+            states = testCase.one(st, "pc-editor-states");
+            testCase.verifyEqual(height(states.Data), 1);
+            testCase.verifySubstring(ed.Status, "not the open model");
+        end
     end
 end
 
