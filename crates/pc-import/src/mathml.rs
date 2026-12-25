@@ -169,6 +169,22 @@ impl Conv<'_> {
                 .parse::<f64>()
                 .map_err(|_| err(n, Kind::Syntax, format!("`{}` is not a number", s.trim())))
         };
+        // MathML writes the digits in `base`; only base 10 is read.
+        if let Some(base) = n.attribute("base").map(str::trim)
+            && base != "10"
+        {
+            let number: Vec<&str> = parts.iter().map(|p| p.trim()).collect();
+            let number = number.join(" <sep/> ");
+            let message = if base.is_empty() {
+                format!("the number `{number}` has an empty `base` attribute; remove the attribute")
+            } else {
+                format!(
+                    "the number `{number}` is written in base {base}, and only base 10 is read; \
+                     write its value in base 10 and remove the `base` attribute"
+                )
+            };
+            return Err(err(n, Kind::Unsupported, message));
+        }
         let value = match (kind, parts.as_slice()) {
             ("real" | "integer", [v]) => parse(v)?,
             ("e-notation", [m, e]) => {

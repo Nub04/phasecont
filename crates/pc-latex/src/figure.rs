@@ -36,6 +36,62 @@ struct Mark {
     y: f64,
 }
 
+/// Two marks are at one place when both of their drawn numbers differ by at most this share of
+/// the range of the figure: about a quarter of a point on the default axis, where two labels
+/// cover each other.
+const SAME_PLACE: f64 = 1e-3;
+
+/// The text of each mark's node: the labels of all the marks at its place, at the first of them,
+/// and `None` for the others. Also whether any node names more than one label.
+fn joined_labels(
+    series: &[Series],
+    marks: &[Mark],
+    places: &[(String, String)],
+) -> (Vec<Option<String>>, bool) {
+    let reach = |all: &mut dyn Iterator<Item = f64>| {
+        let (lo, hi) = all.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+        // Scaled before the difference, which can overflow.
+        hi * SAME_PLACE - lo * SAME_PLACE
+    };
+    let dx =
+        reach(&mut (series.iter().flat_map(|s| &s.x).copied()).chain(marks.iter().map(|m| m.x)));
+    let dy =
+        reach(&mut (series.iter().flat_map(|s| &s.y).copied()).chain(marks.iter().map(|m| m.y)));
+    // The numbers as the file writes them: that is where TeX draws.
+    let drawn = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
+    // One entry per place: its numbers, its first mark and the labels it has so far.
+    let mut firsts: Vec<(f64, f64, usize, Vec<&str>)> = Vec::new();
+    for (i, (m, (x, y))) in marks.iter().zip(places).enumerate() {
+        let (x, y) = (drawn(x), drawn(y));
+        let near = firsts
+            .iter_mut()
+            .find(|f| (f.0 - x).abs() <= dx && (f.1 - y).abs() <= dy);
+        match near {
+            Some(f) => {
+                // A label that was blanked leaves no comma behind.
+                if !m.label.is_empty() && !f.3.contains(&m.label.as_str()) {
+                    f.3.push(&m.label);
+                }
+            }
+            None => firsts.push((x, y, i, vec![&m.label])),
+        }
+    }
+    let mut out = vec![None; marks.len()];
+    let mut joined = false;
+    for (_, _, i, names) in firsts {
+        let names: Vec<String> = names
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .map(label)
+            .collect();
+        joined |= names.len() > 1;
+        out[i] = Some(names.join(", "));
+    }
+    (out, joined)
+}
+
 pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     let standalone = take_standalone(&mut obj)?;
     let digits = take_digits(&mut obj)?;
@@ -84,6 +140,11 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     };
 
     let fmt = |x: f64| format_significant(x, digits);
+    // Marks at one place get one node, "BP, LP": each label once, in the order of the marks, as
+    // the diagram of Studio writes them.
+    let places: Vec<(String, String)> = marks.iter().map(|m| (fmt(m.x), fmt(m.y))).collect();
+    let (nodes, joined) = joined_labels(&series, &marks, &places);
+    let mut nodes = nodes.into_iter();
     let data_name = |i: usize| format!("{}-s{}.dat", basename.as_deref().unwrap_or(""), i + 1);
 
     let mut body = String::new();
@@ -107,6 +168,11 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     body.push_str(&format!("  ylabel={{{}}},\n", label(&ylabel)));
     if let Some(t) = &title {
         body.push_str(&format!("  title={{{}}},\n", label(t)));
+    }
+    if joined {
+        // Without it pgfplots cuts a node at the edge of the axis, and a joined label loses
+        // whole names there.
+        body.push_str("  clip mode=individual,\n");
     }
     body.push_str("]\n");
 
@@ -164,15 +230,15 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
             ),
         );
     }
-    for m in &marks {
-        let (x, y) = (fmt(m.x), fmt(m.y));
+    for (x, y) in &places {
         body.push_str(&format!(
             "\\addplot[only marks, mark=*, forget plot] coordinates {{({x},{y})}};\n"
         ));
-        body.push_str(&format!(
-            "\\node[above right] at (axis cs:{x},{y}) {{{}}};\n",
-            label(&m.label)
-        ));
+        if let Some(Some(names)) = nodes.next() {
+            body.push_str(&format!(
+                "\\node[above right] at (axis cs:{x},{y}) {{{names}}};\n"
+            ));
+        }
     }
     body.push_str("\\end{axis}\n\\end{tikzpicture}\n");
 

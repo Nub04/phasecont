@@ -478,3 +478,233 @@ fn an_element_that_is_never_set_is_named_after_the_output() {
     assert!(e.message.contains("`dy(3)` is never assigned"), "{e}");
     assert!(!e.message.contains('$'), "{e}");
 }
+
+// ---- a handle captured under the name of a built-in -------------------------------------------
+
+fn anon(name: &str, text: &str) -> FunctionSource {
+    FunctionSource {
+        name: name.into(),
+        kind: SourceKind::Anonymous,
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+fn file(name: &str, text: &str) -> FunctionSource {
+    FunctionSource {
+        name: name.into(),
+        kind: SourceKind::File,
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+fn with(text: &str, functions: &[FunctionSource]) -> Result<Imported, ImportError> {
+    from_function(&FunctionInput {
+        text,
+        functions,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+}
+
+fn at_2_3(text: &str, functions: &[FunctionSource]) -> Vec<f64> {
+    let imp = with(text, functions).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    load(&imp.ode).f(&[2.0, 3.0], &[], 0.0)
+}
+
+fn sin(x: f64) -> f64 {
+    x.sin()
+}
+
+fn cos(x: f64) -> f64 {
+    x.cos()
+}
+
+#[test]
+fn a_handle_under_the_name_of_a_built_in_is_followed() {
+    let cos23 = [cos(2.0), cos(3.0)];
+    // MATLAB calls the captured handle: sin = @cos
+    assert_eq!(at_2_3("@(t,x) sin(x)", &[alias("sin", "cos")]), cos23);
+    // captured by a nested handle only
+    let f = [alias("sin", "cos"), anon("g", "@(x) sin(x)")];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), cos23);
+    // a handle inside the text of the handle sees it too
+    let apply = file("apply", "function y = apply(g, x)\ny = g(x);\nend\n");
+    let f = [alias("sin", "cos"), apply];
+    assert_eq!(at_2_3("@(t,x) apply(@(y) sin(y), x)", &f), cos23);
+    // a handle whose input has the name does not use the captured variable
+    let f = [alias("sin", "cos"), anon("g", "@(sin) sin(1)")];
+    assert_eq!(
+        at_2_3("@(t,x) g(x) + sin(x)", &f),
+        [2.0 + cos(2.0), 2.0 + cos(3.0)]
+    );
+    // a function of your own under the handle
+    let f = [
+        alias("sin", "twice"),
+        file("twice", "function y = twice(x)\ny = 2*x;\nend\n"),
+    ];
+    assert_eq!(at_2_3("@(t,x) sin(x)", &f), [4.0, 6.0]);
+    // and one that calls the built-in: that is MATLAB's sin, not itself
+    let f = [
+        alias("sin", "more"),
+        file("more", "function y = more(x)\ny = sin(x) + 1;\nend\n"),
+    ];
+    assert_eq!(
+        at_2_3("@(t,x) sin(x)", &f),
+        [sin(2.0) + 1.0, sin(3.0) + 1.0]
+    );
+}
+
+#[test]
+fn a_function_file_does_not_see_a_captured_handle() {
+    let h = file("h", "function y = h(x)\ny = sin(x);\nend\n");
+    let want = [sin(2.0) + cos(2.0), sin(3.0) + cos(3.0)];
+    let f = [alias("sin", "cos"), h.clone()];
+    assert_eq!(at_2_3("@(t,x) h(x) + sin(x)", &f), want);
+    let f = [anon("sin", "@(x) cos(x)"), h];
+    assert_eq!(at_2_3("@(t,x) h(x) + sin(x)", &f), want);
+    // the text that was imported is a function file: it has no captured variables
+    let f = [alias("sin", "cos")];
+    let t = "function dx = f(t,x)\ndx = sin(x);\nend\n";
+    assert_eq!(at_2_3(t, &f), [sin(2.0), sin(3.0)]);
+}
+
+#[test]
+fn a_captured_anonymous_handle_may_call_the_built_in_of_its_name() {
+    let f = [anon("abs", "@(x) abs(x) + 1")];
+    assert_eq!(at_2_3("@(t,x) abs(-x)", &f), [3.0, 4.0]);
+}
+
+#[test]
+fn a_handle_under_a_built_in_name_that_cannot_be_followed_is_refused() {
+    let refused = |text: &str, functions: &[FunctionSource], words: &[&str]| {
+        let e = match with(text, functions) {
+            Ok(imp) => panic!("imported: {text}\n{}", imp.ode),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, Kind::Unsupported, "{text}: {e}");
+        for w in words {
+            assert!(
+                e.message.to_lowercase().contains(w),
+                "{text}: {w} is missing in: {e}"
+            );
+        }
+    };
+    // the target is not translated, or is nothing
+    for target in ["cosd", "nothing"] {
+        let f = [alias("sin", target)];
+        let t = format!("`{target}`");
+        refused("@(t,x) sin(x)", &f, &["`sin`", &t, "rename"]);
+    }
+    // two handles call the name, and the request does not say which of them captured it
+    let f = [alias("sin", "cos"), anon("g", "@(x) sin(x)")];
+    refused("@(t,x) g(x) + sin(x)", &f, &["`sin`", "rename"]);
+    // the handle read as a value
+    let f = [alias("pi", "cos")];
+    refused("@(t,x) pi*x", &f, &["`pi`"]);
+}
+
+/// A function of the user's own under the name of a built-in was followed before, and still is,
+/// with the same warning.
+#[test]
+fn a_function_of_your_own_under_a_built_in_name_imports_as_before() {
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let imp = with("@(t,x) sin(x)", &[alias("sin", "twice"), twice]).unwrap();
+    assert_eq!(
+        imp.warnings,
+        ["`sin` is your own function `twice.m`, not MATLAB's `sin`"]
+    );
+    assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), [4.0, 6.0]);
+}
+
+#[test]
+fn what_a_captured_name_did_before_stays() {
+    // a handle to the function of its own name changes nothing, however many call it
+    let f = [alias("sin", "sin"), anon("g", "@(x) sin(x)")];
+    let same = [sin(2.0) * 2.0, sin(3.0) * 2.0];
+    assert_eq!(at_2_3("@(t,x) g(x) + sin(x)", &f), same);
+    // an anonymous handle, called by the text or by a handle of it
+    let f = [anon("abs", "@(x) x.^2")];
+    assert_eq!(at_2_3("@(t,x) abs(x)", &f), [4.0, 9.0]);
+    let f = [anon("abs", "@(x) x.^2"), anon("g", "@(x) abs(x)")];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), [4.0, 9.0]);
+    // a number
+    let t = "@(t,x) exp*x + exp(1)";
+    let captures = [("exp".to_string(), vec![2.0])];
+    let imp = from_function(&FunctionInput {
+        text: t,
+        captures: &captures,
+        init: &[1.0, 1.0],
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(load(&imp.ode).f(&[2.0, 3.0], &[], 0.0), [6.0, 8.0]);
+    // the name as an input of the function itself
+    assert_eq!(at_2_3("@(t,sin) sin(1)*sin", &[]), [4.0, 6.0]);
+}
+
+/// `@name` is a handle to the function, and so is a captured handle: MATLAB never reads a variable
+/// of that name for either.
+#[test]
+fn a_handle_names_the_function_and_not_the_captured_variable() {
+    let apply = file("apply", "function y = apply(g, x)\ny = g(x);\nend\n");
+    let square = anon("sin", "@(y) y.^2");
+    let sin_x = [sin(2.0), sin(3.0)];
+    // `@sin` in the text, while the variable sin holds another handle
+    let text = "@(t,x) sin(x) + apply(@sin, x)";
+    let f = [square.clone(), apply.clone()];
+    assert_eq!(at_2_3(text, &f), [4.0 + sin(2.0), 9.0 + sin(3.0)]);
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let f = [alias("sin", "twice"), twice, apply.clone()];
+    assert_eq!(at_2_3(text, &f), [4.0 + sin(2.0), 6.0 + sin(3.0)]);
+    let f = [
+        anon("abs", "@(x) abs(x) + 1"),
+        anon("g", "@(x) apply(@abs, x)"),
+        apply.clone(),
+    ];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), [2.0, 3.0]);
+    // a captured handle g = @sin beside a variable sin
+    let f = [alias("g", "sin"), square.clone()];
+    assert_eq!(at_2_3("@(t,x) g(x)", &f), sin_x);
+    assert_eq!(
+        at_2_3("@(t,x) g(x) + sin(x)", &f),
+        [4.0 + sin(2.0), 9.0 + sin(3.0)]
+    );
+    let f = [alias("g", "sin"), alias("sin", "cos")];
+    let want = [sin(2.0) + cos(2.0), sin(3.0) + cos(3.0)];
+    assert_eq!(at_2_3("@(t,x) g(x) + sin(x)", &f), want);
+    // two captured handles that name each other's function
+    let f = [alias("sin", "cos"), alias("cos", "sin")];
+    let want = [cos(2.0) + 2.0 * sin(2.0), cos(3.0) + 2.0 * sin(3.0)];
+    assert_eq!(at_2_3("@(t,x) sin(x) + 2*cos(x)", &f), want);
+    // passed on as a value, such a handle is refused, never computed with the variable
+    for variable in [square.clone(), alias("sin", "cos")] {
+        let f = [alias("g", "sin"), variable, apply.clone()];
+        let got = with("@(t,x) apply(g, x)", &f);
+        assert!(got.is_err(), "{}", got.unwrap().ode);
+    }
+}
+
+/// Two handle texts use a name that one of them captured. The others mean the built-in, and the
+/// request does not say which is which.
+#[test]
+fn a_captured_name_that_two_handle_texts_use_is_refused() {
+    let twice = file("twice", "function y = twice(x)\ny = 2*x;\nend\n");
+    let cases = [
+        vec![anon("abs", "@(x) x.^2"), anon("g", "@(x) abs(x)")],
+        vec![alias("abs", "twice"), twice, anon("g", "@(x) abs(x)")],
+    ];
+    for f in cases {
+        let got = with("@(t,x) g(x) + abs(x)", &f);
+        let e = match got {
+            Ok(imp) => panic!("imported\n{}", imp.ode),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, Kind::Unsupported, "{e}");
+        assert!(
+            e.message.contains("`abs`") && e.message.contains("Rename"),
+            "{e}"
+        );
+    }
+}
