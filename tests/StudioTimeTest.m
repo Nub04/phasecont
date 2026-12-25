@@ -190,6 +190,17 @@ classdef StudioTimeTest < matlab.unittest.TestCase
             testCase.verifyEqual(testCase.emptyText(st), "Press Run, or click in the 2D tab");
         end
 
+        function anEmptyTimeTabNamesTheMissingStart(testCase)
+            st = phasecont.app.Studio("Visible", "off");
+            testCase.addTeardown(@() delete(st));
+            st.Editor.setEquations("x' = r + x^2");
+            st.Editor.setParameters("r=-1");
+            testCase.assertTrue(st.Editor.check());
+            testCase.verifyEqual(testCase.selected(st), "Time");
+            testCase.verifyEqual(testCase.emptyText(st), ...
+                "Give a start value for x and press Run, or click in the 2D tab");
+        end
+
         function theListChoosesTheVariables(testCase)
             [st, p] = testCase.open(testCase.Five);
             p.setT(1);
