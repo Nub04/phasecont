@@ -5,7 +5,64 @@
 //! the entry, so a sticky driver error does not reach the next run. The table lives in a
 //! `static`, which Rust never drops, so a context is not destroyed while the driver unloads.
 
+use std::cell::OnceCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use crate::job::EnsembleError;
+
+/// How long a run that waits for another run's compile goes without reading its cancel flag.
+const WAIT_SLICE: Duration = Duration::from_millis(10);
+
+thread_local! {
+    /// The flag of this thread that [`compiling`] raises, when [`report_compiles`] gave one.
+    static COMPILING: OnceCell<Arc<AtomicBool>> = const { OnceCell::new() };
+}
+
+/// From now on `flag` says whether this thread is inside a kernel compile. The owner of a
+/// worker thread reads it to know whether joining the worker would wait for a compiler.
+pub fn report_compiles(flag: Arc<AtomicBool>) {
+    COMPILING.with(|f| {
+        let _ = f.set(flag);
+    });
+}
+
+/// Lowers the flag when the compile ends, also by a panic.
+struct Lower(Option<Arc<AtomicBool>>);
+
+impl Drop for Lower {
+    fn drop(&mut self) {
+        if let Some(flag) = &self.0 {
+            flag.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+fn cancelled(cancel: &AtomicBool) -> Option<EnsembleError> {
+    cancel
+        .load(Ordering::SeqCst)
+        .then_some(EnsembleError::Cancelled)
+}
+
+/// Runs `compile`, which nothing can stop, with the flag of [`report_compiles`] up. A run
+/// that was cancelled before does not compile.
+pub fn compiling<T>(
+    cancel: &AtomicBool,
+    compile: impl FnOnce() -> Result<T, EnsembleError>,
+) -> Result<T, EnsembleError> {
+    let flag = COMPILING.with(|f| f.get().cloned());
+    // The flag goes up before `cancel` is read, and the owner sets `cancel` before it reads
+    // the flag, both SeqCst: one of the two sees the other.
+    if let Some(flag) = &flag {
+        flag.store(true, Ordering::SeqCst);
+    }
+    let _lower = Lower(flag);
+    match cancelled(cancel) {
+        Some(e) => Err(e),
+        None => compile(),
+    }
+}
 
 /// Values by key, one each. The key is a device index.
 pub struct Kept<T> {
@@ -90,7 +147,8 @@ impl<T> Default for Kept<T> {
 /// keeps using it after the list dropped its own. The list is not locked while `make` runs, so
 /// a kept value and the build of another key do not wait for it, and threads that need one
 /// value still compile it once: the others wait for that build. A value that the list drops is
-/// dropped here, so a caller must call `get_or_make` where a panic is caught.
+/// dropped here, so a caller must call `get_or_make` or `get_or_compile` where a panic is
+/// caught.
 pub struct Lru<K, V> {
     bound: usize,
     state: Mutex<LruState<K, V>>,
@@ -147,6 +205,34 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
     /// The value for `key`, which becomes the most recently used. `make` builds it when there is
     /// none. A `make` that fails keeps nothing and drops nothing.
     pub fn get_or_make<E>(&self, key: K, make: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+        self.get_or_make_unless(key, || None, make)
+    }
+
+    /// [`Lru::get_or_make`] for the kernel of a run that `cancel` can end. The run stops
+    /// waiting for another run's compile when `cancel` is set, and gets `Cancelled` when it
+    /// was set during its own compile. That kernel is kept all the same.
+    pub fn get_or_compile(
+        &self,
+        key: K,
+        cancel: &AtomicBool,
+        compile: impl FnOnce() -> Result<V, EnsembleError>,
+    ) -> Result<V, EnsembleError> {
+        let value =
+            self.get_or_make_unless(key, || cancelled(cancel), || compiling(cancel, compile))?;
+        match cancelled(cancel) {
+            Some(e) => Err(e),
+            None => Ok(value),
+        }
+    }
+
+    /// [`Lru::get_or_make`] that gives up with the error of `stop` while another thread builds
+    /// the value.
+    fn get_or_make_unless<E>(
+        &self,
+        key: K,
+        stop: impl Fn() -> Option<E>,
+        make: impl FnOnce() -> Result<V, E>,
+    ) -> Result<V, E> {
         let mut state = self.lock();
         loop {
             if let Some(at) = state.slots.iter().position(|(k, _)| *k == key) {
@@ -158,10 +244,14 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
             if !state.building.iter().any(|(_, k)| *k == key) {
                 break;
             }
+            if let Some(e) = stop() {
+                return Err(e);
+            }
             state = self
                 .built
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+                .wait_timeout(state, WAIT_SLICE)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         let number = state.next;
         state.next += 1;
@@ -605,5 +695,97 @@ mod build_tests {
             assert_eq!(built.load(Ordering::SeqCst), 1);
             assert_eq!(lru.len(), 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    fn flag() -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        report_compiles(Arc::clone(&flag));
+        flag
+    }
+
+    #[test]
+    fn the_flag_is_up_during_a_compile_only() {
+        let flag = flag();
+        let lru: Lru<u32, u32> = Lru::new(2);
+        let go = AtomicBool::new(false);
+        let during = lru.get_or_compile(1, &go, || Ok(u32::from(flag.load(Ordering::SeqCst))));
+        assert_eq!(during, Ok(1));
+        assert!(!flag.load(Ordering::SeqCst));
+        // A kept value compiles nothing.
+        assert_eq!(lru.get_or_compile(1, &go, || Ok(9)), Ok(1));
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_panic_in_a_compile_lowers_the_flag() {
+        let flag = flag();
+        let lru: Lru<u32, u32> = Lru::new(2);
+        let go = AtomicBool::new(false);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = lru.get_or_compile(1, &go, || panic!("compiler"));
+        }));
+        assert!(r.is_err());
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_cancelled_run_compiles_nothing() {
+        let lru: Lru<u32, u32> = Lru::new(2);
+        let stop = AtomicBool::new(true);
+        let made = lru.get_or_compile(1, &stop, || panic!("compiled after a cancel"));
+        assert_eq!(made, Err(EnsembleError::Cancelled));
+        assert!(lru.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_during_a_compile_ends_the_run_and_keeps_the_kernel() {
+        let lru: Lru<u32, u32> = Lru::new(2);
+        let stop = AtomicBool::new(false);
+        let made = lru.get_or_compile(1, &stop, || {
+            stop.store(true, Ordering::SeqCst);
+            Ok(7)
+        });
+        assert_eq!(made, Err(EnsembleError::Cancelled));
+        assert_eq!(lru.peek(&1), Some(7));
+    }
+
+    #[test]
+    fn a_cancelled_run_stops_waiting_for_the_compile_of_another() {
+        let lru = Arc::new(Lru::<u32, u32>::new(2));
+        let (started, has_started) = mpsc::channel();
+        let (release, released) = mpsc::channel::<u32>();
+        let building = {
+            let lru = Arc::clone(&lru);
+            std::thread::spawn(move || {
+                lru.get_or_make(1, || {
+                    started.send(()).unwrap();
+                    released.recv().map_err(|e| e.to_string())
+                })
+            })
+        };
+        has_started.recv_timeout(LONG).expect("make runs");
+        let stop = Arc::new(AtomicBool::new(false));
+        let (done, is_done) = mpsc::channel();
+        let waiter = {
+            let (lru, stop) = (Arc::clone(&lru), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                done.send(lru.get_or_compile(1, &stop, || Ok(8))).unwrap();
+            })
+        };
+        assert!(is_done.recv_timeout(Duration::from_millis(100)).is_err());
+        stop.store(true, Ordering::SeqCst);
+        let got = is_done.recv_timeout(LONG);
+        release.send(5).unwrap();
+        assert_eq!(got, Ok(Err(EnsembleError::Cancelled)));
+        assert_eq!(building.join().unwrap(), Ok(5));
+        waiter.join().unwrap();
     }
 }

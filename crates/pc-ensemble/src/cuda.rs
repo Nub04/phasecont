@@ -803,7 +803,8 @@ pub fn compile_ptx_text_in(
 ///
 /// A missing library, a missing device, a kernel NVRTC rejects, a failed copy or launch and a
 /// watchdog stop each come back as their own [`EnsembleError`]. A panic inside cudarc comes
-/// back as [`EnsembleError::GpuLaunch`]. The cancel flag is read between launches.
+/// back as [`EnsembleError::GpuLaunch`]. The cancel flag is read between launches, and before
+/// and after a kernel compile.
 pub fn run_cuda(
     device: &DeviceInfo,
     job: &Job,
@@ -896,7 +897,7 @@ pub fn run_cuda(
                 Some(match open {
                     None => AutoPlan::Member,
                     Some(wp) => {
-                        let probe = compile_kernel(entry, p, cc, job, &wp.1)?;
+                        let probe = compile_kernel(entry, p, cc, job, &wp.1, cancel)?;
                         let keys = probe.keys.as_ref().ok_or_else(|| {
                             EnsembleError::GpuCompile(format!(
                                 "the probe module has no {KEYS} kernel"
@@ -1176,12 +1177,12 @@ pub fn device_keys(
             .ctx
             .compute_capability()
             .map_err(drv("compute capability"))?;
-        let k = compile_kernel(&entry, p, cc, job, &src)?;
+        let cancel = AtomicBool::new(false);
+        let k = compile_kernel(&entry, p, cc, job, &src, &cancel)?;
         let f = k.keys.as_ref().ok_or_else(|| {
             EnsembleError::GpuCompile(format!("the probe module has no {KEYS} kernel"))
         })?;
         let all: Vec<usize> = (0..job.members).collect();
-        let cancel = AtomicBool::new(false);
         match job.precision {
             Precision::Single => {
                 with_device_keys::<f32, _>(&entry.ctx, f, &tape, job, layout, chunk, &cancel, |k| {
@@ -1215,22 +1216,22 @@ fn compile_kernel(
     cc: (i32, i32),
     job: &Job,
     src: &str,
+    cancel: &AtomicBool,
 ) -> Result<Kernel, EnsembleError> {
-    entry
-        .kernels
-        .get_or_make((src.to_owned(), cc, job.precision, job.math), || {
-            COMPILES.fetch_add(1, Ordering::SeqCst);
-            let started = Instant::now();
-            let image = compile_image(src, p, cc, job.math)?;
-            let nvrtc = started.elapsed();
-            let (f, keys) = load_kernel(&entry.ctx, image, src.contains(KEYS))?;
-            Ok(Kernel {
-                f,
-                keys,
-                nvrtc,
-                spent: Arc::new(AtomicU64::new(0)),
-            })
+    let key = (src.to_owned(), cc, job.precision, job.math);
+    entry.kernels.get_or_compile(key, cancel, || {
+        COMPILES.fetch_add(1, Ordering::SeqCst);
+        let started = Instant::now();
+        let image = compile_image(src, p, cc, job.math)?;
+        let nvrtc = started.elapsed();
+        let (f, keys) = load_kernel(&entry.ctx, image, src.contains(KEYS))?;
+        Ok(Kernel {
+            f,
+            keys,
+            nvrtc,
+            spent: Arc::new(AtomicU64::new(0)),
         })
+    })
 }
 
 /// Loads the compiled `image` and looks up its entry point, with `with_keys` the key
@@ -1436,7 +1437,7 @@ fn session(
     let cc = ctx
         .compute_capability()
         .map_err(drv("compute capability"))?;
-    let compile = |src: &str| compile_kernel(entry, p, cc, job, src);
+    let compile = |src: &str| compile_kernel(entry, p, cc, job, src, cancel);
     let label = Label {
         backend: Backend::Cuda.name().into(),
         device: device.name.clone(),

@@ -118,8 +118,9 @@ function r = ensemble(m, x0, p, tspan, options)
 %   members go on. The
 %   call blocks while the engine runs and polls it, first after 1 ms and then
 %   at growing intervals up to 50 ms, so a short run returns within a few
-%   milliseconds. Ctrl+C cancels the run; a kernel that a GPU backend has
-%   started to compile is finished first, so MATLAB stays busy until then.
+%   milliseconds. Ctrl+C cancels the run; a GPU kernel that is being compiled
+%   then finishes in the background, so MATLAB is free at once, but CUDA work
+%   started before it has finished can wait for it.
 %
 %   See also phasecont.gpuDevices, phasecont.EnsembleResult, phasecont.simulate.
 arguments

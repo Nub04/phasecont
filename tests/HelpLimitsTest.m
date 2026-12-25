@@ -44,7 +44,7 @@ classdef HelpLimitsTest < matlab.unittest.TestCase
 
         function ensembleSaysThatACompileIsNotStopped(testCase)
             testCase.says("phasecont.ensemble", ...
-                "started to compile is finished first");
+                "finishes in the background");
         end
 
         function largeCycleRunsSayThatCancelTakesTime(testCase)

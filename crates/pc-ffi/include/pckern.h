@@ -24,6 +24,10 @@
  *    into caller memory after the call returns.
  *  - free_handle on a running run cancels it and joins its worker, so it can
  *    block until the worker reaches its next check between Newton iterations.
+ *    An ensemble whose worker is inside a GPU kernel compile is not joined:
+ *    free_handle returns at once and the worker ends on its own after the
+ *    compile, without running the job. The kernel is kept for later runs (on
+ *    Metal none is kept). A panic of that worker is caught and not reported.
  *
  * Layout constants below are for 64-bit targets and are checked at compile
  * time (define PCKERN_NO_LAYOUT_CHECK to skip) and by a Rust test.
@@ -169,7 +173,8 @@ typedef struct pc_api_v1_t {
   /* Asks the run to stop. Returns at once; poll for state "cancelled". */
   int32_t (*run_cancel)(uint64_t run);
 
-  /* Frees a model or run handle. A running run is cancelled and joined first. */
+  /* Frees a model or run handle. A running run is cancelled and joined first,
+   * except an ensemble that is inside a kernel compile (see the rules above). */
   int32_t (*free_handle)(uint64_t handle);
 
   /* Frees a string returned through char**. NULL is allowed. */
@@ -286,7 +291,7 @@ typedef struct pc_api_v1_t {
    * times and makes one iterate per unit of time.
    * A missing backend or device is PC_ERR_GPU_UNAVAILABLE. *out_ens is 0 unless
    * set; free the handle with free_handle, which cancels a run that is still
-   * going and waits for its worker. */
+   * going and waits for its worker, unless that is inside a kernel compile. */
   int32_t (*ens_start)(uint64_t model, const char *job_json, const double *x0,
                        size_t nx, const double *params, size_t np,
                        uint64_t *out_ens);
