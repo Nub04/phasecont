@@ -2307,7 +2307,7 @@ classdef RunPanel < handle
                         br = held.Br;
                         call = held.Call;
                     else
-                        again = sprintf("Run again with Hmax = %.2g, as the first try " ...
+                        again = sprintf("Ran again with Hmax = %.2g, as the first try " ...
                             + "stayed near its start.", held.Hmax);
                     end
                 elseif state ~= "cancelled" && ~obj.Pressing.Stopped && obj.runAgain(br, call)
