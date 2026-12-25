@@ -101,7 +101,8 @@ pub(crate) fn render(mut obj: Object) -> Result<Rendered, LatexError> {
     let points: usize = series.iter().map(|s| s.x.len()).sum();
     let note_at = body.len();
     let mut chars = 0usize;
-    body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n");
+    // With the default clip mode a label at the right edge is cut, so LPC would print as LP.
+    body.push_str("\\begin{tikzpicture}\n\\begin{axis}[\n  clip mode=individual,\n");
     body.push_str(&format!("  xlabel={{{}}},\n", label(&xlabel)));
     body.push_str(&format!("  ylabel={{{}}},\n", label(&ylabel)));
     if let Some(t) = &title {
