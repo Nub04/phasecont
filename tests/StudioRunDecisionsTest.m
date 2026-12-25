@@ -25,6 +25,10 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
             "x'=a+b+c+d-x" + newline + "y'=e+f+g+h-y" + newline + "done" + newline
         VdP = "par mu=1" + newline + "x'=y" + newline + "y'=mu*(1-x^2)*y-x" + ...
             newline + "init x=0.5,y=0" + newline + "done" + newline
+        % FitzHugh-Nagumo: its cycles need a fine mesh.
+        FHN = "par I=0" + newline + "x'=x-x^3/3-y+I" + newline + ...
+            "y'=0.08*(x+0.7-0.8*y)" + newline + "init x=-1.2,y=-0.62" + ...
+            newline + "done" + newline
     end
 
     methods (TestClassSetup)
@@ -352,16 +356,16 @@ classdef StudioRunDecisionsTest < matlab.unittest.TestCase
         end
 
         function theFullListIsBehindAButton(testCase)
-            st = testCase.open(testCase.VdP);
-            st.Plane.setParameter("mu", -1);
+            st = testCase.open(testCase.FHN);
             st.Plane.selectPoint(1);
             r = st.Runner;
-            r.setBounds([-1 1]);
+            r.setBounds([0 0.7]);
             testCase.runNow(st);
             testCase.verifyEqual(string(testCase.one(st, "pc-run-warnings").Visible), "off");
             [b, j] = testCase.special(r, "H");
             r.pickSpecial(b, j);
-            r.setBounds([]);
+            % 10 intervals are too few for these cycles.
+            r.setMesh(10, 4);
             testCase.runNow(st);
             testCase.assertNotEmpty(r.Branches{2}.Warnings, st.Status);
             % The cycles of an ODE are not dotted.

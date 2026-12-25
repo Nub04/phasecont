@@ -91,7 +91,6 @@ function r = fit(m, x0, P, t, Y, options)
 %   variables differ very much in size, such as 1e7 to 1. Then the fit warns
 %   phasecont:fit:stoppedShort and names it; the estimates are as they are.
 %   A smaller StepTol lets the fit go on.
-%   R.Warnings holds the text of both warnings.
 %
 %   With Rtol and Atol a model that uses t takes steps of at most
 %   (T(end) - T0)/2000, as phasecont.ensemble does. MaxStep is not an

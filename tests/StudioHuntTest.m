@@ -10,6 +10,10 @@ classdef StudioHuntTest < matlab.unittest.TestCase
         Root = ["x' = a - x^2"; "y' = -y"; "par a=1"; "init x=1,y=0"];
         Two = ["x' = a - x"; "y' = c*x - y"; "par a=0.5, c=1"; "init x=0,y=0"];
         VdP = ["x' = y"; "y' = mu*(1-x^2)*y - x"; "par mu=1"; "init x=1,y=0"];
+        % FitzHugh-Nagumo: its cycles grow within a very small range of I and
+        % need a fine mesh.
+        FHN = ["x' = x - x^3/3 - y + I"; "y' = 0.08*(x + 0.7 - 0.8*y)"; ...
+            "par I=0"; "init x=-1.2,y=-0.62"];
         % A fold of cycles at mu = -c^2/4 = -1e-6, beside the Hopf point at 0.
         NearFold = ["x' = mu*x - y + c*x*(x^2+y^2) - x*(x^2+y^2)^2"; ...
             "y' = x + mu*y + c*y*(x^2+y^2) - y*(x^2+y^2)^2"; ...
@@ -241,8 +245,6 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             r.setType("LC");
             r.setBounds([]);
             testCase.runIt(r);
-            testCase.assertNotEmpty(r.Branches{2}.Warnings);
-            testCase.verifySubstring(st.Status, "Warning: " + r.Branches{2}.Warnings(1));
             testCase.verifySubstring(st.Status, ...
                 "stopped after 1000 steps; set From and To to limit the range");
             % The cycles of this model have no fold (the engine drops the one
@@ -266,6 +268,19 @@ classdef StudioHuntTest < matlab.unittest.TestCase
             labels = findobj(st.Figure, "Tag", "pc-diagram-label");
             testCase.assertNumElements(labels, 1);
             testCase.verifyEqual(string(labels.String), "H, LPC");
+            % A mesh of 10 intervals is too coarse, and the status line says so.
+            [st, p] = testCase.open(testCase.FHN);
+            p.selectPoint(1);
+            r = st.Runner;
+            r.setBounds([0 0.7]);
+            testCase.runIt(r);
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            r.setType("LC");
+            r.setMesh(10, 4);
+            testCase.runIt(r);
+            testCase.assertNotEmpty(r.Branches{2}.Warnings);
+            testCase.verifySubstring(st.Status, "Warning: ");
+            testCase.verifySubstring(st.Status, "NTST");
         end
 
         function eachParameterHasItsView(testCase)
