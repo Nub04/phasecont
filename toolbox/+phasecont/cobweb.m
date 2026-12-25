@@ -22,9 +22,9 @@ function [h, tr] = cobweb(m, x0, N, options)
 %   on each side (by a tenth of max(1, |x|) when every iterate is the same),
 %   with 401 samples of F at the parameter values of the run. The graph is
 %   black on light axes and white on dark ones, also after a later change of
-%   the theme of the figure; a color that you give it yourself stays. The
-%   staircase takes the next color of the color order of the axes, and the
-%   next plot takes the color after it.
+%   the theme of the figure; a color other than black and white that you give
+%   it yourself stays. The staircase takes the next color of the color order
+%   of the axes, and the next plot takes the color after it.
 %
 %   M must be a map with one variable that does not use t, else the call
 %   raises phasecont:cobweb:badModel. N must be a whole number from 1 to
