@@ -209,10 +209,21 @@ fn validate(p: &LinearDde, o: &RootOptions) -> Result<Vec<usize>, EngineError> {
             bad(if r == d {
                 format!("dim * (n + 1) must be at most {MAX_ORDER}")
             } else {
-                format!(
-                    "the number of states ({d}) plus n times the number of states read with a \
-                     delay ({r}) must be at most {MAX_ORDER}; use a smaller n"
-                )
+                let sum = if r == 0 {
+                    format!("the number of states ({d}) plus n")
+                } else {
+                    format!(
+                        "the number of states ({d}) plus n times the number of states read \
+                         with a delay ({r})"
+                    )
+                };
+                // With more states than this no n passes.
+                let hint = if d + r.max(1) <= MAX_ORDER {
+                    "; use a smaller n"
+                } else {
+                    ""
+                };
+                format!("{sum} must be at most {MAX_ORDER}{hint}")
             })
         })?;
     if !o.re_min.is_finite() {

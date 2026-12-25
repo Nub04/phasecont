@@ -121,8 +121,19 @@ fn the_limit_counts_nodes_only_for_the_states_read_delayed() {
     // Every state is read with a delay: the limit and its text stay.
     let m = refused(&ring(2, 1.0, 1.0), 2000);
     assert_eq!(m, "dim * (n + 1) must be at most 4000");
-    // No state is read with a delay: n stays bounded.
+    // No state is read with a delay: n stays bounded, and the sum that is checked is named.
+    let m = refused(&ring(2, 0.0, 0.0), 3999);
+    assert_eq!(
+        m,
+        "the number of states (2) plus n must be at most 4000; use a smaller n"
+    );
     refused(&ring(2, 0.0, 0.0), usize::MAX);
+    // Too many states for any n: no smaller n helps, so none is advised.
+    let mut wide = cascade(3999);
+    wide.delays[0].1[1] = 1.0;
+    let m = refused(&wide, 1);
+    assert!(m.contains("states read with a delay (2)"), "{m}");
+    assert!(!m.contains("smaller n"), "{m}");
 }
 
 // At n = 2 no eigenvalue of the matrix with nodes for `x` alone is near the second pair. The
