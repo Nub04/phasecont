@@ -145,6 +145,33 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(tbl.ColumnWidth{2}, 7 * 7 + 12);
         end
 
+        function aRunKeepsItsColorOverARedraw(testCase)
+            [st, p] = testCase.open(testCase.Damped);
+            p.addTrajectory(1, 0);
+            p.addTrajectory(0, 1);
+            want = [testCase.colorOfRun(p, 1); testCase.colorOfRun(p, 2)];
+            testCase.assertNotEqual(want(1, :), want(2, :));
+            p.editParameter("d", 0.3);
+            testCase.verifyEqual([testCase.colorOfRun(p, 1); testCase.colorOfRun(p, 2)], want);
+            s = testCase.one(st, "pc-slider-1");
+            s.ValueChangedFcn(s, struct("Value", 0.25));
+            testCase.verifyEqual([testCase.colorOfRun(p, 1); testCase.colorOfRun(p, 2)], want);
+            % After Clear the next run has the color that follows, and keeps it.
+            p.clear();
+            p.addTrajectory(1, 0);
+            later = testCase.colorOfRun(p, 1);
+            testCase.assertNotEqual(later, want(1, :));
+            p.editParameter("d", 0.2);
+            testCase.verifyEqual(testCase.colorOfRun(p, 1), later);
+            p.addTrajectory(0, 1);
+            testCase.verifyNotEqual(testCase.colorOfRun(p, 2), later);
+            % An edit of the model keeps them too.
+            next = testCase.colorOfRun(p, 2);
+            q = st.openEdited(testCase.model(testCase.Damped), false);
+            testCase.verifyEqual(testCase.colorOfRun(q, 1), later);
+            testCase.verifyEqual(testCase.colorOfRun(q, 2), next);
+        end
+
         function openSessionFitsTheHeightOfTheSliderRows(testCase)
             [st, ~] = testCase.open(testCase.Forced);
             grid = testCase.one(st, "pc-plane-tabs").Parent;

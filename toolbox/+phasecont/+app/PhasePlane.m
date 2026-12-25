@@ -374,6 +374,10 @@ classdef PhasePlane < handle
         % The trajectories of the opening picture: they are not counted when
         % the app says how many runs it removed.
         OpeningRuns (1,:) cell = cell(1, 0)
+        % The runs drawn so far and the place of each in the color order of
+        % the axes, which it keeps over every redraw.
+        ColorRuns (1,:) cell = cell(1, 0)
+        ColorSlots (1,:) double = zeros(1, 0)
         % The bit Pending: the opening run waits for a start value or N.
         Marks (1,1) uint8 = 0
         % What Reset goes back to, as the plane was when the model opened.
@@ -4304,6 +4308,10 @@ classdef PhasePlane < handle
         function redrawItems(app)
             ax = app.Axes;
             delete(findobj(ax, "-regexp", "Tag", "^pc-(trajectory|start|cobweb|line-end|eigenvector|equilibrium-.*)$"));
+            % Runs that left the plane give up their places.
+            kept = cellfun(@(c) ~isempty(runAt(app.Items, c)), app.ColorRuns);
+            app.ColorRuns = app.ColorRuns(kept);
+            app.ColorSlots = app.ColorSlots(kept);
             for k = 1:numel(app.Items)
                 app.drawItemBody(app.Items{k});
             end
@@ -4353,14 +4361,28 @@ classdef PhasePlane < handle
             if app.View == "delay"
                 return
             end
-            app.drawShapes(it);
-            if isa(it, "phasecont.Trajectory")
-                % The Time tab gives a run the color it has here: each new
-                % line of a run keeps the run.
-                for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
-                    if ~isappdata(h, "pcRun")
-                        setappdata(h, "pcRun", it);
-                    end
+            if ~isa(it, "phasecont.Trajectory")
+                app.drawShapes(it);
+                return
+            end
+            % A run is drawn in its own place of the color order; a new one
+            % takes the next place.
+            next = app.Axes.ColorOrderIndex;
+            at = runAt(app.ColorRuns, it);
+            if isempty(at)
+                app.ColorRuns{end+1} = it;
+                app.ColorSlots(end+1) = next;
+                app.drawShapes(it);
+            else
+                app.Axes.ColorOrderIndex = app.ColorSlots(at);
+                app.drawShapes(it);
+                app.Axes.ColorOrderIndex = next;
+            end
+            % The Time tab gives a run the color it has here: each new
+            % line of a run keeps the run.
+            for h = reshape(findobj(app.Axes, "-regexp", "Tag", "^pc-(trajectory|cobweb)$"), 1, [])
+                if ~isappdata(h, "pcRun")
+                    setappdata(h, "pcRun", it);
                 end
             end
         end
@@ -5795,6 +5817,18 @@ classdef PhasePlane < handle
             end
             s.Bits = bits;
             s.Items = app.Items;
+            % The place of each run in the color order, 0 for any other item.
+            s.ColorSlots = zeros(1, numel(app.Items));
+            for k = 1:numel(app.Items)
+                at = [];
+                if isa(app.Items{k}, "phasecont.Trajectory")
+                    at = runAt(app.ColorRuns, app.Items{k});
+                end
+                if ~isempty(at)
+                    s.ColorSlots(k) = app.ColorSlots(at);
+                end
+            end
+            s.NextColor = app.Axes.ColorOrderIndex;
             s.ItemBits = zeros(1, numel(app.Items), "uint8");
             for k = 1:numel(app.Items)
                 if holds(app.OpeningRuns, app.Items{k})
@@ -5923,6 +5957,9 @@ classdef PhasePlane < handle
             app.Items = s.Items;
             app.OpeningRuns = s.Items(bitand(s.ItemBits, app.OpeningBit) ~= 0);
             app.InitialRuns = s.Items(bitand(s.ItemBits, app.InitialBit) ~= 0);
+            app.ColorRuns = s.Items(s.ColorSlots > 0);
+            app.ColorSlots = s.ColorSlots(s.ColorSlots > 0);
+            app.Axes.ColorOrderIndex = s.NextColor;
             if isequal(from, 1:numel(from))
                 from = [];
             end
@@ -7340,7 +7377,13 @@ classdef PhasePlane < handle
         end
 
         function replaceInitial(app, old, new)
-            % The record of the runs from the start values follows a rerun.
+            % The records of the runs from the start values, and of the colors,
+            % follow a rerun.
+            for j = 1:numel(app.ColorRuns)
+                if app.ColorRuns{j} == old
+                    app.ColorRuns{j} = new;
+                end
+            end
             for j = 1:numel(app.InitialRuns)
                 if app.InitialRuns{j} == old
                     app.InitialRuns{j} = new;
@@ -7602,6 +7645,11 @@ end
 function tf = holds(list, item)
 % True when ITEM, a run of the plane, is one of the trajectories of LIST.
 tf = isa(item, "phasecont.Trajectory") && any(cellfun(@(c) c == item, list));
+end
+
+function at = runAt(list, run)
+% The place of the trajectory RUN in LIST, or [].
+at = find(cellfun(@(c) isa(c, "phasecont.Trajectory") && c == run, list), 1);
 end
 
 function h = textHeight(text, chars, minimum)
