@@ -35,6 +35,11 @@ const CIRCLE_SAMPLES: usize = 64;
 const CIRCLE_SAMPLES_PER_COPY: usize = 16;
 /// Nor evaluates it more than `CIRCLE_WORK / d^3` times.
 const CIRCLE_WORK: u64 = 400_000_000;
+/// A circle takes at least this many evaluations, with steps of [`CIRCLE_STEP`].
+const CIRCLE_LEAST: usize = 17;
+/// Rounding that the bound `|lambda| <= |A_0| + sum_j |A_j| exp(-Re lambda tau_j)` of a root
+/// is given, relative.
+const BOUND_SLACK: f64 = 1e-6;
 /// Below this value of `rho(B) tau_max` the starts are the eigenvalues of the equation
 /// without delays.
 const NO_DELAY: f64 = 1e-8;
@@ -711,6 +716,37 @@ fn two_zeros_at(p: &LinearDde, lam: C, floor: f64, tau_max: f64) -> bool {
     count(0.5 * r).is_some_and(|zeros| zeros >= 2 && count(r) == Some(zeros))
 }
 
+/// Whether `det Delta` has a zero at the value `lam`, which Newton's method ended on with the
+/// residual `rho` (SPEC section 8c, "A small residual at a long delay").
+fn zero_at(p: &LinearDde, norms: &(f64, Vec<f64>), lam: C, rho: f64, tau_max: f64) -> bool {
+    let size = lam.abs();
+    let matrices = norms.0 + norms.1.iter().sum::<f64>();
+    let s = scale(p, norms, lam);
+    // A root has |lambda| <= |A_0| + sum_j |A_j| exp(-Re lambda tau_j) = s - |lambda|.
+    if size > (1.0 + BOUND_SLACK) * (s - size) {
+        return false;
+    }
+    // Here the bound says that lambda is a root of Delta + E with E of the size of the
+    // rounding of the matrices. A residual of 0 can be an underflow and says nothing.
+    if rho > 0.0 && rho * s <= RESIDUAL_BOUND * (size + matrices) {
+        return true;
+    }
+    let radius = MULTIPLE_TOL * (size + matrices).min(1.0 / tau_max);
+    let budget = (CIRCLE_SAMPLES + 2 * CIRCLE_SAMPLES_PER_COPY)
+        .min(usize::try_from(CIRCLE_WORK / (p.dim as u64).pow(3)).unwrap_or(usize::MAX));
+    if budget >= CIRCLE_LEAST
+        && let Some(zeros) = circle_count(p, lam, radius, budget)
+    {
+        return zeros > 0;
+    }
+    // No count, for a large model or in the noise of det Delta: its Newton step, which is
+    // 1 / |tr(Delta^-1 Delta')|. Delta is exactly singular at some roots, so the step is also
+    // taken from beside the value.
+    phase(p, lam)
+        .or_else(|| phase(p, lam + C::new(0.25 * radius, 0.0)))
+        .is_some_and(|(_, _, trace)| radius * trace >= 1.0)
+}
+
 /// Sets `times` where more than one start ended at a place to the number of zeros of
 /// `det Delta` there, and never above the number of those starts (SPEC section 8c,
 /// "Multiple roots"). How many starts end at a root does not say its multiplicity: the
@@ -890,7 +926,9 @@ pub fn characteristic_roots(p: &LinearDde, o: &RootOptions) -> Result<RootSet, E
         }
         match refine_marked(p, &norms, C::new(re, im)) {
             Some((lam, rho, earlier))
-                if rho <= RESIDUAL_BOUND && (!earlier || two_zeros_at(p, lam, floor, tau_max)) =>
+                if rho <= RESIDUAL_BOUND
+                    && (!earlier || two_zeros_at(p, lam, floor, tau_max))
+                    && (lam.re < o.re_min || zero_at(p, &norms, lam, rho, tau_max)) =>
             {
                 if lam.re >= o.re_min {
                     // The problem is real, so work on the upper half plane.
@@ -1013,6 +1051,19 @@ pub fn missed_unstable_roots(p: &LinearDde, o: &RootOptions, set: &RootSet) -> O
     })
 }
 
+/// `1 / z`, also where `|z|^2` over- or underflows; `None` when `z` is 0 or not finite.
+fn reciprocal(z: C) -> Option<C> {
+    let size = z.re * z.re + z.im * z.im;
+    if size.is_normal() {
+        return Some(z.conj().scale(1.0 / size));
+    }
+    let top = z.re.abs().max(z.im.abs());
+    (top > 0.0 && top.is_finite()).then(|| {
+        let w = C::new(z.re / top, z.im / top);
+        w.conj().scale(1.0 / (w.re * w.re + w.im * w.im) / top)
+    })
+}
+
 /// `arg det Delta(lambda)` and the larger of the Frobenius norm of `Delta^-1 Delta'`, which
 /// is near the inverse of the distance to the nearest root, and of the absolute value of the
 /// real part of its trace, which is the rate of the angle along the line; then the absolute
@@ -1033,12 +1084,8 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
             }
         }
         let pivot = a[k * d + k];
-        let size = pivot.re * pivot.re + pivot.im * pivot.im;
-        if !(size > 0.0 && size.is_finite()) {
-            return None;
-        }
+        let inv = reciprocal(pivot)?;
         arg += pivot.im.atan2(pivot.re);
-        let inv = pivot.conj().scale(1.0 / size);
         for i in k + 1..d {
             let f = a[i * d + k] * inv;
             for c in k + 1..d {
@@ -1053,9 +1100,7 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
     let mut trace = C::new(0.0, 0.0);
     for k in (0..d).rev() {
         let pivot = a[k * d + k];
-        let inv = pivot
-            .conj()
-            .scale(1.0 / (pivot.re * pivot.re + pivot.im * pivot.im));
+        let inv = reciprocal(pivot)?;
         for c in 0..d {
             let mut v = b[k * d + c];
             for j in k + 1..d {
@@ -1069,7 +1114,10 @@ fn phase(p: &LinearDde, lam: C) -> Option<(f64, f64, f64)> {
             }
         }
     }
-    norm.is_finite()
+    // The norm can overflow where the trace does not, and a circle needs the trace only.
+    trace
+        .abs()
+        .is_finite()
         .then_some((wrap(arg), norm.sqrt().max(trace.re.abs()), trace.abs()))
 }
 
@@ -1132,13 +1180,14 @@ fn winding_count(p: &LinearDde, sigma: f64, bound: f64, tau_max: f64) -> Option<
     let longest = (2.0 / tau_max).min(end / 16.0);
     // A budget in flops, so that a large model or a very stiff one ends without a count.
     let mut budget = (COUNT_WORK / (p.dim as u64).pow(3)).clamp(1_000, COUNT_SAMPLES);
-    let (mut at, mut omega) = (phase(p, C::new(sigma, 0.0))?, 0.0);
+    let on_line = |omega: f64| phase(p, C::new(sigma, omega)).filter(|at| at.1.is_finite());
+    let (mut at, mut omega) = (on_line(0.0)?, 0.0);
     let mut step = longest.min(0.75 / at.1);
     let mut turned = 0.0;
     while omega < end {
         budget = budget.checked_sub(1)?;
         let h = step.min(end - omega);
-        let next = phase(p, C::new(sigma, omega + h))?;
+        let next = on_line(omega + h)?;
         let change = wrap(next.0 - at.0);
         // A step that is long against the distance to a root can hide a whole turn.
         if change.abs() > 1.0 || h * next.1 > 1.0 {
@@ -1179,6 +1228,35 @@ mod tests {
             frobenius(&p.a0),
             p.delays.iter().map(|(_, a)| frobenius(a)).collect(),
         )
+    }
+
+    // With 300 states a circle cannot be paid for, and the Newton step of det Delta decides;
+    // with 2 the circle does. State 0 has `x' = -x(t - 200) / 2`, the others `x' = -x`.
+    #[test]
+    fn a_zero_is_told_from_a_small_residual_with_and_without_a_circle() {
+        for d in [2, 300] {
+            let mut a0 = vec![0.0; d * d];
+            let mut a1 = vec![0.0; d * d];
+            for i in 1..d {
+                a0[i * d + i] = -1.0;
+            }
+            a1[0] = -0.5;
+            let p = LinearDde {
+                dim: d,
+                a0,
+                delays: vec![(200.0, a1)],
+            };
+            let norms = norms(&p);
+            let (root, _) = refine(&p, &norms, C::new(0.0, 0.0157)).expect("a root");
+            // Delta is exactly singular at -1.
+            for z in [root, C::new(-1.0, 0.0)] {
+                assert!(zero_at(&p, &norms, z, 0.0, 200.0), "d {d}: {z:?}");
+            }
+            assert!(
+                !zero_at(&p, &norms, C::new(-0.3, 0.2), 1e-30, 200.0),
+                "d {d}"
+            );
+        }
     }
 
     // The eigensolver can return a pair `+-i omega` with omega near 1e-7 as two real values
