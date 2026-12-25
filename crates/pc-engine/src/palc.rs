@@ -516,7 +516,8 @@ const LEADS_BACK: f64 = 0.05;
 /// Whether the step taken back from `to`, against its tangent and of the length of the step
 /// that reached it, comes within [`LEADS_BACK`] of that length of `from`. On a smooth curve it
 /// all but returns to `from`; from a point on another branch it follows that branch. A
-/// corrector that fails says nothing, so the answer is then yes.
+/// corrector that fails or meets a singular matrix says nothing, so the answer is then yes; only
+/// a cancel or a recursion cap error ends the run.
 fn leads_back(
     p: &mut dyn Problem,
     from: &Point,
@@ -535,8 +536,10 @@ fn leads_back(
             let off: Vec<f64> = x.iter().zip(&a).map(|(x, a)| x - a).collect();
             Ok(dot(&off, &off).sqrt() <= LEADS_BACK * h.abs())
         }
-        Corrected::Failed => Ok(true),
-        Corrected::Stop(r) => Err(r),
+        Corrected::Stop(
+            r @ (StopReason::Cancelled | StopReason::Error(EngineError::CallLimit(_))),
+        ) => Err(r),
+        Corrected::Failed | Corrected::Stop(_) => Ok(true),
     }
 }
 
@@ -1079,5 +1082,46 @@ mod other_branch_tests {
         let cancel = AtomicBool::new(false);
         let broken = broken_step(&mut Curve, &points, &[], 0.1, &Options::default(), &cancel);
         assert!(matches!(broken, Ok(false)));
+    }
+
+    /// An equilibrium problem whose matrix is singular at the first iterate of the step
+    /// taken back.
+    struct SingularBack;
+
+    impl Problem for SingularBack {
+        fn dim(&self) -> usize {
+            2
+        }
+        fn residual(&mut self, _: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out[0] = 1.0;
+            Ok(())
+        }
+        fn jacobian(&mut self, _: &[f64], out: &mut [f64]) -> Result<(), EngineError> {
+            out.fill(0.0);
+            Ok(())
+        }
+        fn checks_other_branch(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_step_back_that_meets_a_singular_matrix_does_not_end_the_run() {
+        let point = |u: f64, alpha: f64, tangent: [f64; 2]| Point {
+            u: vec![u],
+            alpha,
+            tangent: tangent.to_vec(),
+            eigenvalues: Vec::new(),
+            tests: [1.0; 3],
+            codim2: Vec::new(),
+            h: 0.1,
+            newton_iters: 1,
+            mesh: Vec::new(),
+        };
+        let points = [point(0.0, 0.0, [1.0, 0.0]), point(0.1, 0.0, [0.0, 1.0])];
+        let cancel = AtomicBool::new(false);
+        let p = &mut SingularBack;
+        let broken = broken_step(p, &points, &[], 0.1, &Options::default(), &cancel);
+        assert!(matches!(broken, Ok(false)), "{:?}", broken.err());
     }
 }
