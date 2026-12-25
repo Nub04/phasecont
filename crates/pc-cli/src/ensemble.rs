@@ -312,35 +312,46 @@ fn bench_case(name: &'static str) -> BenchCase {
     }
 }
 
+/// An empty vector with room for `len` values, or `None` when the memory cannot be reserved: a
+/// failed `with_capacity` or `collect` ends the process.
+fn room(len: usize) -> Option<Vec<f64>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).ok()?;
+    Some(v)
+}
+
 /// van der Pol starting points: x from -2 to 2, y from -1 to 1 in a shuffled order.
-fn vdp_x0(members: usize) -> Vec<f64> {
-    let mut x0 = Vec::with_capacity(2 * members);
+fn vdp_x0(members: usize) -> Option<Vec<f64>> {
+    let mut x0 = room(members.checked_mul(2)?)?;
     for k in 0..members {
         let u = k as f64 / members as f64;
         let v = ((k * 7) % members) as f64 / members as f64;
         x0.push(-2.0 + 4.0 * u);
         x0.push(-1.0 + 2.0 * v);
     }
-    x0
+    Some(x0)
 }
 
 /// mu from 0.1 to 10 in a shuffled order, one value per member.
-fn vdp_mu(members: usize) -> Vec<f64> {
-    (0..members)
-        .map(|k| 0.1 + 9.9 * ((k as u64 * 7919) % members as u64) as f64 / members as f64)
-        .collect()
+fn vdp_mu(members: usize) -> Option<Vec<f64>> {
+    let mut mu = room(members)?;
+    mu.extend(
+        (0..members)
+            .map(|k| 0.1 + 9.9 * ((k as u64 * 7919) % members as u64) as f64 / members as f64),
+    );
+    Some(mu)
 }
 
 /// Lorenz-96 starting points within 0.25 of the equilibrium x_i = 8.
-fn l96_x0(n: usize, members: usize) -> Vec<f64> {
-    let mut x0 = Vec::with_capacity(n * members);
+fn l96_x0(n: usize, members: usize) -> Option<Vec<f64>> {
+    let mut x0 = room(n.checked_mul(members)?)?;
     for k in 0..members {
         for i in 0..n {
             let u = ((7 * k + 31 * i) % 97) as f64 / 97.0;
             x0.push(8.0 + 0.5 * (u - 0.5));
         }
     }
-    x0
+    Some(x0)
 }
 
 /// Compiles `F` of `ir` for a CPU row of `precision`, the way `ens_start` does. Returns the
@@ -373,7 +384,29 @@ fn bench_native(ir: &IrModel, precision: Precision) -> Option<(JitEntries, Nativ
     Some((je, native, start.elapsed().as_secs_f64()))
 }
 
-fn bench_row(case: &BenchCase, device: &DeviceInfo, precision: Precision, members: usize) -> Value {
+/// The message of a row whose starting data does not fit in memory.
+fn no_room(case: &BenchCase, members: usize) -> String {
+    // Values of 8 bytes per member: the states, and the parameter of a case that has its own.
+    let values = match case.kind {
+        CaseKind::VdpRk4 => 2,
+        CaseKind::VdpDp5 => 3,
+        CaseKind::L96(n) => n,
+    };
+    let bytes = members as u128 * values as u128 * 8;
+    format!(
+        "the benchmark case {} with {members} members does not fit in memory: their starting \
+         values alone need {:.1} GB; use fewer members (--members)",
+        case.name,
+        bytes as f64 / 1e9
+    )
+}
+
+fn bench_row(
+    case: &BenchCase,
+    device: &DeviceInfo,
+    precision: Precision,
+    members: usize,
+) -> Result<Value, String> {
     let head = |extra: Value| {
         let mut row = json!({
             "case": case.name,
@@ -389,20 +422,25 @@ fn bench_row(case: &BenchCase, device: &DeviceInfo, precision: Precision, member
         row
     };
     let rk4 = Method::Rk4 { dt: 0.01 };
-    let (x0, params, per_member, t1, method) = match case.kind {
-        CaseKind::VdpRk4 => (vdp_x0(members), vec![1.5], false, 10.0, rk4),
-        CaseKind::VdpDp5 => (
-            vdp_x0(members),
-            vdp_mu(members),
-            true,
-            20.0,
-            Method::Dp5 {
-                rtol: 1e-6,
-                atol: 1e-9,
-                hmax: f64::INFINITY,
-            },
-        ),
-        CaseKind::L96(n) => (l96_x0(n, members), vec![8.0], false, 10.0, rk4),
+    let data = match case.kind {
+        CaseKind::VdpRk4 => vdp_x0(members).map(|x0| (x0, vec![1.5], false, 10.0, rk4)),
+        CaseKind::VdpDp5 => vdp_x0(members).zip(vdp_mu(members)).map(|(x0, mu)| {
+            (
+                x0,
+                mu,
+                true,
+                20.0,
+                Method::Dp5 {
+                    rtol: 1e-6,
+                    atol: 1e-9,
+                    hmax: f64::INFINITY,
+                },
+            )
+        }),
+        CaseKind::L96(n) => l96_x0(n, members).map(|x0| (x0, vec![8.0], false, 10.0, rk4)),
+    };
+    let Some((x0, params, per_member, t1, method)) = data else {
+        return Err(no_room(case, members));
     };
     // Compiled outside the timed loop, once per row, and kept until the row ends.
     let jit = if device.backend == Backend::Cpu {
@@ -446,15 +484,15 @@ fn bench_row(case: &BenchCase, device: &DeviceInfo, precision: Precision, member
                     first = seconds;
                     bits = h;
                 } else if h != bits {
-                    return head(json!({"error": "two repeats gave different bits"}));
+                    return Ok(head(json!({"error": "two repeats gave different bits"})));
                 }
                 best = best.min(seconds);
                 steps = r.accepted.iter().map(|&a| u64::from(a)).sum();
             }
-            Err(e) => return head(json!({"error": e.to_string()})),
+            Err(e) => return Ok(head(json!({"error": e.to_string()}))),
         }
     }
-    head(json!({
+    Ok(head(json!({
         "seconds": best,
         "first_seconds": first,
         "member_steps": steps,
@@ -462,7 +500,7 @@ fn bench_row(case: &BenchCase, device: &DeviceInfo, precision: Precision, member
         "bits": bits,
         "jit": jit.is_some(),
         "jit_compile_seconds": jit.as_ref().map(|(_, _, s)| *s),
-    }))
+    })))
 }
 
 /// FNV-1a over the bits of every state, status and step count of a result, as 16 hex
@@ -526,7 +564,13 @@ pub fn bench(sizes: &[usize], names: &[String]) -> ExitCode {
                     continue;
                 }
                 for &members in sizes {
-                    rows.push(bench_row(case, device, precision, members));
+                    match bench_row(case, device, precision, members) {
+                        Ok(row) => rows.push(row),
+                        Err(why) => {
+                            to_stderr(&format!("pc-cli: {why}\n"));
+                            return ExitCode::from(1);
+                        }
+                    }
                 }
             }
         }
