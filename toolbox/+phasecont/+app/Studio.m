@@ -41,7 +41,10 @@ classdef Studio < handle
     %   left    Model (tabs Equations, Table, Source), Parameters, Slice
     %   middle  Plane (a row of buttons, the sliders and the case bar, tabs
     %           2D, 3D and Time, the start row), and beside it a column of
-    %           240 pixels with the tabs T-D and Closed orbits over Points
+    %           240 pixels (up to 420 with three variables or more while the
+    %           plane keeps 600, unless the model uses t or has a delay) with
+    %           the tabs T-D and Closed orbits over
+    %           Points
     %   right   Diagram, and a tab group with Run, Ensemble and Fit
     %
     % The settings of the plane (axes, window, coordinates, grid, click
@@ -403,8 +406,12 @@ classdef Studio < handle
                     "Choose a branch of the diagram or Model = true; there is nothing to export.");
             end
             if k > numel(list)
+                noun = "branches";
+                if isscalar(list)
+                    noun = "branch";
+                end
                 error("phasecont:app:badOption", ...
-                    "The diagram has %d branches, so branch %d does not exist.", numel(list), k);
+                    "The diagram has %d %s, so branch %d does not exist.", numel(list), noun, k);
             end
             if options.Model && isempty(app.Model)
                 error("phasecont:app:badOption", "The window has no model to export.");
@@ -560,10 +567,12 @@ classdef Studio < handle
             beside = ~open || (mode == "wide" && w - left - right - 2 * gap ...
                 - gap - column - side - 24 >= app.MinAxesWidth);
             if beside && live && isvalid(app.Plane.Model) ...
-                    && numel(app.Plane.Model.Variables) > 2
+                    && numel(app.Plane.Model.Variables) > 2 ...
+                    && app.Plane.Model.Autonomous && ~app.Plane.Model.IsDelay
                 % With three variables or more a cell of the Type column of
                 % the Points list holds more than the type: the column takes
-                % up to 420 pixels while the plane keeps 600.
+                % up to 420 pixels while the plane keeps 600. A model that
+                % uses t and a delay model have no list there.
                 column = max(column, min(420, ...
                     w - left - right - 2 * gap - gap - side * open - 600));
             end
@@ -1229,7 +1238,9 @@ classdef Studio < handle
         function note = planeChanged(app, kind)
             % NOTE = planeChanged(app, KIND) tells the Ensemble, Fit and Run
             % panels that the plane changed: KIND is "coordinates" (the plane takes another coordinate system), "view" (axes or z
-            % axis), "slice", "params" (a parameter value), "drag" (the
+            % axis), "slice", "T" (the length of the runs: the marks do not
+            % depend on it, so the panels only bring their boxes up to
+            % date), "params" (a parameter value), "drag" (the
             % parameter value of a step of a slider drag) or "clear". The
             % panels redraw or drop their marks, the Run panel solves or
             % clears its seed (on "params"), and the answer is the sentence

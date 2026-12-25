@@ -74,6 +74,31 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "9");
         end
 
+        function aTimePlotFileIsNotSaidToNameNoVariable(testCase)
+            root = fileparts(fileparts(mfilename("fullpath")));
+            st = testCase.open(string(fileread(fullfile(root, "toolbox", "examples", "fitzhugh_nagumo.ode"))));
+            notes = strjoin(st.Plane.Notes, " ");
+            testCase.verifyFalse(contains(notes, "is not a variable"), notes);
+            testCase.verifyFalse(contains(notes, "coincide"), notes);
+            testCase.verifyEqual([st.Plane.XIndex st.Plane.YIndex], [1 2]);
+        end
+
+        function aNewTKeepsTheMarksOfAnEnsemble(testCase)
+            % The marks do not depend on T: a step of the slider of T
+            % must not draw them again.
+            st = testCase.open(testCase.Line2);
+            e = st.Ensembler;
+            e.setGrid(3);
+            e.start();
+            testCase.assertTrue(e.waitRun(60));
+            marks = findobj(st.Plane.Axes, "-regexp", "Tag", "^pc-ensemble-");
+            testCase.assertNotEmpty(marks);
+            st.Plane.dragT(9, false);
+            st.Plane.setT(7);
+            testCase.verifyTrue(all(isvalid(marks)));
+            testCase.verifyEqual(string(testCase.one(st, "pc-ens-t").Value), "7");
+        end
+
         function onePointIsSaidInTheSingular(testCase)
             st = testCase.open(testCase.Line2);
             st.Plane.showEquilibria(false);
@@ -85,6 +110,32 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             map.Plane.showEquilibria(false);
             map.Plane.showEquilibria(true);
             testCase.verifySubstring(map.Plane.Status, "Found 1 fixed point in the window.");
+        end
+
+        function oneStepValueAndBranchAreSaidInTheSingular(testCase)
+            map = testCase.open("x(t+1)=0.5*x" + newline + "done" + newline);
+            map.Plane.setT(1);
+            map.Plane.addTrajectory(0.5, 0.5);
+            testCase.verifySubstring(map.Plane.Status, "for 1 step.");
+            st = testCase.open("par a=0" + newline + "x'=a-x" + newline + "done" + newline);
+            testCase.verifySubstring(said(@() st.Plane.moveTo("a", 1, [1; 2])), "needs 1 value,");
+            testCase.verifySubstring(said(@() st.exportLatex(tempname, Branch = 1)), "has 0 branches,");
+            root = fileparts(fileparts(mfilename("fullpath")));
+            st.openSession(fullfile(root, "tests", "+fixtures", "ml_small.pcsession.json"));
+            testCase.assertNumElements(st.Runner.Branches, 1);
+            testCase.verifySubstring(said(@() st.exportLatex(tempname, Branch = 2)), "has 1 branch,");
+        end
+
+        function aBranchWithOneSpecialPointSaysItInTheSingular(testCase)
+            st = testCase.open("par a=1" + newline + "x'=a-x^2" + newline + "done" + newline);
+            m = st.Plane.Model;
+            eq = phasecont.equilibria(m, 1);
+            br = phasecont.continuation(m, eq, Free = "a", ...
+                Direction = -1, Bounds = [-0.5 2]);
+            testCase.assertNumElements(br.Specials, 1);
+            st.Runner.loadBranches({br});
+            testCase.verifySubstring(said(@() st.Runner.pickSpecial(1, 2)), ...
+                "has 1 special point, not 2.");
         end
 
         function aSearchThatConvergesFromNoStartSaysThatItCanMiss(testCase)
@@ -100,6 +151,42 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             far.Plane.showEquilibria(true);
             testCase.verifySubstring(far.Plane.Status, "Found 0 equilibria in the window.");
             testCase.verifyFalse(contains(far.Plane.Status, "can miss"), far.Plane.Status);
+        end
+
+        function theSentenceOfAMissedSearchGoesWithItsWindow(testCase)
+            % Newton does not converge on atan(x - 5) from the starts in [-1, 1].
+            st = testCase.open("x'=atan(x-5)" + newline + "y'=-y" + newline + "done" + newline);
+            st.Plane.setWindow([-1 1 -1 1]);
+            testCase.assertSubstring(st.Plane.Status, "can miss equilibria");
+            st.Plane.setWindow([4 6 -1 1]);
+            testCase.assertNumElements(st.Plane.AutoEquilibria, 1);
+            testCase.verifyFalse(contains(st.Plane.Status, "converged from no start"), st.Plane.Status);
+        end
+
+        function aModelThatIsOpenedSaysThatItsSearchCanMiss(testCase)
+            % No equilibrium: the opening picture draws its run and says it.
+            st = testCase.open(testCase.Line2);
+            m = testCase.model("x'=2-sin(x)" + newline + "y'=-y" + newline + "init y=1" + newline + "done" + newline);
+            st.openEdited(m, true);
+            testCase.assertNotEmpty(st.Plane.Items);
+            testCase.verifyEqual(count(st.Plane.Status, "can miss equilibria"), 1, st.Plane.Status);
+            % The list is empty: the status does not say what it lists.
+            testCase.verifyFalse(contains(st.Plane.Status, "Points lists"), st.Plane.Status);
+            testCase.verifyEqual(st.Status, st.Plane.Status);
+            st.openEdited(testCase.model(testCase.Line2), true);
+            testCase.verifyFalse(contains(st.Status, "can miss"), st.Status);
+        end
+
+        function theSentenceOfAMissedSearchDoesNotReachTheNextModel(testCase)
+            st = testCase.open(testCase.Line2);
+            sine = testCase.model("x'=2-sin(x)" + newline + "y'=-y" + newline + "init y=1" + newline + "done" + newline);
+            % A map with one variable, a model that uses t and a delay model.
+            for text = ["x(t+1)=0.5*x", "x'=-x+cos(t)", "x'=-delay(x,1)"]
+                st.openEdited(sine, true);
+                testCase.assertSubstring(st.Status, "can miss");
+                st.openEdited(testCase.model(text + newline + "init x=1" + newline + "done" + newline), true);
+                testCase.verifyFalse(contains(st.Status, "can miss"), text + ": " + st.Status);
+            end
         end
 
         function aCircleOfEquilibriaIsSaidOnce(testCase)
@@ -147,6 +234,32 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             end
         end
 
+        function theKeysOfAPoppedOutTimePlotFollowItsTheme(testCase)
+            st = testCase.open(testCase.Line2);
+            testCase.assumeTrue(isprop(st.Figure, "Theme"), "no themes in this release");
+            st.setTheme("light");
+            st.Plane.addTrajectory(0.1, 0.1);
+            st.Plane.addTrajectory(0.5, 0.5);
+            tabs = ancestor(st.Plane.Axes, "uitab").Parent;
+            tabs.SelectedTab = findobj(tabs, "Title", "Time");
+            drawnow
+            button = testCase.one(st, "pc-pop-out-view");
+            before = findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure");
+            button.ButtonPushedFcn(button, []);
+            fig = setdiff(findall(groot, "Type", "figure", "Tag", "pc-pop-out-figure"), before);
+            testCase.assertNumElements(fig, 1);
+            testCase.addTeardown(@() delete(fig));
+            ax = findobj(fig, "Type", "axes");
+            for name = ["dark" "light"]
+                theme(fig, name); drawnow
+                keys = findobj(ax, "Tag", "pc-time-key");
+                testCase.assertNotEmpty(keys);
+                for h = keys.'
+                    testCase.verifyEqual(h.Color, ax.XColor, name);
+                end
+            end
+        end
+
         function theTypeOfAThreeVariableModelHasRoomInThePointsList(testCase)
             lorenz = "x'=10*(y-x)" + newline + "y'=28*x-y-x*z" + newline + "z'=x*y-2.667*z" ...
                 + newline + "init x=1,y=1,z=20" + newline + "done" + newline;
@@ -155,6 +268,12 @@ classdef StudioPlaneRestTest < matlab.unittest.TestCase
             testCase.verifyEqual(pointsColumn(st, [1100 700]), 240);
             two = testCase.open(testCase.Line2);
             testCase.verifyEqual(pointsColumn(two, [1400 800]), 240);
+        end
+
+        function aModelWithoutAPointsListKeepsTheNarrowColumn(testCase)
+            % A model that uses t has no search: the list stays empty.
+            st = testCase.open("x'=y" + newline + "y'=z" + newline + "z'=-x+cos(t)" + newline + "done" + newline);
+            testCase.verifyEqual(pointsColumn(st, [1400 800]), 240);
         end
 
         function aModelOpenedLaterGetsItsColumnAtOnce(testCase)

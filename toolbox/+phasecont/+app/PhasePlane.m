@@ -362,6 +362,9 @@ classdef PhasePlane < handle
         GuideShown (1,1) logical = false
         % True when the last search found the polar axis to be a line of equilibria.
         AxisLine (1,1) logical = false
+        % The sentence of the last search when it converged from no start,
+        % else "".
+        Missed (1,1) string = ""
         % The display points where the last search could not evaluate the model (NaN or Inf).
         UnevaluatedPoints (:,3) double = zeros(0, 3)
         % True while the axes have the equal data aspect of a polar or 3D guide.
@@ -564,7 +567,7 @@ classdef PhasePlane < handle
             n = numel(app.Model.Variables);
             if numel(u) ~= n || (~isempty(orbit) && size(orbit, 2) ~= n)
                 error("phasecont:app:badState", ...
-                    "The state needs %d values, one per variable.", n);
+                    "The state needs %s, one per variable.", counted(n, "value", "values"));
             end
             app.requireStudioIdle();
             app.DragFrom = [];
@@ -1053,7 +1056,7 @@ classdef PhasePlane < handle
             app.T = double(value);
             app.refreshControls();
             % The T box of the Ensemble tab follows.
-            app.tellPanels("slice");
+            app.tellPanels("T");
         end
 
         function setDirection(app, direction)
@@ -1658,9 +1661,12 @@ classdef PhasePlane < handle
             iy = 2;
             hx = [];
             hy = [];
+            % @ xp = t is XPP's plot against time, which the Time tab shows:
+            % it names no axis of the plane and there is nothing to tell.
+            timePlot = isfield(o, "xp") && strcmpi(o.xp, "t");
             if isfield(o, "xp")
                 hx = find(strcmpi(vars, o.xp), 1);
-                if isempty(hx)
+                if isempty(hx) && ~timePlot
                     notes(end+1, 1) = "@ xp = " + o.xp + " is not a variable.";
                 end
             end
@@ -1680,8 +1686,10 @@ classdef PhasePlane < handle
                 % Either the names agree or one name is missing. Move y to
                 % the first variable that is not x.
                 iy = find((1:numel(vars)) ~= ix, 1);
-                notes(end+1, 1) = "The axes from @ xp and @ yp coincide; plotting " ...
-                    + vars(iy) + " on the y axis.";
+                if ~timePlot
+                    notes(end+1, 1) = "The axes from @ xp and @ yp coincide; plotting " ...
+                        + vars(iy) + " on the y axis.";
+                end
             end
         end
 
@@ -2425,10 +2433,11 @@ classdef PhasePlane < handle
             app.Items{end+1} = tr;
             app.drawItem(tr);
             if app.View == "cobweb"
-                msg = sprintf("Iterated from x = %.4g for %d steps.", x0(1), N);
+                msg = sprintf("Iterated from x = %.4g", x0(1));
             else
-                msg = sprintf("Iterated from (%.4g, %.4g) for %d steps.", x0(app.XIndex), x0(app.YIndex), N);
+                msg = sprintf("Iterated from (%.4g, %.4g)", x0(app.XIndex), x0(app.YIndex));
             end
+            msg = msg + " for " + counted(N, "step", "steps") + ".";
             if tr.Stop ~= "End"
                 % The reason goes first: the sentence on the stop ends the line.
                 if tr.Stop == "Error"
@@ -2991,13 +3000,21 @@ classdef PhasePlane < handle
                 app.setStatus("Found " + counted(numel(app.AutoEquilibria) ...
                     + numel(app.AutoSingular), one, many) + " in the window.");
             end
-            if noStart && isempty(app.AutoSingular) && ~contains(app.Status, "can miss")
+            % The sentence of a missed search is about the window searched
+            % last: one of an earlier search goes.
+            said = withoutMissed(app.Status);
+            app.Missed = "";
+            if noStart && isempty(app.AutoSingular)
                 what = "equilibria";
                 if app.View == "map"
                     what = "fixed points";
                 end
-                app.setStatus(app.Status + " Newton's method converged from no start. The search " ...
-                    + "can miss " + what + "; a smaller window helps.");
+                app.Missed = "Newton's method converged from no start. The search " ...
+                    + "can miss " + what + "; a smaller window helps.";
+                said = strtrim(said + " " + app.Missed);
+            end
+            if said ~= app.Status
+                app.setStatus(said);
             end
             line = app.lineText();
             if line ~= "" && ~contains(app.Status, line)
@@ -5733,10 +5750,15 @@ classdef PhasePlane < handle
                     said(end+1) = "Click in the plot to start a run.";
                 end
             else
-                said = [app.Status, said];
+                said = [withoutMissed(app.Status), said];
             end
             if app.autoApplicable() && app.EquilibriaOn && isempty(off)
-                said(end+1) = app.searchText();
+                % A search that converged from no start left the list empty.
+                if app.Missed == ""
+                    said(end+1) = app.searchText();
+                else
+                    said(end+1) = app.Missed;
+                end
             end
             app.setStatus(strjoin(said(said ~= ""), " "));
             app.sayNoRun();
@@ -5786,11 +5808,8 @@ classdef PhasePlane < handle
                 return
             end
             if ~contains(app.Status, "Equilibrium search failed")
-                if ~isempty(app.AutoEquilibria)
-                    % The wider window has points: the search did not miss all.
-                    said = regexprep(said, " Newton's method converged from no start\.[^.]*\.", "");
-                end
-                app.setStatus(said);
+                % The sentence on a missed search is that of the wider window.
+                app.setStatus(strtrim(withoutMissed(said) + " " + app.Missed));
             end
             app.Marks = bitor(app.Marks, app.WidenedBit);
             app.Opened.Window = app.Window;
@@ -5938,7 +5957,7 @@ classdef PhasePlane < handle
             app.RerunHook = s.RerunHook;
             app.refreshControls();
             % The panels of the new model opened with the T of the model.
-            app.tellPanels("slice");
+            app.tellPanels("T");
             app.redraw();
             % The rotation, when the same variable is still on the z axis.
             if ~isempty(s.View) && app.ZIndex > 0 && app.ZIndex == to(s.ZIndex)
@@ -6246,7 +6265,7 @@ classdef PhasePlane < handle
             end
             app.T = value;
             app.showValues();
-            app.tellPanels("slice");
+            app.tellPanels("T");
             budget = app.DragBudget;
             if release
                 budget = Inf;
@@ -7786,6 +7805,11 @@ function place(component, row, col)
 % Put a component in a grid cell.
 component.Layout.Row = row;
 component.Layout.Column = col;
+end
+
+function text = withoutMissed(text)
+% TEXT without the sentence of a search that converged from no start.
+text = strtrim(regexprep(text, "Newton's method converged from no start\.[^.]*\. ?", ""));
 end
 
 function [r, notes] = rangeFrom(o, lo, hi, notes)
