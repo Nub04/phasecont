@@ -343,11 +343,11 @@ fn index_value(index: &Index, j: i64) -> Option<i64> {
 /// The first name of `kind` with a constant index `[n]` in a place where
 /// XPPAUT 8.2.2 was not measured to read it as part of the name: the left
 /// side of `x(0)=` and `x(t+1)=`, and the names of `markov`, `wiener`,
-/// `set`, `global` and `@` statements. (The parser reads no index on the
-/// parameter of a function.) The
-/// measured ones are reads in a formula, a call name, and the declared name
+/// `set`, `global` and `@` statements. The
+/// measured ones are reads in a formula, a call name, a formal name of a
+/// function, and the declared name
 /// of an ODE, `dy/dt`, fixed, derived, `aux`, `par`, `init`, `number`,
-/// `table` and function line; `x[1](0)=3` was measured not to set `x1`.)
+/// `table` and function line; `x[1](0)=3` was measured not to set `x1`.
 fn refused_fixed(kind: &StmtKind) -> Option<&Ident> {
     let names: Vec<&Ident> = match kind {
         StmtKind::InitValue { name, .. }

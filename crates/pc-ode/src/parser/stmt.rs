@@ -625,6 +625,24 @@ impl<'a> StmtParser<'a> {
         Some(ident)
     }
 
+    /// A formal name of a function: a name, or `u[j]` or `u[2]` with no blank before the
+    /// `[`, which XPPAUT 8.5.2 numbers like every other name. It refuses a range there.
+    fn formal_name(&mut self) -> Option<Ident> {
+        if self.key_at(0).is_none() || *self.kind(1) != TokenKind::LBracket || self.blank_at(1) {
+            return self.plain_name();
+        }
+        let mut name = self.name()?;
+        if let Some(range @ Index::Range { .. }) = name.index.as_deref() {
+            let span = range.span();
+            let message = "a parameter name cannot have a range; write one name, as in \
+                           `f(u,v)`, or `u[j]` in an array block"
+                .to_string();
+            self.report(MALFORMED_STATEMENT, span, message, None);
+            name.index = None;
+        }
+        Some(name)
+    }
+
     /// The span of token `k`, or a zero-width span at its start when it is
     /// a line end or a comment, so that LF, CRLF, the file end and a
     /// trailing comment give the same kind of span for a missing item.
@@ -2567,7 +2585,7 @@ impl StmtParser<'_> {
         self.advance();
         let mut params = Vec::new();
         loop {
-            match self.plain_name() {
+            match self.formal_name() {
                 Some(p) => params.push(p),
                 None if *self.kind(0) == TokenKind::Unknown => {
                     self.skip_line();
