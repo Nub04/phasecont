@@ -195,7 +195,7 @@ classdef FitPanel < handle
             obj.draw();
             obj.setStatus(sprintf("Fit: cost %.6g after %d iterations, stop %s%s.", ...
                 r.Cost, r.Iterations, r.Stop, convergedText(r)) ...
-                + obj.apartText() + obj.lineText());
+                + obj.apartText() + obj.shortText() + obj.lineText() + obj.outsideText());
         end
 
         function clearOverlay(obj)
@@ -264,6 +264,24 @@ classdef FitPanel < handle
     end
 
     methods (Hidden)
+        function s = boxState(obj)
+            % What the boxes hold and whether X0 is still filled in, for the
+            % panel of the same model after an edit (Studio.openEdited).
+            s = struct("Flags", bitand(obj.Flags, obj.X0Bit));
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                s.(name) = obj.Ui.(name).Value;
+            end
+        end
+
+        function takeBoxState(obj, s)
+            % Put what boxState read into the boxes. A result is not kept.
+            for name = ["Data" "Fit" "Observe" "X0" "Starts" "Options"]
+                obj.Ui.(name).Value = s.(name);
+            end
+            obj.Flags = bitor(bitand(obj.Flags, bitcmp(obj.X0Bit)), s.Flags);
+            obj.refreshX0();
+        end
+
         function useEstimates(obj)
             % useEstimates(obj) sets the parameters of the plane to the
             % estimates. The table and the fitted curve stay.
@@ -610,6 +628,41 @@ classdef FitPanel < handle
             if any(weak)
                 text = " The fit cannot tell " + strjoin(obj.Result.Fit(weak), ", ") ...
                     + " apart: only a combination of them is fixed. Leave one of them out of Fit and press Fit again.";
+            end
+        end
+
+        function text = shortText(obj)
+            % The warning of phasecont.fit that a parameter did not move.
+            late = obj.Result.Warnings(startsWith(obj.Result.Warnings, "The fit stopped"));
+            text = "";
+            if ~isempty(late)
+                text = " " + strjoin(late, " ");
+            end
+        end
+
+        function text = outsideText(obj)
+            % A sentence when data or the fitted curve lie outside the
+            % window of the plane, where they cannot be seen.
+            text = "";
+            plane = obj.Studio.Plane;
+            if isempty(plane) || ~isvalid(plane) || isempty(plane.Axes) || ~isgraphics(plane.Axes)
+                return
+            end
+            w = plane.Window;
+            for h = findobj(plane.Axes, "-regexp", "Tag", "^pc-fit-").'
+                out = any(h.XData < w(1) | h.XData > w(2));
+                if numel(obj.Model.Variables) > 1
+                    out = out || any(h.YData < w(3) | h.YData > w(4));
+                end
+                if plane.ZIndex > 0
+                    z = plane.ZWindow;
+                    out = out || any(h.ZData < z(1) | h.ZData > z(2));
+                end
+                if out
+                    text = " Some of the data or the fitted curve is outside the window: " ...
+                        + "press Fit above the plane.";
+                    return
+                end
             end
         end
 

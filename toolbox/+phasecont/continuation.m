@@ -1181,8 +1181,13 @@ elseif isnumeric(start) && isreal(start) && isvector(start)
         p = m.paramVector(params);
     end
 else
-    error("phasecont:model:badStart", ...
-        "START must be a phasecont.Point or a real state vector.");
+    how = "";
+    if isnumeric(start) && ~isempty(start) && ~isvector(start)
+        how = " Write the state as one row or one column with " + n ...
+            + " numbers, not as a matrix.";
+    end
+    error("phasecont:model:badStart", "%s", ...
+        "START must be a phasecont.Point or a real state vector." + how);
 end
 end
 

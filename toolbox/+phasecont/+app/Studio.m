@@ -250,8 +250,8 @@ classdef Studio < handle
         function pp = openModel(app, m)
             % PP = openModel(app, M) makes M the model of the window and
             % opens the phase plane on it. The plane that was open is closed.
-            % A model the plane cannot show (a delay model with one variable,
-            % say) raises the error of phasecont.app.PhasePlane; then a plane
+            % A model the plane cannot show (a map with one variable that uses
+            % t, say) raises the error of phasecont.app.PhasePlane; then a plane
             % that was open stays, with its model and the diagram.
             arguments
                 app
@@ -759,8 +759,24 @@ classdef Studio < handle
             old = app.Plane;
             if ~fresh && ~isempty(old) && isvalid(old) && old.sameKind(m)
                 state = old.editState();
+                % The boxes of the Ensemble and Fit tabs go to the new ones.
+                panels = {app.Ensembler, app.Fitter};
+                boxes = cell(1, 2);
+                for k = 1:2
+                    if ~isempty(panels{k}) && isvalid(panels{k})
+                        boxes{k} = panels{k}.boxState();
+                    end
+                end
                 pp = app.replacePlane(m);
                 pp.takeEditState(state);
+                if isvalid(app)
+                    panels = {app.Ensembler, app.Fitter};
+                    for k = 1:2
+                        if ~isempty(boxes{k}) && ~isempty(panels{k}) && isvalid(panels{k})
+                            panels{k}.takeBoxState(boxes{k});
+                        end
+                    end
+                end
                 % A callback of the recompute can have closed the window or
                 % opened another model.
                 if isvalid(app) && isvalid(pp)
@@ -1449,10 +1465,10 @@ classdef Studio < handle
             removed = 0;
             if ~isempty(app.Plane) && isvalid(app.Plane)
                 % The plane and the diagram that stand must not go for a
-                % model that is then refused. The plane refuses only a delay
-                % model with one variable and a map that uses t: ask it
-                % first, in a hidden window of its own.
-                if isscalar(m.Variables) && (m.IsDelay || (m.IsMap && ~m.Autonomous))
+                % model that is then refused. The plane refuses only a map
+                % with one variable that uses t: ask it first, in a hidden
+                % window of its own.
+                if isscalar(m.Variables) && m.IsMap && ~m.Autonomous
                     delete(phasecont.app.PhasePlane(m, Visible = "off"));
                 end
                 removed = app.Plane.userRunCount();
