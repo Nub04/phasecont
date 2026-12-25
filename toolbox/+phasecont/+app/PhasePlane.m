@@ -1304,10 +1304,7 @@ classdef PhasePlane < handle
             app.Studio.setModel(app.Model);
             app.resetToModel();
             app.SessionRows = [];
-            % Read once: the settings, the cases and the run below are
-            % fields of one object of the file.
-            fields = phasecont.internal.sessionCodec.readApp(file);
-            app.takeCoordinateOptions(fields, ...
+            app.takeCoordinateOptions(phasecont.internal.sessionCodec.readApp(file), ...
                 struct("Coordinates", "", "Convention", "", "Grid", ""));
             app.refreshControls();
             app.redraw();
@@ -1318,12 +1315,12 @@ classdef PhasePlane < handle
             app.setStatus(app.describeLoaded() + app.Studio.takeDropNote());
             app.updateEquilibria(false);
             app.takeSessionRows();
-            app.takeCases(fields);
+            app.takeCases(phasecont.internal.sessionCodec.readApp(file));
             app.checkOrbits(false);
             app.openTimeTab();
             app.keepOpened();
             app.sayNoRun();
-            app.takeSessionRun(fields);
+            app.takeSessionRun(phasecont.internal.sessionCodec.readApp(file));
         end
 
         function fig = popOut(app)

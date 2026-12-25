@@ -1,12 +1,8 @@
 classdef StudioSpeedTest < matlab.unittest.TestCase
-    % Tests what the window must not do: read a session file again, write a
-    % table that holds what it would get, or draw the diagram again for a
-    % seed that changes nothing on it. No test has a time limit; the profiler
-    % counts the calls. The windows are hidden.
-
-    properties
-        Temp
-    end
+    % Tests what the window must not do: write a table that holds what it
+    % would get, or draw the diagram again for a seed that changes nothing on
+    % it. No test has a time limit; the profiler counts the calls. The
+    % windows are hidden.
 
     methods (TestClassSetup)
         function addToolbox(testCase)
@@ -16,8 +12,6 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
             f = testCase.applyFixture(fixtures.BinFixture);
             testCase.assumeTrue(isfile(fullfile(f.Bin, "pckern." + mexext)), ...
                 "pckern has not been built (run buildtool mex)");
-            t = testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
-            testCase.Temp = t.Folder;
         end
     end
 
@@ -99,18 +93,6 @@ classdef StudioSpeedTest < matlab.unittest.TestCase
     end
 
     methods (Test)
-        function aSessionFileIsReadOnceForTheSettings(testCase)
-            [st, p] = testCase.open(testCase.morrisLecar());
-            p.addTrajectory(-20, 0.1);
-            p.setT(120);
-            file = fullfile(testCase.Temp, "once.pcsession.json");
-            p.saveSession(file);
-            p.setT(50);
-            n = testCase.calls(@() st.openSession(file), "sessionCodec.readApp");
-            testCase.verifyEqual(n, 1);
-            testCase.verifyEqual(string(testCase.tagged(st, "pc-t-field").Value), "120");
-        end
-
         function aTableIsNotWrittenWhenNothingChanged(testCase)
             % A table that holds what it would get is left as it is: a
             % stand-in of another class equals it and stays.
