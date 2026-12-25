@@ -166,6 +166,18 @@ classdef RestWinTest < matlab.unittest.TestCase
             testCase.verifyGreaterThanOrEqual(p(4), 115);
         end
 
+        % ---- the diagram list of the LaTeX tab ----
+
+        function theLatexDiagramListSaysOnePoint(testCase)
+            st = testCase.open(testCase.One);
+            st.Plane.diagramFrom("a", [0 1]);
+            testCase.assertTrue(st.Runner.waitRun(90));
+            testCase.pressLatex(st, "Refresh diagram");
+            items = string(testCase.one(st, "pc-latex-diagram").Items);
+            testCase.verifyTrue(any(endsWith(items, ", 1 point")), join(items, " | "));
+            testCase.verifyFalse(any(endsWith(items, ", 1 points")), join(items, " | "));
+        end
+
         % ---- help texts ----
 
         function theHelpSaysThatADelayModelIsRefused(testCase)
