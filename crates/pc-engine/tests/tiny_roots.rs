@@ -38,6 +38,21 @@ fn two_roots_far_below_one_keep_their_digits() {
     near(search(src, &[], -4e-9)[0], -1e-9, "from below");
 }
 
+/// A caller that asks for a loose root gets it: only a root far below 1 is refined.
+#[test]
+fn a_loose_tolerance_ends_the_search_where_it_is_met() {
+    let mut m = model("x'=x^2-2\ndone\n");
+    let setup = EpSetup::new(0, vec![], vec![1.5]);
+    let opts = Options {
+        tol_x: 1.0,
+        tol_f: 1.0,
+        ..Options::default()
+    };
+    let u = equilibrium_degenerate(&mut *m, &setup, &opts).unwrap();
+    // One Newton step from 1.5.
+    assert!((u[0] - 17.0 / 12.0).abs() < 1e-14, "{}", u[0]);
+}
+
 /// Molar binding: `kon (a - c) (b - c) = koff c`. The roots are those of
 /// `c^2 - (a + b + koff / kon) c + a b = 0`.
 #[test]

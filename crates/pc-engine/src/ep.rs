@@ -431,8 +431,9 @@ pub fn equilibrium(
 }
 
 /// A root has settled when the last step moved no component by more than this part of the
-/// largest state, so only states far below `tol_x` take more steps, or when the new state is
-/// at most this part of that step, as at a root where every state is zero.
+/// largest state, or by more than `tol_x` times it where the caller asked for less, so only
+/// states far below 1 take more steps. It has settled as well when the new state is at most
+/// this part of that step, as at a root where every state is zero.
 const SETTLED: f64 = 1e-6;
 
 /// Most Newton steps a search takes after the tolerances accepted a point that has not
@@ -584,7 +585,8 @@ pub(crate) fn newton_equilibrium(
         last_step = dxn;
         small = step_at_floor(&f, &u, opts.tol_x);
         let size = u.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-        let settled = !accept_degenerate || dxn <= SETTLED * size || size <= SETTLED * dxn;
+        let settled =
+            !accept_degenerate || dxn <= SETTLED.max(opts.tol_x) * size || size <= SETTLED * dxn;
         if accepted.is_some() && dxn >= prev_step {
             break;
         }
