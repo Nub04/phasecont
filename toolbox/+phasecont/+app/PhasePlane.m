@@ -1922,8 +1922,13 @@ classdef PhasePlane < handle
                 return
             elseif app.View == "cobweb"
                 parts = ["graph of the map and the diagonal" "click to start iterating"];
-                if isempty(app.runTime())
+                if app.ClickMode == "Equilibrium"
+                    parts(2) = "click to find a fixed point";
+                elseif isempty(app.runTime())
                     parts(2) = "give N, then " + parts(2);
+                end
+                if any(cellfun(@(c) isa(c, "phasecont.Point"), app.Items))
+                    parts = [parts(1) "&#9679; stable &nbsp; &#9675; unstable or marginal" parts(2)];
                 end
                 return
             elseif app.View == "line"

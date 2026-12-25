@@ -236,6 +236,19 @@ classdef StudioLastPlaneTest < matlab.unittest.TestCase
             grid = testCase.one(st, "pc-plane-tabs").Parent;
             testCase.verifyEqual(grid.RowHeight{2}, one);
         end
+
+        function theKeyUnderACobwebFollowsTheClickMode(testCase)
+            [st, p] = testCase.open(testCase.Logistic);
+            key = testCase.one(st, "pc-color-line");
+            testCase.verifySubstring(key.Text, "iterating");
+            testCase.verifyFalse(contains(key.Text, "stable"));
+            p.setClickMode("Equilibrium");
+            testCase.verifySubstring(key.Text, "click to find a fixed point");
+            testCase.verifyFalse(contains(key.Text, "iterating"));
+            p.findEquilibrium(0.6, 0.6);
+            testCase.verifySubstring(key.Text, "stable");
+            testCase.verifySubstring(key.Text, "unstable or marginal");
+        end
     end
 
     methods
