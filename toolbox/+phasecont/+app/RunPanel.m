@@ -454,6 +454,7 @@ classdef RunPanel < handle
             % setSwitch(obj, "BP1") sets the Switch option; "" takes it back.
             obj.requireIdle();
             obj.Ui.Switch.Value = char(string(text));
+            obj.showSeed();
         end
 
         function setIndex(obj, k)
@@ -1654,11 +1655,18 @@ classdef RunPanel < handle
                 call = obj.Pending.Call;
                 m = call{1};
                 startArg = call{2};
-                extra = [{"Switch", char(obj.Pending.Switch)}, ...
-                    phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value))];
+                more = phasecont.app.RunPanel.parseMore(string(obj.Ui.More.Value));
                 % From, To, Direction and Steps show the values of the call;
-                % what was typed there since then goes into it.
+                % what was typed there since then goes into it. The Switch
+                % box counts as it is now; empty, the run switches nowhere.
                 args = call(3:end);
+                sw = strtrim(string(obj.Ui.Switch.Value));
+                if sw == ""
+                    args = dropPair(dropPair(args, "Switch"), "SwitchDirection");
+                    extra = dropPair(more, "SwitchDirection");
+                else
+                    extra = [{"Switch", char(sw)}, more];
+                end
                 now = obj.boxTexts();
                 was = obj.Pending.Boxes;
                 if any(now(1:2) ~= was(1:2))
@@ -1684,7 +1692,7 @@ classdef RunPanel < handle
                     % is left out of the run. A box with only other options,
                     % such as SwitchDirection, adds them to those of the run.
                     old = phasecont.app.RunPanel.parseMore(obj.Pending.More);
-                    names = lower(string(extra(3:2:end)));
+                    names = lower(string(more(1:2:end)));
                     had = lower(string(old(1:2:end)));
                     if isempty(names) || any(ismember(setdiff(had, "switchdirection"), names))
                         for k = 1:2:numel(old)
@@ -2138,7 +2146,8 @@ classdef RunPanel < handle
             ui.Ncol.Layout.Column = 6;
             lbl(g, 5, 1, "Switch");
             ui.Switch = uieditfield(g, "text", Tag = "pc-run-switch", Placeholder = "BP1", ...
-                Tooltip = "Switch at a special point, like BP1 (a map PD1, a delay cycle BPC1)");
+                Tooltip = "Switch at a special point, like BP1 (a map PD1, a delay cycle BPC1)", ...
+                ValueChangedFcn = @(~, ~) obj.guard(@() obj.showSeed()));
             ui.Switch.Layout.Row = 5;
             ui.Switch.Layout.Column = 2;
             lbl(g, 5, 3, "Index");
@@ -2266,11 +2275,17 @@ classdef RunPanel < handle
                 if isa(call{2}, "phasecont.Point")
                     from = "the " + call{2}.Label + " point";
                 end
-                if isempty(obj.Pending.Reach)
-                    text = sprintf('repeat the run from %s, switch at %s', from, obj.Pending.Switch);
+                sw = strtrim(string(obj.Ui.Switch.Value));
+                if sw == ""
+                    at = "no switch";
                 else
-                    text = sprintf('run from a point of branch %d before the BP, switch at %s', ...
-                        obj.Pending.Reach.Branch, obj.Pending.Switch);
+                    at = "switch at " + sw;
+                end
+                if isempty(obj.Pending.Reach)
+                    text = char("repeat the run from " + from + ", " + at);
+                else
+                    text = char(sprintf("run from a point of branch %d before the BP, ", ...
+                        obj.Pending.Reach.Branch) + at);
                 end
             elseif obj.SeedBranch > 0
                 text = sprintf('point %d of cycle branch %d', obj.SeedIndex, obj.SeedBranch);

@@ -179,6 +179,24 @@ classdef StudioRunHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(st.Status, "click its BP");
         end
 
+        % ---- the Switch box after a click ----
+
+        function anEditOfTheSwitchBoxIsUsed(testCase)
+            [st, r] = testCase.firstBranch(testCase.Cascade, [0 0], [-1 2]);
+            testCase.clickBp(r, 1, 0);
+            testCase.type(st, "pc-run-switch", "BP9");
+            seed = testCase.one(st, "pc-run-seed");
+            testCase.verifySubstring(string(seed.Text), "switch at BP9");
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 1);
+            testCase.verifySubstring(st.Status, "BP9");
+            testCase.type(st, "pc-run-switch", "");
+            testCase.verifySubstring(string(seed.Text), "no switch");
+            testCase.runIt(r);
+            testCase.verifyNumElements(r.Branches, 2);
+            testCase.verifyEmpty(testCase.option(r.LastCall, "Switch"));
+        end
+
         % ---- clicks while another job goes ----
 
         function closingTheWindowDuringAFitPrintsNothing(testCase)
