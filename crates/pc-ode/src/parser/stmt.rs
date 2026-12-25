@@ -80,6 +80,10 @@ pub const XPPAUT_DROPS: Code = Code(82);
 /// An entry of an `@` line that is not `name=value`, dropped as XPPAUT 8.5.2
 /// drops it (measured 2026-12-24).
 pub const DROPPED_ENTRY: Code = Code(86);
+/// A comment on an `@` line that holds `name=value` with the name of an
+/// option: XPPAUT 8.5.2 cuts the whole line at blanks and commas, the comment
+/// too, and sets the option (measured 2026-12-24). This reader does not.
+pub const COMMENT_OPTION: Code = Code(88);
 
 /// The code and message for an unsupported statement family.
 fn unsupported_info(family: Unsupported) -> (Code, &'static str) {
@@ -2058,7 +2062,36 @@ impl StmtParser<'_> {
                 .to_string();
             self.report(DROPPED_ENTRY, span, message, None);
         }
+        if !indented && *self.kind(0) == TokenKind::Comment {
+            self.options_in_comment(self.span_at(0));
+        }
         self.end_statement(start, StmtKind::Options { entries }, true)
+    }
+
+    /// [`COMMENT_OPTION`] for the first word of the comment at `span` that
+    /// XPPAUT 8.5.2 reads as an option. Only the first line of the comment is
+    /// searched: a backslash at its end has a warning of its own.
+    fn options_in_comment(&mut self, span: Span) {
+        let text = &self.text[span.start()..span.end()];
+        let line = text.split(['\n', '\r']).next().unwrap_or_default();
+        let mut at = span.start();
+        for word in line.split([' ', ',']) {
+            let is_option = word.split_once('=').is_some_and(|(key, value)| {
+                !value.is_empty() && is_known_option(&key.to_ascii_lowercase())
+            });
+            if is_option {
+                let found = self.span(at, at + word.len());
+                let message = format!(
+                    "XPPAUT 8.5.2 reads `{}` in this comment as an option and PhaseCont does \
+                     not; to set it in both, write it in front of the `#`; if it is only a \
+                     note, put the comment on a line of its own",
+                    self.quote(found)
+                );
+                self.report(COMMENT_OPTION, found, message, None);
+                return;
+            }
+            at += word.len() + 1;
+        }
     }
 
     /// True when the current token starts an entry that XPPAUT reads and this

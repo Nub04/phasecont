@@ -2339,3 +2339,57 @@ fn the_writer_keeps_function_arrays_and_range_derivatives() {
     // The writer keeps the primed form.
     assert_eq!(written, text.replace("dy[1..2]/dt", "y[1..2]'"));
 }
+
+#[test]
+fn an_option_in_the_comment_of_an_options_line_warns() {
+    // XPPAUT 8.5.2 reads the words of this comment as options (measured
+    // 2026-12-24): `# meth=discrete` makes it iterate a map.
+    for (text, word) in [
+        ("@ total=1 # meth=discrete", "meth=discrete"),
+        ("@ total=1 # see total=4 here", "total=4"),
+        ("@ total=1 # # TOTAL=4", "TOTAL=4"),
+        ("@ total=1 # a,total=4,b", "total=4"),
+        ("@ total=1 # total=abc dt=1", "total=abc"),
+        ("@ total=1,# dt=.5, total=4", "dt=.5"),
+        ("@ total=1 # a total=4\tb", "total=4\tb"),
+    ] {
+        check_one(text, COMMENT_OPTION, at(text, word), None);
+        let d = one(text);
+        assert!(d.message.contains("XPPAUT 8.5.2 reads"), "{}", d.message);
+        let kinds: Vec<StmtKind> = stmts(text).into_iter().map(|s| s.kind).collect();
+        assert!(
+            matches!(&kinds[..], [StmtKind::Options { entries }] if entries.len() == 1),
+            "{text:?}: {kinds:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_that_xppaut_reads_no_option_in_gives_nothing() {
+    for text in [
+        "@ total=1 # a note",
+        "@ total=1 #total=4",
+        "@ dt=.5#total=4",
+        "@ total=1 # total = 4",
+        "@ total=1 # total= 4",
+        "@ total=1 # total =4",
+        "@ total=1 # (total=4)",
+        "@ total=1 # a;total=4",
+        "@ total=1 # total:4",
+        "@ total=1 # k=4",
+        "@ total=1 # a\ttotal=4",
+        "@ total=1\n# total=4",
+    ] {
+        clean(text);
+    }
+    assert_eq!(codes("x'=1 # total=4"), vec![DROPPED_COMMENT]);
+    assert_eq!(codes(" @ total=1 # total=4"), vec![XPPAUT_DROPS]);
+    // The first line of a file is exempt from the backslash rule, so these have
+    // one line in front.
+    let text = "x'=1\n@ total=1 # note \\\n,dt=0.5,meth=euler";
+    assert_eq!(codes(text), vec![BACKSLASH_COMMENT]);
+    let text = "x'=1\n@ total=1 # total=4 \\\n,dt=0.5";
+    let mut both = codes(text);
+    both.sort_by_key(|c| c.0);
+    assert_eq!(both, vec![BACKSLASH_COMMENT, COMMENT_OPTION]);
+}

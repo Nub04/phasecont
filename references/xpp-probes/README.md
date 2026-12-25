@@ -59,6 +59,7 @@ In the status column, "matches" means PhaseCont agrees with XPPAUT (same value, 
 | `call-sin-0` | Is sin with no argument accepted? | `sin()` | error (no output) | ODE0048 error, wrong argument count | matches |
 | `case-keywords` | Is case ignored in keywords and names? | `PAR A=2`, `AUX V=a` | 2 | no diagnostic; computes 2 | matches |
 | `comment-at` | Is a trailing comment after an @ list accepted, and are its options applied? | `@ total=1,dt=.5 # c` | t@2=0.5 | no diagnostic; computes t@2=0.5 | matches |
+| `comment-options` | Does XPPAUT read the words of a comment on an @ line as options? | `@ total=3 # meth=discrete` | v@4=8 (a map: `x` doubles at each step) | ODE0088 warning; integrates the ODE | PhaseCont choice |
 | `comment-array-init` | Is a trailing comment after the initial values of an array line accepted? | `x[1..2](0)=3 # c` | 0 (8.5.2) | ODE0022 error, comment after these values | PhaseCont choice |
 | `comment-fixed` | Is a trailing comment after a fixed quantity accepted? | `b=2 # c` | 2 (8.5.2; 8.2.2 gave an error) | ODE0085 warning; computes 2 | matches |
 | `comment-init` | Is a trailing comment after an init list accepted? | `init x=3 # c` | 3 (8.5.2; 8.2.2 gave an error) | ODE0085 warning; computes 3 | matches |
