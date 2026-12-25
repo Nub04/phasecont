@@ -388,6 +388,16 @@ classdef LastRunTest < matlab.unittest.TestCase
             r = testCase.verifyWarningFree(@() decayFit(m, x0, t, Y));
             testCase.verifyEmpty(r.Warnings);
         end
+
+        % ---- the words of the window ----
+
+        function theNoteOnLyapunovNamesTheBox(testCase)
+            said = "Lyapunov is not set, so this Hopf curve has no GH points and the l1 " ...
+                + "column of Codim2 is NaN. Pass Lyapunov=true to compute them.";
+            out = phasecont.app.RunPanel.groupWarnings(said);
+            testCase.verifyFalse(contains(out, "Pass "), out);
+            testCase.verifySubstring(out, "Lyapunov = true under More");
+        end
     end
 end
 

@@ -1344,7 +1344,7 @@ classdef RunPanel < handle
             % the status says them: those that differ only in their points
             % are one line with a count, and the advice about the mesh comes
             % first.
-            list = unique(string(list(:)), "stable");
+            list = unique(phasecont.app.RunPanel.windowWords(list(:)), "stable");
             where = "\s*(between points \d+ and \d+|near point \d+|at alpha = [^:;,]+)";
             keys = regexprep(list, where, " #");
             out = strings(0, 1);
@@ -1362,6 +1362,13 @@ classdef RunPanel < handle
                 "^(.*); the mesh is too coarse, increase NTST or NCOL(.*)$", ...
                 "Increase NTST or NCOL, the mesh is too coarse: $1$2");
             out = [out(advice); out(~advice)];
+        end
+
+        function list = windowWords(list)
+            % The warnings of a branch as the window says them: where the
+            % function names one of its options, the window names the box.
+            list = replace(string(list), "Pass Lyapunov=true to compute them.", ...
+                "To compute them, type Lyapunov = true under More and press Start.");
         end
 
         function args = mergePairs(args, extra)
@@ -1795,7 +1802,8 @@ classdef RunPanel < handle
                 br = obj.Branches{k};
                 if ~isempty(br.Warnings)
                     lines = [lines; sprintf("Branch %d (%s in %s):", k, br.Type, ...
-                        strjoin(br.Free, ", ")); br.Warnings(:); ""]; %#ok<AGROW>
+                        strjoin(br.Free, ", ")); ...
+                        phasecont.app.RunPanel.windowWords(br.Warnings(:)); ""]; %#ok<AGROW>
                 end
             end
             fig = obj.Studio.Figure;
