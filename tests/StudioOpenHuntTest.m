@@ -402,5 +402,56 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
                 testCase.verifyEqual(h.Parent.ColumnWidth{h.Layout.Column}, 54);
             end
         end
+
+        % ---- 11: a run that starts at a loaded branch ----
+
+        function copyAsScriptWritesARunFromALoadedBranch(testCase)
+            text = "x' = y" + newline + "y' = b1 + b2*y + x^2 + x*y" + newline ...
+                + "par b1=-1, b2=1.2" + newline + "init x=-1, y=0" + newline + "done" + newline;
+            m = phasecont.Model.fromSource(text);
+            testCase.addTeardown(@() delete(m));
+            st = phasecont.app.Studio("Visible", "off", "Model", m);
+            testCase.addTeardown(@() delete(st));
+            r = st.Runner;
+            r.setFree("b2");
+            testCase.enter(st, "pc-run-from", '0.5');
+            testCase.enter(st, "pc-run-to", '1.5');
+            r.setDirection(-1);
+            testCase.enter(st, "pc-run-state", '-1 0');
+            r.start();
+            testCase.assertTrue(r.waitRun(120));
+            r.pickSpecial(1, find(string({r.Branches{1}.Specials.Label}) == "H", 1));
+            r.setType("LC");
+            r.setDirection(1);
+            r.setSteps(150);
+            testCase.enter(st, "pc-run-from", '');
+            testCase.enter(st, "pc-run-to", '');
+            r.start();
+            testCase.assertTrue(r.waitRun(200));
+            file = testCase.Temp + "/bt.pcsession.json";
+            st.saveSession(file);
+            st2 = testCase.window();
+            st2.openSession(file);
+            r = st2.Runner;
+            lc = r.Branches{2};
+            [~, at] = max(lc.Period);
+            r.pickPoint(2, at);
+            r.setType("HOM");
+            r.setFree("b2");
+            r.setFree2("b1");
+            r.setSteps(10);
+            testCase.enter(st2, "pc-run-from", '');
+            testCase.enter(st2, "pc-run-to", '');
+            r.start();
+            testCase.assertTrue(r.waitRun(200));
+            testCase.assertNumElements(r.Branches, 3, st2.Status);
+            txt = st2.scriptText();
+            testCase.verifySubstring(txt, "branches{3} = phasecont.continuation(m, branches{2}");
+            testCase.assertTrue(contains(txt, "branches{3} = phasecont.continuation"));
+            out = StudioScriptTest.evalText(txt);
+            testCase.addTeardown(@() delete(out.m));
+            testCase.verifyEqual(out.branches{3}.Alpha, r.Branches{3}.Alpha);
+            testCase.verifyEqual(out.branches{3}.U, r.Branches{3}.U);
+        end
     end
 end
