@@ -1459,7 +1459,21 @@ if isempty(tok)
     return
 end
 code = regexprep(splitlines(phasecont.internal.readText(file)), '%.*$', '');
-code = strjoin(code, newline);
+% The entry function is the first one. Its own functions further down have
+% names of their own, so only its lines are read.
+heads = find(~cellfun(@isempty, regexp(cellstr(code), '^\s*function\>', "once")));
+if isempty(heads)
+    return
+end
+last = numel(code);
+if numel(heads) > 1
+    last = heads(2) - 1;
+end
+line = regexp(message, '\(line (\d+)', "tokens", "once");
+if ~isempty(line) && (str2double(line{1}) < heads(1) || str2double(line{1}) > last)
+    return
+end
+code = strjoin(code(heads(1):last), newline);
 args = regexp(code, '(?<![\w])function\s[^\n(]*\(([^)]*)\)', "tokens", "once");
 if isempty(args)
     return

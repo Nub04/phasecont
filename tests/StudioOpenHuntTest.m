@@ -276,6 +276,16 @@ classdef StudioOpenHuntTest < matlab.unittest.TestCase
             testCase.verifySubstring(said, "`a(3)` is past the 2 elements");
         end
 
+        function anErrorOfAHelperIsNotSaidAsAShortField(testCase)
+            st = testCase.window();
+            file = testCase.Temp + "/two.m";
+            writelines(["function dx = two(t, x)"; "dx = [x(1) + h([1 2]); x(2)];"; "end"; ...
+                "function r = h(x)"; "r = x(3);"; "end"], file);
+            said = testCase.dialogError(st, file, {'1 2', '', ''});
+            testCase.verifySubstring(said, "is past the 2 elements");
+            testCase.verifyFalse(contains(said, "Initial values holds"), said);
+        end
+
         % ---- 6: a saved Studio window ----
 
         function aSavedStudioWindowCanBeClosed(testCase)
