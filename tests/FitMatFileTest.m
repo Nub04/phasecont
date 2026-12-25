@@ -369,6 +369,46 @@ classdef FitMatFileTest < matlab.unittest.TestCase
             testCase.verifyNothingRan("the HDF5 part was loaded");
         end
 
+        function anHdf5PartThatMovesIntoPlaceInTheCopyIsNotRead(testCase)
+            % The HDF5 part is out of place in the file. Without the other
+            % variable, which the copy leaves out, it starts at byte 512.
+            % load goes by the header and reads the numbers, so the figure
+            % of the HDF5 part is not built.
+            D = figure(Visible = "off");
+            D.CreateFcn = "setappdata(0, '" + testCase.Ran + "', 'figure')";
+            inner = testCase.Folder + "/inner.mat";
+            save(inner, "D", "-v7.3");
+            delete(D);
+            testCase.forget();
+            fid = fopen(inner, "r");
+            h5 = fread(fid, [1 Inf], "*uint8");
+            fclose(fid);
+            x = matrix(6, 0, [2 2], 'D', 9, typecast([0 1 1 2], "uint8"));
+            text = matrix(4, 0, [1 4], 'S', 4, typecast(uint16('abcd'), "uint8"));
+            fill = [zeros(1, 512 - 192, "uint8") h5(513:end)];
+            fill(end+1:8*ceil(numel(fill)/8)) = 0;
+            objects = matrix(9, 0, [1 8], '', 2, zeros(1, 8, "uint8"));
+            carried = matrix(9, 0, [numel(fill) 1], 'D', 2, fill);
+            % Level 4 has no header: the values of P start at byte 22.
+            far = [zeros(1, 512 - 22, "uint8") h5(513:end)];
+            cases = {
+                "two numbers", [header(256, "IM") text ...
+                    matrix(9, 0, [numel(fill) 1], 'P', 2, fill) x], ["D"; "P"]
+                "data of objects", [headerAt(256, 128 + numel(text) + numel(carried)) ...
+                    text carried objects], "D"
+                "level 4", [level4(51, 'S', uint8('abcd'), 4) ...
+                    level4(50, 'P', far, numel(far)) ...
+                    level4(0, 'D', typecast([0 1 1 2], "uint8"), 2)], ["D"; "P"]
+                };
+            for k = 1:size(cases, 1)
+                file = testCase.put("moved" + k + ".mat", cases{k, 2});
+                testCase.assertEqual(double(H5F.is_hdf5(file)), 0, cases{k, 1});
+                S = phasecont.app.FitPanel.loadData(file);
+                testCase.verifyEqual(sort(string(fieldnames(S))), cases{k, 3}, cases{k, 1});
+                testCase.verifyNothingRan(cases{k, 1});
+            end
+        end
+
         function aLinkOrAValueElsewhereIsNotRead(testCase)
             % Version 7.3: a soft link, an external link, a dataset whose
             % values are in another file, a reference and a dataset that is
@@ -514,4 +554,12 @@ n = numel(in);
 z = [uint8([120 1 1 mod(n, 256) floor(n/256) 255-mod(n, 256) 255-floor(n/256)]) in ...
     typecast(swapbytes(uint32(s*65536 + a)), "uint8")];
 b = [word([15 numel(z)], false) z];
+end
+
+function b = level4(type, name, data, rows)
+% A variable of a level 4 file with ROWS rows; DATA are its bytes.
+sizes = [8 4 4 2 2 1];
+cols = numel(data) / (rows * sizes(floor(type/10) + 1));
+b = [typecast(uint32([type rows cols 0 numel(name) + 1]), "uint8") ...
+    uint8(name) 0 uint8(data)];
 end
